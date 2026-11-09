@@ -1,0 +1,1551 @@
+{
+  "source_commit": "8c40fd26bf",
+  "selection": "Distinct audit34 findings ranked by initial regression test introduction timestamp descending, with descending ID for same-commit ties; ranks301\u2013400 inclusive.",
+  "ledger_rows": 431,
+  "distinct_findings": 414,
+  "exclusions": {
+    "duplicates": [
+      "A34-DEBUG-03",
+      "A34-ELFREL-08",
+      "A34-GNUDEFAULT-03",
+      "A34-LTO-07",
+      "A34-LTO-10",
+      "A34-PEGNU-01",
+      "A34-RAWFMT-04",
+      "A34-REPORTS-20"
+    ],
+    "incomplete_repairs_already_counted": [
+      "A34-FIXREGRESS-01",
+      "A34-FIXREGRESS-02",
+      "A34-FIXREGRESS-03",
+      "A34-FIXREGRESS-04",
+      "A34-FIXREGRESS-05",
+      "A34-FIXREGRESS-06",
+      "A34-FIXREGRESS-12",
+      "A34-FIXREGRESS-17"
+    ],
+    "withdrawn": [
+      "A34-PE-05"
+    ]
+  },
+  "findings": [
+    {
+      "rank": 301,
+      "id": "A34-ELFDYN-01",
+      "ledger_status_at_selection": "fixed (audit34 integration verified)",
+      "introduced_at_unix": 1794173557,
+      "intro_commit": "0479d602cd8aa08237d140a9c5430adc0c9fdf78",
+      "tests": [
+        {
+          "name": "lld_keeps_plain_symver_twin_assigned_to_another_version",
+          "files": [
+            "crates/bald/tests/audit34_elfdyn.rs"
+          ]
+        },
+        {
+          "name": "lld_merges_plain_foo_given_the_symver_version_into_it",
+          "files": [
+            "crates/bald/tests/audit34_elfdyn.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 302,
+      "id": "A34-PE-04",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172704,
+      "intro_commit": "e9691df3b7cce1103b0ac5d5d8e32333c85910fc",
+      "tests": [
+        {
+          "name": "mingw_comdat_dollar_sections_keep_input_order",
+          "files": [
+            "crates/bald-pe-section-discovery/tests/mingw_comdat_order.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 303,
+      "id": "A34-SCRIPT-23",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172588,
+      "intro_commit": "b50187609994cb82c42ad266fbb2fad146f04884",
+      "tests": [
+        {
+          "name": "lld_phdrs_filesz_runs_to_the_last_member_offset",
+          "files": [
+            "crates/bald/tests/audit34_script.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 304,
+      "id": "A34-SCRIPT-22",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172513,
+      "intro_commit": "0a22a71695e121222956a348ef39d3d4868440cc",
+      "tests": [
+        {
+          "name": "gnu_filehdr_only_load_spans_the_program_headers",
+          "files": [
+            "crates/bald/tests/audit34_script.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 305,
+      "id": "A34-PE-03",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172415,
+      "intro_commit": "af562eb944d5d3176855191e4a66e019caf08d32",
+      "tests": [
+        {
+          "name": "lld_link_discardable_custom_sections_go_last",
+          "files": [
+            "crates/bald/tests/audit34_pe.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 306,
+      "id": "A34-PE-02",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172415,
+      "intro_commit": "af562eb944d5d3176855191e4a66e019caf08d32",
+      "tests": [
+        {
+          "name": "lld_link_custom_output_sections_are_sorted_by_name",
+          "files": [
+            "crates/bald/tests/audit34_pe.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 307,
+      "id": "A34-PE-01",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172415,
+      "intro_commit": "af562eb944d5d3176855191e4a66e019caf08d32",
+      "tests": [
+        {
+          "name": "lld_link_standard_output_sections_follow_lld_creation_order",
+          "files": [
+            "crates/bald/tests/audit34_pe.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 308,
+      "id": "A34-SCRIPT-21",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172392,
+      "intro_commit": "6158ba4536d5f32e560124c10a85ddfb4c689170",
+      "tests": [
+        {
+          "name": "gnu_phdrs_at_keeps_header_extension_in_vaddr",
+          "files": [
+            "crates/bald/tests/audit34_script.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 309,
+      "id": "A34-SCRIPT-20",
+      "ledger_status_at_selection": "fixed (audit34 regression passes)",
+      "introduced_at_unix": 1794172318,
+      "intro_commit": "1c773a5e65e28cda2628c2f8f4ff817b57ddd486",
+      "tests": [
+        {
+          "name": "memory_expressions_see_headers_and_symbols_as_the_reference_does",
+          "files": [
+            "crates/bald/tests/audit34_script.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 310,
+      "id": "A34-RELOC-05",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172270,
+      "intro_commit": "17b2fe9c0c7cb5898185652ffb1b4654f14dcdd4",
+      "tests": [
+        {
+          "name": "i386_negative_gotie_addend_does_not_overflow",
+          "files": [
+            "crates/bald/tests/audit34_reloc.rs"
+          ]
+        },
+        {
+          "name": "ppc64_negative_got_dtprel_addend_does_not_overflow",
+          "files": [
+            "crates/bald/tests/audit34_reloc.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 311,
+      "id": "A34-ARGS-24",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172129,
+      "intro_commit": "17d2a2b5a17071202c0d5cb711238dec47c72eb9",
+      "tests": [
+        {
+          "name": "a34_args_24_macho_stack_size_is_validated_like_ld64",
+          "files": [
+            "crates/bald/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 312,
+      "id": "A34-SCRIPT-19",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172105,
+      "intro_commit": "25e9e2d47b00b1b87a982ba3ca7c80254b35d068",
+      "tests": [
+        {
+          "name": "lld_top_level_command_keywords_are_not_assignment_names",
+          "files": [
+            "crates/bald-script-parse/tests/audit34_section_assignments.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 313,
+      "id": "A34-SCRIPT-18",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794172023,
+      "intro_commit": "bd74d3c264f33d9bf2cc2f692806129f8b9138a8",
+      "tests": [
+        {
+          "name": "gnu_wildcard_keywords_are_not_assignment_names",
+          "files": [
+            "crates/bald-script-parse/tests/audit34_section_assignments.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 314,
+      "id": "A34-ARGS-23",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171945,
+      "intro_commit": "6fef2929399f99e64644aeb8fa58e2caabfe35d0",
+      "tests": [
+        {
+          "name": "a34_args_23_lld_empty_sort_section_is_the_default",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 315,
+      "id": "A34-ARGS-22",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171945,
+      "intro_commit": "6fef2929399f99e64644aeb8fa58e2caabfe35d0",
+      "tests": [
+        {
+          "name": "a34_args_22_power10_stubs_values_follow_each_reference",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 316,
+      "id": "A34-SCRIPT-17",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171900,
+      "intro_commit": "af76a220cbfeab4a90b97ef35520060ddfcea132",
+      "tests": [
+        {
+          "name": "output_section_type_values_follow_the_reference_tables",
+          "files": [
+            "crates/bald-script-parse/tests/audit34_section_type.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 317,
+      "id": "A34-ARGS-21",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171764,
+      "intro_commit": "48d932c71c691118dda42aa201a9a04559edcd73",
+      "tests": [
+        {
+          "name": "a34_args_21_bare_feature_reports_follow_each_reference",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 318,
+      "id": "A34-ARGS-20",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171764,
+      "intro_commit": "48d932c71c691118dda42aa201a9a04559edcd73",
+      "tests": [
+        {
+          "name": "a34_args_20_bad_gcs_values_are_errors",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 319,
+      "id": "A34-SCRIPT-16",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171744,
+      "intro_commit": "20c3904dbb834aef1da6c0c89ec8ec5e4330a984",
+      "tests": [
+        {
+          "name": "lld_priority_rejects_a_plus_sign",
+          "files": [
+            "crates/bald-layout-script-input-order/tests/audit34_lld_priority_sign.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 320,
+      "id": "A34-ARGS-19",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171591,
+      "intro_commit": "c7ea4dffb2d08168ce2ea32138bd16056acb0625",
+      "tests": [
+        {
+          "name": "a34_args_19_gnu_rejects_relocatable_without_section_headers",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 321,
+      "id": "A34-ARGS-18",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171591,
+      "intro_commit": "c7ea4dffb2d08168ce2ea32138bd16056acb0625",
+      "tests": [
+        {
+          "name": "a34_args_18_assert_keywords_are_checked",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 322,
+      "id": "A34-ARGS-17",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171591,
+      "intro_commit": "c7ea4dffb2d08168ce2ea32138bd16056acb0625",
+      "tests": [
+        {
+          "name": "a34_args_17_gnu_orphan_handling_is_case_insensitive",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 323,
+      "id": "A34-DEMANGLE-55",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171580,
+      "intro_commit": "51e2559c4465a734377ba288d58a0592b8e110b5",
+      "tests": [
+        {
+          "name": "gnu_rust_v0_base62_numbers_wrap",
+          "files": [
+            "crates/bald-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 324,
+      "id": "A34-DEMANGLE-54",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171580,
+      "intro_commit": "51e2559c4465a734377ba288d58a0592b8e110b5",
+      "tests": [
+        {
+          "name": "rust_v0_errors_reject_the_symbol",
+          "files": [
+            "crates/bald-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 325,
+      "id": "A34-RELOC-04",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171572,
+      "intro_commit": "d874c2f96d0c5dca9e67da7327a93617c046ffeb",
+      "tests": [
+        {
+          "name": "x86_64_local_exec_offset_of_undefined_weak_tls_is_zero_with_a_shared_library",
+          "files": [
+            "crates/bald/tests/audit34_reloc.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 326,
+      "id": "A34-SCRIPT-15",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171559,
+      "intro_commit": "3373f43fd2b6d4f19f48c129dbb80d7fbefe7dbc",
+      "tests": [
+        {
+          "name": "lld_phdrs_flags_include_empty_sections",
+          "files": [
+            "crates/bald/tests/audit34_script.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 327,
+      "id": "A34-SCRIPT-14",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171456,
+      "intro_commit": "2f9366cf4adc3979652073dfd147c0571a2b17f7",
+      "tests": [
+        {
+          "name": "lld_phdr_type_names_follow_lld",
+          "files": [
+            "crates/bald-script-parse/tests/audit34_lld_phdr_types.rs"
+          ]
+        },
+        {
+          "name": "lld_phdr_numeric_types_use_lld_integers",
+          "files": [
+            "crates/bald-script-parse/tests/audit34_lld_phdr_types.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 328,
+      "id": "A34-ARGS-16",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171445,
+      "intro_commit": "5576586e38bc292611533780775c51fb77c4aee0",
+      "tests": [
+        {
+          "name": "a34_args_16_ignored_numeric_values_are_still_validated",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 329,
+      "id": "A34-DEMANGLE-53",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171435,
+      "intro_commit": "44017bc37ef3095c8e80a311e4615b474413c153",
+      "tests": [
+        {
+          "name": "pe_gnu_undefined_references_are_demangled",
+          "files": [
+            "crates/bald/tests/audit34_demangle.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 330,
+      "id": "A34-SCRIPT-13",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171338,
+      "intro_commit": "29b8ad8da90b3e48fa683175595405357b47a021",
+      "tests": [
+        {
+          "name": "gnu_identifiers_skip_leading_digits_and_reject_leading_colons",
+          "files": [
+            "crates/bald-version-script/tests/audit34_identifier_start.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 331,
+      "id": "A34-RELOC-03",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171310,
+      "intro_commit": "d341e81ae441e3c87a8cf15b9641d7b599ff466d",
+      "tests": [
+        {
+          "name": "loongarch_tls_gd_low_half_allocates_no_address_slot",
+          "files": [
+            "crates/bald/tests/audit34_reloc.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 332,
+      "id": "A34-DEMANGLE-52",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171292,
+      "intro_commit": "09a111b02a7c798ae839cd05e7cb49ec83811797",
+      "tests": [
+        {
+          "name": "llvm_vector_without_dimension",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 333,
+      "id": "A34-DEMANGLE-51",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171292,
+      "intro_commit": "09a111b02a7c798ae839cd05e7cb49ec83811797",
+      "tests": [
+        {
+          "name": "llvm_bare_digit_discriminators",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 334,
+      "id": "A34-DEMANGLE-50",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171292,
+      "intro_commit": "09a111b02a7c798ae839cd05e7cb49ec83811797",
+      "tests": [
+        {
+          "name": "llvm_elaborated_type_specifiers",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 335,
+      "id": "A34-DEMANGLE-49",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171292,
+      "intro_commit": "09a111b02a7c798ae839cd05e7cb49ec83811797",
+      "tests": [
+        {
+          "name": "llvm_constrained_placeholders",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 336,
+      "id": "A34-ARGS-15",
+      "ledger_status_at_selection": "fixed (corrected numbers.rs test that expected `stack-size=` to fail)",
+      "introduced_at_unix": 1794171283,
+      "intro_commit": "83e008747db36874ad07bca47f6d910a76e626ee",
+      "tests": [
+        {
+          "name": "a34_args_15_empty_gnu_z_numbers_are_strtoul_zero",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 337,
+      "id": "A34-ARGS-14",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171283,
+      "intro_commit": "83e008747db36874ad07bca47f6d910a76e626ee",
+      "tests": [
+        {
+          "name": "a34_args_14_x86_64_isa_level_follows_strtoul",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 338,
+      "id": "A34-ARGS-13",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171283,
+      "intro_commit": "83e008747db36874ad07bca47f6d910a76e626ee",
+      "tests": [
+        {
+          "name": "a34_args_13_invalid_cet_report_value_is_an_error",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 339,
+      "id": "A34-SCRIPT-12",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171249,
+      "intro_commit": "7a6525f6b64eff817393ba7ea8e0df9d6fe09a06",
+      "tests": [
+        {
+          "name": "gnu_version_script_commas_are_syntax_errors",
+          "files": [
+            "crates/bald-version-script/tests/audit34_commas.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 340,
+      "id": "A34-DEMANGLE-48",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171219,
+      "intro_commit": "35547849ffbcc5e676e19800f848e211b23e4ffd",
+      "tests": [
+        {
+          "name": "llvm_function_types_skip_void_parameters",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 341,
+      "id": "A34-DEMANGLE-47",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171219,
+      "intro_commit": "35547849ffbcc5e676e19800f848e211b23e4ffd",
+      "tests": [
+        {
+          "name": "llvm_global_scope_prefix_only_on_new_delete_and_names",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 342,
+      "id": "A34-DEMANGLE-46",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171135,
+      "intro_commit": "1fabfd10baf45c48ce46cc30fe62ec7f1771e775",
+      "tests": [
+        {
+          "name": "llvm_argument_pack_is_not_a_parameter_type",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 343,
+      "id": "A34-DEMANGLE-45",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171135,
+      "intro_commit": "1fabfd10baf45c48ce46cc30fe62ec7f1771e775",
+      "tests": [
+        {
+          "name": "llvm_cp_is_the_call_operator",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 344,
+      "id": "A34-DEMANGLE-44",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171135,
+      "intro_commit": "1fabfd10baf45c48ce46cc30fe62ec7f1771e775",
+      "tests": [
+        {
+          "name": "llvm_function_types_may_omit_parameters",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 345,
+      "id": "A34-DEMANGLE-43",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171135,
+      "intro_commit": "1fabfd10baf45c48ce46cc30fe62ec7f1771e775",
+      "tests": [
+        {
+          "name": "llvm_bare_substitution_is_not_a_name",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 346,
+      "id": "A34-DEMANGLE-42",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171083,
+      "intro_commit": "84ae541a5032887ace32d55548038d267513b09a",
+      "tests": [
+        {
+          "name": "llvm_scope_resolution_types_are_restricted",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 347,
+      "id": "A34-DEMANGLE-41",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171083,
+      "intro_commit": "84ae541a5032887ace32d55548038d267513b09a",
+      "tests": [
+        {
+          "name": "llvm_declared_pack_arguments_do_not_expand",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 348,
+      "id": "A34-DEMANGLE-40",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171083,
+      "intro_commit": "84ae541a5032887ace32d55548038d267513b09a",
+      "tests": [
+        {
+          "name": "gnu_initializer_and_scope_types_are_optional",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 349,
+      "id": "A34-SCRIPT-11",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794171047,
+      "intro_commit": "5c1e294a2d43b0e8d3c7c188f3b36c3dd67945b4",
+      "tests": [
+        {
+          "name": "gnu_skips_invalid_characters_in_output_section_headers",
+          "files": [
+            "crates/bald-script-parse/tests/audit34_invalid_characters.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 350,
+      "id": "A34-SCRIPT-10",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170980,
+      "intro_commit": "68326cbf2c34e760cf4c2c1861ca5dceb80c3356",
+      "tests": [
+        {
+          "name": "wrapper_names_inside_output_sections_take_wildcard_characters",
+          "files": [
+            "crates/bald-script-parse/tests/audit34_section_assignments.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 351,
+      "id": "A34-DEMANGLE-39",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170954,
+      "intro_commit": "7a29b088f803cbf316cb57b11de0f5cb0a8ce2f6",
+      "tests": [
+        {
+          "name": "diagnostic_symbols_drop_the_underscore_when_demangling",
+          "files": [
+            "crates/bald-macho-names/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 352,
+      "id": "A34-DEMANGLE-38",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170954,
+      "intro_commit": "7a29b088f803cbf316cb57b11de0f5cb0a8ce2f6",
+      "tests": [
+        {
+          "name": "diagnostic_symbols_use_llvm_spellings",
+          "files": [
+            "crates/bald-macho-names/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 353,
+      "id": "A34-ARGS-12",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170944,
+      "intro_commit": "f55faefe7c06cda42ec40667edaf80427f56386f",
+      "tests": [
+        {
+          "name": "a34_args_12_gnu_version_numbers_are_strtoul_digits",
+          "files": [
+            "crates/bald-pe-definition/tests/audit34_gnu_lexer.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 354,
+      "id": "A34-SCRIPT-09",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170910,
+      "intro_commit": "a6fe83f17c8cc235d87ef6f66a351b39e1ceabfa",
+      "tests": [
+        {
+          "name": "a_statement_never_assigns_a_symbol_named_equals",
+          "files": [
+            "crates/bald-script-parse/tests/audit34_section_assignments.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 355,
+      "id": "A34-SCRIPT-08",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170910,
+      "intro_commit": "a6fe83f17c8cc235d87ef6f66a351b39e1ceabfa",
+      "tests": [
+        {
+          "name": "filename_character_names_followed_by_equals_are_assignments",
+          "files": [
+            "crates/bald-script-parse/tests/audit34_section_assignments.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 356,
+      "id": "A34-ARGS-11",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170858,
+      "intro_commit": "ed4e5d42f5ed1f57cdd21eafc54af6d80aed080d",
+      "tests": [
+        {
+          "name": "a34_args_11_gnu_identifiers_end_at_bytes_def_lex_skips",
+          "files": [
+            "crates/bald-pe-definition/tests/audit34_gnu_lexer.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 357,
+      "id": "A34-ARGS-10",
+      "ledger_status_at_selection": "fixed (corrected definition.rs test that asserted the lld-link rule for GNU)",
+      "introduced_at_unix": 1794170858,
+      "intro_commit": "ed4e5d42f5ed1f57cdd21eafc54af6d80aed080d",
+      "tests": [
+        {
+          "name": "a34_args_10_gnu_semicolon_after_a_token_is_not_a_comment",
+          "files": [
+            "crates/bald-pe-definition/tests/audit34_gnu_lexer.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 358,
+      "id": "A34-ARGS-09",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170858,
+      "intro_commit": "ed4e5d42f5ed1f57cdd21eafc54af6d80aed080d",
+      "tests": [
+        {
+          "name": "a34_args_09_lld_link_ignores_a_later_lib_flag",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 359,
+      "id": "A34-ARGS-08",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170858,
+      "intro_commit": "ed4e5d42f5ed1f57cdd21eafc54af6d80aed080d",
+      "tests": [
+        {
+          "name": "a34_args_08_ld64_lld_rejects_unbalanced_lib_brackets",
+          "files": [
+            "crates/bald/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 360,
+      "id": "A34-RELOC-02",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170825,
+      "intro_commit": "41c961e7ad84e8cc08a90474bf8f3cb3cb6f5d35",
+      "tests": [
+        {
+          "name": "gnu_mode_refuses_negative_abs32_and_abs16",
+          "files": [
+            "crates/bald-output-apply-aarch64/tests/audit34_gnu_abs_unsigned.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 361,
+      "id": "A34-RELOC-01",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170825,
+      "intro_commit": "41c961e7ad84e8cc08a90474bf8f3cb3cb6f5d35",
+      "tests": [
+        {
+          "name": "aarch64_plt32_out_of_range_goes_through_a_thunk_as_in_lld",
+          "files": [
+            "crates/bald/tests/audit34_reloc.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 362,
+      "id": "A34-DEMANGLE-37",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170746,
+      "intro_commit": "f990a1153bc075da6da3e68394722bb11626406a",
+      "tests": [
+        {
+          "name": "llvm_member_prefix_and_friend_positions",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 363,
+      "id": "A34-DEMANGLE-36",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170746,
+      "intro_commit": "f990a1153bc075da6da3e68394722bb11626406a",
+      "tests": [
+        {
+          "name": "llvm_unnameable_operators_are_not_names",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 364,
+      "id": "A34-DEMANGLE-35",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170746,
+      "intro_commit": "f990a1153bc075da6da3e68394722bb11626406a",
+      "tests": [
+        {
+          "name": "llvm_internal_linkage_prefix_before_any_unqualified_name",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 365,
+      "id": "A34-DEMANGLE-34",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170746,
+      "intro_commit": "f990a1153bc075da6da3e68394722bb11626406a",
+      "tests": [
+        {
+          "name": "llvm_data_names_drop_nested_qualifiers",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 366,
+      "id": "A34-DEMANGLE-33",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170746,
+      "intro_commit": "f990a1153bc075da6da3e68394722bb11626406a",
+      "tests": [
+        {
+          "name": "llvm_rejects_stray_discriminators",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 367,
+      "id": "A34-DEMANGLE-32",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170746,
+      "intro_commit": "f990a1153bc075da6da3e68394722bb11626406a",
+      "tests": [
+        {
+          "name": "llvm_has_no_java_class_or_typeinfo_fn",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 368,
+      "id": "A34-DEMANGLE-31",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170746,
+      "intro_commit": "f990a1153bc075da6da3e68394722bb11626406a",
+      "tests": [
+        {
+          "name": "llvm_source_name_length_has_no_leading_zero",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 369,
+      "id": "A34-DEMANGLE-30",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170746,
+      "intro_commit": "f990a1153bc075da6da3e68394722bb11626406a",
+      "tests": [
+        {
+          "name": "llvm_void_parameter_list_must_end_there",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 370,
+      "id": "A34-DEMANGLE-29",
+      "ledger_status_at_selection": "fixed (regressions and MSVC crate suites verified)",
+      "introduced_at_unix": 1794170652,
+      "intro_commit": "1149d88f3fec02841b6ce87b9c6e39fc6be272bb",
+      "tests": [
+        {
+          "name": "function_pointer_variable_storage_qualifiers",
+          "files": [
+            "crates/bald-msvc-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 371,
+      "id": "A34-DEMANGLE-28",
+      "ledger_status_at_selection": "fixed (regressions and MSVC crate suites verified)",
+      "introduced_at_unix": 1794170652,
+      "intro_commit": "1149d88f3fec02841b6ce87b9c6e39fc6be272bb",
+      "tests": [
+        {
+          "name": "variable_name_space_follows_llvm",
+          "files": [
+            "crates/bald-msvc-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 372,
+      "id": "A34-DEMANGLE-27",
+      "ledger_status_at_selection": "fixed (regressions and MSVC crate suites verified)",
+      "introduced_at_unix": 1794170652,
+      "intro_commit": "1149d88f3fec02841b6ce87b9c6e39fc6be272bb",
+      "tests": [
+        {
+          "name": "malformed_function_pointers_are_rejected",
+          "files": [
+            "crates/bald-msvc-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 373,
+      "id": "A34-DEMANGLE-26",
+      "ledger_status_at_selection": "fixed (regressions and MSVC crate suites verified)",
+      "introduced_at_unix": 1794170652,
+      "intro_commit": "1149d88f3fec02841b6ce87b9c6e39fc6be272bb",
+      "tests": [
+        {
+          "name": "conversion_operator_variables_are_rejected",
+          "files": [
+            "crates/bald-msvc-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 374,
+      "id": "A34-DEMANGLE-25",
+      "ledger_status_at_selection": "fixed (regressions and MSVC crate suites verified)",
+      "introduced_at_unix": 1794170652,
+      "intro_commit": "1149d88f3fec02841b6ce87b9c6e39fc6be272bb",
+      "tests": [
+        {
+          "name": "template_integers_keep_sign_and_u64_magnitude",
+          "files": [
+            "crates/bald-msvc-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 375,
+      "id": "A34-DEMANGLE-24",
+      "ledger_status_at_selection": "fixed (regressions and MSVC crate suites verified)",
+      "introduced_at_unix": 1794170652,
+      "intro_commit": "1149d88f3fec02841b6ce87b9c6e39fc6be272bb",
+      "tests": [
+        {
+          "name": "intrinsic_function_codes_follow_llvm",
+          "files": [
+            "crates/bald-msvc-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 376,
+      "id": "A34-DEMANGLE-23",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170652,
+      "intro_commit": "1149d88f3fec02841b6ce87b9c6e39fc6be272bb",
+      "tests": [
+        {
+          "name": "intrinsic_function_spellings_follow_llvm",
+          "files": [
+            "crates/bald-msvc-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 377,
+      "id": "A34-SCRIPT-07",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170552,
+      "intro_commit": "ac85c14b16277fc6424240a6223f25ae89f94b87",
+      "tests": [
+        {
+          "name": "defined_is_false_for_unassigned_reserved_symbols",
+          "files": [
+            "crates/bald/tests/audit34_script.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 378,
+      "id": "A34-SCRIPT-06",
+      "ledger_status_at_selection": "fixed (audit34 regression passes)",
+      "introduced_at_unix": 1794170430,
+      "intro_commit": "57a9ab598098af9137893edc043965be7521faff",
+      "tests": [
+        {
+          "name": "lld_defsym_sees_its_own_name_as_defined",
+          "files": [
+            "crates/bald/tests/audit34_script.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 379,
+      "id": "A34-SCRIPT-05",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170430,
+      "intro_commit": "57a9ab598098af9137893edc043965be7521faff",
+      "tests": [
+        {
+          "name": "implicit_script_precedes_a_later_defsym_for_defined",
+          "files": [
+            "crates/bald/tests/audit34_script.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 380,
+      "id": "A34-SCRIPT-04",
+      "ledger_status_at_selection": "fixed (audit34 regression passes)",
+      "introduced_at_unix": 1794170430,
+      "intro_commit": "57a9ab598098af9137893edc043965be7521faff",
+      "tests": [
+        {
+          "name": "defsym_dot_without_a_script_defines_no_symbol",
+          "files": [
+            "crates/bald/tests/audit34_script.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 381,
+      "id": "A34-DEMANGLE-22",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_substituted_pack_expansion_in_nested_lambda",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 382,
+      "id": "A34-DEMANGLE-21",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_subobject_expressions",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 383,
+      "id": "A34-DEMANGLE-20",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_expr_primary_string_literals_and_bare_z",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 384,
+      "id": "A34-DEMANGLE-19",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_destructor_names_in_expressions",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 385,
+      "id": "A34-DEMANGLE-18",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_requires_expressions",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 386,
+      "id": "A34-DEMANGLE-17",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_typeid_expressions",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 387,
+      "id": "A34-DEMANGLE-16",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_prefix_increment_has_postfix_precedence",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 388,
+      "id": "A34-DEMANGLE-15",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_greater_than_is_always_parenthesized",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 389,
+      "id": "A34-DEMANGLE-14",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_expansions_of_non_packs_have_no_parentheses",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 390,
+      "id": "A34-DEMANGLE-13",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_literal_operators_have_a_space",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 391,
+      "id": "A34-DEMANGLE-12",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_char_array_initializers_print_as_string_literals",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 392,
+      "id": "A34-DEMANGLE-11",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_external_name_callees_keep_their_encoding",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 393,
+      "id": "A34-DEMANGLE-10",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_member_like_friends_print_friend_prefix",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 394,
+      "id": "A34-DEMANGLE-09",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_qualifiers_on_qualified_template_args_repeat",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 395,
+      "id": "A34-DEMANGLE-08",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "llvm_ctor_dtor_names_follow_the_preceding_component",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 396,
+      "id": "A34-DEMANGLE-07",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170372,
+      "intro_commit": "7de6b98469b9ead290113ac4893f4443c7f8a5b1",
+      "tests": [
+        {
+          "name": "gnu_inheriting_constructor_base_type_is_optional",
+          "files": [
+            "crates/bald-itanium-demangle/tests/audit34.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 397,
+      "id": "A34-ARGS-07",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170305,
+      "intro_commit": "0d99de611ef02f1612888c20ee953413cd9aacf8",
+      "tests": [
+        {
+          "name": "a34_args_07_force_exe_suffix_is_not_pe_only",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 398,
+      "id": "A34-ARGS-06",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170305,
+      "intro_commit": "0d99de611ef02f1612888c20ee953413cd9aacf8",
+      "tests": [
+        {
+          "name": "a34_args_06_riscv_only_option_does_not_make_x86_abbreviation_ambiguous",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 399,
+      "id": "A34-ARGS-05",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170305,
+      "intro_commit": "0d99de611ef02f1612888c20ee953413cd9aacf8",
+      "tests": [
+        {
+          "name": "a34_args_05_long_only_abbreviations_of_aliases_are_ambiguous",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "rank": 400,
+      "id": "A34-ARGS-04",
+      "ledger_status_at_selection": "fixed",
+      "introduced_at_unix": 1794170305,
+      "intro_commit": "0d99de611ef02f1612888c20ee953413cd9aacf8",
+      "tests": [
+        {
+          "name": "a34_args_04_ignored_options_consume_their_separate_value",
+          "files": [
+            "crates/bald-args/tests/audit34_args.rs"
+          ]
+        }
+      ]
+    }
+  ]
+}
