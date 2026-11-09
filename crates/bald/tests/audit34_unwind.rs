@@ -261,3 +261,35 @@ fn icf_reuse_does_not_carry_folds_across_personalities() {
     let lld = run("ld.lld");
     assert!(!lld.contains("removing identical section"), "ld.lld mode folds an LSDA section after a GNU link: {lld}");
 }
+
+/// Severity: wrong-output (low: an extra header and segment).
+/// Reference: GNU ld 2.42 and 2.44 build `.eh_frame_hdr` only for the
+/// output section named `.eh_frame`; when a script collects the input
+/// `.eh_frame` sections into another name (`.myeh : { *(.eh_frame) }`) the
+/// `.eh_frame_hdr` statement stays empty and is removed, and no
+/// `PT_GNU_EH_FRAME` is written. LLD 23 writes the header regardless.
+/// Repro: `SECTIONS { .text : {..} .eh_frame_hdr : { *(.eh_frame_hdr) }
+/// .myeh : { *(.eh_frame) } }` with `--eh-frame-hdr` → GNU: no
+/// `.eh_frame_hdr`, no `PT_GNU_EH_FRAME`; bald GNU mode: both.
+/// Offender: the GNU-mode header decision (bald-layout-unwind /
+/// bald-elf-replace-eh) keys on the input sections, not the output name.
+#[test]
+fn gnu_writes_no_eh_frame_hdr_for_a_renamed_eh_frame() {
+    let dir = scratch("renamed");
+    assemble(
+        &dir,
+        "r",
+        ".text\n.globl _start\n_start:\n.cfi_startproc\nret\n.cfi_endproc\n\
+         f:\n.cfi_startproc\nret\n.cfi_endproc\n",
+    );
+    std::fs::write(
+        dir.join("r.lds"),
+        "SECTIONS { . = 0x400000; .text : { *(.text*) } .eh_frame_hdr : { *(.eh_frame_hdr) } \
+         .myeh : { *(.eh_frame) } }\n",
+    )
+    .unwrap();
+    linked(&dir, "ld", &["r.o", "-T", "r.lds", "--eh-frame-hdr", "-o", "out"]);
+    let out = Command::new("readelf").args(["-S", "-l", "-W"]).arg(dir.join("out")).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!text.contains(".eh_frame_hdr") && !text.contains("GNU_EH_FRAME"), "{text}");
+}
