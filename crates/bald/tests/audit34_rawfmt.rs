@@ -221,8 +221,10 @@ fn raw_cursor_ignores_addressed_noload_after_noload() {
 /// --oformat binary` (`.init_array` 8 bytes, `.data` 4 bytes): `.data` at
 /// 0x701000, image 0x301004 bytes; bald's own ELF output agrees (0x701000).
 /// bald's raw image puts `.data` right after `.init_array` (0x700008, image
-/// 0x30000c bytes); without `--section-start` it matches GNU. Same for
-/// `--section-start=.tdata=`.
+/// 0x30000c bytes). The same happens without `--section-start` whenever the
+/// RELRO block cannot end on the page boundary: a 16-byte-aligned 1-byte
+/// `.init_array` sits at 0x401ff0 in both linkers, and GNU puts `.data` at
+/// 0x402000, bald at 0x401ff1. (Same for `--section-start=.tdata=`.)
 /// Offender: GNU raw-output (headerless) layout of a `--section-start`
 /// restart: the RELRO page bump is not applied.
 #[test]
@@ -233,6 +235,42 @@ fn raw_output_keeps_relro_page_after_a_moved_relro_section() {
     let image = case.out();
     assert_eq!(image.len(), 0x301004, "GNU ld 2.42/2.44: .data at 0x701000");
     assert_eq!(image[0x301000..], [5, 0, 0, 0]);
+    case.assemble(
+        "ib",
+        ".globl _start\n.text\n_start: nop\n.section .init_array,\"aw\"\n.balign 16\n.byte 9\n.data\n.byte 5\n",
+    );
+    case.link("ld", &["ib.o", "--oformat", "binary"]);
+    let image = case.out();
+    assert_eq!(image.len(), 0x2001, "GNU ld 2.42/2.44: .init_array 0x401ff0, .data 0x402000");
+    assert_eq!((image[0x1ff0], image[0x2000]), (9, 5));
+}
+
+/// Severity: wrong-output.
+/// Rule: GNU's `DATA_SEGMENT_RELRO_END` places the RELRO block so that its
+/// end — after `.tdata`, then `.tbss` aligned (a `.tbss` takes no space in
+/// the location counter) — falls on a page boundary; `.tdata` itself only
+/// needs its own alignment. GNU ld 2.42/2.44 `ld --oformat binary` with an
+/// 8-byte `.tdata` and a 64-byte-aligned `.tbss`: `.tdata` 0x401ff8,
+/// `.tbss` 0x402000 (raw image 0x2000 bytes, the `.tdata` word at offset
+/// 0x1ff8); with a 100-byte 64-aligned `.tdata` and a 4096-aligned `.tbss`:
+/// `.tdata` 0x401f80.
+/// bald rounds the block start down to the `.tbss` alignment: `.tdata`
+/// 0x401fc0 (0x401000 in the second case), so the image and every TLS
+/// offset differ.
+/// Offender: GNU raw-output RELRO placement in the built-in layout
+/// (bald-layout-builtin-reuse `gaps::layout` relro start).
+#[test]
+fn raw_output_relro_start_ignores_tbss_alignment() {
+    let case = Case::new();
+    case.assemble(
+        "tt",
+        ".globl _start\n.text\n_start: nop\n.section .tdata,\"awT\"\n.quad 0x7777777777777777\n\
+         .section .tbss,\"awT\",@nobits\n.balign 64\n.zero 100\n.data\n.byte 5\n",
+    );
+    case.link("ld", &["tt.o", "--oformat", "binary"]);
+    let image = case.out();
+    assert_eq!(image.len(), 0x2001, "GNU ld 2.42/2.44");
+    assert_eq!(image[0x1ff8..0x2000], [0x77; 8], "GNU ld 2.42/2.44: .tdata at 0x401ff8");
 }
 
 /// Severity: rejects-valid (low).
