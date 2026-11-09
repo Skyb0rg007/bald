@@ -498,3 +498,33 @@ fn elf32_crel_input_links_like_rela() {
         readelf(&["-r", "-x", ".data"], &dir.join("rela.so"))
     );
 }
+
+/// Severity: rejection (internal invariant) / wrong-output (header fields).
+/// Reference: LLD 23 treats an input section whose type happens to be
+/// `SHT_ANDROID_RELA` (0x60000002) like any other allocated section: it is
+/// copied with its own `sh_link`/`sh_entsize`, and `--pack-dyn-relocs=android`
+/// packs only the synthesized `.rela.dyn`.
+/// Repro: `.section .foo,"a",@0x60000002; .quad 1,2,3` plus one relative
+/// word, `ld.lld -shared --pack-dyn-relocs=android` → bald:
+/// "error[internal-invariant]: missing APS2 header"; without packing bald
+/// rewrites `.foo`'s `sh_link` to `.dynsym` and `sh_entsize` to 1.
+/// Offender: `bald-android-relocs/src/lib.rs` `finalize_headers` (every
+/// section of that type is parsed as APS2) and `bald-output-tail` (header
+/// fields by `sh_type`).
+#[test]
+fn lld_mode_android_typed_input_section_is_not_taken_for_the_packed_table() {
+    let dir = scratch("aps2type");
+    assemble(
+        &dir,
+        "x86_64-linux-gnu",
+        "t",
+        ".section .foo,\"a\",@0x60000002\n.quad 1,2,3\n.data\n.p2align 3\np: .quad p\n",
+    );
+    let out = link(&dir, "ld.lld", &["-shared", "--pack-dyn-relocs=android", "t.o", "-o", "t.so"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let headers = readelf(&["-S", "-W"], &dir.join("t.so"));
+    let foo: Vec<_> =
+        headers.lines().find(|line| line.contains(" .foo ")).unwrap().split_whitespace().rev().take(4).collect();
+    // Reversed `ES Flg Lk Inf Al` tail: Al, Inf, Lk, Flg.
+    assert_eq!(foo[2], "0", ".foo keeps sh_link 0: {foo:?}");
+}
