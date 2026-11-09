@@ -7,6 +7,10 @@ Frozen source: `15e53a1287db8943203a0333402ac1974db674c8`. Optimized linker SHA-
 This run **passes**. It supplements the [historical f1 qualification](historical-f1e59/validation.md),
 which remains unchanged.
 
+The [publication check](integration/publication.json) confirms that the later
+upstream merge adds only tests and documentation. All 237 qualified production
+paths and their contents remain unchanged.
+
 | Packet | Passed | Failed |
 |---|---:|---:|
 | Selected 100 | 100 | 0 |
