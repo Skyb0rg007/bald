@@ -697,7 +697,7 @@ pub fn prepare<'link>(
         Some(p) => p.headers_size,
         None => ehdr_size(arch) + phnum * phdr_size(arch),
     };
-    let builtin_execute_only = opts.execute_only && script_plan.is_none() && ordered.is_none();
+    let implicit_execute_only = opts.execute_only && ordered.is_none();
     let AssignedAddresses {
         headers_addr,
         adjusted_phnum,
@@ -764,7 +764,7 @@ pub fn prepare<'link>(
         )?,
     };
     let headers_size = adjusted_phnum.map_or(headers_size, |count| ehdr_size(arch) + count * phdr_size(arch));
-    if builtin_execute_only {
+    if implicit_execute_only && script.script_phdrs.is_none() {
         bald_layout_segments::execute_only(&mut segments, headers_size);
     }
     let phnum = adjusted_phnum.unwrap_or(phnum);
