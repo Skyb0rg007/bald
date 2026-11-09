@@ -395,7 +395,8 @@ pub fn apply_section<'link>(
         // Only branches use the cached PLT address; address fields retain S.
         if matches!(rtype, R_LARCH_B16 | R_LARCH_B21 | R_LARCH_B26 | R_LARCH_CALL30 | R_LARCH_CALL36) {
             let target = calls.address(sym, sa, a);
-            if !layout.lld && s == 0 && target.wrapping_sub_signed(a) == 0 && weak_undef() {
+            let gnu_weak = !layout.lld && s == 0 && target.wrapping_sub_signed(a) == 0 && weak_undef();
+            if gnu_weak && matches!(rtype, R_LARCH_B26 | R_LARCH_CALL30 | R_LARCH_CALL36) {
                 if rtype == R_LARCH_B26 || removed {
                     let original = if removed {
                         u32::from_le_bytes(
@@ -415,7 +416,7 @@ pub fn apply_section<'link>(
                 }
                 continue;
             }
-            let d = target.wrapping_sub(p) as i64;
+            let d = if gnu_weak { 0 } else { target.wrapping_sub(p) as i64 };
             let d = if obj.elf32 { i64::from(d as i32) } else { d };
             let in_range = match rtype {
                 R_LARCH_B16 => fits(d, 18),
