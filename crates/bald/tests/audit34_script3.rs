@@ -261,3 +261,64 @@ fn lld_sysroot_script_input_keeps_lld_separator() {
     let expected = format!("[{}//usr/lib/libsg.so]", case.dir.join("sr").display());
     assert!(dynamic.contains(&expected), "{dynamic}");
 }
+
+/// Severity: wrong-output.
+/// Rule (GNU ld 2.42 and 2.44, `ldelf_place_orphan`/`lang_insert_orphan`):
+/// orphans are placed in input order; a read-only orphan (`.foo`, `.rodata`)
+/// that follows an `.eh_frame` orphan shares the read-only hold's insertion
+/// cursor and goes after it, while a read-only orphan following a loaded note
+/// (`.interp` hold, a different cursor) is inserted straight after `.text`,
+/// ahead of the note. Under `SECTIONS { .text : {...} .bss : {...} }`:
+/// inputs `.eh_frame, .foo` give `.text .eh_frame .foo` (bald `.foo` first),
+/// `.eh_frame, .rodata` give `.text .eh_frame .rodata` (bald `.rodata` first),
+/// `.note.x, .foo` give `.text .foo .note.x` (bald `.note.x` first).
+/// Offender: crates/bald-layout-script-orphans/src/lib.rs:positions (orphans
+/// visited in output-section order and the note class sharing the text
+/// cursor).
+#[test]
+fn gnu_readonly_orphans_follow_ld_insertion_order() {
+    let case = Case::new();
+    case.write("o.ld", "SECTIONS { .text : { *(.text) } .bss : { *(.bss) } }\n");
+    let eh = ".section .eh_frame,\"a\",@unwind\n.long 0\n";
+    let foo = ".section .foo,\"a\"\n.byte 1\n";
+    let rodata = ".section .rodata,\"a\"\n.byte 1\n";
+    let note = ".section .note.x,\"a\",@note\n.long 4,0,5\n.asciz \"GNU\"\n";
+    for (parts, expected) in [
+        ([eh, foo], [".text", ".eh_frame", ".foo"]),
+        ([eh, rodata], [".text", ".eh_frame", ".rodata"]),
+        ([note, foo], [".text", ".foo", ".note.x"]),
+    ] {
+        case.assemble("a.o", &format!(".globl _start\n.text\n_start: ret\n{}{}", parts[0], parts[1]));
+        case.link("ld", &["a.o", "-T", "o.ld", "-o", "out"]);
+        let mut sections: Vec<_> =
+            case.sections("out").into_iter().filter(|(name, ..)| expected.contains(&name.as_str())).collect();
+        sections.sort_by_key(|&(_, addr, _)| addr);
+        let order: Vec<_> = sections.iter().map(|(name, ..)| name.as_str()).collect();
+        assert_eq!(order, expected, "{:?}", case.sections("out"));
+    }
+}
+
+/// Severity: wrong-output.
+/// Rule (GNU ld 2.44, lexsup.c): only `-Ttext`/`-Tdata`/`-Tbss` (and the
+/// `-T*-segment` options) name segments for `SEGMENT_START`;
+/// `--section-start=.data=ADDR` only places the section, so
+/// `SEGMENT_START("data", 0x777)` stays 0x777. bald answers 0x123000.
+/// Repro: `ld a.o -T ss.ld --section-start=.data=0x123000` with
+/// `s1 = SEGMENT_START("data", 0x777);`.
+/// Offender: crates/bald-args-script/src/lib.rs:set_address_overrides
+/// (every `.text`/`.data`/`.bss` section start becomes a segment).
+#[test]
+fn gnu_section_start_does_not_name_a_segment() {
+    let case = Case::new();
+    case.assemble("a.o", TEXT_AND_DATA);
+    case.write(
+        "ss.ld",
+        "SECTIONS { .text : { *(.text) } .data : { *(.data) } s1 = SEGMENT_START(\"data\", 0x777); }\n",
+    );
+    case.link("ld", &["a.o", "-T", "ss.ld", "--section-start=.data=0x123000", "-o", "out"]);
+    let nm = case.tool("nm", &["out"]);
+    assert!(nm.lines().any(|line| line.starts_with("0000000000000777 ") && line.ends_with(" s1")), "{nm}");
+    case.link("ld", &["a.o", "-T", "ss.ld", "-Tdata=0x123000", "-o", "out"]);
+    let nm = case.tool("nm", &["out"]);
+    assert!(nm.lines().any(|line| line.starts_with("0000000000123000 ") && line.ends_with(" s1")), "{nm}");
+}
