@@ -1,0 +1,31 @@
+# Audit 34 — GNUOPTS (GNU ld option effects on the output)
+
+Differential of bald's GNU personality against GNU ld 2.42 (native x86-64,
+i386 via `-m elf_i386`) and GNU ld 2.44 (x86-64/AArch64 cross builds, for
+`--section-ordering-file` and `--rosegment`), comparing what an option does
+to the output: dynamic tags, relocations, symbol tables, segment layout,
+instruction relaxation, and accept/refuse.
+
+| ID | Title | Severity | Location | Test | Status |
+|---|---|---|---|---|---|
+| A34-GNUOPTS-01 | `--just-symbols DIR` / `--just-symbols=DIR` (or a missing path) is read as a symbol file; GNU's `--just-symbols` shares `-R`'s code, so a directory is an rpath (`DT_RUNPATH`) | wrong-output (rejection) | `crates/bald-args-parse-a/src/elf.rs` `handle` | `crates/bald-args/tests/audit34_gnuopts.rs::a34_gnuopts_01_just_symbols_directory_is_an_rpath` | fixed |
+| A34-GNUOPTS-02 | `-z unique-symbol` renames the linker's own locals (`_DYNAMIC` → `_DYNAMIC.0`); GNU numbers only input locals | wrong-output (low) | `crates/bald-layout-assign/src/lib.rs` (`number_locals` after `metadata_locals` is appended) | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_02_unique_symbol_keeps_linker_made_local_names` | failing |
+| A34-GNUOPTS-03 | `--section-ordering-file` naming an output section the default script lacks (`.text.hot : {...}`) is accepted and creates it; GNU ld 2.44 "output section '.text.hot' must already exist" | acceptance | `crates/bald-layout-bin-ordering/src/section_order.rs` `fragment` | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_03_section_ordering_file_refuses_a_new_output_section` | failing |
+| A34-GNUOPTS-04 | `--section-ordering-file` statements outrank earlier default-script statements (`.data : { *(.text.b) }` moves code into `.data`, RWX); GNU ld 2.44 keeps first-match-in-script-order and leaves `.text.b` in `.text` | wrong-output | `crates/bald-layout-bin-ordering/src/section_order.rs` `fragment` | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_04_section_ordering_file_keeps_script_match_order` | failing |
+| A34-GNUOPTS-05 | x86-64 non-PIC `mov foo@GOTPCREL(%rip),%reg` (GOTPCRELX/REX_GOTPCRELX) relaxed to `lea`; GNU ld 2.42/2.44 write `mov $foo,%reg` | wrong-output (low) | `crates/bald-x86-got-relax/src/lib.rs` `gotpcrel_reach` | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_05_gnu_non_pic_gotpcrelx_mov_becomes_mov_immediate` | failing |
+| A34-GNUOPTS-06 | x86-64 non-PIC `R_X86_64_GOTPCRELX` `test`/binop without a REX prefix (`testl %ecx, g@GOTPCREL(%rip)`, `xorl`, `addl`, `cmpl`) not relaxed; GNU converts to the immediate form | wrong-output (low) | `crates/bald-x86-got-relax/src/lib.rs` `classify_gotpcrel` | `crates/bald-x86-got-relax/tests/audit34_gnuopts.rs::a34_gnuopts_06_gnu_relaxes_non_rex_test_and_binop` | failing |
+| A34-GNUOPTS-07 | i386 `call/jmp *f@GOT(%ebx)` (`R_386_GOT32X`) to a local function never relaxed; GNU ld 2.42 writes `addr32 call f` / `jmp f; nop` (PIE and non-PIE) | wrong-output (low) | bald's i386 GOT32X relaxation (only `mov`→`lea`) | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_07_i386_got32x_call_and_jump_become_direct` | failing |
+| A34-GNUOPTS-08 | i386 non-PIC `R_386_GOT32X` `mov`/`test`/binop (with or without base register) not turned into immediates; GNU ld 2.42 writes `mov $g`, `test $g`, `add $g` | wrong-output (low) | bald's i386 GOT32X relaxation | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_08_i386_non_pic_got32x_loads_become_immediates` | failing |
+| A34-GNUOPTS-09 | No "GNU indirect functions with DT_TEXTREL may result in a segfault at runtime" warning for a DT_TEXTREL output with loader-run IFUNC resolvers (`-pie -z notext`), so `--fatal-warnings` links | acceptance under `--fatal-warnings` | DT_TEXTREL decision (no IFUNC diagnostic) | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_09_textrel_with_ifunc_warns` | failing |
+| A34-GNUOPTS-10 | `--no-dynamic-linker` with a DSO on the line: undefined weak references keep `GLOB_DAT`/`JUMP_SLOT`/absolute dynamic relocations; GNU ld (2.42 x86-64/i386, 2.44 AArch64) resolves them to 0 | wrong-output | GNU-mode undefined-weak binding policy (ignores `--no-dynamic-linker`) | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_10_no_dynamic_linker_resolves_undefined_weak_to_zero` | failing |
+| A34-GNUOPTS-11 | `--rosegment` (GNU 2.43+) ignored: with `-z separate-code` GNU ld 2.44 makes headers+text `R E`, one `R` segment, `RW`; bald keeps four LOADs | wrong-output | `crates/bald-elf-link-options/src/lib.rs` (`rosegment` from separate-code only) | `crates/bald/tests/audit34_gnuopts.rs::a34_gnuopts_11_rosegment_merges_read_only_segments` | failing |
+
+## Notes
+
+- A34-GNUOPTS-01 fix: `-R`, `--just-symbols X` and `--just-symbols=X`
+  share one helper in the GNU personality (an existing non-directory file is
+  read for its symbols, anything else is an rpath; ld.lld's `-R` is always
+  an rpath and its `--just-symbols` always a file).
+  `crates/bald-args/tests/backlog_401_options.rs` used a missing file with
+  `--just-symbols` in GNU mode; GNU ld 2.42 reads that as an rpath ("no
+  input files"), so the test now names an existing file for `ld`.
