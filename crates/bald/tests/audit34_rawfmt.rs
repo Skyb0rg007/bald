@@ -212,3 +212,46 @@ fn raw_cursor_ignores_addressed_noload_after_noload() {
     case.link("ld", &["-T", "n.ld", "n.o", "--oformat", "binary"]);
     assert_eq!(case.out(), [0x90, 0x11, 0x11, 0x11, 0x11, 0x33, 0x33, 0x33, 0x33], "GNU ld 2.42/2.44");
 }
+
+/// Severity: wrong-output.
+/// Rule: GNU ld's raw-output layout keeps the default script's RELRO step
+/// (`DATA_SEGMENT_RELRO_END` puts `.data` on the page after the RELRO
+/// sections) also when a RELRO section is moved with `--section-start`.
+/// GNU ld 2.42/2.44 `ld ia.o --section-start=.init_array=0x700000
+/// --oformat binary` (`.init_array` 8 bytes, `.data` 4 bytes): `.data` at
+/// 0x701000, image 0x301004 bytes; bald's own ELF output agrees (0x701000).
+/// bald's raw image puts `.data` right after `.init_array` (0x700008, image
+/// 0x30000c bytes); without `--section-start` it matches GNU. Same for
+/// `--section-start=.tdata=`.
+/// Offender: GNU raw-output (headerless) layout of a `--section-start`
+/// restart: the RELRO page bump is not applied.
+#[test]
+fn raw_output_keeps_relro_page_after_a_moved_relro_section() {
+    let case = Case::new();
+    case.assemble("ia", ".globl _start\n.text\n_start: nop\n.section .init_array,\"aw\"\n.quad 0\n.data\n.long 5\n");
+    case.link("ld", &["ia.o", "--section-start=.init_array=0x700000", "--oformat", "binary"]);
+    let image = case.out();
+    assert_eq!(image.len(), 0x301004, "GNU ld 2.42/2.44: .data at 0x701000");
+    assert_eq!(image[0x301000..], [5, 0, 0, 0]);
+}
+
+/// Severity: rejects-valid (low).
+/// Rule: "TLS sections are not adjacent" is GNU ld's PT_TLS check, made
+/// while mapping sections to ELF segments; a raw image has no segments and
+/// GNU ld 2.42/2.44 write it: `ld tl.o --section-start=.tbss=0x700000
+/// --oformat binary` (`.tdata`, `.tbss`, `.data` inputs) exits 0 (the ELF
+/// output of the same link is GNU's error).
+/// bald refuses the raw link: "TLS sections are not adjacent: non-TLS
+/// section .data lies between .tdata and .tbss in memory".
+/// Offender: the TLS-adjacency check in the layout is not skipped for raw
+/// (`binary`/`ihex`/`srec`) output.
+#[test]
+fn raw_output_does_not_require_adjacent_tls_sections() {
+    let case = Case::new();
+    case.assemble(
+        "tl",
+        ".globl _start\n.text\n_start: nop\n.section .tdata,\"awT\"\n.long 7\n\
+         .section .tbss,\"awT\",@nobits\n.zero 16\n.data\n.long 5\n",
+    );
+    case.link("ld", &["tl.o", "--section-start=.tbss=0x700000", "--oformat", "binary"]);
+}
