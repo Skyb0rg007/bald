@@ -244,10 +244,8 @@ fn write_ifunc_records(
     dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) -> Result<()> {
-    // Static PIE startup reads IFUNC records from .rela.dyn without JMPREL.
-    if (irelative_in_rela_dyn(layout.arch) || !dynamic.loader && dynamic.rela_plt_sec.is_none())
-        && !layout.iplt_resolvers.is_empty()
-    {
+    // Without JMPREL, the loader (or static PIE startup) reads these from .rela.dyn.
+    if (irelative_in_rela_dyn(layout.arch) || dynamic.rela_plt_sec.is_none()) && !layout.iplt_resolvers.is_empty() {
         let Some(ifunc_sections) = layout.ifunc_sections else {
             return Ok(());
         };
