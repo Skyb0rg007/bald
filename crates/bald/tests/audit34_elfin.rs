@@ -573,17 +573,24 @@ fn a34_elfin_05_common_type_order_and_explicit_overrides() {
 fn a34_elfin_04_gnu_hidden_export_modes() {
     let t = scratch("04-matrix");
     gas(&t, &[], "hidden", &format!(".data\n.globl hd\n.hidden hd\nhd: .quad 1\n{START}"));
-    for (options, expected) in [
-        (&[][..], ("GLOBAL", "HIDDEN")),
-        (&["-E"][..], ("GLOBAL", "HIDDEN")),
-        (&["-pie"][..], ("GLOBAL", "HIDDEN")),
-        (&["-pie", "-E"][..], ("LOCAL", "DEFAULT")),
-        (&["-shared"][..], ("LOCAL", "DEFAULT")),
+    gas(&t, &[], "provider", ".data\n.globl external\nexternal: .quad 1\n");
+    linked(&t, "ld", &["-shared", "provider.o", "-o", "provider.so"]);
+    for (options, standalone, with_provider) in [
+        (&[][..], ("GLOBAL", "HIDDEN"), ("GLOBAL", "HIDDEN")),
+        (&["-E"][..], ("GLOBAL", "HIDDEN"), ("LOCAL", "DEFAULT")),
+        (&["-pie"][..], ("GLOBAL", "HIDDEN"), ("GLOBAL", "HIDDEN")),
+        (&["-pie", "-E"][..], ("LOCAL", "DEFAULT"), ("LOCAL", "DEFAULT")),
+        (&["-shared"][..], ("LOCAL", "DEFAULT"), ("LOCAL", "DEFAULT")),
     ] {
-        let mut args = vec!["hidden.o", "-o", "out"];
-        args.extend_from_slice(options);
-        linked(&t, "ld", &args);
-        let (_, bind, visibility) = symbol(&t.join("out"), false, "hd").unwrap();
-        assert_eq!((bind.as_str(), visibility.as_str()), expected, "{options:?}");
+        for (provider, expected) in [(false, standalone), (true, with_provider)] {
+            let mut args = vec!["hidden.o", "-o", "out"];
+            args.extend_from_slice(options);
+            if provider {
+                args.push("provider.so");
+            }
+            linked(&t, "ld", &args);
+            let (_, bind, visibility) = symbol(&t.join("out"), false, "hd").unwrap();
+            assert_eq!((bind.as_str(), visibility.as_str()), expected, "{options:?}, provider={provider}");
+        }
     }
 }

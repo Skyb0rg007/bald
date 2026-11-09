@@ -12,7 +12,19 @@ fn relr_split_settles_after_odd_output_bases_and_input_alignment() {
     if !available("llvm-mc") {
         return;
     }
-    for (alignment, prefix) in [(1, 0), (1, 1), (1, 2), (2, 0), (8, 0)] {
+    for (alignment, prefix, base, subalign) in [
+        (1, 0, 0x10001, None),
+        (1, 1, 0x10001, None),
+        (1, 2, 0x10001, None),
+        (2, 0, 0x10001, None),
+        (8, 0, 0x10001, None),
+        (1, 0, 0x10002, None),
+        (1, 2, 0x10002, None),
+        (8, 0, 0x10002, Some(1)),
+        (8, 0, 0x10001, Some(1)),
+        (1, 0, 0x10002, Some(2)),
+        (8, 0, 0x10002, Some(4)),
+    ] {
         let t = TestDir::new();
         let source = t.path("word.s");
         std::fs::write(&source, format!(
@@ -28,7 +40,12 @@ fn relr_split_settles_after_odd_output_bases_and_input_alignment() {
             "assemble address-sensitive word",
         );
         let script = t.path("word.ld");
-        std::fs::write(&script, "SECTIONS { .words 0x10001 : { *(.data.words) } } INSERT AFTER .data;\n").unwrap();
+        let subalign = subalign.map_or_else(String::new, |align| format!("SUBALIGN({align})"));
+        std::fs::write(
+            &script,
+            format!("SECTIONS {{ .words {base:#x} : {subalign} {{ *(.data.words) }} }} INSERT AFTER .data;\n"),
+        )
+        .unwrap();
         for reference in [std::path::PathBuf::from("/usr/bin/ld"), reference_lld_path(Flavor::LdLld)] {
             let expected = t.path("reference.so");
             output_ok(

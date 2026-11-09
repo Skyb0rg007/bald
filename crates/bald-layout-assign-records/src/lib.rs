@@ -287,11 +287,11 @@ pub fn symtab_record(symbol: Sym, name: &[u8], local: bool, lld: bool) -> (Sym, 
     symtab_record_unless(symbol, name, local, lld, || false)
 }
 
-/// GNU executables keep non-local hidden definitions global in .symtab.
+/// GNU keeps hidden definitions global unless dynamic exports localize them.
 #[inline]
-pub fn symtab_local(symbol: &Sym, name: &[u8], lld: bool, shared: bool) -> bool {
+pub fn symtab_local(symbol: &Sym, name: &[u8], lld: bool, localize_hidden: bool) -> bool {
     if !lld
-        && !shared
+        && !localize_hidden
         && matches!(symbol.st_other & 3, 1 | 2)
         && symbol.binding() != STB_LOCAL
         && name != b"_GLOBAL_OFFSET_TABLE_"

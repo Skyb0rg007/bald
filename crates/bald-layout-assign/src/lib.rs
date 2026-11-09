@@ -30,6 +30,7 @@ use rustc_hash::FxHashSet;
 pub struct AssignOptions<'a> {
     pub noinhibit_exec: bool,
     pub no_cross_refs: bool,
+    pub localize_hidden: bool,
     pub stats: bool,
     pub sections: SectionOptions<'a>,
     pub finish: FinishOptions<'a>,
@@ -631,19 +632,17 @@ pub fn assign_addresses<'link>(
         folded,
         lazy_locals: options.lazy_local_values,
     };
+    let localize_hidden = options.sections.shared || options.localize_hidden && layout.synthetic.dyn_info.is_some();
     let global_order = if options.sections.lld && prep.emit_symtab { order::indices(resolution) } else { Vec::new() };
-    let local_record =
-        |symbol: &Sym, name: &[u8]| symtab_local(symbol, name, options.sections.lld, options.sections.shared);
+    let local_record = |symbol: &Sym, name: &[u8]| symtab_local(symbol, name, options.sections.lld, localize_hidden);
     let ((global_syms, mut global_origins, local_globals), per_file) = rayon::join(
         || {
             if !prep.emit_symtab {
                 return (Vec::new(), Vec::new(), 0);
             }
-            // Specialize GNU-only symbol policies outside the record loops.
             macro_rules! compact_records {
                 ($lld:literal) => {{
-                    let local_record =
-                        |symbol: &Sym, name: &[u8]| symtab_local(symbol, name, $lld, options.sections.shared);
+                    let local_record = |symbol: &Sym, name: &[u8]| symtab_local(symbol, name, $lld, localize_hidden);
                     let visibility = |symbol, local| symtab_visibility(symbol, $lld, local);
                     match &global_records {
                         GlobalRecords::General(records) => compact_global_records(

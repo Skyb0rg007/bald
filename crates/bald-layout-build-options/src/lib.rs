@@ -148,6 +148,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         lazy_local_values: false,
         noinhibit_exec: opts.image.noinhibit_exec,
         no_cross_refs: opts.script.no_cross_refs,
+        localize_hidden: opts.dynamic.export_dynamic,
         stats: opts.stats,
         sections: bald_layout_assign_sections::SectionOptions {
             noinhibit_exec: opts.image.noinhibit_exec,
