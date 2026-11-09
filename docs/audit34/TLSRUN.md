@@ -22,7 +22,12 @@ variable through every unit and check values, alignment, cross-unit and
 cross-module `&x` equality and per-thread layout. Output kinds: non-PIE,
 PIE, static, static PIE, shared library (linked and dlopened). Extra
 dimensions: `-O0`/`-O2`, gcc and clang, `--no-relax`, `--gc-sections`,
-`-z now`, `-z noseparate-code`, `-N`/`-n`, `--no-tls-optimize` and
+`-z now`, `-z lazy`, `-z norelro`, `-z noseparate-code`,
+`-z separate-loadable-segments`, `-z max-page-size`/`common-page-size=65536`,
+`--sort-section=alignment|name`, `--hash-style=sysv`, `--no-rosegment`
+(ld.lld), `-z pack-relative-relocs` (PIE, static PIE, shared),
+`--icf=all --gc-sections` (ld.lld), clang `-flto` (LLVMgold for GNU ld),
+TLS alignment 16 KiB and 64 KiB, `-N`/`-n`, `--no-tls-optimize` and
 `--no-tls-get-addr-optimize` (ppc64), `-r` of every unit by bald (both
 modes) then the final link by every linker; TP/DTP offsets as `.data` words
 (`@tpoff`/`@dtpoff`, `@ntpoff`, `(tpoff)`/`(tlsldo)`, `@tprel`/`@dtprel`,
@@ -31,7 +36,10 @@ thread-locals by the executable under plain, `-Bsymbolic`,
 `-Bsymbolic-functions` and version-script exports; C++ `thread_local`
 (dynamic initialisation, `_ZTW`/`_ZTH`, destructors) on x86-64, AArch64 and
 RISC-V; and a random layout fuzzer (1–12 variables of random size and
-alignment up to 4096, random models per unit, 1–4 units). Targets: x86-64
+alignment up to 4096, random models per unit, 1–4 units; about 840
+programs, clang and gcc). Compilers: clang 18 for every target, gcc 13 for
+x86-64, i386, AArch64, RISC-V, ARM, ppc64le, ppc64, s390x, sparc64 and gcc
+14 for LoongArch (TLS descriptors with linker relaxation). Targets: x86-64
 (native), i386, AArch64, ARM hard-float, RISC-V 64, ppc64le, ppc64 ELFv1,
 s390x, LoongArch64 and sparc64 under qemu-user with Ubuntu glibc 2.39 cross
 sysroots. References: GNU ld 2.44 (Ubuntu cross builds; 2.42 where noted)
@@ -68,7 +76,12 @@ still bind locally in GNU ld 2.44, so only the LoongArch entry is stale.
   `R_PPC64_TPREL64` data words are off by 0x7000 in executables; GNU ld
   2.44 ppc64le IE→LE relaxation of clang `-O2` code reads 32-bit
   thread-locals as 64-bit; GNU ld 2.44 ARM with gcc `-mtls-dialect=gnu2`
-  units mixed with GD/LD units segfaults; LLD 23 static-PIE s390x
+  units mixed with GD/LD units segfaults, its lazy TLS descriptors on
+  i386 and ARM segfault under qemu, and its ARM `-z now` library reads a
+  protected thread-local's neighbour; GNU ld 2.44 x86-64 executables with
+  a 64 KiB-aligned thread-local fail to load; GNU ld 2.44 keeps
+  LoongArch `-mcmodel=extreme` TLS descriptors dynamic in executables
+  (glibc 2.39 cannot load them; bald relaxes them); LLD 23 static-PIE s390x
   segfaults; LLD 23 refuses AArch64 trad LD, x86-64 gcc large-model LD,
   LoongArch `extreme` IE (and crashes).
 - ARM `-Bsymbolic-functions`: GNU ld 2.44 binds exported thread-locals
