@@ -140,7 +140,7 @@ pub struct SharedObject<'link> {
     pub e_flags: u32,
     /// GNU_PROPERTY_AARCH64_FEATURE_1_AND for `-z gcs-report-dynamic`, else zero.
     pub aarch64_features: u32,
-    protected_storage: std::sync::OnceLock<FxHashMap<(u16, u64), &'link DsoSym<'link>>>,
+    protected_storage: std::sync::OnceLock<FxHashMap<(u16, u64), (u64, u32, bool)>>,
 }
 
 impl<'link> SharedObject<'link> {
@@ -157,23 +157,23 @@ impl<'link> SharedObject<'link> {
                 .defs
                 .values()
                 .filter(|s| !s.weak && s.protected && s.sym_type == bald_elf_types::STT_OBJECT)
-                .map(|s| ((s.shndx, s.value), *s))
+                .map(|s| ((s.shndx, s.value), (s.size, self.definition_index(s), s.protected)))
                 .collect();
             if aliases.is_empty() {
                 return aliases;
             }
             for &strong in self.defs.values().filter(|s| !s.weak && s.sym_type == bald_elf_types::STT_OBJECT) {
+                let candidate = (strong.size, self.definition_index(strong), strong.protected);
                 if let Some(previous) = aliases.get_mut(&(strong.shndx, strong.value))
-                    && (strong.size, self.definition_index(strong)) >= (previous.size, self.definition_index(previous))
+                    && candidate >= *previous
                 {
-                    *previous = strong;
+                    *previous = candidate;
                 }
             }
             aliases
         });
-        aliases.get(&(symbol.shndx, symbol.value)).is_some_and(|alias| alias.protected)
+        aliases.get(&(symbol.shndx, symbol.value)).is_some_and(|alias| alias.2)
     }
-
     /// A copy with `defs` in place of this library's definitions, sparing
     /// the clone of a large table that is about to be filtered.
     pub fn with_defs(&self, defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>) -> Self {
