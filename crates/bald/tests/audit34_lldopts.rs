@@ -418,3 +418,46 @@ fn lld_shuffle_sections_applies_under_a_script() {
     let order = symbols_by_address(&dir.join("t"));
     assert_eq!(order, ["_start", "f5", "f4", "f3", "f2", "f1", "f0"], "order {order:?}");
 }
+
+/// Severity: wrong-output (RELRO data placed before the code, in the
+/// headers' segment, which becomes writable).
+/// Reference: LLD 23 keeps its usual order when an input brings a NOBITS
+/// RELRO section (`.bss.rel.ro`): `.rodata`, `.text`, then the RELRO run
+/// `.data.rel.ro .bss.rel.ro .relro_padding`, then `.data`; the ELF and
+/// program headers stay in the first, read-only LOAD.
+/// Repro: `.rodata`, `.data.rel.ro`, `.bss.rel.ro` (`@nobits`), `.data`
+/// inputs → `ld.lld t.o` → bald places `.data.rel.ro .bss.rel.ro` first, in
+/// an RW LOAD at the image base that also maps the headers, ahead of
+/// `.text` (also with `-pie`/`-shared`).
+/// The same happens to a writable-executable input (`.wx`, `"awx"`): LLD
+/// places it after `.text`, before `.data`; bald puts it ahead of `.text`.
+/// Offender: `bald-layout-builtin-order/src/lib.rs` `sort_lld` (the
+/// RELRO-tail branch keys the RELRO group with rank `30`, and the WAX
+/// branch sets `key.0 = 27`, while every other section's key is
+/// `small_rank`'s `rank * 4`, so both sort ahead of the code).
+#[test]
+fn lld_nobits_relro_input_keeps_relro_after_text() {
+    let dir = scratch("bssrelro");
+    assemble(
+        &dir,
+        "t",
+        ".globl _start\n_start: ret\n.section .rodata,\"a\"\n.quad 4\n.section .data.rel.ro,\"aw\"\n.quad 6\n\
+         .section .bss.rel.ro,\"aw\",@nobits\n.zero 8\n.data\n.quad 1\n",
+    );
+    for flags in [&[][..], &["-pie"][..]] {
+        let mut args = vec!["t.o", "-o", "t"];
+        args.extend_from_slice(flags);
+        linked(&dir, &args);
+        let sections = alloc_sections(&dir.join("t"));
+        let at = |name: &str| sections.iter().find(|(n, _)| n == name).map(|(_, a)| *a).unwrap();
+        assert!(at(".text") < at(".data.rel.ro"), "{flags:?}: RELRO before code: {sections:?}");
+        let headers = tool("llvm-readelf", &["-l", "-W"], &dir.join("t"));
+        let first = headers.lines().find(|line| line.trim_start().starts_with("LOAD")).unwrap();
+        assert!(!first.contains("RW"), "{flags:?}: first LOAD is writable: {first}");
+    }
+    assemble(&dir, "w", ".globl _start\n_start: ret\n.section .wx,\"awx\"\n.quad 6\n.data\n.quad 1\n");
+    linked(&dir, &["w.o", "-o", "w"]);
+    let sections = alloc_sections(&dir.join("w"));
+    let at = |name: &str| sections.iter().find(|(n, _)| n == name).map(|(_, a)| *a).unwrap();
+    assert!(at(".text") < at(".wx"), "writable code before .text: {sections:?}");
+}
