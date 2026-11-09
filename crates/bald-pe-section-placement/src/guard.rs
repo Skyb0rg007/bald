@@ -3,18 +3,22 @@ use bald_coff::CoffObject;
 use bald_pe_comdat::Comdat;
 use bald_pe_write_plan::Placement;
 use bald_pe_write_types::InputSectionRef;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 pub(super) fn aligned(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
     roles: &[Vec<Option<Comdat<'_>>>],
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
-) -> FxHashSet<InputSectionRef> {
+) -> Vec<Vec<bool>> {
     let mut unresolved = FxHashMap::default();
-    let mut result = FxHashSet::default();
+    let mut result: Vec<Vec<bool>> = objects.iter().map(|object| vec![false; object.sections.len()]).collect();
     for (oi, object) in objects.iter().enumerate() {
-        let cfg = object.symbols.iter().any(|s| object.symbol_name(s) == b"@feat.00" && s.value & 0x800 != 0);
+        let cfg = object.symbols.iter().any(|s| {
+            s.value & 0x800 != 0
+                && (s.name_raw == *b"@feat.00"
+                    || s.name_len == 8 && s.long_name_offset().is_some() && object.symbol_name(s) == b"@feat.00")
+        });
         for (si, section) in object.sections.iter().enumerate() {
             if cfg {
                 if object.section_name_at(si) != b".gfids$y" {
@@ -51,7 +55,8 @@ pub(super) fn aligned(
                 if let Some((target, function)) = target {
                     if (explicit || function) && !placements[target.object().index()][target.section().index()].dropped
                     {
-                        result.insert(folds.get(&target).copied().unwrap_or(target));
+                        let target = folds.get(&target).copied().unwrap_or(target);
+                        result[target.object().index()][target.section().index()] = true;
                     }
                 }
             };
@@ -87,7 +92,8 @@ pub(super) fn aligned(
                 }
                 unresolved.remove(name);
                 if explicit || symbol.sym_type & 0x30 == 0x20 {
-                    result.insert(folds.get(&target).copied().unwrap_or(target));
+                    let target = folds.get(&target).copied().unwrap_or(target);
+                    result[target.object().index()][target.section().index()] = true;
                 }
             }
         }

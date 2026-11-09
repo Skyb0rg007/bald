@@ -56,7 +56,10 @@ pub fn reserve(objects: &[CoffObject<'_>], prepared: &mut Prepared<'_>, opts: &P
             let features = object
                 .symbols
                 .iter()
-                .filter(|s| object.symbol_name(s) == b"@feat.00")
+                .filter(|s| {
+                    s.name_raw == *b"@feat.00"
+                        || s.name_len == 8 && s.long_name_offset().is_some() && object.symbol_name(s) == b"@feat.00"
+                })
                 .fold(0, |features, s| features | s.value);
             let (cf, ehcont) = (features & 0x800 != 0, features & 0x4000 != 0);
             if opts.safe_seh {
