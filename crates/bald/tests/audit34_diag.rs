@@ -26,11 +26,15 @@ fn driver(dir: &Path, name: &str) -> PathBuf {
 /// Assemble x86-64 `source`, marking the stack non-executable as GNU as
 /// does by default (so no "missing .note.GNU-stack" warning interferes).
 fn assemble(dir: &Path, name: &str, source: &str) -> PathBuf {
+    assemble_for(dir, "x86_64-linux-gnu", name, source)
+}
+
+fn assemble_for(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
     let src = dir.join(format!("{name}.s"));
     std::fs::write(&src, format!("{source}\n.section .note.GNU-stack,\"\",@progbits\n")).unwrap();
     let obj = dir.join(format!("{name}.o"));
     let out = Command::new("llvm-mc")
-        .args(["-filetype=obj", "-triple", "x86_64-linux-gnu"])
+        .args(["-filetype=obj", "-triple", triple])
         .arg(&src)
         .arg("-o")
         .arg(&obj)
@@ -301,4 +305,75 @@ fn lld_noinhibit_exec_writes_the_output_through_a_tls_attribute_mismatch() {
     assemble(&dir, "c", ".comm x,8,8\n");
     assemble(&dir, "tl", ".section .tbss,\"awT\",@nobits\n.globl x\nx: .zero 8\n");
     assert_links(&dir, "ld.lld", &["s.o", "c.o", "tl.o", "--noinhibit-exec", "-o", "out"]);
+}
+
+/// Severity: rejection (both personalities).
+/// Reference: GNU ld 2.42 and LLD 23 both let `--noinhibit-exec` write the
+/// output past an input of the wrong machine: GNU prints "i386 architecture
+/// of input file `i3.o' is incompatible with i386:x86-64 output", LLD
+/// "warning: i3.o is incompatible with s.o", and both exit 0 with the
+/// output written. bald fails "object machine 3 (ELFCLASS32) does not match
+/// the link's architecture X86_64" in either personality.
+/// Repro: `printf '.globl g\ng: ret\n' | as --32 -o i3.o; ld s.o i3.o --noinhibit-exec -o x` → GNU/LLD rc 0; bald rc 1.
+/// Offending code: `crates/bald-elf-link-options/src/lib.rs` (machine check is unconditional).
+#[test]
+fn noinhibit_exec_writes_the_output_past_an_incompatible_input() {
+    let dir = scratch("noinhibit-incompatible");
+    assemble(&dir, "s", START_STACK);
+    assemble_for(&dir, "i386-linux-gnu", "i3", ".globl g\ng: ret\n");
+    for flavor in ["ld", "ld.lld"] {
+        assert_links(&dir, flavor, &["s.o", "i3.o", "--noinhibit-exec", "-o", "out"]);
+    }
+}
+
+/// Severity: rejection (GNU mode), low.
+/// Reference: GNU ld's `--no-warn-mismatch` ("Normally ld will give an
+/// error if you try to link together input files that are mismatched for
+/// some reason, perhaps because they have been compiled for different
+/// processors ... This option tells ld that it should silently permit such
+/// possible errors") makes GNU ld 2.42 link an i386 object into an x86-64
+/// output silently (rc 0). bald refuses the machine mismatch (its
+/// `--no-warn-mismatch` covers RISC-V float ABIs only). LLD 23 still
+/// refuses; ld.lld mode is right.
+/// Repro: `ld sg.o i3.o --no-warn-mismatch -o x` → GNU rc 0; bald rc 1.
+/// Offending code: `crates/bald-elf-link-options/src/lib.rs` (machine check ignores `--no-warn-mismatch`).
+#[test]
+fn gnu_no_warn_mismatch_permits_a_mismatched_machine() {
+    let dir = scratch("gnu-no-warn-mismatch-machine");
+    assemble(&dir, "s", START_STACK);
+    assemble_for(&dir, "i386-linux-gnu", "i3", ".globl g\ng: ret\n");
+    assert_links(&dir, "ld", &["s.o", "i3.o", "--no-warn-mismatch", "-o", "out"]);
+}
+
+/// Severity: rejection (ld.lld mode).
+/// Reference: LLD 23 reports "section type mismatch for .xx" (an OS-specific
+/// type next to SHT_PROGBITS) with `errorOrWarn`; `--noinhibit-exec` makes
+/// it a warning and the output is written (rc 0). bald as ld.lld fails.
+/// Repro: `.section .xx,"a",@0x6fffff00` in y1.o, `.section .xx,"a",@progbits` in y2.o;
+/// `ld.lld s.o y1.o y2.o --noinhibit-exec -o x` → LLD rc 0; bald rc 1.
+/// Offending code: `crates/bald-elf-section-contracts/src/lib.rs` `validate_lld` (`section type mismatch` `bail!`).
+#[test]
+fn lld_noinhibit_exec_writes_the_output_through_a_section_type_mismatch() {
+    let dir = scratch("lld-noinhibit-type-mismatch");
+    assemble(&dir, "s", START_STACK);
+    assemble(&dir, "y1", ".section .xx,\"a\",@0x6fffff00\n.quad 1\n");
+    assemble(&dir, "y2", ".section .xx,\"a\",@progbits\n.quad 2\n");
+    assert_links(&dir, "ld.lld", &["s.o", "y1.o", "y2.o", "--noinhibit-exec", "-o", "out"]);
+}
+
+/// Severity: rejection (ld.lld mode).
+/// Reference: LLD 23 reports "version script assignment of 'V1' to symbol
+/// 'nothere' failed: symbol not defined" with `errorOrWarn`; under
+/// `--noinhibit-exec` it is a warning and the library is written (rc 0).
+/// bald as ld.lld fails "version script assigns version to undefined
+/// symbol `nothere`".
+/// Repro: `echo 'V1 { global: f; nothere; local: *; };' > v.map; ld.lld -shared f.o --version-script v.map --noinhibit-exec -o x`
+/// → LLD rc 0; bald rc 1.
+/// Offending code: `crates/bald-layout-version-checks/src/lib.rs` (unconditional error).
+#[test]
+fn lld_noinhibit_exec_writes_the_output_through_an_undefined_version_script_symbol() {
+    let dir = scratch("lld-noinhibit-undefined-version");
+    assemble(&dir, "f", ".globl f\nf: ret\n");
+    std::fs::write(dir.join("v.map"), "V1 { global: f; nothere; local: *; };\n").unwrap();
+    assert_links(&dir, "ld.lld", &["-shared", "f.o", "--version-script", "v.map", "--noinhibit-exec", "-o", "out"]);
 }
