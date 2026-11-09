@@ -634,42 +634,50 @@ pub fn assign_addresses<'link>(
     let global_order = if options.sections.lld && prep.emit_symtab { order::indices(resolution) } else { Vec::new() };
     let local_record =
         |symbol: &Sym, name: &[u8]| symtab_local(symbol, name, options.sections.lld, options.sections.shared);
-    let visibility = |symbol, local| symtab_visibility(symbol, options.sections.lld, local);
     let ((global_syms, mut global_origins, local_globals), per_file) = rayon::join(
         || {
             if !prep.emit_symtab {
                 return (Vec::new(), Vec::new(), 0);
             }
-            match &global_records {
-                GlobalRecords::General(records) => compact_global_records(
-                    &order::records(records, &global_order),
-                    prep.record_origins,
-                    |record| local_record(&record.symbol, record.name),
-                    |record, is_local| {
-                        let symbol = symtab_record_unless(
-                            visibility(record.symbol, is_local),
-                            record.name,
-                            is_local,
-                            versions,
-                            || {
-                                resolution.lookup_idx(record.name).is_some_and(|id| {
-                                    matches!(
-                                        resolution.globals[id.index()].def,
-                                        Definition::Absolute { .. } | Definition::LinkerDefined
-                                    ) || resolution.is_defsym_alias(id)
-                                })
+            // Specialize GNU-only symbol policies outside the record loops.
+            macro_rules! compact_records {
+                ($lld:literal) => {{
+                    let local_record =
+                        |symbol: &Sym, name: &[u8]| symtab_local(symbol, name, $lld, options.sections.shared);
+                    let visibility = |symbol, local| symtab_visibility(symbol, $lld, local);
+                    match &global_records {
+                        GlobalRecords::General(records) => compact_global_records(
+                            &order::records(records, &global_order),
+                            prep.record_origins,
+                            |record| local_record(&record.symbol, record.name),
+                            |record, is_local| {
+                                let symbol = symtab_record_unless(
+                                    visibility(record.symbol, is_local),
+                                    record.name,
+                                    is_local,
+                                    versions,
+                                    || {
+                                        resolution.lookup_idx(record.name).is_some_and(|id| {
+                                            matches!(
+                                                resolution.globals[id.index()].def,
+                                                Definition::Absolute { .. } | Definition::LinkerDefined
+                                            ) || resolution.is_defsym_alias(id)
+                                        })
+                                    },
+                                );
+                                (symbol, record.origin)
                             },
-                        );
-                        (symbol, record.origin)
-                    },
-                ),
-                GlobalRecords::Fast(records) => compact_global_records(
-                    &order::records(records, &global_order),
-                    false,
-                    |record| local_record(&record.symbol, record.name),
-                    |r, local| (symtab_record(visibility(r.symbol, local), r.name, local, false), None),
-                ),
+                        ),
+                        GlobalRecords::Fast(records) => compact_global_records(
+                            &order::records(records, &global_order),
+                            false,
+                            |record| local_record(&record.symbol, record.name),
+                            |r, local| (symtab_record(visibility(r.symbol, local), r.name, local, false), None),
+                        ),
+                    }
+                }};
             }
+            if options.sections.lld { compact_records!(true) } else { compact_records!(false) }
         },
         || build_file_symbols(&file_symbol_context),
     );

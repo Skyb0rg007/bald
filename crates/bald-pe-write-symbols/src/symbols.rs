@@ -486,6 +486,11 @@ fn collect_commons<'a>(
     max_align: u64,
     gnu_ld: bool,
 ) -> Vec<(&'a [u8], u64, u64)> {
+    // The LLD chronology proof needs preceding strong definitions only when
+    // a COMMON exists. Preserve the ordinary one-pass, allocation-free return.
+    if !gnu_ld && !objects.iter().any(|object| object.symbols.iter().any(|symbol| symbol.common_size().is_some())) {
+        return Vec::new();
+    }
     let mut commons: Vec<(&[u8], u64, u64)> = Vec::new();
     let mut indices: FxHashMap<&[u8], usize> = FxHashMap::default();
     let mut strong = FxHashSet::default();
