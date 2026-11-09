@@ -422,3 +422,68 @@ fn a34_gnuopts_16_plt_sec_precedes_text() {
     };
     assert!(addr(".plt.sec") < addr(".text"), "{sections}");
 }
+
+/// Severity: wrong-output (low: extra dynamic TLS slots and a
+/// `__tls_get_addr` call where GNU ld uses the initial-exec slot).
+/// Reference: GNU ld's x86-64 back end merges the TLS access models of a
+/// symbol over the whole link (elf64-x86-64.c `elf_x86_64_scan_relocs`: "If
+/// a TLS symbol is accessed using IE at least once, there is no point to use
+/// dynamic model for it") and then relaxes its GD and TLSDESC sequences to
+/// IE, even in a shared library. GNU ld 2.42 `-shared` with one object using
+/// `tv@tlsgd`/`tv2@tlsdesc` and another `tv@gottpoff`/`tv2@gottpoff` (either
+/// order): only `R_X86_64_TPOFF64 tv`, `R_X86_64_TPOFF64 tv2`; the GD code is
+/// rewritten to `mov %fs:0,%rax; add tv@gottpoff(%rip),%rax`.
+/// Repro: `ld -shared gd.o ie.o libtga.so` → bald also `R_X86_64_DTPMOD64
+/// tv`, `R_X86_64_DTPOFF64 tv`, `R_X86_64_TLSDESC tv2`, GD code kept.
+/// Offender: x86-64 TLS model selection in the relocation scan (GD/DESC→IE
+/// only in executables).
+#[test]
+fn a34_gnuopts_17_shared_gd_relaxes_to_ie_when_ie_is_used() {
+    let dir = scratch("tlsie");
+    assemble(&dir, "t", ".globl __tls_get_addr\n.type __tls_get_addr,@function\n__tls_get_addr: ret\n");
+    linked(&dir, &["-shared", "t.o", "-soname", "libtga.so", "-o", "libtga.so"]);
+    assemble(
+        &dir,
+        "gd",
+        ".globl f\nf:\n .byte 0x66\n leaq tv@tlsgd(%rip), %rdi\n .value 0x6666\n rex64 call __tls_get_addr@PLT\n leaq tv2@tlsdesc(%rip), %rax\n call *tv2@tlscall(%rax)\n ret\n",
+    );
+    assemble(
+        &dir,
+        "ie",
+        ".globl g\ng: movq tv@gottpoff(%rip), %rax\n movq tv2@gottpoff(%rip), %rax\n ret\n.section .tdata,\"awT\",@progbits\n.globl tv, tv2\ntv: .long 1\ntv2: .long 2\n",
+    );
+    linked(&dir, &["-shared", "gd.o", "ie.o", "libtga.so", "-o", "out"]);
+    let relocs = tool("llvm-readelf", &["-r", "-W"], &dir.join("out"));
+    assert!(!relocs.contains("DTPMOD64") && !relocs.contains("TLSDESC"), "{relocs}");
+}
+
+/// Severity: wrong-output (fragment symbols missing; sort ignored).
+/// Reference: GNU ld 2.44 parses `--section-ordering-file` statements as
+/// linker-script output-section bodies and inserts them whole: symbol
+/// assignments in them are defined (`.text : { hs = .; *(.text.d) he = .; }`
+/// gives `hs`/`he` around `.text.d`) and sorting keywords apply
+/// (`.text : { *(SORT(.text.*)) }` orders `.text.a .text.b .text.c`).
+/// Repro: `printf '.text : { hs = .; *(.text.d) he = .; }\n' > o.txt; ld
+/// --section-ordering-file o.txt a.o; nm a.out` → GNU `hs`/`he` defined;
+/// bald neither (and `SORT(...)` keeps input order).
+/// Offender: bald-layout-bin-ordering/src/section_order.rs `fragment` /
+/// `FragmentRanks`, which keep only the fragments' input patterns as ranks.
+#[test]
+fn a34_gnuopts_18_section_ordering_fragment_assignments_and_sorting() {
+    let dir = scratch("ordfrag");
+    assemble(
+        &dir,
+        "a",
+        ".globl _start\n_start: ret\n.section .text.c,\"ax\"\n.globl tc\ntc: ret\n.section .text.a,\"ax\"\n.globl ta\nta: ret\n.section .text.b,\"ax\"\n.globl tb\ntb: ret\n",
+    );
+    std::fs::write(dir.join("o.txt"), ".text : { hs = .; *(.text.a) he = .; }\n").unwrap();
+    linked(&dir, &["--section-ordering-file", "o.txt", "a.o", "-o", "out"]);
+    let syms = tool("llvm-nm", &[], &dir.join("out"));
+    assert!(syms.lines().any(|l| l.ends_with(" hs")) && syms.lines().any(|l| l.ends_with(" he")), "{syms}");
+    std::fs::write(dir.join("s.txt"), ".text : { *(SORT(.text.*)) }\n").unwrap();
+    linked(&dir, &["--section-ordering-file", "s.txt", "a.o", "-o", "out2"]);
+    let syms = tool("llvm-nm", &["-n"], &dir.join("out2"));
+    let order: Vec<&str> =
+        syms.lines().filter_map(|l| l.split_whitespace().nth(2)).filter(|n| matches!(*n, "ta" | "tb" | "tc")).collect();
+    assert_eq!(order, ["ta", "tb", "tc"], "{syms}");
+}
