@@ -160,7 +160,7 @@ pub fn build_dynamic_shape(
         toc_base,
     } = inputs::collect(files, dsos, access.get(), outsecs, (placements, folds), opts.scan, pre)?;
     let lazy_tlsdesc = opts.output.lazy_tlsdesc(got.tlsdesc_count);
-    got.size += 8 * u64::from(lazy_tlsdesc != 0);
+    got.separate_tlsdesc(lazy_tlsdesc != 0);
     let auth_records = if let Some(sites) = auth_data_sites.as_deref() {
         bald_pauth_data::count(
             bald_pauth_data::Binding {

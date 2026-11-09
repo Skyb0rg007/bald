@@ -176,6 +176,7 @@ pub fn configure_plt_relocations(
         Arch::Ppc64V1 => bald_elf_ppc64::v1_got_plt_size(plt_count),
         _ => (arch.got_plt_reserved() + plt_count) * word,
     };
+    section.size += protection.tlsdesc_count * 2 * word;
     section.set_generated_alignment(payload_alignment);
     PltLayout {
         relocations: Some(rela_plt),

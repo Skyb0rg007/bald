@@ -347,7 +347,7 @@ pub fn prepare<'link>(
         }
     }
     let DynShape {
-        got,
+        mut got,
         iplt,
         abs64_sites,
         auth_data_sites,
@@ -837,6 +837,16 @@ pub fn prepare<'link>(
     } else {
         got_addr + got.ppc32_base
     };
+    if let Some(dynamic) = dyn_info.as_ref()
+        && let Some(plt) = dynamic.layout.plt.entries().filter(|plt| plt.tlsdesc)
+    {
+        let prefix =
+            block_bases.linker_contents.iter().find(|(id, _, _)| *id == plt.got).map_or(0, |(_, start, _)| *start);
+        let descriptors = outsecs[plt.got].addr
+            + prefix
+            + (arch.got_plt_reserved() + dynamic.metadata.plt_syms.len() as u64) * got.word;
+        got.relocate_tlsdesc(descriptors.wrapping_sub(got_addr));
+    }
     let iplt_addr =
         ifunc_sections.map(|sections| outsecs[sections.iplt].addr | u64::from(metadata.arm_thumb(arch))).unwrap_or(0);
     let igot_addr = ifunc_sections.map(|sections| outsecs[sections.igot].addr).unwrap_or(0);

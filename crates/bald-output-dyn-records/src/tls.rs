@@ -32,7 +32,7 @@ pub fn write(
     }
     let tls_base = layout.tls_base;
     for &(entry, got_offset) in &layout.got.entries {
-        let address = layout.got_addr + got_offset;
+        let address = layout.got_addr.wrapping_add(got_offset);
         match entry {
             GotEntry::TpOff(_) | GotEntry::TpOffAt(..) | GotEntry::NegTpOff(_) => {
                 let (target, addend) = if let GotEntry::NegTpOff(target) = entry {
@@ -150,7 +150,7 @@ pub fn write_lazy(
             layout.put(
                 out,
                 &mut offset,
-                descriptor(resolution, layout, dynamic, target, layout.got_addr + got_offset, false),
+                descriptor(resolution, layout, dynamic, target, layout.got_addr.wrapping_add(got_offset), false),
             )?;
         }
     }
