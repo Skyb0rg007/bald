@@ -1,0 +1,463 @@
+//! Round-34 audit (COFFIN): how lld-link (and the `ld.lld` MinGW driver)
+//! read unusual COFF input constructs, compared with LLD 23.1.1. The objects
+//! are written byte by byte below, so the tests need no assembler.
+#![cfg(target_os = "linux")]
+
+use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_section, read_u32};
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+const AMD64: u16 = 0x8664;
+const I386: u16 = 0x14c;
+const REL32: u16 = 4;
+const EXTERNAL: u8 = 2;
+const STATIC: u8 = 3;
+const FUNCTION_CLASS: u8 = 101;
+const WEAK_EXTERNAL: u8 = 105;
+const TEXT: u32 = 0x6050_0020;
+const DATA: u32 = 0xC030_0040;
+
+/// A COFF object built record by record.
+struct Coff {
+    machine: u16,
+    sections: Vec<([u8; 8], u32, Vec<u8>, Vec<(u32, u32, u16)>)>,
+    symbols: Vec<[u8; 18]>,
+    strings: Vec<u8>,
+}
+
+impl Coff {
+    fn new(machine: u16) -> Self {
+        Coff { machine, sections: Vec::new(), symbols: Vec::new(), strings: Vec::new() }
+    }
+    /// Add a section; relocations are `(offset, symbol index, type)`.
+    fn section(&mut self, name: &str, chars: u32, data: &[u8], relocs: &[(u32, u32, u16)]) -> i16 {
+        let mut raw = [0u8; 8];
+        raw[..name.len()].copy_from_slice(name.as_bytes());
+        self.sections.push((raw, chars, data.to_vec(), relocs.to_vec()));
+        self.sections.len() as i16
+    }
+    /// Add a symbol with `aux` records; returns its index.
+    fn symbol(&mut self, name: &str, value: u32, section: i16, ty: u16, class: u8, aux: &[[u8; 18]]) -> u32 {
+        let index = self.symbols.len() as u32;
+        let mut record = [0u8; 18];
+        if name.len() <= 8 {
+            record[..name.len()].copy_from_slice(name.as_bytes());
+        } else {
+            let offset = 4 + self.strings.len() as u32;
+            self.strings.extend_from_slice(name.as_bytes());
+            self.strings.push(0);
+            record[4..8].copy_from_slice(&offset.to_le_bytes());
+        }
+        record[8..12].copy_from_slice(&value.to_le_bytes());
+        record[12..14].copy_from_slice(&section.to_le_bytes());
+        record[14..16].copy_from_slice(&ty.to_le_bytes());
+        record[16] = class;
+        record[17] = aux.len() as u8;
+        self.symbols.push(record);
+        self.symbols.extend_from_slice(aux);
+        index
+    }
+    /// A weak external `name` falling back to symbol `tag` with search
+    /// characteristic `search` (3 = ALIAS, 4 = ANTI_DEPENDENCY).
+    fn weak(&mut self, name: &str, tag: u32, search: u32) -> u32 {
+        let mut aux = [0u8; 18];
+        aux[..4].copy_from_slice(&tag.to_le_bytes());
+        aux[4..8].copy_from_slice(&search.to_le_bytes());
+        self.symbol(name, 0, 0, 0, WEAK_EXTERNAL, &[aux])
+    }
+    fn bytes(&self) -> Vec<u8> {
+        let mut offset = 20 + 40 * self.sections.len();
+        let mut headers = Vec::new();
+        let mut body = Vec::new();
+        for (name, chars, data, relocs) in &self.sections {
+            let data_at = if data.is_empty() { 0 } else { offset + body.len() };
+            body.extend_from_slice(data);
+            let relocs_at = if relocs.is_empty() { 0 } else { offset + body.len() };
+            for &(at, symbol, kind) in relocs {
+                body.extend_from_slice(&at.to_le_bytes());
+                body.extend_from_slice(&symbol.to_le_bytes());
+                body.extend_from_slice(&kind.to_le_bytes());
+            }
+            headers.extend_from_slice(name);
+            for field in [0, 0, data.len(), data_at, relocs_at, 0] {
+                headers.extend_from_slice(&(field as u32).to_le_bytes());
+            }
+            headers.extend_from_slice(&(relocs.len() as u16).to_le_bytes());
+            headers.extend_from_slice(&0u16.to_le_bytes());
+            headers.extend_from_slice(&chars.to_le_bytes());
+        }
+        offset += body.len();
+        let mut file = Vec::new();
+        file.extend_from_slice(&self.machine.to_le_bytes());
+        file.extend_from_slice(&(self.sections.len() as u16).to_le_bytes());
+        file.extend_from_slice(&0u32.to_le_bytes());
+        file.extend_from_slice(&(offset as u32).to_le_bytes());
+        file.extend_from_slice(&(self.symbols.len() as u32).to_le_bytes());
+        file.extend_from_slice(&[0; 4]);
+        file.extend_from_slice(&headers);
+        file.extend_from_slice(&body);
+        for symbol in &self.symbols {
+            file.extend_from_slice(symbol);
+        }
+        file.extend_from_slice(&(4 + self.strings.len() as u32).to_le_bytes());
+        file.extend_from_slice(&self.strings);
+        file
+    }
+    fn write(&self, t: &P, name: &str) -> PathBuf {
+        let path = t.path(name);
+        std::fs::write(&path, self.bytes()).unwrap();
+        path
+    }
+}
+
+/// A function definition auxiliary record (TotalSize `size`).
+fn function_aux(size: u32) -> [u8; 18] {
+    let mut aux = [0u8; 18];
+    aux[4..8].copy_from_slice(&size.to_le_bytes());
+    aux
+}
+
+/// Run bald as lld-link on `inputs` (entry `main`, console, no default
+/// libraries) writing `out`, plus `extra`.
+fn lld_link(t: &P, out: &str, inputs: &[&Path], extra: &[&str]) -> (Output, PathBuf) {
+    let image = t.path(out);
+    let output = bald_as_lld_link(t.dir.path())
+        .env("BALD_CACHE", "0")
+        .current_dir(t.dir.path())
+        .args(["/entry:main", "/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", image.display()))
+        .args(inputs)
+        .args(extra)
+        .output()
+        .unwrap();
+    (output, image)
+}
+
+fn linked(t: &P, out: &str, inputs: &[&Path], extra: &[&str]) -> PathBuf {
+    let (output, image) = lld_link(t, out, inputs, extra);
+    assert!(output.status.success(), "bald lld-link failed: {}", String::from_utf8_lossy(&output.stderr));
+    image
+}
+
+/// The image RVAs `lea rax, [rip+X]` instructions (7 bytes each, from the
+/// start of `.text`) address.
+fn lea_targets(image: &Path, count: usize) -> Vec<u64> {
+    let (rva, text) = pe_section(image, b".text");
+    (0..count)
+        .map(|i| {
+            let disp = i32::from_le_bytes(text[7 * i + 3..7 * i + 7].try_into().unwrap());
+            (rva as i64 + 7 * (i as i64 + 1) + i64::from(disp)) as u64
+        })
+        .collect()
+}
+
+/// The names in the image's COFF symbol table, in table order.
+fn image_symbol_names(image: &Path) -> Vec<String> {
+    let file = std::fs::read(image).unwrap();
+    let coff = read_u32(&file, 0x3c) as usize + 4;
+    let table = read_u32(&file, coff + 8) as usize;
+    let count = read_u32(&file, coff + 12) as usize;
+    assert!(table != 0, "no COFF symbol table");
+    let strings = table + 18 * count;
+    let mut names = Vec::new();
+    let mut index = 0;
+    while index < count {
+        let record = &file[table + 18 * index..table + 18 * index + 18];
+        let name = if record[..4] == [0; 4] {
+            let at = strings + read_u32(record, 4) as usize;
+            let end = file[at..].iter().position(|&byte| byte == 0).unwrap();
+            file[at..at + end].to_vec()
+        } else {
+            record[..8].iter().copied().take_while(|&byte| byte != 0).collect()
+        };
+        names.push(String::from_utf8(name).unwrap());
+        index += 1 + usize::from(record[17]);
+    }
+    names
+}
+
+/// `main: call a; ret`, plus `d1` (at 5) and a weak external `a` -> `d1`.
+fn weak_caller(t: &P, name: &str, fallback: &str) -> PathBuf {
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0xe8, 0, 0, 0, 0, 0xc3, 0xc3, 0xc3], &[(1, 2, REL32)]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    let fallback_index = object.symbol(fallback, 5, 1, 0, EXTERNAL, &[]);
+    object.weak("a", fallback_index, 3);
+    object.write(t, name)
+}
+
+/// A weak external `a` -> `fallback`, defined in its own `.text`.
+fn weak_definition(t: &P, name: &str, fallback: &str) -> PathBuf {
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0x90, 0xc3], &[]);
+    let fallback_index = object.symbol(fallback, 0, 1, 0, EXTERNAL, &[]);
+    object.weak("a", fallback_index, 3);
+    object.write(t, name)
+}
+
+/// A strong definition of `a`.
+fn strong_a(t: &P) -> PathBuf {
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0xcc, 0xcc], &[]);
+    object.symbol("a", 0, 1, 0, EXTERNAL, &[]);
+    object.write(t, "def.obj")
+}
+
+/// Severity: wrong-output (invalid link accepted). LLD's
+/// `checkAndSetWeakAlias` (InputFiles.cpp) reports a duplicate symbol when
+/// an object's weak external names a different fallback than the weak alias
+/// already recorded for a symbol that is *still undefined when that object
+/// is read*; a strong definition read later does not undo the error (only
+/// one read earlier, making the symbol defined, avoids it). bald checks
+/// after the whole link and excuses any name with a strong definition
+/// anywhere. Repro: w1.obj (`a` weak -> `d1`), w2.obj (`a` weak -> `d2`),
+/// def.obj (strong `a`); `lld-link w1.obj w2.obj def.obj` -> LLD 23 "error:
+/// duplicate symbol: a >>> defined at w2.obj"; bald links. (`w1 def w2`
+/// links in both.) Offending code: `duplicate_weak_definitions`,
+/// crates/bald-pe-write-symbols/src/symbols.rs (`!defined.contains_key`).
+#[test]
+fn a34_coffin_01_duplicate_weak_aliases_conflict_before_a_later_definition() {
+    let t = P::new();
+    let w1 = weak_caller(&t, "w1.obj", "d1");
+    let w2 = weak_definition(&t, "w2.obj", "d2");
+    let def = strong_a(&t);
+    linked(&t, "ok.exe", &[&w1, &def, &w2], &[]);
+    let (output, _) = lld_link(&t, "dup.exe", &[&w1, &w2, &def], &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("duplicate symbol"), "LLD 23 rejects the link: {stderr}");
+}
+
+/// `main: lea rax,[rip+x]; lea rax,[rip+y]; lea rax,[rip+z]; ret` with
+/// `x`, `y`, `z` undefined.
+fn common_user(t: &P) -> PathBuf {
+    let mut object = Coff::new(AMD64);
+    let mut code = Vec::new();
+    for _ in 0..3 {
+        code.extend_from_slice(&[0x48, 0x8d, 0x05, 0, 0, 0, 0]);
+    }
+    code.push(0xc3);
+    object.section(".text", TEXT, &code, &[(3, 1, REL32), (10, 2, REL32), (17, 3, REL32)]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    for name in ["x", "y", "z"] {
+        object.symbol(name, 0, 0, 0, EXTERNAL, &[]);
+    }
+    object.write(t, "m.obj")
+}
+
+/// An object whose only symbol is the common `name` of `size` bytes.
+fn common(t: &P, name: &str, size: u32) -> PathBuf {
+    let mut object = Coff::new(AMD64);
+    object.symbol(name, size, 0, 0, EXTERNAL, &[]);
+    object.write(t, &format!("{name}{size}.obj"))
+}
+
+/// Severity: wrong-output (data layout). LLD creates a `CommonChunk` for
+/// every common symbol as its object is read and keeps each one that
+/// prevailed at that moment (`SymbolTable::addCommon` replaces the symbol
+/// when it is new or larger), in input order; a smaller common seen first
+/// therefore keeps its own slot after a larger one, or a real definition,
+/// takes over the name, and the final common sits where its winning object
+/// put it. bald gives each name one block, at the first occurrence, sized
+/// to the largest. Repro (all in `.data`, which starts at 0x2000): m.obj
+/// referencing x, y, z; commons x(8), x(16), y(8), z(4) in separate objects,
+/// linked in that order -> LLD 23 x=0x2010 y=0x2020 z=0x2028, bald x=0x2000
+/// y=0x2010 z=0x2018; with x(8), a 4-byte `.data` definition of x, y(8),
+/// z(4) -> LLD x=0x2000 y=0x2010 z=0x2018, bald y=0x2008 z=0x2010.
+/// Offending code: `collect_commons` and its caller,
+/// crates/bald-pe-write-symbols/src/symbols.rs.
+#[test]
+fn a34_coffin_02_commons_keep_each_chunk_that_once_prevailed() {
+    let t = P::new();
+    let user = common_user(&t);
+    let (x8, x16, y8, z4) = (common(&t, "x", 8), common(&t, "x", 16), common(&t, "y", 8), common(&t, "z", 4));
+    let image = linked(&t, "grow.exe", &[&user, &x8, &x16, &y8, &z4], &[]);
+    assert_eq!(lea_targets(&image, 3), [0x2010, 0x2020, 0x2028], "LLD 23 addresses of x, y, z");
+    let mut definition = Coff::new(AMD64);
+    definition.section(".data", DATA, &[0x11; 4], &[]);
+    definition.symbol("x", 0, 1, 0, EXTERNAL, &[]);
+    let definition = definition.write(&t, "xdef.obj");
+    let image = linked(&t, "defined.exe", &[&user, &x8, &definition, &y8, &z4], &[]);
+    assert_eq!(lea_targets(&image, 3), [0x2000, 0x2010, 0x2018], "LLD 23 addresses of x, y, z");
+}
+
+/// Severity: wrong-output (layout). LLD assigns each output section an RVA
+/// aligned only to the section alignment (`Writer::assignAddresses`) and
+/// aligns chunks relative to the section start, so an input section whose
+/// `IMAGE_SCN_ALIGN_8192BYTES` exceeds the 4 KiB section alignment does not
+/// move the output section. bald raises the output section's RVA to the
+/// largest input alignment. Repro: `.text` of 0x1008 bytes referencing `d`,
+/// `.foo` = an 8-byte data section then an 8-byte 8192-aligned one holding
+/// `d`; `lld-link a.obj` -> LLD 23 `.foo` at 0x3000 and `d` at 0x5000; bald
+/// `.foo` at 0x4000, `d` at 0x6000 (with `/align:8192` both agree).
+/// Offending code: `layout`, crates/bald-pe-image-layout/src/layout.rs
+/// (`prepared.sect_align.max(section.align)`).
+#[test]
+fn a34_coffin_04_large_input_alignment_does_not_move_the_section() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    let mut code = vec![0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3];
+    code.resize(0x1008, 0xcc);
+    object.section(".text", TEXT, &code, &[(3, 1, REL32)]);
+    object.section(".foo", 0xC000_0040, &[0x11; 8], &[]);
+    let aligned = object.section(".foo", 0xC0E0_0040, &[0x22; 8], &[]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("d", 0, aligned, 0, EXTERNAL, &[]);
+    let input = object.write(&t, "a.obj");
+    let image = linked(&t, "a.exe", &[&input], &[]);
+    assert_eq!(pe_section(&image, b".foo").0, 0x3000, "LLD 23 `.foo` RVA");
+    assert_eq!(lea_targets(&image, 1), [0x5000], "LLD 23 address of d");
+}
+
+/// Severity: wrong-output (invalid link accepted). A symbol in section
+/// IMAGE_SYM_DEBUG (-2) is not a reference: LLD's `ObjFile::createDefined`
+/// returns no symbol for it, so a relocation against it is "relocation
+/// against symbol in discarded section", even when another object defines
+/// the same name. bald resolves the relocation by name, binding it to the
+/// other object's definition. Repro: dbg.obj (`main: lea rax,[rip+dbg]`,
+/// `dbg` EXTERNAL in section -2) and def.obj defining `dbg` in `.text`;
+/// `lld-link dbg.obj def.obj` -> LLD 23 "error: relocation against symbol
+/// in discarded section: dbg"; bald links against def.obj's `dbg`.
+/// Offending code: `resolve_target`, crates/bald-pe-resolve-target/src/lib.rs
+/// (falls through to `resolve_name`).
+#[test]
+fn a34_coffin_05_debug_section_symbols_do_not_bind_by_name() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3], &[(3, 1, REL32)]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("dbg", 0, -2, 0, EXTERNAL, &[]);
+    let user = object.write(&t, "dbg.obj");
+    let mut definition = Coff::new(AMD64);
+    definition.section(".text", TEXT, &[0xcc], &[]);
+    definition.symbol("dbg", 0, 1, 0, EXTERNAL, &[]);
+    let definition = definition.write(&t, "def.obj");
+    let (output, _) = lld_link(&t, "a.exe", &[&user, &definition], &[]);
+    assert!(!output.status.success(), "LLD 23 rejects the relocation against the IMAGE_SYM_DEBUG symbol");
+}
+
+/// Severity: wrong-output (image symbol table). LLD's
+/// `Writer::createSymbolAndStringTable` writes every live defined input
+/// symbol except section definitions (`isSectionDefinition`: any STATIC
+/// symbol with auxiliary records) and LABEL symbols. bald writes only
+/// EXTERNAL and STATIC symbols and recognises section definitions by type 0,
+/// so a static function carrying a function-definition aux record (as GNU
+/// `as` emits for `.def f; .scl 3; .type 32`) is written and FUNCTION-class
+/// `.bf`/`.ef` records are dropped. Repro: `main`, static function `sf` (type
+/// 0x20, one function aux), `.bf`/`.ef` (class 101, one aux each), static
+/// `sv`; `lld-link a.obj /debug:dwarf` -> LLD 23 symbols `main .bf .ef sv`,
+/// bald `main sf sv` (the same with GNU as objects under `ld.lld -m
+/// i386pep`). Offending code: `symbols`, crates/bald-pe-coff-symtab/src/lib.rs
+/// (the storage-class filter).
+#[test]
+fn a34_coffin_06_image_symbol_table_takes_lld_storage_classes() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0xe8, 0, 0, 0, 0, 0xc3, 0xc3], &[(1, 1, REL32)]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    object.symbol("sf", 5, 1, 0x20, STATIC, &[function_aux(1)]);
+    object.symbol(".bf", 5, 1, 0, FUNCTION_CLASS, &[[0; 18]]);
+    object.symbol(".ef", 6, 1, 0, FUNCTION_CLASS, &[[0; 18]]);
+    object.symbol("sv", 6, 1, 0, STATIC, &[]);
+    let input = object.write(&t, "a.obj");
+    let image = linked(&t, "a.exe", &[&input], &["/debug:dwarf"]);
+    assert_eq!(image_symbol_names(&image), ["main", ".bf", ".ef", "sv"], "LLD 23 image symbol table");
+}
+
+/// Severity: wrong-output (invalid link accepted). LLD's
+/// `Undefined::getDefinedWeakAlias` follows a chain of weak aliases but
+/// stops at an anti-dependency alias ("Anti-dependency symbols can't be
+/// chained"), leaving the first symbol undefined. bald follows the chain
+/// through it. Repro: `main: call a`, `a` weak external (ALIAS) -> `b`, `b`
+/// weak external (ANTI_DEPENDENCY, characteristic 4) -> defined `c`;
+/// `lld-link a.obj` -> LLD 23 "error: undefined symbol: a"; bald calls `c`.
+/// (`a` anti-dependency -> `b` alias -> `c` links in both.) Offending code:
+/// `resolve_name`, crates/bald-pe-resolve-target/src/lib.rs, and the weak
+/// map built by crates/bald-pe-weak/src/lib.rs (`Selection::names` drops
+/// the search kind).
+#[test]
+fn a34_coffin_07_weak_chains_stop_at_anti_dependencies() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0xe8, 0, 0, 0, 0, 0xc3, 0xc3, 0xc3], &[(1, 4, REL32)]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    let c = object.symbol("c", 6, 1, 0, EXTERNAL, &[]);
+    let b = object.weak("b", c, 4);
+    object.weak("a", b, 3);
+    let input = object.write(&t, "a.obj");
+    let (output, _) = lld_link(&t, "a.exe", &[&input], &[]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("undefined symbol"), "LLD 23: undefined symbol a; {stderr}");
+}
+
+/// Severity: wrong-output (image symbol table). A weak external whose name
+/// also has a strong definition is one symbol in LLD (the definition), so
+/// `createSymbolAndStringTable` writes it once. bald writes the strong
+/// definition and then the weak name again from its linker-symbol list.
+/// Repro: w1.obj (`a` weak -> `d1`), def.obj (strong `a`); `lld-link w1.obj
+/// def.obj /debug:dwarf` -> LLD 23 symbols `main d1 a`, bald `main d1 a a`.
+/// Offending code: `symbols`, crates/bald-pe-coff-symtab/src/lib.rs (the
+/// `weak_symbols` pass does not skip names written as input definitions).
+#[test]
+fn a34_coffin_08_weak_name_with_a_definition_is_written_once() {
+    let t = P::new();
+    let w1 = weak_caller(&t, "w1.obj", "d1");
+    let def = strong_a(&t);
+    let image = linked(&t, "a.exe", &[&w1, &def], &["/debug:dwarf"]);
+    assert_eq!(image_symbol_names(&image), ["main", "d1", "a"], "LLD 23 image symbol table");
+}
+
+/// Severity: wrong-output (image symbol table order). LLD writes a resolved
+/// weak alias where its object's symbol table lists it (the alias becomes a
+/// copy of its target's `Defined` in that object's symbol list), so it sits
+/// among that object's symbols. bald collects resolved weak aliases into the
+/// name-sorted linker-symbol list written after every input symbol. Repro:
+/// w1.obj (`main`, `d1`, `a` weak -> `d1`), w2.obj (`d2`, `a` weak -> `d2`);
+/// `lld-link w1.obj w2.obj /debug:dwarf /lldmingw` (MinGW allows the
+/// duplicate weak alias; `ld.lld -m i386pep` likewise) -> LLD 23 symbols
+/// `main d1 a d2`, bald `main d1 d2 a`. Offending code: `symbols`,
+/// crates/bald-pe-coff-symtab/src/lib.rs (`weak_symbols` seeds `linker`).
+#[test]
+fn a34_coffin_09_weak_aliases_stay_with_their_object_symbols() {
+    let t = P::new();
+    let w1 = weak_caller(&t, "w1.obj", "d1");
+    let w2 = weak_definition(&t, "w2.obj", "d2");
+    let image = linked(&t, "a.exe", &[&w1, &w2], &["/debug:dwarf", "/lldmingw"]);
+    assert_eq!(image_symbol_names(&image), ["main", "d1", "a", "d2"], "LLD 23 image symbol table");
+}
+
+/// Severity: wrong-output (valid link rejected). LLD reads `.gfids$y`,
+/// `.giats$y`, `.gljmp$y`, `.gehcont$y` (`Writer::getSymbolsFromSections`)
+/// and `.sxdata` leniently: an index past the symbol table is skipped with
+/// "warning: ignoring invalid symbol table index in section ...", an index
+/// naming an auxiliary record (no symbol) is skipped silently, and a section
+/// whose size is not a multiple of 4 is ignored with a warning. bald rejects
+/// the object. Repro: x64 object with `@feat.00` = 0x800 and a `.gfids$y`
+/// holding index 99 (or the index of `.text`'s aux record), `lld-link a.obj
+/// /guard:cf` -> LLD 23 links (warning); bald "error: CFG symbol index is out
+/// of range" / "CFG metadata references an auxiliary symbol". i386 object
+/// with `@feat.00` = 1 and `.sxdata` holding 99 -> LLD links (warning), bald
+/// ".sxdata names symbol 99 past the table". Offending code: `reserve`,
+/// crates/bald-pe-security/src/lib.rs.
+#[test]
+fn a34_coffin_10_invalid_guard_and_safeseh_indices_are_ignored() {
+    let t = P::new();
+    let guarded = |name: &str, machine: u16, table: &str, feature: u32, index: u32| {
+        let mut object = Coff::new(machine);
+        object.section(".text", TEXT, &[0xc3, 0xc3], &[]);
+        let chars = if table == ".sxdata" { 0x200 } else { 0x4030_0040 };
+        object.section(table, chars, &index.to_le_bytes(), &[]);
+        object.symbol("@feat.00", feature, -1, 0, STATIC, &[]);
+        object.symbol(if machine == I386 { "_main" } else { "main" }, 0, 1, 0x20, EXTERNAL, &[]);
+        object.symbol("f", 1, 1, 0x20, STATIC, &[]);
+        let mut section_aux = [0u8; 18];
+        section_aux[..4].copy_from_slice(&2u32.to_le_bytes());
+        object.symbol(".text", 0, 1, 0, STATIC, &[section_aux]);
+        object.write(&t, name)
+    };
+    let past = guarded("past.obj", AMD64, ".gfids$y", 0x800, 99);
+    linked(&t, "past.exe", &[&past], &["/guard:cf"]);
+    let aux = guarded("aux.obj", AMD64, ".gfids$y", 0x800, 4);
+    linked(&t, "aux.exe", &[&aux], &["/guard:cf"]);
+    let seh = guarded("seh.obj", I386, ".sxdata", 1, 99);
+    linked(&t, "seh.exe", &[&seh], &["/machine:x86"]);
+}
