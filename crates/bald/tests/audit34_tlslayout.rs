@@ -269,3 +269,32 @@ fn a34_tlslayout_05_relaxed_initial_exec_keeps_no_got_slot() {
     linked(&t, "ld.lld", &["l.o", "-o", "l.out"]);
     assert!(!has_got(&t.join("l.out")), "ld.lld: LoongArch relaxed IE leaves a .got (LLD 23: none)");
 }
+
+/// Severity: wrong-output (low; TLS symbol offsets and PT_TLS size).
+/// Reference: GNU ld's `--sort-common` (`lang_common`) orders every common
+/// symbol by alignment, thread-local ones (`.tls_common`, allocated in
+/// `.tbss`) included: for `t1` (4, align 4), `t2` (100, 64), `t3` (8, 8),
+/// `t4` (1, 1), GNU ld 2.44 and 2.42 give `--sort-common` (descending)
+/// `t2`=0, `t3`=0x68, `t1`=0x70, `t4`=0x74 (`p_memsz` 0x75) and
+/// `--sort-common=ascending` `t4`=0, `t1`=4, `t3`=8, `t2`=0x40.
+/// Repro: as above, `ld --sort-common[=ascending]`: bald sorts ordinary
+/// commons but leaves the TLS ones in resolution order under both options
+/// (`t2`=0, `t4`=0x64, `t3`=0x68, `t1`=0x70).
+/// Offending function: crates/bald-layout-bin/src/lib.rs (the
+/// `opts.sort_common` match sorts `commons` only; `tls_commons` is laid out
+/// unsorted). Applying the same sort to `tls_commons` fixes it.
+#[test]
+fn a34_tlslayout_06_gnu_sort_common_orders_tls_commons() {
+    let t = scratch("06");
+    gas(
+        &t,
+        "a",
+        ".tls_common t1,4,4\n.tls_common t2,100,64\n.tls_common t3,8,8\n.tls_common t4,1,1\n\
+         .text\n.globl _start\n_start: movq $t1@tpoff, %rax",
+    );
+    let offsets = |image: &Path| ["t1", "t2", "t3", "t4"].map(|name| symbol_value(image, name));
+    linked(&t, "ld", &["--sort-common", "a.o", "-o", "d.out"]);
+    assert_eq!(offsets(&t.join("d.out")), [0x70, 0, 0x68, 0x74], "--sort-common (GNU ld: t2, t3, t1, t4)");
+    linked(&t, "ld", &["--sort-common=ascending", "a.o", "-o", "a.out"]);
+    assert_eq!(offsets(&t.join("a.out")), [4, 0x40, 8, 0], "--sort-common=ascending (GNU ld: t4, t1, t3, t2)");
+}
