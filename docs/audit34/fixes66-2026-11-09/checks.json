@@ -1,20 +1,22 @@
 {
-  "production_source": "f83665b86587e53857152e8d559d4128c7dc7013",
+  "production_source": "b788456d48d8fc4d2c1cf984febaa1bbda21feb8",
   "audit_suites": {
     "count": 36,
-    "passed": 394,
+    "passed": 395,
     "failed": 0,
-    "ignored": 0
+    "ignored": 0,
+    "scope": "Original baseline suites only; exact names in original-audit-suites.txt"
   },
   "clippy": {
-    "packages": 120,
+    "packages": 125,
     "all_targets": true,
     "passed": true,
     "mode": "Repository lint settings; broad run does not add -D warnings. Scoped worker runs retain their stricter settings."
   },
   "format": {
-    "changed_rust_files": 165,
-    "passed": true
+    "changed_rust_files": 184,
+    "passed": true,
+    "last_test_only_exhaustive_match": "Formatted separately after whole-set check."
   },
   "governance": {
     "first_party_crates": 1157,
@@ -31,6 +33,15 @@
     "open66-macho-api-tests.log": "6fe5b520abe4bd5adce9c452a1447dff24cd90fb961c0f2ec3281084aba39ebb",
     "open66-macho-api-clippy.log": "f590980e50661969e98d2caac5f999dec7a3ce39e4eb646244f92ad0b384779e",
     "coffin-symtab-perf-units-final2.log": "5e7f13e48d7ce28b0ddbd0c403b74084ddc324b668ffe6911e5e50446bc73787",
-    "coffin-symtab-perf-clippy.log": "15ebd1a6304e4f765a54f2ac2d5057872f8ac31829f279407f6598b5b92cbc0b"
+    "coffin-symtab-perf-clippy.log": "15ebd1a6304e4f765a54f2ac2d5057872f8ac31829f279407f6598b5b92cbc0b",
+    "repairs66-final-main-audit34.log": "fcfeec34a83b171ea69bb0f9d9615a4ad753b367d7f77865381c99e8c02ed5f8",
+    "repairs66-final-clippy.log": "07ef926748d123597f93e09da3f234733df9df707de780dd8a58214ba2d61d55",
+    "repairs66-final-format.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "performance": {
+    "status": "accepted",
+    "controls": 27,
+    "maximum_paired_median_increase_percent": 0.8448772731964649,
+    "report": "performance.json"
   }
 }

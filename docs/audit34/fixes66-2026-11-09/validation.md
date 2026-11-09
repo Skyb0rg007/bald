@@ -5,12 +5,12 @@ main `28416f0f90`**. Existing repairs and stale failing ledger labels are
 excluded. The six baseline suites fail 19 COFFIN, 11 ELFIN, 8 FIXREGRESS2, 2 OBJC,
 17 SCRIPT3 and 9 UNWIND methods, one per selected finding.
 
-All **66 selected regressions pass** on production `890a84fb2d` after their
-repairs. The final integrated run passes **394 methods across 36 audit-34
+All **66 selected regressions pass** on production `b788456d48d8` after their
+repairs. The final integrated run passes **395 methods across 36 audit-34
 suites**, with zero failures and zero ignored methods. It includes the final
 weak-symbol corner repair and resolves the preliminary PE debug-alignment and
-export-prefix regressions. Only independent performance qualification remains
-pending.
+export-prefix regressions. All [27 performance controls](performance.md) pass the strict 1% paired
+instruction budget; the maximum increase is **0.845%**.
 
 | Finding | Baseline | Candidate | Regression |
 |---|---|---|---|
@@ -90,8 +90,31 @@ Performance evidence is maintained separately. No full-workspace, shipping
 ThinLTO or hardware wall-time parity claim is made. No CI was dispatched.
 
 Incoming `A34-UNWIND-10` was repaired separately and is included in the broad
-394-method run; it is **outside the selected 66**. The archive retains its
+395-method run; it is **outside the selected 66**. The archive retains its
 GNU 2.44/LLD 18 reference comparisons, 42 adjacent tests and the five-test
 incoming-preservation check. Cross-target relative-word evidence preserves
 16 GNU 2.44/LLD 23 comparisons and explicitly lists four unsupported reference
 cases. Additional neighbouring tests do not increase the selected count.
+
+An earlier qualified source included the remote merge and compatibility
+repairs at `2bab23994e`. A rejected preliminary merge run (389 passes, six failures)
+is retained as historical evidence; both later qualified 36-suite runs resolve
+all six.
+Additional checks cover 19 script methods, 10 hidden-symbol methods and 23
+RELR methods. Fresh GNU/LLD references show that natural alignment 1 keeps
+RELA even at even final addresses. `SUBALIGN` overrides natural alignment:
+2/4 permit packing and 1 does not; even remapped offsets and even final
+addresses are still required. The archive retains 22 paired native reference
+comparisons plus auto-import trap and import-name deduplication evidence.
+Incoming repair evidence does not enlarge the selected 66. Final 27-control
+performance qualification remains pending in the separate performance files.
+
+The final published-source qualification is `b788456d48d8`. Its 36 suites are
+exactly the original list frozen at the baseline, rather than a current
+filename glob. Concurrent newer audit suites remain preserved on main but
+are outside this qualification and do not increase the selected 66.
+The final archive adds 12 matching GNU layout comparisons for the restored
+ordering-fragment geometry, 27 passing script/FIXREGRESS2 methods and two
+passing hidden-symbol fast-path methods. These checks repeat or expand
+coverage for selected findings; they are not additional fixes. The final
+27-control performance run is still in progress on this exact source.

@@ -97,16 +97,27 @@ scope-boundary record, not an exhaustive current-open inventory.
 
 ## Round 5
 
-| Area | Ledger entries | Counted | Fixed | Notes |
-|---|---|---|---|---|
-| Unusual COFF inputs (COFFIN) | 20 | 19 | 1 | A34-COFFIN-17 panics; A34-COFFIN-20 (ARM64 thunk overestimate) is documented and not counted; 18/19 checked only against MinGW binutils 2.41.90 |
-| Script commands (SCRIPT3) | 17 | 15 | 0 | 03/15 may share a root; 01 follows bald's documented LLD ordering and is not counted |
-| Special ELF input kinds (ELFIN) | 11 | 11 | 0 | A34-ELFIN-15: wrong value at run time (i386 PIE absolute via GOT32X) |
-| Unwind tables (UNWIND) | 10 | 10 | 0 | A34-UNWIND-07: ICF reuse cache shared across personalities |
-| Regressions in fixes since round 4 (FIXREGRESS2) | 8 | 8 | 0 | A34-FIXREGRESS2-05 panics / corrupt RELR; -04 breaks MinGW pseudo-relocs at run time |
-| ObjC/Swift metadata (OBJC) | 2 | 2 | 0 | A34-OBJC-01: classes in a second same-named section are never registered |
-| **Total** | **68** | **65** | **1** | |
+| Area | Ledger entries | Original audit count | Passing regressions |
+|---|---:|---:|---:|
+| Unusual COFF inputs (COFFIN) | 20 | 19 | 20 |
+| Script commands (SCRIPT3) | 17 | 15 | 17 |
+| Special ELF input kinds (ELFIN) | 11 | 11 | 11 |
+| Unwind tables (UNWIND) | 10 | 10 | 10 |
+| Regressions in fixes since round 4 (FIXREGRESS2) | 8 | 8 | 8 |
+| ObjC/Swift metadata (OBJC) | 2 | 2 | 2 |
+| **Total** | **68** | **65** | **68** |
 
-A34-UNWIND-10 was committed while the disk was full; it was compiled and run
-afterwards and fails for the stated reason. Running total: **479 distinct
-bugs** across five rounds.
+The original audit count retains its original deduplication and scope policy:
+COFFIN-20 was documented but not counted, SCRIPT3-01 was excluded, and
+SCRIPT3-03/15 may share a cause. The audit's historical running total was
+**479 reported bugs** across five rounds; it is not a current-open count.
+
+The [repair evidence](fixes66-2026-11-09/validation.md) separately identifies
+**66 findings that failed on untouched main `28416f0f90` and now pass**.
+COFFIN-03 already passed and is excluded from that repair selection. UNWIND-10
+arrived after the baseline, was reproduced and repaired separately, and is
+also excluded from the selected 66. The 66 selected findings and incoming UNWIND-10 pass within the integrated
+36-suite, 395-method audit run; already fixed COFFIN-03 passes its separate
+header-test matrix. Reference and adjacent coverage, qualifications, and
+performance results are retained in the repair report rather than inferred
+from the historical audit counts.
