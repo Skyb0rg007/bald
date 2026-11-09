@@ -114,18 +114,21 @@ fn gnu_partial_preserves_opaque_zero_cfi_formats() {
     if !available("llvm-mc") {
         return;
     }
-    for (wide, encoding, pointer, range) in [
-        (true, 0x1b, ".long _start-.", ".long 0"),
-        (false, 1, ".uleb128 0", ".uleb128 0"),
-        (false, 9, ".sleb128 0", ".sleb128 0"),
+    for (wide, wide_fde, encoding, pointer, range) in [
+        (true, true, 0x1b, ".long _start-.", ".long 0"),
+        (false, true, 0x1b, ".long _start-.", ".long 0"),
+        (false, false, 1, ".uleb128 0", ".uleb128 0"),
+        (false, false, 9, ".sleb128 0", ".sleb128 0"),
     ] {
         let t = TestDir::new();
         let prefix = if wide { ".long -1\n.quad" } else { ".long" };
         let id = if wide { ".quad" } else { ".long" };
+        let fde_prefix = if wide_fde { ".long -1\n.quad" } else { ".long" };
+        let fde_id = if wide_fde { ".quad" } else { ".long" };
         let source = format!(
             ".text\n.globl _start\n_start:nop\n.section .eh_frame,\"a\",@progbits\n.p2align 3\n\
             .Lcie:\n{prefix} .Lce-.Lcb\n.Lcb:{id} 0\n.byte 1\n.asciz \"zR\"\n.uleb128 1\n.sleb128 -8\n.byte 16\n\
-            .uleb128 1\n.byte {encoding}\n.p2align 3\n.Lce:\n{prefix} .Lfe-.Lfb\n.Lfb:{id} .-.Lcie\n\
+            .uleb128 1\n.byte {encoding}\n.p2align 3\n.Lce:\n{fde_prefix} .Lfe-.Lfb\n.Lfb:{fde_id} .-.Lcie\n\
             {pointer}\n{range}\n.uleb128 0\n.p2align 3\n.Lfe:\n"
         );
         let object = assemble(&t, "x86_64-linux-gnu", &source);

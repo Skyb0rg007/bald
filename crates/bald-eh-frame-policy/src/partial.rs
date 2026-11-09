@@ -31,26 +31,49 @@ fn pointer_format(record: Record<'_>, word: usize) -> Option<u8> {
 
 /// Return only a proven zero range's input byte interval. Unknown formats
 /// stay untouched; a relocation in this interval can supply a nonzero range.
-#[inline]
+#[inline(always)]
 fn zero_range(record: Record<'_>, pointer: u8, word: usize) -> Option<(u64, u64)> {
-    let body = record.body();
-    let width = usize::from(pointer & 15);
-    let padding = if pointer & 0x80 == 0 {
-        0
-    } else {
-        let pc = record.end() - body.len();
-        (word - pc % word) % word
-    };
-    let range = padding + width;
-    let zero = match width {
-        2 => u16::from_ne_bytes(body.get(range..range + 2)?.try_into().ok()?) == 0,
-        4 => u32::from_ne_bytes(body.get(range..range + 4)?.try_into().ok()?) == 0,
-        _ => u64::from_ne_bytes(body.get(range..range + 8)?.try_into().ok()?) == 0,
-    };
-    if !zero {
+    if record.format() != Format::Dwarf32 {
         return None;
     }
-    let start = (record.end() - body.len() + range) as u64;
+    let bytes = record.bytes();
+    // Ordinary fixed fields use constant byte offsets. Only aligned pointer
+    // encodings need the address-dependent padding calculation.
+    let (range, width) = match pointer {
+        2 => {
+            if u16::from_ne_bytes(bytes.get(10..12)?.try_into().ok()?) != 0 {
+                return None;
+            }
+            (10, 2)
+        }
+        4 => {
+            if u32::from_ne_bytes(bytes.get(12..16)?.try_into().ok()?) != 0 {
+                return None;
+            }
+            (12, 4)
+        }
+        8 => {
+            if u64::from_ne_bytes(bytes.get(16..24)?.try_into().ok()?) != 0 {
+                return None;
+            }
+            (16, 8)
+        }
+        _ => {
+            let width = usize::from(pointer & 15);
+            let pc = record.offset() + 8;
+            let range = 8 + (word - pc % word) % word + width;
+            let zero = match width {
+                2 => u16::from_ne_bytes(bytes.get(range..range + 2)?.try_into().ok()?) == 0,
+                4 => u32::from_ne_bytes(bytes.get(range..range + 4)?.try_into().ok()?) == 0,
+                _ => u64::from_ne_bytes(bytes.get(range..range + 8)?.try_into().ok()?) == 0,
+            };
+            if !zero {
+                return None;
+            }
+            (range, width)
+        }
+    };
+    let start = (record.offset() + range) as u64;
     Some((start, start + width as u64))
 }
 
@@ -92,13 +115,18 @@ fn additions<const GC: bool>(
             }
             continue;
         }
-        let Some(offset) = (record.id_offset() as u64).checked_sub(record.id()).and_then(|v| usize::try_from(v).ok())
-        else {
-            continue;
-        };
+        // The cached CIE precedes this record. Compare its backward distance
+        // directly; only older-CIE lookups need a checked absolute offset.
         let cie = match &mut last {
-            Some((at, cie)) if *at == offset => Some(cie),
-            _ => earlier.get_mut(&offset),
+            Some((at, cie)) if record.id() == record.id_offset().wrapping_sub(*at) as u64 => Some(cie),
+            _ => {
+                let Some(offset) =
+                    (record.id_offset() as u64).checked_sub(record.id()).and_then(|v| usize::try_from(v).ok())
+                else {
+                    continue;
+                };
+                earlier.get_mut(&offset)
+            }
         };
         let Some(cie) = cie else { continue };
         let deleted = GC && old.is_some_and(|old| old.erased(record.offset() as u64));
