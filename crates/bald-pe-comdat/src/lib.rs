@@ -52,6 +52,36 @@ impl Comdat<'_> {
 /// selection; the COMDAT's identity is the *next* symbol — its leader (e.g.
 /// the inline function or vtable). Associative sections point at their parent
 /// section via the aux `Number` field.
+/// Probe codegen can lower an IR alias leader to a weak external whose
+/// private fallback names the real COMDAT. Restore its public selection key.
+pub fn lto_roles<'a>(objects: &'a [CoffObject<'_>], probes: &[usize]) -> Result<Vec<Vec<Option<Comdat<'a>>>>> {
+    let mut roles = objects.iter().map(comdat_info).collect::<Result<Vec<_>>>()?;
+    for &index in probes {
+        let object = &objects[index];
+        for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+            if symbol.storage_class != bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+                continue;
+            }
+            let Some((target, _)) = object.weak_external(bald_coff_types::SymbolId::from_usize_unchecked(symbol_index))
+            else {
+                continue;
+            };
+            let target = &object.symbols[target.index()];
+            let Some(section) = usize::try_from(target.section_number).ok().and_then(|n| n.checked_sub(1)) else {
+                continue;
+            };
+            if let Some(Comdat::Leader { key, selection }) = roles[index][section]
+                && selection != IMAGE_COMDAT_SELECT_NODUPLICATES
+                && key == object.symbol_name(target)
+                && key.starts_with(b".weak.")
+            {
+                roles[index][section] = Some(Comdat::Leader { key: object.symbol_name(symbol), selection });
+            }
+        }
+    }
+    Ok(roles)
+}
+
 pub fn comdat_info<'a>(o: &'a CoffObject) -> Result<Vec<Option<Comdat<'a>>>> {
     let mut info: Vec<Option<Comdat<'a>>> = vec![None; o.sections.len()];
     if !o.sections.iter().any(|section| section.characteristics & IMAGE_SCN_LNK_COMDAT != 0) {

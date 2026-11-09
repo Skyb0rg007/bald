@@ -3,7 +3,7 @@ use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId};
 use bald_llvm_lto_bridge::Probe;
-use bald_pe_comdat::{Comdat, comdat_info, select_comdats};
+use bald_pe_comdat::{Comdat, lto_roles, select_comdats};
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
 
@@ -14,10 +14,8 @@ pub struct Selection {
     pub native: FxHashMap<usize, VecDeque<Vec<Option<bool>>>>,
     pub mingw: bool,
     pub gnu_ld: bool,
-    /// `/FORCE:MULTIPLE` or `--allow-multiple-definition`: a duplicate
-    /// COMDAT keeps its first copy.
+    /// Duplicate COMDATs keep their first copy under FORCE:MULTIPLE.
     pub force_multiple: bool,
-    /// The duplicates the last selection kept the first copy of.
     pub duplicates: Vec<String>,
     pub directives: Vec<u8>,
 }
@@ -30,7 +28,7 @@ impl Selection {
         weak: &bald_pe_lto_support::symbols::Bindings,
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.directives.clear();
-        let mut rejected = self.weak.select(native, &weak.weak, &weak.strong, (positions.0, &weak.strong_positions))?;
+        let mut rejected = self.weak.select(native, weak, positions.0)?;
         let mut objects = native
             .iter()
             .map(|o| -> Result<_> {
@@ -80,7 +78,7 @@ impl Selection {
                 objects[index].take().unwrap()
             })
             .collect();
-        let roles = objects.iter().map(comdat_info).collect::<Result<Vec<_>>>()?;
+        let roles = lto_roles(&objects, &inverse[native.len()..])?;
         self.duplicates.clear();
         let force = self.force_multiple.then_some(&mut self.duplicates);
         let mut warnings = Vec::new();

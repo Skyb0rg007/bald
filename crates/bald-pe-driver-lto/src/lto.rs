@@ -230,8 +230,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         };
         self
     }
-    /// The link's inputs, archives included, for choosing libLTO when the
-    /// link names none: it must read their newest bitcode.
+    /// Inputs, archives included, select libLTO when none was named.
     pub fn with_inputs(mut self, inputs: &[&'link [u8]]) -> Self {
         if self.library.is_none() {
             self.link_inputs = inputs.to_vec();
@@ -607,6 +606,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 &module_positions,
                 native_weak.into_iter(),
             )?;
+            if !bindings.strong_positions.is_empty() {
+                self.comdats.weak.select(&native_objects, &bindings, &native_positions)?;
+            }
             let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
                 self.comdats.select(&native_objects, probes, (&native_positions, &module_positions), &bindings)
             };

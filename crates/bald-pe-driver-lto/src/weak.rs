@@ -23,15 +23,15 @@ impl Selection {
     pub fn select(
         &mut self,
         native: &[&CoffObject<'_>],
-        weak: &[FxHashSet<Vec<u8>>],
-        ir_strong: &FxHashSet<Vec<u8>>,
-        positions: (&[usize], &FxHashMap<Vec<u8>, usize>),
+        bindings: &bald_pe_lto_support::symbols::Bindings,
+        positions: &[usize],
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.losers.clear();
+        let (weak, ir_strong) = (&bindings.weak, &bindings.strong);
         let names: FxHashSet<_> = weak
             .iter()
             .flat_map(|names| names.iter().map(Vec::as_slice))
-            .chain(positions.1.keys().map(Vec::as_slice))
+            .chain(bindings.strong_positions.keys().map(Vec::as_slice))
             .collect();
         let mut strong = FxHashSet::default();
         for (native_index, object) in native.iter().enumerate() {
@@ -50,7 +50,8 @@ impl Selection {
                         || object.symbols[target.index()].section_number == IMAGE_SYM_ABSOLUTE
                             && object.symbols[target.index()].value == 0)
                 {
-                    if positions.1.get(name).is_some_and(|&position| position >= positions.0[native_index]) {
+                    if bindings.strong_positions.get(name).is_some_and(|&position| position >= positions[native_index])
+                    {
                         continue;
                     }
                     self.losers.entry(object.data.as_ptr() as usize).or_default().push((index, target.index()));
