@@ -258,8 +258,14 @@ pub fn apply_section<'link>(
         let check = |v: i64, ok: bool| {
             if ok { Ok(v) } else { Err(err("is out of range")) }
         };
-        let loader_field = !layout.lld && (layout.shared || layout.pie) && s.interposable(sym);
-        let field = |v: i64, n: u32| check(v, loader_field || fits_field(v, n));
+        // Most fields fit: consult loader binding only after the ordinary range check fails.
+        let loader_field = || {
+            !layout.lld
+                && (layout.shared || layout.pie)
+                && bald_reloc_scan::loader_type_word(bald_elf_types::Arch::Sparc64, rtype)
+                && s.interposable(sym)
+        };
+        let field = |v: i64, n: u32| check(v, fits_field(v, n) || loader_field());
         let absolute_field = |v: i64, n: u32| {
             let (bias, width) = match n {
                 8 => (bias8, 2 * bias8),
@@ -267,7 +273,7 @@ pub fn apply_section<'link>(
                 32 => (bias32, (1u64 << 32) + bias32),
                 _ => unreachable!("not an absolute data field"),
             };
-            check(v, loader_field || (v as u64).wrapping_add(bias) < width)
+            check(v, (v as u64).wrapping_add(bias) < width || loader_field())
         };
         let signed = |v: i64, n: u32| check(v, fits_signed(v, n));
         let insn = if width(rtype) >= 4 { read32_be(dst, off) } else { 0 };
@@ -344,7 +350,7 @@ pub fn apply_section<'link>(
             }
             // `%hi` names a 32-bit address; `%lm` is the middle of a longer one.
             R_SPARC_HI22 => {
-                patch(dst, off, 0x3f_ffff, bits(check(sa as i64, loader_field || sa >> 32 == 0)? as u64, 31, 10))
+                patch(dst, off, 0x3f_ffff, bits(check(sa as i64, sa >> 32 == 0 || loader_field())? as u64, 31, 10))
             }
             R_SPARC_LM22 => patch(dst, off, 0x3f_ffff, bits(sa, 31, 10)),
             R_SPARC_LO10 => patch(dst, off, 0x3ff, bits(sa, 9, 0)),
@@ -383,10 +389,10 @@ pub fn apply_section<'link>(
             R_SPARC_LOX10 => patch(dst, off, 0x1fff, bits(sa, 9, 0) | LOX_SIGN),
             // The medium/low code model's 44-bit address space.
             R_SPARC_H34 => {
-                patch(dst, off, 0x3f_ffff, bits(check(sa as i64, loader_field || sa < 1 << 34)? as u64, 33, 12))
+                patch(dst, off, 0x3f_ffff, bits(check(sa as i64, sa < 1 << 34 || loader_field())? as u64, 33, 12))
             }
             R_SPARC_H44 => {
-                patch(dst, off, 0x3f_ffff, bits(check(sa as i64, loader_field || sa < 1 << 44)? as u64, 43, 22))
+                patch(dst, off, 0x3f_ffff, bits(check(sa as i64, sa < 1 << 44 || loader_field())? as u64, 43, 22))
             }
             R_SPARC_M44 => patch(dst, off, 0x3ff, bits(sa, 21, 12)),
             R_SPARC_L44 => patch(dst, off, 0xfff, bits(sa, 11, 0)),
