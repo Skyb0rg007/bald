@@ -2,7 +2,7 @@ use bald_got_types::GotTable;
 use bald_layout_dyn_options::DynamicOptions;
 use bald_layout_dyn_plt::configure_reserved_got_plt;
 use bald_layout_import_flags::finalize::finalize_global_flags;
-use bald_layout_script_types::EhFrames;
+use bald_layout_script_types::{EhFrames, OutSecs};
 use bald_reloc::BaseRelativeDynamic;
 mod sections;
 use anyhow::Result;
@@ -13,7 +13,6 @@ use bald_layout_dyn_inputs::{inputs, relocations};
 use bald_layout_dyn_scan::ScanPre;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::{Deletions, Placement};
-use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, DynamicMetadata, GlobalSet, IfuncSections, IpltTable};
 use inputs::DynamicInputs;
 use relocations::count_abs64_dynamic_relocations;
@@ -173,6 +172,8 @@ pub fn build_dynamic_shape(
         notoc_plt,
         toc_base,
     } = inputs::collect(files, dsos, access.get(), outsecs, (placements, folds), opts.scan, pre)?;
+    let lazy_tlsdesc = opts.output.lazy_tlsdesc(got.tlsdesc_count);
+    got.size += 8 * u64::from(lazy_tlsdesc != 0);
     let auth_records = if let Some(sites) = auth_data_sites.as_deref() {
         bald_pauth_data::count(
             bald_pauth_data::Binding {
@@ -431,7 +432,7 @@ pub fn build_dynamic_shape(
         dynamic.metadata().is_some(),
         opts.output.shared,
         !dsos.is_empty(),
-        dynamic.metadata().is_some_and(|metadata| !metadata.plt_syms.is_empty()),
+        dynamic.metadata().is_some_and(|metadata| !metadata.plt_syms.is_empty() || lazy_tlsdesc != 0),
         opts.output.arch,
         opts.output.lld && opts.output.android_packed_relocs,
     );
@@ -565,7 +566,10 @@ pub fn build_dynamic_shape(
                         if global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0)
                 },
             );
-            (relative + got.import_slot_count(&info.metadata.glob_dat) as u64 + tls + ifunc_got, relative)
+            (
+                relative + got.import_slot_count(&info.metadata.glob_dat) as u64 + tls - lazy_tlsdesc + ifunc_got,
+                relative,
+            )
         };
         bald_layout_dyn_claims::configure(
             opts.script,

@@ -158,7 +158,7 @@ pub struct Global<'link> {
     pub rank: u8,
     /// Origin of a non-weak undefined reference, if one was seen.
     pub strong_ref: Option<StrongReference>,
-    /// ELF type preserved from an unresolved declaration or selected COMMON.
+    /// Low nibble: unresolved/COMMON ELF type. Bits 4–5/6: original archive visibility/presence; bit 7 reserved.
     pub undef_type: u8,
     /// Merged ELF visibility; non-default undefined symbols cannot bind dynamically.
     pub visibility: u8,
@@ -318,7 +318,24 @@ impl<'link> Global<'link> {
 
     /// ELF type carried by an unresolved regular-object declaration.
     pub fn unresolved_type(&self) -> u8 {
-        self.undef_type
+        self.undef_type & 15
+    }
+
+    /// Preserve declaration type independently of cold archive metadata.
+    pub fn set_unresolved_type(&mut self, kind: u8) {
+        self.undef_type = (self.undef_type & 0xf0) | (kind & 15);
+    }
+
+    /// LLD excludes archives by locality, without changing published visibility.
+    pub fn hide_archive(&mut self) {
+        if self.undef_type & 0x40 == 0 {
+            self.undef_type |= 0x40 | ((self.visibility() & 3) << 4);
+        }
+        self.visibility = merge_visibility(self.visibility(), 2);
+    }
+
+    pub fn archive_visibility(&self) -> Option<u8> {
+        (self.undef_type & 0x40 != 0).then_some((self.undef_type >> 4) & 3)
     }
 
     /// LLD preserves STT_COMMON even after allocating the tentative definition.
@@ -326,7 +343,7 @@ impl<'link> Global<'link> {
     pub fn common_type(&self, lld: bool) -> u8 {
         if self.tls & TLS_COMMON != 0 {
             bald_elf_types::STT_TLS
-        } else if lld && self.undef_type == bald_elf_types::STT_COMMON {
+        } else if lld && self.unresolved_type() == bald_elf_types::STT_COMMON {
             bald_elf_types::STT_COMMON
         } else {
             bald_elf_types::STT_OBJECT

@@ -101,6 +101,10 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 "ENTRY" => {
                     self.expect("(")?;
+                    self.skip_ws();
+                    if !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+                        return Err("ENTRY expects a symbol name, not a number".into());
+                    }
                     let name = self.symbol_name()?;
                     let lld = self.st.lld;
                     let _discarded =
@@ -382,6 +386,10 @@ impl<'a> TopParser for Parser<'a> {
                 // output section named ENTRY there instead.
                 "ENTRY" if !self.st.lld => {
                     self.expect("(")?;
+                    self.skip_ws();
+                    if !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
+                        return Err("ENTRY expects a symbol name, not a number".into());
+                    }
                     let name = self.symbol_name()?;
                     let lld = self.st.lld;
                     let _discarded =
@@ -587,7 +595,10 @@ impl<'a> TopParser for Parser<'a> {
     }
 }
 /// Discard input patterns while validating optional section layout clauses.
-fn discard_section(p: &mut Parser<'_>, out: &mut Vec<Command>) -> Result<Vec<bald_script_sections::InputSpec>> {
+fn discard_section(
+    p: &mut Parser<'_>,
+    out: &mut Vec<Command>,
+) -> Result<bald_script_decls::Discard<bald_script_sections::InputSpec>> {
     let lld = p.st.lld;
     let mut only_input = |item| match item {
         SecCommand::Input(spec) => Ok(Some(spec)),
@@ -616,16 +627,19 @@ fn discard_section(p: &mut Parser<'_>, out: &mut Vec<Command>) -> Result<Vec<bal
             }
         }
         p.skip_ws();
+        let mut trailer = OutputSection::default();
         if matches!(p.peek(), Some(b'>' | b'=' | b':')) || p.src[p.pos..].starts_with(b"AT") {
-            section_trailer(p, &mut OutputSection::default())?;
+            section_trailer(p, &mut trailer)?;
         }
         p.eat(",");
-        return Ok(specs);
+        return Ok(bald_script_decls::Discard { specs, phdrs: trailer.phdrs });
     }
     p.pos = start;
     // Header/trailer grammar still applies; discarded layout fields have no
     // allocation or late undefined-symbol effects after parsing/folding.
-    p.output_section("/DISCARD/".into())?.body.into_iter().filter_map(|item| only_input(item).transpose()).collect()
+    let output = p.output_section("/DISCARD/".into())?;
+    let specs = output.body.into_iter().filter_map(|item| only_input(item).transpose()).collect::<Result<_>>()?;
+    Ok(bald_script_decls::Discard { specs, phdrs: output.phdrs })
 }
 /// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`, `=fill`.
 fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {

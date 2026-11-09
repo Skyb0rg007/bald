@@ -127,6 +127,15 @@ impl GlobalPrep {
         }
         Ok(value.wrapping_sub(if self.lld && symbol.is_abs() { 0 } else { self.tls_vaddr }))
     }
+    /// GNU x86-64 executables place the module anchor at the static TLS block end.
+    pub fn module_base(&self, shared: bool, tls: Option<&bald_layout_types::TlsInfo>) -> u64 {
+        if !self.lld && !shared && self.arch == Arch::X86_64 {
+            tls.map_or(self.tls_vaddr, |tls| tls.vaddr + tls.memsz.next_multiple_of(tls.align.max(1)))
+        } else {
+            self.tls_vaddr
+        }
+    }
+
     /// [`Self::tls_offset`] for a local symbol of file `file`, whose walk
     /// cannot fail: [`Self::check_local_tls`] reports the file afterwards.
     #[inline]

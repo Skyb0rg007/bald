@@ -96,6 +96,19 @@ pub fn backend(
                     String::from_utf8_lossy(name)
                 );
             }
+            if lld
+                && host.inputs.any()
+                && !bald_elf_section_contracts::types_compatible(
+                    host.script_input_type().unwrap_or(host.sh_type),
+                    input.sh_type,
+                )
+            {
+                anyhow::bail!(
+                    "section type mismatch for {}: <internal>:({})",
+                    String::from_utf8_lossy(&host.name),
+                    String::from_utf8_lossy(name)
+                );
+            }
             if !lld && plan.noload() && host.name.as_ref() != *name && matches!(*name, b".dynamic" | b".dynsym") {
                 anyhow::bail!("section {} has no contents (NOLOAD)", String::from_utf8_lossy(&host.name));
             }

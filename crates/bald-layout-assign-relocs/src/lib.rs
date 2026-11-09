@@ -1,4 +1,5 @@
 //! Retained-relocation table construction for final ELF layouts.
+mod i386;
 mod ppc64_tls;
 pub mod script_fields;
 mod tls_calls;
@@ -62,7 +63,7 @@ pub struct EmitRelocOutput<'link> {
 
 pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutput<'link>> {
     let EmitRelocInputs {
-        storage,
+        storage: _,
         files,
         resolution,
         deletions,
@@ -100,7 +101,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
     // not name either and no record points at.
     let named_sec = |section: OutputSectionId| {
         let osec = &outsecs[section];
-        osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0
+        (osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0) && (!lld || osec.inputs.any())
     };
     let section_syms: Vec<(Sym, &'link [u8])> = order
         .iter()
@@ -116,9 +117,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     st_value: outsecs[i].addr,
                     st_size: 0,
                 },
-                // Named, as ld names them: a reader showing a relocation
-                // against a section should print the section.
-                storage.with_arena(|arena| arena.aligned_copy(&outsecs[i].name)),
+                b"".as_slice(),
             )
         })
         .collect();
@@ -337,6 +336,20 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     }
                     let mut addend = rela.r_addend;
                     let mut relaxed_ifunc = None;
+                    if obj.e_machine == bald_elf_types::EM_386 && !lld && !unallocated {
+                        let global = si
+                            .checked_sub(obj.first_global)
+                            .map(|at| global_flags[resolution.file_globals[fi][at].index()]);
+                        (rtype, r_offset, addend) = i386::retained(
+                            obj,
+                            shndx,
+                            si,
+                            &rela,
+                            (rtype, r_offset, addend),
+                            (pic, call_nop_suffix),
+                            global,
+                        )?;
+                    }
                     if obj.e_machine == EM_X86_64 && !lld && x86_relax {
                         use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
                         let global = si

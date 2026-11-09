@@ -108,7 +108,7 @@ pub fn ie_relaxable(bytes: &[u8], offset: u64, kind: u32) -> bool {
     };
     let op = bytes[start];
     let modrm = bytes[start + 1];
-    if kind == R_386_TLS_GOTIE {
+    if matches!(kind, R_386_TLS_GOTIE | R_386_TLS_IE_32) {
         matches!(op, 0x8b | 0x03 | 0x2b) && modrm & 0xc0 == 0x80 && modrm & 7 != 4
     } else {
         matches!(op, 0x8b | 0x03) && modrm & 0xc7 == 5
@@ -133,7 +133,10 @@ pub enum Got32Use {
     Jump,
 }
 #[inline]
-pub fn got32_use(bytes: &[u8], offset: u64, pic: bool, kind: u32) -> Got32Use {
+pub fn got32_use(bytes: &[u8], offset: u64, pic: bool, kind: u32, addend: i64) -> Got32Use {
+    if kind != R_386_GOT32X || addend != 0 {
+        return Got32Use::Slot;
+    }
     let off = offset as usize;
     let Some(start) = off.checked_sub(2) else { return Got32Use::Slot };
     let Some(insn) = bytes.get(start..off) else { return Got32Use::Slot };

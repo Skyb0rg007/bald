@@ -76,6 +76,8 @@ pub struct TableLayout<'a> {
     pub ppc64_multi_toc: bool,
     /// `-z mark-plt`: x86-64's DT_X86_64_PLT, PLTSZ and PLTENT.
     pub mark_plt: bool,
+    /// GNU lazy descriptor resolver and its loader-filled GOT word.
+    pub tlsdesc: Option<[u64; 2]>,
     pub variant_cc: bool,
     /// The AArch64 PLT's landing pads and pointer authentication, announced
     /// by `DT_AARCH64_BTI_PLT` and `DT_AARCH64_PAC_PLT` as GNU ld and lld do.
@@ -271,6 +273,10 @@ pub fn write(
                 push(&mut entries, bald_aarch64_encoding::DT_AARCH64_PAC_PLT, 0);
             }
         }
+    }
+    if let Some([resolver, slot]) = layout.tlsdesc {
+        push(&mut entries, 0x6fff_fef6, resolver); // DT_TLSDESC_PLT
+        push(&mut entries, 0x6fff_fef7, slot); // DT_TLSDESC_GOT
     }
     if let Some(id) = layout.memtag_globals {
         push(&mut entries, 0x7000_000d, section(id).addr);

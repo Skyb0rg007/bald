@@ -56,12 +56,12 @@ fn collect(
 ) -> Result<Vec<Vec<usize>>> {
     let decls = sc.phdrs();
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); decls.len()];
-    let assigned = |os: &bald_script_sections::OutputSection| -> Result<Option<Vec<usize>>> {
-        if os.phdrs.is_empty() {
+    let assigned = |names: &[bald_script_name::Name]| -> Result<Option<Vec<usize>>> {
+        if names.is_empty() {
             return Ok(None);
         }
         let mut assigned = Vec::new();
-        for name in &os.phdrs {
+        for name in names {
             let mut found = false;
             for (index, declaration) in decls.iter().enumerate() {
                 if declaration.name == *name {
@@ -85,24 +85,23 @@ fn collect(
         }
         Ok(Some(assigned))
     };
-    let mut current = sc
-        .commands()
-        .iter()
-        .enumerate()
-        .find_map(|(index, command)| match command {
-            Command::Output(os) if !sc.dropped(index) && !os.phdrs.is_empty() => Some(assigned(os)),
-            Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
-        })
-        .transpose()?
-        .flatten()
-        .unwrap_or_default();
+    let mut current = if sc.lld {
+        decls.iter().position(|decl| decl.p_type == PT_LOAD).into_iter().collect()
+    } else {
+        sc.commands()
+            .iter()
+            .find_map(|command| (!command.phdrs().is_empty()).then(|| assigned(command.phdrs())))
+            .transpose()?
+            .flatten()
+            .unwrap_or_default()
+    };
     // A positional script's default-owned prefix is also mapped by later
     // LOAD tags. Explicit script-owned sections then resume ordinary inheritance.
     if sc.default_precedes {
         for (index, command) in sc.commands().iter().enumerate() {
             if let Command::Output(output) = command
                 && !sc.dropped(index)
-                && let Some(assigned) = assigned(output)?
+                && let Some(assigned) = assigned(&output.phdrs)?
             {
                 for index in assigned {
                     if decls[index].p_type == PT_LOAD && !current.contains(&index) {
@@ -136,9 +135,9 @@ fn collect(
         match output.script_index() {
             Some(command) => {
                 for c in read.min(command)..=command {
-                    if let Some(Command::Output(os)) = sc.commands().get(c)
-                        && !sc.dropped(c)
-                        && let Some(segments) = assigned(os)?
+                    if let Some(command) = sc.commands().get(c)
+                        && (!sc.lld || !sc.dropped(c))
+                        && let Some(segments) = assigned(command.phdrs())?
                     {
                         current = segments;
                     }
@@ -150,9 +149,8 @@ fn collect(
                     && let Some(anchor) = anchors.get(si).and_then(|&anchor| usize::try_from(anchor).ok())
                 {
                     for command in read..=anchor.min(sc.commands().len().saturating_sub(1)) {
-                        if let Some(Command::Output(output)) = sc.commands().get(command)
-                            && !sc.dropped(command)
-                            && let Some(segments) = assigned(output)?
+                        if let Some(statement) = sc.commands().get(command)
+                            && let Some(segments) = assigned(statement.phdrs())?
                         {
                             current = segments;
                         }
@@ -160,7 +158,7 @@ fn collect(
                     read = read.max(anchor + 1);
                 }
                 if let Some(os) = bald_layout_script_types::output_description(sc, output) {
-                    current = assigned(os)?.unwrap_or(current);
+                    current = assigned(&os.phdrs)?.unwrap_or(current);
                 }
             }
         }
@@ -190,8 +188,8 @@ fn collect(
 }
 
 /// GNU groups orphan notes with the adjacent NOTE outputs. An orphan starts
-/// a new inheritance boundary, so inherited PROGBITS after that group are not
-/// part of its NOTE, while explicit user memberships retain their meaning.
+/// no new membership boundary: later sections still inherit the preceding
+/// script statement's tags until another explicit list replaces them.
 fn note_orphans(sc: &Sections, outputs: &[OutputSection], order: &[OutputSectionId], members: &mut [Vec<usize>]) {
     use bald_elf_types::{PT_NOTE, SHT_NOTE};
     if sc.lld
@@ -225,15 +223,6 @@ fn note_orphans(sc: &Sections, outputs: &[OutputSection], order: &[OutputSection
             {
                 continue;
             }
-            let tail = &allocated[at..];
-            let end = tail
-                .iter()
-                .position(|&id| {
-                    bald_layout_script_types::output_description(sc, &outputs[id]).is_some_and(|o| !o.phdrs.is_empty())
-                })
-                .unwrap_or(tail.len());
-            let following = &tail[..end];
-            members[index].retain(|&id| outputs[id].sh_type == SHT_NOTE || !following.contains(&id));
             for &id in group {
                 if !members[index].contains(&id) {
                     members[index].push(id);

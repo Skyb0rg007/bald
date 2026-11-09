@@ -567,6 +567,13 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             }
             _ if address_form(rtype) => {
                 out.toc_base |= toc_relative(rtype);
+                if s.cx.common.pic && !s.cx.common.lld && bald_reloc_scan::ppc64_absolute_field(rtype) {
+                    out.absolute.push(bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index));
+                    if let Some(global) = s.interposable() {
+                        out.import(global, ImportKind::AbsRef);
+                    }
+                    return Ok(0);
+                }
                 let dso = if image_relative(rtype) {
                     s.pc_relative_dso(name)?
                 } else if s.cx.common.pic && s.moves() {

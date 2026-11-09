@@ -17,7 +17,7 @@ pub(super) fn write(entries: &[(Sym, &[u8])], symbols: &mut [u8], mut strings: &
         }
         let (output, rest) = strings.split_at_mut(name.len() + 1);
         strings = rest;
-        symbol.st_name = offset as u32;
+        symbol.st_name = if symbol.sym_type() == bald_elf_types::STT_SECTION { 0 } else { offset as u32 };
         *destination = symbol;
         copy_name(name, &mut output[..name.len()]);
         output[name.len()] = 0;

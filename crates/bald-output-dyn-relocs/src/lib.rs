@@ -30,7 +30,8 @@ pub fn write_iplt(out: &mut [u8], layout: RelocationLayout<'_, '_>, dynamic: Rel
     let word_size = layout.arch.word_size();
     let stride = layout.arch.reloc_entry_size();
     let igot = &layout.outsecs[ifunc_sections.igot];
-    let mut offset = (rela_plt.offset + dynamic.plt_symbol_count as u64 * stride).get() as usize;
+    let descriptors = if dynamic.tlsdesc_lazy { u64::from(layout.got.tlsdesc_count) } else { 0 };
+    let mut offset = (rela_plt.offset + (dynamic.plt_symbol_count as u64 + descriptors) * stride).get() as usize;
     for (index, &resolver) in layout.iplt_resolvers.iter().enumerate() {
         let relocation = Rela {
             r_offset: igot.addr + index as u64 * word_size,
@@ -244,7 +245,9 @@ fn write_ifunc_records(
     offset: &mut usize,
 ) -> Result<()> {
     // Static PIE startup reads IFUNC records from .rela.dyn without JMPREL.
-    if (dynamic.rela_plt_sec.is_none() || irelative_in_rela_dyn(layout.arch)) && !layout.iplt_resolvers.is_empty() {
+    if (irelative_in_rela_dyn(layout.arch) || !dynamic.loader && dynamic.rela_plt_sec.is_none())
+        && !layout.iplt_resolvers.is_empty()
+    {
         let Some(ifunc_sections) = layout.ifunc_sections else {
             return Ok(());
         };
@@ -505,11 +508,13 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
                     },
                 );
             }
-            if bald_reloc::unaligned_dynamic_word(layout.arch, layout.lld, address) {
+            if bald_reloc::unaligned_dynamic_word(layout.arch, layout.lld, address)
+                || !layout.lld && layout.arch.is_ppc64() && bald_reloc_scan::ppc64_absolute_field(relocation.rtype())
+            {
                 found.symbolic.push((
                     address,
                     u32::MAX - 1,
-                    unaligned_type(layout.arch, false, 1, r_abs64(layout.arch)),
+                    unaligned_type(layout.arch, false, 1, symbolic_type(layout.arch, relocation.rtype())),
                     value as i64,
                 ));
             } else if rela {
@@ -725,7 +730,8 @@ fn non_pie_file_symbolic(
         let relas = object.relas_for(section_index)?;
         let relocation = &relas.at(site.relocation().index());
         let target = InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
-        if (layout.arch == Arch::Ppc64V1 || fixed_ifunc64 && relocation.rtype() == bald_elf_types::R_X86_64_64)
+        if fixed_ifunc64
+            && relocation.rtype() == bald_elf_types::R_X86_64_64
             && relocation.r_addend == 0
             && let Some(ifunc) =
                 bald_reloc::irelative_site(object, resolution, (layout.global_flags, Some(layout.iplt)), target)

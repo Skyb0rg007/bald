@@ -247,14 +247,14 @@ const PLACE_OVERFLOW: u8 = u8::MAX;
 
 fn retain_script_name<'script, 'link>(
     storage: &'link LinkStorage,
-    retained: &mut Vec<(&'script [u8], &'link [u8])>,
+    retained: &mut rustc_hash::FxHashMap<&'script [u8], &'link [u8]>,
     name: &'script [u8],
 ) -> &'link [u8] {
-    if let Some((_, retained)) = retained.iter().find(|(candidate, _)| *candidate == name) {
+    if let Some(&retained) = retained.get(name) {
         return retained;
     }
     let copy = storage.with_arena(|arena| arena.aligned_copy(name));
-    retained.push((name, copy));
+    retained.insert(name, copy);
     copy
 }
 
@@ -336,7 +336,7 @@ fn prepass_file_impl<'link, const COMMON: bool>(
     // entries index it. A file rarely has more than a dozen.
     let mut onames: Vec<(&'link [u8], ContribRank)> = Vec::new();
     let mut oname_lookup = NameLookup::default();
-    let mut script_names = Vec::new();
+    let mut script_names = rustc_hash::FxHashMap::default();
     let ahead_on = prefetch_ahead();
     // Script names do not live for the link; those links validate later.
     let mut contracts = (naming.lld && script.is_none()).then(FileContracts::default);
@@ -480,7 +480,7 @@ impl<'script, 'link> Walk<'script, 'link> {
         obj: &ObjectFile<'link>,
         shndx: usize,
         stack_exec: &mut bool,
-        script_names: &mut Vec<(&'script [u8], &'link [u8])>,
+        script_names: &mut rustc_hash::FxHashMap<&'script [u8], &'link [u8]>,
         warning_secs: &mut Vec<(SectionId, LinkWarning<'link>)>,
     ) -> Result<Decision<'link>> {
         let Walk { storage, strip_debug, naming, script, fragment } = self;
@@ -815,7 +815,7 @@ fn classify_file_impl<'link, const COMMON: bool>(
         let special_buf = arena.slice_zeroed::<SectionId>(obj.sections.len());
         (classes, fb, merge_buf, special_buf)
     });
-    let mut script_names = Vec::new();
+    let mut script_names = rustc_hash::FxHashMap::default();
     let mut merge_n = 0usize;
     let mut special_n = 0usize;
     let mut priority_secs: Vec<SectionId> = Vec::new();

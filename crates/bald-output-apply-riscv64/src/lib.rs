@@ -261,7 +261,7 @@ pub fn apply_section<'link, const BE: bool>(
         } else {
             target.wrapping_sub(place)
         };
-        Ok(if rv64 { value } else { i64::from(value as i32) })
+        Ok(value)
     };
     // The address of a symbol's GOT slot of a given kind (allocated in scan).
     let tpoff = |sym: u32, addend: i64| -> Result<i64> {
@@ -396,7 +396,19 @@ pub fn apply_section<'link, const BE: bool>(
             // relaxation kept can end inside an instruction. Write fresh
             // ones, as lld and mold do.
             if let Some(d) = sec_dels {
-                let (start, end) = (d.remap(rela.r_offset) as usize, end as usize);
+                // An ALIGN may begin in an instruction already erased by
+                // TLS relaxation. Its surviving padding starts after that
+                // deletion, not at the non-monotonic interior input label.
+                let mut first = rela.r_offset;
+                if d.erased(first)
+                    && let Some(&(start, count)) =
+                        layout.deletions.ranges(job.section).iter().find(|&&(start, count)| {
+                            first >= u64::from(start) && first < u64::from(start) + u64::from(count)
+                        })
+                {
+                    first = u64::from(start) + u64::from(count);
+                }
+                let (start, end) = (d.remap(first).min(end) as usize, end as usize);
                 if end - start < n as usize {
                     let mut at = start;
                     while at + 4 <= end {
@@ -585,6 +597,9 @@ pub fn apply_section<'link, const BE: bool>(
                     call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
                     p,
                 )?;
+                // AUIPC/JALR spans the full XLEN address space; short branches
+                // above must instead retain their full displacement for range checks.
+                let v = if rv64 { v } else { i64::from(v as i32) };
                 if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 2)) {
                     if !fits_branch(v, 11) {
                         return Err(err("relaxed c.j target is out of range"));

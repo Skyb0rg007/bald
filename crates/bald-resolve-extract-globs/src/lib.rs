@@ -74,6 +74,28 @@ pub fn catalog_inputs<'link, T: bald_resolve_extract_types::ExtractionInput<'lin
         // before resolution so normal import/GC/version rules apply.
         let patterns: Vec<_> = patterns.iter().map(|pattern| bald_symbol_pattern::Pattern::parse(pattern)).collect();
         let mut seen: rustc_hash::FxHashSet<&[u8]> = out.iter().map(|name| name.as_bytes()).collect();
+        // An eager weak declaration is already a used SharedSymbol in LLD;
+        // matching it must not turn its existing binding into a strong -u.
+        for input in inputs {
+            match input.extraction_view() {
+                bald_resolve_extract_types::ExtractionView::Object(object) => {
+                    for symbol in &object.symbols[object.first_global..] {
+                        if symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK {
+                            seen.insert(object.sym_name(symbol));
+                        }
+                    }
+                }
+                bald_resolve_extract_types::ExtractionView::Summary { syms, lazy: false, .. } => {
+                    for symbol in syms {
+                        if let bald_input_types::LazySym::WeakUndef(name) = symbol {
+                            seen.insert(name);
+                        }
+                    }
+                }
+                bald_resolve_extract_types::ExtractionView::Summary { lazy: true, .. }
+                | bald_resolve_extract_types::ExtractionView::Dso(_) => {}
+            }
+        }
         let mut extra = Vec::new();
         for input in inputs {
             if let bald_resolve_extract_types::ExtractionView::Dso(dso) = input.extraction_view() {

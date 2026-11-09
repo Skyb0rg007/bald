@@ -22,7 +22,7 @@ fn main() {
         order.push(id);
     }
     let script = Sections::from_parsed(
-        vec![Command::Discard(vec![])],
+        vec![Command::Discard(vec![].into())],
         vec![],
         vec![Insert { start: 0, end: 1, after: true, section: ".data".into() }],
         vec![],

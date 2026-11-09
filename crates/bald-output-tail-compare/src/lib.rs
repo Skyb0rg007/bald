@@ -20,10 +20,14 @@ pub fn unchanged(
     let mut position = 0usize;
     for (index, &(mut symbol, name)) in entries.iter().enumerate() {
         let section_index = symbol.st_name;
-        symbol.st_name = string_offset
-            .checked_add(position)
-            .and_then(|offset| u32::try_from(offset).ok())
-            .ok_or_else(|| Elf32RangeError::new("symbol-name offset"))?;
+        symbol.st_name = if symbol.sym_type() == bald_elf_types::STT_SECTION {
+            0
+        } else {
+            string_offset
+                .checked_add(position)
+                .and_then(|offset| u32::try_from(offset).ok())
+                .ok_or_else(|| Elf32RangeError::new("symbol-name offset"))?
+        };
         let narrow = class32.then(|| Sym32::try_from(&symbol)).transpose()?;
         let bytes = narrow.as_ref().map_or_else(|| bytemuck::bytes_of(&symbol), bytemuck::bytes_of);
         if symbols.get(index * stride..(index + 1) * stride) != Some(bytes) {

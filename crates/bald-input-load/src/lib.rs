@@ -28,6 +28,8 @@ type TraceInputs<'a> = Mutex<Vec<(bald_input_origin::Source<'a>, bool)>>;
 pub struct InputContext<'a> {
     opened: OpenedInputs<'a>,
     lld: bool,
+    no_standard_libraries: bool,
+    diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
     wrap: Option<Box<bald_resolve_types::WrapRenames<'a>>>,
     cache_paths: Option<Box<bald_cache_path_policy::CachePaths>>,
     script_pages: Option<Box<(Option<u64>, Option<u64>)>>,
@@ -87,6 +89,8 @@ impl<'a> InputContext<'a> {
             script_format: bald_script_targets::InputFormatPolicy::default(),
             literal_input_mode: None,
             storage,
+            no_standard_libraries: false,
+            diagnostics: None,
             cache,
             dependencies: bald_input_cache_notes::dependencies::Ledger::new(record_dependencies),
             record_dependencies,
@@ -175,7 +179,7 @@ impl<'a> InputContext<'a> {
         }
     }
     pub fn note_search_dirs(&self, rank: u32, position: usize, dirs: &[PathBuf]) {
-        if dirs.is_empty() {
+        if dirs.is_empty() || self.no_standard_libraries {
             return;
         }
         let mut noted = self.search_dirs.lock_ignoring_poison();
@@ -285,6 +289,24 @@ impl<'a> InputContext<'a> {
     pub fn with_default_library_dirs(mut self, enabled: bool, emulation: Option<Arch>) -> Self {
         self.default_library_target = (enabled, emulation);
         self
+    }
+    pub fn script_search_dirs_enabled(&self) -> bool {
+        !self.no_standard_libraries
+    }
+    pub fn without_script_search_dirs(mut self, enabled: bool) -> Self {
+        self.no_standard_libraries = enabled;
+        self
+    }
+    pub fn with_diagnostics(mut self, diagnostics: &'a bald_args_diagnostics::Diagnostics) -> Self {
+        self.diagnostics = Some(diagnostics);
+        self
+    }
+    pub fn warn(&self, message: std::fmt::Arguments<'_>) {
+        if let Some(diagnostics) = self.diagnostics {
+            diagnostics.warn(message);
+        } else {
+            eprintln!("bald: warning: {message}");
+        }
     }
     pub fn library_emulation(&self) -> Option<Arch> {
         self.default_library_target.1

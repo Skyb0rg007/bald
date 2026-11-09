@@ -32,7 +32,6 @@ pub struct ScanPre {
     pub per_file_got: Vec<ScanResult>,
     pub ifunc_exports: Vec<InputSymbolId>,
 }
-use bald_layout_gnu_got_exports::scan_globals;
 #[derive(Clone, Copy)]
 pub struct ScanPrepareOptions<'a> {
     pub memtag: bool,
@@ -66,6 +65,7 @@ pub struct ScanOptions<'a> {
     pub pack_relative_relocs: bool,
     pub arm: bald_args_elf::ArmOptions,
     pub x86_no_reloc_overflow: bool,
+    pub relax_local_ie: bool,
     pub notext_words: bool,
     pub notext_protected: bool,
     pub no_copy_reloc: bool,
@@ -106,26 +106,6 @@ pub fn drop_unneeded_exports(
         bindings,
     );
 }
-
-/// Scan for exports; with `record`, also pass each exported global to it.
-/// Each choice keeps its own loop rather than testing `record` per global.
-fn scan_exports<'g, T: Send>(
-    globals: &'g [Global],
-    classify: impl Fn((usize, &'g Global)) -> Option<T> + Sync + Send,
-    record: Option<&(impl Fn(&Global) + Sync)>,
-) -> Vec<T> {
-    let Some(record) = record else {
-        return scan_globals(globals, classify);
-    };
-    scan_globals(globals, |entry: (usize, &'g Global)| {
-        let result = classify(entry);
-        if result.is_some() {
-            record(entry.1);
-        }
-        result
-    })
-}
-
 pub fn scan_prepare(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -295,7 +275,11 @@ pub fn scan_prepare(
                 }
                 Some(GlobalId::from_usize_unchecked(gidx))
             };
-            exports = scan_exports(&resolution.globals, classify, collect_ifuncs.then_some(&record_ifunc));
+            exports = bald_layout_gnu_got_exports::scan_exports(
+                &resolution.globals,
+                classify,
+                collect_ifuncs.then_some(&record_ifunc),
+            );
             if has_symver.load(Ordering::Relaxed) {
                 if lld_exports && !shared {
                     let defaults: FxHashSet<_> = exports
@@ -357,7 +341,11 @@ pub fn scan_prepare(
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
             };
-            let classified = scan_exports(&resolution.globals, classify, collect_ifuncs.then_some(&record_ifunc));
+            let classified = bald_layout_gnu_got_exports::scan_exports(
+                &resolution.globals,
+                classify,
+                collect_ifuncs.then_some(&record_ifunc),
+            );
             exports.reserve(classified.len());
             explicit_ver.reserve(classified.len().min(64));
             for (gidx, version, symver) in classified {
@@ -493,7 +481,7 @@ pub fn scan_prepare(
         } else {
             bald_dynamic::export_candidate_names(dsos, &needed.libraries)
                 .par_iter()
-                .map(|name| lookup_export(resolution, name, version_script, lld_exports))
+                .map(|name| lookup_export(resolution, name, version_script, lld_exports, dsos))
                 .collect()
         };
         for gidx in found.iter().copied().flatten() {
@@ -635,7 +623,9 @@ pub fn scan_pre(
         memtag: opts.prepare.memtag,
         diagnostics: opts.prepare.diagnostics,
         arch: opts.arch,
+        relax_local_ie: opts.relax_local_ie,
         lld: opts.prepare.lld_exports,
+        no_dynamic_linker: opts.prepare.no_dynamic_linker,
         inputs: ScanInputs {
             files,
             common: ScanCommonInputs {
@@ -694,8 +684,12 @@ pub fn scan_pre(
         }
         Ok(result)
     }))?;
-    if opts.arch == Arch::X86_64 && opts.prepare.shared && !opts.prepare.lld_exports {
-        bald_reloc_scan_x86_64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
+    if !opts.prepare.lld_exports {
+        if opts.arch == Arch::X86 {
+            bald_reloc_scan_i386::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
+        } else if opts.arch == Arch::X86_64 && opts.prepare.shared {
+            bald_reloc_scan_x86_64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
+        }
     }
     if has_ifuncs && opts.prepare.shared && !opts.prepare.lld_exports {
         let local = ifunc_binding::local_ifuncs(files, resolution, opts.prepare, &preemptible, &per_file_got);

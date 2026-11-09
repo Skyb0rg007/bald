@@ -22,7 +22,7 @@ pub fn build_elf_args(
     output_kind: OutputKind,
     separate_debug_file: Option<PathBuf>,
     aux_hash: u64,
-    standard_library_dirs: bool,
+    library_dirs: (bool, bool),
     late_static: bool,
     late_as_needed: bool,
 ) -> ElfArgs {
@@ -262,7 +262,8 @@ pub fn build_elf_args(
             content,
         },
         linking: LinkingArgs {
-            standard_library_dirs: standard_library_dirs && !replaces_default_script,
+            standard_library_dirs: library_dirs.0 && !replaces_default_script,
+            no_standard_libraries: library_dirs.1,
             static_mode,
             late_static,
             late_as_needed,

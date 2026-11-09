@@ -138,6 +138,8 @@ pub struct GotTable {
     /// A full relocation scan proved there are no relaxable address loads.
     /// Default false keeps cached or manually constructed tables conservative.
     pub no_relaxable_addresses: bool,
+    /// Unique ordinary descriptors; lazy resolver sizing never scans address slots.
+    pub tlsdesc_count: u32,
     /// Allocated only for GNU PPC64 references with nonzero addends.
     pub addends: Option<Box<GotAddends>>,
     /// Cold index avoids scanning ordinary slots for authenticated pointers.
@@ -148,6 +150,7 @@ pub struct GotTable {
     authenticated: Option<Box<Vec<(GotEntry, u64)>>>,
 }
 const _: [(); 16] = [(); std::mem::size_of::<GotEntry>()];
+const _: [(); 112] = [(); std::mem::size_of::<GotTable>()];
 // GOT offsets and header shifts are multiples of the target word (4 or 8).
 // MAX is unaligned for both, so it cannot name a valid slot, including at
 // the aligned u64 boundary. One-word cells halve the old Option<u64> storage.
@@ -299,6 +302,9 @@ impl GotTable {
             }
         } else if let Entry::Vacant(slot) = self.offsets.entry(entry) {
             slot.insert(self.size);
+            if matches!(entry, GotEntry::TlsDesc(_)) {
+                self.tlsdesc_count += 1;
+            }
             true
         } else {
             false

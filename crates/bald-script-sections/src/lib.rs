@@ -267,7 +267,7 @@ pub enum Command {
     Assign(Assign),
     Output(Box<OutputSection>),
     /// `/DISCARD/ : { ... }`
-    Discard(Vec<InputSpec>),
+    Discard(bald_script_decls::Discard<InputSpec>),
     /// `ASSERT(cond, "message");` between output sections.
     Assert(Expr, bald_script_name::Name),
 }
@@ -333,6 +333,14 @@ impl Command {
             Command::Assign(_) | Command::Discard(_) | Command::Assert(..) => None,
         }
     }
+    /// Explicit segment tags also survive discarded section statements.
+    pub fn phdrs(&self) -> &[Name] {
+        match self {
+            Self::Output(output) => &output.phdrs,
+            Self::Discard(discard) => &discard.phdrs,
+            Self::Assign(_) | Self::Assert(..) => &[],
+        }
+    }
     /// The input descriptions of a `/DISCARD/` or output section, in order.
     pub fn input_specs(&self) -> impl Iterator<Item = &InputSpec> {
         let (specs, body): (&[InputSpec], &[SecCommand]) = match self {
@@ -372,6 +380,7 @@ pub struct Sections {
     /// Private with everything derived from it below: mutation goes through
     /// [`Self::edit_commands`], which rebuilds them all.
     commands: bald_script_assignments::commands::Commands<Command>,
+    output_index: Vec<usize>,
     spec_flags: Vec<(bool, SortKind, FileSort)>,
     /// Insert descriptions into the built-in layout, or replace it when absent.
     pub inserts: Vec<Insert>,
@@ -416,6 +425,7 @@ impl Sections {
             common_before_default: false,
             default_bounds_provided: false,
             commands: commands.into(),
+            output_index: Vec::new(),
             check_assignment_arithmetic: false,
             spec_flags,
             inserts,
@@ -449,6 +459,11 @@ impl Sections {
         self.relro_commands = relro_command_range(commands);
         self.bloom = commands.iter().map(command_bloom).fold(0, |a, b| a | b);
         (self.index, self.file_sensitive, self.has_common) = spec_index(commands, self.match_source_order);
+        self.output_index.clear();
+        self.output_index.extend(commands.iter().enumerate().filter_map(|(i, command)| command.output().map(|_| i)));
+        self.output_index.sort_unstable_by(|&a, &b| {
+            commands[a].output().unwrap().name.cmp(&commands[b].output().unwrap().name).then(a.cmp(&b))
+        });
         let outputs = || commands.iter().filter_map(Command::output);
         self.has_ordering_fragments = outputs().any(|os| os.ordering_fragment);
         self.constrained = outputs().any(|os| os.only_if_write.is_some());
@@ -529,6 +544,8 @@ impl Sections {
     pub fn claim_linker_made(&self, name: &[u8]) -> Option<Place<'_>> {
         let flags = bald_script_linker_made::input_flags(name)?;
         match self.claim(self.linker_file(), name, flags)? {
+            // GNU generated inputs have per-source names, never the pooled output's name.
+            Place::Discard if !self.lld && matches!(name, b".rela.dyn" | b".rel.dyn") => None,
             Place::Into { name: out, .. } if out == name || self.lld && !self.inserts.is_empty() => None,
             place => Some(place),
         }
@@ -939,11 +956,17 @@ impl Sections {
 
     /// The surviving output description of this name.
     pub fn output(&self, name: &[u8]) -> Option<&OutputSection> {
-        self.commands
-            .iter()
-            .enumerate()
-            .filter_map(|(ci, c)| c.output().filter(|_| !self.dropped(ci)))
-            .find(|os| os.name.as_bytes() == name)
+        let first = self.output_index.partition_point(|&i| self.commands[i].output().unwrap().name.as_bytes() < name);
+        for &i in &self.output_index[first..] {
+            let output = self.commands[i].output()?;
+            if output.name.as_bytes() != name {
+                break;
+            }
+            if !self.dropped(i) {
+                return Some(output);
+            }
+        }
+        None
     }
 
     pub fn has_keep(&self) -> bool {

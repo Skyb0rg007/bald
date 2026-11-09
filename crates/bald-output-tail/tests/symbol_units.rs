@@ -173,3 +173,30 @@ fn elf32_fallback_retains_value_and_size_overflow_checks() {
         }
     }
 }
+
+#[test]
+fn retained_section_symbols_have_no_name_in_every_encoding_and_reuse_path() {
+    for arch in [Arch::X86_64, Arch::S390x, Arch::X86, Arch::ArmBe] {
+        for extended in [false, true] {
+            let symbol = Sym {
+                st_name: 0x1234,
+                st_info: bald_elf_types::STT_SECTION,
+                st_other: 0,
+                st_shndx: if extended { SHN_XINDEX } else { 5 },
+                st_value: 0x400000,
+                st_size: 0,
+            };
+            let entries = [(symbol, b"".as_slice()), (symbol, b"".as_slice())];
+            let mut wanted = expected(arch, &entries, extended);
+            let stride = if arch.is_32bit() { 16 } else { 24 };
+            for index in 1..=entries.len() {
+                wanted[index * stride..index * stride + 4].fill(0);
+            }
+            let mut actual = vec![0xa5; wanted.len()];
+            render(arch, &entries, extended, false, &mut actual).unwrap();
+            assert_eq!(actual, wanted, "{arch:?} extended={extended}");
+            render(arch, &entries, extended, true, &mut actual).unwrap();
+            assert_eq!(actual, wanted, "reused {arch:?} extended={extended}");
+        }
+    }
+}

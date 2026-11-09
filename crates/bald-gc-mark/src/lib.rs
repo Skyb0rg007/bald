@@ -242,8 +242,14 @@ where
         .collect();
     if lld {
         for &(file, symbol) in &pre.personalities {
-            let index = bald_gc_pre::dense_idx(pre.referenced[file.index()], pre.rank[file.index()], symbol.index());
-            if let Some(section) = targets[file.index()].get(index as usize).and_then(|target| target.section())
+            let section = if symbol.index() < files[file.index()].first_global {
+                files[file.index()].sym_real_section(symbol.index()).map(|section| InputSectionId::new(file, section))
+            } else {
+                let index =
+                    bald_gc_pre::dense_idx(pre.referenced[file.index()], pre.rank[file.index()], symbol.index());
+                targets[file.index()].get(index as usize).and_then(|target| target.section())
+            };
+            if let Some(section) = section
                 && live.mark(section)
             {
                 worklist.push(section);

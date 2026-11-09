@@ -54,6 +54,15 @@ pub fn apply(script: Option<&Sections>, outputs: &mut [OutputSection], layout: &
             *id = None;
         }
     }
+    if script.lld
+        && layout.gnu_version_r_sec.is_none()
+        && layout.gnu_version_d_sec.is_none()
+        && let Some(id) = layout.gnu_version_sec.take()
+    {
+        outputs[id].size = 0;
+        outputs[id].flags = 0;
+        outputs[id].sh_type = bald_elf_types::SHT_NOBITS;
+    }
     if layout.rela_dyn_sec.is_none() {
         layout.android_reloc_count = 0;
     }

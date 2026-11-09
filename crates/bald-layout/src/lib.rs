@@ -8,10 +8,8 @@ use bald_input_types::{FileRef, SectionFold};
 use bald_layout_assign::assign_addresses;
 use bald_layout_bin::rebin::{CodeRebin, RelaxationCycle};
 use bald_layout_bin_types::{PreLayout, PreLayoutPrescan};
-use bald_layout_build_options::retry::RetryOptions;
-use bald_layout_build_options::{BuildOptions, build_options};
-use bald_layout_errata as errata;
-use bald_layout_errata::ErrataLayout;
+use bald_layout_build_options::{BuildOptions, build_options, retry::RetryOptions};
+use bald_layout_errata::{self as errata, ErrataLayout};
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_options::Options;
 use bald_layout_placement::Deletions;
@@ -591,7 +589,13 @@ fn relax_layout<'link>(
     rebin: Option<(Prepared<'link>, CodeRebin<'_, 'link>)>,
     plan: impl FnOnce(&Layout<'link>, &Resolution<'link>) -> Result<Deletions>,
 ) -> Result<Layout<'link>> {
-    let dels = plan(&unrelaxed, resolution)?;
+    let dels = bald_layout_relax_loongarch64::subalign::refine(
+        inputs.files,
+        &unrelaxed,
+        plan(&unrelaxed, resolution)?,
+        options.assign.sections.script,
+        options.scan.arch,
+    )?;
     if dels.is_empty() {
         return Ok(unrelaxed);
     }
@@ -606,7 +610,14 @@ fn relax_layout<'link>(
         _ => None,
     };
     drop(unrelaxed);
-    build(diagnostics, cache, inputs, options, resolution, dels, prepared, hints)
+    let layout = build(diagnostics, cache, inputs, options, resolution, dels, prepared, hints.clone())?;
+    bald_layout_relax_loongarch64::subalign::settle(
+        inputs.files,
+        options.assign.sections.script,
+        options.scan.arch,
+        layout,
+        |dels| build(diagnostics, cache, inputs, options, resolution, dels, None, hints.clone()),
+    )
 }
 /// Lay out once: bin, shape, then assign addresses, with no stubs.
 #[expect(clippy::too_many_arguments, reason = "Independent layout phase inputs")]
@@ -698,7 +709,7 @@ fn prepare_base<'link>(
             (discarded, inputs.folds),
             (bin_finish.gc_sections, &dynamic_options),
         )?;
-        let flags: Vec<u64> = bin.outsecs.secs.iter().map(|s| s.flags).collect();
+        let flags = bald_layout_dyn_inputs::inputs::section_flags(&bin.outsecs, resolution, &mut scan_options);
         let views: Vec<(usize, usize)> = bin.placements.iter().map(|p| (p.as_ptr() as usize, p.len())).collect();
         let scanned =
             bald_layout_dyn_scan::scan_pre(files, dsos, resolution, &views, &flags, scan_options, Some(scan_prepare));
@@ -754,7 +765,7 @@ fn prepare_base<'link>(
         (discarded, inputs.folds),
         (bin_finish.gc_sections, &dynamic_options),
     )?;
-    let flags: Vec<u64> = core.outsecs.secs.iter().map(|s| s.flags).collect();
+    let flags = bald_layout_dyn_inputs::inputs::section_flags(&core.outsecs, resolution, &mut scan_options);
     let views: Vec<(usize, usize)> = core.placements.iter().map(|p| (p.as_ptr() as usize, p.len())).collect();
     let scan_order = bald_layout_script_merge::scan_order(
         bin_finish.script.is_some(),
@@ -809,6 +820,7 @@ fn prepare_shape<'d, 'link>(
     let scan_options = options.scan;
     let eh_frame_hdr = options.eh_frame_hdr;
     dynamic_options.output.ibt_plt |= bin.metadata.landing_pads;
+    bin.metadata.landing_pads |= dynamic_options.output.ibt_plt;
     dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scanned);
@@ -921,17 +933,7 @@ fn prepare_tail<'link>(
         eh_count,
     );
     bald_eh_dynamic::trim(&mut shape, &mut bin.outsecs, &eh, files, &bin.placements, diagnostics)?;
-    let plt = (shape.dyn_info.as_ref()).and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
-    if let (Some(sframe), Some(plt)) = (bin.metadata.sframe.as_mut(), plt)
-        && options.scan.arch == bald_elf_types::Arch::X86_64
-    {
-        if let Some(lazy) = plt.lazy {
-            (sframe.value).add_x86_64_ibt_lazy(lazy, bin.outsecs.secs[lazy].size);
-        }
-        let size = bin.outsecs.secs[plt.code].size;
-        (sframe.value).add_x86_64_plt(plt.code, size, plt.header_size, plt.entry_size, plt.ibt);
-        bin.outsecs.secs[sframe.section].size = sframe.value.size();
-    }
+    bald_plt_unwind::sframe(options.scan.arch, &mut bin.metadata, &mut bin.outsecs.secs, shape.dyn_info.as_ref());
     bald_layout_bin::hosted::place_after(&mut bin);
     shape.eh = eh;
     Ok(Prepared { bin, shape, jump_sites })

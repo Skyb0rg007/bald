@@ -31,6 +31,8 @@ pub struct AssignOptions<'a> {
     pub noinhibit_exec: bool,
     pub no_cross_refs: bool,
     pub localize_hidden: bool,
+    pub excluded_archives: bool,
+    pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
     pub stats: bool,
     pub sections: SectionOptions<'a>,
     pub finish: FinishOptions<'a>,
@@ -603,6 +605,13 @@ pub fn assign_addresses<'link>(
         assign_bulk_copies(&mut layout, resolution, copies);
     }
     alias_records(&mut global_records, resolution, options.sections.lld);
+    bald_layout_assign_records::apply_locality(
+        &mut global_records,
+        files,
+        resolution,
+        (options.sections.lld, options.sections.shared, options.sections.pie, options.excluded_archives),
+        (layout.synthetic.dyn_info.as_ref().map(|d| &d.metadata.dynsym_map), options.dynamic_list),
+    );
     // --retain-symbols-file: the file lists the only names `.symtab` keeps.
     let retain_set: Option<FxHashSet<&[u8]>> =
         options.retain_symbols.map(|names| names.iter().map(Vec::as_slice).collect());
@@ -611,6 +620,7 @@ pub fn assign_addresses<'link>(
     }
     // Script-localized definitions are local in `.symtab`, like hidden ones (`is_local_record`).
     if prep.emit_symtab
+        && (options.sections.lld || layout.synthetic.dyn_info.is_some())
         && let Some(script) = options.version_script
     {
         localize_script_records(&mut global_records, files, resolution, script, storage.name_classes_current());
@@ -713,7 +723,13 @@ pub fn assign_addresses<'link>(
     if prep.emit_symtab
         && let Some(file) = files.iter().position(|file| file.name == bald_arm_cmse::OBJECT_NAME)
     {
-        claim_veneers(storage, &mut global_syms, &mut local_chunks[file], &mut local_idxs[file], options.emit_relocs);
+        bald_layout_assign_records::claim_veneers(
+            storage,
+            &mut global_syms,
+            &mut local_chunks[file],
+            &mut local_idxs[file],
+            options.emit_relocs,
+        );
     }
     // End the last FILE scope before demoted globals.
     if local_globals != 0 && !options.sections.lld {
@@ -824,41 +840,6 @@ fn number_locals<'link>(storage: &'link LinkStorage, chunks: &mut [SymChunk<'lin
             .collect();
         // SAFETY: metadata teardown drops owned containers without reading borrowed input.
         *chunk = unsafe { storage.retain_borrowed(renamed) }.as_slice();
-    }
-}
-fn claim_veneers<'link>(
-    storage: &'link LinkStorage,
-    globals: &mut [(Sym, &'link [u8])],
-    locals: &mut SymChunk<'link>,
-    indices: &mut &'link [u32],
-    emit_relocs: bool,
-) {
-    let veneers: rustc_hash::FxHashMap<&[u8], Sym> = locals
-        .iter()
-        .filter(|(sym, name)| sym.st_info & 0xf == 2 && !name.starts_with(b"$"))
-        .map(|&(sym, name)| (name, sym))
-        .collect();
-    let mut claimed = FxHashSet::default();
-    for (sym, name) in globals.iter_mut() {
-        if let Some(veneer) = veneers.get(name) {
-            sym.st_value = veneer.st_value;
-            sym.st_shndx = veneer.st_shndx;
-            sym.st_name = veneer.st_name;
-            sym.st_size = veneer.st_size;
-            claimed.insert(*name);
-        }
-    }
-    if emit_relocs || claimed.is_empty() {
-        return;
-    }
-    let keep: Vec<bool> = locals.iter().map(|(_, name)| !claimed.contains(name)).collect();
-    let kept: Vec<(Sym, &'link [u8])> =
-        locals.iter().zip(&keep).filter_map(|(local, &keep)| keep.then_some(*local)).collect();
-    // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-    *locals = unsafe { storage.retain_borrowed(kept) }.as_slice();
-    if !indices.is_empty() {
-        let kept: Vec<u32> = indices.iter().zip(&keep).filter_map(|(&index, &keep)| keep.then_some(index)).collect();
-        *indices = storage.retain(kept).as_slice();
     }
 }
 #[inline(never)]

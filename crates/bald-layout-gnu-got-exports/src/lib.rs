@@ -265,3 +265,22 @@ mod tests {
         }
     }
 }
+
+/// Scan for exports; with `record`, also pass each exported global to it.
+/// Each choice keeps its own loop rather than testing `record` per global.
+pub fn scan_exports<'g, T: Send>(
+    globals: &'g [bald_resolve_types::Global],
+    classify: impl Fn((usize, &'g bald_resolve_types::Global)) -> Option<T> + Sync + Send,
+    record: Option<&(impl Fn(&bald_resolve_types::Global) + Sync)>,
+) -> Vec<T> {
+    let Some(record) = record else {
+        return scan_globals(globals, classify);
+    };
+    scan_globals(globals, |entry: (usize, &'g bald_resolve_types::Global)| {
+        let result = classify(entry);
+        if result.is_some() {
+            record(entry.1);
+        }
+        result
+    })
+}

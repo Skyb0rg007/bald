@@ -187,7 +187,8 @@ fn order_sections(
         bald_layout_builtin_order::sort_rosegment(outsecs, &mut order);
     }
     let tls_align = outsecs.iter().filter(|s| s.flags & SHF_TLS != 0).map(|s| s.align).max();
-    if !(opts.lld && script.is_some() || !opts.lld && opts.headerless)
+    if !opts.lld
+        && !opts.headerless
         && let Some(align) = tls_align
         && let Some(&first) = order.iter().find(|section| outsecs[**section].flags & SHF_TLS != 0)
     {
@@ -446,7 +447,7 @@ pub fn prepare<'link>(
             && opts.script.is_none_or(|script| script.phdrs().is_empty()),
         opts.common_page_size,
     );
-    let has_tls = has_tls_sections(&outsecs);
+    let has_tls = has_tls_sections(&outsecs, opts.lld);
     let replacing_script = opts.script.filter(|sc| bald_layout_script_order::owns_addresses(sc, &outsecs));
     let lld_relro = (replacing_script.filter(|_| opts.lld))
         .filter(|sc| relro && !sc.default_precedes && sc.phdrs().is_empty())

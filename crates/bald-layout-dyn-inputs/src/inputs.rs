@@ -32,13 +32,37 @@ pub struct DynamicInputs {
     /// Some file makes a TOC-relative reference (`ScanResult::toc_base`).
     pub toc_base: bool,
 }
+/// Fold the static TLS bound into the flags walk already needed by the scan.
+/// Scripts and COMMON allocation can add space later, so retain their IE slots.
+pub fn section_flags(outsecs: &OutSecs, resolution: &Resolution, opts: &mut ScanOptions<'_>) -> Vec<u64> {
+    if opts.prepare.shared
+        || opts.prepare.script.is_some()
+        || resolution.has_common
+        || !(opts.arch.is_aarch64() || opts.arch.is_loongarch())
+    {
+        return outsecs.secs.iter().map(|s| s.flags).collect();
+    }
+    let mut bound = 16u64;
+    let flags = outsecs
+        .secs
+        .iter()
+        .map(|s| {
+            if s.flags & bald_elf_types::SHF_TLS != 0 {
+                bound = bound.saturating_add(s.size).saturating_add(s.align);
+            }
+            s.flags
+        })
+        .collect();
+    opts.relax_local_ie = bound <= i32::MAX as u64;
+    flags
+}
 pub fn collect(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     outsecs: &OutSecs,
     (placements, folds): (&[&mut [Placement]], &[SectionFold]),
-    scan_options: ScanOptions<'_>,
+    mut scan_options: ScanOptions<'_>,
     pre: Option<ScanPre>,
 ) -> Result<DynamicInputs> {
     let pre = match pre {
@@ -46,7 +70,7 @@ pub fn collect(
         None => {
             let views: Vec<(usize, usize)> =
                 placements.iter().map(|placement| (placement.as_ptr() as usize, placement.len())).collect();
-            let flags: Vec<u64> = outsecs.secs.iter().map(|section| section.flags).collect();
+            let flags = section_flags(outsecs, resolution, &mut scan_options);
             scan_pre(files, dsos, resolution, &views, &flags, scan_options, None)?
         }
     };

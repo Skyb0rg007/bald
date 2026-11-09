@@ -6,10 +6,11 @@
 use bald_elf_abi::Sym;
 use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_TLS};
 use bald_got_types::GotTarget;
+use bald_input_storage::LinkStorage;
 use bald_input_types::GlobalId;
 use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext};
 use bald_layout_placement::symbol_section;
-use bald_layout_types::CopyRelocation;
+use bald_layout_types::{CopyRelocation, SymChunk};
 use bald_resolve_types::{Definition, Resolution, ScriptSection};
 use rustc_hash::FxHashSet;
 
@@ -496,7 +497,7 @@ pub fn metadata_locals(
         records.push((
             Sym {
                 st_name: extra,
-                st_info: bald_elf_types::STT_OBJECT,
+                st_info: if context.lld() { bald_elf_types::STT_NOTYPE } else { bald_elf_types::STT_OBJECT },
                 st_other: if context.lld() { 2 } else { 0 },
                 st_shndx: shndx,
                 st_value: value,
@@ -506,4 +507,130 @@ pub fn metadata_locals(
         ));
     }
     records
+}
+
+pub fn claim_veneers<'link>(
+    storage: &'link LinkStorage,
+    globals: &mut [(Sym, &'link [u8])],
+    locals: &mut SymChunk<'link>,
+    indices: &mut &'link [u32],
+    emit_relocs: bool,
+) {
+    let veneers: rustc_hash::FxHashMap<&[u8], Sym> = locals
+        .iter()
+        .filter(|(sym, name)| sym.st_info & 0xf == 2 && !name.starts_with(b"$"))
+        .map(|&(sym, name)| (name, sym))
+        .collect();
+    let mut claimed = FxHashSet::default();
+    for (sym, name) in globals.iter_mut() {
+        if let Some(veneer) = veneers.get(name) {
+            sym.st_value = veneer.st_value;
+            sym.st_shndx = veneer.st_shndx;
+            sym.st_name = veneer.st_name;
+            sym.st_size = veneer.st_size;
+            claimed.insert(*name);
+        }
+    }
+    if emit_relocs || claimed.is_empty() {
+        return;
+    }
+    let keep: Vec<bool> = locals.iter().map(|(_, name)| !claimed.contains(name)).collect();
+    let kept: Vec<(Sym, &'link [u8])> =
+        locals.iter().zip(&keep).filter_map(|(local, &keep)| keep.then_some(*local)).collect();
+    // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+    *locals = unsafe { storage.retain_borrowed(kept) }.as_slice();
+    if !indices.is_empty() {
+        let kept: Vec<u32> = indices.iter().zip(&keep).filter_map(|(&index, &keep)| keep.then_some(index)).collect();
+        *indices = storage.retain(kept).as_slice();
+    }
+}
+
+/// Cold, explicitly requested visibility policy never adds a scan to ordinary links.
+pub fn apply_locality(
+    records: &mut GlobalRecords<'_>,
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &Resolution<'_>,
+    (lld, shared, pie, excluded): (bool, bool, bool, bool),
+    (dynamic, list): (Option<&bald_layout_types::DynsymMap>, Option<&bald_version_script::DynamicList>),
+) {
+    if lld {
+        if excluded {
+            for (index, global) in resolution.globals.iter().enumerate() {
+                if let Some(visibility) = global.archive_visibility()
+                    && let Some(record) = record_mut(records, index)
+                {
+                    record.st_info = (STB_LOCAL << 4) | record.sym_type();
+                    record.st_other = (record.st_other & !3) | visibility;
+                }
+            }
+        }
+        return;
+    }
+    if dynamic.is_some()
+        && let Some(list) = list
+    {
+        let localize = |symbol: &mut Sym, name: &[u8]| {
+            if !symbol.is_undef()
+                && matches!(symbol.st_other & 3, 1 | 2)
+                && list.matches(name, symbol.sym_type() == bald_elf_types::STT_OBJECT)
+            {
+                symbol.st_info = (STB_LOCAL << 4) | symbol.sym_type();
+                symbol.st_other &= !3;
+            }
+        };
+        match records {
+            GlobalRecords::General(records) => {
+                for record in records.iter_mut().flatten() {
+                    localize(&mut record.symbol, record.name);
+                }
+            }
+            GlobalRecords::Fast(records) => {
+                for record in records.iter_mut().flatten() {
+                    localize(&mut record.symbol, record.name);
+                }
+            }
+        }
+    }
+    if shared || pie {
+        return;
+    }
+    let mut forced = FxHashSet::default();
+    let mut omitted = FxHashSet::default();
+    let undefined = resolution
+        .undefined
+        .iter()
+        .copied()
+        .chain((resolution.undefined_tail..resolution.globals.len()).map(GlobalId::from_usize_unchecked));
+    for id in undefined {
+        let global = &resolution.globals[id.index()];
+        if !matches!(global.def, Definition::WeakUndef) {
+            continue;
+        }
+        if global.strong_ref.is_none() && dynamic.is_none_or(|map| map.get(id).is_none())
+            || dynamic.is_none() && global.lost_copy != bald_resolve_types::LostCopy::None
+        {
+            omitted.insert(id);
+        } else if dynamic.is_none() && global.strong_ref == Some(bald_resolve_types::StrongReference::Forced) {
+            forced.insert(id);
+        }
+    }
+    if !forced.is_empty() {
+        for (file, globals) in files.iter().zip(&resolution.file_globals) {
+            for (symbol, id) in file.symbols[file.first_global..].iter().zip(globals.iter()) {
+                if forced.contains(id) && symbol.is_undef() && symbol.binding() == STB_WEAK {
+                    omitted.insert(*id);
+                }
+            }
+        }
+    }
+    for id in omitted {
+        match records {
+            GlobalRecords::General(records) => {
+                records[id.index()] = None;
+            }
+            GlobalRecords::Fast(records) => {
+                records[id.index()] = None;
+            }
+        }
+    }
 }

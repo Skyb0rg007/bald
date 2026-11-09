@@ -219,10 +219,12 @@ pub fn warn_missing_needed(
     let kept = bald_layout_dyn_common::needed::closure(dsos, kept_at, opts.needed);
     // A relink repeats only what this link showed: none under -w.
     let replay = replay.filter(|_| !diagnostics.silenced());
-    for (order, text) in kept.missing_warnings().iter().enumerate() {
+    for (order, text) in
+        kept.missing_warnings().into_iter().chain(kept.conflict_warnings(dsos, opts.needed)).enumerate()
+    {
         diagnostics.warn(format_args!("{text}"));
         if let Some(replay) = replay {
-            replay(order, text);
+            replay(order, &text);
         }
     }
 }

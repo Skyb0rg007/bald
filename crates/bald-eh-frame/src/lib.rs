@@ -729,11 +729,37 @@ fn parse_records<'link, const HEADER: bool>(
         return Ok(None);
     }
     found.cfi |= !out.is_empty();
-    if dropped_fde && out.iter().all(Rec::is_cie) {
+    if dropped_fde && !policy.lld {
+        retain_live_cies(&mut out, &mut keys);
+    } else if dropped_fde && out.iter().all(Rec::is_cie) {
         out.clear();
         keys.clear();
     }
     Ok(Some((out, keys, proof)))
+}
+/// Compact both CIE ordinals and key storage after GNU drops dead FDE owners.
+fn retain_live_cies(records: &mut Vec<Rec>, keys: &mut Vec<CieKey<'_>>) {
+    let mut ordinals = vec![u32::MAX; keys.len()];
+    for record in records.iter().filter(|record| !record.is_cie()) {
+        ordinals[record.payload as usize] = 0;
+    }
+    let mut next = 0;
+    for ordinal in &mut ordinals {
+        if *ordinal == 0 {
+            *ordinal = next;
+            next += 1;
+        }
+    }
+    records.retain(|record| ordinals[record.payload as usize] != u32::MAX);
+    for record in records {
+        record.payload = ordinals[record.payload as usize];
+    }
+    let mut index = 0;
+    keys.retain(|_| {
+        let keep = ordinals[index] != u32::MAX;
+        index += 1;
+        keep
+    });
 }
 #[inline(always)]
 pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link [u8]> {
@@ -899,6 +925,23 @@ mod fragment_tests {
         };
         assert_eq!(flat(&serial), flat(&parallel));
         assert_eq!((serial.size, serial.fde_count), (parallel.size, parallel.fde_count));
+    }
+    #[test]
+    fn removed_cies_keep_dense_live_ownership_in_both_collectors() {
+        let build = || {
+            let mut records = vec![cie(0, 20, 0), cie(40, 20, 1), fde(60, 24, 1, 0x1b)];
+            let mut keys = vec![key(b"dead"), key(b"live")];
+            retain_live_cies(&mut records, &mut keys);
+            vec![(records, keys)]
+        };
+        let sections = [InputSectionId::from_usize_unchecked(0, 1)];
+        for output in [collect_serial(&sections, build()).unwrap(), collect_parallel(&sections, build()).unwrap()] {
+            assert_eq!(output.frags.len(), 2);
+            assert_eq!(output.frags[0].in_off, 40);
+            assert_eq!(output.frags[1].in_off, 60);
+            assert!(matches!(output.frags[1].kind, FragKind::Fde { cie, .. } if cie.index() == 0));
+            assert_eq!(output.fde_count, 1);
+        }
     }
     #[test]
     fn serial_and_parallel_fragment_lists_agree() {

@@ -532,7 +532,7 @@ pub fn apply_section<'link>(
                 });
             }
             R_LARCH_TLS_IE_PC_HI20
-                if layout.lld
+                if (layout.lld || bald_reloc_scan_loongarch64::relaxable(relas, i - 1))
                     && !layout.shared
                     && !layout.tls_loader_bound(
                         obj,

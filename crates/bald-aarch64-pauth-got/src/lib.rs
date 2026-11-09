@@ -36,7 +36,7 @@ fn binding(target: GotTarget, resolution: &Resolution<'_>, files: &[FileRef<'_>]
                 Definition::Dynamic { sym_type, .. } => (false, false, sym_type),
                 Definition::Absolute { sym_type, .. } => (false, true, sym_type),
                 Definition::WeakUndef | Definition::DeferredUndef => {
-                    (true, false, resolution.globals[global.index()].undef_type)
+                    (true, false, resolution.globals[global.index()].unresolved_type())
                 }
                 Definition::LinkerDefined => (
                     false,

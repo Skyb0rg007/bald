@@ -53,6 +53,7 @@ enum Outcome {
     Skip,
     Got,
     Import { got: bool, slot: Slot },
+    Untyped { got: bool, slot: Slot },
 }
 
 enum Slot {
@@ -146,8 +147,15 @@ pub fn classify(
                 }
                 return Ok(if flags.got() { Outcome::Got } else { Outcome::Skip });
             }
+            let mut untyped = false;
             let (symbol_type, size, is_import) = match dynamic_metadata(global_index, resolution, effective) {
-                Some(metadata) => (metadata.sym_type, metadata.size, true),
+                Some(metadata) => {
+                    untyped = !policy.lld
+                        && metadata.source.dso().is_some()
+                        && metadata.sym_type == STT_NOTYPE
+                        && metadata.size == 0;
+                    (metadata.sym_type, metadata.size, true)
+                }
                 None => match global.def {
                     Definition::Section(reference) => {
                         let symbol = &files[reference.file.index()].symbols[reference.sym.index()];
@@ -242,7 +250,11 @@ pub fn classify(
             } else {
                 Slot::None
             };
-            Ok(Outcome::Import { got: flags.got(), slot })
+            Ok(if untyped {
+                Outcome::Untyped { got: flags.got(), slot }
+            } else {
+                Outcome::Import { got: flags.got(), slot }
+            })
         })
         .collect();
     let mut imports = ClassifiedImports {
@@ -260,17 +272,27 @@ pub fn classify(
         .filter(|outcome| {
             matches!(
                 outcome,
-                Ok(Outcome::Import { slot: Slot::Plt { .. } | Slot::RecoveredDirect { plt_call: true }, .. })
+                Ok(Outcome::Import { slot: Slot::Plt { .. } | Slot::RecoveredDirect { plt_call: true }, .. }
+                    | Outcome::Untyped { slot: Slot::Plt { .. } | Slot::RecoveredDirect { plt_call: true }, .. })
             )
         })
         .count();
     imports.plt_map.reserve(plt_count);
     imports.plt_syms.reserve(plt_count);
     for (&global_index, outcome) in import_order.iter().zip(outcomes) {
-        let (got, slot) = match outcome? {
+        let outcome = outcome?;
+        if matches!(outcome, Outcome::Untyped { .. })
+            && let Some(diagnostics) = policy.diagnostics
+        {
+            diagnostics.warn(format_args!(
+                "type and size of dynamic symbol `{}' are not defined",
+                String::from_utf8_lossy(resolution.globals[global_index.index()].name)
+            ));
+        }
+        let (got, slot) = match outcome {
             Outcome::Skip => continue,
             Outcome::Got => (true, Slot::None),
-            Outcome::Import { got, slot } => (got, slot),
+            Outcome::Import { got, slot } | Outcome::Untyped { got, slot } => (got, slot),
         };
         if got {
             imports.glob_dat.push(global_index);

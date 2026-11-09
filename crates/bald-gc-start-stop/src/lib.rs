@@ -210,7 +210,7 @@ fn restore_markers(
                 if global.visibility == 0 && (allow_dynamic || weak) {
                     global.def = Definition::Dynamic {
                         source: DynamicSource::UNRESOLVED,
-                        sym_type: global.undef_type,
+                        sym_type: global.unresolved_type(),
                         size: 0,
                         weak,
                     };

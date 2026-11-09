@@ -70,6 +70,7 @@ fn plt() -> PltSections {
         pac: false,
         retpoline: false,
         thumb: false,
+        tlsdesc: false,
     }
 }
 fn frames() -> EhFrames {

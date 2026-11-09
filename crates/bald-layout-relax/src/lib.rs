@@ -225,7 +225,10 @@ impl GpWindow {
     /// relative to gp by however many bytes were deleted in between, which
     /// is not a bounded margin at all.
     fn new(layout: &RelaxLayout<'_, '_>) -> Self {
-        let Some(gp) = layout.gp_addr else {
+        let Some(gp) = layout.gp_addr.filter(|_| !layout.drift.pinned()) else {
+            // A script can derive gp from another section's end even when
+            // gp-0x800 currently coincides with this section's start.
+            // Numeric coincidence cannot prove a movable register anchor.
             return Self { gp: None, secs: Vec::new() };
         };
         let outsecs = layout.outsecs;
@@ -243,9 +246,22 @@ impl GpWindow {
             })
             .collect();
         near.sort_by_key(|&i| outsecs[i].addr);
-        let anchor_pos = near.iter().position(|&i| {
-            let s = &outsecs[i];
-            anchor >= s.addr && anchor < s.addr + s.size.max(1)
+        // GNU's MIN/MAX default can follow the end of .bss, even when
+        // gp-0x800 happens to fall in .data. A tie with the .sdata cap can
+        // change after realignment, so retain that boundary's margin too.
+        let bss_anchor = (!layout.drift.pinned() && layout.pcrel_gp)
+            .then(|| {
+                near.iter().position(|&i| {
+                    let s = &outsecs[i];
+                    s.name.as_ref() == b".bss" && s.addr + s.size == gp + 0x800
+                })
+            })
+            .flatten();
+        let anchor_pos = bss_anchor.or_else(|| {
+            near.iter().position(|&i| {
+                let s = &outsecs[i];
+                anchor >= s.addr && anchor < s.addr + s.size.max(1)
+            })
         });
         let drift = layout.drift;
         let segment = anchor_pos.and_then(|k| drift.segment_of(near[k]));
@@ -255,7 +271,13 @@ impl GpWindow {
             .filter_map(|(k, &i)| {
                 let s = &outsecs[i];
                 let margin = match anchor_pos {
-                    Some(a) if a == k => 0,
+                    Some(a) if a == k => {
+                        if bss_anchor.is_some() {
+                            s.align
+                        } else {
+                            0
+                        }
+                    }
                     // Only the anchor itself follows gp wherever it is put.
                     _ if drift.pinned() => return None,
                     Some(a) => {

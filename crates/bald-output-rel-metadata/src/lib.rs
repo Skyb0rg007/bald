@@ -368,7 +368,7 @@ pub fn common_symbol(
     let section = if tls { bin.tls_common_sec } else { bin.common_sec };
     let ty = if tls {
         bald_elf_types::STT_TLS
-    } else if section.is_none() && common_type.unwrap_or(g.undef_type == bald_elf_types::STT_COMMON) {
+    } else if section.is_none() && common_type.unwrap_or(g.unresolved_type() == bald_elf_types::STT_COMMON) {
         bald_elf_types::STT_COMMON
     } else {
         bald_elf_types::STT_OBJECT

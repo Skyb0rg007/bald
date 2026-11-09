@@ -151,25 +151,24 @@ impl Acc {
         // check here, and silently ignoring either would leave a section out
         // of every segment.
         for cmd in &self.commands {
-            if let Command::Output(os) = cmd {
-                for name in &os.phdrs {
-                    let declared = self.phdrs.iter().any(|d| &d.name == name);
-                    // `:NONE`, undeclared, puts the section in no segment.
-                    if name == "NONE" && !declared {
-                        continue;
-                    }
-                    // An INSERT script may name the segments of a full
-                    // script read after it; the arguments check the
-                    // script that is left without one.
-                    if self.phdrs.is_empty() && !self.inserts.is_empty() {
-                        continue;
-                    }
-                    if self.phdrs.is_empty() {
-                        continue;
-                    }
-                    if !declared {
-                        return Err(format!("{}: no PHDRS segment `{name}`", os.name).into());
-                    }
+            for name in cmd.phdrs() {
+                let declared = self.phdrs.iter().any(|d| &d.name == name);
+                // `:NONE`, undeclared, puts the section in no segment.
+                if name == "NONE" && !declared {
+                    continue;
+                }
+                // An INSERT script may name the segments of a full
+                // script read after it; the arguments check the
+                // script that is left without one.
+                if self.phdrs.is_empty() && !self.inserts.is_empty() {
+                    continue;
+                }
+                if self.phdrs.is_empty() {
+                    continue;
+                }
+                if !declared {
+                    let owner = cmd.output().map_or_else(|| "/DISCARD/".to_owned(), |output| output.name.to_string());
+                    return Err(format!("{owner}: no PHDRS segment `{name}`").into());
                 }
             }
         }

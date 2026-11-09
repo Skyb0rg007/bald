@@ -99,6 +99,7 @@ fn each_omitted_stream_preserves_all_backed_streams_on_every_architecture() {
             let descriptions = PltSections {
                 lazy: None,
                 thumb: false,
+                tlsdesc: false,
                 code: OutputSectionId::from_u32(0),
                 got: OutputSectionId::from_u32(if arch == Arch::Sparc64 { 0 } else { 1 }),
                 relocations: OutputSectionId::from_u32(2),
@@ -116,6 +117,7 @@ fn each_omitted_stream_preserves_all_backed_streams_on_every_architecture() {
                 symbols: &ids,
                 dynsym_map: &map,
                 got_addr: 0x30000,
+                tlsdesc_got: 0,
                 mark_plt: false,
                 ppc64_power10_stubs: variant != 1,
                 canonical_plts: None,

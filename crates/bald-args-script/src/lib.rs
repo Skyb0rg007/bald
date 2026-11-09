@@ -84,6 +84,7 @@ pub struct LinkerScriptState<'a, 'arg> {
     pub pages: (Option<u64>, Option<u64>),
     pub default_max_page_size: u64,
     pub lld: bool,
+    pub no_standard_libraries: bool,
     pub cli_script_order: &'a mut Option<Box<bald_input_script::CliScriptOrder>>,
     pub sections: &'a mut Option<bald_script_sections::Sections>,
     /// The INSERT scripts `sections` came from, which another joins.
@@ -204,7 +205,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
         state.pages,
         state.default_max_page_size,
         bald_script_parse::Context::deferred(
-            Some(parsed_dirs.clone()),
+            (!state.no_standard_libraries).then(|| parsed_dirs.clone()),
             memory.as_ref(),
             state.sections.as_ref().and_then(|s| s.classes.as_deref()),
         ),
@@ -233,7 +234,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
                 state.pages,
                 state.default_max_page_size,
                 bald_script_parse::Context::deferred(
-                    Some(parsed_dirs.clone()),
+                    (!state.no_standard_libraries).then(|| parsed_dirs.clone()),
                     memory.as_ref(),
                     state.sections.as_ref().and_then(|s| s.classes.as_deref()),
                 ),
@@ -277,7 +278,11 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
             state.lld,
             state.pages,
             state.default_max_page_size,
-            bald_script_parse::Context::deferred(Some(parsed_dirs.clone()), replay_memory.as_ref(), None),
+            bald_script_parse::Context::deferred(
+                (!state.no_standard_libraries).then(|| parsed_dirs.clone()),
+                replay_memory.as_ref(),
+                None,
+            ),
         )
         .map_err(|error| boundary_context_message(error, format!("failed to parse linker script {path}")))?;
         script.sections = joined.sections;
@@ -294,7 +299,7 @@ fn load_linker_script(path: &str, state: &mut LinkerScriptState<'_, '_>) -> Resu
     }
     let initial_output = script.take_initial_output(state.lld, state.inputs.len() > *state.no_input_scripts);
     let replay_input_directives = state.lld && (!script.inputs.is_empty() || !script.search_dirs.is_empty());
-    for dir in script.search_dirs {
+    for dir in script.search_dirs.into_iter().filter(|_| !state.no_standard_libraries) {
         if !state.lld {
             state.lib_dirs.push(PathBuf::from(&dir));
         }
@@ -725,6 +730,7 @@ fn replace_layout(
     mut layout: Sections,
 ) -> Result<()> {
     if !elf.linking.ld_lld
+        && (elf.script.script_sections.is_none() || elf.script.defsyms_only)
         && let Some(insert) = layout.inserts.iter().find(|insert| !insert.section.is_empty())
     {
         return Err(message(format!("{} not found for insert", insert.section)));

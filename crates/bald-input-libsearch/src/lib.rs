@@ -31,7 +31,11 @@ const LIST_AFTER_PROBES: usize = 64;
 /// Confirm `path` exists, recording a miss for `--verbose` and the relink cache.
 pub fn probe(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, PathBuf> {
     // The found path stays logical; `--chroot` rebases only the lookup.
-    if input_context.resolve(&path).exists() { Ok(path) } else { miss(input_context, path) }
+    if input_context.resolve(&path).metadata().is_ok_and(|metadata| input_context.lld() || !metadata.is_dir()) {
+        Ok(path)
+    } else {
+        miss(input_context, path)
+    }
 }
 
 fn miss(input_context: &InputContext<'_>, path: PathBuf) -> Result<PathBuf, PathBuf> {
@@ -114,7 +118,7 @@ impl Target {
         }
         let physical = context.map_or(Cow::Borrowed(path), |context| context.resolve(path));
         let file = std::fs::File::open(physical).ok()?;
-        Self::of_open_file(path, file, depth, big, context, dependencies)
+        Self::of_open_file(path, file, depth, big, context, dependencies, None)
     }
 
     fn of_open_file(
@@ -124,9 +128,16 @@ impl Target {
         big: Option<bool>,
         context: Option<&InputContext<'_>>,
         dependencies: &mut Vec<PathBuf>,
+        head: Option<[u8; 20]>,
     ) -> Option<Self> {
-        let mut head = [0u8; 20];
-        file.read_exact(&mut head).ok()?;
+        let mut head = match head {
+            Some(head) => head,
+            None => {
+                let mut head = [0u8; 20];
+                file.read_exact(&mut head).ok()?;
+                head
+            }
+        };
         let thin = head.starts_with(bald_ar::THIN_MAGIC);
         if !thin && !head.starts_with(bald_ar::ARCHIVE_MAGIC) {
             if let Some(target) = Self::of(&head) {
@@ -268,7 +279,7 @@ impl<'a> LibrarySearch<'a> {
         input_context: &InputContext<'_>,
         path: &Path,
         name: &str,
-        file: Option<std::fs::File>,
+        file: Option<(std::fs::File, [u8; 20])>,
     ) -> bool {
         if input_context.lld() {
             return true;
@@ -279,7 +290,9 @@ impl<'a> LibrarySearch<'a> {
         let mut dependencies = Vec::new();
         let big = Some(target.0[1] == 2);
         let found = match file {
-            Some(file) => Target::of_open_file(path, file, 0, big, Some(input_context), &mut dependencies),
+            Some((file, head)) => {
+                Target::of_open_file(path, file, 0, big, Some(input_context), &mut dependencies, Some(head))
+            }
             None => Target::of_file_depth(path, 0, big, Some(input_context), &mut dependencies),
         };
         if found.is_none_or(|found| found == target) {
@@ -307,7 +320,14 @@ impl<'a> LibrarySearch<'a> {
         // GNU compatibility already needs an open file. A successful open
         // also proves existence, avoiding a separate stat for every library.
         let file = match std::fs::File::open(context.resolve(&path)) {
-            Ok(file) => Some(file),
+            Ok(mut file) => {
+                let mut head = [0; 20];
+                match file.read_exact(&mut head) {
+                    Ok(()) => Some((file, head)),
+                    Err(error) if error.kind() == std::io::ErrorKind::IsADirectory => return miss(context, path),
+                    Err(_) => return Ok(path),
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return miss(context, path),
             Err(_) => {
                 // Preserve the old existence/error policy for unreadable paths.

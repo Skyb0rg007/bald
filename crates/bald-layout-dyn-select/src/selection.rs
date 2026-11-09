@@ -142,6 +142,9 @@ fn collect_initial_demands<'link>(
     }
     for &global_index in naked_dynamic_imports {
         let global = &resolution.globals[global_index.index()];
+        if lld && global.strong_reference().is_none() {
+            continue;
+        }
         // Ignoring regular undefined references may have downgraded a
         // dropped DSO import to WeakUndef. Its original strong declaration
         // still diagnoses a provider available only through DT_NEEDED.

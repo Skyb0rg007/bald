@@ -8,6 +8,7 @@
 //! lazy extraction is decided later by a reachability fixpoint over symbol
 //! references (see resolve::select_live).
 
+pub mod index;
 mod insertion;
 pub mod lto;
 use anyhow::{Context, Result, anyhow};
@@ -34,6 +35,7 @@ pub struct ExpandedArchive<'link> {
     pub member_bytes: u64,
     /// Reuse the parser's spans until expansion can identify cold IR members.
     pub member_spans: Vec<(usize, usize)>,
+    pub index: Option<index::Index<'link>>,
 }
 
 pub fn parse_archive<'link>(
@@ -42,7 +44,7 @@ pub fn parse_archive<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false, true>(context, archive_path, data, thin, true, false, (None, 0))
+    parse_archive_impl::<false, true>(context, archive_path, data, thin, true, (false, false), (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -54,7 +56,7 @@ pub fn parse_archive_for_detection<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false, false>(context, archive_path, data, thin, true, false, (None, 0))
+    parse_archive_impl::<false, false>(context, archive_path, data, thin, true, (false, false), (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -67,7 +69,7 @@ pub fn parse_archive_at_path<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<false, true>(context, name, data, thin, true, false, (Some(path), 0))
+    parse_archive_impl::<false, true>(context, name, data, thin, true, (false, false), (Some(path), 0))
         .map(|archive| archive.members)
 }
 
@@ -80,8 +82,9 @@ pub fn parse_archive_at_path_with_stats<'link>(
     data: &'link [u8],
     thin: bool,
     position: usize,
+    gnu_index: bool,
 ) -> Result<ExpandedArchive<'link>> {
-    parse_archive_impl::<false, true>(context, name, data, thin, true, true, (Some(path), position))
+    parse_archive_impl::<false, true>(context, name, data, thin, true, (true, gnu_index), (Some(path), position))
 }
 
 /// Include the member-header offset in each name. LLVM module identifiers and
@@ -93,7 +96,7 @@ pub fn parse_archive_with_unique_names<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true, true>(context, archive_path, data, thin, true, false, (None, 0))
+    parse_archive_impl::<true, true>(context, archive_path, data, thin, true, (false, false), (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -106,7 +109,7 @@ pub fn parse_archive_with_unique_names_serial<'link>(
     data: &'link [u8],
     thin: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true, true>(context, archive_path, data, thin, false, false, (None, 0))
+    parse_archive_impl::<true, true>(context, archive_path, data, thin, false, (false, false), (None, 0))
         .map(|archive| archive.members)
 }
 
@@ -120,7 +123,7 @@ pub fn parse_archive_with_unique_names_at_path<'link>(
     thin: bool,
     allow_parallel: bool,
 ) -> Result<Vec<Member<'link>>> {
-    parse_archive_impl::<true, true>(context, archive_name, data, thin, allow_parallel, false, (Some(path), 0))
+    parse_archive_impl::<true, true>(context, archive_name, data, thin, allow_parallel, (false, false), (Some(path), 0))
         .map(|archive| archive.members)
 }
 
@@ -130,7 +133,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
     data: &'link [u8],
     thin: bool,
     allow_parallel: bool,
-    joined_thin_names: bool,
+    (joined_thin_names, gnu_index): (bool, bool),
     (source_path, position): (Option<&Path>, usize),
 ) -> Result<ExpandedArchive<'link>> {
     // A library-search input was charged a nominal size during pool selection.
@@ -144,6 +147,8 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
     // name, and for a thin archive an mmap of the member's own file — across
     // every core. The serial walk can be the critical path of expansion.
     let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut index = None;
+    let mut has_index = false;
     let mut long_names: &'link [u8] = &[];
     let mut inline_member_bytes = 0u64;
     let mut pos = ARCHIVE_MAGIC.len();
@@ -170,10 +175,20 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
         // Special members (symbol tables, long-name table) are always inline,
         // even in thin archives.
         if name_field.starts_with(b"/ ") || name_field.starts_with(b"/SYM64/") {
+            has_index = true;
+            if gnu_index {
+                index = Some(
+                    index::Index::parse(
+                        member_body(data, body_start, size, archive_name)?,
+                        name_field.starts_with(b"/SYM64/"),
+                    )
+                    .ok_or_else(|| msg(format!("{archive_name}: malformed archive symbol index")))?,
+                );
+            }
             if context.storage().lld_input_validation() {
                 let body = member_body(data, body_start, size, archive_name)?;
-                if let Some(names) = insertion::gnu(body, name_field.starts_with(b"/SYM64/")) {
-                    context.storage().note_archive_symbols(archive_name, names);
+                if let Some((names, run)) = insertion::gnu(body, name_field.starts_with(b"/SYM64/")) {
+                    context.storage().note_archive_index(archive_name, &names, run);
                 }
             }
             pos = next_inline_member(data, body_start, size, archive_name)?;
@@ -187,6 +202,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
             let head =
                 body_start.checked_add(bsd_name_len.min(size)).and_then(|end| data.get(body_start..end)).unwrap_or(&[]);
             if head.starts_with(b"__.SYMDEF") {
+                has_index = true;
                 if context.storage().lld_input_validation() {
                     let body = member_body(data, body_start, size, archive_name)?;
                     if let Some(names) = insertion::bsd(body.get(bsd_name_len..).unwrap_or(&[])) {
@@ -219,6 +235,10 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
         };
     }
 
+    anyhow::ensure!(
+        !gnu_index || has_index || spans.is_empty(),
+        "{archive_name}: archive has no index; run ranlib to add one"
+    );
     let archive_path =
         thin.then(|| context.remap_path_at(source_path.unwrap_or_else(|| Path::new(archive_name)), position));
     let archive_parent = archive_path.as_deref().and_then(Path::parent).unwrap_or_else(|| Path::new("."));
@@ -254,13 +274,26 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
             // member lands in the null-link ledger — thin members are real
             // files that can change independently of the archive's header.
             let member_path = archive_parent.join(bald_script_text::native_path(raw_name).map_err(|e| anyhow!(e))?);
-            let data = match nested_origin(&hdr[..16]) {
-                Some(origin) => nested_member(context, &member_path, origin, archive_name, position)?,
-                None => {
-                    bald_input_load::mmap_archive_member(context, &member_path, Some(size), position)
-                        .with_context(|| format!("{archive_name}: thin archive member"))?
-                        .0
+            let opened = match nested_origin(&hdr[..16]) {
+                Some(origin) => nested_member(context, &member_path, origin, archive_name, position),
+                None => bald_input_load::mmap_archive_member(context, &member_path, Some(size), position)
+                    .map(|(data, _)| data),
+            };
+            let data = match opened {
+                Ok(data) => data,
+                Err(error)
+                    if gnu_index
+                        && index.is_some()
+                        && error.chain().any(|cause| {
+                            cause
+                                .downcast_ref::<std::io::Error>()
+                                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+                        }) =>
+                {
+                    bald_input_cache_state::note_miss(context.cache_recorder(), &member_path);
+                    &[]
                 }
+                Err(error) => return Err(error.context(format!("{archive_name}: thin archive member"))),
             };
             (data, name, report_thin.then_some(member_path))
         } else {
@@ -315,7 +348,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
     } else {
         inline_member_bytes
     };
-    Ok(ExpandedArchive { members, member_bytes, member_spans: spans })
+    Ok(ExpandedArchive { members, member_bytes, member_spans: spans, index })
 }
 
 /// A thin archive's reference to a member of a nested regular archive,

@@ -164,11 +164,27 @@ fn check_assertions(failures: &[Vec<u8>]) -> Result<()> {
     }
 }
 fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
+    let discards = |name: &[u8]| sc.claim_linker_made(name) == Some(bald_script_sections::Place::Discard);
+    let dynamic = !discards(b".dynsym") || !discards(b".dynstr");
     let discarded = |o: &&OutputSection| {
         (matches!(o.name.as_ref(), b".plt" | b".iplt" | b".glink" | b".text.iplt")
-            || !sc.lld && matches!(o.name.as_ref(), b".got.plt" | b".dynsym"))
-            && (o.size > 0 || !sc.lld && o.name.as_ref() == b".dynsym")
-            && sc.claim_linker_made(&o.name) == Some(bald_script_sections::Place::Discard)
+            || !sc.lld
+                && (o.name.as_ref() == b".got.plt"
+                    || dynamic
+                        && matches!(
+                            o.name.as_ref(),
+                            b".dynsym"
+                                | b".dynstr"
+                                | b".hash"
+                                | b".gnu.hash"
+                                | b".gnu.version"
+                                | b".gnu.version_r"
+                                | b".gnu.version_d"
+                        )))
+            && (o.size > 0
+                || o.backend_metadata.produced() && !o.backend_metadata.empty_payload()
+                || !sc.lld && dynamic && o.name.as_ref() == b".dynsym")
+            && discards(&o.name)
     };
     match outsecs.iter().find(discarded) {
         Some(o) => Err(bald_error::invalid_invocation(format!(
@@ -178,6 +194,7 @@ fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
         None => Ok(()),
     }
 }
+
 pub struct Assigned {
     pub warnings: Vec<String>,
     pub plan: Plan,
@@ -780,7 +797,7 @@ pub fn prepare_note_types(
                 && made.iter().any(|input| input.name == *name))
         });
         let saved = (outsecs[section].flags, outsecs[section].sh_type);
-        apply_backend_inputs(plan, made, outsecs, script, (false, false, omagic));
+        apply_backend_inputs(plan, made, outsecs, script, (false, script.lld, omagic));
         // Replay determines padding later, but a generated payload already
         // makes its host nonempty for orphan placement and PT_NOTE counting.
         for item in &plan.items {

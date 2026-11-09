@@ -115,35 +115,72 @@ pub fn write(
                 offset,
                 Rela { r_offset: address, r_info: r_dtpmod(layout.arch) as u64, r_addend: 0 },
             )?,
+            GotEntry::TlsDesc(_) if dynamic.tlsdesc_lazy => {}
             GotEntry::TlsDesc(target) | GotEntry::AuthTlsDesc(target) => {
-                let (symbol, addend) =
-                    match bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map) {
-                        Some(symbol) => ((symbol.get() as u64) << 32, 0),
-                        None => (
-                            0,
-                            bald_reloc::got_target_value(target, resolution, layout.values).wrapping_sub(tls_base)
-                                as i64,
-                        ),
-                    };
                 layout.put(
                     out,
                     offset,
-                    Rela {
-                        r_offset: address,
-                        r_info: symbol
-                            | if matches!(entry, GotEntry::AuthTlsDesc(_)) {
-                                u64::from(bald_aarch64_pauth::R_AARCH64_AUTH_TLSDESC)
-                            } else {
-                                r_tlsdesc(layout.arch) as u64
-                            },
-                        r_addend: addend,
-                    },
+                    descriptor(resolution, layout, dynamic, target, address, matches!(entry, GotEntry::AuthTlsDesc(_))),
                 )?;
             }
             GotEntry::Addr(_) | GotEntry::AddrAt(..) | GotEntry::AuthAddr(_) => {}
         }
     }
     Ok(())
+}
+
+/// JMPREL owns GNU shared lazy descriptors, even with no ordinary .rela.dyn.
+pub fn write_lazy(
+    out: &mut [u8],
+    resolution: &Resolution,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
+) -> Result<()> {
+    if !dynamic.tlsdesc_lazy {
+        return Ok(());
+    }
+    let id = dynamic.rela_plt_sec.internal_context("lazy TLS descriptors have no JMPREL section")?;
+    let section = &layout.outsecs[id];
+    if section.is_nobits() {
+        return Ok(());
+    }
+    let mut offset = (section.offset + dynamic.plt_symbol_count as u64 * layout.arch.reloc_entry_size()).get() as usize;
+    for &(entry, got_offset) in &layout.got.entries {
+        if let GotEntry::TlsDesc(target) = entry {
+            layout.put(
+                out,
+                &mut offset,
+                descriptor(resolution, layout, dynamic, target, layout.got_addr + got_offset, false),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn descriptor(
+    resolution: &Resolution,
+    layout: RelocationLayout<'_, '_>,
+    dynamic: RelocationInfo<'_>,
+    target: GotTarget,
+    address: u64,
+    authenticated: bool,
+) -> Rela {
+    let (symbol, addend) = match bald_reloc::got_target_dynsym(target, layout.global_flags, dynamic.dynsym_map) {
+        Some(symbol) => ((symbol.get() as u64) << 32, 0),
+        None => {
+            (0, bald_reloc::got_target_value(target, resolution, layout.values).wrapping_sub(layout.tls_base) as i64)
+        }
+    };
+    Rela {
+        r_offset: address,
+        r_info: symbol
+            | u64::from(if authenticated {
+                bald_aarch64_pauth::R_AARCH64_AUTH_TLSDESC
+            } else {
+                r_tlsdesc(layout.arch)
+            }),
+        r_addend: addend,
+    }
 }
 
 /// A homogeneous symbolic IE table has one fixed-width record per slot.

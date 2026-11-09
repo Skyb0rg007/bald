@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+rustc-hash.workspace = true
 bald-byte-search = { path = "../bald-byte-search" }
 bald-error = { path = "../bald-error" }
 bald-input-origin = { path = "../bald-input-origin" }

@@ -13,6 +13,7 @@ anyhow.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
+bald-script-name = { path = "../bald-script-name" }
 bald-script-sections = { path = "../bald-script-sections" }
 
 [lints]

@@ -384,7 +384,15 @@ pub fn apply_script_order(
     let mut own_orphans: Vec<&(&'static [u8], u64)> = if relocatable || sc.insert().is_some() || sc.default_precedes {
         Vec::new()
     } else {
-        (LINKER_MADE.iter()).filter(|&&(name, flags)| sc.place(sc.linker_file(), name, flags).is_none()).collect()
+        (LINKER_MADE.iter())
+            .filter(|&&(name, flags)| {
+                let place = sc.place(sc.linker_file(), name, flags);
+                place.is_none()
+                    || !lld
+                        && matches!(name, b".rela.dyn" | b".rel.dyn")
+                        && place == Some(bald_script_sections::Place::Discard)
+            })
+            .collect()
     };
     let mut fed = vec![false; outsecs.secs.len()];
     for input in &contribs {
@@ -891,6 +899,12 @@ pub fn apply_backend_inputs(
             if input.size != 0 && input.flags & SHF_MERGE == 0 && host.flags & SHF_MERGE != 0 {
                 host.flags &= !(SHF_MERGE | bald_elf_types::SHF_STRINGS);
                 host.entsize = 0;
+            }
+            if lld
+                && host.script_input_type() == Some(bald_elf_types::SHT_PROGBITS)
+                && input.sh_type == bald_elf_types::SHT_NOTE
+            {
+                host.sh_type = bald_elf_types::SHT_PROGBITS;
             }
             if input.name == b".note.gnu.property" && !host.inputs.any() {
                 host.sh_type = input.sh_type;

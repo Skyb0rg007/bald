@@ -229,18 +229,37 @@ pub struct MemberScan<'link> {
 const _: [(); std::mem::size_of::<(&'static [LazySym<'static>], &'static [GsymMeta], bool, bool, bool, bool)>()] =
     [(); std::mem::size_of::<MemberScan<'static>>()];
 
+/// Compact IDs name table entries and string lengths, not physical file offsets.
 #[inline]
-fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
+pub fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
     if data.len() >= u32::MAX as usize {
-        return Err(compact_object_error(name));
+        validate_large_object(name, data)?;
     }
     Ok(())
 }
 
 #[cold]
-#[inline(never)]
-fn compact_object_error(name: &str) -> anyhow::Error {
-    bald_error::unsupported(format!("{name}: ELF object exceeds the supported {}-byte size limit", u32::MAX as u64 - 1))
+fn validate_large_object(name: &str, data: &[u8]) -> Result<()> {
+    let view = checked_elf64_view(name, data)?;
+    let compact_bytes = u64::from(u32::MAX) - 1;
+    for section in view.sections() {
+        let maximum = match section.section_type() {
+            SHT_STRTAB | bald_elf_types::SHT_GROUP | bald_elf_types::SHT_CREL => compact_bytes,
+            SHT_SYMTAB | bald_elf_types::SHT_DYNSYM | bald_elf_types::SHT_RELA => {
+                u64::from(u32::MAX) * std::mem::size_of::<Sym>() as u64
+            }
+            bald_elf_types::SHT_REL => u64::from(u32::MAX) * 16,
+            _ => u64::MAX,
+        };
+        let lto_symbols = view
+            .section_name_table()
+            .get(section.name_offset() as usize..)
+            .is_some_and(|name| name.starts_with(b".gnu.lto_.symtab"));
+        if section.size() > maximum || lto_symbols && section.size() > compact_bytes {
+            return Err(bald_error::unsupported(format!("{name}: ELF metadata table exceeds compact ID limits")));
+        }
+    }
+    Ok(())
 }
 
 /// Archive-member probe whose immutable summary already has the process
@@ -286,10 +305,9 @@ pub fn is_slim_lto<'link>(storage: &'link LinkStorage, name: &str, data: &'link 
 
 #[inline(always)]
 fn checked_elf64_view<'a>(name: &str, data: &'a [u8]) -> Result<Elf64View<'a>> {
-    // Every typed parser ID is backed by u32. Once the whole object fits
-    // below u32::MAX ELF64 symbols, the parser's section, symbol, and
-    // relocation table ranges also fit their IDs. Keep this single up-front
-    // comparison out of the per-section and per-symbol loops.
+    // Coarsely bound ELF64 symbol ordinals up front. Large objects also
+    // validate narrower metadata tables in validate_compact_object; physical
+    // file offsets remain 64-bit. Ordinary objects add no per-entry checks.
     const MAX_ID_BACKED_OBJECT_SIZE: u64 = u32::MAX as u64 * std::mem::size_of::<Sym>() as u64;
     if data.len() as u64 > MAX_ID_BACKED_OBJECT_SIZE {
         bail!("{name}: ELF object exceeds the supported {}-byte size limit", MAX_ID_BACKED_OBJECT_SIZE);

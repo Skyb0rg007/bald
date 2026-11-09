@@ -144,9 +144,7 @@ impl IpltTable {
 
 pub const IPLT_ENTRY_SIZE: u64 = 16;
 pub const PLT_ENTRY_SIZE: u64 = 16;
-
-/// The output sections that make a regular PLT usable. Keeping them in one value prevents layout
-/// from publishing PLT code without its loader slots or relocation records.
+/// A complete PLT: code, loader slots, and relocation records.
 #[derive(Clone, Copy, Debug)]
 pub struct PltSections {
     /// Separate x86 IBT lazy resolver section; callable entries are in `.plt.sec`.
@@ -168,8 +166,10 @@ pub struct PltSections {
     /// x86 entries are lld's `-z retpolineplt` forms.
     pub retpoline: bool,
     pub thumb: bool,
+    pub tlsdesc: bool,
 }
 
+const _: [(); 48] = [(); std::mem::size_of::<PltSections>()];
 impl PltSections {
     /// Offset of entry `index` from the start of the PLT section. Only
     /// SPARC's `.plt` is its own `.got.plt`, and its entries past the 1 MiB

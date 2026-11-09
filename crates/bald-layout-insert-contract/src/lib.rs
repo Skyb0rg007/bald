@@ -257,6 +257,9 @@ pub fn inserted_position(
         }) {
             command = other;
         } else {
+            if !sc.lld && name == b".got.plt" && !insert.after {
+                return Some((GOT_ORDER, true));
+            }
             if !sc.lld && name == b".tdata" && !insert.after {
                 let preceding =
                     [b".eh_frame".as_slice(), b".sframe", b".gnu_extab", b".gcc_except_table", b".exception_ranges"]

@@ -357,8 +357,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             }
             previous_inserted = script_segment;
             let seg = &segments[seg_idx];
-            // With equal max/common pages GNU retries a skew-free data base
-            // when the first aligned writable input would waste a page.
+            // GNU retries a skew-free data base when equal pages would waste alignment.
             if headerless
                 && !control.ld_lld
                 && magic == Magic::Normal
@@ -470,7 +469,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             if placed_first && !takes_headers && *vaddr < *off {
                 headers_taken = true;
             }
-            let carrier = placed_first || named_low == Some(seg_idx);
+            let carrier = placed_first || named_low == Some(seg_idx) || !control.ld_lld && low[seg_idx];
             let leads_headers = lld_carrier
                 || !compact
                     && (takes_headers && !(headers_apart && carrier)
@@ -755,7 +754,11 @@ pub fn headers_apart(
         return true;
     }
     if (detached.iter().zip(&placed)).any(|(&d, at)| d && at.is_some_and(|at| at < base)) {
-        return false;
+        return !control.ld_lld
+            && segments
+                .iter()
+                .enumerate()
+                .any(|(i, segment)| detached[i] && placed[i].is_some_and(|at| at < base) && segment.flags & PF_X != 0);
     }
     let Some((addr, index)) =
         named_low_segment(&placed, &detached, base).or_else(|| Some((placed.first().copied().flatten()?, 0)))

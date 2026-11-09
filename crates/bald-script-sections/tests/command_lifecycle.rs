@@ -56,7 +56,7 @@ fn every_command_edit_rebuilds_derived_queries() {
             body: vec![SecCommand::Input(spec(0, "crt0.o", ".text*")), SecCommand::Input(spec(1, "*", ".late"))],
             ..Default::default()
         })));
-        commands.insert(0, Command::Discard(vec![spec(2, "*", ".bss")]));
+        commands.insert(0, Command::Discard(vec![spec(2, "*", ".bss")].into()));
     });
     assert!(sections.file_sensitive() && sections.has_deferred_types());
     assert!(sections.has_output_addresses());
@@ -172,7 +172,7 @@ fn reordering_after_constraint_decisions_is_rejected_before_mutation() {
 #[test]
 fn lld_insert_discards_linker_generated_inputs() {
     let mut script = Sections::from_parsed(
-        vec![Command::Discard(vec![spec(0, "*", ".eh_frame*")])],
+        vec![Command::Discard(vec![spec(0, "*", ".eh_frame*")].into())],
         vec![],
         vec![bald_script_decls::Insert { start: 0, end: 1, after: true, section: ".text".into() }],
         vec![],
@@ -184,4 +184,49 @@ fn lld_insert_discards_linker_generated_inputs() {
         assert_eq!(script.claim_linker_made(name), Some(Place::Discard));
     }
     assert_eq!(script.claim_linker_made(b".got"), None);
+}
+
+#[test]
+fn output_lookup_tracks_reordering_renaming_and_duplicate_descriptions() {
+    let output = |name: &str, kind| {
+        Command::Output(Box::new(OutputSection { name: name.into(), sh_type: Some(kind), ..Default::default() }))
+    };
+    let mut sections = Sections::from_parsed(
+        vec![output(".same", 1), output(".same", 2), output(".other", 3)],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+    );
+    assert_eq!(sections.output(b".same").unwrap().sh_type, Some(1));
+    sections.edit_commands(|commands| commands.reverse());
+    assert_eq!(sections.output(b".same").unwrap().sh_type, Some(2));
+    sections.edit_commands(|commands| commands[1] = output(".renamed", 4));
+    assert_eq!(sections.output(b".same").unwrap().sh_type, Some(1));
+    assert_eq!(sections.output(b".renamed").unwrap().sh_type, Some(4));
+    sections.replace_commands(vec![]);
+    assert!(sections.output(b".same").is_none());
+    assert!(sections.output(b".renamed").is_none());
+}
+
+#[test]
+fn output_lookup_skips_only_dropped_duplicates() {
+    let outputs = [Some(true), Some(false), None]
+        .into_iter()
+        .enumerate()
+        .map(|(i, constraint)| {
+            Command::Output(Box::new(OutputSection {
+                name: ".same".into(),
+                sh_type: Some(i as u32 + 1),
+                only_if_write: constraint,
+                ..Default::default()
+            }))
+        })
+        .collect();
+    let sections = Sections::from_parsed(outputs, vec![], vec![], vec![], vec![], vec![]);
+    assert_eq!(sections.output(b".same").unwrap().sh_type, Some(1));
+    sections.decide_constraints(&[]);
+    assert_eq!(sections.output(b".same").unwrap().sh_type, Some(2));
+    assert_eq!(sections.clone().output(b".same").unwrap().sh_type, Some(2));
 }

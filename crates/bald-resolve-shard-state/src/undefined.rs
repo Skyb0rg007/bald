@@ -24,21 +24,21 @@ impl UndefinedTypes {
         }
         if !lld {
             // GNU keeps the first non-NOTYPE, independent of binding strength.
-            if declaration.symbol_type != STT_NOTYPE && global.undef_type == STT_NOTYPE {
-                global.undef_type = declaration.symbol_type;
+            if declaration.symbol_type != STT_NOTYPE && global.unresolved_type() == STT_NOTYPE {
+                global.set_unresolved_type(declaration.symbol_type);
             }
             return;
         }
         // LLD keeps the first undefined declaration's type, even when later
         // references strengthen its binding or provide a non-NOTYPE type.
-        if had_strong || global.undef_type != STT_NOTYPE {
+        if had_strong || global.unresolved_type() != STT_NOTYPE {
             return;
         }
         let (word, mask) = (index / 64, 1u64 << (index % 64));
         if self.weak_untyped.get(word).is_some_and(|seen| seen & mask != 0) {
             return;
         }
-        global.undef_type = declaration.symbol_type;
+        global.set_unresolved_type(declaration.symbol_type);
         if declaration.weak && declaration.symbol_type == STT_NOTYPE {
             if self.weak_untyped.len() <= word {
                 self.weak_untyped.resize(word + 1, 0);

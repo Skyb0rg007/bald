@@ -20,7 +20,7 @@ pub fn apply(sections: &mut Sections) -> Result<()> {
         let group: Vec<_> = order.iter().copied().filter(|index| range.contains(index)).collect();
         order.retain(|index| !range.contains(index));
         let base: Vec<_> = order.iter().map(|&index| commands[index].as_ref().unwrap()).collect();
-        let at = insert_position(&base, insert)?;
+        let at = insert_position(&base, insert, sections.lld)?;
         order.splice(at..at, group);
     }
     sections.cli_defined.reorder(&order);
@@ -45,7 +45,7 @@ pub fn apply(sections: &mut Sections) -> Result<()> {
 /// Where GNU ld puts an INSERT's commands: after the named description, or
 /// after the one before it for BEFORE; past the symbol assignments there,
 /// but ahead of a `.` assignment, which positions what follows it.
-fn insert_position(commands: &[&Command], insert: &bald_script_decls::Insert) -> Result<usize> {
+fn insert_position(commands: &[&Command], insert: &bald_script_decls::Insert, lld: bool) -> Result<usize> {
     let output = |command: &&Command| matches!(command, Command::Output(_) | Command::Discard(_));
     let named = |command: &&Command| matches!(command, Command::Output(os) if os.name == insert.section);
     if insert.section.is_empty() {
@@ -54,6 +54,9 @@ fn insert_position(commands: &[&Command], insert: &bald_script_decls::Insert) ->
     let Some(found) = commands.iter().position(named) else {
         return Err(format!("{} not found for insert", insert.section).into());
     };
+    if lld {
+        return Ok(found + usize::from(insert.after));
+    }
     let (from, mut ignore_dot) = match insert.after {
         true => (found + 1, false),
         false => match commands[..found].iter().rposition(output) {

@@ -170,9 +170,16 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
     // into each thread's TLS block, so anything sorted in between (e.g.
     // __thread_ptrs, a neighbour by name) would shift every later variable.
     //
+    // Preserve input order within these groups, as ld64.lld does for
+    // unranked sections; a name sort can push a valid n_sect beyond u8.
     // Every zerofill section still follows every non-zerofill one, as the
     // file-size computation requires: the only zerofill section in the
     // thread-local group is its last member.
+    let selector_anchor = opts
+        .header
+        .incremental
+        .then(|| out_secs.iter().rposition(|s| s.segname == "__DATA" && s.sectname == "__data"))
+        .flatten();
     let mut order: Vec<OutputSectionId> = (0..out_secs.len()).map(OutputSectionId::from_usize_unchecked).collect();
     order.sort_by_key(|&i| {
         let s = &out_secs[i.index()];
@@ -193,9 +200,9 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
             group,
             u32::from(ty == S_THREAD_LOCAL_ZEROFILL), // initialised before zerofill
             if opts.header.incremental && s.sectname == "__objc_selrefs" {
-                ("__data", 1u8)
+                (selector_anchor.unwrap_or(i.index()), 1u8)
             } else {
-                (s.sectname.as_str(), 0)
+                (i.index(), 0)
             },
         )
     });

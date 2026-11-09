@@ -149,6 +149,8 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
         noinhibit_exec: opts.image.noinhibit_exec,
         no_cross_refs: opts.script.no_cross_refs,
         localize_hidden: opts.dynamic.export_dynamic,
+        dynamic_list: opts.symbols.dynamic_list,
+        excluded_archives: !opts.symbols.exclude_libs.is_empty() || !opts.symbols.excluded_lto_symbols.is_empty(),
         stats: opts.stats,
         sections: bald_layout_assign_sections::SectionOptions {
             noinhibit_exec: opts.image.noinhibit_exec,
@@ -351,6 +353,7 @@ where
     let notext_words =
         bald_reloc_scan::notext_words(opts.target.arch, !opts.dynamic.text, opts.dynamic.lld_exports, pic);
     let scan = bald_layout_dyn_scan::ScanOptions {
+        relax_local_ie: false,
         noinhibit_exec: opts.image.noinhibit_exec,
         arch: opts.target.arch,
         pie: opts.image.pie,

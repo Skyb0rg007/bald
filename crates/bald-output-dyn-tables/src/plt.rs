@@ -1,5 +1,6 @@
 mod nobits;
 mod split_ibt;
+mod tlsdesc;
 use anyhow::Result;
 use bald_binary_write::{write_u32_le as write32, write_u64_le as write64};
 use bald_elf_types::Arch;
@@ -23,6 +24,8 @@ pub struct PltLayout<'a> {
     pub got_addr: u64,
     /// `-z mark-plt`: each x86-64 JUMP_SLOT's addend names its PLT entry.
     pub mark_plt: bool,
+    /// The protected GOT word filled with the GNU TLS resolver.
+    pub tlsdesc_got: u64,
     pub ppc64_power10_stubs: bool,
     pub canonical_plts: Option<&'a GlobalSet>,
     pub lld: bool,
@@ -51,6 +54,9 @@ pub fn write(out: &mut [u8], arch: Arch, outsecs: &[OutputSection], pic: bool, l
     let plt = &outsecs[sections.code];
     let got_plt = &outsecs[sections.got];
     let rela_plt = &outsecs[sections.relocations];
+    if sections.tlsdesc {
+        tlsdesc::write(out, outsecs, sections, layout.symbols.len(), layout.tlsdesc_got)?;
+    }
     if let Some(lazy) = sections.lazy {
         return split_ibt::write(
             out,
@@ -307,4 +313,10 @@ fn write_x86_64_ibt(
         let offset = (rela_plt.offset + index as u64 * 24).get() as usize;
         out[offset..offset + 24].copy_from_slice(bytemuck::bytes_of(&relocation));
     }
+}
+
+/// Address of GNU's descriptor resolver, after ordinary lazy PLT entries.
+pub fn tlsdesc_address(outsecs: &[OutputSection], sections: PltSections, symbols: usize) -> u64 {
+    let (section, offset) = tlsdesc::position(sections, symbols);
+    outsecs[section].addr + offset
 }

@@ -273,3 +273,23 @@ fn write_plan(
     fdes.push((pc, section.addr + eh.base + plan.fde_offset()));
     Ok(())
 }
+
+/// Append generated x86-64 PLT rows to an existing SFrame table.
+pub fn sframe(
+    arch: Arch,
+    metadata: &mut bald_layout_types::MetadataLayout,
+    sections: &mut [OutputSection],
+    info: Option<&DynInfo>,
+) {
+    let plt = info.and_then(|info| info.layout.plt.entries().filter(|plt| !plt.retpoline));
+    if let (Some(sframe), Some(plt)) = (metadata.sframe.as_mut(), plt)
+        && arch == bald_elf_types::Arch::X86_64
+    {
+        if let Some(lazy) = plt.lazy {
+            (sframe.value).add_x86_64_ibt_lazy(lazy, sections[lazy].size);
+        }
+        let size = sections[plt.code].size;
+        (sframe.value).add_x86_64_plt(plt.code, size, plt.header_size, plt.entry_size, plt.ibt);
+        sections[sframe.section].size = sframe.value.size();
+    }
+}

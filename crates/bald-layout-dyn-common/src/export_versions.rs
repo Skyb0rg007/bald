@@ -31,11 +31,15 @@ pub fn lookup_export(
     name: &[u8],
     script: Option<&bald_version_script::VersionScript>,
     lld: bool,
+    dsos: &[SharedObject<'_>],
 ) -> Option<GlobalId> {
     resolution.lookup_idx(name).or_else(|| {
         let script = script.filter(|_| lld)?;
         let (base, version) = super::split_symver(name);
         let (version, false) = version? else { return None };
+        if !dsos.iter().any(|dso| dso.definition(name).is_some()) {
+            return None;
+        }
         if !script.nodes.iter().any(|node| node.name().is_some_and(|bound| bound == version)) {
             return None;
         }

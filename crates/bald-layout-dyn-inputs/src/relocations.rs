@@ -79,8 +79,7 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                     // which otherwise repeats symbol/IFUNC classification for
                     // every absolute word. PIC images also need relative words.
                     if !pic
-                        && !((arch == bald_elf_types::Arch::Ppc64V1
-                            || fixed_ifunc64 && rela.rtype() == bald_elf_types::R_X86_64_64 && rela.r_addend == 0)
+                        && !((fixed_ifunc64 && rela.rtype() == bald_elf_types::R_X86_64_64 && rela.r_addend == 0)
                             && irelative_site(object, resolution, (global_flags, Some(iplt)), target).is_some())
                         && symbolic_word_gidx(
                             object,
@@ -106,7 +105,8 @@ pub fn count_abs64_dynamic_relocations<const SCRIPTED: bool, const TAGGED: bool>
                         counts.address_dependent |= dependent;
                         let offset = deleted.map_or(rela.r_offset, |map| map.remap(rela.r_offset));
                         let address = base + offset;
-                        let unaligned = address & unaligned_mask != 0;
+                        let unaligned = address & unaligned_mask != 0
+                            || !lld && arch.is_ppc64() && bald_reloc_scan::ppc64_absolute_field(rela.rtype());
                         if unaligned {
                             counts.symbolic += 1;
                             counts.unaligned_relative += 1;

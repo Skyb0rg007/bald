@@ -26,6 +26,14 @@ pub enum Call {
     Indirect,
 }
 
+/// The scan's chosen GD/LD rewrite, including a shared positive IE slot.
+pub struct Relaxation {
+    pub call: Call,
+    pub initial_exec: Option<i32>,
+    pub weak: bool,
+    pub positive: bool,
+}
+
 /// The call form of a relaxable sequence whose GD or LDM relocation is
 /// `relas[index]`, or None when the bytes are not the sequence the psABI
 /// describes (then the sequence is kept and gets its GOT entry).
@@ -114,6 +122,13 @@ pub fn gd_to_ie(dst: &mut [u8], off: usize, call: Call, got_offset: i32) {
     dst[start + 8..start + 12].copy_from_slice(&got_offset.to_le_bytes());
 }
 
+/// Reuse an existing positive TP-offset slot (`R_386_TLS_TPOFF`).
+pub fn gd_to_ie_positive(dst: &mut [u8], off: usize, call: Call, got_offset: i32) {
+    gd_to_ie(dst, off, call, got_offset);
+    let start = if call == Call::Direct { off - 3 } else { off - 2 };
+    dst[start + 6] = 0x03; // add disp32(%base), %eax
+}
+
 /// Rewrite a relaxable LD sequence: `%eax` becomes the start of the TLS
 /// block, from which each `R_386_TLS_LDO_32` offset counts.
 pub fn ld_to_le(dst: &mut [u8], off: usize, call: Call, block_size: u32) {
@@ -135,7 +150,19 @@ pub fn ld_to_le(dst: &mut [u8], off: usize, call: Call, block_size: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, gd_to_ie};
+    use super::{Call, gd_to_ie, gd_to_ie_positive};
+
+    #[test]
+    fn gd_to_ie_reuses_a_positive_slot_with_addition() {
+        for (mut bytes, off, call, base) in [
+            ([0x8d, 0x04, 0x1d, 0, 0, 0, 0, 0xe8, 0, 0, 0, 0], 3, Call::Direct, 3),
+            ([0x8d, 0x82, 0, 0, 0, 0, 0xe8, 0, 0, 0, 0, 0x90], 2, Call::DirectNop, 2),
+            ([0x8d, 0x83, 0, 0, 0, 0, 0xff, 0x93, 0, 0, 0, 0], 2, Call::Indirect, 3),
+        ] {
+            gd_to_ie_positive(&mut bytes, off, call, -4);
+            assert_eq!(bytes, [0x65, 0xa1, 0, 0, 0, 0, 0x03, 0x80 | base, 0xfc, 0xff, 0xff, 0xff]);
+        }
+    }
 
     #[test]
     fn gd_to_ie_matches_gnu_ld_for_each_call_form() {

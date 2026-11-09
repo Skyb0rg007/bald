@@ -44,8 +44,8 @@ use std::cell::Cell;
 /// keep their slots.
 pub fn scan_file_aarch64(
     context: &ScanInputs<'_>,
-    (pie, lld, memtag): (bool, bool, bool),
-    (relax, far_got): (bool, Option<&FxHashSet<GotTarget>>),
+    (pie, lld, memtag, no_dynamic_linker): (bool, bool, bool, bool),
+    (relax, far_got, local_ie): (bool, Option<&FxHashSet<GotTarget>>, bool),
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
@@ -55,7 +55,9 @@ pub fn scan_file_aarch64(
         &mut Aarch64 {
             pic,
             lld,
+            no_dynamic_linker,
             relax,
+            local_ie,
             far_got,
             tagged: (memtag && obj.name_flags.memtag()).then(|| bald_aarch64_memtag::symbol_bits(obj)).transpose()?,
             first_global_info: (obj.first_global as u64) << 32,
@@ -87,7 +89,9 @@ struct Aarch64<'a> {
     /// A PIE or a shared library: the image moves as a whole.
     pic: bool,
     lld: bool,
+    no_dynamic_linker: bool,
     relax: bool,
+    local_ie: bool,
     far_got: Option<&'a FxHashSet<GotTarget>>,
     tagged: Option<Vec<bool>>,
     first_global_info: u64,
@@ -169,6 +173,7 @@ impl RelocScan for Aarch64<'_> {
             && self.pic
             && !shared
             && matches!(rtype, R_AARCH64_ADR_PREL_LO21 | R_AARCH64_ADR_PREL_PG_HI21 | R_AARCH64_ADR_PREL_PG_HI21_NC)
+            && !self.no_dynamic_linker
             && s.flags() & bald_reloc_scan::GF_UNDEFINED_WEAK != 0
         {
             return Err(pc_relative_error(*s, shared));
@@ -384,7 +389,15 @@ impl RelocScan for Aarch64<'_> {
             // MOVW (large model) and literal-load (tiny) forms keep the
             // slot too, as in GNU ld.
             R_AARCH64_TLSIE_MOVW_GOTTPREL_G1..=R_AARCH64_TLSIE_LD_GOTTPREL_PREL19 => {
-                out.tp_offset(s);
+                if !(self.local_ie
+                    && (self.lld || self.relax)
+                    && s.moves()
+                    && s.interposable().is_none()
+                    && s.rela.r_addend == 0
+                    && bald_aarch64_got_relax::tls_ie_pair(s.relas, s.index, s.cx.obj.section_bytes(s.shndx)?))
+                {
+                    out.tp_offset(s);
+                }
             }
             // TLS local-dynamic: the module's tls_index pair, kept in a
             // shared library. An executable rewrites the sequence to

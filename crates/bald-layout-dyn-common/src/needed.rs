@@ -46,6 +46,32 @@ pub struct Kept<'a> {
 }
 
 impl Kept<'_> {
+    /// GNU warns when a searched dependency's version differs from a kept
+    /// direct library with the same `.so.` stem.
+    pub fn conflict_warnings(&self, dsos: &[SharedObject<'_>], needed: &NeededLibraries<'_>) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let mut seen = FxHashSet::default();
+        for library in self.libraries(dsos, needed) {
+            for &name in &library.needed {
+                if !seen.insert(name) || dsos.iter().any(|dso| !dso.indirect && dso.soname == name) {
+                    continue;
+                }
+                let Some(at) = name.windows(4).rposition(|part| part == b".so.") else { continue };
+                let prefix = &name[..at + 4];
+                for (other, &kept) in dsos.iter().zip(&self.line) {
+                    if kept && other.soname.starts_with(prefix) && other.soname != name {
+                        warnings.push(format!(
+                            "{}, needed by {}, may conflict with {}",
+                            String::from_utf8_lossy(name),
+                            library.name,
+                            String::from_utf8_lossy(&other.soname)
+                        ));
+                    }
+                }
+            }
+        }
+        warnings
+    }
     /// GNU ld's warning for each entry the search did not find.
     pub fn missing_warnings(&self) -> Vec<String> {
         (self.missing.iter())

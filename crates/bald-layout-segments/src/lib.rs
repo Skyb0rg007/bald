@@ -623,8 +623,9 @@ pub fn tls_layout(outsecs: &[OutputSection], arch: Arch, page: u64) -> (Option<T
 
 /// Personality-specific TP placement, including an unaligned PT_TLS start.
 pub fn tls_layout_in(outsecs: &[OutputSection], arch: Arch, _page: u64, lld: bool) -> (Option<TlsInfo>, u64) {
-    let mut sections =
-        outsecs.iter().filter(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs.any()));
+    let mut sections = outsecs
+        .iter()
+        .filter(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || lld && section.inputs.any()));
     let Some(first) = sections.next() else {
         return (None, 0);
     };
@@ -692,8 +693,8 @@ pub fn tls_layout_in(outsecs: &[OutputSection], arch: Arch, _page: u64, lld: boo
 /// PIE's load bias from its mapping or `_DYNAMIC`, and the kernel finds
 /// AT_PHDR from `e_phoff` in the LOAD that maps it.
 /// A nonempty TLS input or description reserves the TLS program header.
-pub fn has_tls_sections(outsecs: &[OutputSection]) -> bool {
-    outsecs.iter().any(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || section.inputs.any()))
+pub fn has_tls_sections(outsecs: &[OutputSection], lld: bool) -> bool {
+    outsecs.iter().any(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || lld && section.inputs.any()))
 }
 /// GNU emits its property header only for a mapped section of the ABI name.
 pub fn has_property_header(outsecs: &[OutputSection], order: &[OutputSectionId], present: bool) -> bool {

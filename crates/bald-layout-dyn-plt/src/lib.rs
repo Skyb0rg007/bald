@@ -35,6 +35,7 @@ pub struct PltProtection {
     pub pic: bool,
     /// GNU ARM combines the PLT header/slots and normal entries in .got.
     pub arm_got: bool,
+    pub tlsdesc_count: u64,
 }
 
 /// Size `.rel[a].plt` and the PLT's code and slot sections.
@@ -53,7 +54,7 @@ pub fn configure_plt_relocations(
     let word = arch.word_size();
     let rel_bytes = arch.reloc_entry_size();
     let ifunc_count = if routing.in_jmprel { iplt.keys.len() as u64 } else { 0 };
-    if metadata.plt_syms.is_empty() && ifunc_count == 0 {
+    if metadata.plt_syms.is_empty() && ifunc_count == 0 && protection.tlsdesc_count == 0 {
         return PltLayout::default();
     }
 
@@ -62,10 +63,10 @@ pub fn configure_plt_relocations(
     let rela_plt = outsecs.get_payload_sec(name, SHF_ALLOC, section_type);
     let section = &mut outsecs.secs[rela_plt];
     let payload_alignment = word;
-    section.size = (metadata.plt_syms.len() as u64 + ifunc_count) * rel_bytes;
+    section.size = (metadata.plt_syms.len() as u64 + protection.tlsdesc_count + ifunc_count) * rel_bytes;
     section.set_generated_alignment(payload_alignment);
 
-    if metadata.plt_syms.is_empty() {
+    if metadata.plt_syms.is_empty() && protection.tlsdesc_count == 0 {
         return PltLayout { relocations: Some(rela_plt), sections: None };
     }
     let plt_count = metadata.plt_syms.len() as u64;
@@ -88,7 +89,7 @@ pub fn configure_plt_relocations(
     let split_ibt = x86 && ibt;
     let lazy = split_ibt.then(|| {
         let id = outsecs.get_payload_sec(b".plt", plt_flags, SHT_PROGBITS);
-        outsecs.secs[id].size = 16 + plt_count * 16;
+        outsecs.secs[id].size = 16 + plt_count * 16 + 16 * u64::from(protection.tlsdesc_count != 0);
         outsecs.secs[id].set_generated_alignment(16);
         id
     });
@@ -133,7 +134,8 @@ pub fn configure_plt_relocations(
     } else {
         plt_entry_size(arch)
     };
-    section.size = header_size - stub + plt_count * entry_size;
+    section.size =
+        header_size - stub + plt_count * entry_size + 16 * u64::from(protection.tlsdesc_count != 0 && lazy.is_none());
     section.set_generated_alignment(payload_alignment);
     section.size += u64::from(matches!(arch, Arch::Ppc64 | Arch::Ppc64Be))
         * (bald_elf_ppc64::plt_notoc_shift(plt_count)
@@ -155,6 +157,7 @@ pub fn configure_plt_relocations(
                 pac: false,
                 retpoline: false,
                 thumb: false,
+                tlsdesc: false,
             }),
         };
     }
@@ -188,6 +191,7 @@ pub fn configure_plt_relocations(
             pac: protection.pac && aarch64,
             retpoline,
             thumb: arch.is_arm() && protection.arm_thumb,
+            tlsdesc: protection.tlsdesc_count != 0,
         }),
     }
 }

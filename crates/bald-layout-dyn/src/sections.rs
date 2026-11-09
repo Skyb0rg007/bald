@@ -9,8 +9,7 @@ use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini, configu
 use bald_layout_dyn_options::DynamicOutputOptions;
 use bald_layout_dyn_plt::{PltProtection, configure_plt_relocations};
 use bald_layout_merge_types::OutputSectionId;
-use bald_layout_placement::Placement;
-use bald_layout_placement::sym_size;
+use bald_layout_placement::{Placement, sym_size};
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, DynamicLayout, DynamicMetadata, IpltTable};
 use bald_resolve_types::Resolution;
@@ -84,6 +83,7 @@ pub(super) fn configure_dynamic_sections(
     let symbols = configure_symbol_tables(&metadata, outsecs, nsym, opts);
     let versions = configure_version_sections(&metadata, outsecs, nsym, word);
     let loader = interp.is_some() || opts.shared;
+    let lazy_tlsdesc = opts.lazy_tlsdesc(got.tlsdesc_count);
     let tls_reloc_count = bald_layout_dyn_got::count_tls_relocations(
         got,
         opts.shared,
@@ -100,8 +100,8 @@ pub(super) fn configure_dynamic_sections(
     let relacount = plan.counts.relative - relr_relative;
     let copy_records = metadata.copies.iter().filter(|copy| !copy.duplicate).count()
         + (metadata.copy_aliases.iter()).filter(|alias| alias.copy_record).count();
-    let dynamic_reloc_count = (got.import_slot_count(&metadata.glob_dat) + copy_records) as u64
-        + tls_reloc_count
+    let dynamic_reloc_count = (got.import_slot_count(&metadata.glob_dat) + copy_records) as u64 + tls_reloc_count
+        - lazy_tlsdesc
         + bald_aarch64_pauth_got::count(got, resolution, plan.files, plan.global_flags)
         + relacount
         + irelative_count
@@ -133,6 +133,7 @@ pub(super) fn configure_dynamic_sections(
             bind_now: opts.bind_now,
             pic: opts.shared || opts.pie,
             arm_got: opts.arch.is_arm() && !opts.lld,
+            tlsdesc_count: lazy_tlsdesc,
         },
     );
     if use_relr && !opts.lld {
@@ -181,6 +182,7 @@ pub(super) fn configure_dynamic_sections(
         opts.shared,
         opts.rodynamic,
         opts.spare_dynamic_tags
+            + 2 * u64::from(lazy_tlsdesc != 0)
             + metadata.sparc_registers.len() as u64
             + u64::from(
                 matches!(opts.arch, Arch::Aarch64 | Arch::Aarch64Be | Arch::Riscv64 | Arch::Riscv32)
@@ -248,11 +250,9 @@ fn configure_symbol_tables(
     let section = &mut outsecs.secs[dynsym];
     section.size = nsym * sym_size(arch);
     section.set_generated_alignment(word);
-
     let dynstr = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
     outsecs.secs[dynstr].size = metadata.dynstr.len() as u64;
     outsecs.secs[dynstr].set_generated_alignment(1);
-
     let hash = if hash_style != bald_args_elf::HashStyle::Gnu {
         let hash = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
         let section = &mut outsecs.secs[hash];
@@ -354,7 +354,6 @@ fn configure_relative_relocations(outsecs: &mut OutSecs, plan: DynamicRelocation
         None
     }
 }
-
 pub(super) fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
     let Some(&section) = outsecs.by_name.get(name) else {
         return false;
@@ -362,7 +361,6 @@ pub(super) fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], nam
     outsecs.secs[section].size > 0
         || placements.iter().any(|file| file.iter().any(|p| p.out_sec.output_section() == Some(section)))
 }
-
 pub(super) fn configure_static_interpreter(
     outsecs: &mut OutSecs,
     opts: DynamicOutputOptions<'_>,

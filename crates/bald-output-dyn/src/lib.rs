@@ -67,6 +67,9 @@ pub fn write_dynamic<'link>(
     };
     let metadata = &dynamic.metadata;
     let sections = &dynamic.layout;
+    let tlsdesc = sections.plt.entries().filter(|plt| plt.tlsdesc).map(|plt| {
+        [plt::tlsdesc_address(layout.outsecs, plt, metadata.plt_syms.len()), layout.got_addr + layout.got.size - 8]
+    });
     let dynamic_symbols = write_symbols(
         cache,
         out,
@@ -133,6 +136,7 @@ pub fn write_dynamic<'link>(
             dynsym_map: &metadata.dynsym_map,
             got_addr: if layout.arch.is_ppc64() { layout.ppc64_toc.wrapping_sub(0x8000) } else { layout.got_addr },
             mark_plt: layout.mark_plt,
+            tlsdesc_got: tlsdesc.map_or(0, |addresses| addresses[1]),
             ppc64_power10_stubs: layout.ppc64_power10_stubs,
             canonical_plts: metadata.canonical_plts.iter().next().map(|_| &metadata.canonical_plts),
             lld: metadata.lld,
@@ -182,12 +186,23 @@ pub fn write_dynamic<'link>(
         dynsym_map: &metadata.dynsym_map,
         unaligned_base: metadata.unaligned_base,
         loader: sections.interp_sec.is_some() || layout.shared,
+        tlsdesc_lazy: tlsdesc.is_some(),
     };
+    bald_output_dyn_records::tls::write_lazy(out, resolution, relocation_layout, relocation_info)?;
     relocs::write_iplt(out, relocation_layout, relocation_info)?;
     if let Some(groups) = &sections.input_relocations {
         bald_layout_dyn_claims::write::emit(out, files, resolution, relocation_layout, relocation_info, groups)?;
     } else {
         relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
+    }
+    if !metadata.no_combreloc
+        && let Some((start, size, _)) = sections.input_relocations.as_ref().and_then(|groups| {
+            bald_layout_dyn_claims::write::joined(groups, layout.outsecs, layout.arch.reloc_entry_size())
+        })
+    {
+        let start = usize::try_from(start)?;
+        let size = usize::try_from(size)?;
+        bald_output_reloc_order::sort(&mut out[start..start + size], layout.arch, &dynamic_symbols, false, true);
     }
     if let Some(section) = sections.rela_dyn_sec
         && !layout.outsecs[section].is_nobits()
@@ -319,7 +334,13 @@ pub fn write_dynamic<'link>(
                 0
             } else {
                 sections.input_relocations.as_ref().map_or(sections.relacount, |groups| {
-                    bald_layout_dyn_claims::write::relative_prefix(groups, layout.outsecs, sections.relacount)
+                    bald_layout_dyn_claims::write::relative_prefix(
+                        groups,
+                        layout.outsecs,
+                        sections.relacount,
+                        !metadata.no_combreloc,
+                        layout.arch.reloc_entry_size(),
+                    )
                 })
             },
             verneed_count: metadata.verneeds.len(),
@@ -330,6 +351,7 @@ pub fn write_dynamic<'link>(
             dyn_count: sections.dyn_count,
             ppc64_multi_toc: metadata.ppc64_multi_toc,
             mark_plt: layout.mark_plt,
+            tlsdesc,
             plt_protection: sections.plt.entries().map_or((false, false), |plt| (plt.header_ibt, plt.pac)),
             memtag: sections.memtag,
             memtag_globals: sections.memtag_globals.as_ref().map(|state| state.section),

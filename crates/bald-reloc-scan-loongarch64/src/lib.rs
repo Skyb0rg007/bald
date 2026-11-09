@@ -248,6 +248,7 @@ fn refuse(obj: &ObjectFile, rtype: u32, why: &str) -> anyhow::Error {
 #[doc(hidden)]
 pub fn scan_file_loongarch64(
     context: &ScanInputs<'_>,
+    local_ie: bool,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
@@ -260,6 +261,7 @@ pub fn scan_file_loongarch64(
         &mut LoongArch {
             files: context.files,
             word,
+            local_ie,
             short_symbol: Cell::new(u32::MAX),
             short_needed: Cell::new(false),
         },
@@ -271,6 +273,7 @@ pub fn scan_file_loongarch64(
 }
 
 struct LoongArch<'a> {
+    local_ie: bool,
     /// For a rare look at a definition's symbol type.
     files: &'a [FileRef<'a>],
     word: u32,
@@ -440,6 +443,14 @@ impl RelocScan for LoongArch<'_> {
             | R_LARCH_GOT_LO12
             | R_LARCH_GOT64_LO20
             | R_LARCH_GOT64_HI12 => out.got_address(s),
+            R_LARCH_TLS_IE_PC_HI20 | R_LARCH_TLS_IE_PC_LO12
+                if self.local_ie
+                    && !shared
+                    && s.moves()
+                    && s.rela.r_addend == 0
+                    && s.interposable().is_none()
+                    && tls_ie_high_index(s.relas, s.index, obj.section_bytes(s.shndx)?)
+                        .is_some_and(|high| s.cx.common.lld || relaxable(s.relas, high)) => {}
             R_LARCH_TLS_IE_PCADD_HI20
             | R_LARCH_TLS_IE_PC_HI20
             | R_LARCH_TLS_IE_HI20
@@ -569,8 +580,17 @@ pub fn tls_ie_low_index(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> Opti
     let hi = read32(bytes, high.r_offset)?;
     let lo = read32(bytes, low.r_offset)?;
     (hi & 0xfe00_0000 == 0x1a00_0000
-        && bald_elf_loongarch::is_ld_d(lo)
+        && (bald_elf_loongarch::is_ld_d(lo) || lo & 0xffc0_0000 == 0x2880_0000)
         && rd(hi) == rd(lo)
         && rd(lo) == bald_elf_loongarch::rj(lo))
     .then_some(low_index)
+}
+
+/// The high relocation of either half of a validated IE load pair.
+pub fn tls_ie_high_index(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> Option<usize> {
+    if relas.get(i)?.rtype() == R_LARCH_TLS_IE_PC_HI20 {
+        return tls_ie_low_index(relas, i, bytes).map(|_| i);
+    }
+    let high = i.checked_sub(if relas.get(i.checked_sub(1)?)?.rtype() == R_LARCH_RELAX { 2 } else { 1 })?;
+    (tls_ie_low_index(relas, high, bytes) == Some(i)).then_some(high)
 }

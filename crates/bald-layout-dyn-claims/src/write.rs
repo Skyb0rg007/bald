@@ -129,9 +129,51 @@ pub fn range(groups: &Groups, outsecs: &[OutputSection], pooled: bool, stride: u
     (if count == 0 { 0 } else { first }, count * stride)
 }
 
+/// One contiguous output host sorts all of its GNU combreloc inputs together.
+#[cold]
+pub fn joined(groups: &Groups, outsecs: &[OutputSection], stride: u64) -> Option<(u64, u64, u64)> {
+    if stride == 0 {
+        return None;
+    }
+    let pool = &outsecs[groups.pool];
+    let mut first = u64::MAX;
+    let mut end = 0;
+    let mut first_addr = u64::MAX;
+    let mut end_addr = 0;
+    let mut count = 0;
+    let mut relative = 0;
+    for (id, n, r) in std::iter::once((
+        groups.pool,
+        groups.pool_count(),
+        groups.original_relative - groups.groups.iter().map(|g| g.relative).sum::<u64>(),
+    ))
+    .chain(groups.groups.iter().filter_map(|g| Some((g.section?, g.count, g.relative))))
+    {
+        let section = &outsecs[id];
+        if n == 0 || section.is_nobits() {
+            continue;
+        }
+        if section.name != pool.name {
+            return None;
+        }
+        first = first.min(section.offset.get());
+        end = end.max(section.offset.get().checked_add(n.checked_mul(stride)?)?);
+        first_addr = first_addr.min(section.addr);
+        end_addr = end_addr.max(section.addr.checked_add(n.checked_mul(stride)?)?);
+        count += n;
+        relative += r;
+    }
+    let size = count.checked_mul(stride)?;
+    (count != 0 && end.checked_sub(first) == Some(size) && end_addr.checked_sub(first_addr) == Some(size))
+        .then_some((first, size, relative))
+}
+
 /// RELCOUNT/RELACOUNT describes the leading records of the advertised range,
 /// which can start in a claimed input before the default pool.
-pub fn relative_prefix(groups: &Groups, outsecs: &[OutputSection], pooled: u64) -> u64 {
+pub fn relative_prefix(groups: &Groups, outsecs: &[OutputSection], pooled: u64, combine: bool, stride: u64) -> u64 {
+    if combine && let Some((_, _, count)) = joined(groups, outsecs, stride) {
+        return count;
+    }
     let own = groups
         .groups
         .iter()

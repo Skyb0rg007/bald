@@ -421,7 +421,11 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
                         std::ptr::copy_nonoverlapping(bytes.as_ptr(), shndx.as_mut_ptr().add(si * 4), 4);
                     }
                 }
-                sym.st_name = u32::try_from(so).map_err(|_| Elf32RangeError::new("symbol-name offset"))?;
+                sym.st_name = if sym.sym_type() == bald_elf_types::STT_SECTION {
+                    0
+                } else {
+                    u32::try_from(so).map_err(|_| Elf32RangeError::new("symbol-name offset"))?
+                };
                 let narrow = class32.then(|| Sym32::try_from(&sym)).transpose()?;
                 // SAFETY: unit ranges are disjoint by the prefix sums;
                 // each stays within the regions sized from the same
