@@ -1,5 +1,5 @@
 //! Find the dylib a new import comes from, as the full link would: the
-//! first strong provider, preferring direct exports over re-exports,
+//! first strong provider in dependency lookup order, including private re-exports,
 //! or the first weak provider if none is strong. One from a public library that is
 //! re-exported but not loaded needs a full link, which loads it.
 
@@ -391,33 +391,15 @@ fn find_providers(
     'names: for (index, name) in names.iter().chain(optional).enumerate() {
         let required = index < names.len();
         let bytes = if name.starts_with("_objc_msgSend$") { b"_objc_msgSend".as_slice() } else { name.as_bytes() };
-        let mut chosen = None;
-        let mut weak_choice = false;
-        // Use the full link's two passes: every direct export, then every
-        // private re-export. A later strong definition replaces a weak one.
-        for reexported in [false, true] {
-            for (index, library) in libraries.iter().enumerate() {
-                let exports = if reexported { &library.reexported } else { &library.own };
-                if exports.contains(bytes) && (chosen.is_none() || weak_choice) {
-                    let weak = library.weak.contains(bytes);
-                    if chosen.is_none() || !weak {
-                        chosen = Some(index);
-                        weak_choice = weak;
-                    }
-                }
-            }
-            // A public re-export needs its own load command. It can also
-            // replace a weak direct provider, so let the full link decide.
-            if !reexported
-                && (chosen.is_none() || weak_choice)
-                && libraries.iter().any(|library| library.public.contains(bytes))
-            {
+        let (chosen, weak_choice) = match select_provider(&libraries, bytes) {
+            Ok(choice) => choice,
+            Err(()) => {
                 if !required {
                     continue 'names;
                 }
                 return Err(format!("{name} needs a public re-export's own load command"));
             }
-        }
+        };
         let Some(ordinal) = chosen else {
             if !required {
                 continue;
@@ -433,6 +415,32 @@ fn find_providers(
         }
     }
     Ok(found)
+}
+
+/// Private re-exports share their parent's lookup position, as in the full
+/// dylib plan. A later strong export replaces an earlier weak one regardless
+/// of whether either symbol came from the dependency itself or a re-export.
+fn select_provider(libraries: &[Exports], name: &[u8]) -> Result<(Option<usize>, bool), ()> {
+    let mut chosen = None;
+    let mut weak_choice = false;
+    for (index, library) in libraries.iter().enumerate() {
+        if (library.own.contains(name) || library.reexported.contains(name)) && (chosen.is_none() || weak_choice) {
+            let weak = library.weak.contains(name);
+            if chosen.is_none() || !weak {
+                chosen = Some(index);
+                weak_choice = weak;
+            }
+        }
+        // Public re-exports have their own load commands. Only defer when
+        // their lookup position can affect the provider being selected.
+        if (chosen.is_none() || weak_choice) && library.public.contains(name) {
+            return Err(());
+        }
+        if chosen.is_some() && !weak_choice {
+            break;
+        }
+    }
+    Ok((chosen, weak_choice))
 }
 
 /// Binding ordinals and the provider identities used to update load policy.
@@ -594,4 +602,51 @@ pub fn validate_types(
 
 fn target(image: &OutputImage) -> (bald_macho_core::Arch, i32) {
     (image.arch, i32::from_le_bytes(image.head[8..12].try_into().expect("validated Mach-O header")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Exports, select_provider};
+    use rustc_hash::FxHashSet;
+
+    fn exports(own: bool, reexported: bool, public: bool, weak: bool) -> Exports {
+        let names = |present| {
+            if present { FxHashSet::from_iter([b"_value".to_vec()]) } else { FxHashSet::default() }
+        };
+        Exports {
+            own: names(own),
+            reexported: names(reexported),
+            public: names(public),
+            weak: names(weak),
+            tlv: names(false),
+        }
+    }
+
+    #[test]
+    fn private_reexport_preserves_its_dependency_lookup_position() {
+        let earlier = exports(false, true, false, false);
+        let later = exports(true, false, false, false);
+        assert_eq!(select_provider(&[earlier, later], b"_value"), Ok((Some(0), false)));
+    }
+
+    #[test]
+    fn strong_provider_replaces_weak_private_or_direct_exports() {
+        for private in [false, true] {
+            let earlier = exports(!private, private, false, true);
+            let later = exports(private, !private, false, false);
+            assert_eq!(select_provider(&[earlier, later], b"_value"), Ok((Some(1), false)));
+        }
+    }
+
+    #[test]
+    fn public_reexport_only_defers_when_it_can_affect_lookup() {
+        assert_eq!(
+            select_provider(&[exports(false, false, true, false), exports(true, false, false, false)], b"_value"),
+            Err(())
+        );
+        assert_eq!(
+            select_provider(&[exports(true, false, false, false), exports(false, false, true, false)], b"_value"),
+            Ok((Some(0), false))
+        );
+    }
 }
