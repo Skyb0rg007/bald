@@ -178,6 +178,8 @@ fn a34_relax_02_gnu_loongarch_relaxable_ie_becomes_le() {
 /// `ld t.o` → bald plans `x` gp-relative on the unrelaxed layout (gp - 0x7f8)
 /// and then refuses: "riscv relocation 27 against `x` is out of gp range
 /// after relaxation".
+/// The same refusal follows a script `__global_pointer$ = . + 0x800;` in
+/// the gap between `.data` and a more aligned `.sdata` (GNU ld links it).
 /// Offender: `bald-layout-relax/src/lib.rs` `GpWindow::new`: the section
 /// holding `gp - 0x800` gets margin 0 ("only the anchor itself follows gp
 /// wherever it is put"), but gp follows `__BSS_END__`, not that section.
@@ -195,4 +197,53 @@ fn a34_relax_03_gp_window_when_gp_follows_bss_end() {
          .section .sdata,\"aw\"\ny: .word 1\n.bss\n.p2align 6\nz: .space 4048\n",
     );
     linked(&dir, "ld", &["t.o", "-o", "t"]);
+    // The same assumption with a script that sets gp in the gap after
+    // `.data`: gp follows `.data`'s end, `.sdata` (16-aligned) does not.
+    assemble(
+        &dir,
+        "riscv64",
+        "+c,+relax",
+        "s",
+        ".globl _start\n_start:\n tail g\n lui a0, %hi(y)\n lw a0, %lo(y)(a0)\ng: ret\n\
+         .data\n.p2align 2\nw: .space 12\n.section .sdata,\"aw\"\n.p2align 4\nq: .space 4088\ny: .word 0\n",
+    );
+    std::fs::write(
+        dir.join("s.ld"),
+        "SECTIONS { . = 0x10000; .text : { *(.text) } .data : { *(.data) } \
+         __global_pointer$ = . + 0x800; .sdata : { *(.sdata) } }\n",
+    )
+    .unwrap();
+    linked(&dir, "ld", &["-T", "s.ld", "s.o", "-o", "s"]);
+}
+
+/// Severity: wrong-output (low: an initial-exec GOT slot and load LLD does
+/// not emit).
+/// Reference: LLD 23 rewrites a loongarch32 executable's initial-exec
+/// `pcalau12i`+`ld.w` pair against a thread-local it defines to local-exec
+/// (`nop; ori $a0, $zero, 16`), with or without `--no-relax`, and emits no
+/// `.got` — exactly as it rewrites loongarch64's `ld.d` form.
+/// Repro: `la.tls.ie $a0, t1` (llvm-mc `-triple loongarch32 -mattr=+relax`),
+/// `t1` at TLS offset 16; `ld.lld t.o` → bald keeps `pcalau12i $a0, ...;
+/// ld.w $a0, ...` from a TP-offset GOT slot (its loongarch64 twin is
+/// rewritten).
+/// Offender: `bald-reloc-scan-loongarch64/src/lib.rs` `tls_ie_low_index`
+/// (accepts only an `ld.d` low part, so the LA32 `ld.w` pair never takes the
+/// IE→LE arm in `bald-output-apply-loongarch64`).
+#[test]
+fn a34_relax_04_lld_loongarch32_ie_becomes_le() {
+    let dir = scratch("la32-ie-le");
+    assemble(
+        &dir,
+        "loongarch32",
+        "+relax",
+        "t",
+        ".text\n.globl _start\n_start:\n la.tls.ie $a0, t1\n ret\n\
+         .section .tbss,\"awT\",@nobits\n.space 16\nt1: .space 4\n",
+    );
+    linked(&dir, "ld.lld", &["t.o", "-o", "t"]);
+    let text = disassemble(&dir.join("t"));
+    assert!(
+        !text.contains("pcalau12i") && !text.contains("ld.w") && text.contains("ori"),
+        "initial-exec GOT load kept:\n{text}"
+    );
 }
