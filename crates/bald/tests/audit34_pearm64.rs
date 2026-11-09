@@ -503,3 +503,41 @@ fn a34_pearm64_12_image_string_table_merges_tails() {
     let (size, strings) = string_table(&dir.join("tm.exe"));
     assert_eq!(size, 59, "LLD 23 tail-merges c_longname1 into abc_longname1: {strings:?}");
 }
+
+/// Severity: wrong-output (missing diagnostics).
+/// Reference: lld-link 23 `inferSubsystem` warns "found main and WinMain;
+/// defaulting to /subsystem:console" when an image without /subsystem
+/// defines both a console and a GUI `main`, and `findDefaultEntry` warns
+/// "found both wmain and main; using latter" (or "found both wWinMain and
+/// WinMain; using latter") when it picks the CRT entry. Repro: `ent.obj`
+/// defining `main`, `wmain`, `WinMain` and `mainCRTStartup`; `lld-link
+/// /nodefaultlib ent.obj`: LLD 23 prints both warnings (and picks
+/// `mainCRTStartup`, console); bald picks the same and prints nothing.
+/// Machine-independent.
+/// Offender: crates/bald-pe-driver-load/src/lib.rs (default-entry
+/// inference) / crates/bald-pe-driver-entry/src/lib.rs `infer_subsystem`.
+#[test]
+fn a34_pearm64_13_ambiguous_mains_warn() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("13");
+    let object = assemble(
+        &dir,
+        "ent",
+        ".text\n.p2align 2\n.globl main\nmain: ret\n.globl wmain\nwmain: ret\n.globl WinMain\nWinMain: ret\n\
+         .globl mainCRTStartup\nmainCRTStartup: ret\n",
+    );
+    let link = dir.join("lld-link");
+    std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+    let out = Command::new(link)
+        .current_dir(&dir)
+        .env("BALD_CACHE", "0")
+        .args(["/nodefaultlib", &object, "/out:ent.exe"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{stderr}");
+    assert!(stderr.contains("found main and WinMain; defaulting to /subsystem:console"), "{stderr}");
+    assert!(stderr.contains("found both wmain and main; using latter"), "{stderr}");
+}
