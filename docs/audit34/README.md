@@ -110,3 +110,17 @@ scope-boundary record, not an exhaustive current-open inventory.
 A34-UNWIND-10 was committed while the disk was full; it was compiled and run
 afterwards and fails for the stated reason. Running total: **479 distinct
 bugs** across five rounds.
+
+## Round 6
+
+| Area | Ledger entries | Counted | Fixed | Notes |
+|---|---|---|---|---|
+| Scripts with dynamic outputs (SCRIPTDYN) | 15 | 13 | 0 | -04 is an incomplete repair of A34-SCRIPT3-05; -14/-15 are one operation; -01 panics; -02/-03 crash at run time |
+| Output symbol values/attributes (SYMVAL) | 12 | 12 | 0 | metadata only; -01 is a regression from 3e1eb466e3 |
+| Unusual shared-library inputs (DSOIN) | 12 | 12 | 3 | -04 segfaults before `main`; -06 withdrawn (documented) |
+| Library search (LIBSEARCH) | 7 | 7 | 0 | GNU mode never reads the archive index |
+| Regressions since round 5 (FIXREGRESS3) | 5 | 4 | 0 | -03 is the `-r` half already named in A34-UNWIND-01 |
+| RISC-V/LoongArch relaxation (RELAX) | 4 | 4 | 0 | two valid links refused |
+| **Total** | **55** | **52** | **3** | |
+
+Running total: **531 distinct bugs** across six rounds.
