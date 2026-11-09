@@ -19,6 +19,16 @@ const MAGIC: &[u8] = b"PEORDR08";
 fn indices(state: &State<'_>) -> Option<Vec<u32>> {
     state.objects.iter().enumerate().filter(|(_, o)| semantic(&o.name)).map(|(i, _)| u32::try_from(i).ok()).collect()
 }
+/// A changed namespace can only consume the selection order recorded in
+/// physical owner order.
+fn require_physical_order(state: &State<'_>) -> Result<(), String> {
+    let physical = indices(state).ok_or("physical owner index overflows")?;
+    let recorded = state.roots.as_ref().unwrap().selection_order.as_ref().unwrap().owners.as_deref();
+    if recorded.is_some_and(|o| o != physical) {
+        return Err("changed namespace cannot consume reordered selection".into());
+    }
+    Ok(())
+}
 fn encode(owners: &[u32]) -> Vec<u8> {
     let mut bytes = Vec::new();
     write_usize(&mut bytes, owners.len());
@@ -408,20 +418,7 @@ fn prepare_present(
         if tree.get(5).flatten().as_deref() != Some(&[1]) {
             return Err("changed namespace needs a current order proof".into());
         }
-        let physical = indices(state).ok_or("physical owner index overflows")?;
-        if state
-            .roots
-            .as_ref()
-            .unwrap()
-            .selection_order
-            .as_ref()
-            .unwrap()
-            .owners
-            .as_deref()
-            .is_some_and(|o| o != physical)
-        {
-            return Err("changed namespace cannot consume reordered selection".into());
-        }
+        require_physical_order(state)?;
         tree.set(6, Some(&[0])).ok_or("selected dependency mode publication failed")?;
     }
     if born || retired {

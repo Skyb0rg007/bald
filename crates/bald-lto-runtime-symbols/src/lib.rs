@@ -58,6 +58,26 @@ fn profile(triple: &[u8]) -> Option<usize> {
     include_str!("../runtime-data/profiles.txt").lines().position(|profile| profile == key)
 }
 
+/// The pinned membership corrections for profile `index`: each runtime name
+/// and whether the target provides it. Without a profile, only the memory
+/// functions are added, and only when the compiler listed no names.
+fn corrections(index: Option<usize>, no_api: bool) -> impl Iterator<Item = (&'static str, bool)> {
+    include_str!("../runtime-data/membership.txt").lines().filter_map(move |line| {
+        let (name, bits) = line.split_once(' ').unwrap();
+        let Some(index) = index else {
+            return (no_api && matches!(name, "memcpy" | "memmove" | "memset" | "memcmp")).then_some((name, true));
+        };
+        let available = bits
+            .as_bytes()
+            .iter()
+            .rev()
+            .nth(index / 4)
+            .and_then(|byte| (*byte as char).to_digit(16))
+            .is_some_and(|bits| bits & (1 << (index % 4)) != 0);
+        Some((name, available))
+    })
+}
+
 /// Correct an optional compiler list for the target ABI, or use pinned fallback data.
 pub fn runtime_names(triple: &[u8], compiler_names: Option<Vec<Vec<u8>>>) -> FxHashSet<Vec<u8>> {
     let index = profile(triple);
@@ -65,23 +85,11 @@ pub fn runtime_names(triple: &[u8], compiler_names: Option<Vec<Vec<u8>>>) -> FxH
     let no_api = symbols.is_empty();
     // The stable C API before LLVM 22 lists target-independent default names.
     // Apply pinned target exclusions/additions, retaining new compiler names.
-    for line in include_str!("../runtime-data/membership.txt").lines() {
-        let (name, bits) = line.split_once(' ').unwrap();
-        if let Some(index) = index {
-            let available = bits
-                .as_bytes()
-                .iter()
-                .rev()
-                .nth(index / 4)
-                .and_then(|byte| (*byte as char).to_digit(16))
-                .is_some_and(|bits| bits & (1 << (index % 4)) != 0);
-            if available {
-                symbols.insert(name.as_bytes().to_vec());
-            } else {
-                symbols.remove(name.as_bytes());
-            }
-        } else if no_api && matches!(name, "memcpy" | "memmove" | "memset" | "memcmp") {
+    for (name, available) in corrections(index, no_api) {
+        if available {
             symbols.insert(name.as_bytes().to_vec());
+        } else {
+            symbols.remove(name.as_bytes());
         }
     }
     symbols
@@ -92,23 +100,11 @@ pub fn runtime_names_ordered(triple: &[u8], compiler_names: Vec<String>) -> Vec<
     let index = profile(triple);
     let mut symbols: FxHashSet<&str> = compiler_names.iter().map(String::as_str).collect();
     let no_api = symbols.is_empty();
-    for line in include_str!("../runtime-data/membership.txt").lines() {
-        let (name, bits) = line.split_once(' ').unwrap();
-        if let Some(index) = index {
-            let available = bits
-                .as_bytes()
-                .iter()
-                .rev()
-                .nth(index / 4)
-                .and_then(|byte| (*byte as char).to_digit(16))
-                .is_some_and(|bits| bits & (1 << (index % 4)) != 0);
-            if available {
-                symbols.insert(name);
-            } else {
-                symbols.remove(name);
-            }
-        } else if no_api && matches!(name, "memcpy" | "memmove" | "memset" | "memcmp") {
+    for (name, available) in corrections(index, no_api) {
+        if available {
             symbols.insert(name);
+        } else {
+            symbols.remove(name);
         }
     }
     let retained: Vec<_> = compiler_names.iter().map(|name| symbols.remove(name.as_str())).collect();
