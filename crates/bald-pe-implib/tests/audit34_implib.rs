@@ -72,3 +72,28 @@ fn a34_implib_05_archive_index_names_each_symbol_once() {
     assert_eq!(f5.len(), 2, "each of `f5` and `__imp_f5` once: {index:?}");
     assert_eq!(f5[0].0, f5[1].0, "both for the first member: {index:?}");
 }
+
+/// Severity: wrong-output (a CONSTANT `name==import` export's bare name
+/// binds to the code import's thunk instead of staying unoffered).
+/// Reference: llvm's `writeImportLibrary` (used by lld-link 23) aliases an
+/// export whose ImportName differs with weak externals, and adds the bare
+/// `<name> -> <import>` one only for IMPORT_CODE: CONSTANT (and DATA)
+/// exports get just `__imp_<name> -> __imp_<import>`. Repro:
+/// `printf 'LIBRARY w.dll\nEXPORTS\n f3\n ren==f3 CONSTANT\n' > w.def;
+/// lld-link /def:w.def /machine:x64 /out:w.dll` -> LLD 23: one weak-alias
+/// member (`__imp_ren`); bald: two (`ren` and `__imp_ren`). Offending
+/// code: the `renamed` loop of `import_members` in
+/// crates/bald-pe-implib/src/lib.rs (skips the bare alias only for
+/// `is_data`).
+#[test]
+fn a34_implib_06_constant_import_name_alias_has_no_bare_alias() {
+    let mut renamed = symbol("ren");
+    renamed.symbol = Some("f3".into());
+    renamed.is_constant = true;
+    renamed.renames =
+        Some(Box::new(bald_pe_write_types::ExportRenames { import_name: Some("f3".into()), ..Default::default() }));
+    let archive = lld_link_import_library(IMAGE_FILE_MACHINE_AMD64, b"w.dll", &[symbol("f3"), renamed], false).unwrap();
+    let names: Vec<String> = first_linker_member(&archive).into_iter().map(|(_, name)| name).collect();
+    assert!(names.contains(&"__imp_ren".to_owned()), "{names:?}");
+    assert!(!names.contains(&"ren".to_owned()), "{names:?}");
+}

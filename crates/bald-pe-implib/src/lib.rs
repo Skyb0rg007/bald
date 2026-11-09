@@ -341,7 +341,8 @@ fn import_members(machine: u16, dll_name: &[u8], exports: &[ExportSymbol], namin
                 BString::from(bstr::concat([b"__imp_".as_slice(), name])),
             ),
         ];
-        for (target, alias) in &slots[usize::from(symbol.is_data)..] {
+        // llvm's writeImportLibrary aliases the bare name only for code.
+        for (target, alias) in &slots[usize::from(import_type(symbol) != IMPORT_TYPE_CODE)..] {
             index_symbols.push((alias.as_slice().to_vec(), members.len()));
             members.push(renames::weak_alias(machine, target, alias));
         }
