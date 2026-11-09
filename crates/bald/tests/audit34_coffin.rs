@@ -153,6 +153,11 @@ fn lea_targets(image: &Path, count: usize) -> Vec<u64> {
 
 /// The names in the image's COFF symbol table, in table order.
 fn image_symbol_names(image: &Path) -> Vec<String> {
+    image_symbols(image).into_iter().map(|(name, _)| name).collect()
+}
+
+/// `(name, type)` of each record in the image's COFF symbol table.
+fn image_symbols(image: &Path) -> Vec<(String, u16)> {
     let file = std::fs::read(image).unwrap();
     let coff = read_u32(&file, 0x3c) as usize + 4;
     let table = read_u32(&file, coff + 8) as usize;
@@ -170,7 +175,7 @@ fn image_symbol_names(image: &Path) -> Vec<String> {
         } else {
             record[..8].iter().copied().take_while(|&byte| byte != 0).collect()
         };
-        names.push(String::from_utf8(name).unwrap());
+        names.push((String::from_utf8(name).unwrap(), u16::from_le_bytes([record[14], record[15]])));
         index += 1 + usize::from(record[17]);
     }
     names
@@ -406,19 +411,38 @@ fn a34_coffin_08_weak_name_with_a_definition_is_written_once() {
     assert_eq!(image_symbol_names(&image), ["main", "d1", "a"], "LLD 23 image symbol table");
 }
 
-/// Severity: wrong-output (image symbol table order). LLD writes a resolved
-/// weak alias where its object's symbol table lists it (the alias becomes a
-/// copy of its target's `Defined` in that object's symbol list), so it sits
-/// among that object's symbols. bald collects resolved weak aliases into the
-/// name-sorted linker-symbol list written after every input symbol. Repro:
-/// w1.obj (`main`, `d1`, `a` weak -> `d1`), w2.obj (`d2`, `a` weak -> `d2`);
-/// `lld-link w1.obj w2.obj /debug:dwarf /lldmingw` (MinGW allows the
-/// duplicate weak alias; `ld.lld -m i386pep` likewise) -> LLD 23 symbols
-/// `main d1 a d2`, bald `main d1 d2 a`. Offending code: `symbols`,
-/// crates/bald-pe-coff-symtab/src/lib.rs (`weak_symbols` seeds `linker`).
+/// Severity: wrong-output (image symbol table order). LLD's
+/// `createSymbolAndStringTable` walks each object's symbol list in input
+/// order and writes every symbol that resolves to a definition the first
+/// time any object names it, whether that object defines it, only
+/// references it, or holds a weak alias for it (the alias becomes a copy
+/// of its target's `Defined`). bald writes an input definition where its
+/// defining object lists it and resolved weak aliases in the name-sorted
+/// linker-symbol list after every input symbol. Repro 1: o1.obj (`main`
+/// calling undefined `f`, then `g`), o2.obj (`h`, `f`); `lld-link o1.obj
+/// o2.obj /debug:dwarf` -> LLD 23 symbols `main f g h`, bald `main g h f`.
+/// Repro 2: w1.obj (`main`, `d1`, `a` weak -> `d1`), w2.obj (`d2`, `a` weak
+/// -> `d2`); `lld-link w1.obj w2.obj /debug:dwarf /lldmingw` (MinGW allows
+/// the duplicate weak alias; `ld.lld -m i386pep` likewise, where the
+/// symbol table is on by default and a full mingw-w64 CRT link differs in
+/// most of its 600 entries) -> LLD 23 `main d1 a d2`, bald `main d1 d2 a`.
+/// Offending code: `symbols`, crates/bald-pe-coff-symtab/src/lib.rs.
 #[test]
-fn a34_coffin_09_weak_aliases_stay_with_their_object_symbols() {
+fn a34_coffin_09_symbols_are_written_where_first_named() {
     let t = P::new();
+    let mut first = Coff::new(AMD64);
+    first.section(".text", TEXT, &[0xe8, 0, 0, 0, 0, 0xc3, 0xc3], &[(1, 1, REL32)]);
+    first.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    first.symbol("f", 0, 0, 0x20, EXTERNAL, &[]);
+    first.symbol("g", 6, 1, 0x20, EXTERNAL, &[]);
+    let first = first.write(&t, "o1.obj");
+    let mut second = Coff::new(AMD64);
+    second.section(".text", TEXT, &[0xc3, 0xc3], &[]);
+    second.symbol("h", 1, 1, 0x20, EXTERNAL, &[]);
+    second.symbol("f", 0, 1, 0x20, EXTERNAL, &[]);
+    let second = second.write(&t, "o2.obj");
+    let image = linked(&t, "o.exe", &[&first, &second], &["/debug:dwarf"]);
+    assert_eq!(image_symbol_names(&image), ["main", "f", "g", "h"], "LLD 23 image symbol table");
     let w1 = weak_caller(&t, "w1.obj", "d1");
     let w2 = weak_definition(&t, "w2.obj", "d2");
     let image = linked(&t, "a.exe", &[&w1, &w2], &["/debug:dwarf", "/lldmingw"]);
@@ -557,4 +581,33 @@ fn a34_coffin_13_only_the_last_directive_section_counts() {
     let (rdata, contents) = pe_section(&image, b".rdata");
     let directory = (export_rva - rdata) as usize;
     assert_eq!(read_u32(&contents, directory + 24), 1, "LLD 23 exports only `bar`");
+}
+
+/// Severity: wrong-output (image symbol table, low). A resolved weak alias
+/// is, in LLD, a byte copy of its target's `Defined` (`resolveWeakAlias`
+/// memcpys the symbol and keeps only the name), so its image symbol record
+/// carries the target's COFF type. bald writes the weak external's own
+/// type. GCC's `__attribute__((weak)) int weakf(void) {...}` makes exactly
+/// this: GNU as emits `weakf` (type 0x20, WEAK_EXTERNAL) -> `.weak.weakf.main`
+/// (type 0); `ld.lld -m i386pep` -> LLD 23 `weakf` type 0, bald 0x20. Repro:
+/// `main` calling `a`, `a` weak external of type 0x20 -> `d1` (type 0);
+/// `lld-link a.obj /debug:dwarf` -> LLD 23 `a` type 0, bald 0x20. Offending
+/// code: `symbols`, crates/bald-pe-coff-symtab/src/lib.rs (`weak_symbols`
+/// takes `symbol.sym_type` of the weak record).
+#[test]
+fn a34_coffin_14_weak_alias_symbols_take_the_target_type() {
+    let t = P::new();
+    let mut object = Coff::new(AMD64);
+    object.section(".text", TEXT, &[0xe8, 0, 0, 0, 0, 0xc3, 0xc3, 0xc3], &[(1, 2, REL32)]);
+    object.symbol("main", 0, 1, 0x20, EXTERNAL, &[]);
+    let d1 = object.symbol("d1", 5, 1, 0, EXTERNAL, &[]);
+    let mut aux = [0u8; 18];
+    aux[..4].copy_from_slice(&d1.to_le_bytes());
+    aux[4..8].copy_from_slice(&1u32.to_le_bytes());
+    object.symbol("a", 0, 0, 0x20, WEAK_EXTERNAL, &[aux]);
+    let input = object.write(&t, "a.obj");
+    let image = linked(&t, "a.exe", &[&input], &["/debug:dwarf"]);
+    let symbols = image_symbols(&image);
+    let weak = symbols.iter().find(|(name, _)| name == "a").expect("`a` in the symbol table");
+    assert_eq!(weak.1, 0, "LLD 23 gives `a` its target's type: {symbols:?}");
 }
