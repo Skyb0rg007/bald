@@ -352,3 +352,80 @@ fn a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible()
         );
     }
 }
+
+/// A sparc64 library exporting the protected IFUNC `g` (resolver `res`) and
+/// returning `&g` loaded from its GOT slot (`%got22`/`%got10`).
+const SPARC64_PROTECTED_IFUNC_GOT: &str = "\
+\t.text
+\t.align 4
+\t.type\tres, #function
+res:
+\tretl
+\t mov\t0, %o0
+\t.size\tres, .-res
+\t.global\tg
+\t.protected\tg
+\t.type\tg, #gnu_indirect_function
+\tg = res
+\t.align 4
+\t.global\tlib_addr
+\t.type\tlib_addr, #function
+lib_addr:
+\tsethi\t%got22(g), %o0
+\tor\t%o0, %got10(g), %o0
+\tldx\t[%l7 + %o0], %o0
+\tretl
+\t nop
+\t.size\tlib_addr, .-lib_addr
+";
+
+/// Severity: wrong-output (run time: crash). Category A.
+///
+/// Reference rule: a GOT slot that holds the address of an IFUNC needs a
+/// dynamic relocation, since the address is only known once the resolver
+/// has run (and a library's link-time addresses move with its load base).
+/// GNU ld 2.44 (`elfxx-sparc.c`) gives a sparc64 library's GOT slot of its
+/// protected IFUNC `g` an `R_SPARC_GLOB_DAT g` record; bald's GNU mode does
+/// write records for hidden (`R_SPARC_RELATIVE` to its `.iplt` entry) and
+/// default-visibility (`R_SPARC_GLOB_DAT`) IFUNCs.
+///
+/// Repro (run under qemu-sparc64, glibc 2.39): GCC 13 `-O1 -fPIC -shared`
+/// library with `static int impl(void){return 7;}`, a resolver returning
+/// it, `__attribute__((visibility("protected"), ifunc("res"))) int g(void);`
+/// and `int lib_call(void){ int (*volatile p)(void) = g; return p(); }`;
+/// the executable prints `lib_call()`. GNU ld 2.44: `7`, and `&g` is the
+/// same address in the executable and the library. bald's GNU mode: the
+/// slot has no dynamic relocation, so it holds the unrelocated link-time
+/// address of the `.iplt` entry (`0x700` in a library loaded at
+/// `0x40000b04000`): the library's `&g` differs from the executable's and
+/// calling it segfaults (exit 139).
+///
+/// Offending code: not isolated further; the GNU-mode sparc64 choice of the
+/// dynamic record for a GOT slot of a non-preemptible exported IFUNC (GOT
+/// slots are planned in `crates/bald-layout-dyn-got`, records written by
+/// `crates/bald-output-dyn-relocs`): a hidden IFUNC, or a default one under
+/// `-Bsymbolic`, gets `R_SPARC_RELATIVE` to its `.iplt` entry, a default
+/// one `R_SPARC_GLOB_DAT`, a protected one nothing. ppc64le, AArch64 and
+/// x86-64 handle the same library correctly.
+#[test]
+fn a34_dynrunarch_04_sparc64_protected_ifunc_got_slot_is_relocated() {
+    if !have("llvm-mc") || !have("llvm-readelf") {
+        eprintln!("skipping: llvm-mc/llvm-readelf not found");
+        return;
+    }
+    let case = Case::new();
+    let obj = case.asm("sparc64-linux-gnu", "lib", SPARC64_PROTECTED_IFUNC_GOT);
+    case.link("ld", &["-shared", "-o", "gnu.so", &obj]);
+    let gnu = case.dynamic_relocations("gnu.so");
+    let relocated = gnu.lines().any(|line| {
+        line.contains("R_SPARC_GLOB_DAT") && line.contains(" g + 0")
+            || line.contains("R_SPARC_RELATIVE")
+            || line.contains("R_SPARC_IRELATIVE")
+    });
+    assert!(
+        relocated,
+        "GNU-mode sparc64 -shared: the GOT slot of the protected IFUNC `g` has no dynamic relocation \
+         (GNU ld 2.44 writes R_SPARC_GLOB_DAT g), so the library reads an unrelocated .iplt address and \
+         calling `&g` crashes:\n{gnu}"
+    );
+}
