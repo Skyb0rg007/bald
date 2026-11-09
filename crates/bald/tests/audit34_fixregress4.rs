@@ -1,0 +1,237 @@
+#![cfg(target_os = "linux")]
+//! Round-7 audit of the repairs landed on main after round 6's FIXREGRESS3
+//! review (source commits after `0ab308bbc7`): each test is a case one of
+//! those repairs broke, or a neighbour of the repaired rule the repair does
+//! not cover. Each names the commit it comes from. References: GNU ld 2.44
+//! (cross binutils 2.44) and 2.42 (Ubuntu), LLD 23.
+
+use bald_test_support_base::bald_executable;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+struct Case {
+    _tmp: tempfile::TempDir,
+    dir: PathBuf,
+}
+
+impl Case {
+    fn new() -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        for name in ["ld", "ld.lld"] {
+            std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
+        }
+        Self { _tmp: tmp, dir }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        std::fs::write(self.dir.join(name), text).unwrap();
+    }
+
+    fn tool(&self, tool: &str, args: &[&str]) -> String {
+        let out = Command::new(tool).args(args).current_dir(&self.dir).output().unwrap();
+        assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    /// Assemble x86-64 `source` with GNU as into `name`.
+    fn assemble(&self, name: &str, source: &str) {
+        self.write(&format!("{name}.s"), source);
+        self.tool("as", &[&format!("{name}.s"), "-o", name]);
+    }
+
+    fn run(&self, flavor: &str, args: &[&str]) -> Output {
+        Command::new(self.dir.join(flavor)).args(args).current_dir(&self.dir).env("BALD_CACHE", "0").output().unwrap()
+    }
+
+    fn link(&self, flavor: &str, args: &[&str]) {
+        let out = self.run(flavor, args);
+        assert!(out.status.success(), "{flavor} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    /// The section names of each program header, in order.
+    fn segment_sections(&self, file: &str) -> Vec<String> {
+        let text = self.tool("readelf", &["-lW", file]);
+        let mapping = text.split("Section to Segment mapping:").nth(1).unwrap_or_default();
+        mapping
+            .lines()
+            .skip(2)
+            .take_while(|line| !line.trim().is_empty())
+            .map(|line| line.split_whitespace().skip(1).collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+
+    /// `(binding, visibility)` of `name` in `.symtab`.
+    fn symtab_entry(&self, file: &str, name: &str) -> (String, String) {
+        let text = self.tool("readelf", &["-sW", file]);
+        let mut symtab = false;
+        for line in text.lines() {
+            if line.starts_with("Symbol table '.symtab'") {
+                symtab = true;
+            } else if line.starts_with("Symbol table") {
+                symtab = false;
+            }
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            if symtab && fields.len() >= 8 && fields[7] == name {
+                return (fields[4].to_owned(), fields[5].to_owned());
+            }
+        }
+        panic!("{name} not in .symtab of {file}: {text}");
+    }
+}
+
+/// Severity: rejection (low) / wrong-output (low, segment membership).
+/// Rule (GNU ld 2.44 and 2.42, `lang_record_phdrs`): every output statement
+/// in `lang_os_list`, `/DISCARD/` included, passes its `:phdr` list on to the
+/// allocated sections after it that name none, and "no sections assigned to
+/// phdrs" is reported only when no statement names one.
+/// Repro (x86-64, GNU mode): `PHDRS { text PT_LOAD; } SECTIONS { /DISCARD/ :
+/// { *(.a) } :text .text : { *(.text) } }`: GNU links with `.text` in
+/// `text`; bald refuses "no sections assigned to phdrs" since `2bab23994e`
+/// moved the check to "some output section has phdrs" (before, any output
+/// statement passed it, and the link put `.text` in no segment). With
+/// `.text : {..} :text /DISCARD/ : {..} :data .b : {..}`, GNU puts `.b` in
+/// `data`; bald keeps it in `text`.
+/// Offender: `bald-script-sections` `Command::Discard` keeps no phdr list
+/// (`Command::output` is `None` for it), read by `bald-elf-prepare`
+/// `prepare_link_expanded` (the phdrs check) and the phdr inheritance walk.
+#[test]
+fn gnu_discard_statement_phdrs_are_inherited() {
+    let case = Case::new();
+    case.assemble(
+        "a.o",
+        ".text\n.globl _start\n_start: ret\n.section .a,\"ax\"\n.byte 1\n.section .b,\"ax\"\n.byte 2\n",
+    );
+    case.write("p3.ld", "PHDRS { text PT_LOAD; } SECTIONS { /DISCARD/ : { *(.a) } :text .text : { *(.text) } }\n");
+    case.link("ld", &["a.o", "-T", "p3.ld", "-o", "p3"]);
+    assert_eq!(case.segment_sections("p3"), [".text"], "GNU ld 2.44: .text inherits /DISCARD/'s :text");
+    case.write(
+        "p6.ld",
+        "PHDRS { text PT_LOAD; data PT_LOAD; } SECTIONS { . = 0x10000; .text : { *(.text) } :text \
+         /DISCARD/ : { *(.a) } :data . = 0x20000; .b : { *(.b) } }\n",
+    );
+    case.link("ld", &["a.o", "-T", "p6.ld", "-o", "p6"]);
+    assert_eq!(case.segment_sections("p6"), [".text", ".b"], "GNU ld 2.44: .b inherits /DISCARD/'s :data");
+}
+
+/// Severity: wrong-output (low, `.symtab` binding/visibility).
+/// Rule (GNU ld 2.44 and 2.42): a hidden or internal definition that would
+/// otherwise be dynamic is forced local (`_bfd_elf_link_hash_hide_symbol`)
+/// and written `LOCAL DEFAULT` in `.symtab`; the others stay `GLOBAL
+/// HIDDEN`/`INTERNAL` in executables (A34-ELFIN-04). Besides `-shared` and
+/// `-E`, `--dynamic-list` and `--export-dynamic-symbol` make the names they
+/// list dynamic, so GNU localizes those hidden definitions.
+/// Repro (x86-64): `ld -pie --dynamic-list=dl a.o` (dl = `{ h; i; };`, h
+/// hidden, i internal): GNU `h`, `i` `LOCAL DEFAULT`; bald `GLOBAL HIDDEN`,
+/// `GLOBAL INTERNAL`. `--export-dynamic-symbol=h`: GNU `h` `LOCAL DEFAULT`,
+/// `i` `GLOBAL INTERNAL`; bald keeps `h` `GLOBAL HIDDEN`.
+/// Offender: `bald-layout-assign/src/lib.rs` `assign_addresses`
+/// (`localize_hidden` = `-shared` or `-E` with dynamic sections, a link-wide
+/// flag; `2bab23994e`), passed to `bald-layout-assign-records` `symtab_local`.
+#[test]
+fn gnu_dynamic_list_localizes_the_hidden_definitions_it_names() {
+    let case = Case::new();
+    case.assemble(
+        "a.o",
+        ".globl _start,h,i\n.hidden h\n.internal i\n.text\n_start: ret\nh: ret\ni: ret\n.data\n.quad h,i\n",
+    );
+    case.write("dl", "{ h; i; };\n");
+    case.link("ld", &["-pie", "--dynamic-list=dl", "a.o", "-o", "dl.out"]);
+    for name in ["h", "i"] {
+        assert_eq!(
+            case.symtab_entry("dl.out", name),
+            ("LOCAL".to_owned(), "DEFAULT".to_owned()),
+            "GNU ld 2.44 --dynamic-list: {name}"
+        );
+    }
+    case.link("ld", &["-pie", "--export-dynamic-symbol=h", "a.o", "-o", "eds.out"]);
+    assert_eq!(case.symtab_entry("eds.out", "h"), ("LOCAL".to_owned(), "DEFAULT".to_owned()));
+    assert_eq!(case.symtab_entry("eds.out", "i"), ("GLOBAL".to_owned(), "INTERNAL".to_owned()));
+}
+
+fn have(tools: &[&str]) -> bool {
+    tools.iter().all(|tool| Command::new(tool).arg("--version").output().is_ok())
+}
+
+/// Severity: wrong-output (low, image symbol table).
+/// Rule (LLD 23, MinGW mode): an auto-imported data reference read through
+/// `.refptr.dv` makes that pointer the import's address-table slot; the
+/// image symbol table names the slot `.refptr.dv` and has no `__imp_dv`,
+/// which LLD writes only for slots an input names or for imports with a live
+/// jump thunk (a `DATA` import has none). Passed in rounds 4 and 5 as
+/// `audit8_sweep_formats::lld_mingw_auto_imported_slot_keeps_the_refptr_name`,
+/// which fails again.
+/// Repro: `llvm-dlltool -d foo.def` (`dv DATA`), clang
+/// `--target=x86_64-w64-mingw32` `extern int dv; int start(void) { return dv;
+/// }`, `ld.lld -m i386pep -e start e.o libfoo.a`: LLD `nm` = `.refptr.dv
+/// start`; bald adds `R __imp_dv` (i686: `__imp__dv` beside `.refptr._dv`).
+/// Offender: `bald-pe-coff-symtab/src/lib.rs` `lld_inputs` (the LLD
+/// first-occurrence walk added by `428de16e36` for A34-COFFIN-09 visits the
+/// linker's `<auto-import refptr>` object and names its `__imp_` reference
+/// from `import_slots`).
+#[test]
+fn lld_mingw_auto_import_names_no_imp_symbol_for_a_data_import() {
+    if !have(&["clang", "llvm-nm", "llvm-dlltool"]) {
+        return;
+    }
+    let case = Case::new();
+    case.write("foo.def", "LIBRARY foo.dll\nEXPORTS\ndv DATA\n");
+    case.write("e.c", "extern int dv;\nint start(void) { return dv; }\n");
+    for (machine, triple, emulation, entry, slot) in [
+        ("i386:x86-64", "x86_64-w64-mingw32", "i386pep", "start", ".refptr.dv"),
+        ("i386", "i686-w64-mingw32", "i386pe", "_start", ".refptr._dv"),
+    ] {
+        case.tool("llvm-dlltool", &["-m", machine, "-d", "foo.def", "-l", "libfoo.a"]);
+        case.tool("clang", &[&format!("--target={triple}"), "-c", "e.c", "-o", "e.o"]);
+        case.link("ld.lld", &["-m", emulation, "-e", entry, "-o", "e.exe", "e.o", "libfoo.a"]);
+        let names: Vec<String> = case
+            .tool("llvm-nm", &["e.exe"])
+            .lines()
+            .filter_map(|line| line.split_whitespace().nth(2).map(str::to_owned))
+            .collect();
+        assert_eq!(names, [slot, entry], "LLD 23 ({emulation}) names the slot only {slot}");
+    }
+}
+
+/// Severity: wrong-output (low, `.symtab`).
+/// Rule (GNU ld 2.44 and 2.42): in a static non-PIE executable a `-u` name
+/// that is also weakly referenced, or whose only definition lies in a
+/// discarded (losing) COMDAT copy, is not written to `.symtab`; only a `-u`
+/// name nothing else mentions stays `GLOBAL UND` (A34-SCRIPT3-06), and PIE
+/// or `-shared` outputs list them all as `GLOBAL UND`.
+/// Repro (x86-64; AArch64 the same): `ld -u wref
+/// --unresolved-symbols=ignore-all m.o wr.o` with wr.o `.weak wref; .quad
+/// wref`: GNU has no `wref`; bald writes `NOTYPE GLOBAL UND wref`. Likewise
+/// `--gc-sections -u wref`, and `-u losing_strong` where losing_strong is
+/// defined only in the losing copy of a COMDAT group. Also fails
+/// `elf_wild_backlog::losing_comdat_weak_names_survive_only_with_live_references`
+/// (passed in rounds 4 and 5).
+/// Offender: `bald-layout-assign-values/src/lib.rs` `resolve_general`,
+/// `Definition::WeakUndef` arm: `8950d6fb80` (the A34-SCRIPT3-06 repair)
+/// exempts `StrongReference::Forced` from the GNU drop rule and makes it
+/// `GLOBAL`, without the static-executable condition.
+#[test]
+fn gnu_static_forced_undefined_names_of_weak_or_discarded_symbols_stay_out_of_symtab() {
+    let case = Case::new();
+    case.assemble("m.o", ".text\n.globl _start\n_start: ret\n");
+    case.assemble("wr.o", ".weak wref\n.data\n.quad wref\n");
+    case.assemble("w.o", ".section .text.keep,\"axG\",@progbits,key,comdat\n.globl keep\nkeep: ret\n");
+    case.assemble(
+        "l.o",
+        ".section .text.keep,\"axG\",@progbits,key,comdat\n.globl losing_strong\nlosing_strong: ret\n",
+    );
+    for args in [
+        &["-u", "wref", "--unresolved-symbols=ignore-all", "m.o", "wr.o"][..],
+        &["--gc-sections", "-u", "wref", "m.o", "wr.o"],
+        &["-u", "losing_strong", "--unresolved-symbols=ignore-all", "m.o", "w.o", "l.o"],
+    ] {
+        case.link("ld", &[args, &["-o", "out"]].concat());
+        let symbols = case.tool("readelf", &["-sW", "out"]);
+        assert!(
+            !symbols.lines().any(|line| line.ends_with(" wref") || line.ends_with(" losing_strong")),
+            "GNU ld 2.44 lists neither name: {args:?}\n{symbols}"
+        );
+    }
+    case.link("ld", &["-u", "nothere", "--unresolved-symbols=ignore-all", "m.o", "-o", "out"]);
+    assert!(case.tool("readelf", &["-sW", "out"]).contains("GLOBAL DEFAULT  UND nothere"));
+}
