@@ -198,6 +198,8 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         s if s.starts_with("--auxiliary=") => state.elf_dynamic.auxiliary.push(s["--auxiliary=".len()..].to_string()),
         // Executable stacks and RWX segments: ld warns about both by
         // default, and so does bald. The error forms make them fatal.
+        // LLD accepts `--warn-execstack` and `--warn-shared-textrel` and ignores them.
+        "--warn-execstack" | "--warn-shared-textrel" if state.common.lld => {}
         "--warn-execstack" | "--warn-execstack-objects" => {
             state.diagnostics.warn_execstack = true;
             state.diagnostics.warn_execstack_explicit = arg == "--warn-execstack";
