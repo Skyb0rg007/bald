@@ -1,5 +1,5 @@
 #!/bin/sh
-# Y28-2 (CORRECTNESS-BACKLOG.md), found by the prototype grid.
+# Y28-2 (ff79dcc5d:CORRECTNESS-BACKLOG.md), found by the prototype grid.
 # R_X86_64_32 (also 32S/16/8) against an undefined weak symbol in a PIE: GNU
 # ld and LLD refuse; bald links, writes 0, and still exports `w` with a
 # JUMP_SLOT, so a library defining `w` at run time is seen by the .quad but

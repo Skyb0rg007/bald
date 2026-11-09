@@ -231,7 +231,7 @@ relocation for ARM64 ADDR32, GNU ld writing base relocations for
 SECREL/SECTION, GNU ld's SECREL to a defaulted weak external and its
 "0-bit reloc in dll") and documented choices (bald's own `.idata`/`.edata`
 sections change the SECTION sentinel; ARM64 ADR/ADRP to an absolute
-address out of reach becomes a MOVZ). None of CORRECTNESS-BACKLOG.md's
+address out of reach becomes a MOVZ). None of ff79dcc5d:CORRECTNESS-BACKLOG.md's
 Y9/Y19/Y27 items re-appears: Y19-2 (REL32 to an undefined weak refused in
 GNU mode) stays fixed, and CG-2 is the part of GNU ld's behaviour that fix
 made too broad.
