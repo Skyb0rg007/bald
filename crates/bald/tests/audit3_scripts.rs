@@ -273,3 +273,40 @@ fn lld_empty_section_keeps_the_at_load_offset() {
     let image = link(&t, "ld.lld", script, &[&object], &[]);
     assert_eq!(sym_addr(&image, "lma2"), 0x4008);
 }
+
+/// Severity: rejection (internal error on a valid script).
+/// Run as `ld.lld`, bald sizes the program-header table from the LOADs it
+/// predicts the way lld counts them (by section flags). A script that puts
+/// `.bss` below `.text` with an orphan `.data` between them splits the RW
+/// sections into two LOADs, one more than predicted, and bald failed with
+/// "internal error: planned and emitted real program-header counts differ":
+/// the reserved table (sized for one entry less than the image has) no
+/// longer held PT_PHDR. The table is now sized for every header the image
+/// gets.
+#[test]
+fn lld_script_with_more_loads_than_predicted_sizes_the_header_table() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: no x86-64 ELF host");
+        return;
+    }
+    let mut t = TestDir::new();
+    let source = ".section .text,\"ax\",@progbits\n.fill 16,1,0x90\n.section .data,\"aw\",@progbits\n.quad 1\n\
+                  .section .bss,\"aw\",@nobits\n.zero 85\n";
+    let object = t.obj("split.s", source, &[]);
+    let script = "SECTIONS { . = 0x1000; .text : { *(.text) } .bss 0x300 : { *(.bss) } }\n";
+    let image = link(&t, "ld.lld", script, &[&object], &["-e", "0"]);
+    let loads = phdrs(&image, "LOAD");
+    let table = phdrs(&image, "PHDR");
+    let headers = readelf_stdout(&["-lW"], &image);
+    let count: u64 = readelf_stdout(&["-hW"], &image)
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Number of program headers:"))
+        .and_then(|value| value.trim().parse().ok())
+        .expect("e_phnum");
+    assert_eq!(table.len(), 1, "{headers}");
+    let (_, _, filesz, _) = table[0];
+    assert_eq!(filesz, count * 56, "PT_PHDR spans the whole table:\n{headers}");
+    let (header_vaddr, _, header_filesz, _) = loads[0];
+    assert!(header_vaddr == 0 && header_filesz >= 64 + filesz, "the first LOAD maps the table:\n{headers}");
+    assert!(loads.iter().any(|&(vaddr, _, _, memsz)| vaddr == 0x300 && memsz == 85), "{headers}");
+}
