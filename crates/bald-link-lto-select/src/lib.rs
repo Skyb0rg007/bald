@@ -101,21 +101,30 @@ pub fn select_archive_ir<'link>(
     let mut pending_fat = Vec::new();
     let (mut claimed_members, mut positions) = (FxHashMap::default(), vec![None; raw.len()]);
     for (index, ((unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
-        if live
+        let claimed = live || probed.contains(&index);
+        if claimed
             && let RawInput::Lto(member) = &unit
             && member.archive_name_len != 0
         {
             match claimed_members.entry((member.name, member.archive_offset)) {
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(member.data);
+                    entry.insert((member.data, kept.len()));
                 }
-                std::collections::hash_map::Entry::Occupied(entry) if member.lazy && *entry.get() == member.data => {
+                std::collections::hash_map::Entry::Occupied(entry) if member.lazy && entry.get().0 == member.data => {
+                    // A COMMON probe can claim this physical member before a
+                    // later archive occurrence is selected for a strong need.
+                    // Keep the first claim's position and promote its selection.
+                    let first = entry.get().1;
+                    if live && !kept_selection.live[first] {
+                        kept_selection.live[first] = true;
+                        kept_selection.extracted[first] = extracted;
+                    }
                     continue;
                 }
                 std::collections::hash_map::Entry::Occupied(_) => {}
             }
         }
-        if live || probed.contains(&index) || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
+        if claimed || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
             positions[index] = Some(kept.len());
             kept.push(unit);
             kept_selection.live.push(live);

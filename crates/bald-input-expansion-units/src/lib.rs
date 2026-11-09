@@ -52,8 +52,23 @@ pub fn lazy_unit<'link>(
     data: &'link [u8],
     (archive_name_len, rank): (u32, u32),
 ) -> Result<RawInput<'link>> {
+    lazy_unit_at(storage, name, data, (archive_name_len, rank), None)
+}
+/// A physical archive offset is retained only for members proven to be IR.
+pub fn lazy_unit_at<'link>(
+    storage: &'link LinkStorage,
+    name: &'link str,
+    data: &'link [u8],
+    (archive_name_len, rank): (u32, u32),
+    archive_offset: Option<usize>,
+) -> Result<RawInput<'link>> {
     let scan = scan_member_retained(storage, name, data)?;
     if scan.is_lto {
+        if let Some(offset) = archive_offset
+            && bald_input_archive::lto::parts(name, archive_name_len as usize).is_none()
+        {
+            storage.note_lto_archive_member(name, archive_name_len as usize, offset);
+        }
         let origin = (archive_name_len, rank);
         return Ok(lto_unit(storage, name, data, scan, true, origin));
     }
@@ -83,6 +98,18 @@ pub fn eager_unit<'link>(
     cache_key: Option<Key<'link>>,
     (archive_name_len, rank): (u32, u32),
 ) -> Result<RawInput<'link>> {
+    eager_unit_at(storage, recorder, name, data, cache_key, (archive_name_len, rank), None)
+}
+/// Unconditional IR members retain the same identity as lazy occurrences.
+pub fn eager_unit_at<'link>(
+    storage: &'link LinkStorage,
+    recorder: cache::CacheRecorder<'link>,
+    name: &'link str,
+    data: &'link [u8],
+    cache_key: Option<Key<'link>>,
+    (archive_name_len, rank): (u32, u32),
+    archive_offset: Option<usize>,
+) -> Result<RawInput<'link>> {
     Ok(match parse_object_or_lto(storage, recorder, name, data, cache_key)? {
         Some(object) => {
             object.origin = (object.origin).with_archive_name_len(archive_name_len).with_rank(rank);
@@ -90,6 +117,11 @@ pub fn eager_unit<'link>(
         }
         None => {
             let scan = scan_member_retained(storage, name, data)?;
+            if let Some(offset) = archive_offset
+                && bald_input_archive::lto::parts(name, archive_name_len as usize).is_none()
+            {
+                storage.note_lto_archive_member(name, archive_name_len as usize, offset);
+            }
             lto_unit(storage, name, data, scan, false, (archive_name_len, rank))
         }
     })

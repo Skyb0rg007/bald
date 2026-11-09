@@ -1,5 +1,5 @@
 //! Archive expansion beside the object and lazy-member constructors.
-use crate::{eager_unit, lazy_unit};
+use crate::{eager_unit_at, lazy_unit_at};
 use anyhow::Result;
 use bald_error::implementation::integer_context as int_context;
 use bald_input_archive as archive;
@@ -21,7 +21,7 @@ pub fn expand<'link>(
     (source_path, position): (&Path, usize),
 ) -> Result<RawGroup<'link>> {
     let storage = input_context.storage();
-    let archive::ExpandedArchive { members, member_bytes } =
+    let archive::ExpandedArchive { members, member_bytes, member_spans } =
         archive::parse_archive_at_path_with_stats(input_context, path, source_path, data, thin, position)?;
     if let Some(reports) = input_context.archive_reports() {
         reports.record(path, position, members.iter().map(|member| member.name));
@@ -36,8 +36,9 @@ pub fn expand<'link>(
     let rlib = path.ends_with(".rlib");
     members
         .into_par_iter()
+        .zip(member_spans.into_par_iter())
         .with_min_len(min_len)
-        .map(|member| {
+        .map(|(member, (offset, _))| {
             let nonrel = member.data.starts_with(b"\x7fELF")
                 && member.data.get(16..18).is_some_and(|kind| {
                     if member.data[5] == bald_elf_types::ELFDATA2MSB { kind != [0, 1] } else { kind != [1, 0] }
@@ -75,7 +76,15 @@ pub fn expand<'link>(
             }
             if whole_archive && !nonrel {
                 let recorder = cache::CacheRecorder::disabled();
-                return eager_unit(storage, recorder, member.name, member.data, None, (archive_name_len, rank));
+                return eager_unit_at(
+                    storage,
+                    recorder,
+                    member.name,
+                    member.data,
+                    None,
+                    (archive_name_len, rank),
+                    Some(offset),
+                );
             }
             let foreign = nonrel || (!member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data));
             if foreign || (rlib && member.name.ends_with("(lib.rmeta)")) {
@@ -93,7 +102,7 @@ pub fn expand<'link>(
                     })
                 })));
             }
-            let unit = lazy_unit(storage, member.name, member.data, (archive_name_len, rank))?;
+            let unit = lazy_unit_at(storage, member.name, member.data, (archive_name_len, rank), Some(offset))?;
             if grouped {
                 match &unit {
                     RawInput::Member(unit) => unit.grouped.store(true, std::sync::atomic::Ordering::Relaxed),
