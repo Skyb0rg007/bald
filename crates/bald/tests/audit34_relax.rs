@@ -164,3 +164,35 @@ fn a34_relax_02_gnu_loongarch_relaxable_ie_becomes_le() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+/// Severity: wrong-decision (valid link refused).
+/// Reference: GNU ld 2.44's default riscv64 script sets
+/// `__global_pointer$ = MIN(__SDATA_BEGIN__ + 0x800, MAX(__DATA_BEGIN__ +
+/// 0x800, __BSS_END__ - 0x800))`; when the data is about 4 KiB that is
+/// `__BSS_END__ - 0x800`, which does not move with `.data` when shrinking
+/// text slides `.data` down under a 64-byte-aligned `.bss`. GNU ld links
+/// the input below (it keeps `x`'s `lui`/`lw`, which it would otherwise
+/// move onto gp).
+/// Repro: a `tail g` (which relaxes to `c.j`), `lui`/`lw` of `x` at
+/// `.data`+8, a 4-byte `.sdata`, and a `.p2align 6` `.bss` of 4048 bytes;
+/// `ld t.o` → bald plans `x` gp-relative on the unrelaxed layout (gp - 0x7f8)
+/// and then refuses: "riscv relocation 27 against `x` is out of gp range
+/// after relaxation".
+/// Offender: `bald-layout-relax/src/lib.rs` `GpWindow::new`: the section
+/// holding `gp - 0x800` gets margin 0 ("only the anchor itself follows gp
+/// wherever it is put"), but gp follows `__BSS_END__`, not that section.
+#[test]
+fn a34_relax_03_gp_window_when_gp_follows_bss_end() {
+    let dir = scratch("gp-bss-end");
+    assemble(
+        &dir,
+        "riscv64",
+        "+c,+relax",
+        "t",
+        ".globl _start\n_start:\n tail g\n lui a0, %hi(x)\n lw a0, %lo(x)(a0)\n\
+         lui a1, %hi(y)\n lw a1, %lo(y)(a1)\ng: ret\n\
+         .data\n.p2align 3\nw: .quad 0\nx: .quad 0\n\
+         .section .sdata,\"aw\"\ny: .word 1\n.bss\n.p2align 6\nz: .space 4048\n",
+    );
+    linked(&dir, "ld", &["t.o", "-o", "t"]);
+}
