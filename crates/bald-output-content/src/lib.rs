@@ -265,7 +265,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
             let layout = copy.inputs.layout;
             let a53 = (copy.inputs.record_a53
                 && bald_input_cache_state::incremental_enabled(copy.inputs.cache.read())
-                && matches!(layout.relocation.arch, bald_elf_types::Arch::Aarch64 | bald_elf_types::Arch::Aarch64Be))
+                && layout.relocation.arch.is_aarch64())
             .then(|| {
                 copy.inputs.reuse.and_then(|_| {
                     bald_elf_incr_errata::record::Capture::new(

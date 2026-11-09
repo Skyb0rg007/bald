@@ -146,7 +146,7 @@ pub fn fill_gaps_for(
 ) -> Option<()> {
     // LLD uses LoongArch NOPs in -r output so later relaxation can consume
     // the padding, while a final image uses BREAK. Keep its per-gap phase.
-    let loongarch_nop = lld && matches!(arch, Arch::LoongArch64 | Arch::LoongArch32);
+    let loongarch_nop = lld && arch.is_loongarch();
     contents.sort_unstable();
     let mut reached = (usize::MAX, 0);
     for (section, start, end) in contents {
