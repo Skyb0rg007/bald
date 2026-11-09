@@ -285,3 +285,109 @@ fn lld_mode_emit_relocs_keeps_input_types_of_relaxed_sites() {
     let a64: Vec<_> = relocations(&dir.join("a")).into_iter().map(|(_, kind)| kind).collect();
     assert_eq!(a64, ["R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21", "R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC"]);
 }
+
+/// `(r_offset, r_type)` of each dynamic relocation, from the raw `Info` field
+/// (llvm-readelf 18 has no names for some of these types).
+fn dynamic_types(image: &Path, wide: bool) -> Vec<(u64, u64)> {
+    readelf(&["-r", "-W"], image)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let offset = u64::from_str_radix(fields.next()?, 16).ok()?;
+            let info = u64::from_str_radix(fields.next()?, 16).ok()?;
+            Some((offset, if wide { info & 0xffff_ffff } else { info & 0xff }))
+        })
+        .collect()
+}
+
+/// Severity: crash (SIGBUS in ld.so on SPARC) / wrong-output (PowerPC).
+/// Reference: GNU ld 2.42 writes a dynamic relocation whose target word is
+/// not naturally aligned with the target's unaligned type, which ld.so
+/// stores bytewise: `R_SPARC_UA64` (sparc64), `R_PPC64_UADDR64`, and
+/// `R_PPC_UADDR32` — for relative and symbolic words alike (against a
+/// section symbol for the relative case). glibc applies `R_SPARC_RELATIVE`
+/// and `R_SPARC_64` with a full-word store, so bald's output dies with a bus
+/// error before `main` (reproduced under qemu-sparc64 with glibc 2.39: a PIE
+/// with `struct __attribute__((packed)) { char c; int *p; } s = {1, &x};`).
+/// Repro: `ld -shared` of `.data; .p2align 3; x: .zero 8; .byte 0; .quad x;
+/// .quad gf` for sparc64 → bald `R_SPARC_RELATIVE`, `R_SPARC_64` at
+/// `.data+9`/`+0x11`.
+/// Offender: GNU-mode dynamic relocation typing (`bald-output-dyn-relocs`
+/// `r_relative`/`r_abs64` for every site; no unaligned variant).
+#[test]
+fn gnu_mode_misaligned_dynamic_words_use_unaligned_relocation_types() {
+    let dir = scratch("unaligned");
+    let source = ".text\n.globl gf\ngf: nop\n.data\n.p2align 3\nx: .zero 8\n.byte 0\nWORD x\nWORD gf\n";
+    // (triple, emulation, wide, word directive, unaligned type)
+    for (triple, emulation, wide, word, unaligned) in [
+        ("sparc64-linux-gnu", "elf64_sparc", true, ".quad", 54u64),
+        ("powerpc64le-linux-gnu", "elf64lppc", true, ".quad", 43),
+        ("powerpc-linux-gnu", "elf32ppclinux", false, ".long", 24),
+    ] {
+        assemble(&dir, triple, "t", &source.replace("WORD", word));
+        linked(&dir, "ld", &["-m", emulation, "-shared", "t.o", "-o", "t.so"]);
+        let relocs = dynamic_types(&dir.join("t.so"), wide);
+        assert_eq!(relocs.len(), 2, "{emulation}: {relocs:?}");
+        for (offset, kind) in &relocs {
+            assert_ne!(offset % if wide { 8 } else { 4 }, 0, "{emulation}: {relocs:?}");
+            assert_eq!(*kind, unaligned, "{emulation}: misaligned word at {offset:#x}: {relocs:?}");
+        }
+    }
+}
+
+const PROTECTED_WORDS: &str = ".text\n.globl pf\n.protected pf\n.type pf,@function\npf: nop\n\
+.data\n.globl pd\n.protected pd\n.type pd,@object\n.size pd,8\npd: .zero 8\n.p2align 3\nWORD pd\nWORD pf\n";
+
+/// Severity: wrong-output (address identity of protected symbols).
+/// Reference: GNU ld 2.42 and 2.44 on x86-64 and i386 (whose back ends
+/// default to `-z extern-protected-data`) keep a symbolic `R_X86_64_64` /
+/// `R_386_32` for a data word naming a library's own protected object or
+/// function, so the word follows a copy relocation or canonical PLT entry
+/// in the executable. bald writes `R_*_RELATIVE` (bound to the library's
+/// own definition). Only GOT loads of protected functions bind locally
+/// (A34-ELFDYN-04).
+/// Repro: `ld -shared` of `.protected pd; pd: ...; .quad pd; .quad pf` →
+/// GNU `R_X86_64_64 pd`, `R_X86_64_64 pf`; bald two `R_X86_64_RELATIVE`.
+/// Offender: `bald-layout-dyn-common/src/binding.rs`
+/// `preemptible_export_general` (x86 protected FUNC/OBJECT are always
+/// non-preemptible, for data words as well as GOT slots).
+#[test]
+fn gnu_mode_x86_data_words_naming_protected_symbols_stay_symbolic() {
+    let dir = scratch("protx86");
+    for (triple, emulation, word, absolute) in
+        [("x86_64-linux-gnu", "elf_x86_64", ".quad", 1u64), ("i386-linux-gnu", "elf_i386", ".long", 1)]
+    {
+        assemble(&dir, triple, "t", &PROTECTED_WORDS.replace("WORD", word));
+        linked(&dir, "ld", &["-m", emulation, "-shared", "t.o", "-o", "t.so"]);
+        let kinds: Vec<_> =
+            dynamic_types(&dir.join("t.so"), triple.starts_with("x86_64")).into_iter().map(|(_, kind)| kind).collect();
+        assert_eq!(kinds, [absolute, absolute], "{emulation}");
+    }
+}
+
+/// Severity: wrong-output (protected data address goes through the loader).
+/// Reference: GNU ld 2.42's PowerPC back ends (`elf64lppc`, `elf32ppclinux`)
+/// bind a data word naming a library's own protected *object* locally
+/// (`R_PPC64_RELATIVE` / `R_PPC_RELATIVE`), while one naming a protected
+/// function stays symbolic (`R_PPC64_ADDR64` / `R_PPC_ADDR32`). bald keeps
+/// both symbolic.
+/// Repro: `ld -m elf64lppc -shared` of `.protected pd; .quad pd; .quad pf`
+/// → GNU `RELATIVE`, `ADDR64 pf`; bald `ADDR64 pd`, `ADDR64 pf`.
+/// Offender: `bald-layout-dyn-common/src/binding.rs`
+/// `preemptible_export_general` (protected objects preemptible on every
+/// non-x86 GNU target).
+#[test]
+fn gnu_mode_ppc_data_words_bind_protected_objects_locally() {
+    let dir = scratch("protppc");
+    for (triple, emulation, wide, word, relative, absolute) in [
+        ("powerpc64le-linux-gnu", "elf64lppc", true, ".quad", 22u64, 38u64),
+        ("powerpc-linux-gnu", "elf32ppclinux", false, ".long", 22, 1),
+    ] {
+        assemble(&dir, triple, "t", &PROTECTED_WORDS.replace("WORD", word));
+        linked(&dir, "ld", &["-m", emulation, "-shared", "t.o", "-o", "t.so"]);
+        let mut relocs = dynamic_types(&dir.join("t.so"), wide);
+        relocs.sort_unstable();
+        let kinds: Vec<_> = relocs.into_iter().map(|(_, kind)| kind).collect();
+        assert_eq!(kinds, [relative, absolute], "{emulation}: (pd, pf)");
+    }
+}
