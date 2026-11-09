@@ -349,7 +349,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 _ => bail!("{name}: unsupported PE LLVM target `{triple}`"),
             };
             let linker_options = bitcode.linker_options(session)?;
-            self.wrap.strong.note(&self.wrap.visible, &metadata.symbols);
             let mut summary = if !self.comdats.gnu_ld {
                 match bald_pe_lto_support::symbols::ordered(bytes) {
                     Some(symbols) => summary_object(machine, linker_options, &symbols)?,
@@ -520,6 +519,11 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         ensure!(objects.iter().all(|o| o.header.machine == machine), "incompatible machine types in PE LTO link");
         let modules: Vec<_> = self.selected.iter().map(|key| &self.inputs[key].bitcode).collect();
         let session = self.session.as_ref().unwrap();
+        if !self.wrap.visible.is_empty() {
+            for module in &modules {
+                self.wrap.strong.note(&self.wrap.visible, &module.metadata(session)?.symbols);
+            }
+        }
         let options = bald_llvm_lto_types::CompileOptions {
             threads: self.tuning.threads(rayon::current_num_threads()),
             cache_dir: self.cache.as_deref(),
