@@ -453,7 +453,11 @@ pub fn init_priority_of(name: &[u8]) -> Option<u32> {
     if !digits.first()?.is_ascii_digit() {
         return None;
     }
-    let value: u64 = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    if !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    // `strtoul` saturates at ULONG_MAX on overflow.
+    let value: u64 = std::str::from_utf8(digits).ok()?.parse().unwrap_or(u64::MAX);
     let value = if dot == 6 && (name.starts_with(b".ctors") || name.starts_with(b".dtors")) {
         65535u64.wrapping_sub(value)
     } else {
