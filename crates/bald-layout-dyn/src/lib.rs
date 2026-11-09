@@ -406,7 +406,7 @@ pub fn build_dynamic_shape(
             counts.relative_unpackable += u64::from(tagged);
         }
     }
-    let ifunc_got = bald_reloc::ppc64_ifunc_got_count(opts.output.arch, files, &global_flags, &got);
+    let ifunc_got = bald_reloc::ppc64_ifunc_got_count(opts.output.arch, files, (&global_flags, &iplt), &got);
     counts.relative -= if pic { ifunc_got } else { 0 };
     counts.symbolic += ifunc_got;
     if opts.output.shared

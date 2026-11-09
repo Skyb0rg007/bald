@@ -301,14 +301,26 @@ pub fn irelative_site(
         .then(|| GotTarget::local(target.file, target.sym))
     }
 }
-/// An ELFv1 address slot must hold the descriptor returned by its IFUNC.
-pub fn ifunc_got_target(files: &[FileRef<'_>], flags: &[u8], target: GotTarget) -> bool {
+/// Noncanonical ELFv1 slots hold the descriptor returned by the resolver.
+pub fn ifunc_got_target(
+    files: &[FileRef<'_>],
+    (flags, iplt): (&[u8], &bald_layout_types::IpltTable),
+    target: GotTarget,
+) -> bool {
+    if iplt.canonical.contains(&target) {
+        return false;
+    }
     match target {
         GotTarget::Global(id) => flags[id.index()] & (GF_IFUNC | GF_BASE_REL) == (GF_IFUNC | GF_BASE_REL),
         GotTarget::Local(file, symbol) => files[file.index()].symbols[symbol.index()].sym_type() == STT_GNU_IFUNC,
     }
 }
-pub fn ppc64_ifunc_got_count(arch: Arch, files: &[FileRef<'_>], flags: &[u8], got: &GotTable) -> u64 {
+pub fn ppc64_ifunc_got_count(
+    arch: Arch,
+    files: &[FileRef<'_>],
+    flags: (&[u8], &bald_layout_types::IpltTable),
+    got: &GotTable,
+) -> u64 {
     if arch != Arch::Ppc64V1 {
         return 0;
     }
@@ -503,7 +515,6 @@ fn jump_opcode(arch: Arch, bytes: &[u8], start: usize) -> bool {
         _ => false,
     }
 }
-
 /// A relocated unconditional jump, judged from the relocation and the
 /// instruction bytes alone. x86-64 relocates the displacement after the
 /// one-byte opcode.
@@ -518,13 +529,11 @@ fn is_jump(arch: Arch, rtype: u32, offset: u64, bytes: &[u8]) -> bool {
         _ => false,
     }
 }
-
 /// Placed, non-writable executable sections: the only code chaining reads.
 fn chained_section(obj: &ObjectFile, placements: &[Placement], si: usize) -> bool {
     obj.sections.get(si).is_some_and(|section| section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) == SHF_EXECINSTR)
         && placements.get(si).is_some_and(|placement| placement.out_sec.output_section().is_some())
 }
-
 /// Whether some jump in this file could be the destination of another jump.
 /// Jumps reach symbols (a section's start through its section symbol), so a
 /// chain needs a jump exactly at a symbol's address; most links have none and
@@ -558,7 +567,6 @@ pub fn has_jump_target(arch: Arch, obj: &ObjectFile, placements: &[Placement]) -
     }
     Ok(false)
 }
-
 /// Relocated jumps in one file's placed, non-writable executable sections,
 /// for branch chaining. Nothing here depends on addresses, so layout finds
 /// these while the pool is otherwise idle and chaining later reads only them.
@@ -877,7 +885,9 @@ pub fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLa
         let GotEntry::Addr(target) = entry else {
             continue;
         };
-        if layout.arch == Arch::Ppc64V1 && ifunc_got_target(files, layout.global_flags, target) {
+        if layout.arch == Arch::Ppc64V1
+            && ifunc_got_target(files, (layout.global_flags, &layout.synthetic.iplt), target)
+        {
             continue;
         }
         let slot_at = layout.synthetic.got_addr + goff;

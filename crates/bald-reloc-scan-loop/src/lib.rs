@@ -595,7 +595,10 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
                             && (bald_reloc_scan::canonical_ifunc_address(cx.obj.e_machine, rela.rtype())
                                 && match cx.obj.e_machine {
                                     bald_elf_types::EM_ARM => cx.common.lld,
-                                    bald_elf_types::EM_PPC64 => cx.common.lld && cx.obj.e_flags & 3 == 2,
+                                    bald_elf_types::EM_PPC64 => {
+                                        cx.common.lld && cx.obj.e_flags & 3 == 2
+                                            || cx.obj.e_flags & 3 != 2 && !cx.common.pic && !arch.absolute(class)
+                                    }
                                     _ => true,
                                 }
                                 // LLD's ELFv2 PC-relative GOT loads publish

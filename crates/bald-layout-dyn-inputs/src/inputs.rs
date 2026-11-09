@@ -105,9 +105,12 @@ pub fn collect(
     let pic = scan_options.pie || scan_options.prepare.shared;
     let gnu_canonical =
         !scan_options.prepare.lld_exports && !pic && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv());
-    // Only fixed GNU x86-64 needs direct demands separate from canonical slots.
-    let separate_direct =
-        !scan_options.prepare.lld_exports && !pic && scan_options.arch == bald_elf_types::Arch::X86_64;
+    // ELFv1 direct addresses retain the canonical descriptor; data-only
+    // references still take the IFUNC resolver's result in place.
+    let descriptor_direct = !pic && scan_options.arch == bald_elf_types::Arch::Ppc64V1;
+    let separate_direct = !pic
+        && (!scan_options.prepare.lld_exports && scan_options.arch == bald_elf_types::Arch::X86_64
+            || descriptor_direct);
     let has_ifuncs = files.iter().any(|file| file.symbol_features.has_ifunc());
     let mut largest_got: &[bald_got_types::GotEntry] = &[];
     for scan in &per_file_got {
@@ -124,6 +127,9 @@ pub fn collect(
             for &target in targets.iter() {
                 if separate_direct {
                     direct_ifuncs.insert(target);
+                }
+                if descriptor_direct {
+                    continue;
                 }
                 if !scan_options.prepare.lld_exports {
                     if gnu_canonical {
@@ -205,7 +211,7 @@ pub fn collect(
     let mut relaxed_imports = Vec::new();
     let folded = bald_folded_sections::FoldedSections::new(folds, files.iter().map(|object| object.sections.len()));
     let excluded = files.iter().any(|file| file.section_features.has_excluded(scan_options.prepare.lld_exports));
-    if separate_direct && direct_ifuncs.len() > 1 && iplt.slots.len() != iplt.keys.len() {
+    if separate_direct && !descriptor_direct && direct_ifuncs.len() > 1 && iplt.slots.len() != iplt.keys.len() {
         let ordered: Vec<_> = per_file_got
             .iter()
             .filter_map(|scan| scan.canonical_ifuncs.as_deref())

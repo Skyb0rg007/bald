@@ -270,7 +270,7 @@ fn write_ifunc_records(
     if layout.arch == Arch::Ppc64V1 {
         for &(entry, offset_in_got) in &layout.got.entries {
             if let Some((target, 0)) = layout.got.address_entry(entry)
-                && bald_reloc::ifunc_got_target(files, layout.global_flags, target)
+                && bald_reloc::ifunc_got_target(files, (layout.global_flags, layout.iplt), target)
             {
                 let slot = layout.iplt.slots.get(&target).internal_context("missing ELFv1 IFUNC resolver")?;
                 layout.put(
@@ -682,7 +682,7 @@ fn write_pie_relative<C: Capture, const INPUT_ONLY: bool>(
         };
         if layout.arch == Arch::Ppc64V1
             && addend == 0
-            && bald_reloc::ifunc_got_target(files, layout.global_flags, target)
+            && bald_reloc::ifunc_got_target(files, (layout.global_flags, layout.iplt), target)
         {
             continue;
         }
