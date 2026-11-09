@@ -46,7 +46,7 @@ Notes:
   (no crash in either personality).
 - Not filed: GNU ld trims `.eh_frame` FDE `DW_CFA_nop` padding to 4-byte
   alignment (final links too, not `-r` specific); GNU's `.stab`/`.stabstr`
-  merge (F524 accepted concatenation); LLD 23 `-r` of CREL inputs, of
+  merge (F524 accepted concatenation); LLD 23 `-r` of
   section-symbol COMDAT signatures (deduplicated as ""), of `-r
   --gc-sections` C++ objects (GNU cannot read the output) and `-r --be8`
   (both references write an object they then refuse or double-swap) are
