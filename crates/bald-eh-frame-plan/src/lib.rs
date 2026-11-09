@@ -213,13 +213,17 @@ impl Tracker {
         }
         let width = run.coordinate.width;
         let range = at + width as u64;
-        let extent = extent.or_else(|| match width {
-            4 => bald_binary_read::read_u32_le(context.data, range as usize)
-                .map(|v| u64::from(if context.big_endian { v.swap_bytes() } else { v })),
-            8 => bald_binary_read::read_u64_le(context.data, range as usize)
-                .map(|v| if context.big_endian { v.swap_bytes() } else { v }),
-            _ => None,
-        });
+        let extent = if context.policy.lld {
+            match width {
+                4 => bald_binary_read::read_u32_le(context.data, range as usize)
+                    .map(|v| u64::from(if context.big_endian { v.swap_bytes() } else { v })),
+                8 => bald_binary_read::read_u64_le(context.data, range as usize)
+                    .map(|v| if context.big_endian { v.swap_bytes() } else { v }),
+                _ => None,
+            }
+        } else {
+            extent
+        };
         if run.ranges {
             run.exact |= run.count > 1 && relocation.r_addend < run.end;
             match extent.and_then(|size| relocation.r_addend.checked_add_unsigned(size)) {
@@ -252,19 +256,17 @@ impl Tracker {
                 .checked_add_signed(addend)
                 .is_none_or(|offset| offset >= coordinate.size || coordinate.base.checked_add(offset).is_none())
         };
-        let end_outside = coordinate.value.checked_add_signed(run.end).is_none_or(|end| end > coordinate.size);
-        let exact = run.exact || run.unordered || outside(run.first) || outside(run.last) || end_outside;
+        // Nonzero ranges in a proven monotonic run include the last start:
+        // first <= last < end. The two outer endpoints prove the whole run.
+        let high = if run.ranges { run.end.wrapping_sub(1) } else { run.last };
+        let exact = run.exact || run.unordered || outside(run.first) || outside(high);
         self.uncertain |= exact;
         self.builder.push_span(
             run.count,
             bald_eh_frame_policy::Span {
                 section: coordinate.output,
                 low: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(run.first),
-                high: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(if run.ranges {
-                    run.end.wrapping_sub(1)
-                } else {
-                    run.last
-                }),
+                high: coordinate.base.wrapping_add(coordinate.value).wrapping_add_signed(high),
             },
             exact,
             run.unordered,

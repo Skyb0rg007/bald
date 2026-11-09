@@ -220,6 +220,7 @@ fn empty_range(data: &[u8], record: usize, pc_enc: u8, elf32: bool) -> bool {
     range_extent(data, record, pc_enc, elf32, false) == Some(0)
 }
 /// Decode once for GNU zero pruning and its existing header range proof.
+#[inline]
 fn range_extent(data: &[u8], record: usize, pc_enc: u8, elf32: bool, big: bool) -> Option<u64> {
     let size = match pc_enc & 0x0f {
         0 | 8 if elf32 => 4,
