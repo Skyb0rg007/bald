@@ -99,3 +99,86 @@ fn adhoc_signature_default_follows_architecture_and_platform() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+/// Severity: missing-diagnostic (low). Input: compiler-generated (an object
+/// built with a newer deployment target than the link's).
+///
+/// ld64.lld 23 warns "<obj> has version 14.2.0, which is newer than target
+/// minimum of 13" for an object file whose LC_BUILD_VERSION `minos` exceeds
+/// the `-platform_version` minimum (`checkCompatibility` in LLD's
+/// InputFiles.cpp); ld64 warns "object file was built for newer macOS
+/// version". The image may use APIs the declared deployment target lacks.
+/// bald links silently. Repro: `llvm-mc -triple=arm64-apple-macos14.2` an
+/// object and link it with `-platform_version macos 13.0 13.0`. Offending
+/// code: `crates/bald-macho-input/src/lib.rs` `validate_platform` (called
+/// from `crates/bald-macho-driver-load/src/lib.rs`) compares only the
+/// platform and never reads the object's minimum version.
+#[test]
+fn newer_object_deployment_target_warns() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = Md::new();
+    let stub = system_stub(&t);
+    let object = assemble(&t, "arm64-apple-macos16.2", "newer.s", "\t.globl _main\n_main:\n\tret\n");
+    let inputs = [object.as_path(), stub.as_path()];
+    let reference = link(&reference_lld_path(Flavor::Ld64Lld), "arm64", "macos", &inputs, &t.path("ref"));
+    assert_success(&reference, "ld64.lld");
+    let reference_stderr = String::from_utf8_lossy(&reference.stderr);
+    assert!(reference_stderr.contains("newer than target minimum"), "{reference_stderr}");
+    let ours = link(&bald_executable(), "arm64", "macos", &inputs, &t.path("bald"));
+    assert_success(&ours, "bald");
+    let stderr = String::from_utf8_lossy(&ours.stderr);
+    assert!(stderr.contains("newer"), "bald gave no deployment-target warning: {stderr:?}");
+}
+
+/// Severity: wrong-output (a requested side output is silently missing).
+/// Input: any.
+///
+/// ld64 writes `-dependency_info` for every output kind, a partial link
+/// included (Xcode's single-object prelink and other build systems read it
+/// to track the inputs of the `-r` step); bald's final links write it too.
+/// With `-r`, bald returns from the partial-link branch before the
+/// dependency file is written, so `bald -r a.o -dependency_info dep -o
+/// r.o` succeeds without creating `dep` and without a warning. Offending
+/// code: `crates/bald-macho-driver/src/lib.rs` (the `if relocatable`
+/// branch returns before `bald_macho_dependency_info::write`).
+#[test]
+fn partial_link_writes_dependency_info() {
+    if !have_tools() {
+        eprintln!("skipping: clang/llvm tools for Mach-O are missing");
+        return;
+    }
+    let t = Md::new();
+    let object = assemble(&t, "arm64-apple-macos13", "part.s", "\t.globl _f\n_f:\n\tret\n");
+    let dependency_info = t.path("dep.info");
+    let output = t.path("partial.o");
+    let out = Command::new(bald_executable())
+        .env("BALD_CACHE", "0")
+        .args(["-arch", "arm64", "-platform_version", "macos", "13.0", "13.0", "-r", "-dependency_info"])
+        .arg(&dependency_info)
+        .arg(&object)
+        .arg("-o")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert_success(&out, "bald -r");
+    assert!(output.exists(), "bald -r wrote no object");
+    let bytes = std::fs::read(&dependency_info).unwrap_or_else(|error| {
+        panic!("bald -r did not write -dependency_info {}: {error}", dependency_info.display())
+    });
+    let records: Vec<(u8, String)> = bytes
+        .split(|&byte| byte == 0)
+        .filter(|record| !record.is_empty())
+        .map(|record| (record[0], String::from_utf8_lossy(&record[1..]).into_owned()))
+        .collect();
+    assert!(
+        records.iter().any(|(opcode, path)| *opcode == 0x10 && path.ends_with("part.o")),
+        "no input record for part.o: {records:?}"
+    );
+    assert!(
+        records.iter().any(|(opcode, path)| *opcode == 0x40 && path.ends_with("partial.o")),
+        "no output record for partial.o: {records:?}"
+    );
+}
