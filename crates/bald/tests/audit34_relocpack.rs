@@ -391,3 +391,110 @@ fn gnu_mode_ppc_data_words_bind_protected_objects_locally() {
         assert_eq!(kinds, [relative, absolute], "{emulation}: (pd, pf)");
     }
 }
+
+fn uleb(out: &mut Vec<u8>, mut value: u64) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+fn sleb(out: &mut Vec<u8>, mut value: i64) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if (value == 0 && byte & 0x40 == 0) || (value == -1 && byte & 0x40 != 0) {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+/// Rewrite every SHT_RELA section of a little-endian ELF32 object as
+/// SHT_CREL (LLVM's encoding: shift 0, explicit addends), appended at the end.
+fn elf32_rela_to_crel(object: &[u8]) -> Vec<u8> {
+    let half = |at: usize| usize::from(u16::from_le_bytes(object[at..at + 2].try_into().unwrap()));
+    let word = |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+    let shoff = word(object, 32) as usize;
+    let (shentsize, shnum) = (half(46), half(48));
+    let mut out = object.to_vec();
+    for index in 0..shnum {
+        let header = shoff + index * shentsize;
+        if word(&out, header + 4) != 4 {
+            continue;
+        }
+        let (offset, size) = (word(&out, header + 16) as usize, word(&out, header + 20) as usize);
+        let mut crel = Vec::new();
+        uleb(&mut crel, (size / 12) as u64 * 8 + 4);
+        let (mut at, mut symbol, mut kind, mut addend) = (0u32, 0u32, 0u32, 0i32);
+        for record in object[offset..offset + size].chunks_exact(12) {
+            let (r_offset, info, r_addend) = (word(record, 0), word(record, 4), word(record, 8) as i32);
+            let delta = u64::from(r_offset.wrapping_sub(at));
+            at = r_offset;
+            let flags = u8::from(info >> 8 != symbol)
+                | (u8::from(info & 0xff != kind) << 1)
+                | (u8::from(r_addend != addend) << 2);
+            if delta < 0x10 {
+                crel.push((delta as u8) << 3 | flags);
+            } else {
+                crel.push(((delta << 3) as u8 & 0x7f) | 0x80 | flags);
+                uleb(&mut crel, delta >> 4);
+            }
+            if flags & 1 != 0 {
+                sleb(&mut crel, i64::from((info >> 8).wrapping_sub(symbol) as i32));
+                symbol = info >> 8;
+            }
+            if flags & 2 != 0 {
+                sleb(&mut crel, i64::from((info & 0xff).wrapping_sub(kind) as i32));
+                kind = info & 0xff;
+            }
+            if flags & 4 != 0 {
+                sleb(&mut crel, i64::from(r_addend.wrapping_sub(addend)));
+                addend = r_addend;
+            }
+        }
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+        let start = out.len() as u32;
+        out.extend_from_slice(&crel);
+        out[header + 4..header + 8].copy_from_slice(&0x4000_0014u32.to_le_bytes());
+        out[header + 16..header + 20].copy_from_slice(&start.to_le_bytes());
+        out[header + 20..header + 24].copy_from_slice(&(crel.len() as u32).to_le_bytes());
+        out[header + 36..header + 40].copy_from_slice(&0u32.to_le_bytes());
+    }
+    out
+}
+
+/// Severity: rejection (valid input).
+/// Reference: CREL is defined for both ELF classes, LLVM 19+ writes it for
+/// 32-bit targets (`-Wa,--crel`), and LLD 23 links an ELF32 CREL object
+/// exactly as the equivalent RELA one (checked byte-for-byte on riscv32 and
+/// ppc32 `-shared`, `-r` and `--emit-relocs` links of randomized inputs).
+/// Repro: riscv32 object whose `.rela.data` is re-encoded as `SHT_CREL` →
+/// bald: "ELF32 CREL relocations are not supported".
+/// Offender: `bald-input-elf32/src/lib.rs` (`SHT_CREL => bail!`).
+#[test]
+fn elf32_crel_input_links_like_rela() {
+    let dir = scratch("crel32");
+    let rela = assemble(
+        &dir,
+        "riscv32-linux-gnu",
+        "rela",
+        ".text\n.globl f\nf: nop\n.data\n.p2align 2\nx: .zero 64\n.long x+4\n.long f\n.long x-8\n.zero 100\n.long ext+3\n",
+    );
+    std::fs::write(dir.join("crel.o"), elf32_rela_to_crel(&std::fs::read(&rela).unwrap())).unwrap();
+    linked(&dir, "ld.lld", &["-shared", "rela.o", "-o", "rela.so"]);
+    let out = link(&dir, "ld.lld", &["-shared", "crel.o", "-o", "crel.so"]);
+    assert!(out.status.success(), "ELF32 CREL input: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(
+        readelf(&["-r", "-x", ".data"], &dir.join("crel.so")),
+        readelf(&["-r", "-x", ".data"], &dir.join("rela.so"))
+    );
+}
