@@ -106,6 +106,26 @@ pub fn drop_unneeded_exports(
         bindings,
     );
 }
+
+/// Scan for exports; with `record`, also pass each exported global to it.
+/// Each choice keeps its own loop rather than testing `record` per global.
+fn scan_exports<'g, T: Send>(
+    globals: &'g [Global],
+    classify: impl Fn((usize, &'g Global)) -> Option<T> + Sync + Send,
+    record: Option<&(impl Fn(&Global) + Sync)>,
+) -> Vec<T> {
+    let Some(record) = record else {
+        return scan_globals(globals, classify);
+    };
+    scan_globals(globals, |entry: (usize, &'g Global)| {
+        let result = classify(entry);
+        if result.is_some() {
+            record(entry.1);
+        }
+        result
+    })
+}
+
 pub fn scan_prepare(
     files: &[FileRef],
     dsos: &[bald_dynamic::SharedObject],
@@ -264,17 +284,7 @@ pub fn scan_prepare(
                 }
                 Some(GlobalId::from_usize_unchecked(gidx))
             };
-            exports = if collect_ifuncs {
-                scan_globals(&resolution.globals, |entry: (usize, &Global)| {
-                    let result = classify(entry);
-                    if result.is_some() {
-                        record_ifunc(entry.1);
-                    }
-                    result
-                })
-            } else {
-                scan_globals(&resolution.globals, classify)
-            };
+            exports = scan_exports(&resolution.globals, classify, collect_ifuncs.then_some(&record_ifunc));
             if has_symver.load(Ordering::Relaxed) {
                 if lld_exports && !shared {
                     let defaults: FxHashSet<_> = exports
@@ -336,17 +346,7 @@ pub fn scan_prepare(
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
             };
-            let classified = if collect_ifuncs {
-                scan_globals(&resolution.globals, |entry: (usize, &Global)| {
-                    let result = classify(entry);
-                    if result.is_some() {
-                        record_ifunc(entry.1);
-                    }
-                    result
-                })
-            } else {
-                scan_globals(&resolution.globals, classify)
-            };
+            let classified = scan_exports(&resolution.globals, classify, collect_ifuncs.then_some(&record_ifunc));
             exports.reserve(classified.len());
             explicit_ver.reserve(classified.len().min(64));
             for (gidx, version, symver) in classified {
