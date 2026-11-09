@@ -369,6 +369,7 @@ pub struct DynamicLayout {
     /// How many R_*_RELATIVE entries lead `.rela.dyn` (DT_RELACOUNT).
     pub relacount: u64,
     pub address_dependent: bool,
+    pub ifunc_in_rela_dyn: bool,
     pub android_reloc_count: u64,
     pub interp_sec: Option<OutputSectionId>,
     /// What PT_INTERP describes: `interp_sec`, or a shared library's own
@@ -381,8 +382,7 @@ pub struct DynamicLayout {
     pub rela_dyn_sec: Option<OutputSectionId>,
     pub input_relocations: Option<Box<bald_layout_dynamic_inputs::Groups>>,
     pub relr_dyn_sec: Option<OutputSectionId>,
-    /// `.rel[a].plt`, including the ifunc-only case where no regular PLT is
-    /// emitted.
+    /// `.rel[a].plt`, including the ifunc-only case without a regular PLT.
     pub rela_plt_sec: Option<OutputSectionId>,
     pub plt: DynamicPlt,
     pub dynamic_sec: OutputSectionId,

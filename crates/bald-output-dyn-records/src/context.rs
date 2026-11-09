@@ -67,4 +67,5 @@ pub struct RelocationInfo<'a> {
     pub loader: bool,
     /// GNU shared x86-64 descriptors are resolved through JMPREL lazily.
     pub tlsdesc_lazy: bool,
+    pub ifunc_in_rela_dyn: bool,
 }

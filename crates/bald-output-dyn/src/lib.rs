@@ -187,6 +187,7 @@ pub fn write_dynamic<'link>(
         unaligned_base: metadata.unaligned_base,
         loader: sections.interp_sec.is_some() || layout.shared,
         tlsdesc_lazy: tlsdesc.is_some(),
+        ifunc_in_rela_dyn: sections.ifunc_in_rela_dyn,
     };
     bald_output_dyn_records::tls::write_lazy(out, resolution, relocation_layout, relocation_info)?;
     relocs::write_iplt(out, relocation_layout, relocation_info)?;

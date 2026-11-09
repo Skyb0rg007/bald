@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
-use bald_elf_arch_dynamic::{irelative_in_rela_dyn, r_abs64, r_copy, r_glob_dat, r_irelative, r_relative, r_tpoff64};
+use bald_elf_arch_dynamic::{r_abs64, r_copy, r_glob_dat, r_irelative, r_relative, r_tpoff64};
 use bald_elf_types::{Arch, STT_SECTION};
 use bald_error::InternalErrorExt as _;
 use bald_got_types::{GotEntry, GotTarget};
@@ -17,7 +17,7 @@ pub fn write_iplt(out: &mut [u8], layout: RelocationLayout<'_, '_>, dynamic: Rel
     let Some(rela_plt_sec) = dynamic.rela_plt_sec else {
         return Ok(());
     };
-    if layout.iplt_resolvers.is_empty() || irelative_in_rela_dyn(layout.arch) {
+    if layout.iplt_resolvers.is_empty() || dynamic.ifunc_in_rela_dyn {
         return Ok(());
     }
     let Some(ifunc_sections) = layout.ifunc_sections else {
@@ -244,8 +244,8 @@ fn write_ifunc_records(
     dynamic: RelocationInfo<'_>,
     offset: &mut usize,
 ) -> Result<()> {
-    // Without JMPREL, the loader (or static PIE startup) reads these from .rela.dyn.
-    if (irelative_in_rela_dyn(layout.arch) || dynamic.rela_plt_sec.is_none()) && !layout.iplt_resolvers.is_empty() {
+    // Use the sized route: discarding JMPREL must not create unplanned records.
+    if dynamic.ifunc_in_rela_dyn && !layout.iplt_resolvers.is_empty() {
         let Some(ifunc_sections) = layout.ifunc_sections else {
             return Ok(());
         };
