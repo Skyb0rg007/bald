@@ -164,16 +164,15 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     }
     if inputs.tail_merge_strings {
         let (strings, offsets) = merge_strings(&table.strings);
+        let mut symbol = long_names.len();
         for record in table.records.as_chunks_mut::<18>().0 {
             if record[..4] == [0; 4] {
-                let old = u32::from_le_bytes(record[4..8].try_into().unwrap());
-                record[4..8].copy_from_slice(&offsets[&old].to_le_bytes());
+                record[4..8].copy_from_slice(&offsets[symbol].to_le_bytes());
+                symbol += 1;
             }
         }
-        let mut old = 4u32;
-        for k in long_names {
-            let field = long_section_name(offsets[&old] as usize);
-            old += inputs.outsecs[inputs.order[k].index()].name.len() as u32 + 1;
+        for (id, k) in long_names.into_iter().enumerate() {
+            let field = long_section_name(offsets[id] as usize);
             let at = headers + k * 40;
             file[at..at + 8].fill(0);
             file[at..at + field.len()].copy_from_slice(&field);
@@ -195,19 +194,28 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
 }
 
 // Adjacent names in descending reversed-byte order expose every suffix match.
-fn merge_strings(bytes: &[u8]) -> (Vec<u8>, FxHashMap<u32, u32>) {
+fn merge_strings(bytes: &[u8]) -> (Vec<u8>, Vec<u32>) {
+    if bytes.len() == 4 { return (bytes.to_vec(), Vec::new()); }
+    // Table appends one nonempty string per long name, sections before symbols.
+    // Reverse once into contiguous comparison keys, preserving each name's ordinal.
+    let mut reversed = bytes[4..].to_vec();
+    reversed.reverse();
     let mut names = Vec::new();
-    let mut at = 4;
-    for name in bytes[4..].split(|&b| b == 0).filter(|name| !name.is_empty()) {
-        names.push((at as u32, name));
-        at += name.len() + 1;
+    let mut end = bytes.len() - 1;
+    for key in reversed[1..].split(|&b| b == 0) {
+        let start = end - key.len();
+        names.push((key, start as u32, names.len() as u32));
+        end = start - 1;
     }
-    names.sort_unstable_by(|a, b| b.1.iter().rev().cmp(a.1.iter().rev()));
-    let mut strings = vec![0; 4];
-    let mut offsets = FxHashMap::default();
+    names.sort_unstable_by(|a, b| b.0.cmp(a.0));
+    let mut strings = Vec::with_capacity(bytes.len());
+    strings.resize(4, 0);
+    let mut offsets = vec![0; names.len()];
     let mut previous: &[u8] = &[];
     let mut start = 0;
-    for (old, name) in names {
+    let count = names.len();
+    for (key, source, id) in names {
+        let name = &bytes[source as usize..source as usize + key.len()];
         let offset = if previous.ends_with(name) {
             start + previous.len() - name.len()
         } else {
@@ -217,7 +225,7 @@ fn merge_strings(bytes: &[u8]) -> (Vec<u8>, FxHashMap<u32, u32>) {
             strings.push(0);
             start
         };
-        offsets.insert(old, offset as u32);
+        offsets[count - 1 - id as usize] = offset as u32;
     }
     (strings, offsets)
 }
@@ -741,7 +749,7 @@ mod tests {
         let (strings, offsets) = super::merge_strings(bytes);
         assert_eq!(strings.len(), 59);
         assert_eq!(&strings[4..16], b"zzzzzzzzzzz\0");
-        assert_eq!(offsets[&18], offsets[&4] + 2);
+        assert_eq!(offsets[1], offsets[0] + 2);
     }
 
     use super::*;
