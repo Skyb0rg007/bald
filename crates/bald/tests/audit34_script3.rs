@@ -403,3 +403,29 @@ fn lld_target_binary_applies_to_later_inputs() {
         assert!(nm.contains(" _binary_blob_start"), "{args:?}: {nm}");
     }
 }
+
+/// Severity: rejects-valid.
+/// Rule (GNU ld 2.44 and ld.lld 23): scripts compose before their `PHDRS`
+/// are checked, so `PHDRS { text PT_LOAD; }` in one `-T` script (or a
+/// positional one) and `SECTIONS { .text : { *(.text) } :text ... }` in
+/// another link in either order. GNU only refuses a link with no SECTIONS at
+/// all ("no sections assigned to phdrs"). bald rejects the PHDRS-only file on
+/// its own: "a PHDRS command without a SECTIONS command places nothing".
+/// Repro: `ld a.o -T s.ld -T p.ld` and `ld a.o -T p.ld -T s.ld`, both
+/// personalities.
+/// Offender: crates/bald-script-parse-state/src/lib.rs (per-file PHDRS check
+/// at the end of parsing).
+#[test]
+fn phdrs_and_sections_may_come_from_separate_scripts() {
+    let case = Case::new();
+    case.assemble("a.o", ".globl _start\n.text\n_start: ret\n");
+    case.write("s.ld", "SECTIONS { .text : { *(.text) } :text }\n");
+    case.write("p.ld", "PHDRS { text PT_LOAD; }\n");
+    for linker in ["ld", "ld.lld"] {
+        for args in [["a.o", "-T", "s.ld", "-T", "p.ld"], ["a.o", "-T", "p.ld", "-T", "s.ld"]] {
+            case.link(linker, &[&args[..], &["-o", "out"]].concat());
+            let loads = case.tool("readelf", &["-lW", "out"]);
+            assert_eq!(loads.lines().filter(|line| line.trim_start().starts_with("LOAD")).count(), 1, "{loads}");
+        }
+    }
+}
