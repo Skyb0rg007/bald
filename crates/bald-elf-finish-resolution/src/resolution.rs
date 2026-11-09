@@ -230,6 +230,7 @@ pub fn run<'link>(
             );
         }
         if !dsos.is_empty() && !resolve.relocatable {
+            let warning = |text: &str| diag.warn(format_args!("{text}"));
             bald_resolve_dso_types::finish_with_warnings(
                 &mut result,
                 (files, &discarded),
@@ -237,7 +238,7 @@ pub fn run<'link>(
                 (file_indices, dso_indices, None),
                 (resolve.symbols.ld_lld, resolve.shared),
                 gc.version_script,
-                if diag.silenced() { None } else { Some(&|text| diag.warn(format_args!("{text}"))) },
+                if diag.silenced() { None } else { Some(&warning) },
             )?;
         }
         bald_resolve_dso_types::apply_common_provides(&mut result, &script_symbols, resolve.symbols.ld_lld);

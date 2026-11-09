@@ -491,12 +491,6 @@ pub fn write_symbols<'link>(
                 ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
             }
         };
-        if !layout.lld && shndx == bald_elf_types::SHN_XINDEX {
-            bail!(
-                "nonrepresentable section on output: dynamic symbol {} needs an extended section index",
-                String::from_utf8_lossy(g.name)
-            );
-        }
         if !layout.lld
             && let Some(Definition::Dynamic { sym_type, size: original_size, .. }) =
                 resolution.original_script_defs.get(&gidx)
