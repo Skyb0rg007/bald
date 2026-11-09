@@ -15,3 +15,35 @@
 | A34-MACHODYLIB-11 | A binary dylib without LC_ID_DYLIB is accepted and its command-line path becomes the client's LC_LOAD_DYLIB name; ld64.lld rejects it | wrong-output (low, malformed input) | `crates/bald-macho-dylib/src/lib.rs` `parse_dylib_bytes_impl` (`install_name` defaults to `name`) | `crates/bald-macho-dylib/tests/audit34_machodylib.rs::binary_dylib_without_id_command_is_rejected` | fixed |
 | A34-MACHODYLIB-12 | `-framework Foo` also probes `Foo.framework/Versions/Current/Foo[.tbd]`, so an earlier `-F` directory whose framework lacks the top-level entry shadows a complete framework in a later one; ld64.lld looks only at the top level | wrong-output (low) | `crates/bald-macho-driver-paths/src/lib.rs` `find_framework` | `crates/bald/tests/audit34_machodylib.rs::framework_search_ignores_versions_current_without_top_level_entry` | fixed |
 | A34-MACHODYLIB-13 | A public library implicitly linked through an earlier dylib's re-export ranks after every input in symbol resolution, so a later explicit dylib exporting the same name wins (ld64.lld/ld64 resolve through the earlier re-exporter) | wrong-output (medium) | `crates/bald-macho-driver-dylibs/src/lib.rs` `parse_inner` (implicit libraries appended after the inputs) + `crates/bald-macho-dylib-plan/src/lib.rs` `plan` (index order is precedence) | `crates/bald/tests/audit34_machodylib.rs::implicit_reexport_resolves_before_later_explicit_library` | fixed |
+
+13 distinct root causes (A34-MACHODYLIB-02 has two tests for one cause). One is fixed (10).
+
+## Notes
+
+Compared with ld64.lld 23 through randomized worlds of 1–4 libraries (TBD
+v1–v5 and binary dylibs built by ld64.lld or by bald, public / private /
+`@rpath` / framework install names, re-export DAGs, inlined documents,
+`$ld$hide$`/`$ld$install_name$`/`$ld$previous$` directives, weak, TLV and
+ObjC exports, allowable clients) linked into executables and dylibs under
+`-l`/`-weak-l`/`-needed-l`/`-reexport-l`/`-hidden-l`, frameworks, direct
+paths, `-dead_strip_dylibs`, `-flat_namespace`, `-no_implicit_dylibs`,
+`-undefined dynamic_lookup`, classic and chained fixups, arm64 and x86_64,
+comparing load commands, binds and export tries; plus 1,500 YAML syntax
+variants (flow/block lists, quoting, comments, CRLF, key order), 800
+structured TBD v5 mutations, ~16,000 byte-mutated stubs and binary dylibs
+(no crashes), `-L`/`-F`/`-syslibroot`/`-Z`/`-search_dylibs_first` order,
+framework suffixes, fat slices, 240–300 dylib ordinal encodings, client-name
+derivation, catalyst/simulator platform rules and `$ld$` directives on
+explicit libraries. These matched.
+
+Not counted (deliberate or reference defects): implicit re-exports' load
+commands appended after explicit dylibs; no implicit dylibs under
+`-flat_namespace`; implicit dylibs inherit their re-exporter's weak load;
+binding of a library that is both re-exported and linked directly; LLD
+dropping dead-strippable or `-dead_strip_dylibs` re-exports; LLD exporting
+`undefineds:` and other-platform symbols of a stub; LLD skipping the
+allowable-client check once a dylib was loaded as a re-export; `$ld$add$`;
+lenient acceptance of malformed stubs LLD rejects (CRLF v1, inconsistent
+indentation, versions such as `1.`); missing "re-exported so cannot be
+weak-linked" warning; diamond re-exports whose ordinal differs only by
+traversal order.

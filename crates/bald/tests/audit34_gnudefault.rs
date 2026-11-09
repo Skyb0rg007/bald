@@ -196,7 +196,9 @@ fn ppc32_defines_sda2_base_at_sdata2_plus_0x8000() {
 /// `.rodata1`, `.sdata2`, ARM's unwind tables and read-only orphans one
 /// rank (27, `section_rank` in `crates/bald-layout-script-order/src/rank.rs`;
 /// `key` in `crates/bald-layout-builtin-order` breaks the tie by input
-/// order), so it lays out `.foo .rodata1 .rodata`. Same on ppc32
+/// order), so it lays out `.foo .rodata1 .rodata`. The TLS bucket has
+/// the same tie: a TLS orphan read before `.tdata` lands ahead of it
+/// (GNU: after `.tdata`). Same on ppc32
 /// (`.sdata2` ahead of `.rodata`) and ARM (`.ARM.extab .ARM.exidx`
 /// ahead of `.rodata`) whenever those inputs come first.
 #[test]
@@ -341,7 +343,8 @@ fn ppc64_tocbss_stays_ahead_of_bss_within_toc_reach() {
 ///
 /// GNU ld's elf64ppc script puts ELFv1 function descriptors (`.opd`,
 /// `ALIGN(8)`) and `.toc1` in the RELRO region ahead of `.got`, so the
-/// descriptors are read-only once relocated. bald ranks `.opd` and `.toc1`
+/// descriptors are read-only once relocated (elf32ppclinux likewise
+/// names `.got1` ahead of `.got2` in RELRO; bald puts it after `.data`). bald ranks `.opd` and `.toc1`
 /// as ordinary writable data: they land after `.data`, outside
 /// PT_GNU_RELRO (and `.toc1` gets alignment 1).
 #[test]
@@ -367,8 +370,10 @@ fn ppc64_elfv1_opd_is_relro_ahead_of_the_got() {
 
 /// Severity: wrong-output (low).
 ///
-/// GNU ld's ARM `.plt` (lazy PLT0 + 12-byte entries) has `sh_addralign` 4.
-/// bald gives it 16 (LLD's value) in the GNU personality too.
+/// GNU ld's `.plt` has `sh_addralign` 4 on ARM, s390x, m68k and SH-4.
+/// bald gives every target's `.plt` 16 (`let payload_alignment = 16;` in
+/// `crates/bald-layout-dyn-plt/src/lib.rs`), LLD's value, in the GNU
+/// personality too.
 ///
 /// Repro: `bl f` to a shared library's `f`, `ld -m armelf_linux_eabi`.
 #[test]
@@ -393,6 +398,217 @@ fn riscv_pie_without_plt_has_no_got_plt() {
     case.ld(&["-pie", &obj, "-o", "out"]);
     let names: Vec<String> = case.sections("out").into_iter().map(|s| s.name).collect();
     assert!(!names.iter().any(|n| n == ".got.plt"), "{names:?}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// On targets whose GNU script names `.sdata` after `.data`/`.data1`
+/// (elf32ppclinux, elf64loongarch, shlelf_linux), a writable orphan goes
+/// after `.data` (`ldelf_place_orphan`'s `.data` anchor) and so before
+/// `.sdata`: inputs `.sdata`, `.wfoo`, `.data` give `.data .wfoo .sdata`.
+/// bald's `small_rank` (`crates/bald-layout-default-names/src/lib.rs`)
+/// gives `.sdata` the rank of an ordinary writable orphan on these
+/// targets, so input order decides: `.data .sdata .wfoo`.
+#[test]
+fn writable_orphan_goes_between_data_and_sdata() {
+    let case = Case::new();
+    let obj = case.asm(
+        "powerpc-linux-gnu",
+        "a",
+        ".section .sdata,\"aw\",@progbits\n.byte 2\n.section .wfoo,\"aw\",@progbits\n.byte 9\n\
+         .text\n.globl _start\n_start: nop\n.data\n.byte 4\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let wfoo = case.section("out", ".wfoo").addr;
+    let sdata = case.section("out", ".sdata").addr;
+    assert!(wfoo < sdata, ".wfoo {wfoo:#x} .sdata {sdata:#x}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// `ldelf_place_orphan` sends every orphan without SEC_LOAD (any
+/// SHT_NOBITS section, writable or not) to the `.bss` anchor, so a
+/// read-only NOBITS orphan `.rbss` lands after `.bss` in the RW segment.
+/// bald places it with the read-only data, ahead of `.data`/`.bss`.
+#[test]
+fn read_only_nobits_orphan_follows_bss() {
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-linux-gnu",
+        "a",
+        ".section .rbss,\"a\",@nobits\n.zero 16\n.text\n.globl _start\n_start: nop\n\
+         .data\n.byte 2\n.bss\n.zero 4\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let rbss = case.section("out", ".rbss").addr;
+    let bss = case.section("out", ".bss").addr;
+    assert!(rbss > bss, ".rbss {rbss:#x} .bss {bss:#x}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// GNU ld's script lists `.preinit_array`, `.init_array`, `.fini_array`,
+/// then `.ctors`, `.dtors`, `.jcr`. The `.ctors`/`.dtors` that stay
+/// output sections (crtbegin/crtend's, which `EXCLUDE_FILE` keeps out of
+/// the arrays) therefore follow `.fini_array`. bald ranks `.fini_array`,
+/// `.ctors`, `.dtors` and `.jcr` equally (33, `section_rank` in
+/// `crates/bald-layout-script-order/src/rank.rs`), so with crtbegin.o
+/// first it lays out `.init_array .ctors .dtors .fini_array`.
+#[test]
+fn crtbegin_ctors_and_dtors_follow_fini_array() {
+    let case = Case::new();
+    let begin = case.asm(
+        "x86_64-linux-gnu",
+        "crtbegin",
+        ".section .ctors,\"aw\",@progbits\n.quad -1\n.section .dtors,\"aw\",@progbits\n.quad -1\n",
+    );
+    let main = case.asm(
+        "x86_64-linux-gnu",
+        "m",
+        ".text\n.globl _start\n_start: nop\n.section .init_array,\"aw\",@init_array\n.quad 1\n\
+         .section .fini_array,\"aw\",@fini_array\n.quad 2\n",
+    );
+    case.ld(&[&begin, &main, "-o", "out"]);
+    let fini = case.section("out", ".fini_array").addr;
+    let ctors = case.section("out", ".ctors").addr;
+    let dtors = case.section("out", ".dtors").addr;
+    assert!(fini < ctors && ctors < dtors, ".fini_array {fini:#x} .ctors {ctors:#x} .dtors {dtors:#x}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// With no `.preinit_array`/`.init_array`/`.fini_array`/`.tdata` input,
+/// GNU ld still evaluates `__init_array_start = .` (and the other bounds)
+/// where those statements stand: at the `DATA_SEGMENT_ALIGN` result,
+/// before the next section's own alignment (AArch64 below: `.rodata` ends
+/// at 0x4000b5, so 0x4100b5, while the 16-aligned `.data` starts at
+/// 0x4100c0). bald's `array_fallback` (`init_array_bounds` in
+/// `crates/bald-layout-assign-values/src/lib.rs`) gives the next
+/// section's start instead. Same layout, different symbol values.
+#[test]
+fn empty_init_array_bounds_sit_at_the_data_segment_dot() {
+    let case = Case::new();
+    let obj = case.asm(
+        "aarch64-linux-gnu",
+        "a",
+        ".text\n.globl _start\n_start: nop\n.section .rodata,\"a\",@progbits\n.byte 1\n\
+         .data\n.p2align 4\n.quad __init_array_start, __init_array_end\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let rodata = case.section("out", ".rodata");
+    let dot = rodata.addr + rodata.size + 0x10000;
+    assert!(case.section("out", ".data").addr > dot, "layout changed");
+    assert_eq!(case.symbol("out", "__init_array_start"), Some(dot));
+    assert_eq!(case.symbol("out", "__init_array_end"), Some(dot));
+}
+
+/// Severity: wrong-output (low).
+///
+/// GNU ld's ARM script defines `__exidx_start`/`__exidx_end` inside the
+/// `.ARM.exidx` statement, so without unwind tables both are the address
+/// where it would stand (here right after `.rodata`), relative to the
+/// image. bald's `bounds` (`crates/bald-layout-assign-values/src/lib.rs`)
+/// returns absolute 0 for a missing section; the same holds for
+/// `__rel[a]_iplt_start`/`_end` without IRELATIVE records.
+#[test]
+fn arm_exidx_bounds_without_unwind_tables_are_not_zero() {
+    let case = Case::new();
+    let obj = case.asm(
+        "armv7-linux-gnueabihf",
+        "a",
+        ".text\n.globl _start\n_start: bx lr\n.section .rodata,\"a\",%progbits\n.byte 1\n\
+         .data\n.long __exidx_start, __exidx_end\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let rodata = case.section("out", ".rodata");
+    assert_eq!(case.symbol("out", "__exidx_start"), Some(rodata.addr + rodata.size));
+    assert_eq!(case.symbol("out", "__exidx_end"), Some(rodata.addr + rodata.size));
+}
+
+/// Severity: wrong-output (low).
+///
+/// In GNU ld a `.tbss` output section takes no space, but its start is
+/// still aligned and the location counter keeps that aligned start, so the
+/// next section begins at `.tbss`'s address (`.tdata` 1 byte at 0x402000,
+/// `.tbss` aligned 64 at 0x402040, then `.data` at 0x402040 with
+/// `-z norelro`). bald continues from the end of `.tdata` (`.data` at
+/// 0x402001), dropping the alignment padding from the location counter.
+#[test]
+fn section_after_tbss_starts_at_the_aligned_tbss_address() {
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-linux-gnu",
+        "a",
+        ".text\n.globl _start\n_start: nop\n.section .tdata,\"awT\",@progbits\n.byte 1\n\
+         .section .tbss,\"awT\",@nobits\n.p2align 6\n.zero 4\n.data\n.byte 8\n",
+    );
+    case.ld(&["-z", "norelro", &obj, "-o", "out"]);
+    assert_eq!(case.section("out", ".data").addr, case.section("out", ".tbss").addr);
+}
+
+/// Severity: wrong-output (low).
+///
+/// A writable and executable orphan (`"awx"`) is placed by GNU ld after
+/// `.data` (the `.data` anchor) and mapped into the one RW segment, whose
+/// flags become RWX: `LOAD .data .wxfoo .bss`. bald gives the section a
+/// PT_LOAD of its own and then starts yet another for `.bss`, three RW
+/// LOADs instead of one.
+#[test]
+fn writable_code_orphan_shares_the_data_segment() {
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-linux-gnu",
+        "a",
+        ".section .wxfoo,\"awx\",@progbits\nnop\n.text\n.globl _start\n_start: nop\n\
+         .data\n.byte 5\n.bss\n.zero 6\n",
+    );
+    case.ld(&[&obj, "-o", "out"]);
+    let writable: Vec<Phdr> = case
+        .phdrs("out")
+        .into_iter()
+        .filter(|p| p.kind == "LOAD" && p.vaddr >= case.section("out", ".data").addr)
+        .collect();
+    assert_eq!(writable.len(), 1, "{writable:#?}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// In a shared library GNU ld anchors an orphan note at `.rodata` and,
+/// as for every orphan, appends it after the orphans already placed
+/// there: inputs `.strs` (orphan), `.mynote`, `.rodata` give
+/// `.rodata .strs .mynote`. bald's `position` for `Place::AfterRodata`
+/// (`crates/bald-layout-gnu-notes/src/lib.rs`) inserts the note directly
+/// after `.rodata`: `.rodata .mynote .strs`.
+#[test]
+fn shared_orphan_note_follows_earlier_rodata_orphans() {
+    let case = Case::new();
+    let obj = case.asm(
+        "x86_64-linux-gnu",
+        "a",
+        ".section .strs,\"aMS\",@progbits,1\n.asciz \"hi\"\n.section .mynote,\"a\",@note\n.long 0,0,0\n\
+         .text\n.globl f\nf: ret\n.section .rodata,\"a\",@progbits\n.byte 4\n",
+    );
+    case.ld(&["-shared", &obj, "-o", "out"]);
+    let strs = case.section("out", ".strs").addr;
+    let note = case.section("out", ".mynote").addr;
+    assert!(strs < note, ".strs {strs:#x} .mynote {note:#x}");
+}
+
+/// Severity: wrong-output (low).
+///
+/// GNU ld picks its default script by testing `-N` (`.xbn`) and `-n`
+/// (`.xn`) before `-pie`/`-shared` (`gld${EMULATION}_get_script` in
+/// `ld/emultempl/elf.em`), so `-n -shared` (or `-N -shared`) lays the
+/// library out with the executable script: `SEGMENT_START("text-segment",
+/// 0x400000)`, so the image starts at 0x4000b0 on x86-64. bald keeps the
+/// shared-library base 0.
+#[test]
+fn nmagic_shared_library_uses_the_executable_text_segment_start() {
+    let case = Case::new();
+    let obj = case.asm("x86_64-linux-gnu", "a", ".text\n.globl f\nf: ret\n.data\n.long 1\n");
+    case.ld(&["-n", "-shared", &obj, "-o", "out"]);
+    let first = case.phdrs("out").into_iter().find(|p| p.kind == "LOAD").expect("PT_LOAD");
+    assert!(first.vaddr >= 0x40_0000, "{first:?}");
 }
 
 #[test]
