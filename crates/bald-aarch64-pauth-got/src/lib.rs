@@ -73,15 +73,11 @@ pub fn count(got: &GotTable, resolution: &Resolution<'_>, files: &[FileRef<'_>],
         .count() as u64
 }
 
-/// Null weak addresses need a zero slot, but no dynamic section or relocation.
-/// The empty index keeps ordinary GOT tables on a constant-time path.
-pub fn requires_dynamic(got: &GotTable, resolution: &Resolution<'_>, files: &[FileRef<'_>], flags: &[u8]) -> bool {
-    got.authenticated().iter().any(|(entry, _)| match entry {
-        GotEntry::AuthAddr(target) => {
-            let b = binding(*target, resolution, files, flags);
-            b.bound || !b.undefined
-        }
-        GotEntry::AuthTlsDesc(_) => true,
+/// An authenticated GOT key's target, and whether it is a TLS descriptor.
+fn authenticated(entry: GotEntry) -> (GotTarget, bool) {
+    match entry {
+        GotEntry::AuthAddr(target) => (target, false),
+        GotEntry::AuthTlsDesc(target) => (target, true),
         GotEntry::Addr(_)
         | GotEntry::AddrAt(..)
         | GotEntry::TpOff(_)
@@ -93,6 +89,18 @@ pub fn requires_dynamic(got: &GotTable, resolution: &Resolution<'_>, files: &[Fi
         | GotEntry::DtpOff(_)
         | GotEntry::DtpOffAt(..) => {
             unreachable!("authenticated GOT index contains an ordinary key")
+        }
+    }
+}
+
+/// Null weak addresses need a zero slot, but no dynamic section or relocation.
+/// The empty index keeps ordinary GOT tables on a constant-time path.
+pub fn requires_dynamic(got: &GotTable, resolution: &Resolution<'_>, files: &[FileRef<'_>], flags: &[u8]) -> bool {
+    got.authenticated().iter().any(|&(entry, _)| {
+        let (target, tls) = authenticated(entry);
+        tls || {
+            let b = binding(target, resolution, files, flags);
+            b.bound || !b.undefined
         }
     })
 }
@@ -108,22 +116,7 @@ pub fn write_schemas(
     flags: &[u8],
 ) -> Result<()> {
     for &(entry, offset) in got.authenticated() {
-        let (target, tls) = match entry {
-            GotEntry::AuthAddr(target) => (target, false),
-            GotEntry::AuthTlsDesc(target) => (target, true),
-            GotEntry::Addr(_)
-            | GotEntry::AddrAt(..)
-            | GotEntry::TpOff(_)
-            | GotEntry::TpOffAt(..)
-            | GotEntry::NegTpOff(_)
-            | GotEntry::TlsIndex(_)
-            | GotEntry::TlsLdIndex
-            | GotEntry::TlsDesc(_)
-            | GotEntry::DtpOff(_)
-            | GotEntry::DtpOffAt(..) => {
-                unreachable!("authenticated GOT index contains an ordinary key")
-            }
-        };
+        let (target, tls) = authenticated(entry);
         let b = binding(target, resolution, files, flags);
         let schema = if !tls && b.undefined && !b.bound {
             0

@@ -496,9 +496,9 @@ pub fn prepare_link_expanded<'link>(
             input_types::RawInput::Object(_) | input_types::RawInput::Dso(_) => {}
         }
     }
-    if bald_performance_policy::extraction::PRODUCTION.direct_raw_members(raw_members, has_lto) {
+    let mut prepared = if bald_performance_policy::extraction::PRODUCTION.direct_raw_members(raw_members, has_lto) {
         timer.phase("parse");
-        let mut prepared = bald_elf_archive_prepare::prepare_raw(
+        bald_elf_archive_prepare::prepare_raw(
             input_context.storage(),
             input_context.cache_recorder(),
             output_transaction,
@@ -507,57 +507,29 @@ pub fn prepare_link_expanded<'link>(
             raw,
             lto,
             layout_prepopulate,
-        )?;
-        if let Some(metadata) = lto_objects.metadata {
-            prepared.script_provided = metadata.script_provided;
-            prepared.lto_ir = metadata.ir;
-            if !args.elf.output_kind.is_relocatable() {
-                prepared.lto_undefined = metadata.undefined;
-            }
-        }
-        early::record(
+        )?
+    } else {
+        let (loaded, unclaimed_ir) = input_materialize::materialize_partial(
             input_context.storage(),
-            args,
-            &mut prepared,
-            &definitions,
-            &provides,
-            input_positions,
-            &ir_references,
-        );
-        return secure_gateway_veneers(
-            input_context,
-            args,
-            PreparedLink {
-                needed,
-                lto_definitions,
-                lazy_definitions,
-                lazy_default_versions,
-                lld_symbol_names,
-                ..prepared
-            },
-        )
-        .and_then(|prepared| resume_output_preparation(prepared, args));
-    }
-    let (loaded, unclaimed_ir) = input_materialize::materialize_partial(
-        input_context.storage(),
-        raw,
-        args.elf.linking.ld_lld,
-        args.elf.output_kind.is_relocatable() && !args.elf.linking.ld_lld,
-    )?;
-    timer.phase("parse");
-
-    let mut prepared = bald_elf_archive_prepare::prepare_loaded(
-        input_context.storage(),
-        input_context.cache_recorder(),
-        output_transaction,
-        archive_options,
-        timer,
-        loaded,
-        lto,
-        excluded_lto_symbols,
-        layout_prepopulate,
-    )?;
-    prepared.unclaimed_ir = unclaimed_ir;
+            raw,
+            args.elf.linking.ld_lld,
+            args.elf.output_kind.is_relocatable() && !args.elf.linking.ld_lld,
+        )?;
+        timer.phase("parse");
+        let mut prepared = bald_elf_archive_prepare::prepare_loaded(
+            input_context.storage(),
+            input_context.cache_recorder(),
+            output_transaction,
+            archive_options,
+            timer,
+            loaded,
+            lto,
+            excluded_lto_symbols,
+            layout_prepopulate,
+        )?;
+        prepared.unclaimed_ir = unclaimed_ir;
+        prepared
+    };
     if let Some(metadata) = lto_objects.metadata {
         prepared.script_provided = metadata.script_provided;
         prepared.lto_ir = metadata.ir;
