@@ -22,6 +22,8 @@ Tests: `crates/bald-pe-resources/tests/audit34_peres.rs`.
 | A34-PERES-07 | GNU-style merge writes name strings before the data entries; GNU ld writes tables, data entries, strings (8-padded), data | wrong-output (resource layout) | coff.rs `object` | a34_peres_07_gnu_merge_writes_data_entries_before_strings | fixed |
 | A34-PERES-08 | GNU-style merge drops a language-0 manifest whenever ID 1 ends with two languages; GNU drops only a colliding lang-0-only ID 1 directory | wrong-output (resource dropped) | coff.rs `object` (`languages.len() == 2`) | a34_peres_08_gnu_merge_keeps_one_objects_default_manifest | failing |
 | A34-PERES-09 | A `.res` with non-zero DataVersion goes to the external converter: `/force:multipleres` duplicates then fail the link and MinGW merges with resource objects are refused; lld-link converts it in-process | wrong-output (valid link refused) | coff.rs `res_resources`, resources.rs `build` | a34_peres_09_data_version_does_not_need_the_external_converter | failing |
+| A34-PERES-10 | Merging a resource object whose directory has an integer ID above 0xffff fails ("resource ID is too large"); IDs are 32-bit and lld's MinGW merge keeps them | wrong-output (valid link refused) | crates/bald-pe-resources/src/resources/tree.rs `directory`, coff.rs `Name::Id(u16)` | a34_peres_10_merge_keeps_32_bit_resource_ids | failing |
+| A34-PERES-11 | MinGW merge copies resource objects' data-entry code pages; lld's writer stores 0 (GNU keeps them) | wrong-output (data entry) | coff.rs `object` (data entry writer) | a34_peres_11_mingw_merge_writes_zero_code_pages | fixed |
 
 ## Checked and matching
 

@@ -356,3 +356,47 @@ fn a34_peres_09_data_version_does_not_need_the_external_converter() {
     let (merged, _) = link(&[dv1], &[("r3.obj", &r3)], &lld_mingw()).expect("MinGW merges the object");
     assert_eq!(leaves(&section(&merged)).len(), 2);
 }
+
+/// Severity: wrong-output (valid link refused).
+/// A COFF resource directory entry's integer ID is 32 bits (PE format,
+/// "Resource Directory Entries"); lld's MinGW merge (WindowsResourceParser,
+/// `addIDChild(uint32_t)`) keeps an ID above 0xffff. Bald refuses the object:
+/// "malformed .rsrc resource directory: resource ID is too large".
+/// Repro: patch a cvtres object's RCDATA name ID 3 to 0x10003,
+/// `lld-link -lldmingw main.obj big.obj r4.obj`: lld lists name ID 65539.
+/// Offender: crates/bald-pe-resources/src/resources/tree.rs `directory`
+/// (`u16::try_from(id)`), `coff::Name::Id(u16)`.
+#[test]
+fn a34_peres_10_merge_keeps_32_bit_resource_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut big = resource_object(dir.path(), "r3.res", &[(Key::Id(10), Key::Id(3), 1033, b"r3")]);
+    // The name entry of the RCDATA directory: section data at 60, entry at 40.
+    assert_eq!(u32_at(&big, 60 + 40), 3);
+    big[60 + 40..60 + 44].copy_from_slice(&0x10003u32.to_le_bytes());
+    let r4 = resource_object(dir.path(), "r4.res", &[(Key::Id(10), Key::Id(4), 1033, b"r4")]);
+    let (merged, _) = link(&[], &[("big.obj", &big), ("r4.obj", &r4)], &lld_mingw()).expect("lld merges it");
+    let names: Vec<_> = leaves(&section(&merged)).into_iter().map(|leaf| leaf.1).collect();
+    assert_eq!(names, ["#4", "#65539"]);
+}
+
+/// Severity: wrong-output (resource data entry).
+/// lld's WindowsResourceCOFFWriter writes every data entry's CodePage as 0,
+/// also for resources read from resource objects in a MinGW merge (GNU ld
+/// keeps the input's). Bald copies the object's code page.
+/// Repro: patch a cvtres object's data entry CodePage to 1252,
+/// `lld-link -lldmingw main.obj cp.obj r4.obj`: lld's entry has Codepage 0.
+/// Offender: crates/bald-pe-resources/src/resources/coff.rs `object` (data entry writer).
+#[test]
+fn a34_peres_11_mingw_merge_writes_zero_code_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cp = resource_object(dir.path(), "r3.res", &[(Key::Id(10), Key::Id(3), 1033, b"r3")]);
+    // The only data entry follows the three 24-byte directories.
+    assert_eq!(u32_at(&cp, 60 + 72 + 4), 2);
+    cp[60 + 72 + 8..60 + 72 + 12].copy_from_slice(&1252u32.to_le_bytes());
+    let r4 = resource_object(dir.path(), "r4.res", &[(Key::Id(10), Key::Id(4), 1033, b"r4")]);
+    let (merged, _) = link(&[], &[("cp.obj", &cp), ("r4.obj", &r4)], &lld_mingw()).unwrap();
+    let tree = section(&merged);
+    // Root, RCDATA (two names), two language directories, then the entries.
+    let entries = 24 + 32 + 24 * 2;
+    assert_eq!([u32_at(&tree, entries + 8), u32_at(&tree, entries + 16 + 8)], [0, 0]);
+}

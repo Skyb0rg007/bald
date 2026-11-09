@@ -292,7 +292,8 @@ pub(super) fn object<'a>(
         resource.resize(offset.checked_add(16)?, 0);
         entry(&mut resource, at, language, offset, false)?;
         put32(&mut resource, offset + 4, u32::try_from(data.len()).ok()?);
-        put32(&mut resource, offset + 8, codepage);
+        // GNU ld keeps each leaf's code page; lld's writer stores zero.
+        put32(&mut resource, offset + 8, if gnu { codepage } else { 0 });
         data_entries.push((offset, data));
     }
     // LLD and GNU ld store name strings after every data entry.
