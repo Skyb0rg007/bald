@@ -37,7 +37,7 @@ pub(super) fn configure(
     let Some(selected) = script.place(file, &name, SHF_ALLOC) else {
         return Ok(None);
     };
-    if Some(selected) == script.place(file, pool, SHF_ALLOC) {
+    if selected != Place::Discard && Some(selected) == script.place(file, pool, SHF_ALLOC) {
         return Ok(None);
     }
     let section = match selected {

@@ -133,6 +133,7 @@ pub fn write_dynamic<'link>(
             dynsym_map: &metadata.dynsym_map,
             got_addr: if layout.arch.is_ppc64() { layout.ppc64_toc.wrapping_sub(0x8000) } else { layout.got_addr },
             mark_plt: layout.mark_plt,
+            tlsdesc_got: 0,
             ppc64_power10_stubs: layout.ppc64_power10_stubs,
             canonical_plts: metadata.canonical_plts.iter().next().map(|_| &metadata.canonical_plts),
             lld: metadata.lld,
@@ -169,6 +170,7 @@ pub fn write_dynamic<'link>(
     };
     let relocation_info = bald_output_dyn_records::context::RelocationInfo {
         tlsdesc: sections.tlsdesc.as_deref(),
+        tlsdesc_lazy: false,
         memtag: sections.memtag_globals.as_ref().map(|state| &state.tags),
         auth_relr: sections.auth_relr.as_ref().is_some_and(|state| state.section.is_some() && !state.fallback),
         rela_dyn_sec: sections.rela_dyn_sec,
@@ -193,6 +195,15 @@ pub fn write_dynamic<'link>(
         bald_layout_dyn_claims::write::emit(out, files, resolution, relocation_layout, relocation_info, groups)?;
     } else {
         relocs::write_dynamic(out, files, resolution, relocation_layout, relocation_info)?;
+    }
+    if !metadata.no_combreloc
+        && let Some((start, size, _)) = sections.input_relocations.as_ref().and_then(|groups| {
+            bald_layout_dyn_claims::write::joined(groups, layout.outsecs, layout.arch.reloc_entry_size())
+        })
+    {
+        let start = usize::try_from(start)?;
+        let size = usize::try_from(size)?;
+        bald_output_reloc_order::sort(&mut out[start..start + size], layout.arch, &dynamic_symbols, false, true);
     }
     if let Some(section) = sections.rela_dyn_sec
         && !layout.outsecs[section].is_nobits()
@@ -326,7 +337,13 @@ pub fn write_dynamic<'link>(
                 0
             } else {
                 sections.input_relocations.as_ref().map_or(sections.relacount, |groups| {
-                    bald_layout_dyn_claims::write::relative_prefix(groups, layout.outsecs, sections.relacount)
+                    bald_layout_dyn_claims::write::relative_prefix(
+                        groups,
+                        layout.outsecs,
+                        sections.relacount,
+                        !metadata.no_combreloc,
+                        layout.arch.reloc_entry_size(),
+                    )
                 })
             },
             verneed_count: metadata.verneeds.len(),

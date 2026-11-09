@@ -159,7 +159,7 @@ pub fn apply(dst: &mut [u8], input: ApplyInput, err: &dyn Fn(&str) -> anyhow::Er
             let sub = dst[off - 2] == 0x2b;
             dst[off - 2] = if dst[off - 2] == 0x8b { 0xc7 } else { 0x81 };
             dst[off - 1] = (if sub { 0xe8 } else { 0xc0 }) | ((modrm >> 3) & 7);
-            write32(dst, off, (if rtype == R_386_TLS_IE_32 { tp - s } else { s - tp } + a) as u32);
+            write32(dst, off, (if rtype == R_386_TLS_IE_32 { tp - s + a } else { s + a - tp }) as u32);
         }
         R_386_TLS_IE_32 | R_386_TLS_GOTIE => {
             let v = slot("R_386_TLS_IE_32")? - got + a;

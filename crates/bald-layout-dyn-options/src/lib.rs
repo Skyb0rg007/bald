@@ -46,3 +46,19 @@ pub struct DynamicOptions<'a> {
     pub pack_relative_relocs: bool,
     pub pack_relative_relocs_glibc: bool,
 }
+
+impl DynamicOutputOptions<'_> {
+    /// GNU shared-library TLSDESC records use JMPREL and a lazy resolver.
+    pub fn lazy_tlsdesc(self, count: u32) -> u64 {
+        if self.arch == bald_elf_types::Arch::X86_64
+            && !self.lld
+            && self.shared
+            && !self.bind_now
+            && !self.retpoline_plt
+        {
+            u64::from(count)
+        } else {
+            0
+        }
+    }
+}

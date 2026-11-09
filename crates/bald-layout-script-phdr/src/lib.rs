@@ -542,6 +542,16 @@ pub fn declared_phdrs(inputs: &DeclaredPhdrInputs<'_>) -> Result<(Vec<Phdr>, Vec
         phdr.p_filesz = end - start;
         phdr.p_memsz = end - start;
     }
+    if lld && let Some((_, end)) = relro {
+        // DATA_SEGMENT_RELRO_END's padding belongs to the explicit header,
+        // even though the padding is not an output section member.
+        for header in
+            out.iter_mut().filter(|header| header.p_type == bald_elf_types::PT_GNU_RELRO && header.p_memsz != 0)
+        {
+            header.p_filesz = header.p_filesz.max(end.saturating_sub(header.p_vaddr));
+            header.p_memsz = header.p_memsz.max(end.saturating_sub(header.p_vaddr));
+        }
+    }
     if !lld {
         for phdr in out.iter().filter(|header| header.p_type == PT_PHDR) {
             if !out.iter().any(|load| {

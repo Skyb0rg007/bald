@@ -3798,6 +3798,7 @@ dependencies = [
  "bald-ar",
  "bald-byte-search",
  "bald-error",
+ "bald-input-cache-state",
  "bald-input-file-name",
  "bald-input-load",
  "bald-input-origin",
@@ -3806,6 +3807,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-script-text",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -4226,6 +4228,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-diagnostics",
  "bald-args-gnu-defaults",
  "bald-args-values",
  "bald-cache-path-policy",
@@ -6360,6 +6363,8 @@ dependencies = [
  "bald-reloc-scan",
  "bald-reloc-scan-loongarch64",
  "bald-resolve-types",
+ "bald-riscv-encoding",
+ "bald-script-sections",
 ]
 
 [[package]]
@@ -6748,6 +6753,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arithmetic",
+ "bald-elf-section-contracts",
  "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",
@@ -15003,7 +15009,6 @@ name = "bald-resolve-dso-types"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-args-diagnostics",
  "bald-args-elf",
  "bald-dso-selection-policy",
  "bald-dynamic",
@@ -15139,6 +15144,7 @@ dependencies = [
 name = "bald-resolve-extract-globs"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-types",
  "bald-input-types",
  "bald-resolve-extract-types",
  "bald-script-name",

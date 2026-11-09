@@ -428,7 +428,9 @@ where
     E: FnMut(usize, Option<Cause<'link>>),
 {
     let none = Ok(None);
-    if let Some(ahead) = queue.get(position + 16) {
+    // GNU's scan pops queue positions in order; lld's walk does not, and
+    // its own read order prefetches ahead.
+    if !LLD && let Some(ahead) = queue.get(position + 16) {
         ahead.entry.prefetch(lazy);
     }
     let entry = queue[position];

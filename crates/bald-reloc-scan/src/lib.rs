@@ -35,6 +35,8 @@ pub struct ScanResult {
     pub has_auth_data: bool,
     /// GNU x86 PC-relative loader words may settle locally after COPY selection.
     pub has_pc_relative_imports: bool,
+    /// i386 positive initial-exec (bit 0) and dynamic TLS models (bit 1).
+    pub i386_tls_models: u8,
     /// ppc64: a Power10 call (`R_PPC64_REL24_NOTOC`) goes through the PLT.
     /// Such a call enters with no TOC pointer in r2, so the loader must not
     /// bind it to a local entry point (`DT_PPC64_OPT`'s multi-TOC bit).
@@ -49,6 +51,8 @@ pub struct ScanResult {
     pub relaxed_imports: Vec<GlobalId>,
 }
 
+#[cfg(target_pointer_width = "64")]
+const _: [(); 136] = [(); std::mem::size_of::<ScanResult>()];
 impl ScanResult {
     /// Drop repeated demands, keeping first occurrences so the link-wide slot
     /// assignment is unchanged. Every reference pushes a demand, so a file
@@ -402,6 +406,18 @@ pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
                 | bald_elf_ppc64::R_PPC64_ADDR16_HIGH | bald_elf_ppc64::R_PPC64_ADDR16_HIGHA | R_PPC64_ADDR16_DS | R_PPC64_ADDR16_LO_DS | R_PPC64_REL32 | R_PPC64_REL64
         )
         || arch.is_loongarch() && matches!(rtype, R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64)
+}
+
+/// GNU PPC64 loaders can fill each absolute instruction half directly.
+#[inline]
+pub fn ppc64_absolute_field(rtype: u32) -> bool {
+    use bald_elf_ppc64::{
+        R_PPC64_ADDR16, R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HIGH, R_PPC64_ADDR16_HIGHA,
+        R_PPC64_ADDR16_HIGHER, R_PPC64_ADDR16_HIGHESTA, R_PPC64_ADDR16_LO_DS, R_PPC64_ADDR32,
+    };
+    matches!(rtype, R_PPC64_ADDR32 | R_PPC64_ADDR16..=R_PPC64_ADDR16_HA
+        | R_PPC64_ADDR16_HIGHER..=R_PPC64_ADDR16_HIGHESTA | R_PPC64_ADDR16_HIGH..=R_PPC64_ADDR16_HIGHA
+        | R_PPC64_ADDR16_DS | R_PPC64_ADDR16_LO_DS)
 }
 
 /// A ppc64 shared library's R_PPC64_TPREL64 word (GNU ld): never

@@ -437,7 +437,7 @@ fn expand_input_script<'link>(
         context.input.lld(),
         context.input.script_pages(),
         if input.script_applied { None } else { context.memory },
-        Some(parsed_dirs.clone()),
+        context.input.script_search_dirs_enabled().then(|| parsed_dirs.clone()),
     )
     .with_context(|| format!("{}: invalid linker script", path.as_path().display()))?
     else {

@@ -97,10 +97,9 @@ pub fn write_symbols<'link>(
 
     // Output section index (in the section header table) per outsec;
     // SHN_XINDEX past the reserved range, with no table to say more.
-    let sec_shndx: Vec<u16> = bald_layout_segments::header_indices(layout.outsecs, layout.order)
-        .into_iter()
-        .map(|index| bald_layout_placement::symbol_section(index).0)
-        .collect();
+    let sec_indices = bald_layout_segments::header_indices(layout.outsecs, layout.order);
+    let sec_shndx: Vec<u16> =
+        sec_indices.into_iter().map(|index| bald_layout_placement::symbol_section(index).0).collect();
     let common_shndx = layout.common_sec.map(|sec| sec_shndx[sec.index()]).unwrap_or(0);
     // Which allocated output section an address falls in, as ld and lld
     // place a script symbol: inside one first, then the one ending there
@@ -406,6 +405,19 @@ pub fn write_symbols<'link>(
                             .position(|s| s.name.as_ref() == b".sdata")
                             .map_or(1, |index| sec_shndx[index])
                     }
+                    None if !layout.lld
+                        && g.name == b"__executable_start"
+                        && resolution.script_symbol(gidx).is_none()
+                        && !resolution.is_defsym_alias(gidx) =>
+                    {
+                        layout
+                            .outsecs
+                            .iter()
+                            .enumerate()
+                            .filter(|&(i, section)| section.flags & SHF_ALLOC != 0 && sec_shndx[i] != 0)
+                            .min_by_key(|&(i, _)| sec_shndx[i])
+                            .map_or(SHN_ABS, |(i, _)| sec_shndx[i])
+                    }
                     None if resolution.undefined_assigned.binary_search(&gidx).is_ok() => SHN_UNDEF,
                     // Layout has evaluated import aliases against COPY/PLT storage.
                     // Its owner supersedes the pre-layout expression classification.
@@ -451,6 +463,7 @@ pub fn write_symbols<'link>(
                                 image_end,
                                 layout.arch.word_size(),
                                 !layout.lld,
+                                resolution.script_symbol(gidx).is_none(),
                             ))
                         })
                         .unwrap_or(SHN_ABS),
@@ -478,12 +491,6 @@ pub fn write_symbols<'link>(
                 ((bind << 4) | sym_type, SHN_UNDEF, 0, 0)
             }
         };
-        if !layout.lld && shndx == bald_elf_types::SHN_XINDEX {
-            bail!(
-                "nonrepresentable section on output: dynamic symbol {} needs an extended section index",
-                String::from_utf8_lossy(g.name)
-            );
-        }
         if !layout.lld
             && let Some(Definition::Dynamic { sym_type, size: original_size, .. }) =
                 resolution.original_script_defs.get(&gidx)
@@ -555,6 +562,12 @@ pub fn write_symbols<'link>(
             st_value: 0,
             st_size: 0,
         };
+    }
+    if !layout.lld
+        && layout.order.len() >= usize::from(bald_elf_types::SHN_LORESERVE)
+        && dynsyms.iter().any(|symbol| symbol.st_shndx == bald_elf_types::SHN_XINDEX)
+    {
+        bail!("GNU dynamic-symbol section index needs an unsupported extended-index table");
     }
     for (defined, index) in runs.into_iter().flatten() {
         dynsym_slots

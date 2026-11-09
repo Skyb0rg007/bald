@@ -55,6 +55,8 @@ pub(super) fn build_copy_aliases<'link>(
         records: Vec<AliasRecord<'link>>,
         led: bool,
         strong: bool,
+        weak: bool,
+        strong_alias: Option<(&'link [u8], &'link DsoSym<'link>)>,
     }
     let mut by_dso: FxHashMap<DsoId, FxHashMap<u64, AddressAliases<'link>>> = FxHashMap::default();
     let mut sources = Vec::new();
@@ -70,6 +72,9 @@ pub(super) fn build_copy_aliases<'link>(
         let Some(original) = source.definition(global.name) else {
             continue;
         };
+        if !policy.lld && (original.is_absolute() || original.is_common()) {
+            continue;
+        }
         if original.protected
             && !policy.allow_protected
             && (policy.lld
@@ -90,6 +95,7 @@ pub(super) fn build_copy_aliases<'link>(
         weak_copies |= original.weak;
         let address = by_dso.entry(dso).or_default().entry(original.value).or_default();
         address.strong |= !original.weak;
+        address.weak |= original.weak;
         address.copied_names.push((split_symver(global.name).0, original.version, original));
         if !address.led && !policy.displaced.contains(&copy.global) {
             address.led = true;
@@ -101,25 +107,23 @@ pub(super) fn build_copy_aliases<'link>(
         let dso = DsoId::from_usize_unchecked(index);
         if let Some(addresses) = by_dso.get_mut(&dso) {
             for (ordinal, (&name, &symbol)) in source.defs.iter().enumerate() {
+                if symbol.sym_type != STT_OBJECT || is_version_lookup_key(name, symbol.version) {
+                    continue;
+                }
+                let Some(aliases) = addresses.get_mut(&symbol.value) else { continue };
                 if !policy.lld
                     && !policy.allow_protected
-                    && symbol.protected
                     && !symbol.weak
-                    && symbol.sym_type == STT_OBJECT
-                    && addresses.get(&symbol.value).is_some_and(|aliases| {
-                        aliases.copied_names.iter().any(|&(_, _, copied)| copied.weak && copied.same_location(*symbol))
+                    && aliases.weak
+                    && aliases.copied_names.iter().any(|&(_, _, copied)| copied.weak && copied.same_location(*symbol))
+                    && aliases.strong_alias.is_none_or(|(_, previous)| {
+                        (symbol.size, source.definition_index(symbol))
+                            >= (previous.size, source.definition_index(previous))
                     })
                 {
-                    anyhow::bail!(
-                        "copy relocation against non-copyable protected symbol `{}' in {}",
-                        String::from_utf8_lossy(name),
-                        source.name
-                    );
+                    aliases.strong_alias = Some((name, symbol));
                 }
-                if symbol.sym_type == STT_OBJECT
-                    && !symbol.protected
-                    && let Some(aliases) = addresses.get_mut(&symbol.value)
-                    && !is_version_lookup_key(name, symbol.version)
+                if !symbol.protected
                     && !aliases
                         .copied_names
                         .iter()
@@ -138,6 +142,17 @@ pub(super) fn build_copy_aliases<'link>(
     for (copy_index, dso, copy_name, address) in sources {
         let (copy_base, explicit_version) = split_symver(copy_name);
         let group = &by_dso[&dso][&address];
+        if !policy.lld
+            && !policy.allow_protected
+            && let Some((name, symbol)) = group.strong_alias
+            && symbol.protected
+        {
+            anyhow::bail!(
+                "copy relocation against non-copyable protected symbol `{}' in {}",
+                String::from_utf8_lossy(name),
+                dsos[dso.index()].name
+            );
+        }
         let has_strong = group.strong || group.records.iter().any(|(_, s, _)| !s.weak);
         for &(name, symbol, cached) in &group.records {
             let explicit_base =

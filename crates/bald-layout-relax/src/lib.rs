@@ -290,6 +290,13 @@ impl GpWindow {
             .collect();
         near.sort_by_key(|&i| outsecs[i].addr);
         let anchor_pos = near.iter().position(|&i| Some(i) == owner);
+        // A default GNU gp derived from the aligned BSS end can drift by
+        // that final alignment. Keep the typed owner proof and its margin;
+        // coincident candidate owners remain conservative in gp_owner.
+        let bss_anchor = anchor_pos.filter(|&k| {
+            let s = &outsecs[near[k]];
+            layout.pcrel_gp && s.name.as_ref() == b".bss" && s.addr + s.size == gp + 0x800
+        });
         let drift = layout.drift;
         let segment = anchor_pos.and_then(|k| drift.segment_of(near[k]));
         let secs = near
@@ -298,7 +305,13 @@ impl GpWindow {
             .filter_map(|(k, &i)| {
                 let s = &outsecs[i];
                 let margin = match anchor_pos {
-                    Some(a) if a == k => 0,
+                    Some(a) if a == k => {
+                        if bss_anchor.is_some() {
+                            s.align
+                        } else {
+                            0
+                        }
+                    }
                     // Only the anchor itself follows gp wherever it is put.
                     _ if drift.pinned() => return None,
                     Some(a) => {

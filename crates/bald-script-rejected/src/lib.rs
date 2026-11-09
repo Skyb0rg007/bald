@@ -172,7 +172,7 @@ pub fn restore_late(resolution: &mut Resolution<'_>, dsos: &[bald_dynamic::Share
             } else if shared {
                 global.def = Definition::Dynamic {
                     source: DynamicSource::UNRESOLVED,
-                    sym_type: global.undef_type,
+                    sym_type: global.unresolved_type(),
                     size: 0,
                     weak,
                 };

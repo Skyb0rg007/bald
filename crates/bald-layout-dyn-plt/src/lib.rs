@@ -156,6 +156,7 @@ pub fn configure_plt_relocations(
                 pac: false,
                 retpoline: false,
                 thumb: false,
+                tlsdesc: false,
             }),
         };
     }
@@ -189,6 +190,7 @@ pub fn configure_plt_relocations(
             pac: protection.pac && aarch64,
             retpoline,
             thumb: arch.is_arm() && protection.arm_thumb,
+            tlsdesc: false,
         }),
     }
 }

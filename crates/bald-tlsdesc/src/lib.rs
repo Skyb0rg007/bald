@@ -10,7 +10,7 @@ pub fn count(got: &GotTable, arch: Arch, lld: bool, shared: bool) -> u64 {
     if lld || !shared || !(arch == Arch::X86_64 || arch.is_aarch64() || arch.is_arm()) || got.only_indexed_addresses() {
         return 0;
     }
-    got.entries.iter().filter(|(entry, _)| matches!(entry, GotEntry::TlsDesc(_))).count() as u64
+    u64::from(got.tlsdesc_count)
 }
 
 #[cold]
@@ -190,6 +190,7 @@ mod tests {
             pac: false,
             retpoline: false,
             thumb: false,
+            tlsdesc: false,
         };
         let mut got = GotTable::new(Arch::X86_64);
         let normal = GotEntry::Addr(GotTarget::global(bald_input_types::GlobalId::from_u32(0)));

@@ -460,6 +460,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         }
     }
     if !tls_commons.is_empty() {
+        match if opts.lld { bald_args_elf::SortCommon::None } else { opts.sort_common } {
+            bald_args_elf::SortCommon::None => {}
+            bald_args_elf::SortCommon::Ascending => tls_commons.sort_by_key(|&(_, _, align)| align),
+            bald_args_elf::SortCommon::Descending => tls_commons.sort_by_key(|&(_, _, align)| std::cmp::Reverse(align)),
+        }
         let flags = SHF_ALLOC | SHF_WRITE | bald_elf_types::SHF_TLS;
         let place = opts.script.and_then(|sc| sc.place(sc.linker_file(), b".tcommon", flags));
         let (name, command) = match place {

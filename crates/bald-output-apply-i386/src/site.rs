@@ -5,9 +5,8 @@
 
 use anyhow::Result;
 use bald_elf_types::{
-    R_386_32, R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_DESC_CALL, R_386_TLS_GD,
-    R_386_TLS_GD_32, R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM,
-    R_386_TLS_LDM_32, SHF_ALLOC,
+    R_386_32, R_386_GOT32, R_386_GOT32X, R_386_PC32, R_386_PLT32, R_386_SIZE32, R_386_TLS_GD, R_386_TLS_GD_32,
+    R_386_TLS_GOTDESC, R_386_TLS_GOTIE, R_386_TLS_IE, R_386_TLS_IE_32, R_386_TLS_LDM, R_386_TLS_LDM_32, SHF_ALLOC,
 };
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, SymbolId};
@@ -47,10 +46,10 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     .map(|ifunc| ifunc_slot(&site, ifunc))
     .transpose()?;
     let imported = || layout.tls_loader_bound(obj, resolution, target);
-    let desc_initial = matches!(rtype, R_386_TLS_GOTDESC | R_386_TLS_DESC_CALL) && layout.shared && !layout.lld && {
-        let key = bald_reloc::got_target(obj, resolution, target)?;
-        layout.got.get(&GotEntry::TlsDesc(key)).is_none() && layout.got.get(&GotEntry::TpOff(key)).is_some()
-    };
+    let relax_desc = !layout.shared
+        || !layout.lld
+            && matches!(rtype, R_386_TLS_GOTDESC | bald_elf_types::R_386_TLS_DESC_CALL)
+            && layout.got.get(&GotEntry::TpOff(bald_reloc::got_target(obj, resolution, target)?)).is_some();
     let form = if matches!(rtype, R_386_GOT32 | R_386_GOT32X)
         && !layout.lld
         && !target
@@ -71,6 +70,7 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
             (layout.pie || layout.shared)
                 && bald_reloc::base_relative_target_cached(obj, resolution, layout.global_flags, target),
             rtype,
+            rela.r_addend,
         )
     } else {
         bald_elf_i386::Got32Use::Slot
@@ -126,8 +126,8 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
         // A TLS descriptor, kept only in a library; an executable relaxes
         // it to initial-exec for an import, to local-exec (no slot) for its
         // own thread-local, as the scan decided.
-        R_386_TLS_GOTDESC if layout.shared && !desc_initial => Some(tls_slot(GotEntry::TlsDesc, Addend::Address)?),
-        R_386_TLS_GOTDESC if desc_initial || imported() => Some(tls_slot(
+        R_386_TLS_GOTDESC if !relax_desc => Some(tls_slot(GotEntry::TlsDesc, Addend::Address)?),
+        R_386_TLS_GOTDESC if imported() || layout.shared && relax_desc => Some(tls_slot(
             GotEntry::TpOff,
             if rtype == R_386_TLS_GOTDESC {
                 if layout.lld { Addend::Address } else { Addend::Ignore }
@@ -142,7 +142,10 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
         // An executable relaxes `@indntpoff` to local-exec for its own
         // thread-local, as the scan decided: no slot.
         R_386_TLS_IE | R_386_TLS_GOTIE | R_386_TLS_IE_32
-            if !layout.shared && !imported() && bald_elf_i386::ie_relaxable(dst, rela.r_offset, rtype) =>
+            if !layout.shared
+                && !imported()
+                && (rtype != R_386_TLS_IE_32 || !layout.lld)
+                && bald_elf_i386::ie_relaxable(dst, rela.r_offset, rtype) =>
         {
             None
         }
@@ -254,7 +257,7 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
             // PLT, `.got` otherwise — `_GLOBAL_OFFSET_TABLE_`'s address.
             got: layout.got_base as i64,
             got_slot,
-            relax_desc: !layout.shared || desc_initial,
+            relax_desc,
             lld: layout.lld,
         },
         err,

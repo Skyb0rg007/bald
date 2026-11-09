@@ -1,4 +1,5 @@
 //! Retained-relocation table construction for final ELF layouts.
+mod i386;
 mod ppc64_tls;
 pub mod script_fields;
 mod tls_calls;
@@ -306,6 +307,24 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     }
                     let mut addend = rela.r_addend;
                     let mut relaxed_ifunc = None;
+                    if obj.e_machine == bald_elf_types::EM_386
+                        && !lld
+                        && !unallocated
+                        && rtype == bald_elf_types::R_386_GOT32X
+                    {
+                        let global = si
+                            .checked_sub(obj.first_global)
+                            .map(|at| global_flags[resolution.file_globals[fi][at].index()]);
+                        (rtype, r_offset, addend) = i386::retained(
+                            obj,
+                            shndx,
+                            si,
+                            &rela,
+                            (rtype, r_offset, addend),
+                            (pic, call_nop_suffix),
+                            global,
+                        )?;
+                    }
                     if obj.e_machine == EM_X86_64 && !lld && x86_relax {
                         use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
                         let global = si
@@ -371,32 +390,6 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                                     }
                                     GotReach::Slot => {}
                                 }
-                            }
-                        }
-                    }
-                    if obj.e_machine == bald_elf_types::EM_386 && !lld && rtype == bald_elf_types::R_386_GOT32X {
-                        let global = si.checked_sub(obj.first_global).map(|slot| resolution.file_globals[fi][slot]);
-                        let flags = global.map_or(0, |g| global_flags[g.index()]);
-                        let bound = flags & (bald_reloc_scan::GF_INTERPOSABLE | bald_reloc_scan::GF_RELAXABLE)
-                            == bald_reloc_scan::GF_INTERPOSABLE;
-                        let ifunc = flags & bald_reloc_scan::GF_IFUNC != 0
-                            || si < obj.first_global && obj.symbols[si].sym_type() == bald_elf_types::STT_GNU_IFUNC;
-                        if !bound && !(pic && ifunc) && obj.sections[shndx].sh_flags & bald_elf_types::SHF_ALLOC != 0 {
-                            let target = InputSymbolId::from_usize_unchecked(fi, si);
-                            let based =
-                                pic && bald_reloc::base_relative_target_cached(obj, resolution, global_flags, target);
-                            use bald_elf_i386::Got32Use;
-                            match bald_elf_i386::got32_use(obj.section_bytes(shndx)?, rela.r_offset, based, rtype) {
-                                Got32Use::Lea => rtype = bald_elf_types::R_386_GOTOFF,
-                                Got32Use::Immediate => rtype = bald_elf_types::R_386_32,
-                                kind @ (Got32Use::Call | Got32Use::Jump) => {
-                                    rtype = bald_elf_types::R_386_PC32;
-                                    addend = -4;
-                                    if kind == Got32Use::Jump || call_nop_suffix {
-                                        r_offset -= 1;
-                                    }
-                                }
-                                Got32Use::Slot => {}
                             }
                         }
                     }

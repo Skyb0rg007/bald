@@ -693,16 +693,16 @@ fn apply_relocations_loop<
         }
         if X86
             && (rtype == bald_elf_types::R_386_TLS_GD || rtype == bald_elf_types::R_386_TLS_LDM)
-            && let Some((call, ie_slot, weak)) =
+            && let Some(tls) =
                 bald_output_apply_routing::i386_relaxed_tls(obj, resolution, layout, job, relas, i - 1, src)?
         {
             // As the scan decided; the call's relocation is consumed here.
-            if let Some((slot, positive)) = ie_slot {
-                bald_i386_tls::gd_to_ie(dst, off, call, slot, positive);
+            if let Some(slot) = tls.initial_exec {
+                bald_i386_tls::gd_to_ie(dst, off, tls.call, slot, tls.positive);
             } else if rtype == bald_elf_types::R_386_TLS_GD {
-                bald_i386_tls::gd_to_le(dst, off, call, if weak { 0 } else { (s - tp) as i32 });
+                bald_i386_tls::gd_to_le(dst, off, tls.call, if tls.weak { 0 } else { (s - tp) as i32 });
             } else {
-                bald_i386_tls::ld_to_le(dst, off, call, (tp - layout.tls_vaddr as i64) as u32);
+                bald_i386_tls::ld_to_le(dst, off, tls.call, (tp - layout.tls_vaddr as i64) as u32);
             }
             i += 1;
             continue;

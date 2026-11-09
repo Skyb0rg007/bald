@@ -364,3 +364,38 @@ fn gnu_i386_shared_gotoff_to_an_undefined_weak_is_refused() {
     let out = case.run("ld", &["-m", "elf_i386", "-shared", "-z", "nodynamic-undefined-weak", "w.o", "-o", "w.so"]);
     assert!(!out.status.success(), "GNU ld 2.44 refuses R_386_GOTOFF against undefined `w` in -shared");
 }
+
+/// Archive exclusion localizes the selected name without overwriting a
+/// stronger visibility constraint supplied by another input declaration.
+#[test]
+fn lld_exclude_libs_preserves_merged_input_visibility() {
+    let case = Case::new();
+    case.assemble(
+        "main.o",
+        ".globl _start, hidden_ref, protected_ref\n.hidden hidden_ref\n.protected protected_ref\n.text\n_start: ret\n.data\n.quad hidden_ref, protected_ref, default_ref\n",
+    );
+    case.assemble(
+        "member.o",
+        ".globl hidden_ref, protected_ref, default_ref\n.text\nhidden_ref: ret\nprotected_ref: ret\ndefault_ref: ret\n",
+    );
+    case.tool("ar", &["crs", "libmixed.a", "member.o"]);
+    for (number, mode) in [&[][..], &["-pie"][..], &["-shared"][..]].into_iter().enumerate() {
+        let args: Vec<_> = mode.iter().copied().chain(["main.o", "libmixed.a", "--exclude-libs=ALL", "-o"]).collect();
+        for (flavor, expected) in [("reference", true), ("ld.lld", false)] {
+            let image = format!("{number}-{flavor}.out");
+            let mut command = if expected {
+                bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld)
+            } else {
+                Command::new(case.dir.join(flavor))
+            };
+            let out = command.current_dir(&case.dir).env("BALD_CACHE", "0").args(&args).arg(&image).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            for (name, visibility) in
+                [("hidden_ref", "HIDDEN"), ("protected_ref", "PROTECTED"), ("default_ref", "DEFAULT")]
+            {
+                let (binding, actual, _) = case.symtab_entry(&image, name).unwrap();
+                assert_eq!((binding.as_str(), actual.as_str()), ("LOCAL", visibility), "{mode:?} {name} {flavor}");
+            }
+        }
+    }
+}

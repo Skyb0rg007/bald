@@ -297,6 +297,7 @@ pub fn order(
             }
         }
         if !plan.noload()
+            && plan.input_policy & 128 == 0
             && plan.items.iter().any(|item| matches!(item, ScriptItem::Input { .. } | ScriptItem::Merged { .. }))
         {
             let mut data = false;
@@ -422,7 +423,7 @@ fn remember_types(
                 data = true;
                 None
             }
-            ScriptItem::Synthetic { name } => made
+            ScriptItem::Synthetic { name } if plan.input_policy & 128 == 0 => made
                 .iter()
                 .find(|input| input.name == *name && input.size != 0)
                 .map(|input| if data { bald_elf_types::SHT_NULL } else { input.sh_type }),
@@ -434,7 +435,8 @@ fn remember_types(
             | ScriptItem::Fill { .. }
             | ScriptItem::Commons { .. }
             | ScriptItem::RelocationSlot { .. }
-            | ScriptItem::ClassSlot { .. } => None,
+            | ScriptItem::ClassSlot { .. }
+            | ScriptItem::Synthetic { .. } => None,
             ScriptItem::DynamicRelocations { .. } => Some(output.sh_type),
         });
         let kind = kinds.next().map(|first| {

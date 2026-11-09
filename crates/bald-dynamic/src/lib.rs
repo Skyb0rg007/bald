@@ -47,6 +47,9 @@ impl DsoSym<'_> {
     pub fn is_absolute(self) -> bool {
         self.shndx == bald_elf_types::SHN_ABS
     }
+    pub fn is_common(self) -> bool {
+        self.shndx == bald_elf_types::SHN_COMMON
+    }
     /// COPY aliases must designate the same storage, not merely equal values.
     pub fn same_location(self, other: Self) -> bool {
         self.shndx == other.shndx && self.value == other.value
@@ -250,6 +253,12 @@ impl<'link> SharedObject<'link> {
     pub fn osabi(&self) -> u8 {
         self.sections.osabi
     }
+    pub fn has_common_definitions(&self) -> bool {
+        self.sections.has_common
+    }
+    pub fn has_section_headers(&self) -> bool {
+        !self.sections.headers.is_empty()
+    }
     pub fn link_warnings(&self) -> &[(&'link [u8], &'link [u8])] {
         self.sections.warnings
     }
@@ -271,6 +280,7 @@ impl<'link> SharedObject<'link> {
     /// zero-sized labels. Nonempty NOBITS data only enlarges its storage.
     pub fn displaces_common(&self, symbol: &DsoSym<'_>) -> bool {
         self.enlarges_common(symbol)
+            && !symbol.is_common()
             && (self.sections.headers.get(usize::from(symbol.shndx)))
                 .is_none_or(|section| symbol.size == 0 || section.sh_type != SHT_NOBITS)
     }
@@ -372,6 +382,7 @@ impl<'link> SharedObject<'link> {
         let mut dynsym_base = 0;
         let mut tls_definition = false;
         let mut ifunc_definition = false;
+        let mut common_definition = false;
         let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
         let mut strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)> = Vec::new();
         // The versions references ask for, read once one does.
@@ -488,6 +499,7 @@ impl<'link> SharedObject<'link> {
                             continue;
                         }
                         ifunc_definition |= sym.sym_type() == STT_GNU_IFUNC;
+                        common_definition |= sym.is_common();
                         tls_definition |= sym.sym_type() == STT_TLS;
                         // versym index: strip the hidden bit; a hidden entry
                         // is a non-default (compat) version, not the default
@@ -664,7 +676,7 @@ impl<'link> SharedObject<'link> {
             big_endian: ehdr.e_ident[bald_elf_types::EI_TRANSCODED_MSB] == bald_elf_types::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             aarch64_features: aarch64_features(data, sections, ehdr),
-            sections: warnings::sections(storage, data, sections, ehdr, lld)?,
+            sections: warnings::sections(storage, data, sections, ehdr, lld, common_definition)?,
             defs,
             extraction_resolved: Default::default(),
             strong_undefs,

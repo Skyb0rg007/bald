@@ -227,6 +227,7 @@ pub fn classify<'link, const HEADER_START: bool>(
             global.def = Definition::DeferredUndef;
         } else if (global.visibility == 0 || inputs.relocatable)
             && inputs.shared
+            && (inputs.script_layout.is_none() || inputs.symbols.ld_lld || weak_ref || start_stop_target(global.name).is_none_or(|name| !section_names::renamed(inputs.files, inputs.script_layout, name)))
             && (inputs.symbols.ld_lld || global.lost_copy != bald_resolve_types::LostCopy::Strong || global.strong_ref.is_some())
             // A versioned reference names a version no provider defined,
             // so it cannot become an import (its verneed has no file). A
@@ -244,7 +245,7 @@ pub fn classify<'link, const HEADER_START: bool>(
         {
             global.def = Definition::Dynamic {
                 source: DynamicSource::UNRESOLVED,
-                sym_type: global.undef_type,
+                sym_type: global.unresolved_type(),
                 size: 0,
                 weak: weak_ref || weak_unresolved,
             };

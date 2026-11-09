@@ -590,6 +590,9 @@ pub fn apply_section<'link, const BE: bool>(
                     call_target(rela.sym(), rela.r_addend)?.wrapping_add(rela.r_addend),
                     p,
                 )?;
+                // AUIPC/JALR spans the full XLEN address space; short branches
+                // above must instead retain their full displacement for range checks.
+                let v = if rv64 { v } else { i64::from(v as i32) };
                 if sec_dels.is_some_and(|sd| sd.deleted_at(rela.r_offset + 2)) {
                     if !fits_branch(v, 11) {
                         return Err(err("relaxed c.j target is out of range"));

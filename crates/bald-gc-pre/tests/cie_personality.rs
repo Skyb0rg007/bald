@@ -83,3 +83,28 @@ fn each_fde_reaches_only_its_cie_personality_after_its_lsda() {
     assert_ne!(graph.referenced[0][0] & (1 << 5), 0);
     assert_ne!(graph.referenced[0][0] & (1 << 6), 0);
 }
+
+#[test]
+fn local_cie_personalities_are_conditional_dependencies_not_pinned_roots() {
+    let mut bytes = object();
+    let shoff = u64::from_le_bytes(bytes[40..48].try_into().unwrap()) as usize;
+    let symtab = shoff + 4 * 64;
+    let symbols = u64::from_le_bytes(bytes[symtab + 24..symtab + 32].try_into().unwrap()) as usize;
+    bytes[symtab + 44..symtab + 48].copy_from_slice(&7u32.to_le_bytes());
+    for index in 1..7 {
+        bytes[symbols + index * 24 + 4] = 0;
+    }
+    for index in [5, 6] {
+        bytes[symbols + index * 24 + 6..symbols + index * 24 + 8].copy_from_slice(&1u16.to_le_bytes());
+    }
+    let storage = LinkStorage::new();
+    let object = bald_input_parse::parse_object(&storage, "local-personalities.o", &bytes).unwrap();
+    let graph = precompute(&storage, CacheRecorder::disabled(), &[object]).unwrap();
+    let fdes: Vec<_> = graph.fdes[0]
+        .iter()
+        .map(|(function, deps)| (function.index(), deps.iter().map(|symbol| symbol.index()).collect::<Vec<_>>()))
+        .collect();
+    assert_eq!(fdes, [(1, vec![4, 5]), (2, vec![6]), (3, vec![5])]);
+    assert!(graph.pinned.is_empty());
+    assert_eq!(graph.personalities.iter().map(|(_, symbol)| symbol.index()).collect::<Vec<_>>(), [5, 6]);
+}

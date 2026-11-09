@@ -111,9 +111,10 @@ pub fn allocate(
             .ok_or_else(|| bald_error::internal("internal error: COPY relocation global is out of range"))?;
         let symbol = source.definition(global.name);
         let (source_value, alignment) = symbol.map_or((0, 1), |symbol| (symbol.value, source.copy_alignment(symbol)));
+        let zero_initialized = !lld && symbol.is_some_and(|s| s.is_absolute() || s.is_common());
         copy.weak = symbol.is_some_and(|s| s.weak);
-        copy.readonly = symbol.is_some_and(|s| s.readonly);
-        let solitary = if displaced.contains(&global_index) || !lld && !copy.weak {
+        copy.readonly = !zero_initialized && symbol.is_some_and(|s| s.readonly);
+        let solitary = if zero_initialized || displaced.contains(&global_index) || !lld && !copy.weak {
             Some(index)
         } else if !lld {
             Some(strong.get(&(dso, source_value)).copied().unwrap_or(index))
@@ -132,6 +133,7 @@ pub fn allocate(
                 size: metadata.size,
                 alignment,
                 readonly: copy.readonly,
+                zero_initialized,
             });
             slots.len() - 1
         };
@@ -183,12 +185,13 @@ pub fn allocate(
         }
         match slot.largest {
             Largest::Copy(_) => {}
-            Largest::Alias(alias) => aliases[alias].copy_record = true,
+            Largest::Alias(alias) => aliases[alias].copy_record = !slot.zero_initialized,
         }
     }
     for (index, (copy, &slot)) in copies.iter_mut().zip(&slot_of_copy).enumerate() {
         copy.address = addresses[slot];
-        copy.duplicate = slots[slot].size == 0 || slots[slot].largest != Largest::Copy(index);
+        copy.duplicate =
+            slots[slot].zero_initialized || slots[slot].size == 0 || slots[slot].largest != Largest::Copy(index);
     }
     Ok(())
 }
@@ -202,6 +205,7 @@ struct Slot {
     size: u64,
     alignment: u64,
     readonly: bool,
+    zero_initialized: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -90,7 +90,7 @@ pub fn validate_lld(
                 if (flags ^ section.sh_flags) & SHF_TLS != 0 {
                     bail!("{}: incompatible section flags for {}", file.name, String::from_utf8_lossy(name));
                 }
-                if kind != section.sh_type && !(can_merge(kind) && can_merge(section.sh_type)) {
+                if !types_compatible(kind, section.sh_type) {
                     if !diagnostics.is_none_or(bald_args_diagnostics::Diagnostics::recovering_errors) {
                         bail!("{}: section type mismatch for {}", file.name, String::from_utf8_lossy(name));
                     }
@@ -332,6 +332,11 @@ pub fn validate_image_base(
         }
     }
     Ok(())
+}
+
+/// LLD permits differing regular section types only within its PROGBITS class.
+pub fn types_compatible(left: u32, right: u32) -> bool {
+    left == right || can_merge(left) && can_merge(right)
 }
 
 fn can_merge(kind: u32) -> bool {

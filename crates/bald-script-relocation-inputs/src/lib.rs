@@ -19,7 +19,8 @@ pub fn placement<'a>(
 ) -> Option<Place<'a>> {
     let selected = script.place(owner.origin.source(owner.name), &name(arch, object, section), SHF_ALLOC)?;
     let pool = if arch.uses_rela() { b".rela.dyn".as_slice() } else { b".rel.dyn" };
-    (Some(selected) != script.place(owner.origin.source(owner.name), pool, SHF_ALLOC)).then_some(selected)
+    (selected == Place::Discard || Some(selected) != script.place(owner.origin.source(owner.name), pool, SHF_ALLOC))
+        .then_some(selected)
 }
 
 fn possible(spec: &InputSpec) -> bool {

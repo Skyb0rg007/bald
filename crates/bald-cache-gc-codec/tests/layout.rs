@@ -62,7 +62,7 @@ fn prior_cache_revisions_cannot_replay_the_combined_personality_graph() {
     let mut bytes = vec![0; plan.encoded_len()];
     plan.encode_into(&mut bytes).unwrap();
     assert!(GcPreParts::decode(&bytes, 0, 0).is_some());
-    for revision in [0u32, 1, 2, 3, 4, u32::MAX] {
+    for revision in [0u32, 1, 2, 3, 4, 6, u32::MAX] {
         bytes[20..24].copy_from_slice(&revision.to_le_bytes());
         assert!(GcPreParts::decode(&bytes, 0, 0).is_none());
     }

@@ -13,6 +13,7 @@ fn scan(got: Vec<GotEntry>) -> Vec<GotEntry> {
         absolute_sites: Vec::new(),
         has_auth_data: false,
         has_pc_relative_imports: false,
+        i386_tls_models: 0,
         notoc_plt: false,
         toc_base: false,
         relaxed_imports: Vec::new(),

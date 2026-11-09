@@ -133,17 +133,14 @@ pub enum Got32Use {
     Jump,
 }
 #[inline]
-pub fn got32_use(bytes: &[u8], offset: u64, pic: bool, kind: u32) -> Got32Use {
-    if kind != R_386_GOT32X {
+pub fn got32_use(bytes: &[u8], offset: u64, pic: bool, kind: u32, addend: i64) -> Got32Use {
+    if kind != R_386_GOT32X || addend != 0 {
         return Got32Use::Slot;
     }
     let off = offset as usize;
     let Some(start) = off.checked_sub(2) else { return Got32Use::Slot };
     let Some(insn) = bytes.get(start..off) else { return Got32Use::Slot };
     if off.checked_add(4).is_none_or(|end| end > bytes.len()) {
-        return Got32Use::Slot;
-    }
-    if bytes[off..off + 4] != [0; 4] {
         return Got32Use::Slot;
     }
     let (opcode, modrm) = (insn[0], insn[1]);

@@ -361,6 +361,7 @@ pub struct ContentOptions {
 #[derive(Clone)]
 pub struct LinkingArgs {
     pub standard_library_dirs: bool,
+    pub no_standard_libraries: bool,
     /// Leading -static forbids shared objects; search state stays positional.
     pub static_mode: bool,
     /// Positional library-search mode after the final argument, for late inputs.

@@ -277,10 +277,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 bald_layout_symbol_range::end_value(self.prep.image_end, self.prep.arch.word_size(), self.prep.gnu_end)
             }
             b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
-            b"_TLS_MODULE_BASE_" if !self.lld && !self.shared && self.prep.arch == Arch::X86_64 => {
-                self.layout.synthetic.tls.map_or(self.prep.tls_vaddr, |t| (t.vaddr + t.memsz).next_multiple_of(t.align))
-            }
-            b"_TLS_MODULE_BASE_" => self.prep.tls_vaddr,
+            b"_TLS_MODULE_BASE_" => self.prep.module_base(self.shared, self.layout.synthetic.tls.as_ref()),
             b"__global_pointer$" => self.prep.gp_anchor,
             b".TOC." => {
                 let got = self.layout.synthetic.got_addr;
@@ -308,6 +305,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
             b"__preinit_array_end" => self.init_array_bounds(b".preinit_array").1,
             b"__exidx_start" => self.bounds(b".ARM.exidx", false).0,
             b"__exidx_end" => self.bounds(b".ARM.exidx", false).1,
+            b"__rela_iplt_start" | b"__rel_iplt_start" | b"__rela_iplt_end" | b"__rel_iplt_end"
+                if self.lld && self.symbols.rela_iplt_bounds == (0, 0) =>
+            {
+                self.headers.address.unwrap_or(self.layout.image.base)
+            }
             b"__rela_iplt_start" | b"__rel_iplt_start" | b"__rela_iplt_end" | b"__rel_iplt_end"
                 if self.gnu_arrays && self.symbols.rela_iplt_bounds == (0, 0) =>
             {
@@ -394,6 +396,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         self.prep.image_end,
                         self.prep.arch.word_size(),
                         self.prep.gnu_end,
+                        !self.symbols.script_syms.contains_key(name),
                     ))
                 })
                 .map_or((SHN_ABS, 0), symbol_section)
@@ -776,8 +779,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 }
                 let toc = global.name == b".TOC."
                     && self.files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_PPC64);
-                let script_hidden =
-                    !self.lld && global.visibility() == 2 && self.symbols.script_syms.contains_key(global.name);
+                let explicit = self.symbols.script_syms.contains_key(global.name);
+                let script_hidden = !self.lld && global.visibility() == 2 && explicit;
+                let anchor = bald_layout_symbol_range::anchor_metadata(global.name, self.lld, explicit);
                 let value = self.linker_value(global.name)?;
                 let value = value
                     | u64::from(
@@ -790,34 +794,32 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     self.prep.ifunc_address(slot, self.layout.synthetic.iplt_addr, self.layout.synthetic.igot_addr)
                 });
                 let original = self.rejected.get(&GlobalId::from_usize_unchecked(global_index));
-                let (shndx, index) = if ehdr || (!self.lld && global.name == b"_TLS_MODULE_BASE_") {
+                let header = ehdr
+                    || !explicit
+                        && bald_layout_symbol_range::header_anchor(global.name, self.lld, &self.symbols.by_name)
+                        && value == self.headers.address.unwrap_or(self.layout.image.base);
+                let (shndx, index) = if header || (!self.lld && global.name == b"_TLS_MODULE_BASE_") {
                     self.layout
                         .sections
                         .order
                         .iter()
-                        .find(|s| self.layout.sections.outsecs[**s].flags & if ehdr { SHF_ALLOC } else { SHF_TLS } != 0)
+                        .find(|s| outsecs[**s].flags & if header { SHF_ALLOC } else { SHF_TLS } != 0)
                         .map(|s| symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0)))
                         .unwrap_or((SHN_ABS, 0))
-                } else if global.name == b"__GNU_EH_FRAME_HDR" && !self.symbols.script_syms.contains_key(global.name) {
+                } else if global.name == b"__GNU_EH_FRAME_HDR" && !explicit {
                     self.layout
                         .synthetic
                         .eh_hdr_sec
                         .map(|section| symbol_section(self.prep.sec_shndx[section.index()]))
                         .unwrap_or((SHN_ABS, 0))
-                } else if self.lld
-                    && global.name == b"__global_pointer$"
-                    && !self.symbols.script_syms.contains_key(global.name)
-                {
+                } else if self.lld && global.name == b"__global_pointer$" && !explicit {
                     self.symbols
                         .by_name
                         .get(b".sdata".as_slice())
                         .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
                         .filter(|&index| index != 0)
                         .map_or((1, 0), symbol_section)
-                } else if self.lld
-                    && global.name == b"__bss_start"
-                    && !self.symbols.script_syms.contains_key(global.name)
-                {
+                } else if self.lld && global.name == b"__bss_start" && !explicit {
                     self.symbols
                         .by_name
                         .get(self.prep.bss_section(&self.symbols.by_name))
@@ -825,19 +827,15 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .filter(|&index| index != 0)
                         .or_else(|| self.prep.empty_bound_section(global.name, value))
                         .map_or((SHN_ABS, 0), symbol_section)
-                } else if toc && !self.symbols.script_syms.contains_key(global.name) {
-                    self.layout
-                        .sections
-                        .outsecs
+                } else if toc && !explicit {
+                    outsecs
                         .iter()
                         .position(|s| &*s.name == b".got")
                         .map(|i| symbol_section(self.prep.sec_shndx.get(i).copied().unwrap_or(0)))
                         .unwrap_or((SHN_ABS, 0))
                 } else if stub.is_some() {
                     self.section_of_value(value).map_or((SHN_ABS, 0), symbol_section)
-                } else if let Some(suffix) = bald_layout_symbol_range::bound_suffix(global.name)
-                    .filter(|_| !self.symbols.script_syms.contains_key(global.name))
-                {
+                } else if let Some(suffix) = bald_layout_symbol_range::bound_suffix(global.name).filter(|_| !explicit) {
                     self.symbols
                         .by_name
                         .get(start_stop_section_name(self.start_stop_renamed, suffix))
@@ -846,17 +844,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 } else {
                     self.script_symbol_shndx(global.name, value)
                 };
-                // Resolve ownership using the full layout address, then publish
-                // linker-defined values in the target's modular address space.
+                // Resolve full-width ownership before publishing the target-width value.
                 let value = if self.prep.arch.is_32bit() { u64::from(value as u32) } else { value };
                 global.value = SymbolValue::resolved(value);
-                let linkage = matches!(global.name, b"_DYNAMIC" | b"_GLOBAL_OFFSET_TABLE_")
-                    && !self.symbols.script_syms.contains_key(global.name);
                 // GNU's default-script `PROVIDE_HIDDEN` bounds: local, default visibility.
-                let gnu_local = !self.lld
-                    && original.is_none()
-                    && bald_elf_reserved_symbols::local_symbol(global.name)
-                    && !self.symbols.script_syms.contains_key(global.name);
+                let gnu_local = !(self.lld || explicit || original.is_some())
+                    && bald_elf_reserved_symbols::local_symbol(global.name);
                 let emit = shndx != SHN_UNDEF
                     || original.is_some_and(|o| {
                         (!o.hidden && o.original.is_some() && self.shared)
@@ -871,12 +864,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         symbol: Sym {
                             st_name: index,
                             st_info: (original.map_or(
-                                if linkage
-                                    || script_hidden
+                                if script_hidden
                                     || global.name == b"_TLS_MODULE_BASE_"
                                     || toc
                                     || ehdr
                                     || gnu_local
+                                    || anchor.is_some()
                                 {
                                     STB_LOCAL
                                 } else {
@@ -892,8 +885,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             ) << 4)
                                 | if let Some(&(kind, _)) = metadata {
                                     kind
-                                } else if linkage && !self.lld {
-                                    bald_elf_types::STT_OBJECT
+                                } else if let Some((kind, _)) = anchor {
+                                    kind
                                 } else if global.name == b"_TLS_MODULE_BASE_" {
                                     STT_TLS
                                 } else if self.alias_targets.is_empty() {
@@ -901,9 +894,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 } else {
                                     self.alias_type(global.name)
                                 },
-                            st_other: if (ehdr || linkage) && self.lld {
+                            st_other: if let Some((_, visibility)) = anchor {
+                                visibility
+                            } else if ehdr && self.lld {
                                 2
-                            } else if linkage || original.is_some_and(|o| o.hidden) || script_hidden || gnu_local {
+                            } else if original.is_some_and(|o| o.hidden) || script_hidden || gnu_local {
                                 0
                             } else {
                                 global.visibility()

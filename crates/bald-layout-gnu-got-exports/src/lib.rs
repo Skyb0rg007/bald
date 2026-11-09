@@ -229,6 +229,26 @@ fn executable_tls_backend(machine: u16) -> Option<bool> {
     }
 }
 
+/// Scan for exports; with `record`, also pass each exported global to it.
+/// Each choice keeps its own loop rather than testing `record` per global.
+#[inline]
+pub fn scan_exports<'g, T: Send>(
+    globals: &'g [Global],
+    classify: impl Fn((usize, &'g Global)) -> Option<T> + Sync + Send,
+    record: Option<&(impl Fn(&Global) + Sync)>,
+) -> Vec<T> {
+    let Some(record) = record else {
+        return scan_globals(globals, classify);
+    };
+    scan_globals(globals, |entry: (usize, &'g Global)| {
+        let result = classify(entry);
+        if result.is_some() {
+            record(entry.1);
+        }
+        result
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{executable_tls_backend, localize_dropped_tls};
@@ -264,24 +284,4 @@ mod tests {
             assert_eq!(imports, if dynamic_weak { vec![ids[0], ids[2]] } else { vec![ids[0]] });
         }
     }
-}
-
-/// Scan for exports; with `record`, also pass each exported global to it.
-/// Each choice keeps its own loop rather than testing `record` per global.
-#[inline]
-pub fn scan_exports<'g, T: Send>(
-    globals: &'g [Global],
-    classify: impl Fn((usize, &'g Global)) -> Option<T> + Sync + Send,
-    record: Option<&(impl Fn(&Global) + Sync)>,
-) -> Vec<T> {
-    let Some(record) = record else {
-        return scan_globals(globals, classify);
-    };
-    scan_globals(globals, |entry: (usize, &'g Global)| {
-        let result = classify(entry);
-        if result.is_some() {
-            record(entry.1);
-        }
-        result
-    })
 }

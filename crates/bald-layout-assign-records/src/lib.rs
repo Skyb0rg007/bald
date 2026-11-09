@@ -6,10 +6,11 @@
 use bald_elf_abi::Sym;
 use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_TLS};
 use bald_got_types::GotTarget;
+use bald_input_storage::LinkStorage;
 use bald_input_types::GlobalId;
 use bald_layout_assign_values::{GlobalRecords, GlobalResolveContext};
 use bald_layout_placement::symbol_section;
-use bald_layout_types::CopyRelocation;
+use bald_layout_types::{CopyRelocation, SymChunk};
 use bald_resolve_types::{Definition, Resolution, ScriptSection};
 use rustc_hash::FxHashSet;
 
@@ -589,5 +590,41 @@ pub fn localize_export_records(
                 }
             }
         }
+    }
+}
+
+pub fn claim_veneers<'link>(
+    storage: &'link LinkStorage,
+    globals: &mut [(Sym, &'link [u8])],
+    locals: &mut SymChunk<'link>,
+    indices: &mut &'link [u32],
+    emit_relocs: bool,
+) {
+    let veneers: rustc_hash::FxHashMap<&[u8], Sym> = locals
+        .iter()
+        .filter(|(sym, name)| sym.st_info & 0xf == 2 && !name.starts_with(b"$"))
+        .map(|&(sym, name)| (name, sym))
+        .collect();
+    let mut claimed = FxHashSet::default();
+    for (sym, name) in globals.iter_mut() {
+        if let Some(veneer) = veneers.get(name) {
+            sym.st_value = veneer.st_value;
+            sym.st_shndx = veneer.st_shndx;
+            sym.st_name = veneer.st_name;
+            sym.st_size = veneer.st_size;
+            claimed.insert(*name);
+        }
+    }
+    if emit_relocs || claimed.is_empty() {
+        return;
+    }
+    let keep: Vec<bool> = locals.iter().map(|(_, name)| !claimed.contains(name)).collect();
+    let kept: Vec<(Sym, &'link [u8])> =
+        locals.iter().zip(&keep).filter_map(|(local, &keep)| keep.then_some(*local)).collect();
+    // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+    *locals = unsafe { storage.retain_borrowed(kept) }.as_slice();
+    if !indices.is_empty() {
+        let kept: Vec<u32> = indices.iter().zip(&keep).filter_map(|(&index, &keep)| keep.then_some(index)).collect();
+        *indices = storage.retain(kept).as_slice();
     }
 }

@@ -32,6 +32,8 @@
 //! relocation writer refuses a relaxed instruction whose target the final
 //! layout put out of reach.
 
+pub mod subalign;
+
 use anyhow::{Result, bail};
 use bald_got_types::{GotEntry, GotTable};
 use bald_reloc_records::Relocations;

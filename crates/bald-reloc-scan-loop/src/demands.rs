@@ -26,6 +26,8 @@ pub struct Demands {
     pub relaxed_imports: Vec<GlobalId>,
     filter: ImportFilter,
 }
+#[cfg(target_pointer_width = "64")]
+const _: [(); 1168] = [(); std::mem::size_of::<Demands>()];
 impl Default for Demands {
     fn default() -> Self {
         Self::new()
@@ -81,6 +83,7 @@ impl Demands {
             absolute_sites: self.absolute,
             has_auth_data: self.has_auth_data,
             has_pc_relative_imports: self.has_pc_relative_imports,
+            i386_tls_models: 0,
             notoc_plt: self.notoc_plt,
             toc_base: self.toc_base,
             relaxed_imports: self.relaxed_imports,

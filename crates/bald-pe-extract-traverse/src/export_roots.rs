@@ -47,7 +47,7 @@ fn native(
     }
     symbol.extend_from_slice(target);
     let prefix = if options.i386 {
-        let id = names.intern(&symbol);
+        let id = names.intern(symbol);
         if known(id) {
             return id;
         }
@@ -59,7 +59,7 @@ fn native(
     if options.msvc || options.i386 && options.fixup {
         let mut definitions: Vec<_> = names.iter().filter(|&(id, _)| known(id)).collect();
         definitions.sort_unstable_by_key(|&(id, _)| id);
-        if let Some(name) = find_mangle(&symbol, options.i386, !options.msvc, definitions.iter().map(|&(_, n)| n)) {
+        if let Some(name) = find_mangle(symbol, options.i386, !options.msvc, definitions.iter().map(|&(_, n)| n)) {
             return names.lookup(name).unwrap();
         }
         *pending = true;

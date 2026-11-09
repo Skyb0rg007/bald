@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-section-contracts = { path = "../bald-elf-section-contracts" }
 bald-layout-script-empty = { path = "../bald-layout-script-empty" }
 bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }

@@ -7,7 +7,6 @@ license-file.workspace = true
 description.workspace = true
 edition.workspace = true
 [dependencies]
-bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-version-script = { path = "../bald-version-script" }
 bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
 bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }

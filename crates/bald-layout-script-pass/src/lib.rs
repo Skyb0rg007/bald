@@ -190,6 +190,7 @@ fn check_discarded_plt(sc: &Sections, outsecs: &[OutputSection]) -> Result<()> {
         None => Ok(()),
     }
 }
+
 pub struct Assigned {
     pub warnings: Vec<String>,
     pub plan: Plan,

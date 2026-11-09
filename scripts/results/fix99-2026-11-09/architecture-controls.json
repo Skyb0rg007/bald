@@ -1,0 +1,57 @@
+{
+  "source_commit": "9af75898e5ca36d2ca13d80d046e3cc4d25c3d43",
+  "candidate": {
+    "path": "/workspace/bald/target/failing100-perf/ci-test/bald",
+    "sha256_before": "ad22908dd09c10026182cedc045713e595cd2970247068d5855885ea18821ee9",
+    "sha256_after": "ad22908dd09c10026182cedc045713e595cd2970247068d5855885ea18821ee9"
+  },
+  "control_script": {
+    "path": "scripts/results/fix99-2026-11-09/architecture-controls.py",
+    "sha256": "d650871911963f134f4bcbea46603f345c9eeea32f8a63f7fb032b8a2768b168"
+  },
+  "references": {
+    "lld23": {
+      "path": "/workspace/bald/target/reference-lld/a4af03bf3aa012ec/ld.lld",
+      "sha256": "4739514e3484915747c34b35007cd990235cc6b490b2d0525a61ac402ca16af9"
+    },
+    "riscv64-gnu244": {
+      "path": "/workspace/.bald-tools/cross-count/usr/bin/riscv64-linux-gnu-ld",
+      "sha256": "7067b1f7d48e47b2a08bf8ff4040dd40038ba6b9a8696316248bf6896d8921fd"
+    },
+    "loongarch64-gnu244": {
+      "path": "/workspace/.bald-tools/cross-count/usr/bin/loongarch64-linux-gnu-ld",
+      "sha256": "19ca8f7adb33171e3e2427a306a0a1e4099252886d7ca9b5391556147f1ad201"
+    }
+  },
+  "complex_subalign": {
+    "status": "passed",
+    "candidate_cases": 8,
+    "reference_cases": 8,
+    "architectures": [
+      "riscv64",
+      "loongarch64"
+    ],
+    "candidate_personalities": [
+      "ld",
+      "ld.lld"
+    ],
+    "body_variants": [
+      ". = ALIGN(8); LONG(0);",
+      ". = . + 4; LONG(0);"
+    ],
+    "assertions": [
+      "g and h are 16-byte aligned",
+      "optional jal or pcaddi relaxation remains enabled"
+    ],
+    "output": "reference-lld23 riscv64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000c <f>\nbald-ld riscv64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000c <f>\nbald-ld.lld riscv64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000c <f>\nreference-gnu244 riscv64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000c <f>\nreference-lld23 riscv64 . = . + 4; LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000e <f>\nbald-ld riscv64 . = . + 4; LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000e <f>\nbald-ld.lld riscv64 . = . + 4; LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000e <f>\nreference-gnu244 riscv64 . = . + 4; LONG(0); 0x10010 0x10030 10000:      \tjal\t0x1000e <f>\nreference-lld23 loongarch64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tpcaddi\t$a0, 4\nbald-ld loongarch64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tpcaddi\t$a0, 4\nbald-ld.lld loongarch64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tpcaddi\t$a0, 4\nreference-gnu244 loongarch64 . = ALIGN(8); LONG(0); 0x10010 0x10030 10000:      \tpcaddi\t$a0, 4\nreference-lld23 loongarch64 . = . + 4; LONG(0); 0x10020 0x10040 10000:      \tpcaddi\t$a0, 8\nbald-ld loongarch64 . = . + 4; LONG(0); 0x10020 0x10040 10000:      \tpcaddi\t$a0, 8\nbald-ld.lld loongarch64 . = . + 4; LONG(0); 0x10020 0x10040 10000:      \tpcaddi\t$a0, 8\nreference-gnu244 loongarch64 . = . + 4; LONG(0); 0x10020 0x10040 10000:      \tpcaddi\t$a0, 8\ncontrols passed: /tmp/bald-fix99-subalign-control-ih7u36e4\n",
+    "old_candidate_control": "Failed R_RISCV_ALIGN alignment check before SUBALIGN repair; log /tmp/fix99-arch-control-before.log"
+  },
+  "gp_anchor": {
+    "status": "passed",
+    "method": "a34_relax_03_gp_window_when_gp_follows_bss_end",
+    "harness": "/workspace/bald/target/fix99/frozen-harnesses/bald--audit34_relax-d53ba03a7ba518f2",
+    "harness_sha256": "5df8243b21acff39a6bc67b4d53642355e175ff0b9aebb80b81b8187c3034484",
+    "verification": "Identical frozen regression harness; both default BSS and custom-script subcases",
+    "output": "\nrunning 1 test\ntest a34_relax_03_gp_window_when_gp_follows_bss_end ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.05s\n\n"
+  }
+}

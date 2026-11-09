@@ -185,3 +185,48 @@ fn lld_insert_discards_linker_generated_inputs() {
     }
     assert_eq!(script.claim_linker_made(b".got"), None);
 }
+
+#[test]
+fn output_lookup_tracks_reordering_renaming_and_duplicate_descriptions() {
+    let output = |name: &str, kind| {
+        Command::Output(Box::new(OutputSection { name: name.into(), sh_type: Some(kind), ..Default::default() }))
+    };
+    let mut sections = Sections::from_parsed(
+        vec![output(".same", 1), output(".same", 2), output(".other", 3)],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+        vec![],
+    );
+    assert_eq!(sections.output(b".same").unwrap().sh_type, Some(1));
+    sections.edit_commands(|commands| commands.reverse());
+    assert_eq!(sections.output(b".same").unwrap().sh_type, Some(2));
+    sections.edit_commands(|commands| commands[1] = output(".renamed", 4));
+    assert_eq!(sections.output(b".same").unwrap().sh_type, Some(1));
+    assert_eq!(sections.output(b".renamed").unwrap().sh_type, Some(4));
+    sections.replace_commands(vec![]);
+    assert!(sections.output(b".same").is_none());
+    assert!(sections.output(b".renamed").is_none());
+}
+
+#[test]
+fn output_lookup_skips_only_dropped_duplicates() {
+    let outputs = [Some(true), Some(false), None]
+        .into_iter()
+        .enumerate()
+        .map(|(i, constraint)| {
+            Command::Output(Box::new(OutputSection {
+                name: ".same".into(),
+                sh_type: Some(i as u32 + 1),
+                only_if_write: constraint,
+                ..Default::default()
+            }))
+        })
+        .collect();
+    let sections = Sections::from_parsed(outputs, vec![], vec![], vec![], vec![], vec![]);
+    assert_eq!(sections.output(b".same").unwrap().sh_type, Some(1));
+    sections.decide_constraints(&[]);
+    assert_eq!(sections.output(b".same").unwrap().sh_type, Some(2));
+    assert_eq!(sections.clone().output(b".same").unwrap().sh_type, Some(2));
+}

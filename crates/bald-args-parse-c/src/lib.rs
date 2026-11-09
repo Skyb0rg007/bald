@@ -54,6 +54,11 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.script.force_group_allocation = true;
             return Ok(true);
         }
+        // GNU m68k's `--got TYPE`, as `--got=TYPE`.
+        "--got" => {
+            let value = bald_args_values::required_value(argv, arg)?;
+            return compat::handle(&format!("--got={value}"));
+        }
         "--subsystem" => {
             let value = bald_args_values::required_value(argv, arg)?;
             set_subsystem(diagnostics, state.pe, value, state.common.lld)?;

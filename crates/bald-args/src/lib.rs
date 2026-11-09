@@ -500,7 +500,8 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
     let FinalizedPaths { auxiliary_files: aux_files, separate_debug_file, time_trace } =
         finalize_state(diagnostics, &mut state)?;
     state.finish_map_file(pe_gnu);
-    let standard_library_dirs = !state.common.information.no_standard_libraries && !state.common.lld && !pe_gnu;
+    let no_standard_libraries = state.common.information.no_standard_libraries;
+    let standard_library_dirs = !no_standard_libraries && !state.common.lld && !pe_gnu;
     let ParseState {
         relink_ignored_args,
         input,
@@ -554,7 +555,7 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
         output_kind,
         separate_debug_file,
         aux_hash,
-        standard_library_dirs,
+        (standard_library_dirs, no_standard_libraries),
         link_static,
         as_needed,
     );

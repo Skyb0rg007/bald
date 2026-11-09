@@ -149,8 +149,8 @@ fn section_order_keeps_equal_keys_tls_groups_and_incremental_selectors() {
             for (dylib, mode) in [(false, OutputMode::StaticExecutable), (true, OutputMode::Dylib)] {
                 let header = HeaderOptions { incremental, ..HeaderOptions::default() };
                 let expected = run(sections.clone(), &header, arch, mode, None);
-                assert_eq!(expected.0.text_out.iter().map(|id| id.index()).collect::<Vec<_>>(), [1, 3, 0, 2]);
-                let data = if incremental { [9, 4, 6, 5, 11, 7, 8, 10] } else { [9, 4, 6, 11, 5, 7, 8, 10] };
+                assert_eq!(expected.0.text_out.iter().map(|id| id.index()).collect::<Vec<_>>(), [0, 1, 3, 2]);
+                let data = if incremental { [4, 6, 5, 9, 11, 7, 8, 10] } else { [4, 5, 6, 9, 11, 7, 8, 10] };
                 assert_eq!(expected.0.data_out.iter().map(|id| id.index()).collect::<Vec<_>>(), data);
                 let path = temp.path().join(format!("{incremental}-{arm}-{dylib}"));
                 let cold = session(&path);
@@ -164,17 +164,17 @@ fn section_order_keeps_equal_keys_tls_groups_and_incremental_selectors() {
     }
 }
 #[test]
-fn utf8_names_keep_lexicographic_and_stable_tie_order() {
+fn utf8_names_keep_input_and_stable_tie_order() {
     let sections = vec![
         section("__aé", S_ATTR_PURE_INSTRUCTIONS, true),
         section("__az", S_ATTR_PURE_INSTRUCTIONS, true),
         section("__aé", S_ATTR_PURE_INSTRUCTIONS, true),
     ];
     let result = run(sections, &HeaderOptions::default(), Arch::Arm64, OutputMode::StaticExecutable, None);
-    assert_eq!(result.0.text_out.iter().map(|id| id.index()).collect::<Vec<_>>(), [1, 0, 2]);
+    assert_eq!(result.0.text_out.iter().map(|id| id.index()).collect::<Vec<_>>(), [0, 1, 2]);
 }
 
-fn legacy_key(sections: &[OutSec], header: &HeaderOptions) -> [u8; 16] {
+fn reference_key(sections: &[OutSec], header: &HeaderOptions, version: &[u8]) -> [u8; 16] {
     let options = LayoutOptions {
         sectalign: &[],
         install_name: None,
@@ -190,7 +190,7 @@ fn legacy_key(sections: &[OutSec], header: &HeaderOptions) -> [u8; 16] {
         platform_version: (1, 0x000b_0000, 0),
     };
     let mut key = Key::default();
-    key.bytes(b"macho-layout-v3");
+    key.bytes(version);
     key.bytes(format!("{options:?}").as_bytes());
     key.bytes(b"out");
     for word in [
@@ -224,7 +224,7 @@ fn borrowed_serialization_preserves_original_keys_bytes_and_replay() {
     }
     for incremental in [false, true] {
         let header = HeaderOptions { incremental, ..HeaderOptions::default() };
-        let key = legacy_key(&sections, &header);
+        let key = reference_key(&sections, &header, b"macho-layout-v4");
         let cold = session(&temp.path().join(format!("new-{incremental}")));
         let mut expected = run(sections.clone(), &header, Arch::Arm64, OutputMode::StaticExecutable, Some(&cold));
         let original_bytes = wire_reference::plan(&expected.0, &expected.1);
@@ -332,4 +332,21 @@ fn thread_variable_descriptors_have_pointer_alignment() {
             assert_eq!(snapshot(&run(sections, &header, arch, OutputMode::Dylib, Some(&warm))), snapshot(&fresh));
         }
     }
+}
+
+#[test]
+fn old_name_sorted_layout_plans_are_not_replayed() {
+    let temp = tempfile::tempdir().unwrap();
+    let sections = vec![section("__z", S_ATTR_PURE_INSTRUCTIONS, true), section("__a", S_ATTR_PURE_INSTRUCTIONS, true)];
+    let header = HeaderOptions::default();
+    let expected = run(sections.clone(), &header, Arch::Arm64, OutputMode::StaticExecutable, None);
+    let mut stale: serde_json::Value = serde_json::from_slice(&wire_reference::plan(&expected.0, &expected.1)).unwrap();
+    stale["text_vm"] = serde_json::json!(0x12345u64);
+    let seed = session(temp.path());
+    seed.record(reference_key(&sections, &header, b"macho-layout-v3"), &serde_json::to_vec(&stale).unwrap());
+    seed.save();
+    let warm = session(temp.path());
+    assert!(warm.warm);
+    let actual = run(sections, &header, Arch::Arm64, OutputMode::StaticExecutable, Some(&warm));
+    assert_eq!(snapshot(&actual), snapshot(&expected));
 }

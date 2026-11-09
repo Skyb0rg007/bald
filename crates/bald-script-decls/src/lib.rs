@@ -4,6 +4,43 @@
 
 use bald_script_expr::Expr;
 
+/// A discarded section's input patterns and inherited program-header tags.
+#[derive(Clone, Debug)]
+pub struct Discard<T> {
+    pub specs: Vec<T>,
+    pub phdrs: Vec<bald_script_name::Name>,
+}
+impl<T> From<Vec<T>> for Discard<T> {
+    fn from(specs: Vec<T>) -> Self {
+        Self { specs, phdrs: Vec::new() }
+    }
+}
+impl<T> std::ops::Deref for Discard<T> {
+    type Target = Vec<T>;
+    fn deref(&self) -> &Self::Target {
+        &self.specs
+    }
+}
+impl<T> std::ops::DerefMut for Discard<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.specs
+    }
+}
+impl<'a, T> IntoIterator for &'a Discard<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.specs.iter()
+    }
+}
+impl<'a, T> IntoIterator for &'a mut Discard<T> {
+    type Item = &'a mut T;
+    type IntoIter = std::slice::IterMut<'a, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.specs.iter_mut()
+    }
+}
+
 const MEMORY_READ_ONLY: u8 = 1 << 0;
 const MEMORY_WRITABLE: u8 = 1 << 1;
 const MEMORY_EXECUTABLE: u8 = 1 << 2;

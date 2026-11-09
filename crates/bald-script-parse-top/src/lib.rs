@@ -101,6 +101,7 @@ impl<'a> TopParser for Parser<'a> {
                 }
                 "ENTRY" => {
                     self.expect("(")?;
+                    self.skip_ws();
                     let numeric = !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit());
                     let name = self.symbol_name()?;
                     if numeric {
@@ -386,6 +387,7 @@ impl<'a> TopParser for Parser<'a> {
                 // output section named ENTRY there instead.
                 "ENTRY" if !self.st.lld => {
                     self.expect("(")?;
+                    self.skip_ws();
                     let numeric = !self.st.lld && self.peek().is_some_and(|byte| byte.is_ascii_digit());
                     let name = self.symbol_name()?;
                     if numeric {
@@ -595,7 +597,10 @@ impl<'a> TopParser for Parser<'a> {
     }
 }
 /// Discard input patterns while validating optional section layout clauses.
-fn discard_section(p: &mut Parser<'_>, out: &mut Vec<Command>) -> Result<bald_script_sections::Discard> {
+fn discard_section(
+    p: &mut Parser<'_>,
+    out: &mut Vec<Command>,
+) -> Result<bald_script_decls::Discard<bald_script_sections::InputSpec>> {
     let lld = p.st.lld;
     let mut only_input = |item| match item {
         SecCommand::Input(spec) => Ok(Some(spec)),
@@ -629,14 +634,14 @@ fn discard_section(p: &mut Parser<'_>, out: &mut Vec<Command>) -> Result<bald_sc
             section_trailer(p, &mut description)?;
         }
         p.eat(",");
-        return Ok(bald_script_sections::Discard { inputs: specs, phdrs: description.phdrs });
+        return Ok(bald_script_decls::Discard { specs, phdrs: description.phdrs });
     }
     p.pos = start;
     // Header/trailer grammar still applies; discarded layout fields have no
     // allocation or late undefined-symbol effects after parsing/folding.
     let description = p.output_section("/DISCARD/".into())?;
     let inputs = description.body.into_iter().filter_map(|item| only_input(item).transpose()).collect::<Result<_>>()?;
-    Ok(bald_script_sections::Discard { inputs, phdrs: description.phdrs })
+    Ok(bald_script_decls::Discard { specs: inputs, phdrs: description.phdrs })
 }
 /// The trailer of a section or OVERLAY: `>region`, `AT>region`, `:phdr`, `=fill`.
 fn section_trailer(p: &mut Parser<'_>, sec: &mut OutputSection) -> Result<()> {

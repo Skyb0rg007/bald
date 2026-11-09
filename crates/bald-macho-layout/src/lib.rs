@@ -170,9 +170,16 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
     // into each thread's TLS block, so anything sorted in between (e.g.
     // __thread_ptrs, a neighbour by name) would shift every later variable.
     //
+    // Preserve input order within these groups, as ld64.lld does for
+    // unranked sections; a name sort can push a valid n_sect beyond u8.
     // Every zerofill section still follows every non-zerofill one, as the
     // file-size computation requires: the only zerofill section in the
     // thread-local group is its last member.
+    let selector_anchor = opts
+        .header
+        .incremental
+        .then(|| out_secs.iter().rposition(|s| s.segname == "__DATA" && s.sectname == "__data"))
+        .flatten();
     let mut order: Vec<OutputSectionId> = (0..out_secs.len()).map(OutputSectionId::from_usize_unchecked).collect();
     order.sort_by_key(|&i| {
         let s = &out_secs[i.index()];
@@ -192,19 +199,13 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
             seg_rank(&s.segname),
             group,
             u32::from(ty == S_THREAD_LOCAL_ZEROFILL), // initialised before zerofill
+            if opts.header.incremental && s.sectname == "__objc_selrefs" {
+                (selector_anchor.unwrap_or(i.index()), 1u8)
+            } else {
+                (i.index(), 0)
+            },
         )
     });
-    // Incremental selector slots remain beside the data contribution;
-    // every other peer preserves its first input encounter order.
-    if opts.header.incremental
-        && let Some(selector) = order.iter().position(|&i| out_secs[i.index()].sectname == "__objc_selrefs")
-        && let Some(data) = order
-            .iter()
-            .position(|&i| out_secs[i.index()].segname == "__DATA" && out_secs[i.index()].sectname == "__data")
-    {
-        let section = order.remove(selector);
-        order.insert(if selector < data { data } else { data + 1 }, section);
-    }
 
     // __TEXT begins at the image base with the header and load commands at
     // its front, so the commands are sized first to know where code starts.

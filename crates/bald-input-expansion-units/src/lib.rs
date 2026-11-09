@@ -62,7 +62,58 @@ pub fn lazy_unit_at<'link>(
     (archive_name_len, rank): (u32, u32),
     archive_offset: Option<usize>,
 ) -> Result<RawInput<'link>> {
-    let scan = scan_member_retained(storage, name, data)?;
+    lazy_indexed_unit_at(storage, name, data, (archive_name_len, rank), archive_offset, None)
+}
+fn lazy_indexed_unit_at<'link>(
+    storage: &'link LinkStorage,
+    name: &'link str,
+    data: &'link [u8],
+    (archive_name_len, rank): (u32, u32),
+    archive_offset: Option<usize>,
+    indexed: Option<&[&'link [u8]]>,
+) -> Result<RawInput<'link>> {
+    let mut scan = scan_member_retained(storage, name, data)?;
+    if let Some(names) = indexed {
+        let definition = |symbol: &&bald_input_types::LazySym<'_>| {
+            matches!(
+                symbol,
+                bald_input_types::LazySym::Def(_)
+                    | bald_input_types::LazySym::StrongDef(_)
+                    | bald_input_types::LazySym::Common(_)
+            )
+        };
+        // GNU ar emits native definitions in symbol-table order. Correct,
+        // ordinary indexes need only this linear equality check, no sorting
+        // or per-definition lookup. Reordered/stale indexes take the cold path.
+        if !scan.symbols.iter().filter(definition).map(|symbol| symbol.name()).eq(names.iter().copied()) {
+            let mut names = names.to_vec();
+            names.sort_unstable();
+            let unindexed = |symbol: &bald_input_types::LazySym<'_>| {
+                definition(&symbol) && names.binary_search(&symbol.name()).is_err()
+            };
+            if scan.symbols.iter().any(unindexed) {
+                let symbols: Vec<_> =
+                    scan.symbols
+                        .iter()
+                        .map(|symbol| {
+                            if unindexed(symbol) {
+                                bald_input_types::LazySym::WeakUndef(symbol.name())
+                            } else {
+                                *symbol
+                            }
+                        })
+                        .collect();
+                scan.symbols = storage.with_arena(|arena| arena.copy_slice(&symbols));
+                scan.metadata = storage.with_arena(|arena| {
+                    let metadata = arena.copy_slice(scan.metadata);
+                    if let Some(first) = metadata.first_mut() {
+                        first.flags &= !bald_input_types::GsymMeta::PLAIN_NATIVE_MEMBER;
+                    }
+                    metadata
+                });
+            }
+        }
+    }
     if scan.is_lto {
         if let Some(offset) = archive_offset
             && bald_input_archive::lto::parts(name, archive_name_len as usize).is_none()

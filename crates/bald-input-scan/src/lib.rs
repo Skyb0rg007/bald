@@ -229,8 +229,9 @@ pub struct MemberScan<'link> {
 const _: [(); std::mem::size_of::<(&'static [LazySym<'static>], &'static [GsymMeta], bool, bool, bool, bool)>()] =
     [(); std::mem::size_of::<MemberScan<'static>>()];
 
+/// Compact IDs name table entries and string lengths, not physical file offsets.
 #[inline]
-fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
+pub fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
     if data.len() >= u32::MAX as usize {
         validate_large_object(name, data)?;
     }
@@ -241,13 +242,23 @@ fn validate_compact_object(name: &str, data: &[u8]) -> Result<()> {
 /// use compact IDs. Large sparse files need no widening or data copying.
 #[cold]
 #[inline(never)]
-pub fn validate_large_object(name: &str, data: &[u8]) -> Result<()> {
+fn validate_large_object(name: &str, data: &[u8]) -> Result<()> {
     let view = Elf64View::parse(data).map_err(|error| anyhow!("{name}: {error}"))?;
     let limit = u32::MAX as usize;
     anyhow::ensure!(view.section_count() <= limit, "{name}: too many ELF sections");
     for section in view.sections() {
+        // These payloads encode byte offsets/lengths rather than table ordinals.
+        let lto_symbols = view
+            .section_name_table()
+            .get(section.name_offset() as usize..)
+            .is_some_and(|name| name.starts_with(b".gnu.lto_.symtab"));
+        if section.section_type() == bald_elf_types::SHT_GROUP || lto_symbols {
+            anyhow::ensure!(section.size() < limit as u64, "{name}: ELF metadata table exceeds compact ID limits");
+        }
         let entry = match section.section_type() {
-            bald_elf_types::SHT_SYMTAB | bald_elf_types::SHT_RELA => std::mem::size_of::<Sym>(),
+            bald_elf_types::SHT_SYMTAB | bald_elf_types::SHT_DYNSYM | bald_elf_types::SHT_RELA => {
+                std::mem::size_of::<Sym>()
+            }
             bald_elf_types::SHT_REL => 16,
             bald_elf_types::SHT_CREL => 0,
             SHT_STRTAB => 1,

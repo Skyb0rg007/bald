@@ -1,5 +1,5 @@
 //! Archive expansion beside the object and lazy-member constructors.
-use crate::{eager_unit_at, lazy_unit_at};
+use crate::{eager_unit_at, lazy_indexed_unit_at};
 use anyhow::Result;
 use bald_error::implementation::integer_context as int_context;
 use bald_input_archive as archive;
@@ -21,8 +21,16 @@ pub fn expand<'link>(
     (source_path, position): (&Path, usize),
 ) -> Result<RawGroup<'link>> {
     let storage = input_context.storage();
-    let archive::ExpandedArchive { members, member_bytes, member_spans } =
-        archive::parse_archive_at_path_with_stats(input_context, path, source_path, data, thin, position)?;
+    let archive::ExpandedArchive { members, member_bytes, member_spans, index } =
+        archive::parse_archive_at_path_with_stats(
+            input_context,
+            path,
+            source_path,
+            data,
+            thin,
+            position,
+            !input_context.lld() && !whole_archive,
+        )?;
     if let Some(reports) = input_context.archive_reports() {
         reports.record(path, position, members.iter().map(|member| member.name));
     }
@@ -39,6 +47,21 @@ pub fn expand<'link>(
         .zip(member_spans.into_par_iter())
         .with_min_len(min_len)
         .map(|(member, (offset, _))| {
+            if index.as_ref().is_some_and(|index| index.names(offset).is_empty()) {
+                return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
+                    arena.boxed_borrowed(MemberUnit {
+                        grouped: grouped.into(),
+                        has_deplibs: false,
+                        name: member.name,
+                        archive_name_len,
+                        rank,
+                        read_until: rank.into(),
+                        data: member.data,
+                        syms: &[],
+                        meta: &[],
+                    })
+                })));
+            }
             let nonrel = member.data.starts_with(b"\x7fELF")
                 && member.data.get(16..18).is_some_and(|kind| {
                     if member.data[5] == bald_elf_types::ELFDATA2MSB { kind != [0, 1] } else { kind != [1, 0] }
@@ -72,7 +95,11 @@ pub fn expand<'link>(
                     dso.archive_mode = Some(static_mode);
                     return Ok(RawInput::Dso(dso));
                 }
-                eprintln!("bald: warning: archive member '{}' is neither ET_REL nor LLVM bitcode", member.name);
+            }
+            let foreign = nonrel || (!member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data));
+            let missing = thin && member.data.is_empty() && index.is_some();
+            if foreign && !missing && input_context.lld() && !(rlib && member.name.ends_with("(lib.rmeta)")) {
+                input_context.warn(format_args!("archive member '{}' is neither ET_REL nor LLVM bitcode", member.name));
             }
             if whole_archive && !nonrel {
                 let recorder = cache::CacheRecorder::disabled();
@@ -86,7 +113,28 @@ pub fn expand<'link>(
                     Some(offset),
                 );
             }
-            let foreign = nonrel || (!member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data));
+            if missing {
+                let names = index.as_ref().unwrap().names(offset);
+                let (syms, meta) = bald_input_scan::retain_summary(
+                    storage,
+                    storage.name_hash().keys(),
+                    names.len(),
+                    names.iter().copied().map(bald_input_types::LazySym::StrongDef),
+                );
+                return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
+                    arena.boxed_borrowed(MemberUnit {
+                        grouped: grouped.into(),
+                        has_deplibs: false,
+                        name: member.name,
+                        archive_name_len,
+                        rank,
+                        read_until: rank.into(),
+                        data: member.data,
+                        syms,
+                        meta,
+                    })
+                })));
+            }
             if foreign || (rlib && member.name.ends_with("(lib.rmeta)")) {
                 return Ok(RawInput::Member(storage.with_arena(|arena| unsafe {
                     arena.boxed_borrowed(MemberUnit {
@@ -102,7 +150,14 @@ pub fn expand<'link>(
                     })
                 })));
             }
-            let unit = lazy_unit_at(storage, member.name, member.data, (archive_name_len, rank), Some(offset))?;
+            let unit = lazy_indexed_unit_at(
+                storage,
+                member.name,
+                member.data,
+                (archive_name_len, rank),
+                Some(offset),
+                index.as_ref().map(|index| index.names(offset)),
+            )?;
             if grouped {
                 match &unit {
                     RawInput::Member(unit) => unit.grouped.store(true, std::sync::atomic::Ordering::Relaxed),

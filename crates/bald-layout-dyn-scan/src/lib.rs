@@ -32,7 +32,6 @@ pub struct ScanPre {
     pub per_file_got: Vec<ScanResult>,
     pub ifunc_exports: Vec<InputSymbolId>,
 }
-use bald_layout_gnu_got_exports::scan_exports;
 #[derive(Clone, Copy)]
 pub struct ScanPrepareOptions<'a> {
     pub memtag: bool,
@@ -276,7 +275,11 @@ pub fn scan_prepare(
                 }
                 Some(GlobalId::from_usize_unchecked(gidx))
             };
-            exports = scan_exports(&resolution.globals, classify, collect_ifuncs.then_some(&record_ifunc));
+            exports = bald_layout_gnu_got_exports::scan_exports(
+                &resolution.globals,
+                classify,
+                collect_ifuncs.then_some(&record_ifunc),
+            );
             if has_symver.load(Ordering::Relaxed) {
                 if lld_exports && !shared {
                     let defaults: FxHashSet<_> = exports
@@ -338,7 +341,11 @@ pub fn scan_prepare(
                     symver.map(|(version, default)| (version.to_vec(), default)),
                 ))
             };
-            let classified = scan_exports(&resolution.globals, classify, collect_ifuncs.then_some(&record_ifunc));
+            let classified = bald_layout_gnu_got_exports::scan_exports(
+                &resolution.globals,
+                classify,
+                collect_ifuncs.then_some(&record_ifunc),
+            );
             exports.reserve(classified.len());
             explicit_ver.reserve(classified.len().min(64));
             for (gidx, version, symver) in classified {
@@ -474,7 +481,7 @@ pub fn scan_prepare(
         } else {
             bald_dynamic::export_candidate_names(dsos, &needed.libraries)
                 .par_iter()
-                .map(|name| lookup_export(resolution, name, version_script, lld_exports))
+                .map(|name| lookup_export(resolution, name, version_script, lld_exports, dsos))
                 .collect()
         };
         for gidx in found.iter().copied().flatten() {

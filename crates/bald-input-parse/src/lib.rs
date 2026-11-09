@@ -100,9 +100,7 @@ fn require_object<'link>(parsed: ObjectParse<'link>) -> Result<&'link mut Object
 }
 fn parse_headers<'link>(storage: &'link LinkStorage, name: &str, data: &'link [u8]) -> Result<Headers<'link>> {
     let data = if elf32::needs_transcoding(data) { elf32::transcode(storage, name, data)? } else { data };
-    if data.len() >= u32::MAX as usize {
-        bald_input_scan::validate_large_object(name, data)?;
-    }
+    bald_input_scan::validate_compact_object(name, data)?;
     let view = match Elf64View::parse(data) {
         Ok(view) => view,
         Err(bald_elf64_view::Error::UnsupportedClass(_)) | Err(bald_elf64_view::Error::UnsupportedEncoding(_)) => {

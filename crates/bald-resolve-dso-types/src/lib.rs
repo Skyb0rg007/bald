@@ -99,7 +99,19 @@ pub fn finish(
     positions: (&[usize], &[usize], Option<&[u32]>),
     (lld, shared): (bool, bool),
     version_script: Option<&bald_version_script::VersionScript>,
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> anyhow::Result<()> {
+    finish_with_warnings(resolution, (files, discarded), libraries, positions, (lld, shared), version_script, None)
+}
+
+/// The driver supplies its warning sink; policy-only callers need no diagnostics.
+pub fn finish_with_warnings(
+    resolution: &mut Resolution<'_>,
+    (files, discarded): (&[FileRef<'_>], &[Option<Vec<bool>>]),
+    libraries: (&[SharedObject<'_>], &[SharedObject<'_>]),
+    positions: (&[usize], &[usize], Option<&[u32]>),
+    (lld, shared): (bool, bool),
+    version_script: Option<&bald_version_script::VersionScript>,
+    warning: Option<&dyn Fn(&str)>,
 ) -> anyhow::Result<()> {
     if resolution.has_common {
         bald_resolve_dso_commons::bind(
@@ -117,11 +129,39 @@ pub fn finish(
     if lld {
         return Ok(());
     }
-    apply(resolution, files, discarded, libraries, positions, shared, diagnostics)?;
+    allocate_shared_commons(resolution, libraries.0);
+    apply(resolution, files, discarded, libraries, positions, shared, warning)?;
     if !shared && let Some(script) = version_script {
         versions::filter(resolution, files, libraries, positions, script);
     }
     Ok(())
+}
+
+fn allocate_shared_commons(resolution: &mut Resolution<'_>, dsos: &[SharedObject<'_>]) {
+    let mut allocated = false;
+    for (index, dso) in dsos.iter().enumerate().filter(|(_, dso)| dso.has_common_definitions()) {
+        for (&name, symbol) in dso.defs.iter().filter(|(_, symbol)| symbol.is_common()) {
+            let Some(id) = resolution.lookup_idx(name) else { continue };
+            let global = &mut resolution.globals[id.index()];
+            if matches!(global.def, Definition::Dynamic { source, .. } if source.dso().is_some_and(|source| source.index() == index))
+            {
+                global.def = Definition::Common {
+                    size: symbol.size,
+                    align: symbol.value.max(1).checked_next_power_of_two().unwrap_or(1 << 63),
+                };
+                global.rank = RANK_COMMON;
+                if symbol.sym_type == STT_TLS {
+                    global.tls |= bald_resolve_types::TLS_COMMON;
+                }
+                resolution.has_common = true;
+                allocated = true;
+            }
+        }
+    }
+    if allocated {
+        let globals = &resolution.globals;
+        resolution.strong_dynamic_references.retain(|id| !matches!(globals[id.index()].def, Definition::Common { .. }));
+    }
 }
 
 /// Materialize the already shared export-lookup cache once. Only genuine
@@ -134,23 +174,21 @@ fn apply(
     (dsos, needed): (&[SharedObject<'_>], &[SharedObject<'_>]),
     (file_positions, dso_positions, arrivals): (&[usize], &[usize], Option<&[u32]>),
     shared: bool,
-    diagnostics: &bald_args_diagnostics::Diagnostics,
+    warning: Option<&dyn Fn(&str)>,
 ) -> anyhow::Result<()> {
     let libraries: Vec<_> = dsos.iter().chain(needed).collect();
-    // Ordinary objects precede their libraries. Only a library read before
-    // a regular definition can produce GNU's type-change warning.
+    // Shared output exports all its definitions; only TLS collisions
+    // between native or shared definitions need this policy pass there.
     let native_tls =
         shared && resolution.globals.iter().any(|global| global.tls & bald_resolve_types::TLS_REFERENCE != 0);
-    if shared && !native_tls && !libraries.iter().any(|library| library.has_tls_definitions) {
-        let last_regular = file_positions.iter().copied().max().unwrap_or(0);
-        let earlier_library = dsos.iter().enumerate().any(|(index, library)| {
-            !library.as_needed
-                && position(dso_positions.get(index).copied().unwrap_or(usize::MAX), arrivals)
-                    < position(last_regular, arrivals)
-        });
-        if diagnostics.silenced() || !earlier_library || !may_change_type(files, &libraries) {
-            return Ok(());
-        }
+    let diagnostic_replay = shared && warning.is_some() && {
+        let last = file_positions.iter().copied().map(|at| position(at, arrivals)).max().unwrap_or(0);
+        dsos.iter().enumerate().any(|(index, dso)| {
+            !dso.as_needed && position(dso_positions.get(index).copied().unwrap_or(usize::MAX), arrivals) < last
+        }) && may_change_type(files, &libraries)
+    };
+    if shared && !native_tls && !diagnostic_replay && !libraries.iter().any(|library| library.has_tls_definitions) {
+        return Ok(());
     }
     // Only actual default-version definitions need the extra single-@ key.
     // Ordinary objects skip both the name scan and auxiliary allocation.
@@ -168,18 +206,22 @@ fn apply(
             }
         }
     }
-    let (mut cache, regular) = lookups::collect(
-        dsos,
-        needed,
-        |name| resolution.lookup_idx(name),
-        |id| {
-            matches!(
-                resolution.globals[id.index()].def,
-                Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
-            )
-        },
-        versioned.then_some(&default_names),
-    );
+    let (mut cache, regular) = if shared {
+        (Vec::new(), diagnostic_replay)
+    } else {
+        lookups::collect(
+            dsos,
+            needed,
+            |name| resolution.lookup_idx(name),
+            |id| {
+                matches!(
+                    resolution.globals[id.index()].def,
+                    Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
+                )
+            },
+            versioned.then_some(&default_names),
+        )
+    };
     // Most DSO-heavy links only import these names. The lookup already proves
     // there is no regular definition/history to replay, and a single library
     // cannot have the cross-library TLS conflict checked below.
@@ -195,7 +237,13 @@ fn apply(
         for (ordinal, (&name, symbol)) in library.defs.iter().enumerate() {
             let tls_collision = symbol.sym_type == STT_TLS
                 && libraries.iter().any(|other| other.definition(name).is_some_and(|other| other.sym_type != STT_TLS));
-            let global = cache[offset + ordinal];
+            let global = if shared {
+                (diagnostic_replay || tls_collision || native_tls || symbol.sym_type == STT_TLS)
+                    .then(|| resolution.lookup_idx(name))
+                    .flatten()
+            } else {
+                cache[offset + ordinal]
+            };
             let native_tls_collision = global.is_some_and(|id| {
                 let global = &resolution.globals[id.index()];
                 matches!(global.def, Definition::Section(_))
@@ -435,17 +483,20 @@ fn apply(
                                 mismatch(candidate.name, &libraries[provider].name, files[file].name)
                             });
                         }
-                        if conflict(kind, symbol.sym_type) && !libraries[provider].as_needed {
-                            diagnostics.warn(format_args!(
+                        if rank == RANK_COMMON && visibility == 0 && libraries[provider].displaces_common(symbol) {
+                            continue;
+                        }
+                        if let Some(warning) = warning
+                            && !libraries[provider].as_needed
+                            && conflict(kind, symbol.sym_type)
+                        {
+                            warning(&format!(
                                 "type of symbol `{}' changed from {} to {} in {}",
                                 String::from_utf8_lossy(candidate.name),
                                 symbol.sym_type,
                                 kind,
                                 files[file].name
                             ));
-                        }
-                        if rank == RANK_COMMON && visibility == 0 && libraries[provider].displaces_common(symbol) {
-                            continue;
                         }
                         state = State::Regular {
                             kind,

@@ -856,13 +856,16 @@ fn lto_cache_paths_are_retained_and_last_option_wins() {
 }
 
 #[test]
-fn guard_modes_accumulate_and_can_be_disabled() {
+fn guard_modes_accumulate_within_the_last_option_and_can_be_disabled() {
     let args = ok(&["/GUARD:CF,EHCONT", "input.obj"]);
     assert!(args.pe.guard_cf && args.pe.guard_longjmp && args.pe.guard_ehcont);
     let args = ok(&["/GUARD:EHCONT", "input.obj"]);
     assert!(args.pe.guard_cf && args.pe.guard_ehcont && !args.pe.guard_longjmp);
-    let args = ok(&["/GUARD:CF,EHCONT", "/GUARD:NOEHCONT,NOLONGJMP", "input.obj"]);
+    let args = ok(&["/GUARD:CF,EHCONT,NOEHCONT,NOLONGJMP", "input.obj"]);
     assert!(args.pe.guard_cf && !args.pe.guard_longjmp && !args.pe.guard_ehcont);
+    // lld-link reads only the last /guard: option.
+    let args = ok(&["/GUARD:CF,EHCONT", "/GUARD:NOEHCONT,NOLONGJMP", "input.obj"]);
+    assert!(!args.pe.guard_cf && !args.pe.guard_longjmp && !args.pe.guard_ehcont);
     let args = ok(&["/GUARD:CF,EHCONT", "/GUARD:NO", "input.obj"]);
     assert!(!args.pe.guard_cf && !args.pe.guard_longjmp && !args.pe.guard_ehcont);
 }

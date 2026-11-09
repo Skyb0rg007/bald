@@ -83,11 +83,22 @@ pub fn search_paths(arch: Arch, sysroot: &str) -> Vec<String> {
     };
     let mut dirs: Vec<String> =
         ["/usr/local/lib/", "/lib/", "/usr/lib/"].iter().map(|prefix| format!("{prefix}{triple}")).collect();
+    if arch == Arch::X86_64 {
+        dirs.push("/usr/lib/x86_64-linux-gnu64".to_owned());
+    } else if arch == Arch::X86 {
+        dirs.push("/usr/lib/x86_64-linux-gnu32".to_owned());
+    }
     for prefix in ["/usr/local/lib", "/lib", "/usr/lib"] {
         dirs.extend(suffixes.iter().map(|suffix| format!("{prefix}{suffix}")));
     }
+    if arch == Arch::X86 {
+        dirs.push("/usr/lib/x86_64-linux-gnu".to_owned());
+    }
     dirs.extend(["/usr/local/lib", "/lib", "/usr/lib"].map(String::from));
     dirs.extend((suffixes.iter()).map(|suffix| format!("/usr/{triple}/lib{suffix}")));
+    if arch == Arch::X86 {
+        dirs.push("/usr/x86_64-linux-gnu/lib32".to_owned());
+    }
     dirs.push(format!("/usr/{triple}/lib"));
     dirs.into_iter().map(|dir| format!("{sysroot}{dir}")).collect()
 }

@@ -29,6 +29,9 @@ pub fn expand_shared_object<'link>(
         as_needed,
         context.lld(),
     )?;
+    if !context.lld() && !dso.has_section_headers() {
+        bail!("{path}: file in wrong format (no section headers)");
+    }
     if !context.lld() && dso.is_pie {
         bail!("cannot use executable file '{path}' as input to a link");
     }

@@ -267,31 +267,9 @@ pub enum Command {
     Assign(Assign),
     Output(Box<OutputSection>),
     /// `/DISCARD/ : { ... }`
-    Discard(Discard),
+    Discard(bald_script_decls::Discard<InputSpec>),
     /// `ASSERT(cond, "message");` between output sections.
     Assert(Expr, bald_script_name::Name),
-}
-/// A discarded description still carries program-header inheritance.
-#[derive(Clone, Debug, Default)]
-pub struct Discard {
-    pub inputs: Vec<InputSpec>,
-    pub phdrs: Vec<bald_script_name::Name>,
-}
-impl From<Vec<InputSpec>> for Discard {
-    fn from(inputs: Vec<InputSpec>) -> Self {
-        Self { inputs, phdrs: Vec::new() }
-    }
-}
-impl std::ops::Deref for Discard {
-    type Target = Vec<InputSpec>;
-    fn deref(&self) -> &Self::Target {
-        &self.inputs
-    }
-}
-impl std::ops::DerefMut for Discard {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.inputs
-    }
 }
 /// Where the script says an input section goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -561,6 +539,8 @@ impl Sections {
     pub fn claim_linker_made(&self, name: &[u8]) -> Option<Place<'_>> {
         let flags = bald_script_linker_made::input_flags(name)?;
         match self.claim(self.linker_file(), name, flags)? {
+            // GNU generated inputs have per-source names, never the pooled output's name.
+            Place::Discard if !self.lld && matches!(name, b".rela.dyn" | b".rel.dyn") => None,
             Place::Into { name: out, .. } if out == name || self.lld && !self.inserts.is_empty() => None,
             place => Some(place),
         }

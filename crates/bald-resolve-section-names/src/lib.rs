@@ -177,6 +177,28 @@ pub fn script_present(script: Option<&bald_script_sections::Sections>, name: &[u
     })
 }
 
+/// A marker's input spelling no longer names an output after script placement.
+/// Only requested marker names take this cold walk.
+pub fn renamed(files: &[FileRef<'_>], script: Option<&bald_script_sections::Sections>, name: &[u8]) -> bool {
+    let Some(script) = script else { return false };
+    let mut found = false;
+    for file in files {
+        for section in file
+            .sections
+            .iter()
+            .filter(|section| section.sh_flags & SHF_ALLOC != 0 && file.section_name(section) == name)
+        {
+            found = true;
+            if script.place(file.origin.source(file.name), name, section.sh_flags).is_none_or(
+                |place| matches!(place, bald_script_sections::Place::Into { name: output, .. } if output == name),
+            ) {
+                return false;
+            }
+        }
+    }
+    found
+}
+
 /// Encapsulation markers take the more restrictive of their requested and
 /// reference visibility, with default visibility imposing no restriction.
 pub fn marker_visibility(reference: u8, marker: u8) -> u8 {
