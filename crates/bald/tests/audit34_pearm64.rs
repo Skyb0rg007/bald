@@ -454,3 +454,52 @@ fn a34_pearm64_09_narrow_pseudo_relocation_warning_is_lld_text() {
         "{stderr}"
     );
 }
+
+/// The image COFF string table: its size field and each `(offset, string)`.
+fn string_table(image: &Path) -> (u32, Vec<(u32, String)>) {
+    let file = std::fs::read(image).unwrap();
+    let u32_at = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap());
+    let header = u32_at(0x3c) as usize + 4;
+    let start = u32_at(header + 8) as usize + 18 * u32_at(header + 12) as usize;
+    let size = u32_at(start);
+    let mut offset = 4;
+    let mut strings = Vec::new();
+    for text in file[start + 4..start + size as usize].split(|&b| b == 0) {
+        if !text.is_empty() {
+            strings.push((offset, String::from_utf8_lossy(text).into_owned()));
+        }
+        offset += text.len() as u32 + 1;
+    }
+    (size, strings)
+}
+
+/// Severity: wrong-output (image string-table layout and size).
+/// Reference: LLD 23 builds the image COFF string table (MinGW,
+/// `/debug:dwarf`, `/debug:symtab`) with LLVM's `StringTableBuilder`,
+/// which merges a name that is a suffix of another into it and orders the
+/// strings by reversed name. Repro: `ld.lld -m arm64pe tm.o` with
+/// external `abc_longname1`, `c_longname1`, `zzzzzzzzzzz`, `aaaaaaaaaaaaa`
+/// and `mainCRTStartup`: LLD 23 string table 59 bytes (`zzzzzzzzzzz`,
+/// `mainCRTStartup`, `aaaaaaaaaaaaa`, `abc_longname1`, with `c_longname1`
+/// pointing 2 bytes into `abc_longname1`); bald 71 bytes, one string per
+/// symbol in symbol order. Machine-independent; A34-LLDLINKOPTS-12 fixed
+/// only the section names' place.
+/// Offender: crates/bald-pe-coff-symtab/src/lib.rs `append`.
+#[test]
+fn a34_pearm64_12_image_string_table_merges_tails() {
+    if !tools() {
+        return;
+    }
+    let dir = scratch("12");
+    let object = assemble(
+        &dir,
+        "tm",
+        ".text\n.p2align 2\n.globl mainCRTStartup\nmainCRTStartup: ret\n.globl abc_longname1\nabc_longname1: ret\n\
+         .globl c_longname1\nc_longname1: ret\n.globl zzzzzzzzzzz\nzzzzzzzzzzz: ret\n\
+         .globl aaaaaaaaaaaaa\naaaaaaaaaaaaa: ret\n",
+    );
+    let out = ld_lld(&dir, &[&object, "-o", "tm.exe"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let (size, strings) = string_table(&dir.join("tm.exe"));
+    assert_eq!(size, 59, "LLD 23 tail-merges c_longname1 into abc_longname1: {strings:?}");
+}
