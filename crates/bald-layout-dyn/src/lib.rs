@@ -508,13 +508,16 @@ pub fn build_dynamic_shape(
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
         || matches!(opts.script, Some(s) if !opts.output.lld || s.insert().is_none());
-    let got_sec = if bald_layout_dyn_got::tls_only_empty_got(
-        files,
-        &got,
-        access.get(),
-        (opts.output.arch, dyn_info.is_none()),
-        |fi, si| placements[fi][si].out_sec.output_section().is_some(),
-    )? {
+    // LLD retains an empty address GOT's alignment after relaxation; only
+    // its TLS-only GOT disappears. GNU drops either unused kind.
+    let got_sec = if (!opts.output.lld || got.no_relaxable_addresses)
+        && bald_layout_dyn_got::tls_only_empty_got(
+            files,
+            &got,
+            access.get(),
+            (opts.output.arch, dyn_info.is_none()),
+            |fi, si| placements[fi][si].out_sec.output_section().is_some(),
+        )? {
         None
     } else {
         configure_got_section(
