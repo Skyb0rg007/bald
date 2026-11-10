@@ -182,6 +182,18 @@ fn run(
     let pre_fork_usage: Option<bald_timing::Usage> = None;
 
     let arena_counter = capture_resources.then(|| std::sync::Arc::new(bald_arena_counter::ArenaCounter::new()));
+    // The link before this one may still be writing the cache and the copy
+    // of its output this one would patch.
+    let cache_file = match &cache_mode {
+        bald_env::CacheMode::Disabled => None,
+        bald_env::CacheMode::Default => bald_env::default_cache_path(&parsed.common.output),
+        bald_env::CacheMode::Path(path) => Some(path.clone()),
+    };
+    if let Some(waited) = cache_file.as_deref().and_then(bald_teardown_marker::wait)
+        && parsed.common.stats
+    {
+        eprintln!("bald: waited {:.3} ms for the previous link's teardown", waited.as_secs_f64() * 1e3);
+    }
     // Fork before any threads exist: the parent returns to the build system
     // the moment the output is written; teardown happens in the child.
     let done_fd = if parsed.common.fork { subprocess::fork_early_exit(&parsed.common.output) } else { None };
@@ -646,6 +658,10 @@ fn run(
                     input_context.record_cached_dependencies();
                 }
                 let dependencies = input_context.dependencies();
+                // Marked before the build is released, and so can link again.
+                let tearing_down = done_fd.and(cache_handles.commit().cache_path()).and_then(|cache| {
+                    bald_teardown_marker::hold(cache, std::fs::metadata(&parsed.common.output).ok()?.len())
+                });
                 let completion = bald_link_outcome::complete_link(
                     cache_handles.commit(),
                     &diagnostics,
@@ -688,15 +704,25 @@ fn run(
                 for p in committed.take_superseded() {
                     bald_link_outcome::remove_file_after_success(&p);
                 }
-                // Retain after the cache records the output for rustc's next link.
+                // Retain after the cache settles the output for rustc's next link.
+                let mut retain: Option<Box<dyn FnOnce() + Send>> = None;
                 if elf_input
                     && let Some(cache) = cache_handles.commit().cache_path()
                     && bald_output_retain::driven_by_rustc(direct_input_paths(&parsed.common.inputs))
                 {
                     let (output, cache) = (parsed.common.output.to_path_buf(), cache.to_owned());
-                    input_context.defer(move |context| {
-                        bald_output_retain::digest::retain_recorded(context, &output, &cache);
-                    });
+                    if done_fd.is_some() {
+                        let seal = bald_input_cache_state::published_seal(input_context.cache_read(), &output);
+                        let unwritten = bald_input_cache_state::output_digests(input_context.cache_read())
+                            .map_or_else(Vec::new, |digests| digests.unwritten().to_vec());
+                        retain = Some(Box::new(move || {
+                            bald_output_retain::retain_sealed(&output, &cache, seal, &unwritten);
+                        }));
+                    } else {
+                        input_context.defer(move |context| {
+                            bald_output_retain::digest::retain_recorded(context, &output, &cache);
+                        });
+                    }
                 }
                 if let Err(error) = strategy.finish(
                     cache_handles.commit(),
@@ -704,9 +730,11 @@ fn run(
                     || direct_input_paths(&parsed.common.inputs).collect(),
                     dependencies,
                     done_fd.is_none(),
+                    retain,
                 ) {
                     bald_link_outcome::report_boundary_error(color, ErrorKind::InternalInvariant, error);
                 }
+                drop(tearing_down);
                 if elf_input {
                     let workers = pool::threads(worker_environment, parsed.common.threads);
                     // A quick exit discards the inputs' pages together with its

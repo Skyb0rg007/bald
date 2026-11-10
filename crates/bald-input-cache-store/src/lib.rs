@@ -599,7 +599,7 @@ fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground
     bald_input_cache_format::seal_notes(&mut *buf)
         .ok_or_else(|| std::io::Error::other("cache notes cannot be sealed"))?;
     let mut path_cursor = paths_off;
-    for (i, ((r, plan), blob)) in records.iter().zip(&plans).zip(&blobs).enumerate() {
+    for (i, (r, plan)) in records.iter().zip(&plans).enumerate() {
         CacheEntryRecord {
             path_offset: path_cursor,
             path_len: r.path.len(),
@@ -628,26 +628,53 @@ fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground
         cache_range_mut(&mut *buf, path_cursor, r.path.len())?.copy_from_slice(r.path.as_bytes());
         path_cursor =
             path_cursor.checked_add(r.path.len()).ok_or_else(|| std::io::Error::other("cache path cursor overflow"))?;
-        for (offset, bytes) in [
-            (plan.meta, bytemuck::cast_slice::<_, u8>(r.meta)),
-            (plan.sig, bytemuck::cast_slice(r.sig)),
-            (plan.seclens, bytemuck::cast_slice(r.seclens)),
-        ] {
-            cache_range_mut(&mut *buf, offset, bytes.len())?.copy_from_slice(bytes);
-        }
-        if let Some(gc_plan) = plan.gc_plan {
-            gc_plan
-                .encode_into(cache_range_mut(&mut *buf, plan.gc, plan.gc_len)?)
-                .ok_or_else(|| std::io::Error::other("GC cache write diverged from its plan"))?;
-        }
-        plan.mergescan_plan
-            .encode_into(cache_range_mut(&mut *buf, plan.mergescan, plan.mergescan_len)?)
-            .ok_or_else(|| std::io::Error::other("merge-scan cache write diverged from its plan"))?;
-        if let Some(blob) = blob {
-            blob.encode_into(r, geometry, cache_range_mut(&mut *buf, plan.patch, plan.patch_len)?)
-                .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
-        }
     }
+    // Each record's tables fill their own stretch of the image, one after
+    // another: a debug link has gigabytes of them, which one thread took
+    // 0.6 s to copy while the next link waited for this cache.
+    let mut stretches = Vec::with_capacity(count);
+    let mut rest = cache_range_mut(&mut *buf, 0, notes_off)?;
+    for (i, plan) in plans.iter().enumerate().rev() {
+        let (head, stretch) = rest
+            .split_at_mut_checked(plan.meta)
+            .ok_or_else(|| std::io::Error::other("cache record tables out of order"))?;
+        rest = head;
+        stretches.push((i, plan.meta, std::sync::Mutex::new(Some(stretch))));
+    }
+    let filled = parallel_map(
+        threads,
+        &stretches,
+        |&(i, _, _)| plans[i].patch_len + plans[i].mergescan_len,
+        |(i, base, stretch)| -> std::io::Result<()> {
+            let (r, plan, blob) = (&records[*i], &plans[*i], &blobs[*i]);
+            let mut stretch = stretch.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let stretch = stretch.take().ok_or_else(|| std::io::Error::other("cache record filled twice"))?;
+            let at = |offset: usize| {
+                offset.checked_sub(*base).ok_or_else(|| std::io::Error::other("cache table before its record"))
+            };
+            for (offset, bytes) in [
+                (plan.meta, bytemuck::cast_slice::<_, u8>(r.meta)),
+                (plan.sig, bytemuck::cast_slice(r.sig)),
+                (plan.seclens, bytemuck::cast_slice(r.seclens)),
+            ] {
+                cache_range_mut(&mut *stretch, at(offset)?, bytes.len())?.copy_from_slice(bytes);
+            }
+            if let Some(gc_plan) = plan.gc_plan {
+                gc_plan
+                    .encode_into(cache_range_mut(&mut *stretch, at(plan.gc)?, plan.gc_len)?)
+                    .ok_or_else(|| std::io::Error::other("GC cache write diverged from its plan"))?;
+            }
+            plan.mergescan_plan
+                .encode_into(cache_range_mut(&mut *stretch, at(plan.mergescan)?, plan.mergescan_len)?)
+                .ok_or_else(|| std::io::Error::other("merge-scan cache write diverged from its plan"))?;
+            if let Some(blob) = blob {
+                blob.encode_into(r, geometry, cache_range_mut(&mut *stretch, at(plan.patch)?, plan.patch_len)?)
+                    .ok_or_else(|| std::io::Error::other("patch cache write diverged from its plan"))?;
+            }
+            Ok(())
+        },
+    );
+    filled.into_iter().collect::<std::io::Result<()>>()?;
     let key_seed = bald_input_cache_check::key_check(name_hash_keys.words());
     for i in 0..count {
         CacheEntryRecord::seal_at(&mut *buf, i, Some(key_seed))

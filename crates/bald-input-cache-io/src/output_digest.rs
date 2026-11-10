@@ -26,6 +26,8 @@ pub struct OutputDigests {
     released: OnceLock<Option<OutputDigest>>,
     /// The size and chunk partials of the output `matches` proved.
     verified: OnceLock<(u64, Vec<DigestPartial>)>,
+    /// File ranges a full link left unwritten, ascending: they read as zeros.
+    unwritten: OnceLock<Vec<(u64, u64)>>,
 }
 
 impl OutputDigests {
@@ -36,6 +38,15 @@ impl OutputDigests {
     pub fn retained(&self, size: u64) -> Option<OutputDigest> {
         let &(written, digest) = self.retained.get()?;
         (size == written).then_some(digest)
+    }
+
+    /// Note the ranges of the output a full link wrote nothing to (an
+    /// `--incremental` link's room): a copy of the output need not hold them.
+    pub fn record_unwritten(&self, ranges: Vec<(u64, u64)>) {
+        let _ = self.unwritten.set(ranges);
+    }
+    pub fn unwritten(&self) -> &[(u64, u64)] {
+        self.unwritten.get().map_or(&[], Vec::as_slice)
     }
 
     /// Request an explicit output-content seal even on fine timestamp hosts.

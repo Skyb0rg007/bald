@@ -1455,6 +1455,15 @@ their own sections below.
 
 ### Parse cache and incremental relinking
 
+- **Linking again at once.** A forked link returns to its build when the
+  output is written and writes its cache afterwards, with the copy of the
+  output a rustc-driven relink patches. For an output of 32 MiB or more it
+  marks that time with `<cache>.busy`, a file it locks and removes when it
+  is done. A link that finds the mark locked waits for it, at most a
+  millisecond per MiB of that output (50 ms to 5 s), which is about what a
+  full link of it would take; without the wait it would find no cache, link
+  in full, and leave the link after it the same. A mark whose process died
+  is not locked and is not waited for.
 - **Parse cache.** `<output>.bald-cache` stores validated parse-derived
   tables. `BALD_CACHE=0` disables reuse; `BALD_CACHE=/path/out.cache` keeps
   the cache at that path instead. One cache describes one output: outputs

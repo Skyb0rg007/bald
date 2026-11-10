@@ -9722,6 +9722,7 @@ dependencies = [
  "bald-script-types",
  "bald-special-output",
  "bald-subprocess",
+ "bald-teardown-marker",
  "bald-timing",
 ]
 
@@ -16426,6 +16427,15 @@ dependencies = [
  "bald-locale-fnmatch",
  "memchr",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-teardown-marker"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "libc",
+ "tempfile",
 ]
 
 [[package]]

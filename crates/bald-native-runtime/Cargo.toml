@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-teardown-marker = { path = "../bald-teardown-marker" }
 bald-lto-index = { path = "../bald-lto-index" }
 bald-lto-process = { path = "../bald-lto-process" }
 bald-cache-path-policy = { path = "../bald-cache-path-policy" }

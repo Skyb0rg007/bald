@@ -14,7 +14,7 @@ pub fn retain_recorded(context: &bald_input_load::InputContext<'_>, output: &Pat
             let kept = super::path_beside(cache);
             if !bald_retained_build_id::refresh(output, &kept, expected) {
                 bald_retained_build_id::invalidate(&kept);
-                super::keep(output, &kept, seal);
+                super::keep(output, &kept, seal, &[]);
                 bald_retained_build_id::remember(output, &kept, expected);
             }
         });
@@ -22,5 +22,5 @@ pub fn retain_recorded(context: &bald_input_load::InputContext<'_>, output: &Pat
     }
     #[cfg(not(target_os = "linux"))]
     let _ = context;
-    super::keep(output, &super::path_beside(cache), seal);
+    super::keep(output, &super::path_beside(cache), seal, &[]);
 }

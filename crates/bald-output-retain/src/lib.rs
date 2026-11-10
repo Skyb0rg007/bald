@@ -46,15 +46,15 @@ fn clone(from: &Path, to: &Path) -> bool {
 
 #[cfg(target_os = "linux")]
 fn clone(from: &Path, to: &Path) -> bool {
-    clone_sealed(from, to, None)
+    clone_sealed(from, to, None, &[])
 }
 
 /// An independent copy keeping the source's modification time: the kept
 /// copy's own stamp then guards it like any other. `seal` is the content
 /// seal the link that released `from` published for it.
 #[cfg(target_os = "linux")]
-fn clone_sealed(from: &Path, to: &Path, seal: Option<CacheOutputIdentity>) -> bool {
-    let copied = linux::copy(from, to, seal);
+fn clone_sealed(from: &Path, to: &Path, seal: Option<CacheOutputIdentity>, unwritten: &[(u64, u64)]) -> bool {
+    let copied = linux::copy(from, to, seal, unwritten);
     if copied.is_err() {
         let _ = std::fs::remove_file(to);
     }
@@ -63,7 +63,7 @@ fn clone_sealed(from: &Path, to: &Path, seal: Option<CacheOutputIdentity>) -> bo
 
 /// Only Linux captures a published seal; elsewhere the copy needs none.
 #[cfg(not(target_os = "linux"))]
-fn clone_sealed(from: &Path, to: &Path, _seal: Option<CacheOutputIdentity>) -> bool {
+fn clone_sealed(from: &Path, to: &Path, _seal: Option<CacheOutputIdentity>, _unwritten: &[(u64, u64)]) -> bool {
     clone(from, to)
 }
 
@@ -104,7 +104,7 @@ fn stamp_path(kept: &Path) -> PathBuf {
 }
 
 /// Copy `output` to `kept` and record the copy's stamp beside it.
-fn keep(output: &Path, kept: &Path, seal: Option<CacheOutputIdentity>) {
+fn keep(output: &Path, kept: &Path, seal: Option<CacheOutputIdentity>, unwritten: &[(u64, u64)]) {
     // A null link leaves the output, or the copy restored from `kept`, as
     // it was; only Windows' hard link is free to remake.
     let identity = |path: &Path| bald_input_cache_io::stat_path(path).map(|(_, id)| (id.size, id.mtime_ns));
@@ -114,7 +114,7 @@ fn keep(output: &Path, kept: &Path, seal: Option<CacheOutputIdentity>) {
     let stamp_at = stamp_path(kept);
     let _ = std::fs::remove_file(&stamp_at);
     let _ = std::fs::remove_file(kept);
-    if clone_sealed(output, kept, seal)
+    if clone_sealed(output, kept, seal, unwritten)
         && !cfg!(windows)
         && stamp(kept).is_none_or(|bytes| std::fs::write(&stamp_at, bytes).is_err())
     {
@@ -135,7 +135,14 @@ fn intact(kept: &Path) -> bool {
 /// Keep a copy of `output` beside `cache`, replacing any older one. Where
 /// a copy would cost a full write, there is none.
 pub fn retain(output: &Path, cache: &Path) {
-    keep(output, &path_beside(cache), None);
+    keep(output, &path_beside(cache), None, &[]);
+}
+
+/// [`digest::retain_recorded`] as a forked link's teardown does it, with the
+/// seal already read: the copy can then run beside the cache's writing.
+/// `unwritten` are ranges the link left unwritten in the output, ascending.
+pub fn retain_sealed(output: &Path, cache: &Path, seal: Option<CacheOutputIdentity>, unwritten: &[(u64, u64)]) {
+    keep(output, &path_beside(cache), seal, unwritten);
 }
 
 /// Capture a content-hash build ID before releasing rustc/Cargo. A later hard
@@ -219,7 +226,7 @@ pub fn forget(cache: &Path) {
 
 /// Keep a copy of a side output, such as a PDB, beside `cache` under `suffix`.
 pub fn retain_side(output: &Path, cache: &Path, suffix: &str) {
-    keep(output, &bald_input_cache_io::side_file(cache, suffix), None);
+    keep(output, &bald_input_cache_io::side_file(cache, suffix), None, &[]);
 }
 
 /// Put a side output's kept copy back at `output` if it is gone. The caller

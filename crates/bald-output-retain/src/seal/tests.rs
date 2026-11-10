@@ -19,7 +19,7 @@ fn cargo_uplifts_retain_exact_bytes_but_same_mtime_edits_cannot() {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::hard_link(&source, dir.path().join(format!("cargo-{len}"))).unwrap();
         let cache = dir.path().join(format!("cache-{len}"));
-        crate::keep(&source, &crate::path_beside(&cache), Some(seal));
+        crate::keep(&source, &crate::path_beside(&cache), Some(seal), &[]);
         assert_eq!(std::fs::read(crate::path_beside(&cache)).unwrap(), bytes);
         let id_only = dir.path().join(format!("bad-id-{len}"));
         let mut changed_id = bytes.clone();
@@ -38,7 +38,7 @@ fn cargo_uplifts_retain_exact_bytes_but_same_mtime_edits_cannot() {
         std::fs::copy(&source, &corrupt).unwrap();
         assert!(!verifies(&before, &writer.metadata().unwrap(), &File::open(&corrupt).unwrap(), Some(seal)));
         let rejected = dir.path().join(format!("rejected-{len}"));
-        crate::keep(&source, &crate::path_beside(&rejected), Some(seal));
+        crate::keep(&source, &crate::path_beside(&rejected), Some(seal), &[]);
         assert!(!crate::path_beside(&rejected).exists());
         assert_eq!(std::fs::read(crate::path_beside(&cache)).unwrap(), bytes);
     }

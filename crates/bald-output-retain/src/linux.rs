@@ -8,7 +8,33 @@ use std::path::Path;
 const SPARSE_ABOVE: u64 = 16 << 20;
 
 /// Copy `from` to `to`; `expected` is the seal its link published for it.
-pub(super) fn copy(from: &Path, to: &Path, expected: Option<CacheOutputIdentity>) -> io::Result<()> {
+/// `extents` without the page-whole parts of `unwritten`, ascending ranges
+/// the source holds only zeros in: the copy leaves them as holes.
+fn written(extents: Vec<(u64, u64)>, unwritten: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut kept = Vec::with_capacity(extents.len() + unwritten.len());
+    for (mut start, end) in extents {
+        for &(from, to) in unwritten {
+            let (from, to) = (from.next_multiple_of(4096), to & !4095);
+            if from < to && from < end && start < to {
+                if start < from {
+                    kept.push((start, from));
+                }
+                start = to;
+            }
+        }
+        if start < end {
+            kept.push((start, end));
+        }
+    }
+    kept
+}
+
+pub(super) fn copy(
+    from: &Path,
+    to: &Path,
+    expected: Option<CacheOutputIdentity>,
+    unwritten: &[(u64, u64)],
+) -> io::Result<()> {
     let source = File::open(from)?;
     let before = source.metadata()?;
     let modified = before.modified()?;
@@ -19,7 +45,7 @@ pub(super) fn copy(from: &Path, to: &Path, expected: Option<CacheOutputIdentity>
         return Ok(());
     }
     let len = before.len();
-    let extents = data_extents(&source, len);
+    let extents = written(data_extents(&source, len), unwritten);
     if expected.is_none() && extents.as_slice() == [(0, len)] {
         std::fs::copy(from, to)?;
         verify(&source, &File::open(to)?, &before, expected)?;
@@ -31,6 +57,8 @@ pub(super) fn copy(from: &Path, to: &Path, expected: Option<CacheOutputIdentity>
         // SAFETY: FICLONE takes two valid file descriptors and no pointers.
         let cloned = unsafe { libc::ioctl(destination.as_raw_fd(), libc::FICLONE, source.as_raw_fd()) == 0 };
         if !cloned {
+            // One thread: buffered writes to one file take its lock in turn,
+            // and four threads copied no faster.
             for &(start, end) in &extents {
                 copy_extent(&source, destination, start, end)?;
             }
@@ -157,7 +185,7 @@ mod tests {
         file.set_modified(modified).unwrap();
         let peer = directory.path().join("cargo-peer");
         std::fs::hard_link(&source, &peer).unwrap();
-        copy(&source, &destination, None).unwrap();
+        copy(&source, &destination, None, &[]).unwrap();
         let kept = std::fs::metadata(&destination).unwrap();
         assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&destination).unwrap());
         assert_eq!(kept.len(), len);
@@ -177,12 +205,30 @@ mod tests {
     }
 
     #[test]
+    fn unwritten_ranges_become_holes_and_read_as_the_source_does() {
+        use super::written;
+        assert_eq!(written(vec![(0, 100_000)], &[(5000, 20_000), (90_000, 200_000)]), [(0, 8192), (16384, 90112)]);
+        assert_eq!(written(vec![(0, 4096), (8192, 12288)], &[(0, 16384)]), []);
+        assert_eq!(written(vec![(100, 200)], &[(300, 9000), (1, 5000)]), [(100, 200)]);
+        let directory = tempfile::tempdir().unwrap();
+        let (source, destination) = (directory.path().join("output"), directory.path().join("kept"));
+        let len = 32u64 << 20;
+        let mut bytes = vec![7u8; len as usize];
+        let room = (3u64 << 20) + 17..(29u64 << 20) + 5;
+        bytes[room.start as usize..room.end as usize].fill(0);
+        std::fs::write(&source, &bytes).unwrap();
+        copy(&source, &destination, None, &[(room.start, room.end)]).unwrap();
+        assert!(std::fs::read(&destination).unwrap() == bytes);
+        assert!(std::fs::metadata(&destination).unwrap().blocks() * 512 < len / 2);
+    }
+
+    #[test]
     fn an_all_hole_output_retains_its_logical_length() {
         let directory = tempfile::tempdir().unwrap();
         let source = directory.path().join("holes");
         let destination = directory.path().join("kept");
         File::create(&source).unwrap().set_len(20 << 20).unwrap();
-        copy(&source, &destination, None).unwrap();
+        copy(&source, &destination, None, &[]).unwrap();
         assert_eq!(std::fs::read(&source).unwrap(), std::fs::read(&destination).unwrap());
     }
 
@@ -236,7 +282,7 @@ mod tests {
         if extents.iter().map(|&(start, end)| end - start).sum::<u64>() > 64 << 20 {
             return;
         }
-        copy(&source, &destination, None).unwrap();
+        copy(&source, &destination, None, &[]).unwrap();
         let kept = File::open(destination).unwrap();
         assert_eq!(kept.metadata().unwrap().len(), offset + 8192);
         let mut bytes = [0; 11];

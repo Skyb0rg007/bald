@@ -206,11 +206,14 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         .is_some_and(|state| state.section.is_some());
     let early_digest_discard = hash_id && mode.streaming_write() && !image_edits.outside_code() && !auth_edits;
     // An `--incremental` link's room after its debug sections is a hole.
-    let rooms = if hash_id && layout.image.incremental {
+    let rooms = if layout.image.incremental {
         bald_layout_unloaded::rooms(&layout.sections.outsecs, &layout.sections.order, symtab_off)
     } else {
         Vec::new()
     };
+    if let Some(digests) = cache::output_digests(cache.read()).filter(|_| !rooms.is_empty()) {
+        digests.record_unwritten(rooms.clone());
+    }
     let zero_chunks = bald_output_digest::whole_chunks(&rooms, boundary_chunk);
     let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard {
         (0..boundary_chunk).map(|_| std::sync::Mutex::new(None)).collect()

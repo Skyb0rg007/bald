@@ -311,6 +311,7 @@ impl<'link> Strategy<'link> {
         direct_inputs: impl FnOnce() -> Vec<&'a str>,
         dependencies: Vec<PathBuf>,
         foreground: bool,
+        beside: Option<Box<dyn FnOnce() + Send + 'a>>,
     ) -> Result<(), bald_cache_metadata_types::CacheInvariantError> {
         if self.work == 0 && self.history.is_some() {
             self.work = initial_work(cache).unwrap_or(0);
@@ -328,11 +329,27 @@ impl<'link> Strategy<'link> {
             Ok(finalized) => {
                 if self.route.cold() {
                     let _ = bald_relink_null::publish::publish(finalized);
+                    beside.into_iter().for_each(|job| job());
                 } else {
-                    bald_input_cache_store::persist_best_effort(
-                        finalized.with_dependency_order(dependencies),
-                        foreground,
-                    );
+                    // `beside` copies the output for the next link, which
+                    // can find neither the copy nor the cache until both are
+                    // done: a large link's took seconds one after the other.
+                    // The copy carries the output's times, which a full link
+                    // settles as the cache starts to record them.
+                    if beside.is_some()
+                        && !bald_input_cache_state::fast_relink_committed(cache.read())
+                        && let Some(output) = cache.output_path()
+                    {
+                        let _ = bald_input_cache_store::output_identity(cache, output);
+                    }
+                    std::thread::scope(|scope| {
+                        let copying = beside.map(|job| scope.spawn(job));
+                        bald_input_cache_store::persist_best_effort(
+                            finalized.with_dependency_order(dependencies),
+                            foreground,
+                        );
+                        copying.into_iter().for_each(|copy| drop(copy.join()));
+                    });
                 }
                 Ok(())
             }
