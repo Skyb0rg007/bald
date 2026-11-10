@@ -8,17 +8,15 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 /// built-in rank path without looking up virtual statements.
 pub fn sort(outsecs: &[OutputSection], order: &mut [OutputSectionId], lld: bool, insert: bool, machine: u16) {
     if !lld && insert {
+        let arch = bald_elf_types::Arch::from_machine(machine);
         order.sort_by_key(|&id| {
             let section = &outsecs[id];
             let key = key_for(section, lld, machine);
             let statement =
-                if section.name.as_ref() == b".sbss" && section.script_index().is_none() && key == (40 * 4, true, 1) {
-                    // On backends without a small-BSS statement this is an
-                    // ordinary NOBITS orphan, following .bss in encounter order.
-                    bald_layout_insert_contract::default_order(b".bss", section.flags, section.sh_type)
-                } else {
-                    bald_layout_insert_contract::default_order(&section.name, section.flags, section.sh_type)
-                };
+                arch.and_then(|arch| bald_layout_insert_contract::bounds::orphan_host(section, arch)).map_or_else(
+                    || bald_layout_insert_contract::default_order(&section.name, section.flags, section.sh_type),
+                    |host| bald_layout_insert_contract::default_order(host, section.flags, section.sh_type),
+                );
             (section.flags & SHF_ALLOC == 0, statement, key)
         });
     } else {

@@ -1,5 +1,9 @@
 # Audit 34 — EHRUN (C++ exceptions and unwinding at run time)
 
+Repair status (2026-11-10): the round-15 findings below are repaired; see
+[repair details and validation](round15-repairs.md). Table statuses describe
+the discovery baseline. Earlier-round findings remain separately tracked.
+
 Round 15 strict criteria (Round 10 rules): only (A) wrong run-time behaviour,
 (B) linker crash, (C) output a real consumer rejects, (D) valid link refused.
 

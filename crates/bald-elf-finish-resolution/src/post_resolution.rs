@@ -305,9 +305,12 @@ pub fn icf_needs_alignment(files: &[FileRef<'_>], folds: &[SectionFold]) -> bool
 
 /// Raise the retained first member's alignment without changing its identity.
 /// Only files with a stricter folded member receive copied section headers.
-pub fn align_icf_members<'link>(files: &mut [FileRef<'link>], folds: &[SectionFold], enabled: bool) {
+/// Returns whether a merge section's alignment changed: only that can
+/// stale the pre-layout's merge-string prescan, since classification reads
+/// no alignment.
+pub fn align_icf_members<'link>(files: &mut [FileRef<'link>], folds: &[SectionFold], enabled: bool) -> bool {
     if !enabled {
-        return;
+        return false;
     }
     // Every fold reads two cold section headers, and few are stricter than
     // the member kept: find those in parallel (Chrome release: 10 ms serial).
@@ -324,6 +327,9 @@ pub fn align_icf_members<'link>(files: &mut [FileRef<'link>], folds: &[SectionFo
             })
             .collect()
     };
+    let merge = stricter.iter().any(|(kept, _)| {
+        files[kept.file().index()].sections[kept.section().index()].sh_flags & bald_elf_types::SHF_MERGE != 0
+    });
     let mut changes = rustc_hash::FxHashMap::default();
     for (kept, align) in stricter {
         let headers =
@@ -337,4 +343,5 @@ pub fn align_icf_members<'link>(files: &mut [FileRef<'link>], folds: &[SectionFo
         object.sections = unsafe { file.storage.retain_borrowed(headers) }.as_slice();
         files[index] = unsafe { file.storage.retain_borrowed(object) };
     }
+    merge
 }

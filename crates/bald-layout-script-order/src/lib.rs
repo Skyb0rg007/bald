@@ -329,7 +329,7 @@ pub fn order_keys(
 /// INSERT moves its own commands, in turn, as GNU ld applies them.
 pub fn insert_order(
     sc: &Sections,
-    arch: Arch,
+    (arch, separate_code): (Arch, bool),
     outsecs: &[OutputSection],
     order: &mut Vec<OutputSectionId>,
 ) -> anyhow::Result<()> {
@@ -364,7 +364,15 @@ pub fn insert_order(
         if !sc.lld
             && anchor == b".got.plt"
             && sc.z.now
-            && (!sc.z.norelro || !(arch.is_aarch64() || arch.is_riscv() || arch.is_loongarch()))
+            // Targets with a separate `.got.plt` keep it in GNU ld 2.44's
+            // `-z now` scripts only when neither RELRO nor separate code
+            // selects the `.got.plt`-less variant.
+            && (!sc.z.norelro
+                || separate_code
+                || !(arch.is_aarch64()
+                    || arch.is_riscv()
+                    || arch.is_loongarch()
+                    || matches!(arch, Arch::X86_64 | Arch::X86)))
             && !sc.commands().iter().enumerate().any(|(index, command)| {
                 !commands.contains(&index)
                     && matches!(command, Command::Output(output) if output.name.as_bytes() == anchor)
@@ -412,13 +420,9 @@ pub fn insert_order(
                 .iter()
                 .find_map(|id| {
                     let output = &outsecs[*id];
-                    let output_rank = if after && anchor == b".bss" {
-                        // AFTER the empty statement also follows its orphans.
-                        insert::default_order(&output.name, output.flags, output.sh_type)
-                    } else {
-                        insert::bounds::statement_order(output, arch)
-                    };
-                    (output.script_index().is_none() && output_rank > rank).then_some((output.name.as_ref(), false))
+                    (output.script_index().is_none()
+                        && insert::bounds::follows_statement(output, arch, anchor, rank, after))
+                    .then_some((output.name.as_ref(), false))
                 })
                 .unwrap_or((b"", true))
         } else {
@@ -471,10 +475,7 @@ pub fn insert_order(
             while order.get(at).is_some_and(|section| {
                 let output = &outsecs[*section];
                 output.script_index().is_none()
-                    && (insert::default_order(&output.name, output.flags, output.sh_type) == statement_rank
-                        || anchor == b".bss"
-                            && output.name.as_ref() == b".sbss"
-                            && insert::bounds::statement_order(output, arch) == statement_rank + 1)
+                    && insert::bounds::belongs_to_statement(output, arch, anchor, statement_rank)
             }) {
                 at += 1;
             }

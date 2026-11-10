@@ -31,7 +31,7 @@ fn gnu_after_data_keeps_orphans_before_insert_and_default_bounds() {
         let tab = outputs.get_script_sec(b".mytab", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 0);
         let bss = outputs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
         order.extend([bss, tab]);
-        insert_order(&script, Arch::X86_64, &outputs.secs, &mut order).unwrap();
+        insert_order(&script, (Arch::X86_64, true), &outputs.secs, &mut order).unwrap();
         let mut expected = vec![".data".to_owned()];
         expected.extend((0..count).map(|index| format!("hooks{index}")));
         expected.extend([".mytab".to_owned(), ".bss".to_owned()]);
@@ -70,7 +70,7 @@ fn insert_does_not_cross_other_statements_or_change_lld_and_before() {
         }
         let tab = outputs.get_script_sec(b".mytab", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 0);
         order.extend([outputs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS), tab]);
-        insert_order(&script, Arch::X86_64, &outputs.secs, &mut order).unwrap();
+        insert_order(&script, (Arch::X86_64, true), &outputs.secs, &mut order).unwrap();
         assert_eq!(
             order.iter().map(|&id| String::from_utf8_lossy(&outputs.secs[id].name)).collect::<Vec<_>>(),
             expected
@@ -107,7 +107,7 @@ fn canonical_anchor_owned_by_another_insert_keeps_gnu_orphans() {
         let tab = outputs.get_script_sec(b".mytab", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 1);
         let bss = outputs.get_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
         let mut order = vec![text, hook, bss, data, tab];
-        insert_order(&script, Arch::X86_64, &outputs.secs, &mut order).unwrap();
+        insert_order(&script, (Arch::X86_64, true), &outputs.secs, &mut order).unwrap();
         assert_eq!(
             order.iter().map(|&id| String::from_utf8_lossy(&outputs.secs[id].name)).collect::<Vec<_>>(),
             expected

@@ -1,5 +1,9 @@
 # Audit 34 (round 15) — `INSERT` fragments, third pass (INSERTRUN3)
 
+Repair status (2026-11-10): the round-15 findings below are repaired; see
+[repair details and validation](round15-repairs.md). Table statuses describe
+the discovery baseline. Earlier-round findings remain separately tracked.
+
 Round 15 strict criteria: only run-time divergences (A), linker crashes
 (B), output a real consumer rejects or misreads (C) and refused valid links
 (D) are filed.

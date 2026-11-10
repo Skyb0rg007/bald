@@ -51,6 +51,53 @@ fn before_bss_splices_precede_only_the_targets_final_bss_assignment() {
 }
 
 #[test]
+fn x86_edata_includes_orphan_sdata_but_precedes_after_data1_fragments() {
+    for with_data1 in [false, true] {
+        let mut outputs = OutSecs::default();
+        let data = outputs.add_unique(b".data", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+        let sdata = outputs.add_unique(b".sdata", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+        let mut order = vec![data, sdata];
+        outputs.secs[data].addr = 0x1000;
+        outputs.secs[data].size = 8;
+        outputs.secs[sdata].addr = 0x1008;
+        outputs.secs[sdata].size = 4;
+        let expected = if with_data1 {
+            let data1 = outputs.add_unique(b".data1", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+            outputs.secs[data1].addr = 0x1010;
+            outputs.secs[data1].size = 8;
+            order.push(data1);
+            0x1018
+        } else {
+            0x100c
+        };
+        let insert = outputs.add_unique(b".insert", SHF_ALLOC, SHT_PROGBITS);
+        outputs.secs[insert].addr = expected;
+        outputs.secs[insert].size = 4;
+        outputs.secs[insert].script_command = NonZeroU32::new(1);
+        let bss = outputs.add_unique(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+        outputs.secs[bss].addr = (expected + 4).next_multiple_of(8);
+        outputs.secs[bss].size = 8;
+        order.extend([insert, bss]);
+        let script = Sections::from_parsed(
+            vec![Command::Discard(vec![].into())],
+            vec![],
+            vec![Insert { start: 0, end: 1, after: true, section: ".data1".into() }],
+            vec![],
+            vec![],
+            vec![],
+        );
+        for arch in [Arch::X86_64, Arch::X86] {
+            let bounds = evaluate(Some(&script), &outputs.secs, &order, arch, (0x1000, 1, false, 1)).unwrap();
+            assert_eq!(bounds.file, expected);
+            let mut values = rustc_hash::FxHashMap::default();
+            values.insert(b"_edata".to_vec(), expected);
+            replay_assignments(&script, &outputs.secs, &order, arch, (0, expected + 4), (1, false), &mut values);
+            assert_eq!(values[b"_edata".as_slice()], expected);
+        }
+    }
+}
+
+#[test]
 fn an_orphan_sbss_after_bss_is_inside_the_clear_range_without_moving_its_start() {
     let mut outputs = OutSecs::default();
     let data = outputs.add_unique(b".data", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);

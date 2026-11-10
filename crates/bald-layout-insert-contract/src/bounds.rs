@@ -44,8 +44,8 @@ pub fn evaluate(
         !script.lld && !script.owns_addresses() && script.inserts.iter().any(|insert| !insert.section.is_empty())
     })?;
     let rank = |name: &[u8]| u32::from(default_order(name, 0, 0));
-    // Small data may be an orphan, but remains inside the default data bounds.
-    let file_rank = rank(b".sdata");
+    // x86 assigns _edata after .data1, before its trailing INSERTs.
+    let file_rank = rank(file_statement(arch));
     let bss_rank = rank(bss_statement(arch));
     let cutoffs = [
         if arch == Arch::S390x { rank(b".bss") * 4 + 1 } else { file_rank * 4 + 3 },
@@ -143,7 +143,7 @@ pub fn replay_assignments(
     // surviving output resets the cursor to its end, including its alignment.
     let start = u32::from(rank) * 4 + if after { 3 } else { 0 };
     let r = |name: &[u8]| u32::from(default_order(name, 0, 0)) * 4;
-    let file = if arch == Arch::S390x { r(b".bss") + 1 } else { r(b".sdata") + 3 };
+    let file = if arch == Arch::S390x { r(b".bss") + 1 } else { r(file_statement(arch)) + 3 };
     let bss = r(bss_statement(arch)) + 1;
     let queries = [
         (&[b"_edata".as_slice(), b"edata"][..], file, if arch == Arch::S390x { 2 } else { 1 }),
@@ -200,30 +200,54 @@ fn bss_statement(arch: Arch) -> &'static [u8] {
     if arch.is_riscv() || arch.is_loongarch() || arch == Arch::Ppc32 || arch.is_sh4() { b".sbss" } else { b".bss" }
 }
 
-/// An orphan .sbss follows .bss instead of acting as a small-BSS statement.
-/// Keep cursor queries and absent-anchor searches consistent with that order.
-pub fn statement_order(output: &OutputSection, arch: Arch) -> u16 {
-    let orphan = output.name.as_ref() == b".sbss"
-        && output.script_index().is_none()
-        && output.is_nobits()
-        && output.flags & (SHF_ALLOC | SHF_TLS) == SHF_ALLOC
-        && !crate::default_anchor(arch, b".sbss");
-    if orphan {
-        default_order(b".bss", output.flags, output.sh_type) + 1
-    } else {
-        default_order(&output.name, output.flags, output.sh_type)
+fn file_statement(arch: Arch) -> &'static [u8] {
+    if matches!(arch, Arch::X86 | Arch::X86_64) { b".data1" } else { b".sdata" }
+}
+
+/// Default descriptions hosting the small sections that are orphans on x86.
+/// The NOBITS rule also covers other targets without a small-BSS statement.
+pub fn orphan_host(output: &OutputSection, arch: Arch) -> Option<&'static [u8]> {
+    if output.script_index().is_some() || output.flags & (SHF_ALLOC | SHF_TLS) != SHF_ALLOC {
+        return None;
+    }
+    match output.name.as_ref() {
+        b".sbss" if output.is_nobits() && !crate::default_anchor(arch, b".sbss") => Some(b".bss"),
+        b".sdata"
+            if matches!(arch, Arch::X86 | Arch::X86_64)
+                && !output.is_nobits()
+                && output.flags & (bald_elf_types::SHF_WRITE | bald_elf_types::SHF_EXECINSTR)
+                    == bald_elf_types::SHF_WRITE =>
+        {
+            Some(b".data")
+        }
+        _ => None,
     }
 }
 
+/// An orphan follows its host but precedes the next default statement.
+pub fn statement_order(output: &OutputSection, arch: Arch) -> u16 {
+    orphan_host(output, arch).map_or_else(
+        || default_order(&output.name, output.flags, output.sh_type),
+        |host| default_order(host, output.flags, output.sh_type) + 1,
+    )
+}
+
+/// The first default output following a missing INSERT anchor.
+pub fn follows_statement(output: &OutputSection, arch: Arch, anchor: &[u8], rank: u16, after: bool) -> bool {
+    // AFTER an empty statement follows its orphans too; BEFORE precedes them.
+    !(after && orphan_host(output, arch) == Some(anchor)) && statement_order(output, arch) > rank
+}
+
+/// Same-statement orphans precede a trailing AFTER fragment.
+pub fn belongs_to_statement(output: &OutputSection, arch: Arch, anchor: &[u8], rank: u16) -> bool {
+    default_order(&output.name, output.flags, output.sh_type) == rank || orphan_host(output, arch) == Some(anchor)
+}
+
 fn output_key(output: &OutputSection, arch: Arch) -> u32 {
-    let mut rank = statement_order(output, arch);
-    if output.name.as_ref() == b".sbss" {
-        let bss = default_order(b".bss", 0, 0);
-        if rank == bss + 1 {
-            // Orphans share .bss's output phase, in physical encounter order;
-            // an AFTER .bss splice follows all of them before later symbols.
-            rank = bss;
-        }
-    }
+    let rank = orphan_host(output, arch).map_or_else(
+        || default_order(&output.name, output.flags, output.sh_type),
+        |host| default_order(host, output.flags, output.sh_type),
+    );
+    // Orphans share their host's output phase, in physical encounter order.
     u32::from(rank) * 4 + 1
 }
