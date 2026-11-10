@@ -52,6 +52,7 @@ const STATEMENTS: &[&[u8]] = &[
     b".data",
     b".data1",
     b".sdata",
+    b".tocbss",
     b".sbss",
     b".bss",
     b".lbss",

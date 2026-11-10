@@ -107,13 +107,18 @@ fn a34_ehrun_01_gnu_static_insert_of_an_empty_eh_frame_hdr_links_and_runs() {
         );
         std::fs::write(dir.join("ins.ld"), "SECTIONS { .eh_frame_hdr : { *(.eh_frame_hdr) } } INSERT AFTER .rodata;\n")
             .unwrap();
-        for mode in ["-static", "-no-pie"] {
-            let args = [mode, obj.to_str().unwrap(), "-T", "ins.ld"];
+        for (mode, header) in [
+            ("-static", "--no-eh-frame-hdr"),
+            ("-no-pie", "--no-eh-frame-hdr"),
+            ("-static", "--eh-frame-hdr"),
+            ("-no-pie", "--eh-frame-hdr"),
+        ] {
+            let args = [mode, header, obj.to_str().unwrap(), "-T", "ins.ld"];
             let exe = link(&dir, "ld", &format!("{tag}{mode}"), &args)
                 .unwrap_or_else(|e| panic!("{tag} {mode}: GNU ld 2.42 links this and the program exits 42; bald: {e}"));
             assert_eq!(exit_code(&exe), Some(42), "{tag} {mode}");
             ran += 1;
         }
     }
-    assert_eq!(ran, 4);
+    assert_eq!(ran, 8);
 }
