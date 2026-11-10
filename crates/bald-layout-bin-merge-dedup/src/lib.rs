@@ -30,6 +30,56 @@ use bald_parallel_write::{SharedInit, UninitVec, assume_init_mut};
 pub struct Prescanned<'link> {
     pub merge_inputs: Vec<InputSectionId>,
     pub dedup: PreDedup<'link>,
+    /// The per-section scans behind `dedup`, kept so a later subset of the
+    /// inputs (ICF folds drop some) is deduplicated without rescanning.
+    scans: Option<RetainedScans<'link>>,
+}
+
+enum RetainedScans<'link> {
+    Small(ScannedSections<'link, SMALL_MERGE_OFFSETS>),
+    Large(ScannedSections<'link, LARGE_MERGE_OFFSETS>),
+}
+
+/// The light per-section scan records (slices into the link arena), for
+/// `Prescanned::scans`.
+fn retain_scans<'link>(scanned: &ScannedSectionsAny<'link>) -> RetainedScans<'link> {
+    fn copy<'link, const OFFSETS: usize>(scanned: &ScannedSections<'link, OFFSETS>) -> ScannedSections<'link, OFFSETS> {
+        // Cache hits were recorded by the first pass; a reuse records nothing.
+        ScannedSections {
+            sections: scanned.sections.iter().map(|&(sec, _, hashed2, order)| (sec, false, hashed2, order)).collect(),
+            representatives: scanned.representatives.clone(),
+            estimates: None,
+        }
+    }
+    match scanned {
+        ScannedSectionsAny::Small(scanned) => RetainedScans::Small(copy(scanned)),
+        ScannedSectionsAny::Large(scanned) => RetainedScans::Large(copy(scanned)),
+    }
+}
+
+/// `scanned` restricted to `keep` (ascending positions in its inputs). A
+/// whole-section alias whose representative was dropped moves to the first
+/// kept member of its class.
+fn subset_scans<'link, const OFFSETS: usize>(
+    scanned: ScannedSections<'link, OFFSETS>,
+    keep: &[usize],
+) -> ScannedSections<'link, OFFSETS> {
+    // The new position of each class's first kept member; a class's
+    // representative precedes its other members.
+    let mut first = vec![usize::MAX; scanned.representatives.len()];
+    let mut representatives = Vec::with_capacity(keep.len());
+    for (new, &old) in keep.iter().enumerate() {
+        let class = scanned.representatives[old].index();
+        if first[class] == usize::MAX {
+            first[class] = new;
+        }
+        representatives.push(MergeInputId::from_usize_unchecked(first[class]));
+    }
+    ScannedSections {
+        sections: keep.iter().map(|&old| scanned.sections[old]).collect(),
+        representatives,
+        estimates: None,
+    }
 }
 
 impl<'link> Prescanned<'link> {
@@ -43,10 +93,33 @@ impl<'link> Prescanned<'link> {
         inputs: &[InputSectionId],
         naming: OrphanNaming,
     ) -> Result<PreDedup<'link>> {
-        if self.merge_inputs == inputs {
-            return Ok(self.dedup);
+        let Self { merge_inputs, dedup, scans } = self;
+        if merge_inputs == inputs {
+            return Ok(dedup);
         }
-        drop(self);
+        drop(dedup);
+        if let Some(scans) = scans {
+            // Removal only (ICF folds): reuse the scans in input order.
+            let mut keep = Vec::with_capacity(inputs.len());
+            let mut at = 0;
+            for input in inputs {
+                while at < merge_inputs.len() && merge_inputs[at] != *input {
+                    at += 1;
+                }
+                if at == merge_inputs.len() {
+                    break;
+                }
+                keep.push(at);
+                at += 1;
+            }
+            if keep.len() == inputs.len() {
+                let scanned = match scans {
+                    RetainedScans::Small(scans) => ScannedSectionsAny::Small(subset_scans(scans, &keep)),
+                    RetainedScans::Large(scans) => ScannedSectionsAny::Large(subset_scans(scans, &keep)),
+                };
+                return record_and_dedup(storage, CacheHandles::new(None).recorder(), files, inputs, scanned, naming);
+            }
+        }
         let scanned = scan_merge_sections_dispatch(storage, cache.read(), files, inputs, naming.relocatable)?;
         record_and_dedup(storage, CacheHandles::new(None).recorder(), files, inputs, scanned, naming)
     }
@@ -110,8 +183,9 @@ fn prescan_merge_inputs<'link>(
 ) -> Result<Prescanned<'link>> {
     let scanned =
         scan_merge_sections_dispatch(storage, cache_session.read(), files, &merge_inputs, pre.naming.relocatable)?;
+    let scans = Some(retain_scans(&scanned));
     let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned, pre.naming)?;
-    Ok(Prescanned { merge_inputs, dedup })
+    Ok(Prescanned { merge_inputs, dedup, scans })
 }
 
 /// `prescan_merge` using fragment scans prepared beside archive parsing when
@@ -145,8 +219,9 @@ fn prescan_merge_pipelined_inputs<'link>(
         loaded_indices,
         pipeline,
     )?;
+    let scans = Some(retain_scans(&scanned));
     let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned, pre.naming)?;
-    Ok(Prescanned { merge_inputs, dedup })
+    Ok(Prescanned { merge_inputs, dedup, scans })
 }
 
 /// `prescan_merge`, or `prescan_merge_pipelined` given archive parsing's
