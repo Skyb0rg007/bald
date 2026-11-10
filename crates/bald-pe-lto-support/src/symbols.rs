@@ -5,6 +5,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Bindings {
     pub weak: Vec<FxHashSet<Vec<u8>>>,
+    /// Earliest input module defining each non-COMDAT weak IR symbol.
+    pub weak_winners: FxHashMap<Vec<u8>, usize>,
     pub strong: FxHashSet<Vec<u8>>,
     pub strong_positions: FxHashMap<Vec<u8>, usize>,
 }
@@ -17,9 +19,13 @@ pub fn bindings<'a>(
 ) -> anyhow::Result<Bindings> {
     let modules = modules.collect::<anyhow::Result<Vec<_>>>()?;
     let native_weak: FxHashSet<_> = native_weak.collect();
-    let mut result =
-        Bindings { weak: Vec::new(), strong: FxHashSet::default(), strong_positions: FxHashMap::default() };
-    for (module, &position) in modules.iter().zip(positions) {
+    let mut result = Bindings {
+        weak: Vec::new(),
+        weak_winners: FxHashMap::default(),
+        strong: FxHashSet::default(),
+        strong_positions: FxHashMap::default(),
+    };
+    for (index, (module, &position)) in modules.iter().zip(positions).enumerate() {
         let mut weak = FxHashSet::default();
         for (name, flags) in &module.symbols {
             if !native_weak.is_empty()
@@ -30,6 +36,15 @@ pub fn bindings<'a>(
             }
             if flags & 0x700 == 0x300 && flags & 0x4000 == 0 {
                 weak.insert(name.clone());
+                result
+                    .weak_winners
+                    .entry(name.clone())
+                    .and_modify(|winner| {
+                        if (position, index) < (positions[*winner], *winner) {
+                            *winner = index;
+                        }
+                    })
+                    .or_insert(index);
             }
         }
         result.weak.push(weak);

@@ -58,13 +58,18 @@ impl Selection {
                 }
             }
         }
+        let strong = &strong;
         Ok(weak
             .iter()
             .enumerate()
             .flat_map(|(module, names)| {
                 names
                     .iter()
-                    .filter(|name| strong.contains(name.as_slice()) || ir_strong.contains(name.as_slice()))
+                    .filter(move |name| {
+                        strong.contains(name.as_slice())
+                            || ir_strong.contains(name.as_slice())
+                            || bindings.weak_winners.get(name.as_slice()) != Some(&module)
+                    })
                     .map(move |name| (module, [b"\0".as_slice(), name].concat()))
             })
             .collect())
