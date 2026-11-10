@@ -23,6 +23,9 @@ pub struct Attempt {
     /// Why the in-place patch declined, for `--stats`.
     miss: FastRelinkMiss,
     stats: bool,
+    /// The link shuffles its input sections: where each lands, a full link
+    /// decides from all of them.
+    shuffled: bool,
     provided: rustc_hash::FxHashSet<Vec<u8>>,
     required: rustc_hash::FxHashSet<Vec<u8>>,
     exports: Option<std::sync::Arc<exports::Policy>>,
@@ -136,6 +139,10 @@ pub fn prepare(
         dead_reloc: elf.linking.z_flags.dead_reloc.clone(),
         miss: *miss,
         stats: args.common.stats,
+        shuffled: matches!(
+            elf.layout.section_order,
+            bald_args_elf::SectionOrder::Shuffle(_) | bald_args_elf::SectionOrder::ShuffleMatching(_)
+        ),
         required: required.clone(),
         exports: exports.clone(),
         provided: elf
@@ -259,6 +266,11 @@ pub fn run(
         }
     }
     let parsed = bald_elf_replace_image::Image::parse(image)?;
+    // Each thread's block is as large as the order of its variables makes
+    // it, with the padding between them: the loader reads that size.
+    if attempt.shuffled && parsed.tls.is_some() {
+        return Err("a shuffled link orders thread-local data afresh".into());
+    }
     let named = changed.len();
     // Before the unchanged inputs are read: a full link is the answer.
     let grows = attempt.exports.as_ref().is_some_and(|policy| policy.grows);
@@ -295,7 +307,11 @@ pub fn run(
         ctf::unchanged(&parsed.elf, loaded, &changed)?;
     }
     let (gc, exports) = (attempt.gc, grows.then_some(exported));
+    let (hidden, localized) =
+        exports::Policy::hidden(attempt.exports.as_deref(), attempt.lld, parsed.dynsym.is_some(), &changed);
     let options = Options {
+        hidden,
+        localized: localized.into_iter().collect(),
         gc,
         relax: attempt.relax,
         lld: attempt.lld,

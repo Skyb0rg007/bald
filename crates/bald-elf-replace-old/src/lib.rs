@@ -100,6 +100,17 @@ pub fn from_cache(
             continue;
         };
         let address = section.addr + (offset - section.offset);
+        // An initializer array's entries run in its sections' order, which
+        // a priority in a section's name changes: `.init_array.00200`.
+        let plain = match section.kind {
+            bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY => Some(11),
+            bald_elf_types::SHT_PREINIT_ARRAY => Some(14),
+            _ => None,
+        };
+        let named = entry.seclens.get(input.index()).and_then(|length| length.get());
+        if plain.is_some() && named != plain {
+            old.prioritized.push(address);
+        }
         present.insert(input.index(), address);
         old.ranges.push((address, size, section.flags & SHF_EXECINSTR != 0));
     }

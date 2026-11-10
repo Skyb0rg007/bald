@@ -170,6 +170,39 @@ reading them.
   pinned globals' definitions, across all the objects the patch lays out.
   Unwind records and exception tables of live functions are live.
 
+## What the loader sees
+
+An image a patch leaves may be run, and packaged, where it was not built.
+What the loader and a dependency scanner read of it is therefore what a
+full link of the same inputs writes: the dynamic symbols with their
+bindings, visibilities, sizes and versions; the versions required of each
+library; the libraries needed; the size and alignment of the thread-local
+block; the segments' kinds and permissions; and the names its dynamic
+relocations bind. So is each global symbol's binding in `.symtab`, a hidden
+one's written as the image's link writes them (global for GNU links, local
+for LLD's and for GNU links that export dynamically). Where a patch cannot
+tell that it leaves these so, it links in full:
+
+* A changed object's thread-local sections must be, in size and number, the
+  ones the image has of it: each thread's block is the template's size. A
+  link that shuffles sections orders the template afresh, and is not
+  re-placed where the image has one.
+* A definition the image has from a changed object, which is weak there now
+  and not shown weak by the image (a strong one that turned weak, or one
+  the image holds as a local), may lose to another weak one earlier in the
+  link. A name an edit newly reaches binds to the strong definition among
+  the unchanged objects', or the first weak one.
+* A protected name the image exports is exported at the strictest
+  visibility any object gives it. A changed object that no longer mentions
+  it, or defines it default, links in full.
+
+What differs is layout: addresses, the order and size of tables, dead code
+and data a full link would have collected, and whether an import is bound
+through a slot the loader fills at once or on the first call. One mark
+differs that nothing but a later patch reads: `.symtab` may show an
+unchanged definition hidden after the object whose hidden view of the name
+made it so has dropped that view.
+
 ## What a patch rewrites
 
 * **Relocations** of the changed objects. x86-64 only: absolute, PC-relative,
@@ -177,9 +210,10 @@ reading them.
   relaxes it. Otherwise it uses the import's existing GOT slot, or a slot the
   patch adds. Thread-local accesses become local-exec, as an executable's are: the
   general- and local-dynamic sequences lose their `__tls_get_addr` call,
-  and initial-exec loads become immediates. An access to a shared library's
-  variable stays or becomes initial-exec: it reads the offset the loader
-  puts in a GOT slot, the image's or one the patch adds.
+  and initial-exec loads become immediates. An initial-exec access to a shared
+  library's variable reads the offset the loader puts in a GOT slot, the
+  image's or one the patch adds. A general-dynamic one links in full: a full
+  link keeps its `__tls_get_addr` call, and imports that from the loader.
 * **Dynamic relocations** of a PIE. `.rela.dyn` is rewritten in the read-only
   segment: the changed objects' old entries are dropped and their new ones
   added. `RELATIVE` entries come first, as `DT_RELACOUNT` requires.

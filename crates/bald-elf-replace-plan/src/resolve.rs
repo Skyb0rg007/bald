@@ -95,7 +95,7 @@ pub fn resolve(
                 // A shared library's thread-local is read through a slot the
                 // loader fills with its offset, as a full link has it.
                 if let Some(import) = import
-                    && matches!(rela.kind, bald_elf_types::R_X86_64_GOTTPOFF | bald_elf_types::R_X86_64_TLSGD)
+                    && rela.kind == bald_elf_types::R_X86_64_GOTTPOFF
                 {
                     let key = [name.as_slice(), b"@tpoff"].concat();
                     target.got = Some(match import.thread_got {

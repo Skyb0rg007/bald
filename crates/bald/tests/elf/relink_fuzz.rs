@@ -225,6 +225,11 @@ impl Format for Elf {
         if bytes.is_ok() || !verdicts.iter().any(|v| *v == "replace" || *v == "diverged") {
             return bytes.map(|()| Same::Bytes);
         }
+        // Its layout is its own; what the loader sees of it is not.
+        if self.qemu.is_none() {
+            bald_test_support_incremental::loader_view::loads_like(live, scratch)
+                .map_err(|difference| format!("{} loads unlike a full link's: {difference}", live.display()))?;
+        }
         Ok(Same::Behaviour)
     }
 

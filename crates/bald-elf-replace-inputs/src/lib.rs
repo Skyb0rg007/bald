@@ -138,7 +138,7 @@ struct Table<'a> {
 }
 /// What one object says: names it uses, names it defines, and whether it
 /// is unreadable.
-type Found = (Vec<Vec<u8>>, Vec<Vec<u8>>, bool);
+type Found = (Vec<Vec<u8>>, Vec<(Vec<u8>, bool)>, bool);
 /// An unchanged object: the input holding it (an index into the shelf's
 /// files, then the changed inputs), its member name if in an archive, its
 /// bytes.
@@ -346,7 +346,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 }
                 let found = &mut found[k];
                 if global.defined {
-                    found.1.push(name.clone());
+                    found.1.push((name.clone(), symbol.binding() != bald_elf_types::STB_WEAK));
                 } else {
                     found.0.push(name.clone());
                 }
@@ -358,6 +358,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         let objects: Vec<&Member<'_>> = tables.tables.iter().map(|t| &t.member).collect();
         let mut seen = Seen { incomplete, ..Seen::default() };
         let mut held = Vec::new();
+        let mut strength: FxHashMap<Vec<u8>, bool> = FxHashMap::default();
         for ((used, defined, unreadable), member) in found.into_iter().zip(objects) {
             if unreadable {
                 seen.incomplete = Some(format!("{:?}", member.name));
@@ -376,14 +377,18 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             let selected = key.is_some();
             held.push(Held { key: key.unwrap_or_else(|| self.key(member)), selected, data: member.data });
             let index = held.len() - 1;
-            for name in defined {
-                // A selected definition wins over an unselected one.
+            for (name, strong) in defined {
+                // A selected definition wins over an unselected one, and a
+                // strong one over a weak one before it, as a link chooses.
                 if seen.defined.contains_key(&name) {
                     seen.competing.insert(name.clone());
                 }
-                let slot = seen.defined.entry(name).or_insert(index);
-                if !held[*slot].selected && selected {
+                let was = strength.get(&name).copied();
+                let slot = seen.defined.entry(name.clone()).or_insert(index);
+                let (had, has) = (held[*slot].selected, selected);
+                if was.is_none() || (!had && has) || (had == has && strong && was == Some(false)) {
                     *slot = index;
+                    strength.insert(name, strong);
                 }
             }
         }

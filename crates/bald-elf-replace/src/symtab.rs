@@ -9,11 +9,35 @@ use bald_elf_replace_plan::{Old, Plan, replaced};
 use bald_elf_replace_state::State;
 use bald_elf_types::{STB_LOCAL, STT_FILE, STT_SECTION, STT_TLS};
 
+/// What a patch changes in how the image binds names beyond its objects'
+/// own definitions, which `.symtab` shows as a full link does.
+pub struct Bindings<'a> {
+    pub hidden: Hidden,
+    /// Hidden names a dynamic list asks for, which GNU links make local.
+    pub localized: &'a rustc_hash::FxHashSet<Vec<u8>>,
+    pub imports: &'a [bald_elf_replace_dynsym::imports::NewImport],
+    pub unimported: &'a [Vec<u8>],
+}
+
+/// How the image's link writes a hidden global definition in `.symtab`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hidden {
+    /// Global, as GNU links leave it.
+    #[default]
+    Global,
+    /// Local and still hidden, as LLD writes it.
+    Local,
+    /// Local with its visibility cleared, as GNU links that export
+    /// dynamically write it.
+    LocalDefault,
+}
+
 pub fn rewrite(
     image: &Image<'_>,
     state: &State,
     objects: &[(&Object<'_>, &Old)],
     plan: &Plan,
+    bindings: &Bindings<'_>,
 ) -> Result<Symbols, String> {
     let table = image.symtab.ok_or("the image has no symbol table")?;
     let section = image.elf.sections[table];
@@ -63,7 +87,7 @@ pub fn rewrite(
                     if symbol.binding() == STB_LOCAL {
                         // Full links localize hidden globals. Retire their old
                         // entries too, rather than append a second definition.
-                        locals.contains(name) || (symbol.visibility() != STV_DEFAULT && globals.contains(name))
+                        locals.contains(name) || globals.contains(name)
                     } else {
                         globals.contains(name)
                     }
@@ -77,6 +101,14 @@ pub fn rewrite(
     for (i, symbol) in old.iter().enumerate().skip(1) {
         if replaced(symbol) {
             continue;
+        }
+        // An import the patch takes out is named with its version here.
+        if symbol.shndx == 0 && !bindings.unimported.is_empty() {
+            let name = string(strings, symbol.name).unwrap_or_default();
+            let name = name.split(|&byte| byte == b'@').next().unwrap_or_default();
+            if bindings.unimported.iter().any(|goes| goes == name) {
+                continue;
+            }
         }
         let mut kept = *symbol;
         // A thread-local symbol's value is an offset in the template.
@@ -158,9 +190,16 @@ pub fn rewrite(
                     size: symbol.size,
                 });
             }
-            // As a full link writes a hidden global: local, still hidden.
-            if !local && symbol.visibility() != STV_DEFAULT {
+            // A hidden global as the image's link writes one. A protected
+            // one stays global, and exported where the link exports.
+            let form = if bindings.localized.contains(name) { Hidden::LocalDefault } else { bindings.hidden };
+            if !local && matches!(symbol.visibility(), 1 | 2) && form == Hidden::Global {
+                globals.push(entry);
+            } else if !local && matches!(symbol.visibility(), 1 | 2) {
                 entry.info = (STB_LOCAL << 4) | symbol.kind();
+                if form == Hidden::LocalDefault {
+                    entry.other &= !3;
+                }
                 locals.push(entry);
             } else if local {
                 // Match full-link local symbols: hidden output locals otherwise
@@ -172,6 +211,19 @@ pub fn rewrite(
                 globals.push(entry);
             }
         }
+    }
+    // An import the patch adds, as a full link names it: with its version.
+    for import in bindings.imports {
+        let offset = u32::try_from(strings.len() + added.len()).map_err(|_| ".strtab is too large")?;
+        added.extend_from_slice(&import.name);
+        if let Some(version) = &import.version {
+            added.push(b'@');
+            added.extend_from_slice(version);
+        }
+        added.push(0);
+        let binding = if import.weak { bald_elf_types::STB_WEAK } else { bald_elf_types::STB_GLOBAL };
+        let kind = if import.kind == bald_elf_types::STT_GNU_IFUNC { bald_elf_types::STT_FUNC } else { import.kind };
+        globals.push(Symbol { name: offset, info: (binding << 4) | kind, ..Symbol::default() });
     }
     let first = u32::try_from(locals.len() + 1).map_err(|_| "too many symbols")?;
     let mut symtab = Vec::with_capacity((1 + locals.len() + globals.len()) * Symbol::default().encode().len());

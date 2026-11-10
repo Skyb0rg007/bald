@@ -2,7 +2,7 @@
 mod apply;
 use bald_elf_replace_headers as headers;
 pub mod layout;
-mod symtab;
+pub mod symtab;
 mod tables;
 use bald_elf_replace_elf::Writes;
 use bald_elf_replace_image::Image;
@@ -30,6 +30,10 @@ pub struct Options<'a> {
     pub imports: Vec<bald_elf_replace_dynsym::imports::NewImport>,
     /// Imports an earlier patch added that nothing uses any more.
     pub unimported: Vec<Vec<u8>>,
+    /// How the image's link writes a hidden global definition, and the
+    /// hidden names its dynamic list makes local.
+    pub hidden: symtab::Hidden,
+    pub localized: rustc_hash::FxHashSet<Vec<u8>>,
 }
 pub struct Patched {
     pub writes: Writes,
@@ -115,6 +119,7 @@ pub fn patch(
     let exports = options.exports.as_ref();
     let imports = &options.imports;
     let options_unimported = options.unimported.clone();
+    let (hidden_form, localized) = (options.hidden, options.localized.clone());
     let provisional = bald_elf_replace_dynsym::imports::provisional(image);
     let numbered = |(n, import): (usize, &bald_elf_replace_dynsym::imports::NewImport)| {
         let index = provisional + n as u32;
@@ -136,7 +141,9 @@ pub fn patch(
     state.code.used = areas.code.next - state.code.vaddr;
     state.rodata.used = areas.rodata.next - state.rodata.vaddr;
     state.data.used = areas.data.next - state.data.vaddr;
-    let symbols = symtab::rewrite(image, &state, &objects, &plan)?;
+    let bindings =
+        symtab::Bindings { hidden: hidden_form, localized: &localized, imports, unimported: &options_unimported };
+    let symbols = symtab::rewrite(image, &state, &objects, &plan, &bindings)?;
     let retired = objects.iter().flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice)).collect();
     let exported = bald_elf_replace_dynsym::rewrite(
         image,

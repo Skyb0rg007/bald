@@ -33,6 +33,9 @@ pub struct Old {
     pub present: Option<FxHashMap<usize, u64>>,
     /// Zero-filled TLS ranges in the template, possibly sharing other sections' addresses.
     pub tls: Vec<(u64, u64)>,
+    /// Where it has entries in an initializer array that a priority, or a
+    /// section name the cache does not show, may have ordered.
+    pub prioritized: Vec<u64>,
 }
 impl Old {
     /// The loaded ranges a patch rewrites: an unchanged object's stay.
@@ -63,7 +66,16 @@ fn array_slot(image: &Image<'_>, object: &Object<'_>, old: &Old, kind: u32) -> O
     let (section, None) = (own.next()?, own.next()) else {
         return None;
     };
+    // An entry with a priority (`.init_array.00200`) runs where its name
+    // sorts, not where its object is in the link.
+    let plain: &[u8] = match kind {
+        SHT_INIT_ARRAY => b".init_array",
+        SHT_FINI_ARRAY => b".fini_array",
+        _ => b".preinit_array",
+    };
     let fits = object.elf.sections[section].size == size
+        && object.section_name(section) == plain
+        && !old.prioritized.contains(&at)
         && array.addr <= at
         && at + size <= array.addr + array.size
         && at % object.elf.sections[section].align.max(1) == 0;
@@ -210,8 +222,9 @@ pub fn plan(
         let symbol = symbol.ok_or_else(|| format!("{} has several definitions", String::from_utf8_lossy(&name)))?;
         image_globals.insert(name, symbol);
     }
-    for (object, _) in objects {
-        bald_elf_replace_object::identity::visibility(object, &image_globals)?;
+    for (object, old) in objects {
+        let owned = |name: &[u8]| old.globals.contains_key(name);
+        bald_elf_replace_object::identity::visibility(object, &image_globals, &owned)?;
     }
     image_globals.retain(|name, _| !options.unused.contains(name));
     let mut imports = image.imports(&names);
@@ -578,6 +591,11 @@ fn lay_out(
         return Err("new aliases had distinct addresses in the image".into());
     }
     let identity = bald_elf_replace_object::identity::Proof::default();
+    if old.present.is_none() {
+        let owned: Vec<(u64, u64, bool)> =
+            (old.ranges.iter().copied()).chain(old.tls.iter().map(|&(at, size)| (at, size, false))).collect();
+        bald_elf_replace_tls::same_template(object, &live, &owned, image)?;
+    }
     let mut address = vec![None; sections];
     for i in 0..sections {
         // What an unchanged object has in the image stays as it is.

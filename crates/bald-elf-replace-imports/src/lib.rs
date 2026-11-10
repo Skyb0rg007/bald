@@ -113,6 +113,12 @@ pub fn prove<'s>(
 pub struct Visibility {
     added: Vec<(Vec<u8>, u8)>,
     dropped: Vec<(u64, u64, u32, u8)>,
+    /// The names an object no longer mentions, by the cache's hashes, and
+    /// those it defines at default visibility. The cache does not say what
+    /// visibility its old definition of a name had, and every object's view
+    /// of a name constrains the visibility a full link gives it.
+    gone: Vec<(u64, u64, u32)>,
+    plain: FxHashSet<Vec<u8>>,
 }
 
 /// How `object`'s non-default undefined references differ from the ones the
@@ -138,7 +144,17 @@ pub fn visibility(
         .filter(|m| m.flags & mask != 0)
         .map(|m| (m.h, m.c, m.len, ((m.flags & mask) >> 9) as u8))
         .collect();
+    let mut gone: FxHashSet<_> = entry.into_iter().flat_map(|entry| entry.meta).map(|m| (m.h, m.c, m.len)).collect();
     for (i, symbol) in object.symbols.iter().enumerate() {
+        if symbol.binding() != STB_LOCAL {
+            let name = object.symbol_name(i);
+            let hashes =
+                (bald_input_name::name_bytes_hash(name), bald_input_name::name_confirm(keys, name), name.len() as u32);
+            gone.remove(&hashes);
+            if symbol.shndx != 0 && symbol.visibility() == 0 {
+                changes.plain.insert(name.to_vec());
+            }
+        }
         if symbol.binding() == STB_LOCAL || symbol.shndx != 0 || symbol.visibility() == 0 {
             continue;
         }
@@ -154,6 +170,7 @@ pub fn visibility(
         }
     }
     changes.dropped.extend(old);
+    changes.gone.extend(gone);
 }
 
 impl Visibility {
@@ -174,6 +191,25 @@ impl Visibility {
         exported: &dyn Fn(&[u8]) -> bool,
     ) -> Result<Vec<(Vec<u8>, u8)>, String> {
         let refused = || "a dropped undefined visibility needs a full link".to_string();
+        // A protected name the image exports is exported protected by the
+        // strictest view of it. Where a changed object drops its view, or
+        // defines the name default, a full link may export it default: the
+        // loader sees which.
+        if let Some(table) = image.dynsym.filter(|_| !self.gone.is_empty() || !self.plain.is_empty()) {
+            for symbol in image.elf.symbols(table).ok_or("the image's .dynsym is malformed")? {
+                let Some(name) = image.elf.symbol_name(table, symbol).filter(|_| symbol.visibility() != 0) else {
+                    continue;
+                };
+                let hashes = (
+                    bald_input_name::name_bytes_hash(name),
+                    bald_input_name::name_confirm(keys, name),
+                    name.len() as u32,
+                );
+                if symbol.shndx != 0 && (self.plain.contains(name) || self.gone.contains(&hashes)) {
+                    return Err("a changed view of a protected export needs a full link".into());
+                }
+            }
+        }
         let names: FxHashSet<&[u8]> = self.added.iter().map(|(name, _)| name.as_slice()).collect();
         let held = image.globals(&names);
         // A name the image lacks waits for `defined`: a changed object may

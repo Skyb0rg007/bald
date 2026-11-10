@@ -84,6 +84,7 @@ pub fn rewrite(
     let mut entries: Vec<Entry> = Vec::new();
     let mut present: FxHashSet<&[u8]> = FxHashSet::default();
     let mut removed = Vec::new();
+    let mut resized = Vec::new();
     let mut hashed = None;
     // The imports that stay, and those that go, by their place in the image.
     let (mut stay, mut gone) = (Vec::new(), Vec::new());
@@ -103,10 +104,16 @@ pub fn rewrite(
         hashed.get_or_insert(i);
         let name = string(names, symbol.name).ok_or("an exported name is malformed")?;
         present.insert(name);
-        let mut symbol = *symbol;
+        let had = *symbol;
+        let mut symbol = had;
         if exports.retired.contains(name) {
             match defined.get(name) {
-                Some(now) => symbol = Symbol { name: symbol.name, other: symbol.other, ..*now },
+                Some(now) => {
+                    symbol = Symbol { name: symbol.name, other: symbol.other, ..*now };
+                    if symbol != had {
+                        resized.push((i, symbol));
+                    }
+                }
                 None if exports.added.is_some() && exports.unused.contains(name) => {
                     removed.push(name.to_vec());
                     continue;
@@ -121,9 +128,6 @@ pub fn rewrite(
     let mut appended = Vec::new();
     for (name, symbol) in exports.defined {
         if exports.added.is_some_and(|added| added.contains(name)) && present.insert(name) {
-            if symbol.visibility() != 0 {
-                return Err(format!("{} would be exported protected", String::from_utf8_lossy(name)));
-            }
             let at = u32::try_from(names.len() + appended.len()).map_err(|_| ".dynstr is too large")?;
             appended.extend_from_slice(name);
             appended.push(0);
@@ -131,6 +135,11 @@ pub fn rewrite(
         }
     }
     if removed.is_empty() && entries.len() == kept && imports.is_empty() && gone.is_empty() {
+        // The same names: an entry whose size or type changed is written
+        // where the table is.
+        for (i, symbol) in resized {
+            writes.put(section.offset + (i * bald_elf_replace_elf::SYMBOL_SIZE) as u64, symbol.encode().to_vec());
+        }
         return Ok(None);
     }
     let first = hashed.unwrap_or(symbols.len());

@@ -4,6 +4,7 @@
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_elf::elf_harness::{assert_success, driver};
+use bald_test_support_incremental::loader_view::{assert_loads_like, loader_view};
 use std::process::Command;
 
 const MAIN: &str = r#"
@@ -105,6 +106,7 @@ fn assert_runs_like_fresh(t: &TestDir, inputs: &[std::path::PathBuf], log: &str,
     for args in [&[][..], &["a", "b"]] {
         assert_eq!(stdout(&t.path("out"), args), stdout(&fresh, args));
     }
+    assert_loads_like(&t.path("out"), &fresh);
 }
 
 #[test]
@@ -1030,7 +1032,10 @@ fn replaced_bss_and_tls_symbols_describe_current_storage() {
             );
             t.obj("a.c", &source, FLAGS);
             let (image, log) = link(&t, &inputs, false);
-            assert_eq!(route(&log), "replace", "{log}");
+            // A thread-local that changes size changes the block each
+            // thread gets, which the loader reads from the image: a full
+            // link lays it out.
+            assert_runs_like_fresh(&t, &inputs, &log, if tls { "full" } else { "replace" });
             let symbols = bald_test_support_base::elf_tools::readelf_stdout(&["-sW"], &image);
             let entries: Vec<_> =
                 symbols.lines().filter(|line| line.split_whitespace().last() == Some("counter")).collect();
@@ -1388,6 +1393,7 @@ fn exported_functions_come_and_go_without_a_full_link() {
             let log = relink(t, "out");
             assert_eq!(route(&log), "replace", "{log}");
             relink(t, "fresh");
+            assert_loads_like(&t.path("out"), &t.path("fresh"));
             assert_eq!(stdout(&t.path("out"), &asked), expected, "{log}");
             assert_eq!(stdout(&t.path("fresh"), &asked), expected);
         };
@@ -1489,8 +1495,8 @@ fn a_shared_librarys_thread_local_is_read_through_a_slot() {
     if !elf_x86_64_host() {
         return;
     }
-    // Initial-exec as a PIE's code reads it, general-dynamic as a static
-    // library built for shared use does.
+    // Initial-exec as a PIE's code reads it; general-dynamic, as a static
+    // library built for shared use does, is a full link's.
     for model in ["-fPIE", "-fPIC"] {
         let mut t = TestDir::new();
         let main = t.obj("main.c", MAIN, FLAGS);
@@ -1534,8 +1540,13 @@ fn a_shared_librarys_thread_local_is_read_through_a_slot() {
         ] {
             t.obj("lib.c", &lib(body), &flags);
             let log = relink(&t, "out");
-            assert_eq!(route(&log), "replace", "{model} {body}: {log}");
+            // A general-dynamic access calls `__tls_get_addr` in a full
+            // link, which imports it from the loader: that is not a
+            // patch's to add.
+            let verdict = if model == "-fPIE" { "replace" } else { "full" };
+            assert_eq!(route(&log), verdict, "{model} {body}: {log}");
             relink(&t, "fresh");
+            assert_loads_like(&t.path("out"), &t.path("fresh"));
             assert_eq!(stdout(&t.path("out"), &[]), expected, "{model} {body}");
             assert_eq!(stdout(&t.path("fresh"), &[]), expected, "{model} {body}");
         }
@@ -1624,6 +1635,7 @@ fn an_objects_initializers_keep_their_place_among_the_others() {
             let log = relink(t, "out");
             assert_eq!(route(&log), verdict, "{pie}: {log}");
             relink(t, "fresh");
+            assert_loads_like(&t.path("out"), &t.path("fresh"));
             assert_eq!(stdout(&t.path("out"), &[]), expected, "{pie}: {log}");
             assert_eq!(stdout(&t.path("fresh"), &[]), expected);
         };
@@ -1686,6 +1698,7 @@ fn a_patch_imports_what_its_objects_newly_use() {
         assert_eq!(route(&log), if needed { "replace" } else { "full" }, "{log}");
         assert_eq!(log.contains("sqrt is in a library the image does not load"), !needed, "{log}");
         relink(&t, "fresh");
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
         assert_eq!(run(&t, "out"), (Some(7), "unset 1\n7 0 4\n".to_owned()), "{log}");
         assert_eq!(run(&t, "out"), run(&t, "fresh"));
         if !needed {
@@ -1725,6 +1738,7 @@ fn a_patch_imports_what_its_objects_newly_use() {
         assert_eq!(route(&log), "replace", "{log}");
         assert_eq!(run(&t, "out"), (Some(41), "unset 1\n7 0 4\n".to_owned()), "{log}");
         relink(&t, "fresh");
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
         assert_eq!(listed(&t, "out"), listed(&t, "fresh"));
         // Nothing uses them any more: the patch takes its imports out, and
         // the versions only they required.
@@ -1732,6 +1746,7 @@ fn a_patch_imports_what_its_objects_newly_use() {
         let log = relink(&t, "out");
         assert_eq!(route(&log), "replace", "{log}");
         relink(&t, "fresh");
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
         assert_eq!(run(&t, "out"), (Some(4), String::new()));
         assert_eq!(listed(&t, "out"), listed(&t, "fresh"));
         assert!(!listed(&t, "out").iter().any(|line| line.contains("puts") || line.contains("GLIBC_2.4")));
@@ -1740,6 +1755,7 @@ fn a_patch_imports_what_its_objects_newly_use() {
         let log = relink(&t, "out");
         assert_eq!(route(&log), "replace", "{log}");
         relink(&t, "fresh");
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
         assert_eq!(run(&t, "out"), (Some(7), "unset 1\n7 0 4\n".to_owned()), "{log}");
         assert_eq!(listed(&t, "out"), listed(&t, "fresh"));
     }
@@ -1777,4 +1793,122 @@ fn assembly_that_may_read_where_it_runs_is_not_moved() {
     let (_, log) = link(&t, &inputs, false);
     assert!(log.contains("a moved entry has an implicit code address"), "{log}");
     assert_runs_like_fresh(&t, &inputs, &log, "full");
+}
+
+#[test]
+fn the_loader_view_tells_images_apart() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let plain = t.obj("plain.c", "int value(int x) { return x; }\nconst char *greet(void) { return \"hi\"; }\n", FLAGS);
+    let other = t.obj(
+        "other.c",
+        "#include <stdlib.h>\n__thread int counter;\n__attribute__((weak)) int nowhere(int);\n\
+         __attribute__((constructor)) static void start(void) { counter = 1; }\n\
+         int value(int x) { return x + counter + (getenv(\"BALD_UNSET\") != 0) + (nowhere ? 1 : 0); }\n\
+         const char *greet(void) { return \"hi\"; }\n",
+        FLAGS,
+    );
+    let (image, _) = link(&t, &[main.clone(), plain], true);
+    let view = loader_view(&image);
+    for expected in [
+        "dynamic NEEDED Shared library: [libc.so.6]",
+        "dynamic symbol puts@GLIBC_2.2.5 FUNC GLOBAL DEFAULT undefined",
+        "version libc.so.6 GLIBC_2.2.5 none",
+        "segment GNU_STACK RW",
+        "segment INTERP",
+        "relocation binds puts@GLIBC_2.2.5",
+        "Type: DYN (Position-Independent Executable file)",
+    ] {
+        assert!(view.iter().any(|line| line == expected), "no {expected:?} in {view:#?}");
+    }
+    std::fs::rename(&image, t.path("plain")).unwrap();
+    let (image, _) = link(&t, &[main, other], true);
+    let (plain, other) = (loader_view(&t.path("plain")), loader_view(&image));
+    let more: Vec<&String> = other.iter().filter(|line| !plain.contains(line)).collect();
+    for expected in [
+        "dynamic symbol getenv@GLIBC_2.2.5 FUNC GLOBAL DEFAULT undefined",
+        "dynamic symbol nowhere NOTYPE WEAK DEFAULT undefined",
+        "relocation binds getenv@GLIBC_2.2.5",
+        "relocation binds nowhere",
+        "segment TLS 0x000004 0x4",
+    ] {
+        assert!(more.iter().any(|line| *line == expected), "no {expected:?} in {more:#?}");
+    }
+}
+
+#[test]
+fn a_definition_that_turns_weak_is_chosen_again() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    // Two definitions of `pick`: the strong one wins. Once it is weak too,
+    // the first in the link does, which only a full link finds.
+    let first = t.obj("first.c", "__attribute__((weak, noinline)) int pick(int x) { return x + 10; }\n", FLAGS);
+    let lib = |attribute: &str, add: i32| {
+        format!(
+            "{attribute} int pick(int x) {{ return x + {add}; }}\n\
+             int value(int x) {{ return pick(x); }}\nconst char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib("__attribute__((noinline))", 20), FLAGS);
+    let inputs = [main, first, t.path("lib.o")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 21\n");
+    // Still strong: it stays the image's.
+    t.obj("lib.c", &lib("__attribute__((noinline))", 30), FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert_ne!(route(&log), "full", "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 31\n");
+    t.obj("lib.c", &lib("__attribute__((weak, noinline))", 40), FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert!(log.contains("a definition that may have turned weak"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 11\n");
+}
+
+#[test]
+fn a_newly_used_name_binds_to_the_definition_a_link_chooses() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    // Two definitions of `pick`, the weak one first and hidden, which
+    // hides the name: an exporting link then holds it as a local, and a
+    // patch finds its definition in the inputs. The strong one is the
+    // link's choice.
+    let weak = t.obj(
+        "weak.c",
+        "__attribute__((weak, visibility(\"hidden\"), noinline)) int pick(int x) { return x + 10; }\n\
+         int through_weak(int x) { return pick(x); }\n",
+        FLAGS,
+    );
+    let strong = t.obj("strong.c", "__attribute__((noinline)) int pick(int x) { return x + 20; }\n", FLAGS);
+    let lib = |body: &str| {
+        format!("int pick(int);\nint value(int x) {{ return {body}; }}\nconst char *greet(void) {{ return \"hi\"; }}\n")
+    };
+    t.obj("lib.c", &lib("x + 1"), FLAGS);
+    let inputs = [main, t.path("lib.o"), weak, strong];
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cached = image == "out";
+        let cache = if cached { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "out")), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 2\n");
+    t.obj("lib.c", &lib("pick(x)"), FLAGS);
+    let log = relink(&t, "out");
+    relink(&t, "fresh");
+    assert_eq!(stdout(&t.path("fresh"), &[]), "hi 21\n");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 21\n", "{log}");
+    assert_loads_like(&t.path("out"), &t.path("fresh"));
 }

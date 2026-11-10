@@ -1,5 +1,7 @@
 //! Shared tool invocation and scratch-link checks for incremental integration tests.
 
+pub mod loader_view;
+
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;

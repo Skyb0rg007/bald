@@ -70,9 +70,11 @@ fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
     Ok(entries)
 }
 
+/// `owned` says whether the image's definition of a name is this object's.
 pub fn visibility(
     object: &Object<'_>,
     globals: &rustc_hash::FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
+    owned: &dyn Fn(&[u8]) -> bool,
 ) -> Result<(), String> {
     for (i, symbol) in object.symbols.iter().enumerate() {
         if symbol.binding() != STB_LOCAL && symbol.shndx != 0 && !symbol.in_section() {
@@ -83,6 +85,21 @@ pub fn visibility(
             && globals.get(object.symbol_name(i)).is_some_and(|s| s.visibility() != symbol.visibility())
         {
             return Err("a global visibility transition needs a full link".into());
+        }
+        // The image has this object's definition of the name. If it won
+        // as a strong one, then weak it may lose to another weak one
+        // earlier in the link, which a full link finds. The image shows a
+        // weak winner weak; one it holds as a local it does not show. A
+        // group's definition is chosen with its group, first in the link.
+        let weak = bald_elf_types::STB_WEAK;
+        let name = object.symbol_name(i);
+        if symbol.binding() == weak
+            && symbol.in_section()
+            && object.elf.sections[symbol.shndx as usize].flags & bald_elf_types::SHF_GROUP == 0
+            && owned(name)
+            && !globals.get(name).is_some_and(|s| s.binding() == weak)
+        {
+            return Err("a definition that may have turned weak needs a full link to choose again".into());
         }
     }
     Ok(())
