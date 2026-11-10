@@ -19,7 +19,7 @@ candidates, the programs were run, and every value each unit reads (and
 whether the units agree on the address) was compared line by line. Each
 candidate was minimized automatically and then by hand, and checked against
 GNU ld 2.42 as well; only divergences where both GNU versions agree are
-filed. About 1,100 random programs.
+filed. About 1,100 random x86-64 programs and 300 AArch64 programs (qemu-user; GNU ld 2.42 cross as the reference there).
 
 | ID | Cat | Title | Location | Test | Status |
 |----|-----|-------|----------|------|--------|
@@ -29,6 +29,7 @@ filed. About 1,100 random programs.
 | A34-GCCLTORES-04 | A | The GNU COMMON-upgrade extraction that models the post-LTO rescan resolves the extracted member's references before the later shared library's definitions: an IR member nobody needs is loaded and overrides the library's `s0` (bald `11`, GNU ld `33`) | crates/bald-resolve-extract-drain / crates/bald-resolve-extract-chosen (`upgrade_common` entries) | crates/bald/tests/audit34_gccltores.rs::gnu_gcc_lto_common_upgrade_member_references_bind_to_a_later_library | failing |
 | A34-GCCLTORES-05 | D | An IR COMMON that a library definition would displace is handed to the library (`RESOLVED_DYN`) even though another IR copy or a native reference makes the merged symbol hidden or protected; bald then refuses "hidden symbol `s1` isn't defined" (GNU ld links, prints `0 0`) | crates/bald-lto-resolution/src/lib.rs `settle` (`Winner::Dynamic` checks only the winning IR symbol's visibility) | crates/bald/tests/audit34_gccltores.rs::gnu_gcc_lto_hidden_copy_keeps_an_ir_common_from_a_library_definition | failing |
 
+| A34-GCCLTORES-06 | A | An IR strong reference followed by a native weak reference keeps an `--as-needed` library that only has COMMON (BSS) storage for the name, although the strong reference then extracts an IR archive member's real definition; GNU ld leaves the library out (`5 -1`), bald loads it (`5 42`) | crates/bald-link-lto-plugin/src/runtime.rs / crates/bald-resolve-extract-demand (`DemandScan` library demand) | crates/bald/tests/audit34_gccltores.rs::gnu_gcc_lto_ir_strong_then_native_weak_reference_does_not_keep_an_as_needed_library | failing |
 The expected outputs in `audit34_gccltores.rs` were checked by running the
 same tests with `BALD_A34_GCCLTORES_LD` set to GNU ld 2.44 and to GNU ld
 2.42 (all pass).
