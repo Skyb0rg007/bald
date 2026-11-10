@@ -116,6 +116,8 @@ fn a34_fixregress13_01_replaced_object_reading_data_bounds_sees_its_own_data() {
 
         compile(&dir, "lib", AFTER, &cflags);
         let log = link(&dir, &[flags[0]], &[&main, &lib], &exe, true);
+        assert!(log.contains("cannot describe re-placed data outside the original data/BSS ranges"), "{kind}: {log}");
+        assert!(!log.contains("replace-link:"), "{kind}: {log}");
         let fresh = dir.join("fresh");
         link(&dir, &[flags[0]], &[&main, &lib], &fresh, false);
         assert_eq!(exit_code(&fresh), Some(42), "{kind}: a full bald link keeps the data inside its bounds");
@@ -214,4 +216,33 @@ fn a34_fixregress13_02_eh_frame_hdr_input_payload_survives_the_header_writer() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "payload bytes in .eh_frame_hdr were overwritten:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn code_only_new_data_bound_readers_and_bound_free_data_edits_remain_patchable() {
+    let code_bounds = r#"#include <stdint.h>
+extern char __data_start[], _edata[], __bss_start[], _end[];
+int check(void) {
+    uintptr_t a = (uintptr_t)__data_start, b = (uintptr_t)_edata;
+    uintptr_t c = (uintptr_t)__bss_start, d = (uintptr_t)_end;
+    __asm__("" : "+r"(a), "+r"(b), "+r"(c), "+r"(d));
+    return a <= b && b <= c && c <= d ? 42 : 0;
+}
+"#;
+    let moved_data = r#"static volatile char dat[300] = {1};
+static volatile char zero[3000];
+int check(void) { zero[1] = dat[0]; return 41 + zero[1]; }
+"#;
+    for (name, source) in [("code-bounds", code_bounds), ("unobserved-bounds", moved_data)] {
+        let dir = scratch(name);
+        let main = compile(&dir, "main", MAIN, &["-O1", "-fPIE"]);
+        let lib = compile(&dir, "lib", BEFORE, &["-O1", "-fPIE"]);
+        let exe = dir.join("out");
+        link(&dir, &["-pie"], &[&main, &lib], &exe, true);
+        compile(&dir, "lib", source, &["-O1", "-fPIE"]);
+        let log = link(&dir, &["-pie"], &[&main, &lib], &exe, true);
+        assert!(log.contains("replace-link:"), "{name}: {log}");
+        assert_eq!(exit_code(&exe), Some(42), "{name}: {log}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
