@@ -331,3 +331,44 @@ fn gnu_gcc_lto_hidden_copy_keeps_an_ir_common_from_a_library_definition() {
     let native_hidden = case.link_and_run("native_hidden", &["-no-pie", "m2.o", "h.o", "i1.o", "libd.so"]);
     assert_eq!((ir_hidden.as_str(), native_hidden.as_str()), ("0 0\n", "0 0\n"));
 }
+
+/// Severity: wrong-output at run time (category A: a library that is not
+/// needed is loaded and binds a weak reference).
+///
+/// Reference: `libd.so` defines `s3` only as (BSS) COMMON storage. With
+/// `i2.o` (IR, strong reference to `s3`) and then `n1.o` (native, weak
+/// reference) before it, GNU ld 2.44 and 2.42 do not count the library as
+/// needed when it is read; the strong `s3` reference later extracts the IR
+/// archive member `ai.o` (`long s3[4] = { 5 };`), and `libd.so` is left out
+/// of `DT_NEEDED`: the program prints `5 -1` (the weak `d_fn` stays null).
+/// With `n1.o` before `i2.o`, or without `n1.o`, both linkers keep the
+/// library and do not extract `ai.o` (`0 42`), and bald agrees there.
+///
+/// Repro: `libd.so` from `__attribute__((common)) long s3[4]; int
+/// d_fn(void) { return 42; }`; `i2.c` (`-flto`): `extern long s3[]; long
+/// get(void) { return s3[0]; }`; `n1.c` (native): a weak reference to `s3`;
+/// `m.c` (native) prints `get()` and `d_fn ? d_fn() : -1`; `libA.a` holds
+/// `ai.o` (`-flto`). `gcc -flto i2.o n1.o libd.so m.o libA.a`: bald extracts
+/// `ai.o` too but keeps `libd.so` needed and prints `5 42`. The GNU-mode
+/// plugin-time library demand (crates/bald-link-lto-plugin/src/runtime.rs,
+/// `bald_resolve_extract_demand::DemandScan`) counts the IR strong reference
+/// that GNU's as-needed check ignores once a native weak reference follows it.
+#[test]
+fn gnu_gcc_lto_ir_strong_then_native_weak_reference_does_not_keep_an_as_needed_library() {
+    let Some(case) = Case::new() else { return };
+    case.write("d.c", "__attribute__((common)) long s3[4];\nint d_fn(void) { return 42; }\n");
+    case.write("i2.c", "extern long s3[];\nlong get(void) { return s3[0]; }\n");
+    case.write("n1.c", "extern long s3[] __attribute__((weak));\nlong *wn(void) { return s3; }\n");
+    case.write("ai.c", "long s3[4] = { 5 };\n");
+    case.write(
+        "m.c",
+        "#include <stdio.h>\nlong get(void);\nint d_fn(void) __attribute__((weak));\n\
+         int main(void) { printf(\"%ld %d\\n\", get(), d_fn ? d_fn() : -1); return 0; }\n",
+    );
+    case.gcc(&["-O2", "-fPIC", "-shared", "d.c", "-o", "libd.so"]);
+    case.gcc(&["-O2", "-flto", "-c", "i2.c", "ai.c"]);
+    case.gcc(&["-O2", "-c", "n1.c", "m.c"]);
+    case.ar("libA.a", &["ai.o"]);
+    let out = case.link_and_run("prog", &["i2.o", "n1.o", "-Wl,--as-needed", "libd.so", "m.o", "libA.a"]);
+    assert_eq!(out, "5 -1\n", "libd.so must not be needed (GNU ld 2.44 and 2.42: `5 -1`)");
+}
