@@ -554,3 +554,89 @@ fn a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable()
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// Severity: valid link refused (category D).
+///
+/// Reference rule: GNU ld 2.44 places a section moved below the image base
+/// by `-Tbss=ADDR` (or `-Tdata`, `--section-start`) in a PT_LOAD of its own
+/// that also carries the ELF and program headers, with the rest of the
+/// built-in layout where it would be; an `INSERT` fragment whose section
+/// has an inner `. = ALIGN(16)` (or a header `ALIGN(16)` address) changes
+/// nothing about that. GNU links `SECTIONS { .w : { . = ALIGN(16);
+/// KEEP(*(.wtab)) } } INSERT AFTER .data;` with `-Tbss=0x300000` both as a
+/// dynamic non-PIE (against libc.so.6, `--dynamic-linker`) and `-static`
+/// (the program reading `__ehdr_start`), and both programs exit 7.
+///
+/// Repro: bald as `ld` refuses the dynamic link ("PHDR segment not covered
+/// by LOAD segment: the script leaves no room for the program headers below
+/// its first section"; also i386, AArch64, RISC-V, s390x, ppc64le, ARM) and
+/// the static one ("hidden symbol `__ehdr_start` isn't defined"); without
+/// the `ALIGN` (no INSERT reflow), with `-Tdata`/`--section-start` instead,
+/// or with `-Tbss` above the image, it links them. glibc static C programs
+/// link, with the headers' LOAD left without file contents (`p_filesz` 0x0
+/// for an assembler program).
+///
+/// Offender: GNU-mode INSERT reflow header placement for a below-base
+/// `-Tbss` LOAD (`crates/bald-layout-assign-addresses/src/insert.rs`
+/// `assign`).
+#[test]
+fn a34_insertrun3_08_gnu_insert_reflow_with_tbss_below_base_links() {
+    if !have(&["as"]) {
+        return;
+    }
+    let dir = scratch("08");
+    std::fs::write(dir.join("a.ld"), "SECTIONS { .w : { . = ALIGN(16); KEEP(*(.wtab)) } } INSERT AFTER .data;\n")
+        .unwrap();
+    let source = |name: &str, body: &str| {
+        let src = dir.join(format!("{name}.s"));
+        std::fs::write(
+            &src,
+            format!(
+                ".globl _start\n.text\n_start:\n{body} add wv(%rip), %edi\n mov $60, %eax\n syscall\n.data\n.long 3\n\
+                 .bss\n.globl zb\nzb: .zero 16\n.section .wtab,\"aw\"\n.globl wv\nwv: .long 7\n"
+            ),
+        )
+        .unwrap();
+        let obj = dir.join(format!("{name}.o"));
+        let out = Command::new("as").arg(&src).arg("-o").arg(&obj).output().unwrap();
+        assert!(out.status.success(), "as: {}", String::from_utf8_lossy(&out.stderr));
+        obj
+    };
+    let dynamic = source("d", " mov zb+4(%rip), %edi\n");
+    let stat = source("s", " movl __ehdr_start(%rip), %edi\n subl $0x464c457f, %edi\n");
+    let mut failures = Vec::new();
+    let libc = Path::new("/usr/lib/x86_64-linux-gnu/libc.so.6");
+    let mut cases: Vec<Vec<String>> = vec![vec![
+        "-static".into(),
+        stat.to_str().unwrap().into(),
+        "-T".into(),
+        "a.ld".into(),
+        "-Tbss=0x300000".into(),
+    ]];
+    if libc.exists() {
+        cases.push(vec![
+            dynamic.to_str().unwrap().into(),
+            libc.to_str().unwrap().into(),
+            "--dynamic-linker".into(),
+            "/lib64/ld-linux-x86-64.so.2".into(),
+            "-T".into(),
+            "a.ld".into(),
+            "-Tbss=0x300000".into(),
+        ]);
+    } else {
+        eprintln!("skipping the dynamic case: /usr/lib/x86_64-linux-gnu/libc.so.6 missing");
+    }
+    for args in &cases {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        match link(&dir, "ld", "t.out", &args) {
+            Ok(image) => {
+                let code = Command::new(&image).output().unwrap().status.code();
+                if code != Some(7) {
+                    failures.push(format!("{args:?}: exit {code:?}, not 7"));
+                }
+            }
+            Err(e) => failures.push(format!("{args:?}: {e}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
