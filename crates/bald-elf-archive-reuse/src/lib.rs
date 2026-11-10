@@ -31,20 +31,26 @@ impl Plan {
         }
         let session = Session::open_derived(cache, "elf-archives")?;
         let mut key = Key::default();
-        key.bytes(b"elf-archive-closure-v13");
+        key.bytes(b"elf-archive-closure-v14");
         key.word(args_identity(cache)?.args_hash());
         key.bytes(policy);
         // Root expressions, option files and shared libraries are inputs too.
-        let mut recorded = cache.recorded_inputs();
-        recorded.sort_by(|a, b| bald_input_note::path_then_data(a, b));
-        for input in recorded {
-            if !input.data.starts_with(b"\x7fELF")
-                && !input.data.starts_with(b"!<arch>\n")
-                && !input.data.starts_with(b"!<thin>\n")
-            {
-                key.bytes(input.path.as_bytes());
-                key.bytes(input.data);
-            }
+        // Few of a large link's reads are neither objects nor archives:
+        // only those are copied out and put in order.
+        let mut recorded = cache.with_recorded_inputs(|inputs| {
+            let other = |input: &&bald_input_note::Note<'_>| {
+                !input.data.starts_with(b"\x7fELF")
+                    && !input.data.starts_with(b"!<arch>\n")
+                    && !input.data.starts_with(b"!<thin>\n")
+            };
+            inputs.iter().filter(other).map(|input| (input.path.clone(), input.data)).collect::<Vec<_>>()
+        });
+        recorded.sort_by(|a, b| {
+            (a.0.cmp(&b.0)).then_with(|| if std::ptr::eq(a.1, b.1) { std::cmp::Ordering::Equal } else { a.1.cmp(b.1) })
+        });
+        for (path, data) in recorded {
+            key.bytes(path.as_bytes());
+            key.bytes(data);
         }
         // Each unit's facts hash on its own worker: one serial pass over
         // every archive symbol cost more than half the extraction it skips.
@@ -86,8 +92,20 @@ impl Plan {
     }
 }
 
+/// Whether `named` carries the parse's hashes of `name`, not a placeholder.
+fn hashed(named: &bald_input_types::GsymMeta, name: &[u8]) -> bool {
+    named.len as usize == name.len() && (named.h != 0 || named.c != 0)
+}
+
 fn unit_key<'link>(unit: &impl ExtractionInput<'link>) -> Option<[u8; 16]> {
-    let mut key = Key::default();
+    // Sized for the unit's symbols: growing it copied a large object's key
+    // several times over.
+    let symbols = match unit.extraction_view() {
+        ExtractionView::Object(obj) => obj.symbols.len().saturating_sub(obj.first_global),
+        ExtractionView::Summary { syms, .. } => syms.len(),
+        ExtractionView::Dso(dso) => dso.defs.len() + dso.refs.len(),
+    };
+    let mut key = Key::with_capacity(64 + symbols * 40);
     key.word(u64::from(unit.rank()) | (u64::from(unit.grouped()) << 32));
     key.word(unit.read_until() as u64);
     key.word(unit.archive_name_len() as u64);
@@ -99,10 +117,19 @@ fn unit_key<'link>(unit: &impl ExtractionInput<'link>) -> Option<[u8; 16]> {
             key.word(symbols.len() as u64);
             let metadata = obj.gsym_meta_all();
             key.word(metadata.len() as u64);
-            // Reuse the compact symbol facts, without hashing each
-            // short name separately or retaining irrelevant geometry.
+            // Reuse the compact symbol facts, without retaining irrelevant
+            // geometry. The parse already hashed every name twice over,
+            // which names it here: hashing Chrome's again took 40 ms.
             for (index, symbol) in symbols.iter().enumerate() {
-                key.compact_bytes(obj.sym_name(symbol));
+                let name = obj.sym_name(symbol);
+                match metadata.get(index).filter(|named| hashed(named, name)) {
+                    Some(named) => {
+                        key.word(u64::from(named.len) | 1 << 63);
+                        key.word(named.h);
+                        key.word(named.c);
+                    }
+                    None => key.compact_bytes(name),
+                }
                 key.word(
                     u64::from(symbol.st_info)
                         | (u64::from(symbol.st_other) << 8)
@@ -128,8 +155,14 @@ fn unit_key<'link>(unit: &impl ExtractionInput<'link>) -> Option<[u8; 16]> {
                     LazySym::StrongDef(n) => (3, n),
                     LazySym::Common(n) => (4, n),
                 };
-                key.word(tag);
-                key.bytes(name);
+                if hashed(metadata, name) {
+                    key.word(tag | u64::from(metadata.len) << 8 | 1 << 63);
+                    key.word(metadata.h);
+                    key.word(metadata.c);
+                } else {
+                    key.word(tag);
+                    key.bytes(name);
+                }
                 key.word(metadata.flags as u64);
             }
             if syms.len() != meta.len() {

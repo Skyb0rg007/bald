@@ -27,6 +27,7 @@ bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-input-name = { path = "../bald-input-name" }
 rustc-hash.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

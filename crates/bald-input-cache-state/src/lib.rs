@@ -831,6 +831,23 @@ pub fn push_record<'link>(cache: CacheRecorder<'link>, record: Record<'link>) ->
     pending.entries.push(record);
     Some(id)
 }
+/// [`push_record`] for many inputs under one lock: the index of the first,
+/// which the rest follow in order.
+pub fn push_records<'link>(cache: CacheRecorder<'link>, records: Vec<Record<'link>>) -> Option<usize> {
+    if !cache.is_enabled() {
+        return None;
+    }
+    let session = cache.0?;
+    let mut pending = session.pending_records()?;
+    let first = pending.entries.len();
+    if CacheRecordId::from_index(first + records.len()).is_none() {
+        session.status.null_allowed.store(false, Ordering::Relaxed);
+        session.status.stale.store(true, Ordering::Relaxed);
+        return None;
+    }
+    pending.entries.extend(records);
+    Some(first)
+}
 /// Check failures published by parallel recording workers after they join.
 /// This keeps error plumbing out of per-file hot loops while still refusing
 /// to report a successful link whose cache phase violated its contract.

@@ -1630,6 +1630,7 @@ dependencies = [
  "bald-input-patch-bytes",
  "bald-input-storage",
  "bald-input-types",
+ "bald-rayon",
  "bald-rustc-unit-name",
  "rustc-hash",
 ]

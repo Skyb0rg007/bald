@@ -2,6 +2,7 @@
 use bald_input_cache_state::CacheRecorder;
 use bald_input_name::NoteTime;
 use bald_input_storage::LinkStorage;
+use rayon::prelude::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(test)]
 mod tests;
@@ -15,7 +16,7 @@ pub struct Identity<'a> {
 
 pub(super) struct Sources<'a> {
     data: FxHashMap<(usize, usize), Identity<'a>>,
-    paths: Option<Box<Paths<'a>>>,
+    paths: std::sync::OnceLock<Box<Paths<'a>>>,
 }
 struct Paths<'a> {
     sources: FxHashMap<&'a str, Option<Identity<'a>>>,
@@ -33,7 +34,7 @@ fn path_identities<'a>(identities: impl Iterator<Item = Identity<'a>>) -> FxHash
 impl<'a> Sources<'a> {
     #[inline]
     pub(super) fn get(
-        &mut self,
+        &self,
         file: &bald_input_types::ObjectFile<'a>,
         cache: CacheRecorder<'a>,
         storage: &'a LinkStorage,
@@ -48,7 +49,7 @@ impl<'a> Sources<'a> {
     }
     #[inline(never)]
     fn transcoded(
-        &mut self,
+        &self,
         file: &bald_input_types::ObjectFile<'a>,
         cache: CacheRecorder<'a>,
         storage: &'a LinkStorage,
@@ -57,7 +58,7 @@ impl<'a> Sources<'a> {
         // it was opened from. Origin preserves that exact archive/member
         // split even when names contain parentheses. Transcoding replaces the
         // raw mapping, so its address cannot identify the backing note.
-        let paths = self.paths.get_or_insert_with(|| {
+        let paths = self.paths.get_or_init(|| {
             Box::new(Paths {
                 sources: path_identities(self.data.values().copied()),
                 archives: cache.read().with_recorded_inputs(|notes| {
@@ -82,8 +83,10 @@ pub(super) fn sources<'a>(cache: CacheRecorder<'a>, storage: &'a LinkStorage) ->
         if !notes.iter().any(|note| note.data.starts_with(bald_ar::THIN_MAGIC)) {
             return FxHashMap::default();
         }
-        notes
-            .iter()
+        // Each path is copied into the link's storage on a worker; the
+        // table is then filled at its final size.
+        let identities: Vec<_> = notes
+            .par_iter()
             .filter(|note| note.data.starts_with(b"\x7fELF"))
             .map(|note| {
                 let path = storage.retain(note.path.clone()).as_str();
@@ -99,9 +102,12 @@ pub(super) fn sources<'a>(cache: CacheRecorder<'a>, storage: &'a LinkStorage) ->
                     },
                 )
             })
-            .collect()
+            .collect();
+        let mut data = FxHashMap::with_capacity_and_hasher(identities.len(), rustc_hash::FxBuildHasher);
+        data.extend(identities);
+        data
     });
-    Sources { data, paths: None }
+    Sources { data, paths: std::sync::OnceLock::new() }
 }
 
 /// Thin members have external bodies. Only ordered names affect expansion;

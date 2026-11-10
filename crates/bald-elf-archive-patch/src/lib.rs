@@ -13,6 +13,9 @@ use bald_input_fingerprint::probe_hash;
 use bald_input_name::NoteTime;
 use bald_input_note::Note;
 use bald_input_patch_bytes::InputBytes;
+use rayon::prelude::{
+    IndexedParallelIterator as _, IntoParallelRefIterator as _, IntoParallelRefMutIterator as _, ParallelIterator as _,
+};
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 
@@ -403,46 +406,56 @@ pub fn record_members<'a>(
 }
 
 // Keep disabled-cache calls outside the enlarged member-recording frame.
+// Tens of thousands of thin members are recorded on every worker and
+// registered under one lock: one at a time they held up the whole link.
 #[inline(never)]
 fn record_enabled_members<'a>(
     storage: &'a bald_input_storage::LinkStorage,
     cache: bald_input_cache_state::CacheRecorder<'a>,
     files: &mut [bald_input_types::FileRef<'a>],
 ) {
-    let mut thin_sources = None;
-    for file in files {
-        if file.cache_record.is_some() || file.origin.archive_name_len() == 0 {
-            continue;
-        }
-        let sources = thin_sources.get_or_insert_with(|| thin::sources(cache, storage));
-        let identity = sources.get(file, cache, storage);
-        let record = Record {
-            path: identity.map_or(file.name, |identity| identity.path),
-            size: identity.map_or(file.data.len() as u64, |identity| identity.size),
-            mtime_ns: identity.map_or(0, |identity| identity.time.mtime_ns),
-            stamp: identity.map_or(0, |identity| identity.time.stamp),
-            nsyms: file.symbols.len() as u32,
-            first_global: file.first_global as u32,
-            strtab_len: file.strtab.len() as u64,
-            symtab_hash: 0,
-            meta: file.gsym_meta,
-            sig: &[],
-            seclens: file.sec_name_lens,
-            gcpre: None,
-            mergescan: Vec::new(),
-            data: file.data,
-            jobs: Vec::new(),
-            opaque: Box::default(),
-            deletions: Vec::new(),
-            sym_slots: Vec::new(),
-            fde_slots: Vec::new(),
-            dynsym_slots: Vec::new(),
-        };
-        let id = bald_input_cache_state::push_record(cache, record);
-        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-        *file =
-            unsafe { storage.retain_borrowed(bald_input_types::ObjectFile { cache_record: id, ..(**file).clone() }) };
+    let mut members: Vec<&mut bald_input_types::FileRef<'a>> =
+        files.iter_mut().filter(|file| file.cache_record.is_none() && file.origin.archive_name_len() != 0).collect();
+    if members.is_empty() {
+        return;
     }
+    let sources = thin::sources(cache, storage);
+    let records: Vec<Record<'a>> = members
+        .par_iter()
+        .map(|file| {
+            let identity = sources.get(file, cache, storage);
+            Record {
+                path: identity.map_or(file.name, |identity| identity.path),
+                size: identity.map_or(file.data.len() as u64, |identity| identity.size),
+                mtime_ns: identity.map_or(0, |identity| identity.time.mtime_ns),
+                stamp: identity.map_or(0, |identity| identity.time.stamp),
+                nsyms: file.symbols.len() as u32,
+                first_global: file.first_global as u32,
+                strtab_len: file.strtab.len() as u64,
+                symtab_hash: 0,
+                meta: file.gsym_meta,
+                sig: &[],
+                seclens: file.sec_name_lens,
+                gcpre: None,
+                mergescan: Vec::new(),
+                data: file.data,
+                jobs: Vec::new(),
+                opaque: Box::default(),
+                deletions: Vec::new(),
+                sym_slots: Vec::new(),
+                fde_slots: Vec::new(),
+                dynsym_slots: Vec::new(),
+            }
+        })
+        .collect();
+    let Some(first) = bald_input_cache_state::push_records(cache, records) else {
+        return;
+    };
+    members.par_iter_mut().enumerate().for_each(|(at, file)| {
+        let cache_record = bald_input_types::CacheRecordId::from_index(first + at);
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        **file = unsafe { storage.retain_borrowed(bald_input_types::ObjectFile { cache_record, ..(***file).clone() }) };
+    });
 }
 
 /// Backing identities and selected-member keys, indexed once per cache write.
