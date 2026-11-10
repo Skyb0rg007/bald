@@ -1,0 +1,43 @@
+# Audit 34 (round 16) — ld.lld-mode `INSERT` / `OVERWRITE_SECTIONS` reflow, run (LLDINSERT)
+
+Round 16 strict criteria: only run-time divergences (A), linker crashes
+(B), output a real consumer rejects or misreads (C) and refused valid links
+(D) are filed.
+
+Method: a generator of glibc C programs and `INSERT` fragments aimed at the
+ld.lld-mode reflow: one to three fragments (one `-T` each or one file, in
+shuffled orders) of one to three output sections each — code called
+directly and through pointers, read-only and writable tables walked between
+script symbols, NOBITS buffers checked for zero and written, TLS data and
+TLS NOBITS fragments at `.tdata`/`.tbss` with over-aligned variables, data
+commands storing constants, `SIZEOF`, `ADDR` and symbol differences
+(including linker-defined `_end`, `_etext`, `_edata`, `__bss_start`,
+`__ehdr_start`, `__init_array_*`) compared with the values code reads —
+with header `ALIGN(n)` address expressions, `: ALIGN(n)`, `SUBALIGN`,
+absolute addresses, `AT()`, inner `. = ALIGN(n)` / `ALIGN(CONSTANT(MAXPAGESIZE))`
+/ `. += N`, top-level `. = ALIGN(CONSTANT(MAXPAGESIZE))` / `. += N` and
+symbol assignments, several fragments on the same or adjacent anchors (the
+anchors are LLD 23's own output sections for the target and output kind);
+`OVERWRITE_SECTIONS` replacing `.text`, `.rodata`, `.data`, `.bss`,
+`.data.rel.ro`, `.init_array`/`.fini_array` (constructor/destructor order
+checked), `.tdata`, `.tbss` and new descriptions; options `-z separate-code`
+/ `noseparate-code` / `separate-loadable-segments`, `--no-rosegment`,
+`--image-base`, `-Ttext`/`-Tdata`/`--section-start`, `-z max-page-size=16K/64K`,
+`-z now`, `-z norelro`; output kinds `-static`, `-static -pie`, `-pie`,
+`-no-pie` and a `dlopen`ed `-shared` library. Every program reads
+`__ehdr_start` (ELF magic, `AT_PHDR`/`AT_PHNUM` agreement) and prints every
+value it observes, one per line, compared with the value the C semantics
+require; a case counts only when LLD 23.1.1
+(`target/reference-lld/*/ld.lld`, `--version` "LLD 23.1.1") printed every
+required value and bald as `ld.lld` did not (or refused the link). Targets:
+x86-64 (native), AArch64, RISC-V 64, ARM (armhf), ppc64le, s390x,
+LoongArch 64, i386 (qemu-user, Ubuntu glibc 2.39 cross sysroots, GCC 13
+cross libgcc). A second oracle compared the relations of `_etext`,
+`_edata`, `_end`, `__bss_start` to each inserted section's bounds between
+LLD and bald.
+
+Tests: `crates/bald/tests/audit34_lldinsert.rs` (all run the program).
+
+| ID | Title | Category | Offender | Test | Status |
+|---|---|---|---|---|---|
+| A34-LLDINSERT-01 | ld.lld mode `INSERT`: `etext`/`_etext` is the end of the first run of code sections, not LLD's end of the last read-only PT_LOAD, and a data command reads another value for it: `SECTIONS { .dc : { dcw = .; QUAD(etext) } .ins : { *(.ins) } } INSERT AFTER .data;` makes `ins_fn < etext` false and `QUAD(etext) != etext` (static exits 0, LLD 23 exits 3; glibc C programs on x86-64, AArch64, RISC-V report inserted code above `etext`) | A (wrong value) | `crates/bald-layout-assign-symbols/src/prep.rs` `exec_end`; `crates/bald-layout-script-bounds/src/lib.rs` `Bound::ExecEnd` | `a34_lldinsert_01_etext_ends_last_readonly_load_after_insert` | failing |
