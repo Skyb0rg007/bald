@@ -168,39 +168,56 @@ fn a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable() 
     };
     ld(&["-shared", "lib.o", "-o", "libf.so", "-soname", "libf.so"]);
     let rpath = dir.display().to_string();
-    ld(&[
-        "-z",
-        "relro",
-        "-z",
-        "lazy",
-        "-rpath",
-        &rpath,
-        "-dynamic-linker",
-        "/lib/ld-linux-armhf.so.3",
-        "m.o",
-        "libf.so",
-        "-T",
-        "s.ld",
-        "-o",
-        "p",
-    ]);
-    let exe = dir.join("p");
-    let (lo, hi) = protected_pages(&readelf(&["-lW"], &exe)).expect("PT_GNU_RELRO");
-    let relocs = readelf(&["-rW"], &exe);
-    let slot = relocs
-        .lines()
-        .find(|line| line.contains("R_ARM_JUMP_SLOT"))
-        .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
-        .expect("a jump slot");
-    assert!(
-        !(lo..hi).contains(&slot),
-        "lazy R_ARM_JUMP_SLOT at {slot:#x} lies in the RELRO pages {lo:#x}..{hi:#x}: lazy binding faults"
-    );
-    let sysroot = Path::new("/usr/arm-linux-gnueabihf");
-    if sysroot.join("lib/ld-linux-armhf.so.3").exists() && have("qemu-arm-static") {
-        let run = Command::new("qemu-arm-static").arg("-L").arg(sysroot).arg(&exe).output().unwrap();
-        assert_eq!(run.status.code(), Some(13));
-    } else {
-        println!("not run: no armhf ld.so / qemu-arm-static (page check above is the evidence)");
+    let sysroot = std::env::var_os("BALD_A34_SYSROOT_ARM")
+        .map_or_else(|| PathBuf::from("/usr/arm-linux-gnueabihf"), PathBuf::from);
+    let runtime = sysroot.join("lib/ld-linux-armhf.so.3").exists() && have("qemu-arm-static");
+    for script in [false, true] {
+        for binding in ["lazy", "now"] {
+            let mut args = vec![
+                "-z",
+                "relro",
+                "-z",
+                binding,
+                "-rpath",
+                &rpath,
+                "-dynamic-linker",
+                "/lib/ld-linux-armhf.so.3",
+                "m.o",
+                "libf.so",
+                "-o",
+                "p",
+            ];
+            if script {
+                args.extend(["-T", "s.ld"]);
+            }
+            ld(&args);
+            let exe = dir.join("p");
+            let headers = readelf(&["-lW"], &exe);
+            let (lo, hi) = protected_pages(&headers).expect("PT_GNU_RELRO");
+            let relocs = readelf(&["-rW"], &exe);
+            let slot = relocs
+                .lines()
+                .find(|line| line.contains("R_ARM_JUMP_SLOT"))
+                .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
+                .expect("a jump slot");
+            if binding == "lazy" {
+                assert!(
+                    !(lo..hi).contains(&slot),
+                    "script={script}: lazy R_ARM_JUMP_SLOT at {slot:#x} lies in RELRO {lo:#x}..{hi:#x}"
+                );
+            }
+            if !script {
+                assert!(
+                    !readelf(&["-SW"], &exe).contains(".got.plt"),
+                    "ARM's builtin script combines PLT slots in .got"
+                );
+            }
+            if runtime {
+                let run = Command::new("qemu-arm-static").arg("-L").arg(&sysroot).arg(&exe).output().unwrap();
+                assert_eq!(run.status.code(), Some(13), "script={script}, binding={binding}");
+            } else {
+                println!("not run: no armhf ld.so / qemu-arm-static (page check above is the evidence)");
+            }
+        }
     }
 }

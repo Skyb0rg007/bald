@@ -133,7 +133,10 @@ pub(super) fn configure_dynamic_sections(
             retpoline: opts.retpoline_plt,
             bind_now: opts.bind_now,
             pic: opts.shared || opts.pie,
-            arm_got: opts.arch.is_arm() && !opts.lld && tlsdesc_count == 0,
+            arm_got: opts.arch.is_arm()
+                && !opts.lld
+                && tlsdesc_count == 0
+                && bald_layout_dyn_plt::gnu_arm_combined_got(plan.script),
         },
         tlsdesc_count,
     );
