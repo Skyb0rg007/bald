@@ -287,3 +287,47 @@ fn gnu_gcc_lto_common_upgrade_member_references_bind_to_a_later_library() {
     let values: Vec<&str> = out.lines().collect();
     assert_eq!(values.get(..2), Some(&["33", "33"][..]), "s0 must come from libd.so (GNU ld 2.44: 33, 33, 0): {out}");
 }
+
+/// Severity: build break (category D: GNU ld 2.44 and 2.42 link it and the
+/// program runs; bald refuses).
+///
+/// Reference: a hidden declaration or definition of a name anywhere in the
+/// link makes the merged symbol hidden, so a shared library's definition
+/// cannot take it over: GNU ld keeps the IR COMMON `s1` in the program
+/// (`PREVAILING_DEF_IRONLY s1`, and `PREEMPTED_IR` for `m.o`'s weak hidden
+/// copy) and the program prints `0 0`.
+///
+/// Repro: `libd.so` from `long s1[4] = { 7010 };`; `i1.c` (`-flto`):
+/// `__attribute__((common)) long s1[4]; long i1_s1(void) { return s1[0]; }`;
+/// (1) `m.c` (`-flto`) with `__attribute__((weak, visibility("hidden")))
+/// long s1[4] = { 1010 };`, linked `gcc -flto -no-pie m.o i1.o libd.so`;
+/// (2) a native `h.c` reading `extern long s1[]
+/// __attribute__((visibility("hidden")));`, linked `m2.o h.o i1.o libd.so`.
+/// bald answers `RESOLVED_DYN s1` and then refuses: "hidden symbol `s1`
+/// isn't defined". crates/bald-lto-resolution/src/lib.rs `settle` hands an
+/// IR COMMON to a displacing library definition (`Winner::Dynamic`) when the
+/// winning IR symbol itself has default visibility, without merging the
+/// visibility of the other IR copies and of native references.
+#[test]
+fn gnu_gcc_lto_hidden_copy_keeps_an_ir_common_from_a_library_definition() {
+    let Some(case) = Case::new() else { return };
+    case.write("d.c", "long s1[4] = { 7010 };\n");
+    case.write("i1.c", "__attribute__((common)) long s1[4];\nlong i1_s1(void) { return s1[0]; }\n");
+    case.write(
+        "m.c",
+        "#include <stdio.h>\n__attribute__((weak, visibility(\"hidden\"))) long s1[4] = { 1010 };\nlong i1_s1(void);\n\
+         int main(void) { printf(\"%ld %ld\\n\", s1[0], i1_s1()); return 0; }\n",
+    );
+    case.write("h.c", "extern long s1[] __attribute__((visibility(\"hidden\")));\nlong h_s1(void) { return s1[1]; }\n");
+    case.write(
+        "m2.c",
+        "#include <stdio.h>\nlong i1_s1(void); long h_s1(void);\n\
+         int main(void) { printf(\"%ld %ld\\n\", i1_s1(), h_s1()); return 0; }\n",
+    );
+    case.gcc(&["-O2", "-fPIC", "-shared", "d.c", "-o", "libd.so"]);
+    case.gcc(&["-O2", "-flto", "-c", "i1.c", "m.c"]);
+    case.gcc(&["-O2", "-c", "h.c", "m2.c"]);
+    let ir_hidden = case.link_and_run("ir_hidden", &["-no-pie", "m.o", "i1.o", "libd.so"]);
+    let native_hidden = case.link_and_run("native_hidden", &["-no-pie", "m2.o", "h.o", "i1.o", "libd.so"]);
+    assert_eq!((ir_hidden.as_str(), native_hidden.as_str()), ("0 0\n", "0 0\n"));
+}

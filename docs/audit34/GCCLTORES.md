@@ -27,6 +27,7 @@ filed. About 1,100 random programs.
 | A34-GCCLTORES-02 | A | LTO links keep an `--as-needed` library whose definition a COMMON would take only if the COMMON came first and were not hidden: a later COMMON (IR: `RESOLVED_DYN`, the library's value is read) or a hidden one makes the library needed and binds weak references to it | crates/bald-resolve-extract-demand/src/lib.rs `demanded` (`common` clause), crates/bald-resolve-demand-state/src/candidates.rs, then crates/bald-lto-resolution/src/lib.rs `settle` (`Winner::Dynamic`) | crates/bald/tests/audit34_gccltores.rs::gnu_gcc_lto_as_needed_library_is_not_kept_for_a_later_or_hidden_common | failing |
 | A34-GCCLTORES-03 | A | A hidden IR COMMON is not upgraded by an archive member's real definition when an earlier shared library defines the name (bald `0`, GNU ld `6000`; with or without `--as-needed`) | crates/bald-resolve-extract-seeds/src/lib.rs (shared-definition `record` closure, `strong_shadows`) | crates/bald/tests/audit34_gccltores.rs::gnu_gcc_lto_hidden_ir_common_is_upgraded_by_an_archive_definition_despite_a_library | failing |
 | A34-GCCLTORES-04 | A | The GNU COMMON-upgrade extraction that models the post-LTO rescan resolves the extracted member's references before the later shared library's definitions: an IR member nobody needs is loaded and overrides the library's `s0` (bald `11`, GNU ld `33`) | crates/bald-resolve-extract-drain / crates/bald-resolve-extract-chosen (`upgrade_common` entries) | crates/bald/tests/audit34_gccltores.rs::gnu_gcc_lto_common_upgrade_member_references_bind_to_a_later_library | failing |
+| A34-GCCLTORES-05 | D | An IR COMMON that a library definition would displace is handed to the library (`RESOLVED_DYN`) even though another IR copy or a native reference makes the merged symbol hidden or protected; bald then refuses "hidden symbol `s1` isn't defined" (GNU ld links, prints `0 0`) | crates/bald-lto-resolution/src/lib.rs `settle` (`Winner::Dynamic` checks only the winning IR symbol's visibility) | crates/bald/tests/audit34_gccltores.rs::gnu_gcc_lto_hidden_copy_keeps_an_ir_common_from_a_library_definition | failing |
 
 The expected outputs in `audit34_gccltores.rs` were checked by running the
 same tests with `BALD_A34_GCCLTORES_LD` set to GNU ld 2.44 and to GNU ld
@@ -53,6 +54,20 @@ Not counted:
   COMMON beside a native COMMON of the same name yields two objects.
   `--defsym` over an IR definition (already classified as a GNU ld LTO
   quirk by OPTCOMBO).
-- Reference link failures (GNU ld refuses, bald links): a native reference
-  after an archive whose IR member only weakly references the name, with
-  the definition in an earlier library.
+- Reference link failures (GNU ld refuses, bald links): GNU ld 2.42 and
+  2.44 report an undefined reference for a native strong reference that an
+  earlier `--as-needed` library defines when an IR archive member only
+  weakly references the name; `-shared` mode main programs whose inline asm
+  makes a PC-relative reference to a library function (accepts-invalid with
+  a working program).
+- Judgement call, not filed: GNU ld 2.44 (not 2.42) marks an `--as-needed`
+  library needed when the plugin rescan re-reads it and a regular object
+  anywhere in the link strongly references a name it defines, even when a
+  regular (often later, weak) definition wins and without LTO the library
+  is not needed (e.g. `m.o`(IR) `libd.so` `w.o`(weak `f`) `n.o`(calls `f`):
+  2.44 records `DT_NEEDED libd.so`, 2.42 and bald do not). About two thirds
+  of all run-time differences against 2.44 were this one behaviour
+  (the library's constructors run and weak references to it bind). It looks
+  like a side effect of 2.43's as-needed rescan rework (PR ld/31489); bald
+  follows 2.42 and the non-LTO rule. If 2.44 is taken as normative this is
+  one more category-A root cause in the GNU plugin rescan's DSO demand.
