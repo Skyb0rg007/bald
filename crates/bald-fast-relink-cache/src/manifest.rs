@@ -107,6 +107,17 @@ fn decode_rename<'arg: 'link, 'link>(
         {
             return None;
         }
+        // rustc renames every codegen unit's object each session, and may
+        // swap one unit for another in the same build: the lists are then as
+        // long as each other, but pairing them by position gives every unit
+        // after the swap its neighbour's record. Those are not renames.
+        if *old != new
+            && let (Cow::Owned(old), Cow::Owned(new)) =
+                (bald_input_name::stable_input_name(old), bald_input_name::stable_input_name(new))
+            && old != new
+        {
+            return None;
+        }
         forward.insert(old, new);
         reverse.insert(new, old);
         if *old != new {

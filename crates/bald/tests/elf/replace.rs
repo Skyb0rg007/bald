@@ -627,6 +627,21 @@ fn a_binary_crates_codegen_units_come_and_go() {
     );
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // One unit comes as another goes. The list is as long as it was, but
+    // pairing it with the old one by position would take the unit that came
+    // for an edit of its neighbour, and the neighbour for the unit that went.
+    let inputs = build(
+        &mut t,
+        "eeeeeee",
+        &[
+            ("main", main),
+            ("unita", "int h(int x) { return x * x + 1; }\nint f(int x) { return x * 6 + 2; }\n"),
+            ("unitb", "int h(int);\nint g(int x) { return h(x) + 9; }\n"),
+        ],
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert!(log.contains("after ManifestRejected"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
 }
 
 /// One newly reached unchanged provider calls another; closure must grow
@@ -1248,5 +1263,75 @@ fn writable_additions_do_not_bypass_new_binding_checks() {
             "{log}"
         );
         assert_runs_like_fresh(&t, &inputs, &log, "full");
+    }
+}
+
+/// A hidden reference that comes or goes changes no visibility a full link
+/// would give, where the image shows the name hidden already; one to a
+/// default definition would hide it, and one that goes may export it.
+#[test]
+fn hidden_references_come_and_go_without_a_full_link() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for exported in [false, true] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", MAIN, FLAGS);
+        let util = t.obj(
+            "util.c",
+            "__attribute__((visibility(\"hidden\"))) int helper(int x) { return x + 5; }\n\
+             int other(int x) { return helper(x) * 2; }\n",
+            FLAGS,
+        );
+        let lib = |declared: &str, body: &str| {
+            format!(
+                "int other(int);\n{declared}\nint value(int x) {{ return {body}; }}\n\
+                 const char *greet(void) {{ return \"hi\"; }}\n"
+            )
+        };
+        let hidden = "__attribute__((visibility(\"hidden\"))) int helper(int);";
+        t.obj("lib.c", &lib(hidden, "other(x) + helper(x)"), FLAGS);
+        let inputs = [main, t.path("lib.o"), util];
+        let relink = |t: &TestDir| {
+            let mut command = driver(t, "cc");
+            command.args(LINK).args(exported.then_some("-Wl,--export-dynamic")).arg("-o").arg(t.path("out"));
+            let out = command.args(&inputs).env("BALD_CACHE", t.path("cache")).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        let runs = |t: &TestDir, expected: &str| {
+            assert_eq!(stdout(&t.path("out"), &[]), format!("hi {expected}\n"));
+        };
+        assert_eq!(route(&relink(&t)), "full");
+        runs(&t, "18");
+        // Without the reference `helper` is hidden still, by its definition.
+        // A link that exports every default name writes hidden names as
+        // plain locals, which cannot show that nothing more is exported.
+        let patched = if exported { "full" } else { "replace" };
+        t.obj("lib.c", &lib("", "other(x) + 1"), FLAGS);
+        let log = relink(&t);
+        assert_eq!(route(&log), patched, "{log}");
+        assert_eq!(log.contains("undefined visibility"), exported, "{log}");
+        runs(&t, "13");
+        // A reference that comes finds `helper` hidden: the image says so,
+        // or the object that defines it does.
+        t.obj("lib.c", &lib(hidden, "other(x) + helper(x)"), FLAGS);
+        let log = relink(&t);
+        assert_eq!(route(&log), "replace", "{log}");
+        runs(&t, "18");
+        // Hiding `other`, which the image holds default, is a full link's.
+        t.obj(
+            "lib.c",
+            &lib("__attribute__((visibility(\"hidden\"))) int other(int);", "other(x) + 2").replacen(
+                "int other(int);\n",
+                "",
+                1,
+            ),
+            FLAGS,
+        );
+        let log = relink(&t);
+        assert_eq!(route(&log), "full", "{log}");
+        assert!(log.contains("undefined visibility"), "{log}");
+        runs(&t, "14");
     }
 }

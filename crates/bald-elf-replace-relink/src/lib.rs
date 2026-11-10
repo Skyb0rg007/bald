@@ -78,7 +78,8 @@ pub fn prepare(
     let FastVerdict::Full(miss) = verdict else {
         return Err(None);
     };
-    let churned = matches!(miss, FastRelinkMiss::CommandChanged);
+    // A unit swapped for another leaves the list as long: no rename then.
+    let churned = matches!(miss, FastRelinkMiss::CommandChanged | FastRelinkMiss::ManifestRejected);
     if !churned
         && !matches!(
             miss,
@@ -150,7 +151,7 @@ pub fn prepare(
             .map(attempt)
             .map_err(|reason| Some(format!("the relink needs a full link: {reason}")));
     }
-    match bald_fast_relink_probe::cached_foreign_relink(context.cache_read(), &args.common.inputs, None) {
+    match bald_fast_relink_probe::cached_replace_relink(context.cache_read(), &args.common.inputs) {
         ForeignVerdict::Changed(changes) => Ok(attempt(changes)),
         ForeignVerdict::Full(miss) => Err(Some(format!("its changed inputs: {miss:?}"))),
         ForeignVerdict::Null(_) => Err(None),
@@ -235,14 +236,11 @@ pub fn run(
         ));
     }
     let mut changed = Vec::with_capacity(inputs.len());
+    let keys = cache.name_hash_keys().ok_or("no cache name keys")?;
+    let mut visibility = bald_elf_replace_imports::Visibility::default();
     for input in inputs {
         let object = Object::parse(input.data)?;
-        bald_elf_replace_imports::visibility(
-            loaded,
-            &input.key,
-            &object,
-            cache.name_hash_keys().ok_or("no cache name keys")?,
-        )?;
+        bald_elf_replace_imports::visibility(loaded, &input.key, &object, keys, &mut visibility);
         changed.push(Changed { key: input.key, hash: input.hash, object, old: input.old });
     }
     let provided = shelf.script_names()?;
@@ -262,7 +260,10 @@ pub fn run(
     if let Some(policy) = &attempt.exports {
         policy.unchanged(&parsed, &changed)?;
     }
+    let hidden = visibility
+        .prove(&parsed, &shelf, keys, &|name| attempt.exports.as_ref().is_some_and(|p| p.exports(name, true)))?;
     let (changed, mut unused) = complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables)?;
+    bald_elf_replace_imports::defined(&hidden, &changed)?;
     bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
     let bounds_unused =
         complete::transitions(&parsed, &changed, &shelf, &tables, state.as_ref().is_some_and(|s| s.bounds_unused))?;

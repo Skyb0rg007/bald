@@ -116,6 +116,19 @@ reading them.
   before every archive and library, as rustc passes them. The commit
   rebuilds the cache's input manifest for the new set, and its records
   follow the inputs rustc renamed.
+  A unit swapped for another leaves the command line as long as it was;
+  the units are then matched by name, not by position, which would take
+  every unit after the swap for an edit of its neighbour.
+* A changed object's hidden (or protected) undefined references may come and
+  go, as they do when rustc gives a generic instance to another unit. One
+  that comes must find its name already at that visibility, in the image or
+  in the object the patch lays out that defines it. One that goes may leave
+  its name default again, which shows only in `.symtab` unless the link
+  would then export the name or a shared library uses it: those link in
+  full, as does an image whose symbol table does not show the name hidden.
+* The changed inputs are hashed to find the members that differ, up to
+  16 GiB: an edit deep in a Rust crate graph rewrites every dependent rlib
+  (2.7 GB for bald's own debug build) to change forty members.
 * With `--gc-sections`, the live sections are the ones reachable from the
   pinned globals' definitions, across all the objects the patch lays out.
   Unwind records and exception tables of live functions are live.

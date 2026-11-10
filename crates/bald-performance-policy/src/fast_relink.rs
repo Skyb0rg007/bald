@@ -17,6 +17,7 @@ pub enum PatchBackend {
 pub struct FastRelinkPolicy {
     max_rehash_bytes: u64,
     max_foreign_rehash_bytes: u64,
+    max_replace_rehash_bytes: u64,
     max_patch_files: usize,
     max_foreign_patch_files: usize,
     patch_sample_files: usize,
@@ -33,6 +34,11 @@ pub const PRODUCTION: FastRelinkPolicy = FastRelinkPolicy {
     // A Rust edit rewrites its crate's whole rlib, tens of megabytes, and a
     // backend patching its own output then hashes its members once more.
     max_foreign_rehash_bytes: 1 << 30,
+    // An edit deep in a Rust crate graph rewrites every dependent rlib:
+    // 2.7 GB for a 1,200-crate debug build, of which 40 members differ.
+    // Hashing them all takes 180 ms and the patch 0.95 s, against 1.8 s for
+    // the full link, which reads every input whatever changed.
+    max_replace_rehash_bytes: 16 << 30,
     // Many small objects can patch profitably without preparing them again.
     // The independent 64 MiB inspection ceiling still bounds changed bytes.
     max_patch_files: 1024,
@@ -58,6 +64,11 @@ impl FastRelinkPolicy {
     #[inline]
     pub fn max_foreign_rehash_bytes(self) -> u64 {
         self.max_foreign_rehash_bytes
+    }
+    /// The rehash ceiling for the ELF re-placing patch.
+    #[inline]
+    pub fn max_replace_rehash_bytes(self) -> u64 {
+        self.max_replace_rehash_bytes
     }
 
     #[inline]

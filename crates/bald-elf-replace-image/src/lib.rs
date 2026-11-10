@@ -158,6 +158,11 @@ impl<'a> Image<'a> {
         found
     }
 
+    /// Every symbol `globals` answers from, with its name.
+    pub fn named_globals(&self) -> &[(&'a [u8], Symbol)] {
+        self.named.get_or_init(|| self.name_globals()).as_deref().unwrap_or_default()
+    }
+
     fn name_globals(&self) -> Option<Named<'a>> {
         let symbols = self.symbols()?;
         let strings = self.elf.bytes(usize::try_from(self.elf.sections.get(self.symtab?)?.link).ok()?)?;

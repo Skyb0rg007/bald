@@ -125,7 +125,25 @@ pub fn foreign_relink<'arg>(
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
     fixed_macho_inputs: Option<&dyn bald_fast_relink_plan::ResizeProof>,
 ) -> ForeignVerdict {
-    match prove(cache, current_direct_inputs, foreign_reads(cache, fixed_macho_inputs), &foreign_input) {
+    foreign_relink_within(cache, current_direct_inputs, foreign_reads(cache, fixed_macho_inputs))
+}
+
+/// [`foreign_relink`] for the ELF re-placing patch, which is worth hashing
+/// far more changed input for.
+pub fn replace_relink<'arg>(
+    cache: CacheRead<'_>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
+) -> ForeignVerdict {
+    let limit = FAST_RELINK_POLICY.max_replace_rehash_bytes();
+    foreign_relink_within(cache, current_direct_inputs, inspect::Reads { limit, ..foreign_reads(cache, None) })
+}
+
+fn foreign_relink_within<'arg>(
+    cache: CacheRead<'_>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
+    reads: inspect::Reads<'_>,
+) -> ForeignVerdict {
+    match prove(cache, current_direct_inputs, reads, &foreign_input) {
         Err(miss) => ForeignVerdict::Full(miss),
         Ok((cache, files)) if files.is_empty() => ForeignVerdict::Null(cache),
         Ok((cache, files)) => ForeignVerdict::Changed(ForeignChanges::new(cache, files)),
@@ -140,7 +158,9 @@ pub fn foreign_relink_manifest(
     manifest: InputManifest<'_>,
 ) -> Result<(CacheUpdatePlan, Vec<ChangedInput>), FastRelinkMiss> {
     let loaded = cache.loaded().ok_or(FastRelinkMiss::CacheUnavailable)?;
-    prove_inputs(cache, loaded, manifest, foreign_reads(cache, None), &foreign_input)
+    // Only the ELF re-placing patch proves a manifest of its own.
+    let limit = FAST_RELINK_POLICY.max_replace_rehash_bytes();
+    prove_inputs(cache, loaded, manifest, inspect::Reads { limit, ..foreign_reads(cache, None) }, &foreign_input)
 }
 
 /// The patch keeps the changed inputs' bytes for the rest of the process,
