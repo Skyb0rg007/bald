@@ -413,3 +413,34 @@ links) apart from FIXREGRESS13-01.
 
 Round 16 adds **12 distinct strict-criteria bugs** (8 A, 4 D). Running total:
 **741 distinct bugs**.
+
+## Round 17 — strict correctness criteria
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-FIXREGRESS14-01 | A | COFF LTO: equal weak defaults plus a native inline copy keep the earliest module's hook (LLD keeps the last) |
+| A34-LLDINSERT2-01 | A | ld.lld mode: an OVERWRITE_SECTIONS-only script disables the init/fini priority sort |
+| A34-LLDINSERT2-02 | A | ld.lld mode: INSERT with ALIGN + `-z noseparate-code` + `--no-rosegment` leaves the code page non-executable, SIGSEGV |
+| A34-TEXTRELRUN-01 | A | ld.lld-mode i386 `-shared -z notext`: `@indntpoff` to own TLS gets no R_386_RELATIVE, segfault |
+| A34-GCCLTORES-01 | A | GCC LTO: probed IR archive member overrides a loaded IR weak definition (fixed in `bald-lto-resolution`) |
+| A34-GCCLTORES-02 | A | GCC LTO: `--as-needed` library kept for a later or hidden COMMON, which then reads the library's value |
+| A34-GCCLTORES-03 | A | GCC LTO: hidden IR COMMON not upgraded by an archive definition when an earlier library defines the name |
+| A34-GCCLTORES-04 | A | GCC LTO: COMMON-upgrade member's references bind before a later library's definitions |
+| A34-GCCLTORES-06 | A | GCC LTO: IR strong + native weak reference keeps an `--as-needed` library holding only COMMON storage |
+| A34-INCRRUN-01 | A | Re-placing relink, `-no-pie`: newly defined name referenced weakly by unchanged code stays bound to 0 |
+| A34-INCRRUN-02 | A | Re-placing relink: dropped exported IFUNC keeps its IRELATIVE pointing at `int3`, SIGTRAP in ld.so |
+| A34-INCRRUN-03 | A | Re-placing relink: unchanged reader of `__etext` sees moved code outside text |
+| A34-INCRRUN-04 | A | Re-placing relink: a function moved between objects by an earlier patch is overwritten with `int3` by a later one |
+| A34-INCRRUN-05 | A | Re-placing relink: new definition of a library-defined name is not exported, no interposition |
+| A34-INCRRUN-06 | A | Re-placing relink: dropping a hidden reference to a library-defined name does not export it |
+| A34-TEXTRELRUN-02 | C | GNU-mode ppc64/ppc32/sparc64: nameless STB_GLOBAL hidden dynsym; GNU ld reports "corrupt symbol table" linking against the library |
+| A34-GCCLTORES-05 | D | GCC LTO: IR COMMON handed to a library definition despite a hidden copy, link refused |
+
+Clean under strict criteria: random PE programs under wine (PERUN2: ≈4,000 MinGW
+GNU/ld.lld-mode and lld-link programs, EXE + DLLs, TLS, delay-load, auto-import,
+C++ EH, SEH, ICF, LTO); incremental relinks on Mach-O, PE, Wasm and ELF in-place
+patches. Not counted: GNU ld 2.44's `--as-needed` rescan rule that differs from
+2.42 (bald matches 2.42).
+
+Round 17 adds **17 distinct strict-criteria bugs** (15 A, 1 C, 1 D). Running total:
+**758 distinct bugs**.
