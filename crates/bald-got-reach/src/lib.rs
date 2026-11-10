@@ -66,10 +66,25 @@ pub fn extend_far_targets(
         return Ok(false);
     }
     let pic = layout.image.pie || layout.dynamic.shared;
+    // In a short A64 image only a large symbol value leaves ADRP's reach.
+    // When every such value is a local (assembler constants such as
+    // compiler-rt's FEAT_SME2_MASK), only its own file can load it.
+    let only_large = layout.target.arch.is_aarch64()
+        && !long_image(layout, reach)
+        && files.iter().filter(|file| file.symbol_features.has_large_offset()).all(|file| {
+            file.symbols.get(file.first_global..).is_some_and(|globals| {
+                globals.iter().all(|symbol| symbol.st_value < (1u64 << 31) - (16 << 20))
+            })
+        });
     let found: Vec<Vec<GotTarget>> = files
         .par_iter()
         .enumerate()
-        .map(|(file, obj)| file_far_targets(resolution, layout, pic, file, obj, reach))
+        .map(|(file, obj)| {
+            if only_large && !obj.symbol_features.has_large_offset() {
+                return Ok(Vec::new());
+            }
+            file_far_targets(resolution, layout, pic, file, obj, reach)
+        })
         .collect::<Result<_>>()?;
     let before = far.len();
     far.extend(found.into_iter().flatten());
