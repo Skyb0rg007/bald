@@ -59,7 +59,9 @@ fn run_ok(command: &mut Command, what: &str) {
 /// 2.44 under `LD_PRELOAD=libp.so` and `nowf -1` with bald.
 #[test]
 fn gnu_riscv64_ignores_nodynamic_undefined_weak() {
-    if !have("riscv64-linux-gnu-gcc") || !have("qemu-riscv64-static") || !Path::new("/usr/riscv64-linux-gnu").exists() {
+    let sysroot = std::env::var_os("BALD_A34_RISCV_SYSROOT")
+        .map_or_else(|| PathBuf::from("/usr/riscv64-linux-gnu"), PathBuf::from);
+    if !have("riscv64-linux-gnu-gcc") || !have("qemu-riscv64-static") || !sysroot.exists() {
         eprintln!("skipping: riscv64 cross gcc, qemu-riscv64-static or sysroot missing");
         return;
     }
@@ -93,10 +95,13 @@ fn gnu_riscv64_ignores_nodynamic_undefined_weak() {
         "m.out",
     );
     let out = Command::new("qemu-riscv64-static")
-        .args(["-L", "/usr/riscv64-linux-gnu", "-E", &format!("LD_PRELOAD={}", dir.join("libp.so").display())])
+        .arg("-L")
+        .arg(&sysroot)
+        .args(["-E", &format!("LD_PRELOAD={}", dir.join("libp.so").display())])
         .arg(dir.join("m.out"))
         .output()
         .unwrap();
+    assert!(out.status.success(), "qemu-riscv64-static: {}", String::from_utf8_lossy(&out.stderr));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(
         stdout,

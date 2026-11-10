@@ -112,8 +112,9 @@ _start:
 /// `symbol_policy` (`arch.is_aarch64()` instead of "not x86 or PowerPC").
 #[test]
 fn a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak() {
-    const SYSROOT: &str = "/usr/riscv64-linux-gnu";
-    if !have("llvm-mc") || !have("qemu-riscv64-static") || !Path::new(SYSROOT).join("lib/libc.so.6").exists() {
+    let sysroot = std::env::var_os("BALD_A34_RISCV_SYSROOT")
+        .map_or_else(|| PathBuf::from("/usr/riscv64-linux-gnu"), PathBuf::from);
+    if !have("llvm-mc") || !have("qemu-riscv64-static") || !sysroot.join("lib/libc.so.6").exists() {
         eprintln!("skipping: llvm-mc, qemu-riscv64-static or the RISC-V sysroot not found");
         return;
     }
@@ -140,7 +141,9 @@ fn a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak() {
         ]);
         let status = Case::status(
             Command::new("qemu-riscv64-static")
-                .args(["-L", SYSROOT, "-E", &format!("LD_LIBRARY_PATH={}", case.dir.display())])
+                .arg("-L")
+                .arg(&sysroot)
+                .args(["-E", &format!("LD_LIBRARY_PATH={}", case.dir.display())])
                 .args(["-E", "LD_PRELOAD=libp.so"])
                 .arg(case.path(&image)),
         );
