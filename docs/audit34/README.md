@@ -315,3 +315,35 @@ on 13 targets); IFUNCRUN otherwise (≈1,550 three-module IFUNC programs).
 
 Round 13 adds **13 distinct strict-criteria bugs** (7 A, 1 B, 2 C, 3 D). All 13 were fixed in `3c817515d04c3bc3cbe6ef58d5ae9d281d1daada`; see the [remaining Round13 repair and performance report](remaining13-2026-11-10/README.md).
 Running total: **704 distinct bugs**.
+
+## Round 14 — strict correctness criteria
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-TLSRULES-02 | A | LoongArch executable, both modes: relaxed TLS descriptor to an undefined-weak TLS deletes `pcalau12i` but keeps the GOT load, SIGSEGV when a library defines it |
+| A34-LLDSCRIPTRUN-01 | A | ld.lld-mode PHDRS: empty aligned `.tdata` before `.tbss` gives p_filesz > p_memsz, kernel kills the program before it starts |
+| A34-LLDSCRIPTRUN-02 | A | ld.lld-mode script: a PROVIDE-only aligned section splits the read-only LOAD, program reads NULs instead of `.rodata` (or glibc refuses the library) |
+| A34-INSERTRUN2-04 | A | GNU-mode sparc64 INSERT after `.got` / before `.data`: writable section inside RELRO, segfault (sparc64 half of A34-INSERTRUN-07) |
+| A34-INSERTRUN2-01 | A | ld.lld-mode INSERT with header ALIGN below input alignment: start symbol before the input's padding, wrong size |
+| A34-INSERTRUN2-02 | A (+D) | ld.lld-mode OVERWRITE_SECTIONS with ALIGN moves the description but not later sections: refusals, wrong values, crash |
+| A34-FIXREGRESS11-02 | A | regression from 70aa8873a0: `INSERT BEFORE .bss` section now inside `[__bss_start, _end)` on 7 targets, cleared by startup |
+| A34-FIXREGRESS11-01 | A | incomplete A34-LOADERSEM-02 repair: `-z nodynamic-undefined-weak` still applied on RISC-V (and others); LD_PRELOAD'ed weak never binds |
+| A34-FIXREGRESS11-03 | A | incomplete A34-SYMRUN2-03 repair: ld.lld-mode IFUNC `--defsym`/script alias gets a second address on every target |
+| A34-TLSRULES-01 | A | GNU-mode ARM `-shared --dynamic-list`/`-Bsymbolic-functions`: exported TLS stays preemptible, library reads the executable's copy |
+| A34-IFUNCRUN2-01 | A | GNU-mode ppc32/sparc64 `-shared -Bsymbolic`: protected IFUNC has two addresses (library vs executable) |
+| A34-MERGERUN-01 | C | ld.lld-mode `--emit-relocs`: records into merge-only output sections name STN_UNDEF; relocation-rebasing tools would skip them (regression from 5859016e5e) |
+| A34-LLDSCRIPTRUN-03, A34-INSERTRUN2-03 | D | ARM `.ARM.exidx` of a discarded `.exit.text` refused (both modes); ld.lld-mode OVERWRITE_SECTIONS + INSERT refused |
+
+All INSERTRUN2 tests were re-run on a binary built from current main (bee2597e37, after
+3c817515d0) and still fail.
+
+Process notes from this round:
+- A34-SCRIPTRUN-05 is recorded as repaired upstream but was never fixed: the
+  verifying harness had no gcc and the test returns early without it. Tests that
+  skip silently when a tool is missing must not be used as repair evidence.
+- A34-IFUNCRUN-01's static form passes; its ppc64 ELFv1 PIE form still crashes.
+- A34-BERUN-01 in a release build (no debug assertion) silently relinks to a program
+  that reads wrong strings (reasoned in MERGERUN.md).
+
+Round 14 adds **14 distinct strict-criteria bugs** (11 A, 1 C, 2 D). Running total:
+**718 distinct bugs**.
