@@ -80,8 +80,9 @@ fn shared(dir: &Path, stem: &str, source: &str) {
     );
 }
 
-/// Link with clang through `linker` and run the result: `Ok(stdout)` or
-/// `Err(link diagnostics)`.
+/// Link with clang through `linker` and run the result: `Ok(stdout)` (with
+/// the exit status appended when the program fails) or `Err(link
+/// diagnostics)`.
 fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<String, String> {
     let _ = std::fs::remove_file(dir.join(out));
     let linked = Command::new("clang")
@@ -98,8 +99,12 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
     if !linked.status.success() {
         return Err(String::from_utf8_lossy(&linked.stderr).into_owned());
     }
-    let ran = run_ok(&mut Command::new(dir.join(out)), out);
-    Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
+    let ran = Command::new(dir.join(out)).output().expect("spawn program");
+    let mut stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
+    if !ran.status.success() {
+        stdout.push_str(&format!("[{}]", ran.status));
+    }
+    Ok(stdout)
 }
 
 /// Severity: runtime. Input: compiler-generated (round-18 LLDLTORES
@@ -253,6 +258,83 @@ fn lld_weak_hidden_reference_lets_a_later_strong_reference_extract_past_a_shared
                 "the strong reference after the weak hidden one must extract ai.o ({lto:?} {args:?})"
             );
         }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Severity: runtime (wrong value, segfault) / rejection. Input:
+/// compiler-generated (round-18 LLDLTORES generator, x86_64 seed 80658: an
+/// `-flto` object with a weak hidden TLS array, a native archive member with
+/// its own weak hidden copy that only an inline-asm reference in another
+/// `-flto` object pulls in; reduced to C).
+///
+/// An inline-asm reference inside a function is not in the IR symbol table,
+/// so LLD 23 extracts `libA.a(an.o)` only when the LTO output references
+/// `anget`. By then the IR's weak `s2` has been compiled (full LTO
+/// internalizes it: nothing else references it before LTO), so `an.o`'s own
+/// weak `s2` is the only global definition and `anget` reads it: `i1.o m.o
+/// libA.a` prints `2020 6020` for TLS and plain data, hidden or default
+/// visibility, `-pie`, `-no-pie` and `-static` (LLD 18 agrees; ThinLTO keeps
+/// the IR copy global and both print `2020 2020`).
+///
+/// bald drops `an.o`'s weak definition and leaves `s2` undefined without a
+/// diagnostic: the TLS access reads from a wrong offset (`anget` returns an
+/// address-like garbage value such as `140164365309760`), the hidden data
+/// reference resolves to address 0 (the `-static` program segfaults), and
+/// with default visibility the link is refused ("R_X86_64_PC32 against `s2`
+/// cannot bind to a preemptible symbol"). Likely: the post-LTO archive
+/// extraction in the ld.lld personality (crates/bald-link-lto /
+/// crates/bald-lto-resolution) keeps the pre-LTO resolution of `s2` to the
+/// IR definition, so a weak definition from a member loaded after LTO
+/// loses to a definition the LTO output no longer exports.
+#[test]
+fn lld_member_extracted_after_lto_keeps_its_weak_definition_of_an_internalized_ir_name() {
+    if !tools(&["clang", "llvm-ar"]) {
+        return;
+    }
+    let dir = scratch("post-lto-weak");
+    compile(
+        &dir,
+        "m",
+        "#include <stdio.h>\nlong i1get(void);\n\
+         int main(void) {\n  long (*f)(void);\n  __asm__(\"lea anget(%%rip), %0\" : \"=r\"(f));\n\
+         printf(\"%ld %ld\\n\", i1get(), f());\n  return 0;\n}\n",
+        &["-flto"],
+    );
+    let reference = reference_lld_path(Flavor::LdLld);
+    let bald = bald_lld(&dir);
+    for (tls, visibility, mode) in [
+        ("__thread ", "visibility(\"hidden\"), ", "-pie"),
+        ("__thread ", "visibility(\"hidden\"), ", "-static"),
+        ("", "visibility(\"hidden\"), ", "-static"),
+        ("", "", "-pie"),
+    ] {
+        compile(
+            &dir,
+            "i1",
+            &format!(
+                "{tls}__attribute__(({visibility}weak)) long s2[4] = {{2020}};\nlong i1get(void) {{ return s2[0]; }}\n"
+            ),
+            &["-flto"],
+        );
+        compile(
+            &dir,
+            "an",
+            &format!(
+                "{tls}__attribute__(({visibility}weak)) long s2[1] = {{6020}};\nlong anget(void) {{ return s2[0]; }}\n"
+            ),
+            &[],
+        );
+        archive(&dir, "libA.a", &["an.o"]);
+        let args = [mode, "i1.o", "m.o", "libA.a"];
+        let what = format!("{tls}{visibility}{mode}");
+        let expected = link_and_run(&dir, &reference, &args, "ref").expect("LLD 23 links");
+        assert_eq!(expected, "2020 6020\n", "LLD 23 ({what})");
+        assert_eq!(
+            link_and_run(&dir, &bald, &args, "bald"),
+            Ok(expected),
+            "anget must read the extracted member's own s2 ({what})"
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
