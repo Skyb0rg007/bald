@@ -15,6 +15,16 @@ pub struct Prepared<'link> {
 }
 
 impl<'link> Prepared<'link> {
+    /// Whether settling may relayout for an `.eh_frame_hdr` row count alone,
+    /// so a copy of this state is worth keeping. LLD's row-per-FDE table fits
+    /// any settled count: its copy would never be replayed.
+    pub fn may_recount(&self, lld: bool) -> bool {
+        let eh = &self.shape.eh;
+        let unique = eh.table == bald_eh_frame_policy::Table::Unique;
+        eh.table != bald_eh_frame_policy::Table::Omit
+            && !(unique && lld)
+            && (unique || eh.header_proof.as_ref().is_some_and(|proof| proof.exact || !proof.spans.is_empty()))
+    }
     /// Retry a complete bin without consuming its SHF_MERGE write plan.
     pub fn replayable_copy(&self, storage: &'link LinkStorage) -> Self {
         let mut copy = self.duplicate(storage);

@@ -212,7 +212,10 @@ fn compute_inner<'link>(
             *reuse = None;
             let deletions = Deletions::default();
             let base = prepare_base(diagnostics, cache, inputs, options, resolution, &deletions, pre, hints.clone())?;
-            if direct && !bald_input_cache_state::incremental_enabled(cache.read()) && may_recount(&base) {
+            if direct
+                && !bald_input_cache_state::incremental_enabled(cache.read())
+                && base.may_recount(options.assign.sections.lld)
+            {
                 *reuse = Some((hints.clone(), base.replayable_copy(inputs.storage)));
             }
             prepare_tail(diagnostics, inputs, options, resolution, base, hints.eh_count)?
@@ -231,12 +234,6 @@ fn compute_inner<'link>(
         );
     }
     compute_retry(diagnostics, cache, plan, resolution, prepared, hints)
-}
-fn may_recount(base: &Prepared<'_>) -> bool {
-    let eh = &base.shape.eh;
-    eh.table != bald_eh_frame_policy::Table::Omit
-        && (eh.table == bald_eh_frame_policy::Table::Unique
-            || eh.header_proof.as_ref().is_some_and(|proof| proof.exact || !proof.spans.is_empty()))
 }
 #[inline(never)]
 fn compute_retry<'link>(

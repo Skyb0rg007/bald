@@ -6430,6 +6430,7 @@ dependencies = [
 name = "bald-layout-retain"
 version = "1.0.0"
 dependencies = [
+ "bald-eh-frame-policy",
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-bin-types",
