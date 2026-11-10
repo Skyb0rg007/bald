@@ -1,5 +1,9 @@
 # Audit 34 — DATARELRUN (round 16 strict criteria)
 
+Repair update (2026-11-10): the filed round-16 findings below are addressed;
+see [repair details and rebuilt validation](round16-repairs.md). Discovery
+statuses and older coverage notes describe their original baselines.
+
 Round 16 strict criteria (same as round 10): only (A) wrong run-time
 behaviour, (B) linker crash, (C) output a real consumer rejects, (D) valid
 link refused.

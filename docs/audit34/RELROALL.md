@@ -1,5 +1,9 @@
 # Audit 34 (round 16) — RELRO extents and segment permissions, every back end (RELROALL)
 
+Repair update (2026-11-10): the filed round-16 findings below are addressed;
+see [repair details and rebuilt validation](round16-repairs.md). Discovery
+statuses and older coverage notes describe their original baselines.
+
 Round 16 strict criteria: only run-time divergences (A), linker crashes
 (B), output a real consumer rejects or misreads (C) and refused valid links
 (D) are filed.
