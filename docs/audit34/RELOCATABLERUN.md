@@ -58,3 +58,41 @@ Notes:
   `.dtors`, `.init_array`, `.fini_array` for -02, checked against
   `ld -r --verbose` of each emulation), so they are listed separately.
   Candidate repair: remove those four names from `EXACT`.
+
+Clean under strict criteria (no bald-only run-time divergence apart from
+the two `--unique` findings above): about 2,900 random pipelines (x86-64
+≈1,050, i386 300, aarch64 ≈550, riscv64 200, arm 200, ppc64le 200,
+loongarch64 200; C and C++ on every target; final PIE, non-PIE, static,
+static-PIE and shared-library modes); readelf over every bald `-r` output
+(no warning/error the reference `-r` of the same inputs lacks); gdb
+break/backtrace/finish/locals/scope/list on x86-64 and i386 across every
+`-r` linker × final linker × split × option combination; targeted checks
+of `.note.GNU-stack` (execstack) and `.note.gnu.property` (x86 ISA
+level/IBT, AArch64 BTI/PAC) merging in `-r`, local (`static`) IFUNC through
+`-r` in all output modes, `__start_`/`__stop_` sections and
+`SHF_LINK_ORDER` metadata under `-r --gc-sections` (both personalities
+agree with GNU 2.42 and LLD 23), ppc64le `.toc` under `-r --unique` with
+`-mcmodel=medium|large|small`.
+
+Not counted:
+
+- Same-priority constructors named `.init_array.00200` (GCC) and
+  `.init_array.200` (clang) in one ld.lld-personality `-r` run in LLD's
+  `-r` order (bald matches LLD 23); `.ctors` entries dropped by
+  `-r --gc-sections` (GNU and LLD drop them too).
+- `-r` with `-T` scripts that fold `.text.*` into `.text` on ARM: the
+  per-function `.ARM.exidx.text.*` then all link to one `.text` and LLD's
+  final link loses entries; GNU ld 2.42's `-r` output does the same.
+- Reference defects already listed by RRUN: GNU ld riscv64
+  `-r --gc-sections` keeps `.rela.eh_frame` entries past the trimmed
+  `.eh_frame` (bald refuses the object); LLD `-r` padding after a
+  4-mod-8 `.eh_frame` (here ppc64le: bald GNU-mode `-r --gc-sections` keeps
+  the last FDE's 8-byte padding, LLD 23 `-r` and bald's ld.lld-mode `-r`
+  of that object plus another then fail in LLD's final link with
+  "relocation is not in any piece"); LLD 23 `-r --gc-sections` breaking
+  EH/backtraces in its own pipeline.
+- LLD 23 `-r -x` writes a COMDAT group whose signature symbol index is 0;
+  bald's ld.lld-mode `-r` refuses that object, LLD accepts it (malformed
+  input produced by the reference).
+- GNU ld 2.42 LoongArch BFD assertion (`elfnn-loongarch.c:2023`) on some
+  direct links.
