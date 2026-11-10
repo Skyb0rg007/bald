@@ -16,6 +16,20 @@ pub fn indices(resolution: &Resolution<'_>) -> Vec<usize> {
         ordered.extend(tail);
         return ordered;
     }
+    let entries: usize = resolution.file_globals.iter().map(|ids| ids.len()).sum();
+    if entries < 2_000_000 {
+        // Below a few million mentions one sequential walk is cheaper
+        // (Blender, Clang: ~1 ms serial against ~1.2-1.7 ms parallel).
+        let mut seen = vec![false; resolution.globals.len()];
+        let mut ordered = Vec::with_capacity(seen.len());
+        for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
+            if !std::mem::replace(&mut seen[id.index()], true) {
+                ordered.push(id.index());
+            }
+        }
+        ordered.extend((0..seen.len()).filter(|&i| !seen[i]));
+        return ordered;
+    }
     // Emit globals by their earliest parallel-ranked input mention.
     use rayon::prelude::*;
     use std::sync::atomic::{AtomicU64, Ordering};
