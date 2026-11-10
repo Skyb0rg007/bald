@@ -3,6 +3,7 @@
 //! or the first weak provider if none is strong. One from a public library that is
 //! re-exported but not loaded needs a full link, which loads it.
 
+mod declarations;
 pub mod policy;
 pub mod strength;
 

@@ -41,6 +41,11 @@ pub fn rewrite(
         usage.1 |= i64::from(state.strong_import_users(index)) + strong_delta > 0;
     }
     for (&name, ordinal) in &mini.import_ordinal {
+        // Dead declarations have no slots and have been removed from the
+        // live weak-import set. Their strengths are already in the counters.
+        if !mini.imports.names.contains(&name) {
+            continue;
+        }
         if flat && !mini.weak_imports.contains(&name) {
             strong_names.push(String::from_utf8_lossy(mini.names.get(name)).into_owned());
         }
@@ -72,6 +77,13 @@ pub fn rewrite(
                 if let Some(usage) = optional.get_mut(ordinal) {
                     usage.1 = true;
                 }
+            }
+        }
+    }
+    if !flat {
+        for (&ordinal, usage) in &mut optional {
+            if !usage.0 {
+                usage.0 = super::declarations::library(state, mini, ordinal).1;
             }
         }
     }
