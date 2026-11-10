@@ -26,13 +26,16 @@ pub fn added<'s>(
     }
     Ok(())
 }
+/// Returns the imports among `removable` (those earlier patches added,
+/// which a patch can take out again) that nothing refers to any more.
 pub fn prove<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
     shelf: &'s Shelf<'_, '_, '_>,
     tables: &OnceCell<Tables<'s>>,
     undefined: &FxHashSet<Vec<u8>>,
-) -> Result<(), String> {
+    removable: &[Vec<u8>],
+) -> Result<Vec<Vec<u8>>, String> {
     // A surviving strong changed reference proves the binding without scanning inputs.
     let strong: FxHashSet<&[u8]> = changed
         .iter()
@@ -57,6 +60,7 @@ pub fn prove<'s>(
     if imports.iter().any(|(name, import)| import.weak && strong.contains(name.as_slice())) {
         return Err("an import gained a strong reference".into());
     }
+    let mut weakened: Vec<Vec<u8>> = Vec::new();
     let candidates: FxHashSet<Vec<u8>> = imports
         .iter()
         .filter(|(name, import)| !import.weak && !strong.contains(name.as_slice()))
@@ -68,10 +72,14 @@ pub fn prove<'s>(
             .get_or_init(|| shelf.tables())
             .reference_strength(&candidates, &skip, true)
             .ok_or("cannot prove import reference strength")?;
-        if candidates.iter().any(|name| !remaining.contains(name)) {
+        // One a patch can take out goes if no reference is left at all,
+        // which the next proof finds.
+        weakened.extend(candidates.into_iter().filter(|name| !remaining.contains(name)));
+        if weakened.iter().any(|name| !removable.contains(name)) {
             return Err("an import lost its last strong reference".into());
         }
     }
+    let mut unimported = Vec::new();
     let possibly_lost: FxHashSet<Vec<u8>> = image
         .import_names()
         .into_iter()
@@ -85,11 +93,18 @@ pub fn prove<'s>(
         let tables = tables.get_or_init(|| shelf.tables());
         let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
         let used = tables.references(&possibly_lost, &skip).ok_or("cannot prove existing import references")?;
-        if let Some(name) = possibly_lost.iter().find(|name| !used.contains(*name)) {
+        let lost = possibly_lost.into_iter().filter(|name| !used.contains(name));
+        let (taken, kept): (Vec<_>, Vec<_>) = lost.partition(|name| removable.contains(name));
+        if let Some(name) = kept.first() {
             return Err(format!("{} loses its last import reference", String::from_utf8_lossy(name)));
         }
+        unimported = taken;
     }
-    Ok(())
+    // A weak reference that remains would bind the import weakly.
+    if weakened.iter().any(|name| !unimported.contains(name)) {
+        return Err("an import lost its last strong reference".into());
+    }
+    Ok(unimported)
 }
 
 /// The non-default undefined references an edit adds (by name) and drops

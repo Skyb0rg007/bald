@@ -28,6 +28,8 @@ pub struct Options<'a> {
     /// The names the changed objects newly use that a shared library of
     /// the link defines.
     pub imports: Vec<bald_elf_replace_dynsym::imports::NewImport>,
+    /// Imports an earlier patch added that nothing uses any more.
+    pub unimported: Vec<Vec<u8>>,
 }
 pub struct Patched {
     pub writes: Writes,
@@ -109,6 +111,7 @@ pub fn patch(
     let dead_reloc = options.dead_reloc;
     let exports = options.exports.as_ref();
     let imports = &options.imports;
+    let options_unimported = options.unimported.clone();
     let provisional = bald_elf_replace_dynsym::imports::provisional(image);
     let numbered = |(n, import): (usize, &bald_elf_replace_dynsym::imports::NewImport)| {
         let index = provisional + n as u32;
@@ -141,7 +144,7 @@ pub fn patch(
             added: exports,
             unused: &options.unused,
         },
-        imports,
+        (imports, &options_unimported),
         &mut writes,
     )?;
     let tables = tables::rewrite(image, &mut state, first, &objects, &plan, &applied, exported.as_ref(), &mut writes)?;
@@ -155,6 +158,8 @@ pub fn patch(
         dead_reloc,
     )?;
     let headers = headers::rewrite(image, &mut state, first, &tables, symbols, &mut writes)?;
+    state.imports.retain(|name| !options_unimported.contains(name));
+    state.imports.extend(imports.iter().map(|import| import.name.clone()));
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
         state.objects.retain(|object| object.key != changed.key);
         state.objects.push(apply::record(changed, &plan, k, debug));

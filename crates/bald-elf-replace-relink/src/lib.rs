@@ -269,7 +269,9 @@ pub fn run(
     bald_elf_replace_imports::defined(&hidden, &changed)?;
     bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
     let known = state.as_ref().map(|s| s.bounds_unused);
-    let (bounds_unused, imports) = complete::transitions(&parsed, &changed, &shelf, &tables, known, &wanted)?;
+    let removable = state.as_ref().map_or(&[][..], |s| &s.imports);
+    let complete::Bindings { bounds_unused, imports, unimported } =
+        complete::transitions(&parsed, &changed, &shelf, &tables, known, &wanted, removable)?;
     unused.retain(|name| !attempt.required.contains(name));
     if let Some(policy) = attempt.exports.as_ref().filter(|_| changed.len() > named) {
         exported.extend(policy.added(&parsed, &changed[named..])?);
@@ -297,6 +299,7 @@ pub fn run(
         unused,
         exports,
         imports,
+        unimported,
     };
     let mut patched = bald_elf_replace::patch(&parsed, state.clone(), &changed, &options, loaded.generation)?;
     shelf.none_wanted(&patched.unexported)?;

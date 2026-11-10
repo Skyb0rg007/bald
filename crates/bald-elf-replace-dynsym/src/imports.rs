@@ -13,7 +13,8 @@ pub struct NewImport {
     pub weak: bool,
     /// Its symbol type in the library.
     pub kind: u8,
-    /// The names (`DT_SONAME`) of the libraries that define it.
+    /// The names (`DT_SONAME`) of the libraries that define it: none for
+    /// a weak reference nothing defines, which the loader may yet bind.
     pub libraries: Vec<Vec<u8>>,
 }
 
@@ -120,6 +121,17 @@ impl Requirements {
         Some(index)
     }
 
+    /// Drop the versions no symbol has (`used` holds each one's index),
+    /// and the libraries left with none.
+    pub(crate) fn keep(&mut self, used: &rustc_hash::FxHashSet<u16>) {
+        let before: usize = self.libraries.iter().map(|library| library.versions.len()).sum();
+        for library in &mut self.libraries {
+            library.versions.retain(|version| used.contains(&(version.index & 0x7fff)));
+        }
+        self.libraries.retain(|library| !library.versions.is_empty());
+        self.changed |= before != self.libraries.iter().map(|library| library.versions.len()).sum::<usize>();
+    }
+
     /// The section, and how many libraries it names.
     pub(crate) fn encode(&self) -> (Vec<u8>, u32) {
         let mut bytes = Vec::new();
@@ -169,7 +181,8 @@ pub(crate) fn entries(
         let loaded: Vec<(&[u8], u32)> = (needed.iter().copied())
             .filter(|(library, _)| import.libraries.iter().any(|defines| defines == library))
             .collect();
-        if loaded.is_empty() {
+        // A weak reference to a name no library defines waits for one.
+        if loaded.is_empty() && !(import.weak && import.libraries.is_empty()) {
             return Err(format!("{} is in a library the image does not load", lossy(&import.name)));
         }
         let version = match &import.version {

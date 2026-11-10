@@ -7,7 +7,7 @@
 //! finds by name, are put in order again. The names the image has stay
 //! where they are in `.dynstr`, whose other users index it too.
 
-use bald_elf_replace_elf::{RELA_SIZE, Rela, SYMBOL_SIZE, Symbol, Writes, string};
+use bald_elf_replace_elf::{RELA_SIZE, Rela, Symbol, Writes, string};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_state::State;
 use bald_elf_types::{DT_GNU_HASH, DT_RELA, DT_STRSZ, DT_STRTAB, DT_SYMTAB, DT_VERSYM, SHF_ALLOC, SHN_UNDEF, SHT_RELA};
@@ -46,6 +46,8 @@ pub struct Rebuilt {
     pub removed: Vec<Vec<u8>>,
     /// How many libraries `.gnu.version_r` names, if it was rebuilt.
     pub versioned: Option<u32>,
+    /// Where the image had the imports that went.
+    pub unimported: Vec<u32>,
 }
 
 struct Entry {
@@ -54,13 +56,14 @@ struct Entry {
     hash: u32,
 }
 
-/// Rebuild the tables if the patch changes what the image exports, or
-/// imports a name more (`imports`, numbered from [`imports::provisional`]).
+/// Rebuild the tables if the patch changes what the image exports, imports
+/// a name more (`imports`, numbered from [`imports::provisional`]) or stops
+/// importing one (`unimported`).
 pub fn rewrite(
     image: &Image<'_>,
     state: &mut State,
     exports: &Exports<'_>,
-    imports: &[NewImport],
+    (imports, unimported): (&[NewImport], &[Vec<u8>]),
     writes: &mut Writes,
 ) -> Result<Option<Rebuilt>, String> {
     let Some(table) = image.dynsym else {
@@ -75,10 +78,18 @@ pub fn rewrite(
     let mut present: FxHashSet<&[u8]> = FxHashSet::default();
     let mut removed = Vec::new();
     let mut hashed = None;
+    // The imports that stay, and those that go, by their place in the image.
+    let (mut stay, mut gone) = (Vec::new(), Vec::new());
     for (i, symbol) in symbols.iter().enumerate() {
         if symbol.shndx == u32::from(SHN_UNDEF) {
             if hashed.is_some() {
                 return Err("the image's .dynsym has an import among its exports".into());
+            }
+            let name = string(names, symbol.name).ok_or("an imported name is malformed")?;
+            if i != 0 && unimported.iter().any(|goes| goes == name) {
+                gone.push(i as u32)
+            } else {
+                stay.push(i)
             }
             continue;
         }
@@ -112,7 +123,7 @@ pub fn rewrite(
             entries.push(Entry { old: None, symbol: Symbol { name: at, ..*symbol }, hash: hash::of(name) });
         }
     }
-    if removed.is_empty() && entries.len() == kept && imports.is_empty() {
+    if removed.is_empty() && entries.len() == kept && imports.is_empty() && gone.is_empty() {
         return Ok(None);
     }
     let first = hashed.unwrap_or(symbols.len());
@@ -122,10 +133,8 @@ pub fn rewrite(
     let mut requirements =
         imports::Requirements::read(image).ok_or("the image's version requirements cannot be extended")?;
     let imported = imports::entries(image, names, imports, &mut requirements, &mut appended)?;
-    // The versions it requires move only when a new import adds one.
-    let (required, versioned) = if requirements.changed { requirements.encode() } else { (Vec::new(), 0) };
     // The exports follow the imports, the new ones last among those.
-    let exported = first + imported.len();
+    let exported = stay.len() + imported.len();
     let shape = match image.elf.find(NAMES[2]) {
         Some(at) => {
             let mut shape = hash::Shape::read(image.elf.bytes(at).ok_or("the image's .gnu.hash is malformed")?)
@@ -138,22 +147,24 @@ pub fn rewrite(
         None if entries.is_empty() => None,
         None => return Err("a changed export needs a .gnu.hash table".into()),
     };
-    let mut index: Vec<u32> = (0..symbols.len() as u32).map(|i| if (i as usize) < first { i } else { GONE }).collect();
+    let mut index = vec![GONE; symbols.len()];
+    for (n, &old) in stay.iter().enumerate() {
+        index[old] = n as u32;
+    }
     for (n, entry) in entries.iter().enumerate() {
         if let Some(old) = entry.old {
             index[old] = u32::try_from(exported + n).map_err(|_| "too many dynamic symbols")?;
         }
     }
-    index.extend((first..exported).map(|at| at as u32));
-    let old = image.elf.bytes(table).ok_or("the image's .dynsym is malformed")?;
-    let mut dynsym = old.get(..first * SYMBOL_SIZE).ok_or("the image's .dynsym is malformed")?.to_vec();
+    index.extend((stay.len()..exported).map(|at| at as u32));
+    let mut dynsym: Vec<u8> = stay.iter().flat_map(|&i| symbols[i].encode()).collect();
     dynsym.extend(imported.iter().flat_map(|(symbol, _)| symbol.encode()));
     dynsym.extend(entries.iter().flat_map(|entry| entry.symbol.encode()));
     let versions = match image.elf.find(NAMES[3]) {
         Some(at) => {
             let old = image.elf.bytes(at).filter(|old| old.len() == symbols.len() * 2);
             let old = old.ok_or("the image's .gnu.version is malformed")?;
-            let mut versions = old[..first * 2].to_vec();
+            let mut versions: Vec<u8> = stay.iter().flat_map(|&i| [old[i * 2], old[i * 2 + 1]]).collect();
             versions.extend(imported.iter().flat_map(|(_, version)| version.to_le_bytes()));
             for entry in &entries {
                 // A name the patch adds is of the base version, as the rest.
@@ -166,6 +177,12 @@ pub fn rewrite(
         }
         None => Vec::new(),
     };
+    // A version only an import that goes required goes with it. The table
+    // moves when a patch changes it, and not otherwise.
+    if !gone.is_empty() && !versions.is_empty() {
+        requirements.keep(&versions.as_chunks::<2>().0.iter().map(|v| u16::from_le_bytes(*v) & 0x7fff).collect());
+    }
+    let (required, versioned) = if requirements.changed { requirements.encode() } else { (Vec::new(), 0) };
     let hashes: Vec<u32> = entries.iter().map(|entry| entry.hash).collect();
     let table_bytes = shape.map(|shape| shape.build(&hashes)).unwrap_or_default();
     let strings = names.len() as u64 + appended.len() as u64;
@@ -213,7 +230,8 @@ pub fn rewrite(
             sections.push((NAMES[n], (state.dynamic[n].vaddr, state.dynamic[n].offset, size)));
         }
     }
-    Ok(Some(Rebuilt { sections, index, removed, versioned: (sizes[4] != 0).then_some(versioned) }))
+    let versioned = (sizes[4] != 0).then_some(versioned);
+    Ok(Some(Rebuilt { sections, index, removed, versioned, unimported: gone }))
 }
 
 /// `sym` as `index` renumbers it.
