@@ -346,6 +346,7 @@ impl<'a> LibrarySearch<'a> {
         index: usize,
         file: &str,
         name: &str,
+        absent: &mut Vec<PathBuf>,
     ) -> Result<PathBuf, PathBuf> {
         let dir = &self.dirs[index];
         // BFD ignores an empty -L argument; LLD treats it as the current
@@ -372,7 +373,11 @@ impl<'a> LibrarySearch<'a> {
                     .map(|entries| entries.filter_map(|entry| entry.ok().map(|entry| entry.file_name())).collect())
             });
             if listing.as_ref().is_some_and(|names| !names.contains(OsStr::new(file))) {
-                return miss(input_context, path);
+                if input_context.verbose() {
+                    eprintln!("bald: attempt to open {} failed", path.display());
+                }
+                absent.push(path.clone());
+                return Err(path);
             }
         }
         self.probe_compatible(input_context, path, name)
@@ -416,9 +421,24 @@ impl<'a> LibrarySearch<'a> {
         bail!("cannot find -l{display_name}")
     }
     fn find_here(&self, input_context: &InputContext<'_>, name: &str, static_mode: bool) -> Result<PathBuf> {
+        // Names a directory's listing proves absent are noted together
+        // once the search ends.
+        let mut absent = Vec::new();
+        let found = self.search(input_context, name, static_mode, &mut absent);
+        cache::note_misses(input_context.cache_recorder(), &absent);
+        found
+    }
+
+    fn search(
+        &self,
+        input_context: &InputContext<'_>,
+        name: &str,
+        static_mode: bool,
+        absent: &mut Vec<PathBuf>,
+    ) -> Result<PathBuf> {
         if let Some(exact) = name.strip_prefix(':') {
             for index in 0..self.dirs.len() {
-                if let Ok(path) = self.candidate(input_context, index, exact, name) {
+                if let Ok(path) = self.candidate(input_context, index, exact, name, absent) {
                     return Ok(path);
                 }
             }
@@ -426,10 +446,10 @@ impl<'a> LibrarySearch<'a> {
         }
         let (shared, archive) = (format!("lib{name}.so"), format!("lib{name}.a"));
         for index in 0..self.dirs.len() {
-            if !static_mode && let Ok(so) = self.candidate(input_context, index, &shared, name) {
+            if !static_mode && let Ok(so) = self.candidate(input_context, index, &shared, name, absent) {
                 return Ok(so);
             }
-            if let Ok(a) = self.candidate(input_context, index, &archive, name) {
+            if let Ok(a) = self.candidate(input_context, index, &archive, name, absent) {
                 return Ok(a);
             }
         }

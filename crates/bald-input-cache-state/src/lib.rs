@@ -549,19 +549,31 @@ pub fn note_input_with_size<'link>(
     }
 }
 
+fn miss_name(path: &Path) -> String {
+    if path.as_os_str().as_encoded_bytes().first() == Some(&0)
+        && path.to_str().is_some_and(bald_input_cache_notes::environment::is_probe)
+    {
+        // Environment probes occupy a reserved NUL protocol, not an
+        // OS filename. Preserve it for encode/validation flags.
+        path.to_str().unwrap().to_owned()
+    } else {
+        bald_input_file_name::of_path(path).into_owned()
+    }
+}
+
 pub fn note_miss(cache: CacheRecorder<'_>, path: &Path) {
     if let Some(session) = cache.0 {
-        session.recording.misses.lock_ignoring_poison().push(
-            if path.as_os_str().as_encoded_bytes().first() == Some(&0)
-                && path.to_str().is_some_and(bald_input_cache_notes::environment::is_probe)
-            {
-                // Environment probes occupy a reserved NUL protocol, not an
-                // OS filename. Preserve it for encode/validation flags.
-                path.to_str().unwrap().to_owned()
-            } else {
-                bald_input_file_name::of_path(path).into_owned()
-            },
-        );
+        let name = miss_name(path);
+        session.recording.misses.lock_ignoring_poison().push(name);
+    }
+}
+
+/// [`note_miss`] for one search's probes under one lock: a library looked
+/// for in hundreds of directories on every worker queued on it per probe.
+pub fn note_misses(cache: CacheRecorder<'_>, paths: &[std::path::PathBuf]) {
+    if let Some(session) = cache.0.filter(|_| !paths.is_empty()) {
+        let names: Vec<String> = paths.iter().map(|path| miss_name(path)).collect();
+        session.recording.misses.lock_ignoring_poison().extend(names);
     }
 }
 
