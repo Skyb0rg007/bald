@@ -628,3 +628,15 @@ pub fn claim_veneers<'link>(
         *indices = storage.retain(kept).as_slice();
     }
 }
+
+pub fn ordered_records<'a, T: Copy + Send + Sync>(
+    records: &'a [Option<T>],
+    indices: &[usize],
+) -> std::borrow::Cow<'a, [Option<T>]> {
+    use rayon::prelude::*;
+    if indices.is_empty() {
+        std::borrow::Cow::Borrowed(records)
+    } else {
+        std::borrow::Cow::Owned(indices.par_iter().with_min_len(4096).map(|&i| records[i]).collect())
+    }
+}
