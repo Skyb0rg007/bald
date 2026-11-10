@@ -82,6 +82,12 @@ reading them.
   move links in full. A name
   keeps its address when it moves to another changed object, as rustc moves
   generic instantiations between codegen units.
+* A section whose place in the image is its meaning does not move.
+  `.init_array`, `.fini_array` and `.preinit_array` run in link order: a
+  changed object's entries are written where its old ones are, when it has
+  one such section of the size it had. Entries more or fewer link in full,
+  as does a change to `.ctors`, `.init`, an allocated note or a section a
+  program walks by its `__start_` symbol.
 * Everything else the changed object defines may move anywhere: only that
   object refers to it, and it is relocated in full. That covers local
   functions and constants, exception tables, unwind records and debug

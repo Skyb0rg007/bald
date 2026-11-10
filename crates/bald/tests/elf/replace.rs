@@ -1579,3 +1579,63 @@ fn objects_built_without_function_sections_or_unwind_tables_are_re_placed() {
         assert!(described <= 1, "{frames}");
     }
 }
+
+#[test]
+fn an_objects_initializers_keep_their_place_among_the_others() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for pie in ["-pie", "-no-pie"] {
+        let model = if pie == "-pie" { "-fPIE" } else { "-fno-pie" };
+        let flags = ["-O0", model, "-fasynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections"];
+        let mut t = TestDir::new();
+        // Each object's constructor multiplies or adds: the order shows.
+        let main = t.obj(
+            "main.c",
+            "#include <stdio.h>\nextern int state;\nint value(int);\n\
+             __attribute__((constructor)) static void first(void) { state += 1; }\n\
+             int main(int argc, char **argv) { (void)argv; printf(\"%d %d\\n\", state, value(argc)); return 0; }\n",
+            &flags,
+        );
+        let last = t.obj(
+            "last.c",
+            "extern int state;\n__attribute__((constructor)) static void third(void) { state *= 10; }\n",
+            &flags,
+        );
+        let lib = |constructors: &str, body: &str| {
+            format!("int state = 1;\n{constructors}\nint value(int x) {{ return {body}; }}\n")
+        };
+        let second = |by: i32| format!("__attribute__((constructor)) static void second(void) {{ state *= {by}; }}");
+        t.obj("lib.c", &lib(&second(3), "x + 1"), &flags);
+        let inputs = [main, t.path("lib.o"), last];
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args([pie, "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
+            let cached = image == "out";
+            let cache = if cached { t.path("cache") } else { "0".into() };
+            let out = command.args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        let check = |t: &TestDir, verdict: &str, expected: &str| {
+            let log = relink(t, "out");
+            assert_eq!(route(&log), verdict, "{pie}: {log}");
+            relink(t, "fresh");
+            assert_eq!(stdout(&t.path("out"), &[]), expected, "{pie}: {log}");
+            assert_eq!(stdout(&t.path("fresh"), &[]), expected);
+        };
+        check(&t, "full", "60 2\n");
+        // The constructor changes and its function moves: its entry in
+        // the array is still between the other two.
+        t.obj("lib.c", &lib(&second(5), "x + state"), &flags);
+        check(&t, "replace", "100 101\n");
+        t.obj("lib.c", &lib(&second(7), "x + 2"), &flags);
+        check(&t, "replace", "140 3\n");
+        // One more or one fewer takes a full link to order.
+        let two = format!("{}\n__attribute__((constructor)) static void extra(void) {{ state += 4; }}", second(7));
+        t.obj("lib.c", &lib(&two, "x + 2"), &flags);
+        check(&t, "full", "180 3\n");
+        t.obj("lib.c", &lib("", "x + 2"), &flags);
+        check(&t, "full", "20 3\n");
+    }
+}
