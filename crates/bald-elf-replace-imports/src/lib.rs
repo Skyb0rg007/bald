@@ -54,6 +54,29 @@ pub fn prove<'s>(
     Ok(())
 }
 
+/// A zero-bound weak reference can be absent from both image symbol tables.
+/// Only newly defined names need this proof; cached name hashes avoid opening
+/// unchanged objects when no original or subsequently patched input used them.
+pub fn new_definitions<'s>(
+    names: &FxHashSet<Vec<u8>>,
+    changed: &[Changed<'_>],
+    shelf: &'s Shelf<'_, '_, '_>,
+    tables: &OnceCell<Tables<'s>>,
+) -> Result<(), String> {
+    if names.is_empty() || !shelf.may_name(names) {
+        return Ok(());
+    }
+    let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+    let used = tables
+        .get_or_init(|| shelf.tables())
+        .references(names, &skip)
+        .ok_or("cannot prove unchanged references to new definitions")?;
+    match used.iter().next() {
+        Some(name) => Err(format!("{} was undefined in unchanged code", String::from_utf8_lossy(name))),
+        None => Ok(()),
+    }
+}
+
 /// The non-default undefined references an edit adds (by name) and drops
 /// (by the cache's name hashes), each with its visibility.
 #[derive(Default)]
@@ -158,7 +181,8 @@ impl Visibility {
             }
         }
         // A name the image does not hold at that visibility was undefined.
-        if !wanted.is_empty() || !shelf.dsos(&freed)?.undefined.is_empty() {
+        let dsos = shelf.dsos(&freed)?;
+        if !wanted.is_empty() || !dsos.undefined.is_empty() || !dsos.defined.is_empty() {
             return Err(refused());
         }
         Ok(pending)

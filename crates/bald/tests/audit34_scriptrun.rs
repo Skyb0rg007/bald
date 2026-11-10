@@ -389,6 +389,11 @@ fn a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles() {
     gcc_link(&dir, program, &["-pie", "-Wl,-T,al.ld"], "prog")
         .unwrap_or_else(|err| panic!("GNU ld 2.44 links this PIE; bald refused: {err}"));
     assert_eq!(run(&dir, "prog"), (Some(0), "al_ok=1\n".to_owned()));
+    // Immediate binding includes this BEFORE-.data section in GNU RELRO.
+    // Its leading body ALIGN must also settle when RELRO packs backwards.
+    gcc_link(&dir, program, &["-pie", "-Wl,-z,now,-T,al.ld"], "prog-now")
+        .unwrap_or_else(|err| panic!("GNU ld 2.44 links this immediate-binding PIE; bald refused: {err}"));
+    assert_eq!(run(&dir, "prog-now"), (Some(0), "al_ok=1\n".to_owned()));
 }
 
 /// Severity: wrong-output (category A: the program segfaults).

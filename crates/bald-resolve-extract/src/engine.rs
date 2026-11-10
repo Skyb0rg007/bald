@@ -540,8 +540,8 @@ where
     } else {
         None
     };
-    if chosen.lld_order() {
-        worklist.read_definitions = read_definitions(lazy, file_seeds);
+    if chosen.lld_order() || chosen.in_order() && file_seeds.iter().any(|seed| !seed.deferred_commons.is_empty()) {
+        worklist.read_definitions = read_definitions(lazy, file_seeds, shadows);
     }
     if file_seeds.iter().any(|seed| !seed.deferred_commons.is_empty()) {
         if !chosen.in_order() && !chosen.lld_order() {

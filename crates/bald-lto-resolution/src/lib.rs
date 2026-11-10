@@ -1,11 +1,6 @@
 //! Settle each claimed IR symbol against the rest of the link and answer the plugin's resolution query. Strong beats
 //! common, then weak; equal weak definitions preserve command-line order, including each IR input's position.
-
 use anyhow::{Result, bail};
-use rustc_hash::{FxHashMap, FxHashSet};
-use std::collections::hash_map::Entry;
-use std::ffi::c_int;
-
 use bald_elf_types::{STB_GNU_UNIQUE, STB_WEAK};
 use bald_input_types::{LazySym, ObjectFile};
 use bald_lto_abi::{
@@ -15,11 +10,12 @@ use bald_lto_abi::{
 };
 use bald_lto_comdat::{Place, Selection};
 use bald_resolve_types::merge_visibility;
-
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::hash_map::Entry;
+use std::ffi::c_int;
 const RANK_WEAK: u8 = 1;
 const RANK_COMMON: u8 = 2;
 const RANK_STRONG: u8 = 3;
-
 /// GNU's default-version definition also owns the plain linker name.
 fn lookup_name(name: &[u8], lld: bool) -> &[u8] {
     if !lld
@@ -31,7 +27,6 @@ fn lookup_name(name: &[u8], lld: bool) -> &[u8] {
         name
     }
 }
-
 fn ir_rank(symbol: &PluginSym) -> Option<u8> {
     match symbol.kind {
         LDPK_DEF => Some(RANK_STRONG),
@@ -40,7 +35,6 @@ fn ir_rank(symbol: &PluginSym) -> Option<u8> {
         _ => None,
     }
 }
-
 #[derive(Clone, Copy)]
 struct NativeDefinition<'a> {
     rank: u8,
@@ -48,9 +42,7 @@ struct NativeDefinition<'a> {
     position: Place,
     unique: bool,
 }
-
 pub type WeakRescan<'a> = FxHashMap<&'a [u8], (&'a str, u32)>;
-
 /// What the link's native inputs say about each name.
 #[derive(Default)]
 pub struct NativeSymbols<'a> {
@@ -61,6 +53,7 @@ pub struct NativeSymbols<'a> {
     comdats: FxHashSet<(u64, u32)>,
     pub dynamic: FxHashSet<&'a [u8]>,
     pub dynamic_commons: FxHashSet<&'a [u8]>,
+    pub nondefault_visibility: FxHashSet<&'a [u8]>,
     pub references: FxHashSet<&'a [u8]>,
     pub weak_references: Option<Box<FxHashSet<&'a [u8]>>>,
     /// GNU weak references from native archive inputs loaded before codegen.
@@ -70,7 +63,6 @@ pub struct NativeSymbols<'a> {
     pub redefined: FxHashSet<&'a [u8]>,
     absolute: FxHashSet<&'a [u8]>,
 }
-
 impl<'a> NativeSymbols<'a> {
     /// Names present in the regular/shared linker symbol table before codegen.
     pub fn symbol_names(&self) -> impl Iterator<Item = &[u8]> {
@@ -81,7 +73,6 @@ impl<'a> NativeSymbols<'a> {
             .chain(self.dynamic.iter())
             .copied()
     }
-
     /// GNU rescans only names still undefined after its original native inputs.
     /// Limit the barrier to existing IR undefined names, with no input rescan.
     pub fn settled_ir_references(&self, names: impl Iterator<Item = &'a [u8]>) -> Option<Box<IrFacts>> {
@@ -99,12 +90,10 @@ impl<'a> NativeSymbols<'a> {
     pub fn record(&mut self, symbol: LazySym<'a>, file: &'a str, position: Place, loaded: bool) {
         self.record_binding(symbol, file, position, loaded, false);
     }
-
     /// Whether loaded native inputs already settled this name before codegen.
     pub fn defines(&self, name: &[u8], keep_commons: bool) -> bool {
         self.definitions.get(name).is_some_and(|definition| keep_commons || definition.rank != RANK_COMMON)
     }
-
     pub fn record_object(
         &mut self,
         object: &'a ObjectFile<'a>,
@@ -159,6 +148,9 @@ impl<'a> NativeSymbols<'a> {
                 }
                 continue;
             }
+            if symbol.st_other & 3 != 0 && self.dynamic_commons.contains(name) {
+                self.nondefault_visibility.insert(name);
+            }
             if symbol.is_abs() {
                 self.absolute.insert(name);
             }
@@ -200,7 +192,6 @@ impl<'a> NativeSymbols<'a> {
             }
         }
     }
-
     fn record_binding(&mut self, symbol: LazySym<'a>, file: &'a str, position: Place, loaded: bool, unique: bool) {
         let (name, rank) = match symbol {
             LazySym::StrongDef(name) => (name, RANK_STRONG),
@@ -241,7 +232,6 @@ impl<'a> NativeSymbols<'a> {
         }
     }
 }
-
 /// One file the plugin claimed.
 pub struct ClaimedFile<'a> {
     pub handle: usize,
@@ -256,7 +246,6 @@ pub struct ClaimedFile<'a> {
     /// exported, so only native references keep them.
     pub excluded: bool,
 }
-
 #[derive(Clone, Copy)]
 pub struct ResolutionOptions<'a> {
     pub exports_all: bool,
@@ -295,9 +284,17 @@ fn settle(
     // The strongest IR definition per name, the first one among equals.
     let first = |claim: usize, other: usize| claimed[claim].position.before(claimed[other].position);
     let mut best: FxHashMap<&[u8], (usize, usize)> = Default::default();
+    let mut nondefault = FxHashSet::default();
     let mut unique_ir: FxHashMap<&[u8], Vec<(usize, usize)>> = Default::default();
     for (claim, file) in claimed.iter().enumerate() {
         for (index, symbol) in file.symbols.iter().enumerate() {
+            if !native.dynamic_commons.is_empty()
+                && !file.probed
+                && symbol.visibility != 0
+                && native.dynamic_commons.contains(lookup_name(&symbol.name, options.lld))
+            {
+                nondefault.insert(lookup_name(&symbol.name, options.lld));
+            }
             if options.comdats.is_some_and(|groups| groups.ir_lost(claim, index)) {
                 continue;
             }
@@ -405,7 +402,11 @@ fn settle(
         });
         let winner = if native_wins {
             Winner::Native
-        } else if !options.lld && rank == RANK_COMMON && symbol.visibility == 0 && native.dynamic_commons.contains(name)
+        } else if !options.lld
+            && rank == RANK_COMMON
+            && !nondefault.contains(name)
+            && !native.nondefault_visibility.contains(name)
+            && native.dynamic_commons.contains(name)
         {
             Winner::Dynamic
         } else {

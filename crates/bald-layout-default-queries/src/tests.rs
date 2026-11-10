@@ -24,3 +24,23 @@ fn shared_backend_empty_alignments_match_gnu_producers() {
     assert_eq!(addressed_alignment(Arch::Aarch64, b".plt", false), 16);
     assert_eq!(addressed_alignment(Arch::Aarch64, b".plt", true), 1);
 }
+
+#[test]
+fn explicit_empty_markers_keep_addresses_without_replacing_assigned_contents() {
+    let mut outputs = bald_layout_script_types::OutSecs::default();
+    let marker = outputs.get_sec(b".marker", bald_elf_types::SHF_ALLOC, bald_elf_types::SHT_PROGBITS);
+    let data = outputs.get_sec(b".data", bald_elf_types::SHF_ALLOC, bald_elf_types::SHT_PROGBITS);
+    let unique = outputs.get_sec(b".unique", bald_elf_types::SHF_ALLOC, bald_elf_types::SHT_PROGBITS);
+    outputs.secs[data].size = 8;
+    outputs.secs[data].addr = 0x402000;
+    outputs.secs[unique].inputs.set_unique();
+    super::place_empty_starts(
+        &mut outputs.secs,
+        &[(".marker".into(), 0x20000003), (".data".into(), 0x30000000), (".unique".into(), 0x40000000)],
+    );
+    assert_eq!(outputs.secs[marker].addr, 0x20000003);
+    assert_eq!(outputs.secs[marker].lma.get(), 0x20000003);
+    assert_eq!(outputs.secs[marker].size, 0);
+    assert_eq!(outputs.secs[data].addr, 0x402000);
+    assert_eq!(outputs.secs[unique].addr, 0);
+}

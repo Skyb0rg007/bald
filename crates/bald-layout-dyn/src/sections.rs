@@ -60,14 +60,7 @@ pub(super) fn configure_dynamic_sections(
     opts: DynamicOutputOptions<'_>,
 ) -> DynInfo {
     if plan.counts.unaligned_relative != 0 {
-        let index = bald_input_types::DynamicSymbolId::from_usize_unchecked(metadata.dynsym_len());
-        metadata.unaligned_base = Some(index);
-        if !metadata.dynsym_hashes.is_empty() {
-            metadata.dynsym_hashes.push(bald_layout_types::DynamicSymbolHash { elf: 0, gnu: 5381 });
-        }
-        if !metadata.versym.is_empty() {
-            metadata.versym.resize(index.index() + 1, 1);
-        }
+        bald_layout_dyn_init::symbols::prefix_load_bias(&mut metadata);
     }
     let nsym = metadata.dynsym_len() as u64;
     let word = opts.arch.word_size();

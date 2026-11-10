@@ -13,13 +13,11 @@ use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{Definition, LazyTable};
 use bald_resolve_types::{name_confirm, name_hash};
 use rayon::prelude::*;
-
 #[derive(Default)]
 pub struct CodegenSeeds<'link, 'table> {
     pub queue: Vec<QueueEntry<'table>>,
     pub causes: Vec<Cause<'link>>,
 }
-
 pub struct Worklist<'link, 'table> {
     pub lazy: &'table LazyTable,
     /// Draining in lld's order, the definitions inputs make after their
@@ -30,7 +28,6 @@ pub struct Worklist<'link, 'table> {
     pub live: Vec<bool>,
     pub order: Vec<usize>,
 }
-
 /// Choose speculative restart policy once for the process topology.
 #[inline]
 pub fn restart_on_conflict() -> bool {
@@ -82,11 +79,14 @@ pub fn seed_definitions(chosen: &mut Chosen<'_>, file_seeds: &[FileSeed<'_, '_>]
 pub fn read_definitions<'table>(
     lazy: &'table LazyTable,
     file_seeds: &[FileSeed<'_, 'table>],
+    shadows: &DsoShadows,
 ) -> Vec<ReadDefinition<'table>> {
     let mut definitions = Vec::new();
     for (input, seed) in file_seeds.iter().enumerate() {
         definitions.extend(seed.ordered_dso.iter().map(|event| event.read_at(input)));
-        for &entry in &seed.shadows {
+        // Retained DSOs precede references added by GNU's deferred COMMON rescan.
+        let retained = seed.codegen_shadows.iter().filter_map(|(entry, _)| shadows.is_active(input).then_some(entry));
+        for &entry in seed.shadows.iter().chain(retained) {
             definitions.push(ReadDefinition {
                 input,
                 symbol: 0,

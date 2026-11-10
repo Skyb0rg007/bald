@@ -94,7 +94,7 @@ pub fn patch(
     let headers = headers::rewrite(image, &mut state, first, &tables, symbols, &mut writes)?;
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
         state.objects.retain(|object| object.key != changed.key);
-        state.objects.push(apply::record(changed, &plan, k, debug));
+        state.objects.push(apply::record(changed, &plan, k, debug, if image.ibt { 9 } else { 5 }));
     }
     let length = state.end().max(data.len() as u64);
     state.output_size = length;

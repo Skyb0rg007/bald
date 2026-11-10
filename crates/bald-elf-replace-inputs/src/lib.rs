@@ -160,16 +160,17 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     }
     /// Whether an input of the cached link may name one of `names`, defined
     /// or not, going by the hashes the cache keeps of every global name: a
-    /// yes can be a collision, a no is certain. It does not know the objects
-    /// patches have placed since.
+    /// yes can be a collision, a no is certain. Also include undefined names
+    /// recorded by subsequent patches, which can acquire a definition later.
     pub fn may_name(&self, names: &FxHashSet<Vec<u8>>) -> bool {
-        let wanted: Vec<(u32, u64, u64)> = (names.iter())
+        if self.state.is_some_and(|s| s.objects.iter().any(|o| o.undefined.iter().any(|name| names.contains(name)))) {
+            return true;
+        }
+        let wanted: FxHashSet<(u32, u64, u64)> = (names.iter())
             .map(|n| (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n)))
             .collect();
         let entries: Vec<_> = self.loaded.index.values().collect();
-        entries.into_par_iter().any(|entry| {
-            entry.meta.iter().any(|m| wanted.iter().any(|&(len, h, c)| m.len == len && m.h == h && m.c == c))
-        })
+        entries.into_par_iter().any(|entry| entry.meta.iter().any(|m| wanted.contains(&(m.len, m.h, m.c))))
     }
     pub fn previously_named(&self, key: &str, name: &[u8]) -> bool {
         if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {

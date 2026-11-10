@@ -282,10 +282,20 @@ pub(super) fn transitions<'s>(
         if new.is_empty() { FxHashMap::default() } else { image.globals(&new.iter().map(Vec::as_slice).collect()) };
     new.retain(|name| !known.contains_key(name));
     visible.retain(|name| new.contains(name));
-    let bounds: FxHashSet<&[u8]> =
-        [b"_edata".as_slice(), b"edata", b"_end", b"end", b"etext", b"_etext", b"__bss_start", b"__data_start"]
-            .into_iter()
-            .collect();
+    bald_elf_replace_imports::new_definitions(&new, changed, shelf, tables)?;
+    let bounds: FxHashSet<&[u8]> = [
+        b"_edata".as_slice(),
+        b"edata",
+        b"_end",
+        b"end",
+        b"etext",
+        b"_etext",
+        b"__etext",
+        b"__bss_start",
+        b"__data_start",
+    ]
+    .into_iter()
+    .collect();
     let bounds = image.globals(&bounds);
     // Unchanged code bound a name the changed objects newly define to a
     // shared library, or left it undefined; any other use of it is in code
@@ -339,7 +349,7 @@ pub(super) fn transitions<'s>(
     }
     let dsos = shelf.dsos(&queried)?;
     for name in &visible {
-        if dsos.undefined.contains(name) {
+        if dsos.undefined.contains(name) || dsos.defined.contains_key(name) {
             return Err(format!("the image would export {} to a shared library", lossy(name)));
         }
     }

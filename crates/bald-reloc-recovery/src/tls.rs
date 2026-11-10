@@ -13,7 +13,13 @@ pub fn retain(
 ) {
     let object = files[file];
     sites.retain(|site| {
-        let symbol = object.relas_for(site.section().index()).unwrap().at(site.relocation().index()).sym() as usize;
+        let relocation = object.relas_for(site.section().index()).unwrap().at(site.relocation().index());
+        // i386 IE names the absolute address of the GOT slot, not a TLS
+        // offset. Its instruction field still needs the load bias.
+        if object.e_machine == bald_elf_types::EM_386 && relocation.rtype() == bald_elf_types::R_386_TLS_IE {
+            return true;
+        }
+        let symbol = relocation.sym() as usize;
         let tls = if symbol < object.first_global {
             object.symbols[symbol].sym_type() == bald_elf_types::STT_TLS
         } else {

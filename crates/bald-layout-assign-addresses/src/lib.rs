@@ -239,6 +239,9 @@ pub fn assign_addresses(
         }
         if !control.ld_lld && default_layout {
             bald_layout_segments::omit_empty_loads(&mut segments, outsecs, order, &mut off, current_headers);
+            if !section_start.is_empty() {
+                bald_layout_default_queries::place_empty_starts(outsecs, section_start);
+            }
         }
         match script {
             Some(sc) => {

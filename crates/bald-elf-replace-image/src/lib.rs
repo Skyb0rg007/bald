@@ -34,6 +34,7 @@ pub struct Image<'a> {
     /// 780,000 symbols took 30 ms each time.
     named: OnceLock<Option<Named<'a>>>,
     relocations: OnceLock<Vec<Rela>>,
+    resolvers: OnceLock<Vec<u64>>,
     copied: OnceLock<Result<Vec<copied::Definition<'a>>, String>>,
 }
 
@@ -124,6 +125,7 @@ impl<'a> Image<'a> {
             symbols: OnceLock::new(),
             named: OnceLock::new(),
             relocations: OnceLock::new(),
+            resolvers: OnceLock::new(),
             copied: OnceLock::new(),
         })
     }
@@ -400,6 +402,29 @@ impl<'a> Image<'a> {
                 .filter_map(|i| self.elf.relas(i))
                 .flatten()
                 .collect()
+        })
+    }
+
+    /// Whether a loader-owned IFUNC resolver would be removed with these ranges.
+    /// Filter and sort once, rather than scanning all dynamic records per object.
+    pub fn has_resolver_in(&self, ranges: &[(u64, u64, bool)]) -> bool {
+        if ranges.is_empty() {
+            return false;
+        }
+        let resolvers = self.resolvers.get_or_init(|| {
+            let mut values: Vec<_> = self
+                .dynamic_relocations()
+                .iter()
+                .filter(|rela| rela.kind == bald_elf_types::R_X86_64_IRELATIVE)
+                .map(|rela| rela.addend as u64)
+                .collect();
+            values.sort_unstable();
+            values.dedup();
+            values
+        });
+        ranges.iter().any(|&(start, size, _)| {
+            let first = resolvers.partition_point(|&address| address < start);
+            resolvers.get(first).is_some_and(|&address| address < start.saturating_add(size))
         })
     }
 

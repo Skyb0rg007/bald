@@ -191,6 +191,7 @@ pub fn record(
     plan: &Plan,
     k: usize,
     debug: Vec<(Vec<u8>, u64, u64)>,
+    thunk_size: u64,
 ) -> bald_elf_replace_state::Object {
     let laid = &plan.objects[k];
     let object = &changed.object;
@@ -225,13 +226,14 @@ pub fn record(
         entries.sort_unstable();
         entries
     });
-    // A moved function's old slot holds its thunk: the object still owns it.
+    // A moved function owns its thunk, not the rest of its former section:
+    // another object may now own a neighboring pinned function there.
     for pinned in plan.defined[k].values() {
         let inside =
             |&(start, size, _): &(u64, u64, bool)| start <= pinned.address && pinned.address < start + size.max(1);
         let thread_local = (tls.iter()).any(|&(at, size)| at <= pinned.address && pinned.address < at + size.max(1));
         if !ranges.iter().any(inside) && !thread_local {
-            ranges.push((pinned.address, pinned.room, pinned.function));
+            ranges.push((pinned.address, thunk_size, pinned.function));
         }
     }
     let names = plan.defined[k]

@@ -687,3 +687,67 @@ fn shared_referrer_intersection_preserves_sparse_dense_aliases_and_rescans() {
         }
     }
 }
+
+#[test]
+fn dependency_retention_ignores_ir_references_already_bound_to_loaded_ir_definitions() {
+    use bald_resolve_extract_demand::as_needed_libraries_demanded_at_read;
+    for ir_definition in [false, true] {
+        let storage = LinkStorage::new();
+        let keys = storage.name_hash().keys();
+        let image = library_image(None);
+        let library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+        let strong = [LazySym::StrongUndef(b"hook")];
+        let weak = [LazySym::WeakUndef(b"hook")];
+        let definition = [LazySym::StrongDef(b"hook")];
+        let metadata = [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
+        let files: Vec<_> = (0..5)
+            .map(|index| Input {
+                library: (index == 3).then_some(&library),
+                symbols: match index {
+                    0 => &strong,
+                    1 => &weak,
+                    4 => &definition,
+                    _ => &[],
+                },
+                metadata: if matches!(index, 0 | 1 | 4) { &metadata } else { &[] },
+                plugin: index == 0 || index == 4 && ir_definition,
+                lazy: false,
+            })
+            .collect();
+        let mut scan = None;
+        assert!(!as_needed_libraries_demanded_at_read(keys, &files, 3, &[true; 5], &mut scan));
+        scan.as_mut().unwrap().retain_ir_dependencies();
+        assert_eq!(
+            as_needed_libraries_demanded_at_read(keys, &files, 3, &[true; 5], &mut scan),
+            !ir_definition,
+            "native definitions preserve original dependency flags; loaded IR definitions settle IR demand"
+        );
+    }
+}
+
+#[test]
+fn generated_reference_boundary_does_not_move_original_common_demand_before_a_library() {
+    for common_at in [0, 2] {
+        let storage = LinkStorage::new();
+        let keys = storage.name_hash().keys();
+        let mut image = library_image(None);
+        image[336 + 24 + 4] = 0x11; // Initialized object definition, not the fixture's function.
+        let library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+        let symbols = [LazySym::Common(b"hook")];
+        let metadata = [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
+        let files: Vec<_> = (0..3)
+            .map(|index| Input {
+                library: (index == 1).then_some(&library),
+                symbols: if index == common_at { &symbols } else { &[] },
+                metadata: if index == common_at { &metadata } else { &[] },
+                plugin: index == common_at,
+                lazy: false,
+            })
+            .collect();
+        let mut scan = None;
+        let expected = common_at == 0;
+        assert_eq!(as_needed_libraries_demanded(keys, &files, &[1], &[true; 3], &mut scan), [expected]);
+        scan.as_mut().unwrap().plugin_rescan(keys, 0..1, &[], 3);
+        assert_eq!(as_needed_libraries_demanded(keys, &files, &[1], &[true; 3], &mut scan), [expected]);
+    }
+}

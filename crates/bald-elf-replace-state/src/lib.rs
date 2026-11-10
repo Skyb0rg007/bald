@@ -127,7 +127,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x08";
+const MAGIC: &[u8; 8] = b"BALDERP\x09";
 
 struct Writer(Vec<u8>);
 
@@ -171,6 +171,13 @@ impl<'a> Reader<'a> {
 }
 
 impl State {
+    /// A state of any version marks this output as already re-placed. An old
+    /// or malformed body must never make the in-place path treat it as pristine.
+    pub fn identifies(bytes: &[u8], generation: &[u8; 16], output_size: u64) -> bool {
+        bytes.get(..7) == Some(b"BALDERP")
+            && bytes.get(8..24) == Some(generation.as_slice())
+            && bytes.get(24..32) == Some(output_size.to_le_bytes().as_slice())
+    }
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer(MAGIC.to_vec());
         w.0.extend_from_slice(&self.generation);
@@ -359,7 +366,20 @@ mod tests {
             unchanged: vec![("lib.rlib(a.o)".into(), 9)],
             ..State::default()
         };
-        assert_eq!(State::decode(&state.encode()), Some(state));
+        let mut bytes = state.encode();
+        assert!(State::identifies(&bytes, &state.generation, state.output_size));
+        assert!(!State::identifies(&bytes, &[1; 16], state.output_size));
+        assert!(!State::identifies(&bytes, &state.generation, state.output_size + 1));
+        for version in [3, 8] {
+            bytes[7] = version;
+            assert!(State::identifies(&bytes, &state.generation, state.output_size));
+            assert_eq!(State::decode(&bytes), None);
+        }
+        bytes[7] = 9;
+        assert!(State::identifies(&bytes[..32], &state.generation, state.output_size));
+        assert_eq!(State::decode(&bytes[..32]), None);
+        assert!(!State::identifies(&bytes[..31], &state.generation, state.output_size));
+        assert_eq!(State::decode(&bytes), Some(state));
         assert_eq!(State::decode(b"BALDERP\x03"), None);
     }
 }

@@ -492,14 +492,23 @@ impl DemandScan {
                             policy.filter(|policy| !policy.original.contains(&slot)).map_or(arrival, |p| p.boundary);
                         (seen.plugin_reference_slot(slot, policy.is_some()), at)
                     }
-                    DemandKind::WeakDefinition | DemandKind::StrongDefinition | DemandKind::Common => {
-                        (&mut seen.definition[slot], arrival)
-                    }
+                    DemandKind::WeakDefinition
+                    | DemandKind::StrongDefinition
+                    | DemandKind::PluginStrongDefinition
+                    | DemandKind::Common => (&mut seen.definition[slot], arrival),
                 };
                 *first = (*first).min(at);
+                if matches!(kind, DemandKind::PluginStrongDefinition) {
+                    if seen.plugin_definition.is_empty() {
+                        seen.plugin_definition.resize(seen.definition.len(), false);
+                    }
+                    seen.plugin_definition[slot] = true;
+                }
                 let first = match kind {
                     DemandKind::Common => &mut seen.common[slot],
-                    DemandKind::StrongDefinition => &mut seen.strong_definition[slot],
+                    DemandKind::StrongDefinition | DemandKind::PluginStrongDefinition => {
+                        &mut seen.strong_definition[slot]
+                    }
                     DemandKind::Reference
                     | DemandKind::PluginReference
                     | DemandKind::WeakReference
@@ -734,6 +743,9 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     ) -> bool {
         let seen = &scan.seen;
         let boundary = self.boundary(library);
+        // Original COMMONs can retain a library only at its chronological read;
+        // the wider plugin boundary is reserved for generated references.
+        let common_boundary = if self.rescan_groups { group_limit(self.files, library) } else { library };
         let regular = candidates.guarded.iter().any(|&(name, symbol, slot)| {
             let first_reference = seen.reference_at(slot, name, symbol, library, boundary);
             let reference = first_reference < boundary
@@ -742,9 +754,9 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                     || seen.definition[slot] >= boundary
                     || !self.settled_at_group_end(boundary, name))
                 && !self.shared_definition_before(scan, library, name);
-            let common = seen.common[slot] < boundary
+            let common = seen.common[slot] < common_boundary
                 && dso.displaces_common(symbol)
-                && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { boundary }
+                && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { common_boundary }
                 && !self.shared_before(library).any(|(index, earlier)| {
                     self.kept(index, earlier)
                         && earlier.definition(name).is_some_and(|symbol| earlier.displaces_common(symbol))

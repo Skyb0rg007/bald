@@ -5,7 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Bindings {
     pub weak: Vec<FxHashSet<Vec<u8>>>,
-    /// Earliest input module defining each non-COMDAT weak IR symbol.
+    /// Latest input module defining each non-COMDAT weak IR symbol (LLD replacement order).
     pub weak_winners: FxHashMap<Vec<u8>, usize>,
     pub strong: FxHashSet<Vec<u8>>,
     pub strong_positions: FxHashMap<Vec<u8>, usize>,
@@ -40,7 +40,7 @@ pub fn bindings<'a>(
                     .weak_winners
                     .entry(name.clone())
                     .and_modify(|winner| {
-                        if (position, index) < (positions[*winner], *winner) {
+                        if (position, index) > (positions[*winner], *winner) {
                             *winner = index;
                         }
                     })

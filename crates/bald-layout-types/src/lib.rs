@@ -298,7 +298,7 @@ pub struct DynamicMetadata {
     /// gidx per import needing only a bare UNDEF dynsym entry (target of a
     /// symbolic R_X86_64_64 in a shared library).
     pub abs_imports: Vec<GlobalId>,
-    /// gidx per dynsym entry (dynsym index = position + 1).
+    /// Ordered ordinary globals; `dynsym_map` accounts for local prefixes and copy aliases.
     pub dynsyms: Vec<GlobalId>,
     /// SPARC application-register ABI entries, including nameless scratch reservations.
     pub sparc_registers: Vec<(DynamicSymbolId, Sym)>,
@@ -350,7 +350,7 @@ pub struct DynamicMetadata {
 
 impl DynamicMetadata {
     pub fn dynsym_len(&self) -> usize {
-        (1 + self.dynsyms.len() + self.copy_aliases.len())
+        (1 + usize::from(self.unaligned_base.is_some()) + self.dynsyms.len() + self.copy_aliases.len())
             .max(self.sparc_registers.last().map_or(0, |(index, _)| index.index() + 1))
             .max(self.unaligned_base.map_or(0, |index| index.index() + 1))
     }

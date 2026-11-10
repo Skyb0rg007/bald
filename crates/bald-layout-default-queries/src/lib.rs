@@ -116,5 +116,20 @@ pub fn finish_empty(
     outputs[index].lma = bald_address_domains::Lma::at_vma(address);
 }
 
+/// GNU omits empty explicitly placed outputs from LOADs, but their input
+/// symbols and relocations still use the requested section address.
+#[cold]
+pub fn place_empty_starts(outputs: &mut [bald_layout_merge_types::OutputSection], starts: &[(String, u64)]) {
+    for (name, address) in starts {
+        for output in outputs
+            .iter_mut()
+            .filter(|output| output.size == 0 && !output.inputs.unique() && output.name.as_ref() == name.as_bytes())
+        {
+            output.addr = *address;
+            output.lma = bald_address_domains::Lma::at_vma(*address);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

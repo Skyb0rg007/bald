@@ -302,7 +302,7 @@ pub fn insert_dot(
     let relro = inputs.layout.segments.lld.and_then(|segments| segments.relro);
     if previous.is_some_and(|(previous, reset)| {
         let previous = &outputs[previous as usize];
-        previous.perm() != output.perm()
+        inputs.layout.segments.lld.is_some_and(|segments| segments.breaks(previous.perm(), output.perm()))
             || !same_load && (at || reset)
             || !(output.is_nobits() && output.flags & bald_elf_types::SHF_TLS != 0)
                 && relro.is_some_and(|now| {

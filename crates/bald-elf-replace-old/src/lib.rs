@@ -103,6 +103,11 @@ pub fn from_cache(
         present.insert(input.index(), address);
         old.ranges.push((address, size, section.flags & SHF_EXECINSTR != 0));
     }
+    // Canonical IFUNCs name their IPLT stub in .symtab, outside the owning
+    // object's ranges. Loader records still call the resolver in those ranges.
+    if unchanged.is_none() && image.has_resolver_in(&old.ranges) {
+        return Err("an old indirect-function resolver needs a full link".into());
+    }
     // The full link's symbol table, which the slots index.
     let [symtab_at, symtab_size, _, strtab_at, strtab_size] = match state {
         Some(state) => state.original_symbols,

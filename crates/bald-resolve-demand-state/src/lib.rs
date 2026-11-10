@@ -15,6 +15,8 @@ pub struct FirstSeen {
     pub definition: Vec<usize>,
     pub common: Vec<usize>,
     pub strong_definition: Vec<usize>,
+    /// Loaded IR definitions settle replaced IR demand before code generation.
+    pub plugin_definition: Vec<bool>,
 }
 impl FirstSeen {
     pub fn new(slots: usize) -> Self {
@@ -49,6 +51,7 @@ impl FirstSeen {
         self.common.fill(usize::MAX);
         self.strong_definition.fill(usize::MAX);
         self.plugin_reference.clear();
+        self.plugin_definition.clear();
         self.weak_reference.clear();
     }
     #[inline]
@@ -77,7 +80,10 @@ impl FirstSeen {
         if symbol.version.is_some() && !name.contains(&b'@') {
             return native;
         }
-        if self.retain_ir_dependencies && plugin < library {
+        if self.retain_ir_dependencies
+            && plugin < library
+            && !self.plugin_definition.get(slot).copied().unwrap_or(false)
+        {
             return plugin;
         }
         if self.weak_reference.is_empty() {

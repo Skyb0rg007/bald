@@ -62,7 +62,7 @@ pub struct RelocationInfo<'a> {
     pub copies: &'a [CopyRelocation],
     pub copy_aliases: &'a [CopyAlias],
     pub preemptible: &'a GlobalSet,
-    pub unaligned_base: Option<bald_input_types::DynamicSymbolId>,
+    pub unaligned_base: Option<(bald_input_types::DynamicSymbolId, u64)>,
     pub dynsym_map: &'a DynsymMap,
     /// With no loader, static PIE TLS uses module 1.
     pub loader: bool,

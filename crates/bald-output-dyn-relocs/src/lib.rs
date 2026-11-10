@@ -134,9 +134,11 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
     };
     let prefix = (rela_dyn.offset.get(), dynamic.relacount, stride);
     bald_output_record_copy::coverage::check_end(prefix, relative_offset)?;
-    for (address, global_index, kind, addend) in symbolic {
+    for (address, global_index, kind, mut addend) in symbolic {
         let symbol = if global_index == u32::MAX - 1 {
-            dynamic.unaligned_base.internal_context("missing load-bias dynamic symbol")?.get()
+            let (index, value) = dynamic.unaligned_base.internal_context("missing load-bias dynamic symbol")?;
+            addend = addend.wrapping_sub(value as i64);
+            index.get()
         } else if global_index == u32::MAX {
             0
         } else {

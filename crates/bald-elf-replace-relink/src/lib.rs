@@ -60,7 +60,9 @@ fn load_state(cache: CacheRead<'_>) -> Option<State> {
 /// Whether a re-placing patch changed the output since its full link: the
 /// in-place patch's records then describe another image.
 pub fn active(cache: CacheRead<'_>) -> bool {
-    load_state(cache).is_some()
+    let Some(loaded) = cache.loaded() else { return false };
+    let Some(path) = cache.cache_path() else { return false };
+    std::fs::read(state_path(path)).is_ok_and(|bytes| State::identifies(&bytes, &loaded.generation, loaded.out_size))
 }
 /// The relink's changed inputs, if the in-place patch declined in a way the
 /// re-placing patch may handle; else why not, when it is worth saying.
@@ -178,6 +180,9 @@ pub fn run(
     let loaded = read.loaded().ok_or("the cache is unreadable")?;
     let cache_path = read.cache_path().ok_or("no relink cache")?;
     let state = load_state(read);
+    if state.is_none() && active(read) {
+        return Err("the previous re-placement state needs a full link".into());
+    }
     let remembered = if state.is_none() { verified::load(cache_path, loaded) } else { Vec::new() };
     if attempt.stats && !remembered.is_empty() {
         eprintln!("bald: archive member proofs: {} retained hashes", remembered.len());

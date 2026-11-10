@@ -62,6 +62,35 @@ pub(super) fn assign(
         input.script_plans,
         placements,
     )?;
+    // Backwards RELRO packing must not move a leading body ALIGN past the
+    // packed end. Keep the ELF alignment unchanged outside that projection.
+    let packing_alignments: Vec<_> = input
+        .script_plans
+        .iter()
+        .filter_map(|plan| {
+            if script.lld
+                || !input.relro_enabled
+                || !has_insert_relro(script, outputs, &[plan.out_sec], (input.now, input.arch))
+                || outputs[plan.out_sec]
+                    .script_index()
+                    .is_some_and(|ci| !bald_script_inserts::relative_address(script, ci))
+            {
+                return None;
+            }
+            let mut alignment = outputs[plan.out_sec].align;
+            for item in &plan.items {
+                match item {
+                    bald_layout_script_types::ScriptItem::Align(n) if n.is_power_of_two() && *n <= input.page => {
+                        alignment = alignment.max(*n);
+                    }
+                    bald_layout_script_types::ScriptItem::Symbol { .. }
+                    | bald_layout_script_types::ScriptItem::Fill { .. } => {}
+                    _ => break,
+                }
+            }
+            (alignment > outputs[plan.out_sec].align).then_some((plan.out_sec, outputs[plan.out_sec].align, alignment))
+        })
+        .collect();
     let bss = (!script.lld)
         .then(|| outputs.iter().position(|s| s.name.as_ref() == b".bss" && s.script_index().is_none()))
         .flatten();
@@ -102,6 +131,9 @@ pub(super) fn assign(
             && segments
                 .first()
                 .is_some_and(|s| outputs[input.order[s.first]].flags & bald_elf_types::SHF_EXECINSTR != 0);
+        for &(id, _, alignment) in &packing_alignments {
+            outputs[id].align = alignment;
+        }
         bald_layout_builtin_reuse::layout(
             BuiltinLayout {
                 outsecs: outputs,
@@ -131,6 +163,9 @@ pub(super) fn assign(
             },
             input.reuse,
         )?;
+        for &(id, alignment, _) in &packing_alignments {
+            outputs[id].align = alignment;
+        }
         let extras = match extra_headers {
             Some(extras) => extras,
             None => {

@@ -122,3 +122,30 @@ fn each_output_image_decodes_its_own_symbol_values() {
         assert_eq!(image.globals(&names())[b"global".as_slice()].unwrap().value, value);
     }
 }
+
+#[test]
+fn resolver_ranges_include_start_but_exclude_end_and_empty_ranges() {
+    let bytes = fixture(&[], None);
+    let image = Image::parse(&bytes).unwrap();
+    let relocation = |kind, addend| bald_elf_replace_elf::Rela { offset: 0, sym: 0, kind, addend };
+    image
+        .relocations
+        .set(vec![
+            relocation(bald_elf_types::R_X86_64_IRELATIVE, 42),
+            relocation(bald_elf_types::R_X86_64_RELATIVE, 12),
+            relocation(bald_elf_types::R_X86_64_IRELATIVE, 20),
+        ])
+        .unwrap();
+    for (start, size, expected) in [
+        (0, 20, false),
+        (20, 0, false),
+        (20, 1, true),
+        (21, 21, false),
+        (41, 2, true),
+        (43, 100, false),
+        (u64::MAX - 2, 8, false),
+    ] {
+        assert_eq!(image.has_resolver_in(&[(start, size, true)]), expected, "{start}/{size}");
+    }
+    assert!(!image.has_resolver_in(&[]));
+}

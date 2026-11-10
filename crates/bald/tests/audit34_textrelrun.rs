@@ -129,7 +129,10 @@ _start:
 /// record.
 #[test]
 fn lld_i386_shared_notext_indntpoff_of_own_thread_local_gets_relative_text_relocation() {
-    if !have("llvm-mc") || !Path::new("/lib/ld-linux.so.2").exists() {
+    let loader = std::env::var_os("BALD_TEST_I386_LOADER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/lib/ld-linux.so.2"));
+    if !have("llvm-mc") || !loader.is_file() {
         println!("skipping: llvm-mc or the i386 glibc loader is not available");
         return;
     }
@@ -152,14 +155,24 @@ fn lld_i386_shared_notext_indntpoff_of_own_thread_local_gets_relative_text_reloc
         run(
             Command::new(&gnu)
                 .current_dir(&sub)
-                .args(["-m", "elf_i386", "--dynamic-linker", "/lib/ld-linux.so.2", "-rpath"])
+                .args(["-m", "elf_i386", "--dynamic-linker"])
+                .arg(&loader)
+                .arg("-rpath")
                 .arg(&sub)
                 .args(["-o", "main"])
                 .arg(&main)
                 .arg("libt.so"),
             "link the i386 test program",
         );
-        let status = Command::new(sub.join("main")).status().unwrap();
+        let image = sub.join("main");
+        let mut command = if let Some(emulator) = std::env::var_os("BALD_TEST_I386_EMULATOR") {
+            let mut command = Command::new(emulator);
+            command.arg(&image);
+            command
+        } else {
+            Command::new(&image)
+        };
+        let status = command.status().unwrap();
         if status.code() != Some(0) {
             let relocs = Command::new("readelf").args(["-rW"]).arg(sub.join("libt.so")).output();
             let relocs = relocs.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();

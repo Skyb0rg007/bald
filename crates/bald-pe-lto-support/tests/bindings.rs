@@ -18,7 +18,7 @@ fn native_weak_queries_bound_the_strong_ir_position_index() {
 }
 
 #[test]
-fn equal_ir_weak_defaults_follow_input_position_before_module_order() {
+fn equal_ir_weak_defaults_keep_the_last_input_position_before_module_order() {
     let modules: Vec<_> = (0..3)
         .map(|_| ModuleMetadata {
             adapter_symbols_ordered: true,
@@ -27,8 +27,12 @@ fn equal_ir_weak_defaults_follow_input_position_before_module_order() {
             symbols: vec![(b"hook".to_vec(), 0x300), (b"inline".to_vec(), 0x4300)],
         })
         .collect();
-    let chosen = bindings(modules.iter().map(Ok), &[8, 2, 2], std::iter::empty()).unwrap();
-    assert_eq!(chosen.weak_winners.get(b"hook".as_slice()), Some(&1));
-    assert!(!chosen.weak_winners.contains_key(b"inline".as_slice()));
-    assert!(chosen.weak.iter().all(|names| names.contains(b"hook".as_slice())));
+    // Metadata enumeration may differ from input order, as with extracted
+    // archive members. LLD replaces each earlier IR weak definition.
+    for (positions, winner) in [([8, 2, 2], 0), ([2, 8, 8], 2), ([8, 8, 2], 1)] {
+        let chosen = bindings(modules.iter().map(Ok), &positions, std::iter::empty()).unwrap();
+        assert_eq!(chosen.weak_winners.get(b"hook".as_slice()), Some(&winner));
+        assert!(!chosen.weak_winners.contains_key(b"inline".as_slice()));
+        assert!(chosen.weak.iter().all(|names| names.contains(b"hook".as_slice())));
+    }
 }
