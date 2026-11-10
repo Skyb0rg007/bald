@@ -4,13 +4,15 @@
 //! `_GLOBAL_OFFSET_TABLE_`, the start of `.got`), so the relocation set is
 //! small and nothing is relaxed: a general-dynamic access stays one in an
 //! executable, and a GOT load stays a GOT load. Anything outside the set
-//! mold implements is refused by name.
+//! mold implements is refused by name, except the assembler relaxation
+//! markers and short PC-relative forms used by `gcc -mrelax`.
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
 use bald_elf_sh4::{
-    R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_NONE, R_SH_PLT32, R_SH_REL32, R_SH_TLS_GD_32, R_SH_TLS_IE_32,
-    R_SH_TLS_LD_32, R_SH_TLS_LDO_32, R_SH_TLS_LE_32, rtype_name,
+    R_SH_DIR8WPL, R_SH_DIR8WPN, R_SH_DIR8WPZ, R_SH_DIR32, R_SH_GOT32, R_SH_GOTOFF, R_SH_GOTPC, R_SH_IND12W, R_SH_NONE,
+    R_SH_PLT32, R_SH_REL32, R_SH_TLS_GD_32, R_SH_TLS_IE_32, R_SH_TLS_LD_32, R_SH_TLS_LDO_32, R_SH_TLS_LE_32,
+    relaxation_marker, rtype_name,
 };
 use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
@@ -58,6 +60,9 @@ impl RelocScan for Sh4 {
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
+        if relaxation_marker(rtype) {
+            return Ok(None);
+        }
         if !alloc {
             // Debug data holds addresses and DTP offsets, nothing else.
             return match rtype {
@@ -78,6 +83,11 @@ impl RelocScan for Sh4 {
         let shared = s.shared();
         match rtype {
             R_SH_NONE | R_SH_GOTPC => {}
+            R_SH_IND12W => {
+                s.not_absolute(rtype_name)?;
+                out.call(s);
+            }
+            R_SH_DIR8WPN | R_SH_DIR8WPL | R_SH_DIR8WPZ => out.pc_relative(s, rtype_name)?,
             R_SH_TLS_LDO_32 => s.module_tls_offset(|| rtype_name(rtype))?,
             // Relative to the GOT or the PC, both of which move with a PIC
             // image: an absolute symbol is out of their reach there, and a
