@@ -66,6 +66,11 @@ fn gnu_later_hidden_reference_keeps_the_weak_definition_that_replaced_a_shared_o
         ("c.c", "int var1;\n"),
         ("lib.c", "int var1 = 102;\n"),
         ("w.c", "__attribute__((weak)) int var1 = 200;\n"),
+        ("w2.c", "__attribute__((weak)) int var1 = 201;\n"),
+        (
+            "public.c",
+            "#include <stdio.h>\nextern int var1;\nint main(void) { printf(\"var1=%d\\n\", var1); return 0; }\n",
+        ),
         (
             "m.c",
             "#include <stdio.h>\nextern int var1 __attribute__((visibility(\"hidden\")));\n\
@@ -76,10 +81,10 @@ fn gnu_later_hidden_reference_keeps_the_weak_definition_that_replaced_a_shared_o
         std::fs::write(dir.join(name), text).expect("write source");
     }
     run_ok(
-        Command::new("gcc").current_dir(dir).args(["-O1", "-fcommon", "-fPIC", "-c", "c.c", "w.c", "lib.c"]),
+        Command::new("gcc").current_dir(dir).args(["-O1", "-fcommon", "-fPIC", "-c", "c.c", "w.c", "w2.c", "lib.c"]),
         "gcc -c",
     );
-    run_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-fPIE", "-c", "m.c"]), "gcc -c m.c");
+    run_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-fPIE", "-c", "m.c", "public.c"]), "gcc -c m.c");
     let ref_dir = linker_dir(dir, "ref", &reference);
     let bald_dir = linker_dir(dir, "bald", &bald_executable());
     run_ok(
@@ -90,26 +95,33 @@ fn gnu_later_hidden_reference_keeps_the_weak_definition_that_replaced_a_shared_o
         "gcc -shared",
     );
     let rpath = format!("-Wl,-rpath,{}", dir.display());
-    let mut outputs = Vec::new();
-    for (side, ld_dir) in [("ref", &ref_dir), ("bald", &bald_dir)] {
-        let exe = dir.join(format!("{side}.out"));
-        run_ok(
-            Command::new("gcc")
-                .current_dir(dir)
-                .arg(format!("-B{}", ld_dir.display()))
-                .args(["-pie", "c.o", "-L.", "-lL", "w.o", "m.o", &rpath, "-o"])
-                .arg(&exe),
-            &format!("{side} link"),
-        );
-        let run = run_ok(&mut Command::new(&exe), &format!("{side} run"));
-        outputs.push(String::from_utf8_lossy(&run.stdout).into_owned());
+    let cases: [(&str, &[&str], &str); 7] = [
+        ("late-hidden", &["c.o", "-lL", "w.o", "m.o"], "var1=200\n"),
+        ("hidden-before-weak", &["c.o", "-lL", "m.o", "w.o"], "var1=200\n"),
+        ("early-hidden", &["c.o", "m.o", "-lL", "w.o"], "var1=0\n"),
+        ("public", &["c.o", "-lL", "w.o", "public.o"], "var1=200\n"),
+        ("two-weaks", &["c.o", "-lL", "w.o", "w2.o", "m.o"], "var1=200\n"),
+        ("dso-before-common", &["-lL", "c.o", "w.o", "m.o"], "var1=0\n"),
+        ("dso-common-hidden-weak", &["-lL", "c.o", "m.o", "w.o"], "var1=0\n"),
+    ];
+    for (label, inputs, expected) in cases {
+        for (side, ld_dir) in [("ref", &ref_dir), ("bald", &bald_dir)] {
+            let exe = dir.join(format!("{label}-{side}.out"));
+            run_ok(
+                Command::new("gcc")
+                    .current_dir(dir)
+                    .arg(format!("-B{}", ld_dir.display()))
+                    .args(["-pie", "-L."])
+                    .args(inputs)
+                    .arg(&rpath)
+                    .arg("-o")
+                    .arg(&exe),
+                &format!("{label} {side} link"),
+            );
+            let output = run_ok(&mut Command::new(&exe), &format!("{label} {side} run"));
+            assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{label} {side}");
+        }
     }
-    assert_eq!(outputs[0], "var1=200\n", "GNU ld 2.44 keeps w.o's weak definition");
-    assert_eq!(
-        outputs[1], outputs[0],
-        "bald must keep the weak definition that replaced libL.so's override of the common; \
-         a later hidden declaration must not bring the common back"
-    );
 }
 
 /// Severity: runtime. Input: compiler-generated (found by re-running the

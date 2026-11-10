@@ -27,6 +27,7 @@ enum Binding {
 struct Candidate {
     global: GlobalId,
     events: Vec<(usize, usize, Event)>,
+    positioned_local: bool,
 }
 pub(crate) fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
     arrivals.map_or(index, |order| order.get(index).copied().filter(|&p| p != 0).map_or(usize::MAX, |p| p as usize))
@@ -60,7 +61,7 @@ pub fn bind(
         if !events.is_empty() {
             let id = GlobalId::from_usize_unchecked(index);
             by_global.insert(id, candidates.len());
-            candidates.push(Candidate { global: id, events });
+            candidates.push(Candidate { global: id, events, positioned_local: false });
         }
     }
     if candidates.is_empty() {
@@ -98,6 +99,7 @@ pub fn bind(
                 continue;
             };
             if let Some(&candidate) = by_global.get(&global) {
+                candidates[candidate].positioned_local |= symbol.st_other & 3 != 0;
                 candidates[candidate].events.push((at, symbol_index, event));
             }
         }
@@ -155,8 +157,9 @@ pub fn bind(
         let mut state = Binding::Empty;
         let mut first_provider = None;
         let mut bound_common = false;
-        let mut local = resolution.globals[candidate.global.index()].visibility() != 0;
-        let mut regular_common = None;
+        // Native visibility takes effect at its declaration, not retroactively
+        // from the final merged symbol. Retain undated archive exclusions.
+        let mut local = !candidate.positioned_local && resolution.globals[candidate.global.index()].visibility() != 0;
         let mut initialized_provider = None;
         let mut common_size = 0;
         let mut common_align = 1;
@@ -208,7 +211,6 @@ pub fn bind(
                     local |= hidden;
                     common_size = common_size.max(size);
                     common_align = common_align.max(align);
-                    regular_common = Some((common_size, common_align));
                     if let Binding::Dynamic { binding, .. } = state
                         && !dsos[binding].displaces_common(dsos[binding].defs[name])
                         && let Some(provider) = initialized_provider
@@ -299,12 +301,10 @@ pub fn bind(
                 }
                 Event::LocalReference => {
                     local = true;
-                    if matches!(state, Binding::Dynamic { .. }) {
-                        state = regular_common.map_or(Binding::Empty, |(size, align)| Binding::Common {
-                            size,
-                            align,
-                            provider: None,
-                        });
+                    // COMMON already displaced by a DSO does not return:
+                    // a later regular weak can still replace that DSO.
+                    if let Binding::Common { provider, .. } = &mut state {
+                        *provider = None;
                     }
                 }
                 Event::Reference => {}
