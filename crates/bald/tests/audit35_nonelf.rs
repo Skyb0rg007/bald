@@ -29,6 +29,24 @@ fn exports(dll: &Path) -> Vec<String> {
     names
 }
 
+fn mingw_clang(t: &P, linker: &Path, args: &[&str]) {
+    let mut command = Command::new("clang");
+    command.current_dir(t.path(""));
+    if let Some(sysroot) = std::env::var_os("BALD_A34_MINGW_SYSROOT") {
+        command.arg("--sysroot").arg(sysroot);
+        let gcc = run(Command::new("x86_64-w64-mingw32-gcc").arg("-print-libgcc-file-name"));
+        let library = PathBuf::from(gcc.trim());
+        assert!(library.is_file(), "configured MinGW GCC must locate libgcc");
+        command.arg("-L").arg(library.parent().unwrap());
+    }
+    run(command
+        .arg("--target=x86_64-w64-mingw32")
+        .arg("-fuse-ld=lld")
+        .arg(format!("--ld-path={}", linker.display()))
+        .args(args)
+        .env("BALD_CACHE", "0"));
+}
+
 /// Severity: wrong-output. Input: compiler-generated (clang `-flto` /
 /// `-flto=thin` for MinGW: a DLL source with ordinary definitions and C
 /// weak aliases of them, `int alias_fn(int) __attribute__((weak,
@@ -68,24 +86,30 @@ fn lld_mingw_lto_weak_aliases_are_not_auto_exported() {
     )
     .unwrap();
     let bald = bald_as(&t, "ld.lld");
-    let clang = |linker: &Path, args: &[&str]| {
-        run(Command::new("clang")
-            .current_dir(t.path(""))
-            .arg("--target=x86_64-w64-mingw32")
-            .arg("-fuse-ld=lld")
-            .arg(format!("--ld-path={}", linker.display()))
-            .args(args)
-            .env("BALD_CACHE", "0"))
-    };
-    for mode in ["-flto", "-flto=thin"] {
-        clang(&reference, &["-O1", mode, "-c", "al.c", "-o", "al.o"]);
-        let mut seen = Vec::new();
-        for (linker, output) in [(&reference, "ref.dll"), (&bald, "bald.dll")] {
-            clang(linker, &["-shared", "-o", output, "al.o"]);
-            seen.push(exports(&t.path(output)));
+    for mode in [None, Some("-flto"), Some("-flto=thin")] {
+        let mut flags = vec!["-O1", "-c", "al.c", "-o", "al.o"];
+        flags.extend(mode);
+        mingw_clang(&t, &reference, &flags);
+        for gc in [false, true] {
+            let mut seen = Vec::new();
+            for (linker, output) in [(&reference, "ref.dll"), (&bald, "bald.dll")] {
+                let import = format!("-Wl,--out-implib,{output}.a");
+                let mut flags = vec!["-shared", "-o", output, "al.o", import.as_str()];
+                if gc {
+                    flags.push("-Wl,--gc-sections");
+                }
+                mingw_clang(&t, linker, &flags);
+                seen.push(exports(&t.path(output)));
+                let import = run(Command::new("llvm-nm").arg(t.path(&format!("{output}.a"))));
+                assert!(
+                    !import.contains("alias_fn") && !import.contains("walias"),
+                    "{mode:?} GC={gc}: {output} import library"
+                );
+            }
+            let expected: &[&str] = if mode.is_some() { &["hook", "impl", "sval"] } else { &["impl", "sval"] };
+            assert_eq!(seen[0], expected, "{mode:?} GC={gc}: LLD 23 does not auto-export weak aliases");
+            assert_eq!(seen[1], seen[0], "{mode:?} GC={gc}: bald's export table (LLD 23's)");
         }
-        assert_eq!(seen[0], ["hook", "impl", "sval"], "{mode}: LLD 23 does not auto-export weak aliases");
-        assert_eq!(seen[1], seen[0], "{mode}: bald's export table (LLD 23's)");
     }
 }
 
@@ -120,22 +144,44 @@ fn gnu_mingw_auto_export_skips_gcc_refptr_symbols() {
     .unwrap();
     std::fs::write(t.path("b.c"), "int counter = 3;\n").unwrap();
     run(Command::new("x86_64-w64-mingw32-gcc").current_dir(t.path("")).args(["-O2", "-c", "a.c", "b.c"]));
-    let reference = Path::new("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld");
+    let reference = std::env::var_os("BALD_REFERENCE_MINGW_LD").map(PathBuf::from).unwrap_or_else(|| {
+        let installed = PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld");
+        if installed.is_file() { installed } else { PathBuf::from("x86_64-w64-mingw32-ld") }
+    });
+    assert!(
+        Command::new(&reference).arg("--version").output().is_ok_and(|output| output.status.success()),
+        "GNU MinGW reference linker must be available"
+    );
     let bald = bald_as(&t, "x86_64-w64-mingw32-ld");
-    for extra in [&[][..], &["--export-all-symbols"][..]] {
+    for extra in [&[][..], &["--export-all-symbols"][..], &["--export-all-symbols", "--no-default-excludes"][..]] {
         let link = |linker: &Path, out: &str| {
             run(Command::new(linker)
                 .current_dir(t.path(""))
                 .args(["--shared", "-e", "DllMainCRTStartup"])
                 .args(extra)
+                .arg(format!("--output-def={out}.def"))
+                .arg(format!("--out-implib={out}.a"))
                 .args(["a.o", "b.o", "-o", out])
                 .env("BALD_CACHE", "0"));
+            if !extra.contains(&"--no-default-excludes") {
+                run(Command::new("x86_64-w64-mingw32-dlltool").current_dir(t.path("")).args([
+                    "-d",
+                    &format!("{out}.def"),
+                    "-l",
+                    &format!("{out}.from-def.a"),
+                ]));
+                let import = run(Command::new("llvm-nm").arg(t.path(&format!("{out}.a"))));
+                assert!(!import.contains(".refptr"), "artificial symbols are absent from the import library");
+            }
             exports(&t.path(out))
         };
-        if reference.is_file() {
-            assert_eq!(link(reference, "ref.dll"), ["bump", "counter"], "GNU ld 2.44 {extra:?}");
-        }
-        assert_eq!(link(&bald, "bald.dll"), ["bump", "counter"], "GNU ld 2.44 skips `.refptr.` names {extra:?}");
+        let expected: &[&str] = if extra.contains(&"--no-default-excludes") {
+            &[".refptr.counter", "DllMainCRTStartup", "bump", "counter"]
+        } else {
+            &["bump", "counter"]
+        };
+        assert_eq!(link(&reference, "ref.dll"), expected, "GNU ld 2.44 {extra:?}");
+        assert_eq!(link(&bald, "bald.dll"), expected, "GNU ld 2.44 skips `.refptr.` names {extra:?}");
     }
 }
 
@@ -361,6 +407,19 @@ fn macho_incremental_patch_recomputes_library_weakness_for_new_dead_only_referen
             }
             assert!(want.contains(&(after, install.to_owned())), "{label} {arch}: ld64.lld's Foo load command");
             assert_eq!(macho_dylib_loads(&cached), want, "{label} {arch}: the patched image's load commands");
+            // The next edit changes the other object: the newly recorded
+            // dead declaration must still influence the library's strength.
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            let retained = main_source.replace(
+                "int main(void) {",
+                "int main(void) { volatile int marker = 1; (void)marker;",
+            );
+            t.compile(&compiler, &format!("main-{case}-{arch}.c"), &retained, &["-O1"]);
+            let stats = link(&bald, &cached, Some(&cache), &helper);
+            assert!(stats.contains("patch-link") || stats.contains("patch-plain"), "{label} {arch}: {stats}");
+            link(&bald, &fresh, None, &helper);
+            assert_eq!(macho_dylib_loads(&fresh), want, "{label} {arch}: retained declaration");
+            assert_eq!(macho_dylib_loads(&cached), want, "{label} {arch}: declaration survives another patch");
         }
     }
 }
