@@ -258,3 +258,94 @@ fn a34_insertrun_03_gnu_insert_accepts_arm_rela_and_loongarch_iplt_statements() 
         }
     }
 }
+
+/// Severity: wrong-output (category A: a TLS variable reads 0 instead of its
+/// initializer).
+/// Reference: LLD 23 (`-no-pie` and `-pie`, also `-z now`) with
+/// `SECTIONS { .a : { . = ALIGN(16); } } INSERT BEFORE .eh_frame_hdr;
+/// SECTIONS { .nb : { KEEP(*(.mynb)) } .ro : { KEEP(*(.myro)) } } INSERT
+/// AFTER .tbss;` (`.mynb` an 8200-byte NOBITS buffer, `.myro` read-only
+/// data) puts the NOBITS-only PT_LOAD of `.nb` on its own page; the program
+/// prints `41 0 1`.
+/// Repro: `gcc -no-pie -fuse-ld=lld -Wl,-T,ins.ld`: bald as `ld.lld` places
+/// `.nb` at 0x203004, right after `.tdata` (0x203000, PT_LOAD at file
+/// offset 0x3000), in a PT_LOAD whose file offset is 0x4: both PT_LOADs
+/// cover page 0x203000 but with different file pages (0x3000 and 0), so
+/// mapping the second replaces the page holding the TLS initialization
+/// image and `t_data` reads 0 (`0 0 1`). Without the empty `.a`
+/// (which turns on the INSERT address reflow) bald lays the same sections
+/// out correctly; GNU mode is right. Found on x86-64 (`-z relro -z now`).
+/// Offender: ld.lld-mode INSERT reflow (`crates/bald-layout-assign-addresses/
+/// src/insert.rs`) assigns the NOBITS-only segment a file offset that is
+/// congruent to its address but not to the page it shares with the previous
+/// PT_LOAD (compare A34-SCRIPTRUN2-02, full scripts with `-z separate-code`).
+#[test]
+fn a34_insertrun_04_lld_insert_nobits_segment_after_tbss_keeps_tls_image_page() {
+    if !have("gcc") {
+        return;
+    }
+    let dir = scratch("04");
+    std::fs::write(
+        dir.join("ins.ld"),
+        "SECTIONS { .a : { . = ALIGN(16); } } INSERT BEFORE .eh_frame_hdr;\n\
+         SECTIONS { .nb : { KEEP(*(.mynb)) } .ro : { KEEP(*(.myro)) } } INSERT AFTER .tbss;\n",
+    )
+    .unwrap();
+    let program = "#include <stdio.h>\n\
+                   __thread int t_data = 41;\n\
+                   __thread int t_bss;\n\
+                   extern char nb[8200];\n\
+                   __asm__(\".section .mynb,\\\"aw\\\",@nobits\\n.globl nb\\nnb: .zero 8200\\n.text\\n\");\n\
+                   __attribute__((section(\".myro\"), used)) const int ro[2] = { 5, 6 };\n\
+                   int main(void) { nb[8199] = 1; printf(\"%d %d %d\\n\", t_data, t_bss, nb[8199]); return 0; }\n";
+    for mode in ["-no-pie", "-pie"] {
+        let out = format!("prog{mode}");
+        gcc_link(&dir, program, &[mode, "-fuse-ld=lld", "-Wl,-T,ins.ld"], &out).unwrap();
+        assert_eq!(run(&dir, &out, &[]), (Some(0), "41 0 1\n".to_owned()), "{mode}");
+    }
+}
+
+/// Severity: valid link refused (category D).
+/// Reference: GNU ld 2.44 for AArch64, RISC-V and LoongArch selects its
+/// `-z now` scripts (where `.got.plt` is folded into `.got`) only together
+/// with `-z relro`; with `-z norelro -z now` the built-in script keeps its
+/// `.got.plt` statement (`ld -z norelro -z now --verbose`), so
+/// `SECTIONS { .xx : { LONG(1) } } INSERT BEFORE .got.plt;` links and the
+/// freestanding programs below exit 7 under qemu. (x86-64, i386 and s390x
+/// use the `.got.plt`-less script for `-z now` alone and refuse, as bald
+/// does.)
+/// Repro: `ld -z norelro -z now a.o -T g.ld`: bald as `ld` fails
+/// ".got.plt not found for insert" on all three targets.
+/// Offender: `crates/bald-layout-script-order/src/lib.rs` (the `.got.plt`
+/// INSERT check tests `sc.z.now` alone).
+#[test]
+fn a34_insertrun_05_gnu_norelro_now_keeps_got_plt_insert_anchor() {
+    if !have("llvm-mc") {
+        return;
+    }
+    let dir = scratch("05");
+    let script = dir.join("g.ld");
+    std::fs::write(&script, "SECTIONS { .xx : { LONG(1) } } INSERT BEFORE .got.plt;\n").unwrap();
+    for (triple, qemu, source) in [
+        ("aarch64-linux-gnu", "qemu-aarch64-static", ".globl _start\n_start: mov x0, #7\n mov x8, #93\n svc #0\n"),
+        ("riscv64-linux-gnu", "qemu-riscv64-static", ".globl _start\n_start: li a0, 7\n li a7, 93\n ecall\n"),
+        ("loongarch64", "qemu-loongarch64-static", ".globl _start\n_start: li.w $a0, 7\n li.w $a7, 93\n syscall 0\n"),
+    ] {
+        let obj = asm(&dir, triple, triple, source);
+        let image = dir.join(format!("{triple}.out"));
+        let out = Command::new(bald_executable())
+            .env("BALD_CACHE", "0")
+            .args(["-z", "norelro", "-z", "now"])
+            .arg(&obj)
+            .arg("-T")
+            .arg(&script)
+            .arg("-o")
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{triple}: {}", String::from_utf8_lossy(&out.stderr));
+        if have(qemu) {
+            assert_eq!(Command::new(qemu).arg(&image).output().unwrap().status.code(), Some(7), "{triple}");
+        }
+    }
+}
