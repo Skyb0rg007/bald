@@ -3,8 +3,9 @@ use bald_input_types::GlobalId;
 use bald_layout_dyn_select::DynamicSelection;
 use bald_reloc_scan::GF_UNDEFINED_WEAK;
 use bald_resolve_types::{Definition, Resolution};
-/// GNU executables resolve data-only undefined weak words to zero. On x86,
-/// direct code references can force the same binding. Reuse scan demands so
+/// GNU executables resolve data-only undefined weak words to zero except on
+/// PowerPC. Direct code references on x86 and ppc32 can force the same
+/// binding for every reference. Reuse scan demands so
 /// neither a second relocation walk nor a dense symbol-table pass is needed.
 pub fn direct_zero(
     imports: &mut Vec<GlobalId>,
@@ -12,13 +13,14 @@ pub fn direct_zero(
     flags: &mut [u8],
     pie: bool,
     dynamic_weak: bool,
+    data_only: bool,
 ) {
     imports.retain(|id| {
         let refs = kinds[id];
         if flags[id.index()] & GF_UNDEFINED_WEAK != 0
             && (if pie {
                 (refs.0 & bald_layout_dyn_select::RefFlags::WEAK_CODE_ZERO != 0)
-                    || (!refs.direct() && !refs.got() && !refs.plt_call() && !refs.tls())
+                    || (data_only && !refs.direct() && !refs.got() && !refs.plt_call() && !refs.tls())
             } else {
                 refs.direct() || refs.0 & bald_layout_dyn_select::RefFlags::WEAK_CODE_ZERO != 0
             })

@@ -356,7 +356,7 @@ pub fn collect(
     if !resolution.defsym_aliases.is_empty() {
         naked_dynamic_imports.retain(|id| matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. }));
     }
-    // Outside x86, settle only data-only words; GOT/call/TLS uses stay loader-bound.
+    // Recover x86 names published despite a locally settled direct reference.
     let x86 = matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86);
     if x86 && !scan_options.prepare.lld_exports && scan_options.prepare.dynamic_undefined_weak == Some(true) {
         for id in relaxed_imports {
@@ -375,10 +375,11 @@ pub fn collect(
             }
         }
     }
+    let ppc32 = scan_options.arch == bald_elf_types::Arch::Ppc32;
     let data_zero = !scan_options.pie || scan_options.arch == bald_elf_types::Arch::Sparc64;
     if !scan_options.prepare.shared
         && !scan_options.prepare.lld_exports
-        && (x86 || data_zero && !scan_options.arch.is_ppc64() && scan_options.arch != bald_elf_types::Arch::Ppc32)
+        && (x86 || data_zero && !scan_options.arch.is_ppc64())
     {
         crate::weak::direct_zero(
             &mut import_order,
@@ -386,6 +387,7 @@ pub fn collect(
             &mut global_flags,
             scan_options.pie || !x86,
             x86 && scan_options.prepare.dynamic_undefined_weak == Some(true),
+            !ppc32,
         );
     }
     if scan_options.arch == bald_elf_types::Arch::Ppc32 && !scan_options.prepare.lld_exports {

@@ -341,12 +341,13 @@ pub fn nocopy_object_word(common: &ScanCommonInputs<'_>, global: GlobalId) -> bo
 
 /// Whether a position-dependent executable's writable words naming a
 /// loader-bound undefined weak reference stay symbolic records (ppc64's
-/// `.toc` words for crtstuff's `_ITM_*` hooks, as lld leaves them). Not on
-/// x86-64, RISC-V or LoongArch, where GNU ld and lld write the link-time
-/// value and glibc's loader would leave the word 0, addend and all.
+/// `.toc` words for crtstuff's `_ITM_*` hooks). ARM, s390x and SPARC64,
+/// like x86/RISC-V/LoongArch, settle the words even with PLT/GOT uses.
 #[inline]
 pub fn nopie_weak_words(arch: Arch, lld: bool) -> bool {
-    !lld && arch != Arch::Aarch64
+    !lld && !arch.is_arm()
+        && !matches!(arch, Arch::S390x | Arch::Sparc64)
+        && arch != Arch::Aarch64
         && !matches!(arch, Arch::X86 | Arch::X86_64 | Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be)
         && !arch.is_loongarch()
 }
