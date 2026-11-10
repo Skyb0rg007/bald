@@ -71,26 +71,11 @@ impl<'a> Insertions<'a> {
         if self.parts.is_empty() && self.deferred.is_empty() {
             return;
         }
-        let imported = resolution
-            .undefined
-            .iter()
-            .map(|id| id.index())
-            .chain(resolution.undefined_tail..resolution.globals.len())
-            .any(|index| {
-                let global = &resolution.globals[index];
-                let bald_resolve_types::Definition::Dynamic { source, .. } = global.def else {
-                    return false;
-                };
-                // Import types normalize IFUNC to FUNC; consult only the chosen
-                // provider, whose original ELF type retains resolver semantics.
-                source
-                    .dso()
-                    .and_then(|id| dsos.get(id.index()))
-                    .filter(|dso| dso.has_ifunc_definitions)
-                    .and_then(|dso| dso.definition(global.name))
-                    .is_some_and(|symbol| symbol.sym_type == bald_elf_types::STT_GNU_IFUNC)
-            });
-        if !storage.has_ifunc_definitions() && !imported {
+        // lld's insertion ranks order resolvers only for IFUNCs the output
+        // defines (IRELATIVE): one resolver may call another. Imported
+        // IFUNCs keep input order and bind after every other import.
+        let _ = (dsos, resolution);
+        if !storage.has_ifunc_definitions() {
             *self = Self::default();
             return;
         }

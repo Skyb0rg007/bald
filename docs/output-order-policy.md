@@ -125,6 +125,17 @@ Each step lands separately, with its determinism test and a measurement.
   thread count; `bald-elf-equiv` finds the README release links equivalent
   to the previous output. Chrome debug -5.3%, Chrome release -4.7%,
   ClickHouse release -6.2%.
+- **Imported IFUNCs (2026-11-10).** lld's insertion ranks are now computed
+  only when the output itself defines an IFUNC (IRELATIVE, where one
+  resolver may call another) or the link has LTO inputs, not when the link
+  merely imports one. Nearly every glibc-linked executable imports IFUNCs
+  (`memcpy`), so the ranking ran on all README links. Without ranks, imports
+  keep input order and imported IFUNCs bind after every other import, so a
+  resolver that calls back into the output finds the rest of it bound. A
+  SysV-hashed `.dynsym`, whose relocations `-z combreloc` sorts by symbol,
+  follows each global's first appearance in input order.
+  Chrome release -5.2%, ClickHouse release -4.7%, Blender release -10.6%,
+  Firefox release -3.2%.
 
 ## Notes for regression work
 

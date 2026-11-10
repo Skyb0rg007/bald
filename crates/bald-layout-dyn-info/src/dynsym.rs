@@ -81,13 +81,21 @@ pub(super) fn build(
     } else {
         inputs.participating_naked
     };
-    if policy.lld && !resolution.lld_symbol_ranks.is_empty() {
+    // SysV-hashed tables keep insertion order: relocations sort by symbol.
+    let file_ranks;
+    let ranks: &[usize] = if !resolution.lld_symbol_ranks.is_empty() || !sysv_order {
+        &resolution.lld_symbol_ranks
+    } else {
+        file_ranks = bald_layout_import_flags::order::file_ranks(resolution);
+        &file_ranks
+    };
+    if policy.lld && !ranks.is_empty() {
         let start = if sysv_order { 0 } else { undefined_imports.len() };
         // Dense insertion ranks permit a linear reorder even for huge export tables.
-        let mut ranked = vec![None; resolution.lld_symbol_ranks.len()];
+        let mut ranked = vec![None; ranks.len()];
         let mut tail = Vec::new();
         for &id in &order[start..] {
-            match resolution.lld_symbol_ranks.get(id.index()).copied() {
+            match ranks.get(id.index()).copied() {
                 Some(rank) if rank < ranked.len() => ranked[rank] = Some(id),
                 _ => tail.push(id),
             }

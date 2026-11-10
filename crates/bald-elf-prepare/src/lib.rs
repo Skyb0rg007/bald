@@ -83,13 +83,9 @@ pub fn prepare_link_expanded<'link>(
     let mut expression_plan = bald_elf_expression_demand::plan(args, input_positions, raw.len());
     let (extract_only, entry_root) = extraction_roots(args);
     let ranks_observable = input_context.storage().has_ifunc_definitions()
-        || raw.iter().any(|input| match input {
-            bald_input_types::RawInput::Lto(_) => true,
-            bald_input_types::RawInput::Dso(dso) => dso.has_ifunc_definitions,
-            bald_input_types::RawInput::Object(_) | bald_input_types::RawInput::Member(_) => false,
-        });
-    // Local/imported ifuncs observe relocation order; bitcode hides symbol
-    // types. Capture their views now, materializing DSO names only if used
+        || raw.iter().any(|input| matches!(input, bald_input_types::RawInput::Lto(_)));
+    // The output's own ifuncs observe relocation order; bitcode hides symbol
+    // types. Capture their views now, materializing names only if used
     // (docs/output-order-policy.md); other links retain input order.
     let mut lld_symbol_names = if linking.ld_lld && ranks_observable {
         bald_symbol_insertion_names::deferred::capture(input_context.storage(), &raw)

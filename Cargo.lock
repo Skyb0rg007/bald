@@ -5834,6 +5834,7 @@ dependencies = [
  "bald-layout-dyn-imports",
  "bald-layout-dyn-select",
  "bald-layout-dyn-strings",
+ "bald-layout-import-flags",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-parallel-write",
@@ -6181,6 +6182,7 @@ dependencies = [
 name = "bald-layout-import-flags"
 version = "1.0.0"
 dependencies = [
+ "bald-dynamic",
  "bald-elf-types",
  "bald-got-types",
  "bald-input-types",

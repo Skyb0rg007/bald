@@ -186,6 +186,9 @@ pub fn collect(
     } else if scan_options.prepare.shared && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv()) {
         bald_layout_import_flags::order::gnu_ifuncs_last(files, resolution, &mut import_order);
     }
+    if scan_options.prepare.lld_exports && resolution.lld_symbol_ranks.is_empty() {
+        bald_layout_import_flags::order::imported_ifuncs_last(dsos, resolution, &mut import_order);
+    }
     let mut abs64_sites = Vec::with_capacity(files.len());
     let mut auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>> = None;
     let mut has_pc_relative_imports = false;
