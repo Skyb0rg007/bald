@@ -1,0 +1,9 @@
+{
+  "prepared_before_results_utc": "2026-11-10T13:57:49.865460+00:00",
+  "baseline": "561bf7433f",
+  "production_source": "ff0a147a75",
+  "first_run": "100 balanced pair blocks per full/INSERT fixture, three checked links per arm",
+  "preplanned_followup": "three independent executable-copy sets,40 balanced pair blocks each,three checked links per arm,regardless of first-run outcome",
+  "historical_5e34_evidence": "Preserved unchanged at scripts/results/audit34-round16-fixes-2026-11-10/perf/",
+  "profile_method": "Existing optimized ci-test, no ThinLTO, no LTO input support, one CPU, cache disabled"
+}

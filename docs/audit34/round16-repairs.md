@@ -1,9 +1,14 @@
 # Audit 34 round 16 repairs
 
-This pass follows the findings added after `cc0cb27d49`, including audit
-reports arriving during the work. Initial main was `561bf7433f`; source
-through `555114568f` includes concurrent upstream performance changes.
-RELROALL-01 already had a repair and was independently verified.
+This pass covers the audit reports added after `cc0cb27d49` through
+`ce2cf9746d`, including the later script, non-ELF and ELF regression reports.
+Initial main was `561bf7433f`; final production repairs are through
+`ff0a147a75`. Production repairs were committed and pushed
+in separate groups as they were verified; concurrent upstream fixes and
+reports were preserved. RELROALL-01 and R34SCRIPT-01 already had repairs and
+were independently verified. A final sync also preserved upstream cache-teardown
+change `01ae9261a9`; the 32-test suite was rerun on that combined main.
+Its teardown-marker and retained-output unit targets also pass 15 tests.
 
 | Finding or regression | Repair |
 |---|---|
@@ -21,6 +26,19 @@ RELROALL-01 already had a repair and was independently verified.
 | FIXREGRESS13-02 | Clear only unused synthetic unwind-header rows, preserving following input payload bytes. |
 | RISC-V weak-option case | Normalize unsupported GNU weak switches consistently for all backends outside x86/PowerPC. This also addresses the older FIXREGRESS11-01 case. |
 | SysV imported IFUNC | Defer imported IFUNCs after ordinary symbols within the existing fallback reorder pass, including archive-provided definitions. |
+| R34SCRIPT-01 | Verify the merged ARM/AArch64 `.bss` statement cutoff; no additional production change was needed. |
+| R34SCRIPT-02 / -05 | Keep implicit assignment positions and snapshot INSERT source history before duplicate-PROVIDE pruning. |
+| R34SCRIPT-03 | Publish active operand demand during readiness processing, activate later PROVIDEs in declaration order, and prevent expression-only archive reads from overriding accepted defaults. |
+| R34SCRIPT-04 | Make retained DSO definitions visible to boolean DEFINED facts at every input position without changing binding. |
+| R34SCRIPT-06 | Ignore stale facts on the first self-default evaluation in a pass; visit each dependency assignment once to prevent exponential recursion. |
+| NONELFREGRESS-01 | Preserve generated IR weak auto-exports and their GC roots in PE without exporting ordinary native weak definitions. |
+| NONELFREGRESS-02 | Preserve the later IR winner for equal COFF weak defaults through code generation. |
+| NONELFREGRESS-03 | Replay cached Mach-O first-read order when lazy native and IR providers interleave, retaining the ordinary ordered fast path. |
+| NONELFREGRESS-04 | Include lazy bitcode names in the Wasm provider replay prefix, preserving export rank without another scan. |
+| NONELFREGRESS-05 | Retain dead weak Mach-O dylib declarations in safe incremental patches; decline reuse when the library namespace changes. |
+| ELFREGRESS-01 | Apply native visibility in declaration order, and preserve DSO displacement of COMMON until a later regular weak definition replaces it. |
+| ELFREGRESS-02 | Carry accepted, ready positional PROVIDEs through the plugin rescan so generated object positions cannot reopen settled archive demand. |
+| ELFREGRESS-03 | Evaluate only the selected DEFINED branch when deciding arithmetic PROVIDE readiness before an as-needed DSO, preserving earlier script and DSO definitions and later-DSO chronology. |
 | Address-space-limit case | Leave headroom in bump and mimalloc arena reservations under finite `RLIMIT_AS`, using initialization checks and the existing pre-Rust constructor. Unlimited reservations and allocation hot paths retain their previous behavior. |
 
 The small-link symbol-order helpers moved into the existing records crate,
@@ -29,8 +47,9 @@ their algorithms or thresholds.
 
 ## Validation
 
-The eight primary audit targets pass **17 tests with no skips**, including
-two added neighbor tests. They execute real programs and cross emulators.
+The eleven primary audit targets pass **32 tests with no skips**, including
+three added neighbor tests and seven COMMON/visibility input-order variants.
+They execute real programs and cross emulators.
 The combined final run and raw logs
 are recorded in [results](../../scripts/results/audit34-round16-fixes-2026-11-10/).
 
@@ -44,6 +63,21 @@ Incremental tests run on executable tmpfs (`TMPDIR=/dev/shm`). OverlayFS
 would hide the original bounds bug by declining in-place reuse and doing a
 full link. The tmpfs baseline really re-placed and returned the wrong value;
 repaired tests assert both the correct fallback and retained safe patch routes.
+
+PE and Mach-O full/thin LTO, native weak and garbage-collection variants,
+Wasm export variants, Mach-O load commands and the three late ELF cases
+also match their GNU/LLD references. A neighbor checks predicates defined by
+earlier scripts and DSOs, plus a DSO moved after the PROVIDE. Six valid GCC
+LTO input-order variants also match GNU; two variants whose GNU executables
+segfault are excluded from those comparisons and recorded separately.
+Sixteen additional Mach-O neighbor tests pass. The dead-weak incremental test confirms a real retained patch, then
+checks targeted fallback when library declarations are removed or restored.
+
+The six late script tests also pass, including the formerly hanging self-
+default and archive selection from chained PROVIDEs. Archive-member order
+and split-script neighbors match GNU ld; reversed declarations retain the
+fallback. A unit case covers eight duplicate self-defaults and preserves
+forward-input deferral.
 
 The full process passes fifteen address limits, 640 through 1536 MiB in
 64 MiB steps. Four repeated matrices (60 links) pass. Tracing confirms worker
@@ -59,26 +93,40 @@ the missing assembler. The older RISC-V weak-option regression also passes.
 
 One older default-bounds test still fails its explicit-VMA assertion on the
 exact `561bf7433f` baseline as well as the repaired binary (actual `0x600028`,
-expected `0x60000b`); its baseline log is retained. Older findings mentioned
-in historical audit coverage are not all claimed repaired by this pass.
+expected `0x60000b`); its baseline log is retained. Two older protected-IFUNC/alias
+assertions also fail on that exact baseline;
+their proof log is retained. Older findings mentioned in historical audit
+coverage are not all claimed repaired by this pass.
 
 ## Performance
 
 The fixes reuse existing scans, output order, relocation demands and layout
 passes. The IFUNC rule is folded into the existing reorder loop. The bounds
 geometry check runs lazily once when observed and does not add input passes
-to bounds-unused patches. Only unsafe moved-data patches fall back.
+to bounds-unused patches. That geometry check declines only unsafe moved-data
+patches. Mach-O preserves retained patches and declines reuse when library
+namespace declarations change.
 
-The optimized comparison uses task-start main `561bf7433f` and final sources
-`555114568f`, including concurrent upstream performance work. There are 100
-balanced paired blocks per workload, with three checked links per arm.
-All **1,200 timed outputs** exit 42. Full-link paired B/A is **1.010**
-(95% interval **0.991–1.035**); INSERT is **1.019** (**0.985–1.036**).
-No timing difference is established, and a small slowdown up to about 3.6%
-remains within the measured uncertainty.
+The first optimized comparison against the completed script fixes flagged
+an INSERT slowdown: median paired ratio 1.062 (95% interval 1.038–1.091).
+Three independent executable-copy confirmations measured INSERT ratios
+1.001, 1.014 and 1.001, with all intervals including parity. The original
+slower result remains recorded. These samples do not establish a repeatable
+6% regression or rule out a smaller one. Phase diagnostics did not isolate
+a stable INSERT algorithm cost.
 
-These standalone native ELF `ci-test` timings exclude unified mimalloc
-startup, LLVM LTO inputs, production ThinLTO and other thread counts.
-[Method, raw samples, reproduction scripts and source identities](../../scripts/results/audit34-round16-fixes-2026-11-10/perf/README.md)
-record those limits. Finite-address-space behavior is verified separately by
-the resource matrix above.
+The final `ff0a147a75` snapshot was rebuilt and measured separately against
+`561bf7433f`: full-link paired ratio 0.968 (95% interval 0.951–1.010), INSERT
+0.992 (0.961–1.014). Three preplanned executable-copy checks measured INSERT
+ratios 0.989, 1.000 and 1.004; no copy set establishes a slowdown. Every one
+of the 2,640 timed outputs passed its runtime check. The native COMMON and
+conditional-PROVIDE smoke tests also pass in the fresh optimized binary.
+These measurements found no repeatable native ELF regression, while smaller
+losses remain possible within the measurement uncertainty.
+
+Later upstream `01ae9261a9` is outside those timings; functional checks were
+repeated on the combined main. The standalone qualification excludes unified
+mimalloc startup, LLVM LTO
+inputs, production ThinLTO and other thread counts; the finite-address-space
+behavior is verified separately above. See the performance README and raw
+samples in the results directory for exact source and binary identities.

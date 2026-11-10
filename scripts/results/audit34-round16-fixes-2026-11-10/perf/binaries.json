@@ -3,6 +3,6 @@
   "rust": "1.99.0",
   "sha256": {
     "baseline": "b3202258f20e57d90153d2ea1301ee6300f431158299f8d9f44adc5d24b447d7",
-    "patched": "522b94cd7cf07fc6d703b65986c1beca117a80dedbc0ef4d8e233f7f8e8d77c3"
+    "patched": "ff4a20d16e9812269012844c90c780f1474cf4654fb57a353828b26d134695e8"
   }
 }

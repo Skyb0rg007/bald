@@ -1,0 +1,12 @@
+bald: fast relink declined: state: the cache is disabled for this link
+bald:  startup:    2.287 ms  x3.51 cpus     665 flt  +  0.0MB (total 2.287 ms)
+bald:   expand:   19.317 ms  x1.00 cpus     311 flt  +  2.3MB (total 21.604 ms)
+bald:      lto:    0.146 ms  x1.00 cpus      13 flt  +  0.0MB (total 21.750 ms)
+bald:    parse:    0.107 ms  x1.00 cpus       2 flt  +  0.0MB (total 21.858 ms)
+bald:  extract:    0.098 ms  x1.01 cpus       6 flt  +  0.0MB (total 21.956 ms)
+bald:  resolve:   18.154 ms  x1.00 cpus    1385 flt  +  4.8MB (total 40.110 ms)
+bald:       gc:    0.125 ms  x0.99 cpus       2 flt  +  0.0MB (total 40.235 ms)
+bald:   layout:    9.264 ms  x1.00 cpus     892 flt  +  0.3MB (total 49.498 ms)
+bald: compress-debug:    0.053 ms  x0.99 cpus       2 flt  +  0.0MB (total 49.551 ms)
+bald: debug COMDAT twin map: not needed
+bald:    write:    3.999 ms  x1.41 cpus     384 flt  +  0.0MB (total 53.550 ms)
