@@ -1,0 +1,31 @@
+{
+  "status": "passed",
+  "qualified_and_already_pushed_checkpoint": "eb667045e93d67c5d86cb79a679f0593355e519a",
+  "checked_head_before_record_commit": "2e659ecddd323809af811d20de4d4afd48f57c10",
+  "observed_origin_main": "ce2cf9746de4010c45ab3d33c579f56043334f85",
+  "independent_post_checkpoint_commits": [
+    "32b17c9c1bb781ba1b26635ede92e0887bbbbd86",
+    "6e583b9a2a97c6aacfd7354a35bbbbce4eb546b4",
+    "7d8851bd8d18b8b65f956d28e236005336224dc1",
+    "443929c114c9e7b2e1ba10863dbf13bf4b0798de",
+    "da6cdc7423914af2a7310e0546e567222023aab7",
+    "5e34fdb011e7b53bbd312e2d3f3c9ead0d464877",
+    "ce2cf9746de4010c45ab3d33c579f56043334f85"
+  ],
+  "independent_post_checkpoint_production_paths": [
+    "Cargo.lock",
+    "crates/bald-args-defsym-order/src/implicit.rs",
+    "crates/bald-args/src/lib.rs",
+    "crates/bald-layout-script-early/Cargo.toml",
+    "crates/bald-layout-script-early/src/lib.rs",
+    "crates/bald-layout-script-state/src/lib.rs",
+    "crates/bald-resolve-extract-expressions/src/lib.rs",
+    "crates/bald-resolve-script-opening/src/lib.rs",
+    "crates/bald-resolve-script-opening/src/tests.rs",
+    "crates/bald-script-early/src/lib.rs"
+  ],
+  "publication_production_equals_observed_upstream": true,
+  "local_publication_changed_no_production": true,
+  "qualified_candidate_sha256": "0eff363c94f86d319578b0c4a660762c94b2d9f0a12657f149bd471a9cd63055",
+  "boundary": "Functional and performance acceptance remains bound to the qualified published checkpoint. Later independent upstream commits are listed, not claimed as newly qualified. This publication adds documentation and preserves the observed upstream production byte-for-byte."
+}
