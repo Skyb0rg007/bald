@@ -97,6 +97,24 @@ These targets ran under the same harness: `elf_replace`, `elf_fast_relink`,
   that does not exist once `a.o`'s `.data` moves to `.mine`. GNU ld 2.42
   refuses it in the same words (".data not found for insert"), and bald
   matches GNU.
+- `macho_fast_relink::incremental_patches_keep_the_entry_and_init_and_trap_freed_code`
+  has a stale expectation. It passes `-init` to an executable link, and
+  bald now refuses that with ld64's rule ("-init can only be used with
+  -dynamiclib", `7a035db710`).
+- `macho_import_relink::new_imports_preserve_namespace_and_definition_strength`
+  has a stale expectation. Its full-link fixture expects `_value` to bind to
+  the later library when the earlier one re-exports it. Since the
+  A34-MACHODYLIB-08 repair, bald binds through the first library in load
+  order, as ld64 and ld64.lld do.
+- `audit10_incremental::replaced_function_has_one_debugger_location` (two gdb
+  locations after a re-place) is already recorded by FIXREGRESS2/4 and is not
+  refiled.
+- `pe_fast_relink::cold_members_keep_initializer_entries_in_place` and
+  `merged_data_uses_destination_code_padding_after_incremental_edits`: the
+  in-place patch declines ("the patch proofs belong to another cache
+  generation or committed PE update"), and the full link that follows is
+  correct. This is a missed optimisation, of the kind FIXREGRESS2 already
+  recorded.
 - The tests that need the coarse-time FUSE mount or `arm-linux-gnueabihf-as`
   print "skipping". The tools are absent.
 
