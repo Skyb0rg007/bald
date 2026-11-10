@@ -135,3 +135,94 @@ fn a34_lldinsert_01_etext_ends_last_readonly_load_after_insert() {
         "ins_fn < etext and QUAD(etext) == etext (LLD 23: -static exits 3, -pie exits 1)"
     );
 }
+
+/// [`link`] through gcc: compiles `source` at `-O1` and links it with
+/// bald as `ld.lld` (`-fuse-ld=lld -B<bald symlinks>`) and `args`.
+fn gcc_lld(dir: &Path, source: &str, args: &[&str], out: &str) -> PathBuf {
+    let src = dir.join(format!("{out}.c"));
+    std::fs::write(&src, source).unwrap();
+    let exe = dir.join(out);
+    let result = Command::new("gcc")
+        .current_dir(dir)
+        .env("BALD_CACHE", "0")
+        .args(["-O1", "-w", "-fuse-ld=lld"])
+        .arg(format!("-B{}", bald_bin(dir).display()))
+        .arg(&src)
+        .args(args)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "gcc -fuse-ld=lld {args:?}: {}", String::from_utf8_lossy(&result.stderr));
+    exe
+}
+
+fn pt_tls(image: &Path) -> (u64, u64) {
+    let out = Command::new("readelf").arg("-lW").arg(image).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let fields: Vec<_> = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("TLS"))
+        .expect("PT_TLS")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+    (hex(&fields[2]), hex(&fields[fields.len() - 1]))
+}
+
+/// Severity: crash (category A: the program segfaults during start-up).
+///
+/// Reference rule: LLD aligns the start of PT_TLS to its `p_align` (the
+/// largest TLS input alignment) whatever the script, and static glibc's
+/// `__libc_setup_tls` relies on it: it places the TLS image in a
+/// `p_align`-aligned block without a first-byte offset. `gcc -O1
+/// -static-pie -fuse-ld=lld prog.c -Wl,-T,ow.ld -Wl,-z,noseparate-code`
+/// with `OVERWRITE_SECTIONS { .init_array : { KEEP(*(SORT_BY_INIT_PRIORITY(
+/// .init_array.*))) KEEP(*(.init_array)) } }` (no `ALIGN` anywhere) and the
+/// program below (a 32-aligned `.tdata`, a 64-aligned `.tbss`): LLD 23.1.1
+/// starts PT_TLS at 0xaef80 (`p_align` 0x40) and the program prints `5 6 3`.
+///
+/// Repro: the same with bald as `ld.lld`: PT_TLS starts at 0xaf0a0, only
+/// 32-aligned (`.tdata`'s own alignment), so bald's TP offsets disagree
+/// with glibc's TLS block and the program segfaults. Also with
+/// `OVERWRITE_SECTIONS { .data : { *(.data .data.*) } }`, `.fini_array`,
+/// `.data.rel.ro`; `-z separate-code`, `-z separate-loadable-segments`, the
+/// default, an `INSERT` fragment instead of `OVERWRITE_SECTIONS`, and the
+/// same program without a script are all aligned. The A34-SCRIPTRUN-02
+/// symptom (PT_TLS at `.tdata`'s own alignment in static links), whose
+/// repair covers the scriptless and `INSERT` layouts with `-z
+/// noseparate-code` but not the `OVERWRITE_SECTIONS` one.
+///
+/// Offender: ld.lld-mode `OVERWRITE_SECTIONS` layout
+/// (`crates/bald-layout-script-orphans/src/overwrite.rs` and the address
+/// assignment after it) with `-z noseparate-code`: the first TLS section is
+/// not aligned to the PT_TLS alignment.
+#[test]
+fn a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls() {
+    if !have(&["gcc", "readelf"]) || !Path::new("/usr/lib/x86_64-linux-gnu/rcrt1.o").exists() {
+        eprintln!("skipping: needs gcc, readelf and the x86-64 glibc static-pie start files");
+        return;
+    }
+    let dir = scratch("02");
+    std::fs::write(
+        dir.join("ow.ld"),
+        "OVERWRITE_SECTIONS { .init_array : { KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*))) KEEP(*(.init_array)) } }\n",
+    )
+    .unwrap();
+    let exe = gcc_lld(
+        &dir,
+        "#include <stdio.h>\n__thread int t32[2] __attribute__((aligned(32))) = {5, 6};\n\
+         __thread long z64[2] __attribute__((aligned(64)));\n\
+         int main(void) { z64[1] = 3; printf(\"%d %d %ld\\n\", t32[0], t32[1], z64[1]); return 0; }\n",
+        &["-static-pie", "-Wl,-T,ow.ld", "-Wl,-z,noseparate-code"],
+        "prog",
+    );
+    let (vaddr, align) = pt_tls(&exe);
+    let out = Command::new(&exe).output().unwrap();
+    assert_eq!(
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()),
+        (Some(0), "5 6 3\n".to_owned()),
+        "LLD 23 prints `5 6 3`; PT_TLS p_vaddr {vaddr:#x}, p_align {align:#x}"
+    );
+}
