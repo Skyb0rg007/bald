@@ -417,3 +417,82 @@ fn a34_insertrun_06_lld_insert_after_eh_frame_hdr_without_fdes_links() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(Command::new(&image).output().unwrap().status.code(), Some(7));
 }
+
+/// Severity: crash (category A: a store into an `INSERT`ed writable
+/// section faults).
+/// Reference: GNU ld 2.44's ARM scripts for executables end RELRO before
+/// `.got` (`. = DATA_SEGMENT_RELRO_END (0, .); .got : { *(.got.plt) ...
+/// *(.got) }`, ARM keeps `.got.plt` in `.got`), so a section `INSERT`ed
+/// AFTER `.got` stays writable; a glibc `-static` program storing into
+/// `SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got;` prints `13`
+/// under qemu-arm (`-z now` scripts move RELRO_END after `.got`, and there
+/// GNU's program faults too).
+/// Repro: bald as `ld -static` (no `-z now`) ends PT_GNU_RELRO after `.got`
+/// and the inserted `.w` (here 0x2ffdc..0x30000 with `.w` at 0x2fff0):
+/// static glibc's `_dl_protect_relro` makes the page read-only and the
+/// store segfaults (glibc 2.39 ARM sysroot under qemu). Without `-static`
+/// bald ends RELRO before `.got` as GNU does; even without the INSERT,
+/// bald's static ARM RELRO covers `.got` (harmless there). The test checks
+/// the loader-visible range on an assembler-only program: `.w` must not lie
+/// in [align_down(p_vaddr), align_down(p_vaddr + p_memsz)).
+/// Offender: GNU-mode ARM static RELRO end (`.got` treated as RELRO for
+/// static links; `crates/bald-layout-builtin-segments` / the INSERT RELRO
+/// end in `crates/bald-layout-assign-addresses/src/insert.rs`).
+#[test]
+fn a34_insertrun_07_gnu_arm_static_insert_after_got_stays_writable() {
+    if !have("llvm-mc") || !have("readelf") {
+        return;
+    }
+    let dir = scratch("07");
+    let obj = asm(
+        &dir,
+        "armv7a-linux-gnueabihf",
+        "r",
+        ".globl _start\n.text\n_start:\n ldr r0, .Lg\n mov r7, #1\n svc #0\n.Lg: .word wtab(GOT)\n\
+         .section .data.rel.ro,\"aw\"\n.word 1\n\
+         .section .wtab,\"aw\"\n.globl wtab\nwtab: .word 1, 2, 3, 4\n\
+         .data\n.word 5\n",
+    );
+    let script = dir.join("w.ld");
+    std::fs::write(&script, "SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got;\n").unwrap();
+    let image = dir.join("r.out");
+    let out = Command::new(bald_executable())
+        .env("BALD_CACHE", "0")
+        .arg("-static")
+        .arg(&obj)
+        .arg("-T")
+        .arg(&script)
+        .arg("-o")
+        .arg(&image)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let readelf = |flag: &str| {
+        let out = Command::new("readelf").arg(flag).arg(&image).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+    let segments = readelf("-lW");
+    let relro: Vec<_> = segments
+        .lines()
+        .find(|l| l.trim_start().starts_with("GNU_RELRO"))
+        .expect("PT_GNU_RELRO")
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let (start, end) = (hex(&relro[2]), hex(&relro[2]) + hex(&relro[5]));
+    let sections = readelf("-SW");
+    let w = sections
+        .lines()
+        .find_map(|l| {
+            let f: Vec<_> = l.split_whitespace().collect();
+            let at = f.iter().position(|x| *x == ".w")?;
+            Some(hex(f[at + 2]))
+        })
+        .expect(".w");
+    let (lo, hi) = (start & !0xfff, end & !0xfff);
+    assert!(
+        !(lo..hi).contains(&w),
+        ".w at {w:#x} is inside the protected RELRO pages [{lo:#x}, {hi:#x}) (PT_GNU_RELRO {start:#x}..{end:#x})"
+    );
+}
