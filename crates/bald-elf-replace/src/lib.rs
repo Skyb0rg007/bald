@@ -25,6 +25,9 @@ pub struct Options<'a> {
     /// The names the changed objects newly define that the link exports,
     /// when the patch may change what the image exports.
     pub exports: Option<rustc_hash::FxHashSet<Vec<u8>>>,
+    /// The names the changed objects newly use that a shared library of
+    /// the link defines.
+    pub imports: Vec<bald_elf_replace_dynsym::imports::NewImport>,
 }
 pub struct Patched {
     pub writes: Writes,
@@ -105,7 +108,14 @@ pub fn patch(
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     let dead_reloc = options.dead_reloc;
     let exports = options.exports.as_ref();
+    let imports = &options.imports;
+    let provisional = bald_elf_replace_dynsym::imports::provisional(image);
+    let numbered = |(n, import): (usize, &bald_elf_replace_dynsym::imports::NewImport)| {
+        let index = provisional + n as u32;
+        (import.name.clone(), bald_elf_replace_image::Import { index, weak: import.weak, ..Default::default() })
+    };
     let options = bald_elf_replace_plan::Options {
+        imports: imports.iter().enumerate().map(numbered).collect(),
         exports: exports.cloned(),
         gc: options.gc,
         pie: image.pie,
@@ -131,6 +141,7 @@ pub fn patch(
             added: exports,
             unused: &options.unused,
         },
+        imports,
         &mut writes,
     )?;
     let tables = tables::rewrite(image, &mut state, first, &objects, &plan, &applied, exported.as_ref(), &mut writes)?;

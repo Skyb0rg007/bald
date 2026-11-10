@@ -3,6 +3,7 @@
 //! a full link dropped it. And the globals the changed objects may stop
 //! defining, which nothing else uses.
 use bald_elf_replace::Changed;
+use bald_elf_replace_dynsym::imports::NewImport;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::{Shelf, Tables};
 use bald_elf_replace_object::Object;
@@ -125,6 +126,15 @@ fn reached<'a>(changed: &'a [Changed<'_>], wanted: &FxHashSet<&[u8]>, memo: &mut
         *memo = Some((roots, (defines, uses)));
     });
 }
+/// What [`complete`] finds.
+pub struct Completed<'a> {
+    /// The relink's changed objects with the unchanged ones their new uses need.
+    pub changed: Vec<Changed<'a>>,
+    /// The globals they may stop defining.
+    pub unused: FxHashSet<Vec<u8>>,
+    /// The names they use that no object of the link defines.
+    pub wanted: FxHashSet<Vec<u8>>,
+}
 /// `changed` with the unchanged objects its new uses need, and the globals
 /// it may stop defining.
 pub fn complete<'a>(
@@ -135,10 +145,11 @@ pub fn complete<'a>(
     shelf: &'a Shelf<'_, '_, '_>,
     tables: &std::cell::OnceCell<Tables<'a>>,
     unexports: bool,
-) -> Result<(Vec<Changed<'a>>, FxHashSet<Vec<u8>>), String> {
+) -> Result<Completed<'a>, String> {
     // The unchanged objects' symbols, read once, when first needed.
     shelf.archive_transitions(&changed, tables)?;
     let mut unused = FxHashSet::default();
+    let mut wanted = FxHashSet::default();
     let mut asked: FxHashSet<Vec<u8>> = FxHashSet::default();
     loop {
         let (dropped, needed) = missing(image, &changed);
@@ -147,7 +158,7 @@ pub fn complete<'a>(
             .cloned()
             .collect();
         if fresh.is_empty() {
-            return Ok((changed, unused));
+            return Ok(Completed { changed, unused, wanted });
         }
         // A patch that rebuilds the dynamic symbol table drops them there.
         let exported =
@@ -190,8 +201,10 @@ pub fn complete<'a>(
             }
         }
         for (name, weak) in needed.iter().filter(|(name, _)| fresh.contains(name)) {
+            // No object defines it: a shared library must, which
+            // `transitions` finds out with the other binding changes.
             if !weak && !seen.defined.contains_key(name) {
-                return Err(format!("{} needs a new strong definition", lossy(name)));
+                wanted.insert(name.clone());
             }
             // A weak reference does not select an archive member.
             if let Some(&index) = seen.defined.get(name)
@@ -202,7 +215,7 @@ pub fn complete<'a>(
             }
         }
         if pulled.is_empty() {
-            return Ok((changed, unused));
+            return Ok(Completed { changed, unused, wanted });
         }
         // Past this, laying out what an edit reaches costs more than a full
         // link (scripts/bench-replace-sessions.py measures where).
@@ -242,7 +255,8 @@ pub fn transitions<'s>(
     shelf: &'s Shelf<'_, '_, '_>,
     tables: &std::cell::OnceCell<Tables<'s>>,
     bounds_unused: Option<bool>,
-) -> Result<bool, String> {
+    wanted: &FxHashSet<Vec<u8>>,
+) -> Result<(bool, Vec<NewImport>), String> {
     let old_names = changed.iter().flat_map(|c| c.old.globals.keys().map(Vec::as_slice)).collect();
     if image.globals(&old_names).values().any(|s| s.is_some_and(|s| s.kind() == bald_elf_types::STT_GNU_IFUNC)) {
         return Err("an old indirect function needs a full link".into());
@@ -331,9 +345,17 @@ pub fn transitions<'s>(
     let mut queried = undefined;
     queried.extend(visible.iter().cloned());
     if queried.is_empty() {
-        return Ok(unused);
+        return Ok((unused, Vec::new()));
     }
     let dsos = shelf.dsos(&queried)?;
+    let strong = |name: &[u8]| {
+        changed.iter().filter(|c| c.old.present.is_none()).any(|c| {
+            (c.object.symbols.iter().enumerate()).any(|(i, s)| {
+                s.shndx == u32::from(SHN_UNDEF) && s.binding() != STB_WEAK && c.object.symbol_name(i) == name
+            })
+        })
+    };
+    let mut imported = Vec::new();
     for name in &visible {
         if dsos.undefined.contains(name) {
             return Err(format!("the image would export {} to a shared library", lossy(name)));
@@ -348,8 +370,21 @@ pub fn transitions<'s>(
                 return Err(format!("{} would bind to a different default version", lossy(&name)));
             }
         } else if queried.contains(&name) && !new.contains(&name) {
-            return Err(format!("{} would need a new shared-library import", lossy(&name)));
+            // The patch adds the import, as a full link would have it.
+            let definers = dsos.definers.get(&name).filter(|_| !name.contains(&b'@'));
+            let definers = definers.ok_or_else(|| format!("{} would need a new versioned import", lossy(&name)))?;
+            imported.push(NewImport {
+                weak: !strong(&name),
+                kind: definers.first().map_or(0, |&(_, kind)| kind),
+                libraries: definers.iter().map(|(library, _)| library.clone()).collect(),
+                name,
+                version,
+            });
         }
     }
-    Ok(unused)
+    if let Some(name) = wanted.iter().find(|name| !imported.iter().any(|import| &import.name == *name)) {
+        return Err(format!("{} needs a new strong definition", lossy(name)));
+    }
+    imported.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok((unused, imported))
 }

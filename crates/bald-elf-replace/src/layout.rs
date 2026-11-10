@@ -42,7 +42,7 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
     let eh_frame_hdr = at.take(section_size(image, b".eh_frame_hdr") * 2 + MIB / 16, 16);
     let rela_dyn = at.take(section_size(image, b".rela.dyn") * 2 + MIB / 16, 16);
     // The tables that say what the image exports, should a patch change it.
-    let dynamic = [b".dynsym".as_slice(), b".dynstr", b".gnu.hash", b".gnu.version"].map(|name| {
+    let dynamic = bald_elf_replace_dynsym::NAMES.map(|name| {
         let size = section_size(image, name);
         at.take(if size == 0 { 0 } else { size * 2 + MIB / 16 }, 16)
     });

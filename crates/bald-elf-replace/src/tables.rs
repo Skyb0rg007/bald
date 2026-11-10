@@ -154,6 +154,7 @@ pub fn rewrite(
         eh_frame_hdr: extent(state.eh_frame_hdr, hdr_size),
         rela_dyn,
         dynamic: exports.map(|e| e.sections.clone()).unwrap_or_default(),
+        versioned: exports.and_then(|e| e.versioned),
     })
 }
 

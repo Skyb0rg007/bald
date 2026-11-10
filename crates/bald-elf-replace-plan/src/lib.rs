@@ -109,6 +109,8 @@ pub struct Options {
     /// changed objects define more or fewer: the ones it adds, which section
     /// GC keeps as it keeps every export.
     pub exports: Option<FxHashSet<Vec<u8>>>,
+    /// Imports the patch adds to the image, as it numbers them.
+    pub imports: Vec<(Vec<u8>, bald_elf_replace_image::Import)>,
     /// Globals the changed objects may stop defining: nothing else uses them.
     pub unused: FxHashSet<Vec<u8>>,
 }
@@ -212,7 +214,8 @@ pub fn plan(
         bald_elf_replace_object::identity::visibility(object, &image_globals)?;
     }
     image_globals.retain(|name, _| !options.unused.contains(name));
-    let imports = image.imports(&names);
+    let mut imports = image.imports(&names);
+    imports.extend(options.imports.iter().cloned());
     let exports = image.exports(&names);
     // Changed exported names require a full dynamic-symbol rebuild.
     for (object, old) in objects {

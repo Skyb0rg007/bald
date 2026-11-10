@@ -476,6 +476,12 @@ impl Shelf<'_, '_, '_> {
                     facts.defined.insert(name, version);
                 }
                 facts.undefined.extend(found.undefined);
+                for (name, mut definers) in found.definers {
+                    // A library without a name of its own is needed by its file's.
+                    let file = path.rsplit('/').next().unwrap_or(path).as_bytes();
+                    definers.iter_mut().filter(|(library, _)| library.is_empty()).for_each(|d| d.0 = file.to_vec());
+                    facts.definers.entry(name).or_default().append(&mut definers);
+                }
             }
         }
         Ok(facts)

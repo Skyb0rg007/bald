@@ -264,11 +264,12 @@ pub fn run(
     }
     let hidden = visibility
         .prove(&parsed, &shelf, keys, &|name| attempt.exports.as_ref().is_some_and(|p| p.exports(name, true)))?;
-    let (changed, mut unused) = complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables, grows)?;
+    let complete::Completed { changed, mut unused, wanted } =
+        complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables, grows)?;
     bald_elf_replace_imports::defined(&hidden, &changed)?;
     bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
-    let bounds_unused =
-        complete::transitions(&parsed, &changed, &shelf, &tables, state.as_ref().map(|s| s.bounds_unused))?;
+    let known = state.as_ref().map(|s| s.bounds_unused);
+    let (bounds_unused, imports) = complete::transitions(&parsed, &changed, &shelf, &tables, known, &wanted)?;
     unused.retain(|name| !attempt.required.contains(name));
     if let Some(policy) = attempt.exports.as_ref().filter(|_| changed.len() > named) {
         exported.extend(policy.added(&parsed, &changed[named..])?);
@@ -288,8 +289,15 @@ pub fn run(
         ctf::unchanged(&parsed.elf, loaded, &changed)?;
     }
     let (gc, exports) = (attempt.gc, grows.then_some(exported));
-    let options =
-        Options { gc, relax: attempt.relax, lld: attempt.lld, dead_reloc: &attempt.dead_reloc, unused, exports };
+    let options = Options {
+        gc,
+        relax: attempt.relax,
+        lld: attempt.lld,
+        dead_reloc: &attempt.dead_reloc,
+        unused,
+        exports,
+        imports,
+    };
     let mut patched = bald_elf_replace::patch(&parsed, state.clone(), &changed, &options, loaded.generation)?;
     shelf.none_wanted(&patched.unexported)?;
     if !attempt.lld {

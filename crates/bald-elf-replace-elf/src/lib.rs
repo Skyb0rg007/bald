@@ -332,6 +332,16 @@ impl<'a> Elf<'a> {
         Some(Self { data, header, segments, sections, extended })
     }
 
+    /// A shared library's `DT_SONAME`, the name what links against it needs.
+    pub fn soname(&self) -> Option<&'a [u8]> {
+        let table = self.sections.iter().position(|s| s.kind == bald_elf_types::SHT_DYNAMIC)?;
+        let (entries, names) = (self.bytes(table)?, self.bytes(self.sections[table].link as usize)?);
+        (0..entries.len() / DYN_SIZE)
+            .map(|i| i * DYN_SIZE)
+            .find(|&at| u64_at(entries, at) == Some(bald_elf_types::DT_SONAME as u64))
+            .and_then(|at| string(names, u32::try_from(u64_at(entries, at + 8)?).ok()?))
+    }
+
     pub fn section_name(&self, index: usize) -> Option<&'a [u8]> {
         let names = self.sections.get(self.header.shstrndx)?.bytes(self.data)?;
         string(names, self.sections.get(index)?.name)

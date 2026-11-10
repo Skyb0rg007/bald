@@ -30,6 +30,8 @@ pub struct Tables {
     pub rela_dyn: Option<(u64, u64, u64)>,
     /// The dynamic symbol tables a patch that changed the exports moved.
     pub dynamic: Vec<Moved>,
+    /// How many libraries `.gnu.version_r` names, if the patch rebuilt it.
+    pub versioned: Option<u32>,
 }
 
 pub struct Headers {
@@ -124,6 +126,9 @@ pub fn rewrite(
     for &(name, extent) in &tables.dynamic {
         set(name, extent);
     }
+    if let (Some(count), Some(i)) = (tables.versioned, image.elf.find(b".gnu.version_r")) {
+        sections[i].info = count;
+    }
     let table = image.symtab.ok_or("the image has no symbol table")?;
     let strings = usize::try_from(sections[table].link).map_err(|_| "bad .symtab")?;
     let symtab_size = symbols.symtab.len() as u64;
@@ -138,7 +143,7 @@ pub fn rewrite(
     sections[strings].offset = names_at;
     sections[strings].size = strtab_size;
     // The patch segments' own sections.
-    let constants = state.dynamic[3].vaddr + state.dynamic[3].capacity;
+    let constants = state.dynamic[4].vaddr + state.dynamic[4].capacity;
     let extents = [
         (state.code, state.code.vaddr, SHF_ALLOC | SHF_EXECINSTR, 16),
         (state.rodata, constants, SHF_ALLOC, 16),
