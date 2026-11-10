@@ -85,21 +85,3 @@ pub fn inputs<'link>(
         })
         .collect()
 }
-
-/// Keep GNU's COMMON map entries even when the backend internalizes their storage.
-pub fn preserve_commons(
-    claimed: &[bald_lto_resolution::ClaimedFile<'_>],
-    resolutions: &bald_lto_resolution::Resolutions,
-    ir: &mut Option<Box<bald_lto_abi::IrFacts>>,
-) {
-    use bald_lto_abi::{LDPK_COMMON, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_PREVAILING_DEF_IRONLY_EXP};
-    for (file, (_, answers)) in claimed.iter().zip(&resolutions.values) {
-        for (symbol, answer) in file.symbols.iter().zip(answers) {
-            if symbol.kind == LDPK_COMMON
-                && [LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, LDPR_PREVAILING_DEF_IRONLY_EXP].contains(answer)
-            {
-                ir.get_or_insert_with(Default::default).common_definitions.push(symbol.name.clone());
-            }
-        }
-    }
-}

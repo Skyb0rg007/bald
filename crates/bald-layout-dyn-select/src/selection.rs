@@ -367,6 +367,18 @@ fn walk_occurrences<'link>(
         })
         .filter(|name| name.windows(2).any(|pair| pair == b"@@"))
         .collect();
+    // A GNU plugin rescan starts where its first generated input is inserted.
+    // Earlier rejected libraries cannot acquire COMMON demand retroactively.
+    let common_rescan = (!lld && !order.positional && resolution.has_common)
+        .then(|| {
+            files
+                .iter()
+                .zip(order.file_positions)
+                .filter(|(file, _)| file.symbol_features.lto_generated())
+                .map(|(_, &position)| position)
+                .min()
+        })
+        .flatten();
     bald_layout_dyn_common::groups::walk(
         files,
         dsos,
@@ -396,7 +408,13 @@ fn walk_occurrences<'link>(
             let answers = |d: &Demand, symbol| {
                 d.regular
                     || d.dso && !already_available
-                    || d.common && dso.displaces_common(symbol)
+                    || d.common
+                        && dso.displaces_common(symbol)
+                        && (lld
+                            || order.positional
+                            || common_rescan.is_some_and(|first| {
+                                order.dso_positions.get(index).copied().unwrap_or(usize::MAX) >= first
+                            }))
                     || d.archive && dso.archive_mode.is_some()
             };
             let demanded_directly = if dso.defs.len() < state.unresolved.len() {

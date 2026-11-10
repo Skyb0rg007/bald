@@ -75,7 +75,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         file_indices,
         dso_indices,
         excluded_lto_symbols,
-        has_lto: _,
+        has_lto,
         rpath,
         merge_strings_checked,
     } = inputs;
@@ -660,7 +660,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         hash_style: args.elf.layout.hash_style,
         file_input_indices: file_indices,
         dso_input_indices: dso_indices,
-        positional_input_order: !args.elf.linking.ld_lld,
+        positional_input_order: !has_lto && !args.elf.linking.ld_lld,
         unresolved: args.elf.linking.unresolved,
         no_undefined: args.elf.linking.no_undefined,
         allow_shlib_undefined: args.elf.linking.allow_shlib_undefined,

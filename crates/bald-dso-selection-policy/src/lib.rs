@@ -168,7 +168,9 @@ pub fn collect_nonpositional_common<'link>(
     for dso in dsos {
         for (name, symbol) in &dso.defs {
             if dso.displaces_common(symbol)
-                && resolution.lookup(name).is_some_and(|global| matches!(global.def, Definition::Common { .. }))
+                && resolution
+                    .lookup(name)
+                    .is_some_and(|global| global.visibility() == 0 && matches!(global.def, Definition::Common { .. }))
             {
                 state.unresolved.entry(name).or_default().common = true;
                 state.available_regular_defs.insert(name);

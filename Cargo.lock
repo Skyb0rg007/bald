@@ -7684,8 +7684,6 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
- "bald-lto-abi",
- "bald-lto-resolution",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-types",
  "rustc-hash",

@@ -260,7 +260,6 @@ pub struct ResolutionOptions<'a> {
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub dynamic_list: Option<&'a bald_version_script::DynamicList>,
 }
-
 /// Where a name's prevailing definition comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Winner {
@@ -270,7 +269,6 @@ enum Winner {
     /// The IR definition at (claim, symbol).
     Ir(usize, usize),
 }
-
 /// Pick each defined name's winner, reporting strong duplicates.
 fn settle(
     claimed: &[ClaimedFile<'_>],
@@ -419,7 +417,6 @@ fn settle(
     }
     Ok(winners)
 }
-
 fn settle_unique(
     name: &[u8],
     native: &[NativeDefinition<'_>],
@@ -500,7 +497,6 @@ fn settle_unique_history<'a>(
     }
     Ok(selected.1)
 }
-
 /// The plugin's answers.
 #[derive(Debug)]
 pub struct Resolutions {
@@ -508,8 +504,8 @@ pub struct Resolutions {
     pub values: Vec<(usize, Vec<c_int>)>,
     pub visibility: FxHashMap<Vec<u8>, u8>,
     pub plugin_definitions: Vec<Vec<u8>>,
+    pub common_definitions: Vec<Vec<u8>>,
 }
-
 /// Answer the plugin's resolution query for every claimed symbol.
 pub fn build_resolutions(
     claimed: &[ClaimedFile<'_>],
@@ -551,22 +547,26 @@ pub fn build_resolutions(
         })
         .collect();
     // Reuse settlement's owned keys instead of cloning every winning name again.
+    let mut common_definitions = Vec::new();
     let plugin_definitions = if options.lld {
         Vec::new()
     } else {
         let mut definitions = Vec::with_capacity(winners.len());
         for (name, winner) in winners {
             if let Winner::Ir(claim, index) = winner {
-                let original = &claimed[claim].symbols[index].name;
+                let symbol = &claimed[claim].symbols[index];
+                let original = &symbol.name;
+                if symbol.kind == LDPK_COMMON {
+                    common_definitions.push(original.clone());
+                }
                 // Default-version lookup keys omit @@VERSION; retain the raw identity.
                 definitions.push(if original.len() == name.len() { name } else { original.clone() });
             }
         }
         definitions
     };
-    Ok(Resolutions { values, visibility, plugin_definitions })
+    Ok(Resolutions { values, visibility, plugin_definitions, common_definitions })
 }
-
 /// `at` is the symbol's (claim, index), and whether its file is excluded.
 fn resolve_one(
     symbol: &PluginSym,

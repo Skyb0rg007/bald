@@ -593,8 +593,9 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
-    if !options.symbols.extraction.ld_lld {
-        bald_lto_rescan::pre_codegen::preserve_commons(&claimed, &resolutions, &mut ir);
+    if !resolutions.common_definitions.is_empty() {
+        ir.get_or_insert_with(Default::default).common_definitions =
+            std::mem::take(&mut resolutions.common_definitions);
     }
     if !resolutions.plugin_definitions.is_empty() {
         ir.get_or_insert_with(Default::default).plugin_definitions =
