@@ -286,3 +286,53 @@ fn a34_lldinsert_03_lld_insert_fragments_naming_each_other_link() {
     }
     assert!(failures.is_empty(), "LLD 23 links and runs each: {failures:#?}");
 }
+
+/// Severity: wrong-output (category A: wrong run-time value).
+///
+/// Reference rule: a script expression reads a linker-defined name at the
+/// value the finished image gives it. On RISC-V LLD's `__bss_start` is the
+/// start of `.sbss`, which precedes `.bss`; LLD 23.1.1 links the program
+/// below (`-static`, `SECTIONS { .dc : { dcw = .; QUAD(__bss_start) } }
+/// INSERT AFTER .data;`, `--defsym=bs=__bss_start`) with `dcw[0]`, `bs` and
+/// `__bss_start` all 0x12010 (`.sbss`) and the program exits 3 under
+/// qemu-riscv64.
+///
+/// Repro: bald as `ld.lld` gives the symbol `__bss_start` the start of
+/// `.sbss` too, but in the `INSERT` link both the data command and the
+/// `--defsym` read it as the start of `.bss` (4 bytes later): the program
+/// exits 0. Seen first in random glibc C programs comparing `QUAD(__bss_start
+/// - S)` with `__bss_start - S` read at run time (RISC-V 64, static and
+/// PIE). Without the `INSERT` script the `--defsym` alias is right.
+///
+/// Offender: `crates/bald-layout-script-bounds/src/lib.rs` `Bound::BssStart`
+/// (the output section named `.bss`), which the `INSERT` replay uses for
+/// script expressions, while the final symbol follows LLD's `.sbss` start.
+#[test]
+fn a34_lldinsert_04_riscv_insert_expression_reads_bss_start_as_symbol() {
+    if !have(&["llvm-mc", "qemu-riscv64-static"]) {
+        return;
+    }
+    let dir = scratch("04");
+    let src = dir.join("r.s");
+    std::fs::write(
+        &src,
+        ".globl _start\n.text\n_start:\n  li a0, 0\n  lla t0, __bss_start\n  lla t1, dcw\n  ld t1, 0(t1)\n\
+         bne t0, t1, 1f\n  ori a0, a0, 1\n1:\n  lla t2, bs\n  bne t0, t2, 2f\n  ori a0, a0, 2\n2:\n  li a7, 93\n  ecall\n\
+         .data\n.quad 1\n.section .sbss,\"aw\",@nobits\n.zero 4\n.bss\n.zero 64\n",
+    )
+    .unwrap();
+    let obj = dir.join("r.o");
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple=riscv64", "-mattr=-relax"])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    std::fs::write(dir.join("f.ld"), "SECTIONS { .dc : { dcw = .; QUAD(__bss_start) } } INSERT AFTER .data;\n")
+        .unwrap();
+    let exe = link(&dir, "r.out", &["-static", obj.to_str().unwrap(), "-T", "f.ld", "--defsym=bs=__bss_start"]);
+    let code = Command::new("qemu-riscv64-static").arg(&exe).output().unwrap().status.code();
+    assert_eq!(code, Some(3), "QUAD(__bss_start) and --defsym bs=__bss_start must equal __bss_start (LLD 23 exits 3)");
+}
