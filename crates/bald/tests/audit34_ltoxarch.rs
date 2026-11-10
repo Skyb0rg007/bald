@@ -18,12 +18,16 @@ use bald_test_support_base::bald_executable;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn have(tool: &str) -> bool {
+fn compiler() -> std::ffi::OsString {
+    std::env::var_os("BALD_A34_CLANG").unwrap_or_else(|| "clang".into())
+}
+
+fn have(tool: impl AsRef<std::ffi::OsStr>) -> bool {
     Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 fn llvm_gold() -> Option<PathBuf> {
-    let out = Command::new("clang").arg("-print-file-name=LLVMgold.so").output().ok()?;
+    let out = Command::new(compiler()).arg("-print-file-name=LLVMgold.so").output().ok()?;
     let path = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
     (out.status.success() && path.is_file()).then_some(path)
 }
@@ -39,7 +43,7 @@ impl Case {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
-        for name in ["ld", "ld.bfd"] {
+        for name in ["ld", "ld.bfd", "ld.lld"] {
             std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
         }
         Self { _tmp: tmp, dir }
@@ -50,7 +54,7 @@ impl Case {
     }
 
     fn clang(&self, args: &[&str]) -> std::process::Output {
-        Command::new("clang")
+        Command::new(compiler())
             .arg(format!("-B{}/", self.dir.display()))
             .args(args)
             .current_dir(&self.dir)
@@ -87,7 +91,7 @@ impl Case {
 /// which is false by default in both personalities).
 #[test]
 fn gnu_llvmgold_claims_clang_fat_lto_objects_from_their_bitcode() {
-    if !have("clang") || llvm_gold().is_none() {
+    if !have(compiler()) || llvm_gold().is_none() {
         eprintln!("skipping: clang or LLVMgold 18 not found");
         return;
     }
@@ -116,8 +120,20 @@ fn gnu_llvmgold_claims_clang_fat_lto_objects_from_their_bitcode() {
         let out = case.clang(&args);
         assert!(out.status.success(), "clang -c {source}: {}", String::from_utf8_lossy(&out.stderr));
     }
+    let fat = std::fs::read(case.dir.join("b.o")).unwrap();
+    let view = bald_elf64_view::Elf64View::parse(&fat).unwrap();
+    assert!(
+        view.sections().any(|section| view.section_name_eq(section, b".llvm.lto")),
+        "clang must emit a genuine fat object with .llvm.lto; use a fat-LTO-capable clang (19 or newer)"
+    );
     let out = case.clang(&["-flto", "-fuse-ld=bfd", "m.o", "a.o", "b.o", "-o", "prog"]);
     assert!(out.status.success(), "bald refused the link: {}", String::from_utf8_lossy(&out.stderr));
     let run = Command::new(case.dir.join("prog")).output().unwrap();
+    assert!(run.status.success());
     assert_eq!(String::from_utf8_lossy(&run.stdout), "ctor main\nctor fb\nctor fa\n3\n");
+    let out = case.clang(&["-flto", "-fuse-ld=lld", "m.o", "a.o", "b.o", "-o", "native"]);
+    assert!(out.status.success(), "lld-mode link: {}", String::from_utf8_lossy(&out.stderr));
+    let run = Command::new(case.dir.join("native")).output().unwrap();
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "ctor fa\nctor fb\nctor main\n3\n");
 }

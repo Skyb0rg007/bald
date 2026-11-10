@@ -4,33 +4,36 @@ use bald_input_scan::{is_bitcode, scan_member_retained};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LtoUnit, RawInput};
 
+/// LLVMgold may be supplied through an alias or a versioned shared object.
+pub fn llvm_plugin(path: &str) -> bool {
+    let path = std::path::Path::new(path);
+    let named = |path: &std::path::Path| {
+        path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("LLVMgold."))
+    };
+    named(path) || path.canonicalize().is_ok_and(|path| named(&path))
+}
+
 pub fn extract<'link>(storage: &'link LinkStorage, raw: &mut [RawInput<'link>]) -> Result<()> {
     for unit in raw {
-        let (object, lazy, archive_name_len, rank) = match unit {
-            RawInput::Object(object) => (*object, false, object.origin.archive_name_len(), object.origin.rank()),
-            RawInput::Member(member) => (
-                &*bald_input_parse::parse_object(storage, member.name, member.data)?,
-                true,
-                member.archive_name_len,
-                member.rank,
-            ),
+        let (name, bytes, lazy, archive_name_len, rank) = match unit {
+            RawInput::Object(object) => {
+                (object.name, object.data, false, object.origin.archive_name_len(), object.origin.rank())
+            }
+            RawInput::Member(member) => (member.name, member.data, true, member.archive_name_len, member.rank),
             RawInput::Lto(_) | RawInput::Dso(_) => continue,
         };
-        let Some((index, _)) =
-            object.sections.iter().enumerate().find(|(_, section)| object.section_name(section) == b".llvm.lto")
-        else {
+        let Some(data) = bald_input_scan::fat::bitcode(bytes) else {
             continue;
         };
-        let data = object.section_bytes(index)?;
-        ensure!(is_bitcode(data), "{}: .llvm.lto is not LLVM bitcode", object.name);
-        let scan = scan_member_retained(storage, object.name, data)?;
+        ensure!(is_bitcode(data), "{name}: .llvm.lto is not LLVM bitcode");
+        let scan = scan_member_retained(storage, name, data)?;
         // SAFETY: the link arena owns both the payload and every borrowed table.
         *unit = RawInput::Lto(storage.with_arena(|arena| unsafe {
             arena.boxed_borrowed(LtoUnit {
                 has_object_only: false,
                 grouped: false.into(),
                 archive_offset: None,
-                name: object.name,
+                name,
                 archive_name_len,
                 rank,
                 data,

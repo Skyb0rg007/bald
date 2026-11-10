@@ -130,7 +130,14 @@ pub fn prepare_link_expanded<'link>(
         bald_elf_extraction_dependencies::annotate(&mut raw, &needed);
     }
     // Pre-plugin archive selection needs every root of the final native scan.
-    if args.elf.linking.fat_lto_objects {
+    if linking.fat_lto_objects
+        || !linking.ld_lld
+            && linking
+                .plugin
+                .iter()
+                .chain(linking.plugins.iter().map(|(path, _)| path))
+                .any(|path| bald_link_lto_plugin::fat::llvm_plugin(path))
+    {
         bald_link_lto_plugin::fat::extract(input_context.storage(), &mut raw)?;
         has_original_ir = raw.iter().any(|unit| matches!(unit, input_types::RawInput::Lto(_)));
     }
