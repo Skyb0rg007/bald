@@ -135,3 +135,77 @@ int main(void) { putchar('|'); return 0; }
          (LLD 23.1.1 prints \"abcd|CBA\"): {failures:?}"
     );
 }
+
+/// The program's exit status and standard output.
+fn run(exe: &Path) -> (Option<i32>, String) {
+    let out = Command::new(exe).output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Severity: crash (category A: the program dies with SIGSEGV before
+/// `main`).
+///
+/// Reference rule: with `-z noseparate-code --no-rosegment`, LLD keeps the
+/// read-only and executable sections in one `R E` PT_LOAD and starts the
+/// first writable PT_LOAD on a later page (address congruent to its file
+/// offset), so no page is mapped by both. An `INSERT` fragment with a dot
+/// `ALIGN` (or a header `ALIGN(n)` on a section) does not change that.
+///
+/// Repro: a glibc C program whose `main` calls a function in `.ins.text`
+/// and reads a table in `.ins.ro`, linked by gcc with `-fuse-ld=lld`,
+/// `-Wl,-z,noseparate-code,--no-rosegment` and
+/// `SECTIONS { .ins.ro : { *(.ins.ro) . = ALIGN(32); } .ins.text : { *(.ins.text) } } INSERT AFTER .eh_frame;`.
+/// LLD 23.1.1's program prints `42 4` (`-no-pie`, `-pie`, `-static`).
+/// bald moves `.ins.text` up a page (0x200750 -> 0x201760, as if it began a
+/// new segment) but keeps `.init_array` at 0x201770: the `R E` PT_LOAD ends
+/// at 0x20176a and the `RW` PT_LOAD starts at 0x201770 in the same page, so
+/// the loader maps that page writable and not executable and the program
+/// faults (SIGSEGV) on x86-64. The same fragment links correctly with only
+/// `-z noseparate-code`, only `--no-rosegment`, or neither. Freestanding
+/// programs crash the same way on i386, AArch64 (both endians), ARM (both
+/// endians), ppc64 (ELFv2 BE/LE), ppc32, RISC-V 64, s390x, sparc64 and
+/// LoongArch 64 with `SECTIONS { .x ALIGN(64) : { *(.x) } .ins.text : { *(.ins.t*) } } INSERT AFTER .rodata;`.
+///
+/// Offender: the ld.lld-mode `INSERT` reflow address assignment,
+/// `crates/bald-layout-assign-addresses/src/insert.rs` `assign` (its
+/// replayed section addresses page-align the code section that follows a
+/// read-only one as for a separate PT_LOAD, while the segment rules for
+/// `--no-rosegment` merge them, and the writable segment start is not moved
+/// past the bumped code).
+#[test]
+fn a34_lldinsert2_02_lld_insert_align_noseparate_code_no_rosegment_keeps_code_executable() {
+    if !have(&["gcc"]) {
+        return;
+    }
+    let dir = scratch("02");
+    std::fs::write(
+        dir.join("f.ld"),
+        "SECTIONS { .ins.ro : { *(.ins.ro) . = ALIGN(32); } .ins.text : { *(.ins.text) } } INSERT AFTER .eh_frame;\n",
+    )
+    .unwrap();
+    let source = r#"#include <stdio.h>
+__attribute__((section(".ins.text"), noinline)) int ins_fn(int x) { return x * 6; }
+__attribute__((section(".ins.ro"))) const int ins_tab[4] = {1, 2, 3, 4};
+int main(void) { printf("%d %d\n", ins_fn(7), ins_tab[3]); return 0; }
+"#;
+    // Control: the same fragment without `--no-rosegment` runs.
+    let control = gcc_lld(&dir, source, &["-no-pie", "-Wl,-T,f.ld", "-Wl,-z,noseparate-code"], "control");
+    assert_eq!(run(&control), (Some(0), "42 4\n".to_string()), "control link with -z noseparate-code only");
+    let mut failures = Vec::new();
+    for mode in ["-no-pie", "-pie", "-static"] {
+        let exe = gcc_lld(
+            &dir,
+            source,
+            &[mode, "-Wl,-T,f.ld", "-Wl,-z,noseparate-code,--no-rosegment"],
+            &format!("t{}", mode.trim_start_matches('-')),
+        );
+        let got = run(&exe);
+        if got != (Some(0), "42 4\n".to_string()) {
+            failures.push(format!("{mode}: {got:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "INSERT with ALIGN under -z noseparate-code --no-rosegment (LLD 23.1.1 prints \"42 4\"): {failures:?}"
+    );
+}
