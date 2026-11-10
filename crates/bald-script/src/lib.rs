@@ -492,13 +492,14 @@ mod tests {
         }
 
         let gnu = super::parse_linking_for(
-            "SECTIONS {} INSERT AFTER .text; OVERWRITE_SECTIONS { .foo : { *(.foo) } }",
+            "SECTIONS { .added : { *(.added) } } INSERT AFTER .text; OVERWRITE_SECTIONS { .foo : { *(.foo) } }",
             None,
             false,
             false,
         )
         .unwrap_err();
-        assert!(gnu.to_string().contains("cannot be combined with INSERT"));
+        // GNU rejects the LLD-only command before applying INSERT fragments.
+        assert!(gnu.to_string().contains("unknown script command `OVERWRITE_SECTIONS`"), "{gnu}");
 
         for (src, needle) in [
             ("OVERWRITE_SECTIONS { x = 1; }", "output section descriptions"),
