@@ -52,6 +52,8 @@ bald-output-dyn = { path = "../bald-output-dyn" }
 bald-output-plt = { path = "../bald-output-plt" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
+bald-build-id-ledger = { path = "../bald-build-id-ledger" }
+bald-layout-unloaded = { path = "../bald-layout-unloaded" }
 bald-output-digest = { path = "../bald-output-digest" }
 bald-output-prepare = { path = "../bald-output-prepare" }
 bald-output-tail = { path = "../bald-output-tail" }

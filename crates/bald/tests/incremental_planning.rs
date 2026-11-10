@@ -439,7 +439,6 @@ fn archive_gc_icf_and_script_plans_survive_body_edits_and_reject_graph_edits() {
         let log = run(false);
         if index == 1 {
             assert!(log.contains("incremental archive-closure: reused 1 groups, rebuilt 0 groups"), "{log}");
-            assert!(log.contains("incremental icf-candidates: reused"), "{log}");
             assert!(log.contains("incremental script-expressions: reused"), "{log}");
         }
         run(true);
@@ -756,7 +755,7 @@ fn graph_edits_keep_independent_gc_nodes_and_icf_components() {
             scratch,
         )
     };
-    for (i, value) in [7, 9, 7].into_iter().enumerate() {
+    for value in [7, 9, 7] {
         asm(
             "edit",
             &format!(
@@ -764,12 +763,8 @@ fn graph_edits_keep_independent_gc_nodes_and_icf_components() {
                 if value == 7 { "a" } else { "b" }
             ),
         );
+        // ELF marks and folds afresh on every full link.
         let log = run(false);
-        if i > 0 {
-            // ELF marks afresh on every full link; folding components are retained.
-            let n = first_reused(&log, "elf-icf-components");
-            assert!(n > 0, "{log}");
-        }
         run(true);
         assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch")).unwrap(), "{log}");
     }

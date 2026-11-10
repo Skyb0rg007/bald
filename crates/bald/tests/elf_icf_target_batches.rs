@@ -54,7 +54,7 @@ b: mov $43,%eax
         if output.exists() {
             std::fs::remove_file(&output).unwrap();
         }
-        let log = output_ok(
+        output_ok(
             Command::new(bald_executable())
                 .args(["--no-fork", "--icf=all", "--build-id=none", "--stats", "-e", "_start"])
                 .arg(format!("--threads={threads}"))
@@ -64,13 +64,6 @@ b: mov $43,%eax
                 .arg(&output),
             "link ICF target batches",
         );
-        if cached && threads == "4" {
-            let log = String::from_utf8_lossy(&log.stderr);
-            let reused = log.lines().find(|line| line.contains("incremental icf-candidates: reused ")).unwrap();
-            let count: usize =
-                reused.split("reused ").nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap();
-            assert!(count >= 4096, "{log}");
-        }
         assert_eq!(run(&output).status.code(), Some(0));
         let words = read_at_va(&output, sym_addr(&output, "probes"), 4096 * 8);
         let pointers: Vec<_> = words.as_chunks::<8>().0.iter().map(|word| u64::from_le_bytes(*word)).collect();

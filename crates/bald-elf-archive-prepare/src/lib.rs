@@ -269,13 +269,19 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     if options.roots.ld_lld && !options.roots.undefined_glob.is_empty() {
         policy.push_str(&format!("|glob-read-phases-v1:{:?}", options.roots.undefined_glob));
     }
+    // Only a link that reports extraction causes pays for them: ranking them
+    // is serial work (a fifth of a Rust debug link's extraction), and a
+    // retained closure is keyed by whether its link wanted them.
+    let want_why = options.reports.why_extract.is_some()
+        || (options.reports.map && !options.reports.lld)
+        || options.reports.backrefs.is_some();
+    if want_why {
+        policy.push_str("|causes");
+    }
     let closure = bald_elf_archive_reuse::Plan::open(cache.read(), population.units(), policy.as_bytes());
     let retained = closure.as_ref().and_then(|plan| plan.load(storage, population.units().len()));
     let mut why_records = Vec::new();
-    let want_why = closure.is_some()
-        || options.reports.why_extract.is_some()
-        || (options.reports.map && !options.reports.lld)
-        || options.reports.backrefs.is_some();
+    let mut replayed = false;
     let mut why = want_why.then_some(&mut why_records);
     let root_options = bald_resolve_extract_types::Roots {
         record_load_order: options.roots.cross_ref_frontiers,
@@ -328,6 +334,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     // idle. Both population adapters expose only their eager object variant.
     let bald_resolve_extract_types::Selection { live, order, load_order, load_at, script_undefined, script_provided } =
         if let Some(retained) = retained {
+            replayed = true;
             why_records = retained.why;
             bald_resolve_extract_types::Selection {
                 live: retained.live,
@@ -494,8 +501,25 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
             previous = archive.map(|name| (name, unit.rank(), start));
         }
     }
+    // A replayed closure skipped the extraction that feeds the scan
+    // pipelines as it parses: feed them here, or the phases after pay for
+    // their scans on fewer threads (Chrome's resolve took 590 ms for 100).
+    let lazy: Vec<bool> = if replayed && (merge_pipeline.is_some() || gc_pipeline.is_some()) {
+        population.units().iter().map(|unit| P::eager_object(unit).is_none()).collect()
+    } else {
+        Vec::new()
+    };
     let MaterializedInputs { mut files, dsos, mut file_indices, dso_indices } =
         population.materialize(storage, &live, pre.as_ref())?;
+    if !lazy.is_empty() {
+        files.par_iter().zip(&file_indices).for_each(|(&object, &input)| {
+            if lazy[input] {
+                analyze(input, object);
+            } else if let Some(pipeline) = gc_pipeline.as_ref() {
+                pipeline.fill(storage, cache, input, object);
+            }
+        });
+    }
     bald_elf_archive_patch::record_members(storage, cache, &mut files);
     if retained == 0 {
         extracted.resize(live.len(), 0u32);

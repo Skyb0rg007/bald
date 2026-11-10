@@ -16,7 +16,6 @@ pub struct WhyLiveOptions<'a> {
 #[derive(Clone, Copy)]
 pub struct IcfOptions<'a> {
     pub binding: bald_layout_dyn_common::binding::BindingPolicy<'a>,
-    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub merge_prescan: Option<&'a bald_layout_bin_merge_dedup::Prescanned<'a>>,
     pub prescan: Option<&'a bald_layout_bin_classify::PreClass<'a>>,
     pub stats: bool,
@@ -157,10 +156,8 @@ fn compute_icf(
         })
         .collect::<rustc_hash::FxHashSet<_>>();
     let exported = exported_sections(options, files, resolution);
-    let reuse = options.reuse;
     let policy = bald_icf::AddressPolicy {
         binding: options.binding,
-        reuse,
         merge_prescan: options.merge_prescan,
         keep_unique: &keep_unique,
         exported: &exported,
@@ -171,13 +168,6 @@ fn compute_icf(
         prescan: options.prescan,
     };
     let folds = bald_icf::compute(files, discarded, resolution, mode, arch, &policy)?;
-    if let Some(reuse) = reuse {
-        reuse.save();
-        if options.stats {
-            reuse.report_phase("icf-candidates");
-            reuse.report_plans();
-        }
-    }
     if options.print_sections {
         report_icf(files, &folds, options.binding.lld);
     }

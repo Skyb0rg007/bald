@@ -1,0 +1,18 @@
+[package]
+name = "bald-build-id-ledger"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-cache-io = { path = "../bald-input-cache-io" }
+bald-output-digest = { path = "../bald-output-digest" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

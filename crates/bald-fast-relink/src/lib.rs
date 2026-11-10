@@ -4,7 +4,7 @@ use anyhow::Result;
 use bald_fast_relink_commit as commit;
 use bald_input_cache_state::CacheCommit;
 use bald_output_io::OutputTransaction;
-use bald_output_patch::patch_output_mode;
+use bald_output_patch::patch_output_beside;
 use bald_timing::Timer;
 
 use bald_fast_relink_plan::FastVerdict;
@@ -60,7 +60,8 @@ pub fn complete_fast_relink_mode(
         }
         FastVerdict::Patch(plan) => {
             // Published before the cache commit stats the output by name.
-            let patched = patch_output_mode(output_path, &plan.output, output_transaction, mode)
+            let beside = cache.read().cache_path();
+            let patched = patch_output_beside(output_path, &plan.output, output_transaction, mode, beside)
                 .and_then(|dirty| output_transaction.publish().map(|()| dirty));
             if patched.is_err() {
                 // Staged and possibly torn: a full link starts it afresh.

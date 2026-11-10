@@ -125,9 +125,9 @@ fn icf_matches_unwind_rules_with_unsorted_relocations() {
         }
         for threads in [1, 4] {
             let cache = t.path(&format!("icf-{reversed}-{threads}.cache"));
-            for (attempt, cached) in [false, true, true].into_iter().enumerate() {
+            for cached in [false, true, true] {
                 let image = t.path("icf.out");
-                let linked = output_ok(
+                output_ok(
                     Command::new(bald_test_support_base::bald_executable())
                         .env("BALD_CACHE", if cached { cache.as_path() } else { Path::new("0") })
                         .args([
@@ -144,16 +144,6 @@ fn icf_matches_unwind_rules_with_unsorted_relocations() {
                         .arg(&image),
                     "link ICF unwind ordering regression",
                 );
-                if attempt == 2 {
-                    let stderr = String::from_utf8_lossy(&linked.stderr);
-                    let line = stderr
-                        .lines()
-                        .find(|line| line.contains("incremental icf-candidates:"))
-                        .unwrap_or_else(|| panic!("missing ICF cache metrics: {stderr}"));
-                    let reused: usize =
-                        line.split_once("reused ").unwrap().1.split_whitespace().next().unwrap().parse().unwrap();
-                    assert!(reused > 0, "{line}");
-                }
                 assert_eq!(run(&image).status.code(), Some(42));
                 let pointers = read_at_va(&image, sym_addr(&image, "probes"), 32);
                 let addresses: Vec<_> =

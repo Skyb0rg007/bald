@@ -218,9 +218,29 @@ mod tests {
 /// `data` must be a live writable shared file mapping, starting on a page
 /// boundary. All writers to the first `count` complete digest chunks must
 /// have joined. No advice may extend into any concurrent writer's range.
-pub unsafe fn digest_mapped_prefix(data: &[u8], count: usize, discard: bool) -> Vec<bald_output_digest::DigestPartial> {
+pub unsafe fn digest_mapped_prefix(
+    data: &[u8],
+    count: usize,
+    discard: bool,
+    zero: &[usize],
+) -> Vec<bald_output_digest::DigestPartial> {
+    // A chunk of `zero` (ascending) is a hole no writer filled: hash zeros
+    // rather than fault its pages in.
+    let partial = |index: usize, bytes: &[u8]| {
+        if zero.binary_search(&index).is_ok() {
+            debug_assert!(bytes.iter().all(|&byte| byte == 0));
+            bald_output_digest::digest_zero_chunk(index)
+        } else {
+            bald_output_digest::digest_chunk_partial(index, bytes)
+        }
+    };
     if !discard {
-        return bald_output_digest::digest_partials(data, 0, count);
+        let chunk = bald_output_digest::DIGEST_CHUNK;
+        return data[..(count * chunk).min(data.len())]
+            .par_chunks(chunk)
+            .enumerate()
+            .map(|(index, bytes)| partial(index, bytes))
+            .collect();
     }
     #[cfg(target_os = "linux")]
     {
@@ -234,7 +254,7 @@ pub unsafe fn digest_mapped_prefix(data: &[u8], count: usize, discard: bool) -> 
                 let partials = bytes
                     .chunks(chunk)
                     .enumerate()
-                    .map(|(index, bytes)| bald_output_digest::digest_chunk_partial(batch * GROUP + index, bytes))
+                    .map(|(index, bytes)| partial(batch * GROUP + index, bytes))
                     .collect();
                 // SAFETY: the caller proved this completed shared-file prefix;
                 // groups are page-aligned and do not overlap other groups.
@@ -253,6 +273,25 @@ pub unsafe fn digest_mapped_prefix(data: &[u8], count: usize, discard: bool) -> 
 #[cfg(all(test, target_os = "linux"))]
 mod digest_discard_tests {
     #[test]
+    fn hole_chunks_digest_as_the_zeros_they_read() {
+        let chunk = bald_output_digest::DIGEST_CHUNK;
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(6 * chunk as u64).unwrap();
+        // SAFETY: the private test owns this sized file and its only mapping.
+        let mut map = unsafe { memmap2::MmapMut::map_mut(file.as_file()) }.unwrap();
+        map[..chunk + 5].fill(7);
+        map[5 * chunk - 3..].fill(9);
+        let reference = bald_output_digest::digest_partials(&map, 0, 6);
+        let zero = bald_output_digest::whole_chunks(&[(chunk as u64 + 5, 5 * chunk as u64 - 3)], 6);
+        assert_eq!(zero, [2, 3]);
+        for discard in [false, true] {
+            // SAFETY: completed shared-file prefix; no other writer exists.
+            assert_eq!(unsafe { super::digest_mapped_prefix(&map, 6, discard, &zero) }, reference);
+        }
+        assert_eq!(bald_output_digest::whole_chunks(&[(0, 9 * chunk as u64)], 6), [0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
     fn shared_bytes_tail_and_later_header_patch_survive_discard() {
         let prefix = 17;
         let len = prefix * bald_output_digest::DIGEST_CHUNK + 257;
@@ -267,7 +306,7 @@ mod digest_discard_tests {
             let pool = rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap();
             let seen = pool.install(|| {
                 // SAFETY: completed shared-file prefix; no other writer exists.
-                unsafe { super::digest_mapped_prefix(&map, prefix, true) }
+                unsafe { super::digest_mapped_prefix(&map, prefix, true, &[]) }
             });
             assert_eq!(seen, reference);
             assert_eq!(&*map, expected);

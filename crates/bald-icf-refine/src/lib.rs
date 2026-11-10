@@ -5,12 +5,11 @@ use bald_icf_types::{Cand, FdeRef, fde_identity_end, h};
 use bald_icf_unwind::FdeIndex;
 use bald_input_types::{FileRef, ObjectFile, SectionId};
 
-pub fn refine_classes_reusing(
+pub fn refine_classes(
     files: &[FileRef],
     fde_indexes: &[Option<FdeIndex>],
     candidates: &[Option<Cand>],
     arch: Arch,
-    reuse: Option<&bald_relink_reuse::Session>,
     target_context: &TargetContext,
 ) -> Vec<u32> {
     // First compare actual bytes, relocation metadata and stable targets.
@@ -24,7 +23,7 @@ pub fn refine_classes_reusing(
                 _ => false,
             }
     };
-    let (initial, _) = if reuse.is_none() && candidates.len() >= 65_536 {
+    let (initial, _) = if candidates.len() >= 65_536 {
         bald_icf_initial::partition(candidates.len(), hash, equal)
     } else {
         bald_icf_partition::partition(candidates.len(), hash, equal)
@@ -35,11 +34,10 @@ pub fn refine_classes_reusing(
     // Initial equality already verifies code, CFI/LSDA and every static
     // target exactly. Without candidate edges, none of those answers can
     // change as classes split, so refinement would repeat the same proof.
-    // Retained sessions still run their normal component reporting path.
-    if reuse.is_none() && !(0..candidates.len()).any(|i| dependencies(i).next().is_some()) {
+    if !(0..candidates.len()).any(|i| dependencies(i).next().is_some()) {
         return initial;
     }
-    bald_icf_partition::retained::refine(
+    bald_icf_partition::refine_classes(
         initial,
         dependencies,
         |i, classes| {
@@ -56,8 +54,6 @@ pub fn refine_classes_reusing(
             }),
             _ => a == b,
         },
-        reuse,
-        "elf-icf-components",
     )
 }
 
