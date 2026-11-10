@@ -200,3 +200,94 @@ fn a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links() {
         assert_eq!(exit_code(&exe), Some(46), "{mode:?}: LLD 23 exits 46");
     }
 }
+
+/// Assembles `source` for `triple` with LLVM MC.
+fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
+    let src = dir.join(format!("{name}.s"));
+    std::fs::write(&src, source).unwrap();
+    let obj = dir.join(format!("{name}.o"));
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", triple])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    obj
+}
+
+/// Severity: wrong-output (category A: the program crashes).
+///
+/// Reference rule: GNU ld 2.44's lazy-binding sparc64 scripts (`elf64_sparc`,
+/// non-PIE, PIE, static and shared) end the RELRO region
+/// (`. = DATA_SEGMENT_RELRO_END (0, .);`) *before* `.got`, so a section
+/// `INSERT`ed after `.got` stays writable: for `SECTIONS { .w : {
+/// KEEP(*(.wtab)) } } INSERT AFTER .got;` GNU's PT_GNU_RELRO ends at `.got`
+/// and glibc 2.39 programs (static, PIE, non-PIE) that store into `.w` print
+/// `5 13` under qemu-sparc64.
+///
+/// Repro: bald as `ld` (no `-z now`) ends PT_GNU_RELRO after `.got` and the
+/// inserted `.w` (here `.w` at 0x103fe0, RELRO 0x103fd0..0x104000), so the
+/// loader's `mprotect` of the RELRO pages makes `.w` read-only and the store
+/// segfaults (all three glibc output kinds). This is the sparc64 case of
+/// A34-INSERTRUN-07, whose repair (`insert_relro` in
+/// `crates/bald-layout-builtin-segments/src/lib.rs`, `!arch.is_arm()`) covers
+/// only ARM's script; sparc64's scripts have the same RELRO end before
+/// `.got`. The test checks the loader-visible range on an assembler-only
+/// program: `.w` must not lie in [align_down(p_vaddr), align_down(p_vaddr +
+/// p_memsz)) for sparc64's 8 KiB pages.
+///
+/// Offender: GNU-mode INSERT RELRO end for sparc64
+/// (`crates/bald-layout-builtin-segments/src/lib.rs` `insert_relro`).
+#[test]
+fn a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable() {
+    if !have("llvm-mc") || !have("readelf") {
+        return;
+    }
+    let dir = scratch("04");
+    let obj = llvm_mc(
+        &dir,
+        "sparc64-linux-gnu",
+        "s",
+        ".globl _start\n.text\n_start:\n  sethi %hi(_GLOBAL_OFFSET_TABLE_-4), %l7\n  rd %pc, %o7\n\
+         add %l7, %lo(_GLOBAL_OFFSET_TABLE_+4), %l7\n  add %l7, %o7, %l7\n  sethi %gdop_hix22(wtab), %o0\n\
+         xor %o0, %gdop_lox10(wtab), %o0\n  ldx [%l7 + %o0], %o0, %gdop(wtab)\n  mov 1, %g1\n  ta 0x6d\n\
+         .section .data.rel.ro,\"aw\"\n.xword 1\n.section .wtab,\"aw\"\n.globl wtab\nwtab: .xword 1, 2, 3, 4\n\
+         .data\n.xword 5\n",
+    );
+    std::fs::write(dir.join("w.ld"), "SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got;\n").unwrap();
+    let o = obj.to_str().unwrap();
+    for mode in [&["-static"][..], &[][..]] {
+        let args: Vec<&str> = mode.iter().copied().chain([o, "-T", "w.ld"]).collect();
+        let image = link(&dir, "ld", &args).unwrap();
+        let readelf = |flag: &str| {
+            let out = Command::new("readelf").arg(flag).arg(&image).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let hex = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+        let segments = readelf("-lW");
+        let relro: Vec<_> = segments
+            .lines()
+            .find(|l| l.trim_start().starts_with("GNU_RELRO"))
+            .expect("PT_GNU_RELRO")
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        let (start, end) = (hex(&relro[2]), hex(&relro[2]) + hex(&relro[5]));
+        let sections = readelf("-SW");
+        let w = sections
+            .lines()
+            .find_map(|l| {
+                let f: Vec<_> = l.split_whitespace().collect();
+                let at = f.iter().position(|x| *x == ".w")?;
+                Some(hex(f[at + 2]))
+            })
+            .expect(".w");
+        let (lo, hi) = (start & !0x1fff, end & !0x1fff);
+        assert!(
+            !(lo..hi).contains(&w),
+            "{mode:?}: .w at {w:#x} is inside the protected RELRO pages [{lo:#x}, {hi:#x}) (PT_GNU_RELRO {start:#x}..{end:#x})"
+        );
+    }
+}
