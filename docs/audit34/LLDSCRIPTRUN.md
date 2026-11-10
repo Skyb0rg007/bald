@@ -46,7 +46,8 @@ layout), bald run as `ld.lld`.
 | ID | Title | Cat | Offender | Test | Status |
 |---|---|---|---|---|---|
 | A34-LLDSCRIPTRUN-01 | PHDRS: an empty aligned `.tdata` (only a symbol) before `.tbss`, both `:data :tls`, gives the RW PT_LOAD p_filesz 0x40 > p_memsz 0x8: Linux refuses the image (SIGSEGV before the first instruction); LLD sizes it to the last member (memsz 0x48) | A | `crates/bald-layout-script-phdr/src/lib.rs` LLD PT_LOAD extents (filesz to the last member's offset, memsz without `.tbss` / the empty `.tdata`) | `crates/bald/tests/audit34_lldscriptrun.rs::a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz` | failing |
-| A34-LLDSCRIPTRUN-02 | an output section holding only an unused `PROVIDE` and an `ALIGN` (`.kset : ALIGN(8) { PROVIDE(__start_k = .); }`) between two read-only sections splits the R PT_LOAD; both halves map the same virtual page from different file pages, so the program reads the wrong `.rodata` bytes (a C++ library's exception `what()` came out empty); LLD drops the section and keeps one LOAD | A | `crates/bald-layout-script-segments/src/lld.rs` `header_loads_prepared`/`absent` and the LOAD split in `layout_retained` | `crates/bald/tests/audit34_lldscriptrun.rs::a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page` | failing |
+| A34-LLDSCRIPTRUN-02 | an output section holding only an unused `PROVIDE` and an `ALIGN` (`.kset : ALIGN(8) { PROVIDE(__start_k = .); }`) between two read-only sections splits the R PT_LOAD; both halves map the same virtual page from different file pages, so the program reads the wrong `.rodata` bytes (a C++ library's exception `what()` came out empty); LLD drops the section and keeps one LOAD. Second manifestation: with `--no-rosegment` an empty GNU-style `.preinit_array : { PROVIDE_HIDDEN(__preinit_array_start = .); KEEP(*(.preinit_array)) PROVIDE_HIDDEN(...); }` after `. = ALIGN(CONSTANT(MAXPAGESIZE)) + (. & ...)` stretches the R E LOAD of a C++ shared library over the next page, which the RW LOAD also maps: glibc refuses `dlopen`/`DT_NEEDED` ("ELF load command address/offset not page-aligned"; LLD's library loads) | A | `crates/bald-layout-script-segments/src/lld.rs` `header_loads_prepared`/`absent` and the LOAD split in `layout_retained` | `crates/bald/tests/audit34_lldscriptrun.rs::a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page` | failing |
+| A34-LLDSCRIPTRUN-03 | ARM: `.ARM.exidx : { *(.ARM.exidx*) }` then `/DISCARD/ : { *(.exit.text) }` is refused ("sh_link of section `.ARM.exidx` points to discarded section `.exit.text`", both personalities); LLD 23 and GNU ld 2.44/2.42 drop the unwind index with its code and the program exits 7 | D | `crates/bald-layout-input-placement/src/lib.rs` `place` (the `__patchable_function_entries` refusal rule applied to `SHT_ARM_EXIDX`) | `crates/bald/tests/audit34_lldscriptrun.rs::a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped` | failing |
 
 ## Not filed
 
@@ -55,8 +56,9 @@ layout), bald run as `ld.lld`.
   `> region` (LLD refuses the syntax) or in PHDRS mode (LLD: overlapping
   file ranges); `-z separate-code` / `separate-loadable-segments` with a
   script placing writable `.init_array` on the page after `.rodata` (LLD's
-  file pages disagree, both linkers' programs read zeros); aligned
-  `.tdata ALIGN(64)` in `> RAM AT> ROM` (LLD's `.tdata` and `.fast` LMAs
+  file pages disagree, both linkers' programs read zeros); a
+  `.tdata` whose address is padded for alignment in `> RAM AT> ROM`
+  followed by a section `> RAM2 AT> ROM` (LLD's `.tdata` and `.fast` LMAs
   overlap and its program reads a wrong TLS value; bald refuses the link
   with an LMA-overlap error, which is the safer outcome); static glibc
   programs whose script has `PROVIDE_HIDDEN(__rela_iplt_start = .)` in

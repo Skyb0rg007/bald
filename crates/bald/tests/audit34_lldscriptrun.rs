@@ -175,3 +175,41 @@ fn a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page()
     let exe = link(&dir, script, &[obj], &[], "provide_only").unwrap();
     assert_eq!(run(&exe, None), (Some(7), "ok\n".to_owned()));
 }
+
+/// Severity: valid link refused (category D).
+/// Reference: LLD 23 (and GNU ld 2.44 / 2.42) drop an ARM `.ARM.exidx.*`
+/// unwind index together with the code section it describes (`sh_link`)
+/// when the script discards that code: the firmware/kernel-style script
+/// below (`.ARM.exidx : { *(.ARM.exidx*) }` followed by `/DISCARD/ : {
+/// *(.exit.text) }`) links and the program exits 7 under qemu-arm.
+/// Repro: `ld.lld -T s.ld a.o` for an ARM object with `.exit.text` (any
+/// function compiled by clang/gcc gets an `.ARM.exidx.exit.text` entry,
+/// `.cantunwind` included): bald fails "sh_link of section `.ARM.exidx`
+/// points to discarded section `.exit.text`" (as `ld` too, naming
+/// `.ARM.exidx.exit.text`). Found with kernel-style scripts on ARM and
+/// Thumb-2 (`/DISCARD/ : { *(.exit.text) *(.discard) }`). The rule bald
+/// implements comes from SHF_LINK_ORDER metadata such as
+/// `__patchable_function_entries`, which LLD does refuse after an earlier
+/// placing description; ARM unwind indexes are not refused.
+/// Offender: `crates/bald-layout-input-placement/src/lib.rs` `place`
+/// (`discarded_later` / GNU branch applied to `SHT_ARM_EXIDX`).
+#[test]
+fn a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped() {
+    if !have("llvm-mc") || !have("qemu-arm-static") {
+        return;
+    }
+    let dir = scratch("03");
+    let obj = asm(
+        &dir,
+        "armv7a-linux-gnueabihf",
+        "a",
+        ".syntax unified\n.arm\n.text\n.globl _start\n.type _start,%function\n_start:\n.fnstart\n\
+         \x20 mov r0, #7\n  mov r7, #1\n  svc #0\n.cantunwind\n.fnend\n\
+         .section .exit.text,\"ax\",%progbits\n.globl exit_fn\n.type exit_fn,%function\nexit_fn:\n\
+         .fnstart\n  bx lr\n.cantunwind\n.fnend\n",
+    );
+    let script = "SECTIONS {\n  . = 0x400000 + SIZEOF_HEADERS;\n  .text : { *(.text) }\n\
+        \x20 . = ALIGN(0x10000);\n  .ARM.exidx : { *(.ARM.exidx*) }\n  /DISCARD/ : { *(.exit.text) }\n}\n";
+    let exe = link(&dir, script, &[obj], &[], "exidx").unwrap();
+    assert_eq!(run(&exe, Some("qemu-arm-static")), (Some(7), String::new()));
+}
