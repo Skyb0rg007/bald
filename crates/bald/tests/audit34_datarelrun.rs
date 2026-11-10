@@ -167,37 +167,115 @@ fn gnu_ppc64_shared_notext_readonly_pc_relative_word_to_a_preemptible_symbol_lin
         return;
     }
     let dir = scratch("ppc64-notext-rel64");
-    let data = llvm_mc(
-        &dir,
-        "powerpc64le-linux-gnu",
-        "data",
-        ".data\n.globl g_data\n.type g_data,@object\n.size g_data,8\ng_data: .quad 7\n",
+    for (triple, abi) in [("powerpc64le-linux-gnu", 2), ("powerpc64-linux-gnu", 2), ("powerpc64-linux-gnu", 1)] {
+        let data = llvm_mc(
+            &dir,
+            triple,
+            "data",
+            &format!(
+                ".abiversion {abi}\n.data\n.globl g_data\n.type g_data,@object\n.size g_data,8\ng_data: .quad 7\n"
+            ),
+        );
+        let words = llvm_mc(
+            &dir,
+            triple,
+            "words",
+            &format!(
+                ".abiversion {abi}\n.section .rodata,\"a\",@progbits\n.p2align 3\n.globl w\n.type w,@object\n.size w,12\nw: .quad g_data - .\n.long g_data - .\n"
+            ),
+        );
+        let bin = driver_dir(&dir, "ld");
+        run(
+            Command::new(bin.join("ld"))
+                .current_dir(&dir)
+                .args(["-shared", "-z", "notext", "-soname", "libw.so", "-o", "libw.so"])
+                .arg(&words)
+                .arg(&data),
+            "GNU ppc64 read-only PC-relative words",
+        );
+        let image = dir.join("libw.so");
+        let relocs = run(Command::new("readelf").args(["-rW"]).arg(&image), "readelf");
+        let relocs = String::from_utf8_lossy(&relocs.stdout);
+        assert!(
+            relocs.lines().any(|l| l.contains("R_PPC64_REL64") && l.contains("g_data"))
+                && relocs.lines().any(|l| l.contains("R_PPC64_REL32") && l.contains("g_data")),
+            "{triple} ABI{abi}: expected dynamic REL64/REL32 records against g_data:\n{relocs}"
+        );
+        let dynamic = run(Command::new("readelf").args(["-dW"]).arg(&image), "dynamic tags");
+        assert!(String::from_utf8_lossy(&dynamic.stdout).contains("TEXTREL"));
+        if triple == "powerpc64le-linux-gnu" {
+            ppc64_pc_relative_runtime(&dir, &bin, &image);
+            let lld = driver_dir(&dir, "ld.lld");
+            let out = Command::new(lld.join("ld.lld"))
+                .current_dir(&dir)
+                .env("BALD_CACHE", "0")
+                .args(["-shared", "-z", "notext", "-o", "lld.so"])
+                .arg(&words)
+                .arg(&data)
+                .output()
+                .unwrap();
+            assert!(!out.status.success(), "ld.lld must keep refusing preemptible PC-relative words");
+        }
+    }
+}
+
+fn ppc64_pc_relative_runtime(dir: &Path, bin: &Path, image: &Path) {
+    let sysroot = std::env::var_os("BALD_A34_SYSROOT_PPC64LE")
+        .map_or_else(|| PathBuf::from("/usr/powerpc64le-linux-gnu"), PathBuf::from);
+    if !sysroot.join("lib64/ld64.so.2").exists() || !have("qemu-ppc64le-static") || !have("clang") {
+        println!("not run: ppc64le loader, qemu or clang missing (dynamic records checked)");
+        return;
+    }
+    write(
+        dir,
+        "check.c",
+        r#"extern long g_data;
+extern char w[];
+void check(void) {
+  long d64 = (unsigned long)&g_data - (unsigned long)w;
+  int d32 = (unsigned long)&g_data - (unsigned long)(w + 8);
+  register long code __asm__("r3") = *(long *)w == d64 && *(int *)(w + 8) == d32 && g_data == 7 ? 42 : 1;
+  register long call __asm__("r0") = 1;
+  __asm__ volatile ("sc" : : "r"(call), "r"(code) : "memory");
+  __builtin_unreachable();
+}
+"#,
     );
-    let words = llvm_mc(
-        &dir,
-        "powerpc64le-linux-gnu",
-        "words",
-        ".section .rodata,\"a\",@progbits\n.globl w\n.type w,@object\n.size w,12\nw: .quad g_data - .\n.long g_data - .\n",
+    run(
+        Command::new("clang").current_dir(dir).args([
+            "--target=powerpc64le-linux-gnu",
+            "-O1",
+            "-fPIC",
+            "-ffreestanding",
+            "-fno-stack-protector",
+            "-c",
+            "check.c",
+            "-o",
+            "check.o",
+        ]),
+        "compile runtime check",
     );
-    let bin = driver_dir(&dir, "ld");
-    let out = Command::new(bin.join("ld"))
-        .current_dir(&dir)
-        .env("BALD_CACHE", "0")
-        .args(["-shared", "-z", "notext", "-o", "libw.so"])
-        .arg(&words)
-        .arg(&data)
+    let start = llvm_mc(
+        dir,
+        "powerpc64le-linux-gnu",
+        "start",
+        ".abiversion 2\n.text\n.globl _start\n_start:\n bl 1f\n1: mflr 12\n addis 12,12,(check-1b)@ha\n addi 12,12,(check-1b)@l\n mtctr 12\n bctr\n",
+    );
+    run(
+        Command::new(bin.join("ld"))
+            .current_dir(dir)
+            .args(["-dynamic-linker", "/lib64/ld64.so.2", "check.o"])
+            .arg(&start)
+            .arg(image)
+            .args(["-o", "check"]),
+        "link runtime check",
+    );
+    let out = Command::new("qemu-ppc64le-static")
+        .arg("-L")
+        .arg(&sysroot)
+        .env("LD_LIBRARY_PATH", dir)
+        .arg(dir.join("check"))
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "GNU ld 2.44 links this -z notext library (dynamic R_PPC64_REL64/REL32 text relocations); bald refuses:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let relocs = run(Command::new("readelf").args(["-rW"]).arg(dir.join("libw.so")), "readelf");
-    let relocs = String::from_utf8_lossy(&relocs.stdout);
-    assert!(
-        relocs.lines().any(|l| l.contains("R_PPC64_REL64") && l.contains("g_data"))
-            && relocs.lines().any(|l| l.contains("R_PPC64_REL32") && l.contains("g_data")),
-        "expected dynamic R_PPC64_REL64 and R_PPC64_REL32 records against g_data, as GNU ld 2.44 writes:\n{relocs}"
-    );
+    assert_eq!(out.status.code(), Some(42), "{}", String::from_utf8_lossy(&out.stderr));
 }

@@ -589,13 +589,13 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 s.not_absolute(name)?;
                 out.import_if(s.interposable(), ImportKind::PltCall);
             }
-            // GNU ld leaves writable PC-relative words to the loader in
-            // PIC output, including functions and undefined weak symbols.
+            // GNU ld leaves writable PC-relative words (and read-only words
+            // under -z notext) to the loader in PIC output, including functions and undefined weak symbols.
             // Protected definitions bind relative fields locally.
             // A non-PIC executable retains its existing data-only rule.
             R_PPC64_REL32 | R_PPC64_REL64
                 if !s.cx.common.lld
-                    && s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0
+                    && (s.cx.obj.sections[s.shndx].sh_flags & SHF_WRITE != 0 || s.cx.common.notext_words)
                     && s.flags() & bald_reloc_scan::GF_RELAXABLE == 0
                     && let Some(global) = s.interposable()
                     && (s.cx.common.pic
