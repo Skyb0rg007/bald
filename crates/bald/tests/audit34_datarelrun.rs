@@ -105,29 +105,29 @@ int main(void) {
         Command::new("gcc").current_dir(&dir).args([b.as_str(), "-fuse-ld=lld", "-shared", "-o", "libx.so", "lib.o"]),
         "link lib",
     );
-    run(
-        Command::new("gcc").current_dir(&dir).args([
-            b.as_str(),
-            "-fuse-ld=lld",
-            "-pie",
-            "-Wl,-z,notext",
-            "-o",
-            "t",
-            "main.o",
-            "tab.o",
-            "pc.o",
-            "libx.so",
-        ]),
-        "link pie",
-    );
-    let out = Command::new(dir.join("t")).env("LD_LIBRARY_PATH", &dir).output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && stdout.starts_with("OK OK") && stdout.contains("call 51"),
-        "read-only pointer words in a -z notext PIE hold the wrong addresses \
-         (LLD 23: `OK OK` / `call 51`): {stdout}{:?}",
-        out.status
-    );
+    for (name, flavor, extra) in [
+        ("plain", "ld.lld", &[][..]),
+        ("relr", "ld.lld", &["-Wl,-z,pack-relative-relocs"][..]),
+        ("applied", "ld.lld", &["-Wl,--apply-dynamic-relocs"][..]),
+    ] {
+        let driver = driver_dir(&dir, flavor);
+        let mut command = Command::new("gcc");
+        command.current_dir(&dir).arg(format!("-B{}", driver.display()));
+        if flavor == "ld.lld" {
+            command.arg("-fuse-ld=lld");
+        }
+        command.args(["-pie", "-Wl,-z,notext", "-o", name, "main.o", "tab.o", "pc.o", "libx.so"]);
+        command.args(extra);
+        run(&mut command, &format!("link {name} pie"));
+        let out = Command::new(dir.join(name)).env("LD_LIBRARY_PATH", &dir).output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.starts_with("OK OK") && stdout.contains("call 51"),
+            "{name}: read-only pointer words in a -z notext PIE hold the wrong addresses \
+             (LLD 23: `OK OK` / `call 51`): {stdout}{:?}",
+            out.status
+        );
+    }
 }
 
 fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
