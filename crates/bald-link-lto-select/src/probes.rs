@@ -1,5 +1,6 @@
-//! GNU claims IR while checking archive members for COMMON upgrades, even
-//! when the definition itself fails BFD's native strong-data check.
+//! GNU claims GCC IR while checking archive members for COMMON upgrades.
+//! LLVM weak/common providers remain optional, including reconstructed summaries.
+use bald_input_scan::is_bitcode;
 use bald_input_types::{LazySym, RawInput};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::Ordering;
@@ -8,7 +9,7 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
     // Ordinary all-strong IR archives need no additional native-symbol walk.
     if !raw.iter().zip(live).any(|(unit, live)| {
         !live
-            && matches!(unit, RawInput::Lto(unit) if unit.lazy && unit.syms.is_some_and(|symbols|
+            && matches!(unit, RawInput::Lto(unit) if unit.lazy && !is_bitcode(unit.data) && unit.syms.is_some_and(|symbols|
             symbols.iter().any(|symbol| matches!(symbol, LazySym::Def(_) | LazySym::Common(_)))))
     }) {
         return FxHashSet::default();
@@ -35,6 +36,7 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
         if !live {
             if let RawInput::Lto(unit) = unit
                 && unit.lazy
+                && !is_bitcode(unit.data)
                 && !already_claimed(unit)
                 && unit.syms.is_some_and(|symbols| {
                     symbols.iter().any(|symbol| match symbol {
@@ -73,6 +75,7 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
         if let RawInput::Lto(unit) = unit
             && !live[index]
             && unit.lazy
+            && !is_bitcode(unit.data)
             && !already_claimed(unit)
             && unit.grouped.load(Ordering::Relaxed)
             && unit.syms.is_some_and(|symbols| {

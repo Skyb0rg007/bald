@@ -7,6 +7,7 @@ use bald_error::implementation::anyhow_context_message as context_error;
 use bald_llvm_lto::Session;
 use bald_llvm_lto::is_bitcode;
 use bald_llvm_lto_types::ModuleMetadata;
+use bald_pe_command_symbols::lto::Wrap;
 use bald_pe_command_symbols::summary::object as summary_object;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -44,23 +45,18 @@ pub struct Lto<'ctx, 'link> {
     output: PathBuf,
     emitted: Option<bald_pe_lto_support::emit::Files>,
 }
-/// `--wrap` as it applies to bitcode: the summaries' undefined references
-/// are renamed as an object's are, the names stay out of internalisation
-/// (and all three names linker-redefined, as lld-link keeps
-/// them), and the generated objects are renamed, references bound to a
-/// wrapped definition included.
-#[derive(Default)]
-struct Wrap {
-    renames: FxHashMap<Vec<u8>, Vec<u8>>,
-    definitions: FxHashMap<Vec<u8>, Vec<u8>>,
-    visible: Vec<String>,
-}
 impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn gnu_ld(&self) -> bool {
         self.comdats.gnu_ld
     }
     pub fn is_generated(&self, data: &[u8]) -> bool {
         self.generated_data.contains(&(data.as_ptr() as usize))
+    }
+    pub fn wrapped_aliases(&self) -> Option<bald_pe_command_symbols::lto::GeneratedAliases<'_>> {
+        (!self.wrap.visible.is_empty()).then_some(bald_pe_command_symbols::lto::GeneratedAliases {
+            generated: &self.generated_data,
+            definitions: &self.wrap.strong,
+        })
     }
     pub fn is_summary(&self, data: &[u8]) -> bool {
         self.summaries.contains_key(&(data.as_ptr() as usize))
@@ -219,19 +215,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     }
     /// The link's `--wrap` names; `i386` decorates them.
     pub fn with_wrap(mut self, wrap: &[String], i386: bool) -> Self {
-        let prefix = if i386 { "_" } else { "" };
-        self.wrap = Wrap {
-            renames: bald_pe_command_symbols::import_wrap::renames(wrap, i386, !self.comdats.gnu_ld),
-            definitions: bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386),
-            visible: wrap
-                .iter()
-                .flat_map(|name| ["", "__wrap_", "__real_"].map(|kind| format!("{prefix}{kind}{name}")))
-                .collect(),
-        };
+        self.wrap = Wrap::new(wrap, i386, self.comdats.gnu_ld);
         self
     }
-    /// The link's inputs, archives included, for choosing libLTO when the
-    /// link names none: it must read their newest bitcode.
+    /// Inputs, archives included, select libLTO when none was named.
     pub fn with_inputs(mut self, inputs: &[&'link [u8]]) -> Self {
         if self.library.is_none() {
             self.link_inputs = inputs.to_vec();
@@ -442,8 +429,6 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         if !added && (self.selected.is_empty() || self.selected_native == native_ids) {
             return Ok(None);
         }
-        // Backend libcalls can extract a native archive member after codegen.
-        // Its COMDATs may displace IR that callers previously inlined.
         self.selected_native = native_ids;
         if roots.filter.lld && !unresolved.1 {
             let mut weak_undefined = rustc_hash::FxHashSet::default();
@@ -537,6 +522,11 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         ensure!(objects.iter().all(|o| o.header.machine == machine), "incompatible machine types in PE LTO link");
         let modules: Vec<_> = self.selected.iter().map(|key| &self.inputs[key].bitcode).collect();
         let session = self.session.as_ref().unwrap();
+        if !self.wrap.visible.is_empty() {
+            for module in &modules {
+                self.wrap.strong.note(&self.wrap.visible, &module.metadata(session)?.symbols);
+            }
+        }
         let options = bald_llvm_lto_types::CompileOptions {
             threads: self.tuning.threads(rayon::current_num_threads()),
             cache_dir: self.cache.as_deref(),
@@ -581,9 +571,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             native_objects.iter().map(|object| native_positions[&(object.data.as_ptr() as usize)]).collect();
         let module_positions: Vec<_> =
             self.selected.iter().map(|key| module_positions.get(key).copied().unwrap_or(usize::MAX)).collect();
-        let bindings = bald_pe_lto_support::symbols::bindings(modules.iter().map(|input| input.metadata(session)))?;
         let mut generated = {
             let mut native = std::collections::BTreeSet::new();
+            let mut native_weak = Vec::new();
             for object in objects {
                 let address = object.data.as_ptr() as usize;
                 if self.summaries.contains_key(&address) || self.generated_data.contains(&address) {
@@ -595,19 +585,25 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                         || symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
                     {
                         let name = object.symbol_name(symbol);
+                        if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+                            native_weak.push(name);
+                        }
                         if !self.comdats.strong.ir_winners.contains(name) {
                             native.insert(std::str::from_utf8(name)?.to_owned());
                         }
                     }
                 }
             }
+            let bindings = bald_pe_lto_support::symbols::bindings(
+                modules.iter().map(|input| input.metadata(session)),
+                &module_positions,
+                native_weak.into_iter(),
+            )?;
+            if !bindings.strong_positions.is_empty() {
+                self.comdats.weak.select(&native_objects, &bindings, &native_positions)?;
+            }
             let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
-                self.comdats.select(
-                    &native_objects,
-                    probes,
-                    (&native_positions, &module_positions),
-                    (&bindings.weak, &bindings.strong),
-                )
+                self.comdats.select(&native_objects, probes, (&native_positions, &module_positions), &bindings)
             };
             compilation.compile_selected(
                 &worker,

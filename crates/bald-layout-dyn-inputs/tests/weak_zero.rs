@@ -15,12 +15,17 @@ fn pie_code_demands_override_got_but_data_demands_do_not() {
         .into_iter()
         .collect(),
     );
-    let mut flags = vec![GF_UNDEFINED_WEAK | GF_INTERPOSABLE; 3];
-    let mut imports = ids.clone();
-    direct_zero(&mut imports, &kinds, &mut flags, true, true);
-    assert_eq!(imports, vec![ids[1]]);
-    assert_eq!(flags[0], GF_UNDEFINED_WEAK);
-    assert_eq!(flags[2], GF_UNDEFINED_WEAK);
+    for publish in [false, true] {
+        let mut flags = vec![GF_UNDEFINED_WEAK | GF_INTERPOSABLE; 3];
+        let mut imports = ids.clone();
+        direct_zero(&mut imports, &kinds, &mut flags, true, publish);
+        // Explicit dynamic-undefined-weak publishes names even when their
+        // direct words settle locally. GOT-only data still interposes.
+        assert_eq!(imports, if publish { ids.clone() } else { vec![ids[1]] });
+        assert_eq!(flags[0], GF_UNDEFINED_WEAK);
+        assert_eq!(flags[1], GF_UNDEFINED_WEAK | GF_INTERPOSABLE);
+        assert_eq!(flags[2], GF_UNDEFINED_WEAK);
+    }
 }
 
 #[test]

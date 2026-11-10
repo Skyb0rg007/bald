@@ -100,7 +100,7 @@ fn aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs() {
         assert!(out.status.success(), "{flavor}: link failed: {}", String::from_utf8_lossy(&out.stderr));
         let sysroot = std::env::var_os("BALD_TEST_AARCH64_SYSROOT")
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/usr/aarch64-linux-gnu"));
+            .unwrap_or_else(|| bald_test_support_base::cross::sysroot_path("/usr/aarch64-linux-gnu"));
         if have("qemu-aarch64-static") && sysroot.join("lib/ld-linux-aarch64.so.1").exists() {
             let run = Command::new("qemu-aarch64-static")
                 .args(["-cpu", "max", "-L"])

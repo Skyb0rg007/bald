@@ -87,7 +87,12 @@ pub(super) fn targets(
         .collect()
 }
 
-pub(super) fn reaches(site: &Site<'_>, target: Option<Location>, sections: &SectionPlan<'_>) -> bool {
+pub(super) fn reaches_with_margin(
+    site: &Site<'_>,
+    target: Option<Location>,
+    sections: &SectionPlan<'_>,
+    margin: u64,
+) -> bool {
     let Some(target) = target else {
         return false;
     };
@@ -99,5 +104,13 @@ pub(super) fn reaches(site: &Site<'_>, target: Option<Location>, sections: &Sect
     let delta = i128::from(destination.off) + i128::from(target.value) + i128::from(site.addend())
         - i128::from(source.off)
         - i128::from(site.offset);
-    i64::try_from(delta).is_ok_and(|delta| arm64_branch_offset_fits(delta, site.bits))
+    i64::try_from(delta).is_ok_and(|delta| {
+        arm64_branch_offset_fits(delta, site.bits)
+            && i128::from(delta) >= -i128::from((1u64 << (site.bits - 1)).saturating_sub(margin))
+            && i128::from(delta) < i128::from((1u64 << (site.bits - 1)).saturating_sub(margin))
+    })
+}
+
+pub(super) fn reaches(site: &Site<'_>, target: Option<Location>, sections: &SectionPlan<'_>) -> bool {
+    reaches_with_margin(site, target, sections, 0)
 }

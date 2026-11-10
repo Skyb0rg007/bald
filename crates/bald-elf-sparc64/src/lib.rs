@@ -219,6 +219,7 @@ pub fn rtype_name(rtype: u32) -> String {
     ));
     let kind = r_type(rtype);
     match kind {
+        R_SPARC_WDISP10 => "R_SPARC_WDISP10".to_string(),
         R_SPARC_JMP_IREL => "R_SPARC_JMP_IREL".to_string(),
         R_SPARC_IRELATIVE => "R_SPARC_IRELATIVE".to_string(),
         _ => NAMES.get(kind as usize).map_or_else(|| format!("R_SPARC_<{kind}>"), str::to_string),

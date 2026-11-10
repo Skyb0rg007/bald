@@ -65,6 +65,10 @@ pub(crate) fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '
                 && {
                     let global = resolution.file_globals[job.section.file().index()][sym_idx - obj.first_global];
                     layout.global_flags[global.index()] & bald_reloc_scan::GF_RELAXABLE == 0
+                        && !(resolution.globals[global.index()].def.section().is_some_and(|origin| {
+                            layout.files[origin.file.index()].symbols[origin.sym.index()].sym_type()
+                                == bald_elf_types::STT_GNU_IFUNC
+                        }) && shared_dyn.is_some_and(|dynamic| dynamic.plt_addr(layout.outsecs, global).is_some()))
                 }
             {
                 unsafe { write32_at_off(dst, off, 0) };

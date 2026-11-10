@@ -12,6 +12,7 @@ use bald_layout_assign_state::{PreparedLayout, PreparedSymbols};
 use bald_layout_assign_symbols::prep::{GlobalPrep, missing_section};
 use bald_layout_assign_symbols::{PrefetchStage, discarded_special, section_sym_value};
 use bald_layout_placement::{DROPPED, Deletions, EH_FRAME_SEC, MERGE_SEC, symbol_section};
+use bald_layout_symbol_range::array_lookup_name;
 use bald_layout_types::CopyRelocation;
 use bald_parallel_write::prefetch_read;
 use bald_resolve_defsym::check_undefined_alias_target;
@@ -198,7 +199,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
     }
     fn linker_value(&self, mut name: &'a [u8]) -> Result<u64> {
         if let Some(at) = name.iter().position(|&byte| byte == b'@') {
-            // Quoted assignments spell literal names, not input versions.
             if let Some(&value) = self.symbols.script_syms.get(name) {
                 return Ok(value);
             }
@@ -233,8 +233,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .get(b".bss".as_slice())
                         .map(|id| &self.layout.sections.outsecs[*id])
                         .filter(|section| section.size != 0)
-                        // The alignment command lives inside .bss. A dropped
-                        // empty description leaves the outer cursor unchanged.
                         .map_or(self.prep.bss_start, |section| {
                             (section.addr + section.size).next_multiple_of(self.prep.arch.word_size())
                         });
@@ -277,6 +275,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 bald_layout_symbol_range::end_value(self.prep.image_end, self.prep.arch.word_size(), self.prep.gnu_end)
             }
             b"_GLOBAL_OFFSET_TABLE_" => self.layout.synthetic.got_base,
+            b"_PROCEDURE_LINKAGE_TABLE_" => self.bounds(b".plt", false).0,
             b"_TLS_MODULE_BASE_" => self.prep.module_base(self.shared, self.layout.synthetic.tls.as_ref()),
             b"__global_pointer$" => self.prep.gp_anchor,
             b".TOC." => {
@@ -391,7 +390,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 .filter(|_| !self.symbols.script_syms.contains_key(name))
                 .or_else(|| {
                     self.section_of_value(bald_layout_symbol_range::lookup_address(
-                        name,
+                        array_lookup_name(name, &self.layout.sections.outsecs),
                         value,
                         self.prep.image_end,
                         self.prep.arch.word_size(),
@@ -698,8 +697,6 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     listed = (!self.lld && global.strong_ref == Some(StrongReference::Forced))
                         || dynamic.metadata.dynsym_map.get(global_id).is_some()
                         || self.relocation_needed.get(global_index).copied() == Some(true);
-                    // Keep relocation values independent of the zero value
-                    // published for noncanonical imports in .dynsym.
                     if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
                         canonical = !dynamic.metadata.shared && dynamic.metadata.canonical_plts.contains(&global_id);
                         if canonical
@@ -773,6 +770,11 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
+                if global.name == b"_PROCEDURE_LINKAGE_TABLE_" && !self.symbols.by_name.contains_key(b".plt".as_slice())
+                {
+                    global.value = SymbolValue::ZERO;
+                    return Ok(None);
+                }
                 if self.headers.missing(global, self.relocation_needed.get(global_index) == Some(&true), false)? {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
@@ -820,8 +822,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     self.layout
                         .synthetic
                         .eh_hdr_sec
-                        .map(|section| symbol_section(self.prep.sec_shndx[section.index()]))
-                        .unwrap_or((SHN_ABS, 0))
+                        .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
+                        .map_or((SHN_ABS, 0), symbol_section)
                 } else if self.lld && global.name == b"__global_pointer$" && !explicit {
                     self.symbols
                         .by_name
@@ -854,10 +856,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 } else {
                     self.script_symbol_shndx(global.name, value)
                 };
-                // Resolve full-width ownership before publishing the target-width value.
                 let value = if self.prep.arch.is_32bit() { u64::from(value as u32) } else { value };
                 global.value = SymbolValue::resolved(value);
-                // GNU's default-script `PROVIDE_HIDDEN` bounds: local, default visibility.
                 let gnu_local = !(self.lld || explicit || original.is_some())
                     && bald_elf_reserved_symbols::local_symbol(global.name);
                 let emit = shndx != SHN_UNDEF

@@ -66,6 +66,4 @@ pub struct RelocationInfo<'a> {
     pub dynsym_map: &'a DynsymMap,
     /// With no loader, static PIE TLS uses module 1.
     pub loader: bool,
-    /// GNU shared x86-64 descriptors are resolved through JMPREL lazily.
-    pub tlsdesc_lazy: bool,
 }

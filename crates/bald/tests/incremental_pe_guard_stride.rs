@@ -56,7 +56,9 @@ fn compile(dir: &Path, triple: &str, name: &str, source: &str, cf: bool) {
     }
 }
 fn link(dir: &Path, fresh: bool) -> String {
-    link_flags(dir, fresh, &["/safeseh:no", "/guard:cf", "/guard:ehcont"])
+    // LLD 23 uses only the last /guard option. Keep all tested tables enabled
+    // in one comma-separated option instead of replacing CF with EHCONT.
+    link_flags(dir, fresh, &["/safeseh:no", "/guard:cf,longjmp,ehcont"])
 }
 fn link_flags(dir: &Path, fresh: bool, flags: &[&str]) -> String {
     checked(

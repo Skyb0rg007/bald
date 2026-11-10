@@ -382,8 +382,7 @@ pub struct DynamicLayout {
     pub rela_dyn_sec: Option<OutputSectionId>,
     pub input_relocations: Option<Box<bald_layout_dynamic_inputs::Groups>>,
     pub relr_dyn_sec: Option<OutputSectionId>,
-    /// `.rel[a].plt`, including the ifunc-only case where no regular PLT is
-    /// emitted.
+    /// `.rel[a].plt`, including the ifunc-only case without a regular PLT.
     pub rela_plt_sec: Option<OutputSectionId>,
     pub plt: DynamicPlt,
     pub dynamic_sec: OutputSectionId,

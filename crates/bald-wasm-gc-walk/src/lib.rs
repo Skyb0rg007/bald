@@ -226,6 +226,11 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
                 // Signature recovery may remove this body and its old index.
                 _ => continue,
             };
+            // Object export names do not promote locals into the global
+            // symbol table, or make their bodies roots of the link.
+            if o.symbols[si].local() {
+                continue;
+            }
             let original = original_export((i, si));
             let r = original.unwrap_or_else(|| resolve((i, si)));
             // A losing definition contributes no name unless another alias

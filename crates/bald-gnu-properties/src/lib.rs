@@ -59,23 +59,8 @@ pub fn merge(
     let member = |file: &&FileRef<'_>| has_code(file) || (!lld && blob(file));
     let code_files = files.iter().filter(member).count();
     // Per-file feature bits, only when a report asks who lacks them.
-    let (feature, reports) = if riscv && lld {
-        let reports = [
-            (2, "GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS", "zicfiss-report", cet.zicfiss_report),
-            (
-                1,
-                "GNU_PROPERTY_RISCV_FEATURE_1_CFI_LP_UNLABELED",
-                "zicfilp-unlabeled-report",
-                cet.zicfilp_unlabeled_report,
-            ),
-        ]
-        .into_iter()
-        .filter(|&(_, _, _, report)| report != CetReport::None)
-        .collect();
-        (0xc000_0000, reports)
-    } else {
-        feature_reports(cet, x86, aarch64, lld)
-    };
+    let (feature, reports) =
+        if riscv && lld { (0xc000_0000, riscv_reports(cet)) } else { feature_reports(cet, x86, aarch64, lld) };
     let report = !reports.is_empty();
     let mut feature_bits = if report { vec![0u32; files.len()] } else { Vec::new() };
     // Every object's note is cold: read and parse them in parallel (Chrome
@@ -276,17 +261,6 @@ pub fn merge(
             feature_bits = aarch64_bits.iter().map(|bits| bits.unwrap_or(0)).collect();
         }
     }
-    if riscv && lld {
-        match cet.zicfiss {
-            Some(true) => *props.entry(0xc000_0000).or_default() |= 2,
-            Some(false) => {
-                if let Some(bits) = props.get_mut(&0xc000_0000) {
-                    *bits &= !2;
-                }
-            }
-            None => {}
-        }
-    }
     if x86 {
         let forced = (u32::from(cet.ibt) * GNU_PROPERTY_X86_FEATURE_1_IBT)
             | (u32::from(cet.shstk) * GNU_PROPERTY_X86_FEATURE_1_SHSTK)
@@ -319,6 +293,17 @@ pub fn merge(
             | (u32::from(cet.gcs == Some(true)) * GNU_PROPERTY_AARCH64_FEATURE_1_GCS);
         if cet.gcs == Some(false) {
             *value &= !GNU_PROPERTY_AARCH64_FEATURE_1_GCS;
+        }
+    }
+    if riscv
+        && lld
+        && let Some(enabled) = cet.zicfiss
+    {
+        let value = props.entry(0xc000_0000).or_default();
+        if enabled {
+            *value |= 2;
+        } else {
+            *value &= !2;
         }
     }
     if report {
@@ -543,6 +528,16 @@ pub fn aarch64_attributes(properties: &[GnuProperty], big: bool) -> Vec<u8> {
 /// One requested report of inputs lacking a feature bit: the bit, its
 /// property name, the option asking, and how to report.
 type FeatureReport = (u32, &'static str, &'static str, CetReport);
+
+fn riscv_reports(cet: CetOptions) -> Vec<FeatureReport> {
+    [
+        (2, "GNU_PROPERTY_RISCV_FEATURE_1_CFI_SS", "zicfiss-report", cet.zicfiss_report),
+        (1, "GNU_PROPERTY_RISCV_FEATURE_1_CFI_LP_UNLABELED", "zicfilp-unlabeled-report", cet.zicfilp_report),
+    ]
+    .into_iter()
+    .filter(|&(_, _, _, report)| report != CetReport::None)
+    .collect()
+}
 
 /// The feature word reports read (x86's or AArch64's `FEATURE_1_AND`) and
 /// the reports asked for: `-z cet-report` (or a warning under `-z

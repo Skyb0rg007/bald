@@ -1,0 +1,1387 @@
+{
+  "status": "passed",
+  "profile": "ci-test",
+  "measurement": "paired Callgrind Ir instruction counts",
+  "strict_host_quiet": true,
+  "rounds": 3,
+  "binaries": {
+    "control": {
+      "path": "/workspace/scratch/baseline-opt",
+      "sha256": "65d209067b7ec4bc312a2322f502e878f5c75ed4bcc8db5c85aef9a24b359dc6",
+      "source_commit": "0911b0fb0d63746d68602acf9744c24c1e8849c8"
+    },
+    "candidate": {
+      "path": "/workspace/scratch/candidate-opt-13",
+      "sha256": "96aef144e00181a715b99223eb62e4040c463ea0bbc9825e14ec83ff0a750344",
+      "source_commit": "2e10f1ce6ebfb4bffc87ddf27db68a88265dfc55"
+    }
+  },
+  "cases": [
+    {
+      "case": "elf",
+      "group": "ordinary",
+      "paired": [
+        {
+          "control_ir": 8597820,
+          "candidate_ir": 7857367,
+          "ratio": 0.9138789832771563
+        },
+        {
+          "control_ir": 8598525,
+          "candidate_ir": 7857724,
+          "ratio": 0.9138455723510719
+        },
+        {
+          "control_ir": 8597925,
+          "candidate_ir": 7858302,
+          "ratio": 0.9139765699282094
+        }
+      ],
+      "instruction_ratio": 0.9138789832771563,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks. Native exit0 verified."
+      }
+    },
+    {
+      "case": "pe",
+      "group": "ordinary",
+      "paired": [
+        {
+          "control_ir": 11442961,
+          "candidate_ir": 11448165,
+          "ratio": 1.0004547773954662
+        },
+        {
+          "control_ir": 11442849,
+          "candidate_ir": 11448142,
+          "ratio": 1.0004625596300363
+        },
+        {
+          "control_ir": 11442885,
+          "candidate_ir": 11448105,
+          "ratio": 1.0004561786647337
+        }
+      ],
+      "instruction_ratio": 1.0004561786647337,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "macho",
+      "group": "ordinary",
+      "paired": [
+        {
+          "control_ir": 38088604,
+          "candidate_ir": 38123328,
+          "ratio": 1.0009116637616857
+        },
+        {
+          "control_ir": 38109807,
+          "candidate_ir": 38115324,
+          "ratio": 1.0001447658866391
+        },
+        {
+          "control_ir": 38109879,
+          "candidate_ir": 38115882,
+          "ratio": 1.0001575182120102
+        }
+      ],
+      "instruction_ratio": 1.0001575182120102,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "gnu-weak-imports",
+      "group": "targeted",
+      "paired": [
+        {
+          "control_ir": 27095180,
+          "candidate_ir": 27280086,
+          "ratio": 1.006824313401867
+        },
+        {
+          "control_ir": 27098586,
+          "candidate_ir": 27279067,
+          "ratio": 1.0066601630062912
+        },
+        {
+          "control_ir": 27094961,
+          "candidate_ir": 27278666,
+          "ratio": 1.0067800429755185
+        }
+      ],
+      "instruction_ratio": 1.0067800429755185,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks. Native exit0 verified."
+      }
+    },
+    {
+      "case": "pe-long-symbols",
+      "group": "targeted",
+      "paired": [
+        {
+          "control_ir": 13916500,
+          "candidate_ir": 13977696,
+          "ratio": 1.0043973700283835
+        },
+        {
+          "control_ir": 13916463,
+          "candidate_ir": 13978557,
+          "ratio": 1.004461909610222
+        },
+        {
+          "control_ir": 13916463,
+          "candidate_ir": 13974360,
+          "ratio": 1.0041603243582797
+        }
+      ],
+      "instruction_ratio": 1.0043973700283835,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Per-arm PE structure/symbol counts and deterministic instrumented bytes; repaired string-table ordering intentionally changes bytes."
+      }
+    },
+    {
+      "case": "macho-binary-dylibs",
+      "group": "targeted",
+      "paired": [
+        {
+          "control_ir": 5566916,
+          "candidate_ir": 5583113,
+          "ratio": 1.0029095104003725
+        },
+        {
+          "control_ir": 5561016,
+          "candidate_ir": 5580421,
+          "ratio": 1.0034894702694614
+        },
+        {
+          "control_ir": 5567130,
+          "candidate_ir": 5584145,
+          "ratio": 1.0030563324370008
+        }
+      ],
+      "instruction_ratio": 1.0030563324370008,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "aarch64-pairs",
+      "group": "arch",
+      "paired": [
+        {
+          "control_ir": 6717636,
+          "candidate_ir": 6726910,
+          "ratio": 1.0013805451798818
+        },
+        {
+          "control_ir": 6718315,
+          "candidate_ir": 6727271,
+          "ratio": 1.0013330723551963
+        },
+        {
+          "control_ir": 6718009,
+          "candidate_ir": 6726354,
+          "ratio": 1.0012421835100251
+        }
+      ],
+      "instruction_ratio": 1.0013330723551963,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Per-arm ELF structure/symbol counts and deterministic instrumented bytes; valid ADRP/ADD rewrite intentionally changes bytes."
+      }
+    },
+    {
+      "case": "aarch64",
+      "group": "arch",
+      "paired": [
+        {
+          "control_ir": 5179667,
+          "candidate_ir": 4902383,
+          "ratio": 0.9464668288521251
+        },
+        {
+          "control_ir": 5178753,
+          "candidate_ir": 4902808,
+          "ratio": 0.9467159372150014
+        },
+        {
+          "control_ir": 5177410,
+          "candidate_ir": 4903455,
+          "ratio": 0.9470864776017353
+        }
+      ],
+      "instruction_ratio": 0.9467159372150014,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "riscv64",
+      "group": "arch",
+      "paired": [
+        {
+          "control_ir": 4670414,
+          "candidate_ir": 4680097,
+          "ratio": 1.0020732637406449
+        },
+        {
+          "control_ir": 4669011,
+          "candidate_ir": 4680918,
+          "ratio": 1.00255021887933
+        },
+        {
+          "control_ir": 4667097,
+          "candidate_ir": 4680266,
+          "ratio": 1.0028216683732951
+        }
+      ],
+      "instruction_ratio": 1.00255021887933,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "arm",
+      "group": "arch",
+      "paired": [
+        {
+          "control_ir": 6221105,
+          "candidate_ir": 5944796,
+          "ratio": 0.9555852215964848
+        },
+        {
+          "control_ir": 6221079,
+          "candidate_ir": 5943746,
+          "ratio": 0.9554204343008664
+        },
+        {
+          "control_ir": 6220824,
+          "candidate_ir": 5943768,
+          "ratio": 0.9554631347872886
+        }
+      ],
+      "instruction_ratio": 0.9554631347872886,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "loongarch64",
+      "group": "arch",
+      "paired": [
+        {
+          "control_ir": 4514658,
+          "candidate_ir": 4521397,
+          "ratio": 1.0014926933557315
+        },
+        {
+          "control_ir": 4514920,
+          "candidate_ir": 4519685,
+          "ratio": 1.001055389685753
+        },
+        {
+          "control_ir": 4515148,
+          "candidate_ir": 4520017,
+          "ratio": 1.0010783699670531
+        }
+      ],
+      "instruction_ratio": 1.0010783699670531,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "ppc64",
+      "group": "arch",
+      "paired": [
+        {
+          "control_ir": 10340158,
+          "candidate_ir": 10351343,
+          "ratio": 1.0010817049410656
+        },
+        {
+          "control_ir": 10339705,
+          "candidate_ir": 10350908,
+          "ratio": 1.0010834931944383
+        },
+        {
+          "control_ir": 10342733,
+          "candidate_ir": 10351242,
+          "ratio": 1.0008227032448773
+        }
+      ],
+      "instruction_ratio": 1.0010817049410656,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "s390x",
+      "group": "arch",
+      "paired": [
+        {
+          "control_ir": 5069499,
+          "candidate_ir": 4825692,
+          "ratio": 0.9519070819424168
+        },
+        {
+          "control_ir": 5070411,
+          "candidate_ir": 4825950,
+          "ratio": 0.9517867486481865
+        },
+        {
+          "control_ir": 5069639,
+          "candidate_ir": 4826355,
+          "ratio": 0.9520115732106369
+        }
+      ],
+      "instruction_ratio": 0.9519070819424168,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "sparc64",
+      "group": "arch",
+      "paired": [
+        {
+          "control_ir": 4941127,
+          "candidate_ir": 4690132,
+          "ratio": 0.9492028842812581
+        },
+        {
+          "control_ir": 4941764,
+          "candidate_ir": 4690150,
+          "ratio": 0.9490841731818841
+        },
+        {
+          "control_ir": 4942629,
+          "candidate_ir": 4690087,
+          "ratio": 0.9489053295321174
+        }
+      ],
+      "instruction_ratio": 0.9490841731818841,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "m68k",
+      "group": "arch",
+      "paired": [
+        {
+          "control_ir": 5113883,
+          "candidate_ir": 4825634,
+          "ratio": 0.9436340252602572
+        },
+        {
+          "control_ir": 5114823,
+          "candidate_ir": 4825278,
+          "ratio": 0.9433910029731234
+        },
+        {
+          "control_ir": 5113947,
+          "candidate_ir": 4825629,
+          "ratio": 0.9436212381551862
+        }
+      ],
+      "instruction_ratio": 0.9436212381551862,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks."
+      }
+    },
+    {
+      "case": "wasm-eager-2000-exports",
+      "group": "wasm",
+      "paired": [
+        {
+          "control_ir": 21103824,
+          "candidate_ir": 21112144,
+          "ratio": 1.000394241346971
+        },
+        {
+          "control_ir": 21103824,
+          "candidate_ir": 21112143,
+          "ratio": 1.0003941939621939
+        },
+        {
+          "control_ir": 21103824,
+          "candidate_ir": 21112143,
+          "ratio": 1.0003941939621939
+        }
+      ],
+      "instruction_ratio": 1.0003941939621939,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm/deterministic bytes, WASM header/sections, all2000function exports parsed and verified; no runtime."
+      }
+    },
+    {
+      "case": "elf-gcc-fat",
+      "group": "lto",
+      "paired": [
+        {
+          "control_ir": 99545427,
+          "candidate_ir": 99554436,
+          "ratio": 1.000090501394906
+        },
+        {
+          "control_ir": 99545455,
+          "candidate_ir": 99555294,
+          "ratio": 1.0000988392689552
+        },
+        {
+          "control_ir": 99544273,
+          "candidate_ir": 99555930,
+          "ratio": 1.000117103673056
+        }
+      ],
+      "instruction_ratio": 1.0000988392689552,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks. Native exit0 verified."
+      }
+    },
+    {
+      "case": "coff-llvm-native",
+      "group": "lto",
+      "paired": [
+        {
+          "control_ir": 57955180,
+          "candidate_ir": 57965636,
+          "ratio": 1.0001804152795315
+        },
+        {
+          "control_ir": 57919827,
+          "candidate_ir": 57975358,
+          "ratio": 1.0009587563167273
+        },
+        {
+          "control_ir": 57920694,
+          "candidate_ir": 57969373,
+          "ratio": 1.0008404422778499
+        }
+      ],
+      "instruction_ratio": 1.0008404422778499,
+      "within_1_percent": true,
+      "output_guard": {
+        "status": "passed",
+        "limits": "Exact cross-arm output bytes and deterministic instrumented bytes; structural checks. PE code disassembly verifies native function returns42; no runtime."
+      }
+    }
+  ],
+  "provenance": {
+    "source_commit": "2e10f1ce6ebfb4bffc87ddf27db68a88265dfc55",
+    "helpers": [
+      {
+        "path": "/workspace/scratch/performance-final13/lto/control-final-preflight/libbald-lto-18.so",
+        "sha256": "c56a956ac9d5f9e1164e11e7b2d3bec42dabcf77c93117a1da28dbf05e02942f",
+        "arm": "control"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/candidate-final-preflight/libbald-lto-18.so",
+        "sha256": "f3d821311aaa88f812f1cb20d71550b207a90d6874ae057e2b4cc5479f90a104",
+        "arm": "candidate"
+      }
+    ],
+    "sources": [
+      {
+        "path": "/workspace/bald/scripts/results/fix99-2026-11-09/performance.py",
+        "sha256": "3cb3826a6fc8e45074db792a2730339311a6cde50a5c1c2324945464a7f09aee"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/aarch64-pairs.o",
+        "sha256": "4d7acd433017301de0e7a6e3f9b302644c7a17f514985306feb94def46f4298e"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/aarch64-pairs.s",
+        "sha256": "adb4b957d7fb41ecf67b3790215dbaee177dd1438ba687351a17cb9956744cb3"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/aarch64.o",
+        "sha256": "25f692f77c9435ae6f5e2610027f336e7af10977913957554d3c11e7aec7eca4"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/aarch64.s",
+        "sha256": "b659a316ffcc32a44a5b1849409a3bf8c212d8c595a018e728148b73ec2c9e05"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/arm.o",
+        "sha256": "ac497437ad478354f051ca44148b6d4a7ffad1f2dfa621ee1a48adbe6b8e8000"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/arm.s",
+        "sha256": "b5becc9a5a02aea3e5b1786481f7915d97ad199d5ca96e4a8ad1b92026ef6589"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/loongarch64.o",
+        "sha256": "2375c1566a6f82738c096a08d76711b5d08f336c1ed63cf9410270898dd1ed07"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/loongarch64.s",
+        "sha256": "b659a316ffcc32a44a5b1849409a3bf8c212d8c595a018e728148b73ec2c9e05"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/m68k.o",
+        "sha256": "40a5e2ece2eae97efaa6c619d7f52cdf7c15500623b92b795969a244c6a79a7e"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/m68k.s",
+        "sha256": "83d4e2c22dde558481b332bc0b9b3e84b2aec474de582cbd50e48dedebbc469c"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/measure.py",
+        "sha256": "ae0200ad868ccff8f2ff0abd6d1b6c7dee80f989ae816841c95f0bf130cefbb4"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/ppc64.o",
+        "sha256": "6072a6d364d0b16e2ace00d666efbbe20baf7bb926ba34fc8d6d5ac6c9545670"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/ppc64.s",
+        "sha256": "304ffbc6a441c61b045571464e0bab9aff779d973fbef9365e34ceae83f096d9"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/ppc64.so",
+        "sha256": "b28882f8a618bb2f8e801aaca7654dd211a19895e0cd61c214395b30c49ec9c6"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/prepare.py",
+        "sha256": "44bf4786c97c399ef62982ae9d18062f7ae566bc7a04def6291c6aaf2dd93dfa"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/riscv64.o",
+        "sha256": "ba7b1b0de3042909bf7264cd03873e4c59538fff166090f0b7f6eb5081142b9a"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/riscv64.s",
+        "sha256": "b659a316ffcc32a44a5b1849409a3bf8c212d8c595a018e728148b73ec2c9e05"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/s390x.o",
+        "sha256": "ae105e2269d08d6f8320f1e1363130765fb04448e5e52ff9decc844a5f899038"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/s390x.s",
+        "sha256": "236a567143bd9325495bfbf148698b4d48fbd84415f80915587623c54a8c19a0"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/sparc64.o",
+        "sha256": "4b89da057ea4a43bae75640ad859ddd442e753e45badd0e7ea005a4ced9c8b32"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/arch/sparc64.s",
+        "sha256": "b24ed6f6b784375e6235dd94ce55839ee143bdf9ab52d6b655ed2d345d1ba71d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/elf-fat.c",
+        "sha256": "4cc882c4052be0fe2fbe2b917f0c790e977a7860ca64aa097ac28715a7d6c3a3"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/elf-fat.o",
+        "sha256": "99b6e0291fb248853bba4daa7ce8176d4f5650bc2711f85896dc8d32f408cb3d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/elf-ir.c",
+        "sha256": "f449a684087e2540df5f51912538770a992d11777a115ac58542719da6a16d10"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/elf-ir.o",
+        "sha256": "4562663a71769eaecdd2ca33a3efc66f7d9b1ce7a44a1a5c3e17442459abf5e1"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/elf-main.o",
+        "sha256": "202144e1f4935c013429e3a2dbb1dddd785b4d58fce3296b4cf5db582545eec0"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/elf-main.s",
+        "sha256": "0907ae965241d4b4c4745ccd3e0d41fd114e4aff67fe04bf4c0bcee424cf77dd"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/libfat.a",
+        "sha256": "5415be51fa020ff7a028bdc926a4c5ffb7d13fa4922e741e672a7173822a386d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/measure.py",
+        "sha256": "224f4ace0ac04969cbe0b158988d82d90296abc4f8e92bb2eec24e9cc6a1071e"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/pe-ir.c",
+        "sha256": "14d2bcb6d5de4797b0997261ad4eaa057c9f0decb76fa551c644577dd6e83695"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/pe-ir.obj",
+        "sha256": "224eb28b583409be151edbc6ee8a0d7506d3b6c3e03104db73d4a3cf6c3342fb"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/pe-native.obj",
+        "sha256": "46a8c85adaef5ca32e16757742e0255fafba8f7ec608ac532f0cb9d65f35999c"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/pe-native.s",
+        "sha256": "c79c50bab58e0a874228aa3558a4e2d4b9131ec3f0a7d2bc411cde562bd32d64"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/preflight-final.py",
+        "sha256": "2492c216177f710386a4d96b608478ef001cdc8d3e0a8a76c911ca01b1abb5f0"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/preflight.py",
+        "sha256": "1ca7c24266a57c603c399ed2d988fac82a429772c9da2342c3741a7e27bda3ab"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/preflight8.py",
+        "sha256": "25861819ddd901d346d402e34497ffc369a1d4ae01c2eace3c9cc38d2945b3e3"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/lto/prepare.py",
+        "sha256": "fde11cf62226ea08a52da4be93e86a7701f7cdc551afc00961d2a2ea3dc0244c"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/elf.o",
+        "sha256": "3cf1c9fca000c466114a7883605946fd377d164b2c49484110a3ebbb140319cf"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/elf.s",
+        "sha256": "4bc6984a53df72a60dc3ef353e0c904c5d7bb8866eb9a9138eb93de9f52f65df"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/macho.o",
+        "sha256": "72aed47bea186aaace4daaa824406bd24de3912cbebd5dafa794940b2a76ec15"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/macho.s",
+        "sha256": "63b049a7dc846d7b2fbb2b9c1ed2035490fc2695dc1cc7cd428a3ea827044693"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/patch-41.o",
+        "sha256": "0cecbd2b80ae8dbd95f618e2e20a555c176f8052b839390bc0a0e382d7a6e6b7"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/patch-41.s",
+        "sha256": "647962de7063232ed396e6c2bdc15865607012f35a6a2c2d2f9d2d568bc5335f"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/patch-42.o",
+        "sha256": "00556eb07d9561bbba2563fbab14d6893b043e14b116c76f745bdb96eea9500c"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/patch-42.s",
+        "sha256": "418654c136659e51703bdce940a5381ab653e00f339a0e2bccb782ec3ad8de69"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/pe.o",
+        "sha256": "38d72b5cd7f1ed426c5a4b8329ae6c795b70daac50610fa3995333d9d8812fa7"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/pe.s",
+        "sha256": "0ccfd7099a8df67f0296261b54e5cec9aabb42c4e6cb138f818418450eb61e33"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/ordinary/runner-source.py",
+        "sha256": "3cb3826a6fc8e45074db792a2730339311a6cde50a5c1c2324945464a7f09aee"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/scale.py",
+        "sha256": "b0c74c85e263af6cb29420823b33903ecef45d6ba7380a939b7279dbca35d9a8"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/summarize.py",
+        "sha256": "811b20bd4bb9731245619bb392526fd79ce2bbe065ac8508defa7c8247071e0d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib0.dylib",
+        "sha256": "e7200411eb3a544e2be65933afbe945290ce6ed01b739adb964e48a92766c014"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib0.o",
+        "sha256": "f42dc7878c1f757082554e79c96c05232763a4d7890bbee5b865bad510e89356"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib0.s",
+        "sha256": "9bfdbefecb9854b52495515e910924de4e19fbb8511da0b8129b22f6e911506d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib1.dylib",
+        "sha256": "34ad7eb58718b476b6cb0334dc18004830a1880d2f144169611102958c803c51"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib1.o",
+        "sha256": "885b3d36305636df3eb5bdf5b8a775309a49b7eb8eb9b85314a980914e935134"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib1.s",
+        "sha256": "4f0d230d4333fd3f9ebbd33c015962b62b68b4e8bbcbba8f850d46f523c90b4c"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib10.dylib",
+        "sha256": "974c91a9ef75094ae752d0edd2c10375fcbe83a2ab4e83feeb18648aa05bba6a"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib10.o",
+        "sha256": "32286e60e9b92063b3b0233f33f06bbbfd1d426d843ac95ac94c8b0ca1fb00d7"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib10.s",
+        "sha256": "2ecb6dddfbdb418430b8e70e4528c951dde7e5ea500ba41a91e5bddaae95490d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib11.dylib",
+        "sha256": "9a663e6ee1039474f71726821e8e380a0837d6caa9402f2e62255f379a2aa2e1"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib11.o",
+        "sha256": "aa9256db11d6ef5406326153d61c5350623cb540c4c8625dce8cb0d5815d10b8"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib11.s",
+        "sha256": "0efb0cb3fe47cd38e2c3fba4ee3d280babf06bd3c0ed75bccefcbf75abbc934d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib12.dylib",
+        "sha256": "14eda4ff0b6bec3b5895d3d73b59c297da8231d9cadb11da4ca0f8f635adcbc6"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib12.o",
+        "sha256": "cc5a7fe77e93c41caeb493be47a949f277b9a8be9ebafba7eab4049e1759d01e"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib12.s",
+        "sha256": "0e6dab3a7b4d00588f6d871a19de165cdd446c1941f80db9c9e7404efe3a9dad"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib13.dylib",
+        "sha256": "c4fa4f0f48588671573077479bdd8d7e2ba7062a07066f56605b60b9c5a7118b"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib13.o",
+        "sha256": "becc343e5f67154bc5a184f25782bda335f35d6cba28da1314dfba8b35077653"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib13.s",
+        "sha256": "8823d0b723930493a05ef118917b17e9e6e58e759404b6aef8239fc16de2d07d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib14.dylib",
+        "sha256": "20e74ef984ac40a7cd5c1b4d3469978f29f37df890a31dad530121d4c9bb00de"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib14.o",
+        "sha256": "11576fe1de4dfbcb9bd86534f61703dc3844dac0f5da8e0e930f1e6441b1ddc9"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib14.s",
+        "sha256": "516886dc8c9ca0de68aac66851ade9a1aeb54408b6da2b2fff3e4af39f7a91f4"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib15.dylib",
+        "sha256": "9902df26dcef2ebf375c30b8b29082347edcb2582e915764ee4a128add6f955d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib15.o",
+        "sha256": "8ba838acebba4dfd40c8e9d5e488a0e8c6f662069ef13e68586954f10c13b152"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib15.s",
+        "sha256": "3c2d9bb30096438c327d76e36e4237ff6f3ba8b6263ead829b04181d44eac13f"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib16.dylib",
+        "sha256": "b5b34e7c0b3ca5762a72b483b4b4acd520c26c2f0ceedf59b2e9b162150bd952"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib16.o",
+        "sha256": "d6e34bc06847ea48e948612b097c0e05eb10b2ec0cc046e14a2579f255b505a6"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib16.s",
+        "sha256": "9842a8c91dc02e6e6bd1ce39f114fd6b6ccabb5bd6e0f20bc92e82e6468e9f84"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib17.dylib",
+        "sha256": "ea2dfe10f5710da0d15de5f40a3672a16efc5dd4601f243a99e973f2e9b6931b"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib17.o",
+        "sha256": "68275a192ecfab124da10af37374bfb3e21e61c6c473eb52dc988d52132b52f5"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib17.s",
+        "sha256": "24baf5874e49c343ba47a82fa5c93968aa1f29124d0b534206056bf3eb88c090"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib18.dylib",
+        "sha256": "692a4fe2b8e1a75a43ae2f80c36e932bab9d95c517547b9f048e89d8fdbf9eec"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib18.o",
+        "sha256": "de3df83b2aad98c36f20d1f0663f1ea4f49496ea0290bbaef09ee8bae94f8c2a"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib18.s",
+        "sha256": "5186389e111c78cb9612995d8e7bb5d8c2cbe4db794e9220f04db47908f866ab"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib19.dylib",
+        "sha256": "e990bfa6a73c93948fd3573b8911ac73170e8207c5f59c68308b7dddd597b3e3"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib19.o",
+        "sha256": "5d89882cc88d445a9e4820c524be0f8379b7c16b44a9fa35a785d3616f0b88ef"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib19.s",
+        "sha256": "6efb9ccaf9eb23225e1834a2249eabf72f8069e04dde14eff590d0a78a118b89"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib2.dylib",
+        "sha256": "e9fdf446d0ec0a64c57c527debf593b07d67eb12d00797b35a2cf3aeaa782845"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib2.o",
+        "sha256": "588278e491b13a03dc071783c0e81e74144205c202e4c8c9dba62408fb7e9b7e"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib2.s",
+        "sha256": "d088f44a0e163b10791403e3f251ec4d0fe970b87292e2b254b79dd80e12c268"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib20.dylib",
+        "sha256": "ae7a92039fe15533219aa21d0ed4d87c29604a3e03737dd4de2361474d2ed092"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib20.o",
+        "sha256": "223bd00b35f7c0a24954599687f5aa4b6238306b536f1b50f2d7e0b7b2d293a1"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib20.s",
+        "sha256": "63f31f1b74324e83353fe81c77eeb3a10c451d0347afb15b3f7299670f962072"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib21.dylib",
+        "sha256": "7110ba86a83bdb623f00d7d19618d567c13d5497ad5cfb862a34cf0091e0c3f1"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib21.o",
+        "sha256": "a2589bebe511fc70a93def68c769cbd6f2995e6b278d19baffe54cddf303f9c2"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib21.s",
+        "sha256": "5ed0bcb92da87fa330cdc7e4fef53f7b968ca4b65ee02eb42f5111909afa4330"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib22.dylib",
+        "sha256": "d1fc2e52764d294e5399174af4a17ef5c1d9f903b557a74fd7562c64a17dfa72"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib22.o",
+        "sha256": "2ff110474d34277756bcdd169c468774f7493420f2b928bf984c3d523a972fc8"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib22.s",
+        "sha256": "d7cab4cbeaca948a8faffbe5a8b32f5ab05cfdf330a93304123c5270368fec5c"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib23.dylib",
+        "sha256": "83eb0b8f5e636c4b0135e5c4cf2d31cff90846504c030014d9af41128d5a8254"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib23.o",
+        "sha256": "da7c56b254b02ce312b81eec1af315dbcb2696eb30446eddfdcc8ce1883490f2"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib23.s",
+        "sha256": "bad3706f3552e708da0bd645155034f0e15e9081418b308769ae8b675da59614"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib24.dylib",
+        "sha256": "16fd23c367d37c308869397e827dfd59d2e005cab1f4aa730243c245429ef34e"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib24.o",
+        "sha256": "1d2607b2b1e5d64e9b75fdcd8c79ba7e0642fb2813a54e5aab989c0d528d8fbc"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib24.s",
+        "sha256": "e583e3fd8f2273d6298b160697f7c95d19094414ba4ced7626ecfb54508e6f1f"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib25.dylib",
+        "sha256": "e05ef006bc257a12579ef9e32a621775c30906219f3e624f3ee312af8495305d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib25.o",
+        "sha256": "c3931be15b6f3a7dce512a56bdb09991b4f14c2b873c177f5ae854ea6d4b9cf8"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib25.s",
+        "sha256": "c4f0abbab71bdf8f917708dc9748768b8fb4f9c514bfa73131fdc1bd554cbdf5"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib26.dylib",
+        "sha256": "d3223592112fc531d157683ff87a7e05dbe449cbdbea58d99c9658061b29a7f3"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib26.o",
+        "sha256": "4a3356efed65fa0cc80269b4c0155769f0d3bc509ddd2bec89b6c2ed7cae8a97"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib26.s",
+        "sha256": "073c7891ca3081115f8e14e92ace73f600f15b7c13df66f205c89a500acf7c93"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib27.dylib",
+        "sha256": "b95fd2e518123a120343736fb19bb2a910cd58917f3ce4d3974e52ab290e82ce"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib27.o",
+        "sha256": "37cf13df7405d5a2c2405a2ac2fad7343f38f530cea128ca151f03015fd743ef"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib27.s",
+        "sha256": "30965584d50eacd19f719b83c4d58bf7b5f9ede99768c67860ce89be370c676a"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib28.dylib",
+        "sha256": "8d8ea4c9f65c9b3a7f56ae27a0678a3c03babc27c12e8c0bd4ce585ae8410582"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib28.o",
+        "sha256": "92a44fe59679a86873c194d29253e17d4a86f62196270758461398a66ed2b7f5"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib28.s",
+        "sha256": "3699e0f00cd548940a100c79828bed6032ac3ea15c6a02a36c457448b55ecd0d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib29.dylib",
+        "sha256": "d27bbba22afe8157dda8680a60f19e29bcc5b1e6312bdb209749ad6e2c8395f0"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib29.o",
+        "sha256": "e25613aab4f0cdc43c57e3ea4ecc54f2b07870d168a3825d25a6d532a8151f9d"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib29.s",
+        "sha256": "409a22ab54f7c84bfac4775a403d05f3ebd1220abbcce48ac813e16c8472dded"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib3.dylib",
+        "sha256": "b22ef7563aeaebc9baaa9f35dcdefff9c8ea913f70700fe8375bea226ec9821a"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib3.o",
+        "sha256": "23cb8761e07ad688229ea33815e1fdab2b4d7f85ddee05184ee16e9140701587"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib3.s",
+        "sha256": "d000ad3a2ff4cefaca696aba7bd1581c81531dd18365ec017ea336ac475fc9bc"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib30.dylib",
+        "sha256": "4e10f466390ad53a1c14eacbcf0a86100f1e3a56115a9a6546346d95ac591823"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib30.o",
+        "sha256": "61ccb3b914455c4e6cead04088be59681a56ead918d5ff9dcc8f9d71d425903e"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib30.s",
+        "sha256": "65c2a031fe54247eb2f76db244c99674324286f0081429c0b0ed50bfc906fc8e"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib31.dylib",
+        "sha256": "4789276a71b026f0e5aace5fc3984de4242d3ad752a1dd023e56858c5ebe4961"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib31.o",
+        "sha256": "50f4f57415dcb7e2903d91bf64de3b3dd106dceac01f6eb7a4987817a73a7493"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib31.s",
+        "sha256": "be38f842d3855b3eae67028da00a0a9de5bcf46ac52710aecbabcdd9e94c4318"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib4.dylib",
+        "sha256": "b6609ddd6c95bcd8ff275cf2c4aafbcc3b10965572d97834638673382eb34644"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib4.o",
+        "sha256": "f73884aa6d8130733ac94ae63df02e89b403076548b224343a535d8858195ae0"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib4.s",
+        "sha256": "aac7d9cd564c11fe0890334561faaf6598fa20d557a938ce1d9eb469c24a0960"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib5.dylib",
+        "sha256": "a47a9f846288c74f7a8e9f221990c22be97aef404e927c5eb287e5006544061f"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib5.o",
+        "sha256": "74155ee1fc03215c4a2e02e5169222f8c452e224d5e9b44225371f05926f7af9"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib5.s",
+        "sha256": "22aa2df26708a4c7271c1f26f4ea8a5e4662c19037d048cec1ac9ef72074b03c"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib6.dylib",
+        "sha256": "baffc30df1749d299b62416aaa18c785a20aef9260b82492c57608be27fc647b"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib6.o",
+        "sha256": "ae93e93b3ad6c2d00614e7b7ad84e5fd4f3f9cb0f87d1d3ca90748c3332c40c1"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib6.s",
+        "sha256": "b10a2bfb60381d15ab26b700bbc077b3970f943c7212e356c32c94dfae71b9e6"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib7.dylib",
+        "sha256": "16005fc30343a8a38937aa196ebd23d0cf17b703a47a2a35200eb1c69b3b270a"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib7.o",
+        "sha256": "50ed094e971ae8944ca4e30257f202845e3e86db1fee4b29703d6c73ff4c9bc8"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib7.s",
+        "sha256": "8a8237c32287b831fdb3f61aca291655e8f1dd4310156b37512351a38920e3e4"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib8.dylib",
+        "sha256": "bf436d59859df70a77a121208e8b5e8e7b359b4f99b6bb0850eb55ec4f750865"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib8.o",
+        "sha256": "844ff724bfde919e4b8ed4c145f04e3ec43a483145713c2441a874031ca750a5"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib8.s",
+        "sha256": "a39eaf824a65083bdb30b3c751bd65cf1d901c7b67ec9cf888688dbfd07b4517"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib9.dylib",
+        "sha256": "562814adbd7771abba9b3be848c80f450b353922d8aa6a7f472be8470ed66cd7"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib9.o",
+        "sha256": "2e6353aad5f25e6dca4a44cbd9a60a88cf74b9530923e3b8d2eb0da1432cb82a"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/lib9.s",
+        "sha256": "e83f028367e2874e93c72ee5891349ae081a549ea90233f6e4d88b14de3f04dc"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/macho-dylibs.o",
+        "sha256": "9cf1d8ae1d068b622f72daf4e29c48a100d0d85d22fe1c20d725cdcbc4fc101c"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/macho-dylibs.s",
+        "sha256": "c8d865d7d1ee864694a8d2f195f7388d3ab42b6226e3e9ff9730485a511c4206"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/measure.py",
+        "sha256": "3b73dcae3e8b95d73b596023cf5254a97552c10049a3e3d38f2e442837b346eb"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/pe-symbols.o",
+        "sha256": "b8b1ab6288d3f807b243b3ee65b96f9ac27e5e91841e815c985996f7f66368e4"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/pe-symbols.s",
+        "sha256": "27acf2ec5c62f967e3c2e99c14c99a3bf1f63139cae11c2cefda2d4e034c9e43"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/prepare.py",
+        "sha256": "03ca12ed197019a48771111a01c4a549d92cd772f764e2c197bb0e3b54323d5c"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/weak-dso.o",
+        "sha256": "1866bcc29785650ae6a65154f3383d3b1a4422420d2d11a91afed12a0ea66a07"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/weak-dso.s",
+        "sha256": "ae5660d2cae383c331b5df1d0abdb4c899404a202a91153595408654ec96c8c3"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/weak-main.o",
+        "sha256": "1e7e0bf6d03c56e15c7328c3f1158502f961f11bdba3b441720f7fddae3d2fd2"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/weak-main.s",
+        "sha256": "02f3c10f10331f2cb96a1689ea77247faae7ae378bbfb399b8ba955b2d40b861"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/targeted/weak.so",
+        "sha256": "358ffa609d81589c2a8a8b4a92b69f83d4e4f2d36935126b5f6a5522f5b47b75"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/wasm/exports.c",
+        "sha256": "ddf0b63584cd73f001d4168de59dbbd2a202cb305eb90e364c6259bf8b4937d6"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/wasm/exports.o",
+        "sha256": "631d58a019f38ec5ab954da7e248afe122bd622aaa68e6aa6b4899a37225d665"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/wasm/measure.py",
+        "sha256": "7d28f6740fbba99bc8ed5e0fffa447008e4d4fc7534099d57a4df033cb3ce724"
+      },
+      {
+        "path": "/workspace/scratch/performance-final13/wasm/prepare.py",
+        "sha256": "ec7a4ebdc10ddf504d7df367ac0e273a3b2bb75e3fc439c15ad75b056b3aafe3"
+      }
+    ],
+    "native_lto_preflight": {
+      "path": "/workspace/scratch/performance-final13/lto/preflight-final.json",
+      "sha256": "73ca5cf1a849bab8389d19efd2becef043c2c50b0bd150cd45f607f5830b8d96",
+      "arms": {
+        "control": {
+          "binary": "/workspace/scratch/baseline-opt",
+          "binary_sha256": "65d209067b7ec4bc312a2322f502e878f5c75ed4bcc8db5c85aef9a24b359dc6",
+          "helper": "/workspace/scratch/performance-final13/lto/control-final-preflight/libbald-lto-18.so",
+          "helper_sha256": "c56a956ac9d5f9e1164e11e7b2d3bec42dabcf77c93117a1da28dbf05e02942f",
+          "loaded_helper": "/workspace/.bald-tools/cache/bald/lto/c56a956ac9d5f9e1164e11e7b2d3bec42dabcf77c93117a1da28dbf05e02942f/libbald-lto-18.so",
+          "adapter_sources_sha256": "628bbaf4a946944e4b7b67590424f73ae4075e88d71a708e063d7b2bdef87617",
+          "output_sha256": "ad51688e86133926c3778449bc2cc6c529310a876b635340278bb53eae56394d",
+          "command": [
+            "/workspace/scratch/performance-final13/lto/control-final-preflight/lld-link",
+            "--no-fork",
+            "--threads=1",
+            "/entry:entry",
+            "/subsystem:console",
+            "/nodefaultlib",
+            "/out:/workspace/scratch/performance-final13/lto/control-final-preflight.image",
+            "/workspace/scratch/performance-final13/lto/pe-native.obj",
+            "/workspace/scratch/performance-final13/lto/pe-ir.obj"
+          ]
+        },
+        "candidate": {
+          "binary": "/workspace/scratch/candidate-opt-13",
+          "binary_sha256": "96aef144e00181a715b99223eb62e4040c463ea0bbc9825e14ec83ff0a750344",
+          "helper": "/workspace/scratch/performance-final13/lto/candidate-final-preflight/libbald-lto-18.so",
+          "helper_sha256": "f3d821311aaa88f812f1cb20d71550b207a90d6874ae057e2b4cc5479f90a104",
+          "loaded_helper": "/workspace/.bald-tools/cache/bald/lto/f3d821311aaa88f812f1cb20d71550b207a90d6874ae057e2b4cc5479f90a104/libbald-lto-18.so",
+          "adapter_sources_sha256": "6446f1215eb35e55393a3d04959d63f44bb901b3c43f4f8dc221399edc61c5bb",
+          "output_sha256": "ad51688e86133926c3778449bc2cc6c529310a876b635340278bb53eae56394d",
+          "command": [
+            "/workspace/scratch/performance-final13/lto/candidate-final-preflight/lld-link",
+            "--no-fork",
+            "--threads=1",
+            "/entry:entry",
+            "/subsystem:console",
+            "/nodefaultlib",
+            "/out:/workspace/scratch/performance-final13/lto/candidate-final-preflight.image",
+            "/workspace/scratch/performance-final13/lto/pe-native.obj",
+            "/workspace/scratch/performance-final13/lto/pe-ir.obj"
+          ]
+        }
+      }
+    },
+    "weak_import_eligibility": {
+      "path": "/workspace/scratch/performance-final13/targeted/eligibility-adjustment.json",
+      "sha256": "ab3f211d16ccfbf2549019f8c18654085524eb381d99975a14b3a16ad631d137"
+    }
+  },
+  "limitations": [
+    "Bounded optimized development comparisons only; no wall-time, shipping performance, confidence-bound, or complete scorecard qualification.",
+    "Ordinary ELF and GNU weak-import/ELF-LTO outputs run successfully. PE/Mach-O/Wasm and cross-architecture outputs use structural/symbol/export checks; cross outputs are not runtime-qualified.",
+    "PE long-symbol outputs intentionally differ: candidate repairs required string-table ordering/tail merging. Each arm passes structural and symbol-count checks.",
+    "AArch64 paired-address outputs intentionally differ through a valid ADRP/ADD optimization. Each arm passes structural/symbol checks.",
+    "Default RISC-V control was ineligible because the baseline data-page placement contradicted GNU2.44. Before sampling, .data was explicitly pinned to0x20000; eligible outputs match byte-for-byte.",
+    "Native LTO helper/input preparation occurs outside samples. LLVM helper work runs inside linker process; GCC child/backend work is traced and emitted parent/child Callgrind profiles are summed.",
+    "The BSS-only GNU weak-import fixture was ineligible before sampling: the repaired _edata section attribution changed exactly two bytes. One8-byte initialized data word was added before sampling to retain2000weak import reads and require exact cross-arm output equality; original inputs and mismatch are preserved outside Git."
+  ],
+  "raw_files": [
+    "/workspace/scratch/performance-final13/arch/aarch64-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-0-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-1-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-2-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-pairs-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-pairs-0-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-pairs-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-pairs-1-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-pairs-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/aarch64-pairs-2-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/arm-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/arm-0-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/arm-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/arm-1-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/arm-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/arm-2-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/loongarch64-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/loongarch64-0-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/loongarch64-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/loongarch64-1-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/loongarch64-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/loongarch64-2-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/m68k-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/m68k-0-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/m68k-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/m68k-1-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/m68k-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/m68k-2-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/performance.json",
+    "/workspace/scratch/performance-final13/arch/ppc64-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/ppc64-0-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/ppc64-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/ppc64-1-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/ppc64-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/ppc64-2-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/riscv64-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/riscv64-0-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/riscv64-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/riscv64-1-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/riscv64-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/riscv64-2-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/s390x-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/s390x-0-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/s390x-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/s390x-1-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/s390x-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/s390x-2-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/sparc64-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/sparc64-0-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/sparc64-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/sparc64-1-control.callgrind",
+    "/workspace/scratch/performance-final13/arch/sparc64-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/arch/sparc64-2-control.callgrind",
+    "/workspace/scratch/performance-final13/lto/candidate-final-loader.log",
+    "/workspace/scratch/performance-final13/lto/coff-llvm-native-0-candidate.849220",
+    "/workspace/scratch/performance-final13/lto/coff-llvm-native-0-control.849219",
+    "/workspace/scratch/performance-final13/lto/coff-llvm-native-1-candidate.849221",
+    "/workspace/scratch/performance-final13/lto/coff-llvm-native-1-control.849228",
+    "/workspace/scratch/performance-final13/lto/coff-llvm-native-2-candidate.849230",
+    "/workspace/scratch/performance-final13/lto/coff-llvm-native-2-control.849229",
+    "/workspace/scratch/performance-final13/lto/control-final-loader.log",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-candidate.849169",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-candidate.849176",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-candidate.849177",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-candidate.849178",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-candidate.849179",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-candidate.849180",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-candidate.849181",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-control.849162",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-control.849163",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-control.849164",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-control.849165",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-control.849166",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-control.849167",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-0-control.849168",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-candidate.849182",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-candidate.849183",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-candidate.849184",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-candidate.849185",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-candidate.849186",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-candidate.849187",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-candidate.849188",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-control.849189",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-control.849190",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-control.849191",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-control.849192",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-control.849193",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-control.849194",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-1-control.849195",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-candidate.849203",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-candidate.849204",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-candidate.849205",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-candidate.849206",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-candidate.849207",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-candidate.849208",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-candidate.849212",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-control.849196",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-control.849197",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-control.849198",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-control.849199",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-control.849200",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-control.849201",
+    "/workspace/scratch/performance-final13/lto/elf-gcc-fat-2-control.849202",
+    "/workspace/scratch/performance-final13/lto/performance.json",
+    "/workspace/scratch/performance-final13/lto/preflight-final.json",
+    "/workspace/scratch/performance-final13/ordinary/elf-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/elf-0-control.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/elf-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/elf-1-control.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/elf-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/elf-2-control.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/macho-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/macho-0-control.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/macho-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/macho-1-control.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/macho-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/macho-2-control.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/pe-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/pe-0-control.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/pe-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/pe-1-control.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/pe-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/pe-2-control.callgrind",
+    "/workspace/scratch/performance-final13/ordinary/performance.json",
+    "/workspace/scratch/performance-final13/scale.json",
+    "/workspace/scratch/performance-final13/targeted/eligibility-adjustment.json",
+    "/workspace/scratch/performance-final13/targeted/gnu-weak-imports-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/targeted/gnu-weak-imports-0-control.callgrind",
+    "/workspace/scratch/performance-final13/targeted/gnu-weak-imports-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/targeted/gnu-weak-imports-1-control.callgrind",
+    "/workspace/scratch/performance-final13/targeted/gnu-weak-imports-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/targeted/gnu-weak-imports-2-control.callgrind",
+    "/workspace/scratch/performance-final13/targeted/macho-binary-dylibs-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/targeted/macho-binary-dylibs-0-control.callgrind",
+    "/workspace/scratch/performance-final13/targeted/macho-binary-dylibs-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/targeted/macho-binary-dylibs-1-control.callgrind",
+    "/workspace/scratch/performance-final13/targeted/macho-binary-dylibs-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/targeted/macho-binary-dylibs-2-control.callgrind",
+    "/workspace/scratch/performance-final13/targeted/pe-long-symbols-0-candidate.callgrind",
+    "/workspace/scratch/performance-final13/targeted/pe-long-symbols-0-control.callgrind",
+    "/workspace/scratch/performance-final13/targeted/pe-long-symbols-1-candidate.callgrind",
+    "/workspace/scratch/performance-final13/targeted/pe-long-symbols-1-control.callgrind",
+    "/workspace/scratch/performance-final13/targeted/pe-long-symbols-2-candidate.callgrind",
+    "/workspace/scratch/performance-final13/targeted/pe-long-symbols-2-control.callgrind",
+    "/workspace/scratch/performance-final13/targeted/performance.json",
+    "/workspace/scratch/performance-final13/wasm/0-candidate.callgrind.849129",
+    "/workspace/scratch/performance-final13/wasm/0-control.callgrind.849128",
+    "/workspace/scratch/performance-final13/wasm/1-candidate.callgrind.849130",
+    "/workspace/scratch/performance-final13/wasm/1-control.callgrind.849131",
+    "/workspace/scratch/performance-final13/wasm/2-candidate.callgrind.849133",
+    "/workspace/scratch/performance-final13/wasm/2-control.callgrind.849132",
+    "/workspace/scratch/performance-final13/wasm/performance.json"
+  ]
+}

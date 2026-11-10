@@ -257,7 +257,7 @@ pub fn anchor_metadata(name: &[u8], lld: bool, explicit: bool) -> Option<(u8, u8
     if explicit {
         return None;
     }
-    if matches!(name, b"_DYNAMIC" | b"_GLOBAL_OFFSET_TABLE_") {
+    if matches!(name, b"_DYNAMIC" | b"_GLOBAL_OFFSET_TABLE_" | b"_PROCEDURE_LINKAGE_TABLE_") {
         Some((if lld { bald_elf_types::STT_NOTYPE } else { bald_elf_types::STT_OBJECT }, if lld { 2 } else { 0 }))
     } else if array_section(name).is_some()
         || lld
@@ -274,5 +274,19 @@ pub fn anchor_metadata(name: &[u8], lld: bool, explicit: bool) -> Option<(u8, u8
         Some((bald_elf_types::STT_NOTYPE, if lld { 2 } else { 0 }))
     } else {
         None
+    }
+}
+
+/// Empty arrays share one cursor, so their end has no preceding byte to own.
+/// Suppress end-name bias only for missing or empty standard array sections.
+pub fn array_lookup_name<'a>(name: &'a [u8], sections: &[bald_layout_merge_types::OutputSection]) -> &'a [u8] {
+    if name.ends_with(b"_end")
+        && array_section(name).is_some_and(|array| {
+            sections.iter().find(|section| section.name.as_ref() == array).is_none_or(|section| section.size == 0)
+        })
+    {
+        b""
+    } else {
+        name
     }
 }

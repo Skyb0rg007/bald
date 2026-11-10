@@ -215,6 +215,13 @@ impl RelocScan for X86<'_> {
                 return Ok(0);
             }
             match kind {
+                RK_DIRECT
+                    if s.rtype() == R_X86_64_PC32
+                        && self.options.symbolic_ifuncs.is_some_and(|ids| ids.contains(&global)) =>
+                {
+                    // Data words retain loader lookup; direct addresses name the PLT.
+                    out.import(global, ImportKind::PltCall);
+                }
                 RK_DIRECT if local_relative(s.flags(), s.rtype()) => {}
                 RK_DIRECT
                     if self.options.pie

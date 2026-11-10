@@ -29,15 +29,24 @@ pub struct AssignmentKinds {
 }
 impl AssignmentKinds {
     /// GNU's absolute symbol-table expressions may still denote moving GOT addresses.
-    pub fn moving_absolute(&self, lld: bool) -> Vec<GlobalId> {
-        // GNU GOT slots for linker assignments follow the image base even
-        // for numeric literals. Native SHN_ABS inputs are not in this list.
-        if lld { Vec::new() } else { self.absolute.clone() }
+    pub fn moving_absolute(&self, lld: bool, constants_move: bool) -> Vec<GlobalId> {
+        // GNU backend policy decides whether invariant linker assignments
+        // move in GOT slots; address-derived expressions always keep moving.
+        if lld {
+            Vec::new()
+        } else {
+            self.absolute.iter().copied().filter(|id| constants_move || self.fixed.binary_search(id).is_err()).collect()
+        }
     }
 }
 /// Numeric CLI definitions bypass the script evaluator but have the same
 /// GNU GOT provenance. Keep native assembler absolute definitions distinct.
-pub fn numeric_assignments(numbers: &[(String, u64)], resolution: &mut Resolution<'_>, lld: bool) {
+pub fn numeric_assignments(
+    numbers: &[(String, u64)],
+    resolution: &mut Resolution<'_>,
+    lld: bool,
+    constants_move: bool,
+) {
     if lld || numbers.is_empty() {
         return;
     }
@@ -46,10 +55,15 @@ pub fn numeric_assignments(numbers: &[(String, u64)], resolution: &mut Resolutio
             && matches!(resolution.globals[id.index()].def, Definition::Absolute { value: actual, .. } if actual == *value)
         {
             resolution.absolute_assigned.push(id);
+            if constants_move {
+                resolution.moving_absolute_assigned.push(id);
+            }
         }
     }
     resolution.absolute_assigned.sort_unstable();
     resolution.absolute_assigned.dedup();
+    resolution.moving_absolute_assigned.sort_unstable();
+    resolution.moving_absolute_assigned.dedup();
 }
 pub fn absolute_assignments(
     script: &Sections,

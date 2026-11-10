@@ -126,9 +126,9 @@ pub fn preserve_with_history<'link>(
     }
 }
 
-/// A deferred DSO may call an interposing IR definition after code generation. Keep
-/// matching IR definitions in the native output without exporting them until
-/// the ordinary retained-library scan proves that export is required.
+/// A deferred DSO may also define an interposing IR symbol. Make it visible
+/// outside IR while letting the plugin omit discardable COMDAT copies, as for
+/// a retained shared definition; regular native references still take priority.
 #[cold]
 pub fn preserve_definitions<'link: 'names, 'names>(
     inputs: &[RawInput<'link>],
@@ -164,7 +164,7 @@ pub fn preserve_definitions<'link: 'names, 'names>(
         {
             retained.remove(symbol.name.as_slice());
         }
-        native.references.extend(retained);
+        native.dynamic.extend(retained);
     }
 }
 

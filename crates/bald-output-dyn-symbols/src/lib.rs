@@ -458,7 +458,7 @@ pub fn write_symbols<'link>(
                         .filter(|&index| index != 0)
                         .or_else(|| {
                             section_of_value(bald_layout_symbol_range::lookup_address(
-                                g.name,
+                                bald_layout_symbol_range::array_lookup_name(g.name, layout.outsecs),
                                 g.value.resolved_value(),
                                 image_end,
                                 layout.arch.word_size(),

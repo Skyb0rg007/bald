@@ -240,8 +240,6 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 return Ok(());
             }
             if let Command::Output(output) = &inputs.layout.sections.commands()[index] {
-                // GNU propagates AT> regions while parsing descriptions, before
-                // ONLY_IF rejection; the rejected body's bytes consume no region.
                 let region = bald_layout_script_regions::absent_region(inputs, &self.regions, output)?;
                 let (_, load) = bald_layout_script_regions::load_region(
                     Some(output),

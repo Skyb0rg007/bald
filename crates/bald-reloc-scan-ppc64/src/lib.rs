@@ -593,6 +593,10 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 }
             }
             _ if address_form(rtype) => {
+                if absolute34(rtype) {
+                    out.absolute_field(s, s.cx.common.pic, name)?;
+                    return Ok(0);
+                }
                 out.toc_base |= toc_relative(rtype);
                 if !s.cx.common.lld
                     && s.cx.common.pic

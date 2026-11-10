@@ -13,7 +13,7 @@ use bald_coff_types::{
 use bald_pe_names::names::NameMap;
 use bald_pe_write_plan::{Def, OutSec, Placement};
 use bald_pe_write_types::{OutputSectionId, RangeThunk, RelocationSite};
-use bstr::BString;
+use bstr::{BString, ByteSlice};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
@@ -44,6 +44,8 @@ pub struct Inputs<'a> {
     pub range_thunks: &'a FxHashMap<RelocationSite, RangeThunk>,
     /// Whether to list symbols, or only hold long section names.
     pub symbols: bool,
+    /// LLVM COFF tables merge suffixes and order strings by reversed bytes.
+    pub tail_merge_strings: bool,
     /// lld-link's table: the linker's own symbols only where an input
     /// refers to them (it lists the symbols of its input files).
     pub referenced_only: bool,
@@ -142,7 +144,7 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     let coff = pe + 4;
     let optional = usize::from(u16::from_le_bytes([file[coff + 16], file[coff + 17]]));
     let headers = coff + 20 + optional;
-    for k in long_names {
+    for &k in &long_names {
         let name = &inputs.outsecs[inputs.order[k].index()].name;
         if inputs.warn_long_names {
             warnings.push(format!(
@@ -160,6 +162,23 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     if inputs.symbols {
         symbols(inputs, &mut table);
     }
+    if inputs.tail_merge_strings {
+        let (strings, offsets) = merge_strings(&table.strings);
+        let mut symbol = long_names.len();
+        for record in table.records.as_chunks_mut::<18>().0 {
+            if record[..4] == [0; 4] {
+                record[4..8].copy_from_slice(&offsets[symbol].to_le_bytes());
+                symbol += 1;
+            }
+        }
+        for (id, k) in long_names.into_iter().enumerate() {
+            let field = long_section_name(offsets[id] as usize);
+            let at = headers + k * 40;
+            file[at..at + 8].fill(0);
+            file[at..at + field.len()].copy_from_slice(&field);
+        }
+        table.strings = strings;
+    }
     warnings.append(&mut table.warnings);
     let Table { records, mut strings, count, .. } = table;
     if count == 0 && strings.len() == 4 {
@@ -172,6 +191,50 @@ pub fn append(file: &mut Vec<u8>, inputs: &Inputs<'_>, warnings: &mut Vec<String
     file[coff + 12..coff + 16].copy_from_slice(&count.to_le_bytes());
     file.extend_from_slice(&records);
     file.extend_from_slice(&strings);
+}
+
+// Adjacent names in descending reversed-byte order expose every suffix match.
+fn merge_strings(bytes: &[u8]) -> (Vec<u8>, Vec<u32>) {
+    if bytes.len() == 4 {
+        return (bytes.to_vec(), Vec::new());
+    }
+    // A numeric suffix key compares the first eight reversed bytes at once.
+    // Equal keys compare only the prefix before those already-equal bytes.
+    let mut names = Vec::new();
+    let mut at = 4;
+    for name in bytes[4..].split_str(b"\0").filter(|name| !name.is_empty()) {
+        let mut suffix = [0; 8];
+        let kept = name.len().min(8);
+        suffix[8 - kept..].copy_from_slice(&name[name.len() - kept..]);
+        names.push((u64::from_le_bytes(suffix), at as u32, name.len() as u32, names.len() as u32));
+        at += name.len() + 1;
+    }
+    names.sort_unstable_by(|a, b| {
+        b.0.cmp(&a.0).then_with(|| {
+            let a = &bytes[a.1 as usize..a.1 as usize + (a.2 as usize).saturating_sub(8)];
+            let b = &bytes[b.1 as usize..b.1 as usize + (b.2 as usize).saturating_sub(8)];
+            b.iter().rev().cmp(a.iter().rev())
+        })
+    });
+    let mut strings = Vec::with_capacity(bytes.len());
+    strings.resize(4, 0);
+    let mut offsets = vec![0; names.len()];
+    let mut previous: &[u8] = &[];
+    let mut start = 0;
+    for (_, source, length, id) in names {
+        let name = &bytes[source as usize..source as usize + length as usize];
+        let offset = if previous.ends_with(name) {
+            start + previous.len() - name.len()
+        } else {
+            start = strings.len();
+            previous = name;
+            strings.extend_from_slice(name);
+            strings.push(0);
+            start
+        };
+        offsets[id as usize] = offset as u32;
+    }
+    (strings, offsets)
 }
 
 // COFF reserves // followed by six base-64 digits for large string offsets.
@@ -687,6 +750,15 @@ fn sort_linker(rows: &mut [LinkerSymbol<'_>]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn suffix_strings_keep_each_original_offset() {
+        let bytes = b"\0\0\0\0abc_longname1\0c_longname1\0zzzzzzzzzzz\0aaaaaaaaaaaaa\0mainCRTStartup\0";
+        let (strings, offsets) = super::merge_strings(bytes);
+        assert_eq!(strings.len(), 59);
+        assert_eq!(&strings[4..16], b"zzzzzzzzzzz\0");
+        assert_eq!(offsets[1], offsets[0] + 2);
+    }
+
     use super::*;
 
     #[test]
@@ -802,6 +874,7 @@ mod tests {
                 import_thunks: &thunks,
                 range_thunks: &FxHashMap::default(),
                 symbols: true,
+                tail_merge_strings: false,
                 alias_publics: &[],
                 referenced_only: case == 9,
                 discardable_long_names: false,
@@ -903,6 +976,7 @@ mod tests {
             import_thunks: &FxHashMap::default(),
             range_thunks: &FxHashMap::default(),
             symbols: true,
+            tail_merge_strings: false,
             alias_publics: &[],
             referenced_only: false,
             discardable_long_names: false,

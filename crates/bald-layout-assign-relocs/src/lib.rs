@@ -284,7 +284,6 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         buckets[slot].push(Rela { r_offset: sec_addr + p.offset + r_offset, r_info: 0, r_addend: 0 });
                         continue;
                     }
-                    // GNU and LLD AArch64 retain TLSIE input types after relaxation.
                     if obj.e_machine == bald_elf_types::EM_PPC64 && !lld && !shared {
                         let bound = si.checked_sub(obj.first_global).is_some_and(|at| {
                             global_flags[resolution.file_globals[fi][at].index()] & bald_reloc_scan::GF_INTERPOSABLE

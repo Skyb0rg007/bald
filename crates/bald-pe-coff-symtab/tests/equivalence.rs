@@ -165,6 +165,7 @@ fn compare(count: usize, seed: usize, retain_every: usize, flags: impl IntoItera
             import_thunks: &thunks,
             range_thunks: &FxHashMap::default(),
             symbols: flags & 1 != 0,
+            tail_merge_strings: false,
             alias_publics: &[],
             referenced_only: flags & 2 != 0,
             discardable_long_names: flags & 4 != 0,

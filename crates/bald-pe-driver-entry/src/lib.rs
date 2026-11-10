@@ -96,26 +96,51 @@ pub fn main_definitions(
             || (symbol.starts_with(base) || lead.starts_with(stem))
                 && bald_pe_write_types::find_mangle_bytes(base, i386, false, [symbol]).is_some()
     };
+    let mark = |symbol: &[u8], found: &mut [bool; 4]| {
+        let lead = symbol.strip_prefix(b"?").or_else(|| symbol.strip_prefix(b"@")).unwrap_or(symbol);
+        let lead = if i386 { lead.strip_prefix(b"_").unwrap_or(lead) } else { lead };
+        let index = match lead {
+            [b'm', ..] => 0,
+            [b'w', b'm', ..] => 1,
+            [b'W', ..] => 2,
+            [b'w', b'W', ..] => 3,
+            _ => return,
+        };
+        if !found[index] {
+            found[index] = matches(symbol, index);
+        }
+    };
     let eager = eager.get_or_insert_with(|| {
-        std::array::from_fn(|index| {
-            cache.object_slots.iter().any(|&slot| {
-                let object = &cache.objects[&(slot, u64::MAX)];
-                object.symbols.iter().any(|symbol| {
-                    (symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0
-                        || symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL)
-                        && matches(object.symbol_name(symbol), index)
-                })
-            })
-        })
+        let mut found = [false; 4];
+        for &slot in &cache.object_slots {
+            let object = &cache.objects[&(slot, u64::MAX)];
+            for symbol in &object.symbols {
+                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0
+                    || symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                {
+                    mark(object.symbol_name(symbol), &mut found);
+                }
+            }
+            if found == [true; 4] {
+                break;
+            }
+        }
+        found
     });
     let mut found = *eager;
     for (index, found) in found.iter_mut().enumerate() {
-        *found = *found
-            || cache.names.lookup(names[index]).is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some))
-            || cache
-                .names
-                .iter()
-                .any(|(id, name)| cache.definers.get(id).is_some_and(Option::is_some) && matches(name, index));
+        *found |=
+            cache.names.lookup(names[index]).is_some_and(|id| cache.definers.get(id).is_some_and(Option::is_some));
+    }
+    if found != [true; 4] {
+        for (id, name) in cache.names.iter() {
+            if cache.definers.get(id).is_some_and(Option::is_some) {
+                mark(name, &mut found);
+                if found == [true; 4] {
+                    break;
+                }
+            }
+        }
     }
     found
 }

@@ -83,6 +83,7 @@ impl RelocScan for M68k {
     #[inline(always)]
     fn scan(&mut self, (op, width): (Op, usize), s: &Site<'_>, _: &mut (), out: &mut Demands) -> Result<usize> {
         let shared = s.shared();
+        out.narrow_got |= matches!(op, Op::GotPc | Op::GotOff | Op::TlsGd | Op::TlsLdm | Op::TlsIe) && width < 4;
         match op {
             // A word-sized address: RELATIVE in a PIC image, symbolic for
             // an import, or — in a position-dependent executable's

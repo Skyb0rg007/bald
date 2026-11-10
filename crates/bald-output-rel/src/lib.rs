@@ -257,8 +257,9 @@ fn layout_output(
 /// Relocatable output path, ownership capability and prepared script data.
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a, 'cache> {
-    pub entry: Option<(&'a [u8], &'a bald_args_diagnostics::Diagnostics)>,
     pub alignment_padding: &'a [bald_elf_partial_align::Padding],
+    pub entry: Option<(&'a [u8], bool)>,
+    pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub cache: bald_input_cache_state::CacheRecorder<'cache>,
     pub stats: bool,
     pub compression_reuse: bool,
@@ -350,8 +351,9 @@ fn write_payload_tables(
 
 fn write_elf_header(
     layout: &OutputLayout,
-    (arch, output_machine, e_flags, osabi, entry): (Arch, u16, u32, u8, u64),
+    (arch, output_machine, e_flags, osabi): (Arch, u16, u32, u8),
     out: &mut Image,
+    entry: u64,
 ) -> Result<()> {
     let mut ident = [0u8; 16];
     ident[..4].copy_from_slice(&ELF_MAGIC);
@@ -687,6 +689,26 @@ pub fn write<'link>(
         (options, alignment_padding, deletions),
         reuse.as_deref(),
     )?;
+    // The plan already contains the final section-relative values, including
+    // script assignments and rebased concatenated inputs. Only explicit
+    // entries apply to a partial link; there is no default entry or fallback.
+    let entry = output.entry.map_or(0, |(name, thumb)| {
+        let value = plan.syms.iter().find_map(|symbol| {
+            let start = symbol.st_name as usize;
+            let tail = plan.strtab.get(start..)?;
+            let end = tail.iter().position(|&byte| byte == 0)?;
+            (symbol.st_shndx != 0 && &tail[..end] == name).then_some(symbol.st_value)
+        });
+        match value {
+            Some(value) if thumb => value | 1,
+            Some(value) => value,
+            None => bald_layout_assign_finish::missing_entry(name, true, options.lld, arch, &[], |what| {
+                output
+                    .diagnostics
+                    .warn(format_args!("cannot find entry symbol {}; {what}", String::from_utf8_lossy(name)));
+            }),
+        }
+    });
     let crel = if options.lld && files.iter().any(|f| f.name_flags.crel()) {
         let mut enabled = vec![false; bin.outsecs.secs.len()];
         for (file, placements) in files.iter().zip(&bin.placements).filter(|(file, _)| file.name_flags.crel()) {
@@ -713,25 +735,6 @@ pub fn write<'link>(
         Vec::new()
     };
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch, output.stack_note, crel)?;
-    let entry = output.entry.map_or(0, |(name, diagnostics)| {
-        plan.syms
-            .iter()
-            .skip(plan.first_global as usize)
-            .find(|symbol| {
-                !symbol.is_undef()
-                    && plan.strtab.get(symbol.st_name as usize..).and_then(|tail| tail.split(|&byte| byte == 0).next())
-                        == Some(name)
-            })
-            .map_or_else(
-                || {
-                    bald_layout_assign_finish::missing_entry(name, true, options.lld, arch, &[], |what| {
-                        diagnostics
-                            .warn(format_args!("cannot find entry symbol {}; {what}", String::from_utf8_lossy(name)));
-                    })
-                },
-                |symbol| symbol.st_value,
-            )
-    });
     let recorder = output.compress.is_none().then_some(output.cache);
     let (data, compress, note_offsets) = (output.script_data, output.compress, output.note_offsets);
     let (mut file, mut output) = create_output(&output, layout.tables.total)?;
@@ -780,7 +783,7 @@ pub fn write<'link>(
     } else {
         osabi
     };
-    write_elf_header(&layout, (arch, output_machine, e_flags, osabi, entry), &mut output)?;
+    write_elf_header(&layout, (arch, output_machine, e_flags, osabi), &mut output, entry)?;
     write_section_headers(files, bin, &plan, &layout, arch, options.lld, &mut output)?;
     if arch.big_endian() {
         swap_tables(bin, &plan, &layout, &mut output)?;

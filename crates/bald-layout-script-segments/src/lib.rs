@@ -374,30 +374,17 @@ fn layout_retained(
             offset += (groups.len() as u64 + 1).saturating_sub(reserved) * width;
         }
     }
+    // LLD pads after the last executable LOAD, so earlier permission
+    // boundaries sharing its virtual page still map the same file page.
+    let last_code =
+        (!declared && policy.script.lld && policy.rules.separate_code && policy.rules.paging == Paging::Demand)
+            .then(|| groups.iter().rposition(|group| group.iter().any(|&(_, s)| outsecs[s].flags & SHF_EXECINSTR != 0)))
+            .flatten();
     for (group_index, group) in groups.iter().enumerate() {
         let (lead_position, lead) = group[0];
         let o = &outsecs[lead];
         let natural_alignment = group.iter().map(|&(_, s)| outsecs[s].align).max().unwrap_or(1);
         let alignment = natural_alignment.max(page);
-        // Permission boundaries can split one virtual page into several
-        // LLD LOADs. They must still map the same file page: padding an
-        // earlier code LOAD must not replace that page with later bytes.
-        let shared_offset =
-            (policy.script.lld && !declared && policy.rules.separate_code && policy.rules.paging == Paging::Demand)
-                .then(|| {
-                    segments
-                        .iter()
-                        .rev()
-                        .find(|segment| {
-                            segment.filesz != 0
-                                && o.addr >= segment.vaddr
-                                && segment.vaddr.saturating_add(segment.filesz - 1) / page == o.addr / page
-                                && segment.paddr.wrapping_sub(segment.vaddr) == o.lma.get().wrapping_sub(o.addr)
-                        })
-                        .and_then(|segment| segment.offset.checked_add(o.addr - segment.vaddr))
-                        .filter(|offset| offset % alignment == o.addr % alignment)
-                })
-                .flatten();
         let (vaddr, segment_offset) = if headers_in_first && segments.is_empty() {
             // The section goes at the first offset past the headers that
             // its address allows, and the segment starts that far below
@@ -412,7 +399,7 @@ fn layout_retained(
             }
             (o.addr - first, 0)
         } else {
-            (o.addr, shared_offset.unwrap_or_else(|| congruent(offset, o.addr, alignment)))
+            (o.addr, congruent(offset, o.addr, alignment))
         };
         let mut segment = Segment {
             flags: 0,
@@ -503,6 +490,7 @@ fn layout_retained(
             && policy.rules.separate_code
             && policy.rules.paging == Paging::Demand
             && segment.flags & PF_X != 0
+            && (declared || Some(group_index) == last_code)
         {
             offset = bald_arithmetic::checked_align_up_pow2(offset, page)
                 .ok_or_else(|| bald_error::invalid_invocation("code file padding overflows"))?;

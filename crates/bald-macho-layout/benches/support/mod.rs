@@ -35,10 +35,10 @@ fn snapshot(result: &Result<(ImageLayout, Vec<OutSec>), String>) -> Vec<u8> {
 }
 pub fn run() {
     let args: Vec<_> = std::env::args().filter(|s| s != "--bench").collect();
-    let case = &args[1];
+    let case = args.get(1).map_or("128-ties-full-none", String::as_str);
     let parts: Vec<_> = case.split('-').collect();
     let count: usize = parts[0].parse().unwrap();
-    let iterations: usize = args[2].parse().unwrap();
+    let iterations: usize = args.get(2).map_or(1, |value| value.parse().unwrap());
     let sections: Vec<_> = (0..count)
         .map(|i| {
             let segment = if i % 4 == 0 { "__TEXT" } else { "__DATA" };

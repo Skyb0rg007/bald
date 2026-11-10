@@ -41,19 +41,23 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
         u64::try_from(groups.len() + 1)?.checked_mul(32).context("delay import directory overflow")?
     };
     let mut size = directory_size;
-    let mut writable_size = 0;
+    // LLD23 groups table kinds across DLLs. Independently checked with
+    // lld-link /delayload:library.dll and one ordinal42 import: .rdata is
+    // 0x5c bytes (unpadded library.dll), .data0x18. AuditPEARM64-05
+    // corroborates two-DLL module/IAT/INT order; -04 covers ARM64 code.
+    let mut writable_size = groups.len() as u64 * 8;
+    let mut int_cursor = size;
+    size += groups.iter().map(|(_, imports)| imports.len() as u64 * word + 8).sum::<u64>();
     let mut text_size = 0;
     let mut slots = FxHashMap::default();
     let mut load_thunks = FxHashMap::default();
     let mut dlls = Vec::new();
     for (i, (name, imports)) in groups.into_iter().enumerate() {
-        writable_size = (writable_size + 7) & !7;
-        let module = writable_size;
-        writable_size += 8;
+        let module = i as u64 * 8;
         let iat = writable_size;
         writable_size += imports.len() as u64 * word + 8;
-        let int = size;
-        size += imports.len() as u64 * word + 8;
+        let int = int_cursor;
+        int_cursor += imports.len() as u64 * word + 8;
         let mut entries = Vec::new();
         for (j, needed) in imports.into_iter().enumerate() {
             slots.insert(needed.symbol.clone(), iat + j as u64 * word);
@@ -76,10 +80,12 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
         }
         .0
         .len() as u64;
-        let name_off = size;
-        size += name.len() as u64 + 1;
-        size = (size + 7) & !7;
+        let name_off = 0;
         dlls.push(Dll { descriptor: i as u64 * 32, module, iat, int, resolver, name, name_off, imports: entries });
+    }
+    for dll in &mut dlls {
+        dll.name_off = size;
+        size += dll.name.len() as u64 + 1;
     }
     ensure!(
         size <= u32::MAX as u64 && writable_size <= u32::MAX as u64 && text_size <= u32::MAX as u64,
@@ -195,7 +201,7 @@ pub fn write(
         text[start..start + resolver.len()].copy_from_slice(&resolver);
         if plan.arm64 {
             arm64::address(&mut text, start + desc_patch, text_rva, data_rva + dll.descriptor, 0)?;
-            arm64::address(&mut text, start + helper_patch, text_rva, helper_rva, 17)?;
+            arm64::address(&mut text, start + helper_patch, text_rva, helper_rva, 2)?;
         } else if plan.i386 {
             // push offset descriptor: an address, moved with the image.
             put32(&mut text, start + desc_patch, image_base + data_rva + dll.descriptor)?;

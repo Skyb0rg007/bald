@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-placement = { path = "../bald-layout-placement" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-got-types = { path = "../bald-got-types" }
 bald-input-types = { path = "../bald-input-types" }

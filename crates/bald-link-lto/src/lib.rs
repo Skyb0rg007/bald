@@ -555,6 +555,12 @@ pub fn run<'link: 'options, 'options>(
         }
     }
     if !options.symbols.extraction.ld_lld {
+        bald_link_lto_generated::deferred::references(
+            &kept,
+            (&kept_positions, selection.as_ref().and_then(|s| s.index_order.as_deref()), &claimed),
+            &lto_undefined,
+            &mut native,
+        );
         bald_lto_symbols::initial_bindings::preserve_definitions(&kept, &claimed, &mut native);
     }
     let mut resolutions = build_resolutions(

@@ -207,7 +207,7 @@ pub fn apply(
                         0,
                     ) == bald_x86_got_relax::GotReach::Immediate
                     {
-                        bald_x86_got_relax::rewrite_immediate(section, at, form, false);
+                        bald_x86_got_relax::rewrite_immediate(section, at, form, kind);
                         write32(section, at, s as u32)?;
                     } else {
                         *section.get_mut(at - 2).ok_or("bad GOT load")? = 0x8d;
@@ -215,7 +215,7 @@ pub fn apply(
                     }
                 }
                 form @ (GotUse::RelaxAluToImmediate | GotUse::RelaxAlu32ToImmediate) => {
-                    bald_x86_got_relax::rewrite_immediate(section, at, form, false);
+                    bald_x86_got_relax::rewrite_immediate(section, at, form, kind);
                     write32(section, at, s as u32)?;
                 }
                 GotUse::RelaxCallToDirect => {

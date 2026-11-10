@@ -67,6 +67,7 @@ fn public_symtab_preserves_distinct_thunk_addresses_and_symbol_policy() {
                                 import_thunks: &thunks,
                                 range_thunks: &range_thunks,
                                 symbols,
+                                tail_merge_strings: false,
                                 referenced_only,
                                 discardable_long_names: false,
                                 warn_long_names: false,

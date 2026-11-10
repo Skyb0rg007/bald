@@ -1,8 +1,6 @@
-//! Relocation classification around the per-file relocation scan (whose
-//! dispatch to each target lives in `bald-layout-dyn-scan`): relaxation
-//! decisions (GOTPCREL, TLS GD/LD/DESC), preemptibility-aware target
-//! predicates, and GOT/IPLT/import demand collection. Shared by the layout
-//! and output crates so the counting and apply passes agree exactly.
+//! Relocation classification shared by layout and output: GOTPCREL/TLS relaxation,
+//! preemptibility, GOT/IPLT/import demands, and consistent counting/application.
+//! Per-target scan dispatch lives in `bald-layout-dyn-scan`.
 pub mod memtag;
 use anyhow::{Result, bail};
 use bald_elf_types::{
@@ -66,7 +64,11 @@ pub fn build_global_flags(
         let preempt = preemptible.contains(&GlobalId::from_usize_unchecked(g));
         let mut f = 0u8;
         match glob.def {
-            Definition::Absolute { .. } if absolute_assigned(resolution, g) => f |= GF_BASE_REL,
+            Definition::Absolute { .. }
+                if resolution.moving_absolute_assigned.binary_search(&GlobalId::from_usize_unchecked(g)).is_ok() =>
+            {
+                f |= GF_BASE_REL
+            }
             Definition::Dynamic { .. } => f |= GF_DYNAMIC,
             Definition::Section(r) => {
                 let s = &files[r.file.index()].symbols[r.sym.index()];
@@ -171,7 +173,7 @@ pub fn base_relative_global(
                 || resolution.moving_absolute_assigned.binary_search(&gidx).is_ok()
         }
         Definition::Common { .. } => true,
-        Definition::Absolute { .. } => absolute_assigned(resolution, gidx.index()),
+        Definition::Absolute { .. } => resolution.moving_absolute_assigned.binary_search(&gidx).is_ok(),
         Definition::WeakUndef | Definition::DeferredUndef | Definition::DiscardedCommon { .. } => false,
         // Canonical PLT and COPY addresses are image-relative; GLOB_DAT
         // slots are loader-filled instead. In a shared library an import is
@@ -182,9 +184,7 @@ pub fn base_relative_global(
         }),
     }
 }
-/// Does a relocation target slide with the image base, using the final dense
-/// global flags produced after dynamic layout settled canonical PLT/COPY and
-/// preemption decisions?
+/// Does the target slide with the image base? Uses final preemption/PLT/COPY flags.
 #[inline]
 pub fn base_relative_target_cached(
     obj: &ObjectFile,
@@ -298,14 +298,26 @@ pub fn irelative_site(
         .then(|| GotTarget::local(target.file, target.sym))
     }
 }
-/// An ELFv1 address slot must hold the descriptor returned by its IFUNC.
-pub fn ifunc_got_target(files: &[FileRef<'_>], flags: &[u8], target: GotTarget) -> bool {
+/// Noncanonical ELFv1 slots hold the descriptor returned by the resolver.
+pub fn ifunc_got_target(
+    files: &[FileRef<'_>],
+    (flags, iplt): (&[u8], &bald_layout_types::IpltTable),
+    target: GotTarget,
+) -> bool {
+    if iplt.canonical.contains(&target) {
+        return false;
+    }
     match target {
         GotTarget::Global(id) => flags[id.index()] & (GF_IFUNC | GF_BASE_REL) == (GF_IFUNC | GF_BASE_REL),
         GotTarget::Local(file, symbol) => files[file.index()].symbols[symbol.index()].sym_type() == STT_GNU_IFUNC,
     }
 }
-pub fn ppc64_ifunc_got_count(arch: Arch, files: &[FileRef<'_>], flags: &[u8], got: &GotTable) -> u64 {
+pub fn ppc64_ifunc_got_count(
+    arch: Arch,
+    files: &[FileRef<'_>],
+    flags: (&[u8], &bald_layout_types::IpltTable),
+    got: &GotTable,
+) -> u64 {
     if arch != Arch::Ppc64V1 {
         return 0;
     }
@@ -500,7 +512,6 @@ fn jump_opcode(arch: Arch, bytes: &[u8], start: usize) -> bool {
         _ => false,
     }
 }
-
 /// A relocated unconditional jump, judged from the relocation and the
 /// instruction bytes alone. x86-64 relocates the displacement after the
 /// one-byte opcode.
@@ -515,13 +526,11 @@ fn is_jump(arch: Arch, rtype: u32, offset: u64, bytes: &[u8]) -> bool {
         _ => false,
     }
 }
-
 /// Placed, non-writable executable sections: the only code chaining reads.
 fn chained_section(obj: &ObjectFile, placements: &[Placement], si: usize) -> bool {
     obj.sections.get(si).is_some_and(|section| section.sh_flags & (SHF_EXECINSTR | SHF_WRITE) == SHF_EXECINSTR)
         && placements.get(si).is_some_and(|placement| placement.out_sec.output_section().is_some())
 }
-
 /// Whether some jump in this file could be the destination of another jump.
 /// Jumps reach symbols (a section's start through its section symbol), so a
 /// chain needs a jump exactly at a symbol's address; most links have none and
@@ -555,7 +564,6 @@ pub fn has_jump_target(arch: Arch, obj: &ObjectFile, placements: &[Placement]) -
     }
     Ok(false)
 }
-
 /// Relocated jumps in one file's placed, non-writable executable sections,
 /// for branch chaining. Nothing here depends on addresses, so layout finds
 /// these while the pool is otherwise idle and chaining later reads only them.
@@ -577,7 +585,6 @@ pub fn jump_sites(arch: Arch, obj: &ObjectFile, placements: &[Placement]) -> Res
     }
     Ok(sites)
 }
-
 pub fn got_target(obj: &ObjectFile, resolution: &Resolution, target: InputSymbolId) -> Result<GotTarget> {
     let i = target.sym.index();
     if i >= obj.symbols.len() {
@@ -661,8 +668,7 @@ pub fn relr_packability_changed(
     }
     Ok(false)
 }
-/// Encoded `.relr.dyn` bytes for `layout`'s relative relocation sites, in
-/// `word`-byte entries.
+/// Encoded `.relr.dyn` byte count, with `word`-byte entries.
 pub fn relr_size(
     files: &[FileRef],
     resolution: &Resolution,
@@ -671,8 +677,7 @@ pub fn relr_size(
 ) -> Result<u64> {
     Ok(relr_words(files, resolution, layout, word)?.len() as u64 * word)
 }
-/// `.relr.dyn`'s entries for `layout`'s relative relocation sites, each a
-/// `word`-byte value.
+/// Encoded `.relr.dyn` entries, each a `word`-byte value.
 pub fn relr_words(
     files: &[FileRef],
     resolution: &Resolution,
@@ -848,11 +853,9 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: 
     }
     Ok(addrs)
 }
-/// The addresses of every R_*_RELATIVE dynamic relocation site that
-/// [`relr_packable`] admits, sorted, for RELR packing. Both `.relr.dyn` sizing and its content come from this
-/// one function so they cannot disagree. It mirrors the RELATIVE walks in
-/// `write_dynamic`, keeping only the site address: apply already wrote S+A in
-/// place, and the loader adds the bias.
+/// Sorted R_*_RELATIVE site addresses admitted by [`relr_packable`]. Both RELR
+/// sizing and writing use this list, mirroring `write_dynamic`: apply already
+/// wrote S+A, and the loader adds the bias.
 pub fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLayout<'_, '_>) -> Result<Vec<u64>> {
     let empty = bald_aarch64_memtag::relocations::Tags::default();
     let tags = layout.memtag.unwrap_or(&empty);
@@ -876,7 +879,9 @@ pub fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLa
         let GotEntry::Addr(target) = entry else {
             continue;
         };
-        if layout.arch == Arch::Ppc64V1 && ifunc_got_target(files, layout.global_flags, target) {
+        if layout.arch == Arch::Ppc64V1
+            && ifunc_got_target(files, (layout.global_flags, &layout.synthetic.iplt), target)
+        {
             continue;
         }
         let slot_at = layout.synthetic.got_addr + goff;

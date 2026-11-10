@@ -167,7 +167,7 @@ fn build_impl<const ABSOLUTE: bool>(
     // `next` counts strides of 4 bytes in the plain 64-bit chains and 8 on
     // arm64e, where it is also a bit narrower to make room for the auth flag.
     // `pack` shifts it into place unmasked, so an overflow must fail here.
-    let absolute = ABSOLUTE && (!arm64e || import_records.len() <= u16::MAX as usize);
+    let absolute = ABSOLUTE && (!arm64e || import_records.len() <= 0x10000);
     let pointer_format = match (arm64e, absolute) {
         (true, true) => 1u16, // DYLD_CHAINED_PTR_ARM64E
         (true, false) => DYLD_CHAINED_PTR_ARM64E_USERLAND,
@@ -257,9 +257,10 @@ fn build_impl<const ABSOLUTE: bool>(
                 let prepared = match f.kind {
                     FixupKind::Rebase { target } => {
                         let target = if absolute && (!arm64e || f.auth.is_none()) {
-                            target
-                                .checked_add(image_base)
-                                .ok_or_else(|| unsupported("absolute chained rebase target overflows u64"))?
+                            (target & 0xff00_0000_0000_0000)
+                                | (target & 0x00ff_ffff_ffff_ffff)
+                                    .checked_add(image_base)
+                                    .ok_or_else(|| unsupported("absolute chained rebase target overflows u64"))?
                         } else {
                             target
                         };

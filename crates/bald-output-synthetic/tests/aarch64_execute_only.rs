@@ -210,3 +210,25 @@ fn absolute_lld_thunks_have_exact_literal_or_instruction_only_extents() {
         }
     }
 }
+
+#[test]
+fn non_pic_lld_literals_keep_absolute_targets_and_exact_extents() {
+    for arch in [Arch::Aarch64, Arch::Aarch64Be] {
+        for address in [0x10000u64, 0x10004] {
+            for target in [address + (1 << 28), address + (1 << 33)] {
+                let sections = [section(address, 0, 32, false)];
+                let veneers = [Veneer::new(address, target)];
+                let mut layout = view(&sections, &veneers, arch, false);
+                layout.aarch64_absolute = true;
+                assert_eq!(layout.veneer_len(&veneers[0]), 16);
+                let mut bytes = vec![0xa5; 32];
+                emit(&mut bytes, &sections, layout);
+                assert_eq!(u32::from_le_bytes(bytes[..4].try_into().unwrap()), 0x5800_0050);
+                assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 0xd61f_0200);
+                let expected = if arch.big_endian() { target.to_be_bytes() } else { target.to_le_bytes() };
+                assert_eq!(bytes[8..16], expected);
+                assert!(bytes[16..].iter().all(|&byte| byte == 0xa5));
+            }
+        }
+    }
+}

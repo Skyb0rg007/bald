@@ -879,7 +879,19 @@ fn relr_resizes_when_its_growth_changes_the_encoding() {
     let t = R::new();
     let obj = t.clang("shift.s", RELR_SHIFT_ASM, &[]);
     let flags = ["-pie", "-z", "norelro", "-z", "noseparate-code"];
-    let exe = t.link_ok("shift", "f", &[&obj], &[&flags[..], &["-z", "pack-relative-relocs"]].concat());
+    // GNU ld 2.44 ignores RELR on RISC-V. This exercises LLD's resize policy.
+    let lld = t.path("ld.lld");
+    make_file_link(env!("CARGO_BIN_EXE_bald"), &lld).unwrap();
+    let exe = t.path("shift");
+    output_ok(
+        Command::new(lld)
+            .args(["--no-fork", "-e", "f", "-z", "pack-relative-relocs"])
+            .args(flags)
+            .arg(&obj)
+            .arg("-o")
+            .arg(&exe),
+        "link LLD RELR resize fixture",
+    );
     let (a, b) = (sym_addr(&exe, "a"), sym_addr(&exe, "b"));
     assert_eq!(relr_places(&exe), [a, b, b + 8]);
 }

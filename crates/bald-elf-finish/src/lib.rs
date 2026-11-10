@@ -259,7 +259,8 @@ pub fn finish_link_expanded<'link>(
                 defsym_aliases: &args.elf.dynamic.defsym_aliases,
                 no_undefined: args.elf.linking.no_undefined,
                 unresolved: args.elf.linking.unresolved,
-                symbols: args.elf.linking.z_flags.symbols,
+                symbols: bald_elf_common_policy::targets::symbol_policy(args.elf.linking.z_flags.symbols, arch),
+                moving_got: bald_elf_common_policy::targets::moving_got(arch, opts.dynamic.pack_relative_relocs),
                 undef_action: args.elf.linking.undef_action,
                 ignore_unresolved: &args.elf.linking.ignore_unresolved,
                 require_defined: &args.elf.dynamic.require_defined,
@@ -580,6 +581,9 @@ pub fn finish_link_expanded<'link>(
             bald_output_rel::RelocatableOutput {
                 entry: args.common.requested_entry().map(|name| (name, diagnostics)),
                 alignment_padding: &alignment_padding,
+                entry: (args.common.entry_explicit || args.common.entry_from_script)
+                    .then_some((args.common.entry_name(), args.common.thumb_entry)),
+                diagnostics,
                 script_data: &script_data,
                 output_machine: opts.target.output_machine,
                 osabi: opts.target.osabi,
@@ -948,13 +952,8 @@ fn native_object_only<'link>(
     tuning: bald_layout_options::Tuning,
     files: Vec<bald_input_types::FileRef<'link>>,
 ) -> Result<Vec<u8>> {
-    let context = bald_input_load::InputContext::new(
-        input.storage(),
-        bald_input_cache_state::CacheRecorder::disabled(),
-        false,
-        false,
-        None,
-    );
+    let cache = bald_input_cache_state::CacheRecorder::disabled();
+    let context = bald_input_load::InputContext::new(input.storage(), cache, false, false, None);
     let diagnostics = bald_args_diagnostics::Diagnostics::default();
     diagnostics.silence();
     let transaction = bald_output_io::OutputTransaction::default();

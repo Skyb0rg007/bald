@@ -84,3 +84,13 @@ fn all_deployment_consumers_use_component_boundaries() {
         (1, 0xd0200, 0xe0300)
     );
 }
+
+#[test]
+fn sdk_version_rejects_both_zippered_argument_orders() {
+    for args in [
+        vec!["-macos_version_min", "13", "-maccatalyst_version_min", "16", "-sdk_version", "14"],
+        vec!["-sdk_version", "14", "-macos_version_min", "13", "-maccatalyst_version_min", "16"],
+    ] {
+        assert!(parse(&args).unwrap_err().to_string().contains("zippered"));
+    }
+}

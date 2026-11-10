@@ -475,7 +475,7 @@ pub fn apply_section<'link, const BE: bool>(
                 .filter(|_| obj.sym_real_section(rela.sym() as usize).is_some_and(|section| section.index() == shndx))
                 .ok_or_else(|| err("has no matching PCREL_HI20 in this section"))?;
             if !layout.lld && rela.r_addend != 0 && label.sym_type() == bald_elf_types::STT_SECTION {
-                return Err(err("%pcrel_lo section symbol with an addend"));
+                return Err(err("dangerous relocation: %pcrel_lo section symbol with an addend"));
             }
             hi.get(label.st_value.wrapping_add(if layout.lld { rela.r_addend as u64 } else { 0 }))
                 .map(|value| value.wrapping_add(rela.r_addend))

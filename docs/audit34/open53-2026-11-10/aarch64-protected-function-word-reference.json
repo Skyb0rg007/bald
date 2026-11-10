@@ -1,0 +1,6 @@
+{
+  "reference": "GNU ld2.44",
+  "status": 0,
+  "stderr": "",
+  "result": "GNU accepts a fixed data word naming a protected function silently; mergedclassifier keeps word_only provenance and returnsAccept for nonTEXTWORD"
+}

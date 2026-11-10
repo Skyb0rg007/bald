@@ -281,6 +281,11 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
                 out.absolute_word(s);
                 if !shared && !*writable {
                     out.import_if(dso, readonly_word_import(s.cx.common));
+                    if PIC && s.cx.common.lld && dso.is_some() {
+                        // LLD binds this read-only word to the canonical address,
+                        // with no runtime relocation even in a PIE.
+                        let _ = out.absolute.pop();
+                    }
                 }
             }
             // GOT-relative address load: the code reads the symbol's
@@ -353,8 +358,8 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
                         )
                     });
                 if !deferred {
-                    let pic_field = PIC && (s.cx.common.lld || !matches!(rtype, R_RISCV_LO12_I | R_RISCV_LO12_S));
-                    out.absolute_field(s, pic_field, rtype_name)?;
+                    let low = !s.cx.common.lld && matches!(rtype, R_RISCV_LO12_I | R_RISCV_LO12_S);
+                    out.absolute_field(s, PIC && !low, rtype_name)?;
                 }
             }
             R_RISCV_ADD8 | R_RISCV_ADD16 | R_RISCV_ADD32 | R_RISCV_ADD64 | R_RISCV_SUB8 | R_RISCV_SUB16

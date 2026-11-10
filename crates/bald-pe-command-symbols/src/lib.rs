@@ -7,6 +7,7 @@ use rustc_hash::FxHashMap;
 pub mod absolute;
 pub mod discard;
 pub mod import_wrap;
+pub mod lto;
 pub mod redirect;
 pub mod summary;
 

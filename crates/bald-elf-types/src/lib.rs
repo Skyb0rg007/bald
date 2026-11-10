@@ -302,6 +302,10 @@ impl Arch {
             _ => 0,
         }
     }
+    /// The executable's own TLS module is known to be module one.
+    pub fn constant_tls_module(self, shared: bool, lld: bool, pie: bool) -> bool {
+        !shared && (lld || self.is_riscv() || self.is_arm() || self.is_loongarch() || self.is_sh4() && !pie)
+    }
     /// Bytes in a SysV `.hash` word: eight on s390x, as glibc reads it there.
     pub const fn sysv_hash_word(self) -> u64 {
         if matches!(self, Arch::S390x) { 8 } else { 4 }

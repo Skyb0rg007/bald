@@ -360,10 +360,3 @@ fn configure_relative_relocations(outsecs: &mut OutSecs, plan: DynamicRelocation
         None
     }
 }
-
-pub(super) fn has_inputs(outsecs: &OutSecs, placements: &[&mut [Placement]], name: &[u8]) -> bool {
-    outsecs.by_name.get(name).is_some_and(|&section| {
-        outsecs.secs[section].size > 0
-            || placements.iter().any(|file| file.iter().any(|p| p.out_sec.output_section() == Some(section)))
-    })
-}

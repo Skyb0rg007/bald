@@ -460,6 +460,12 @@ impl RelocScan for LoongArch<'_> {
                     && pcrel_linktime_const(self.files, obj, s.cx.file, s.cx.common.resolution, None, s.si())
                     && got_load_low_index(s.relas, s.index, obj.section_bytes(s.shndx)?).is_some()
                     && same_section_got_reaches(s) => {}
+            R_LARCH_GOT64_PC_LO20
+            | R_LARCH_GOT64_PC_HI12
+            | R_LARCH_GOT_LO12
+            | R_LARCH_GOT64_LO20
+            | R_LARCH_GOT64_HI12
+                if obj.symbols[s.si()].sym_type() == bald_elf_types::STT_TLS => {}
             R_LARCH_GOT_PCADD_HI20
             | R_LARCH_GOT_PC_HI20
             | R_LARCH_GOT_HI20

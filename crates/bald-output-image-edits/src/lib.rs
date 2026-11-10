@@ -61,8 +61,18 @@ impl ImageEdits {
     /// Every ARM link has the table, and giving up the streaming digest of the
     /// whole image for it cost the digest's full pass after the copy.
     pub fn redigest(self, layout: &Layout<'_>) -> Option<std::ops::Range<usize>> {
-        let exidx = bald_arm_exidx::segment(&layout.sections.outsecs).filter(|_| self.arm_exidx)?;
-        Some(exidx.offset.get() as usize..(exidx.offset + exidx.size).get() as usize)
+        if !self.arm_exidx {
+            return None;
+        }
+        if let Some(exidx) = bald_arm_exidx::segment(&layout.sections.outsecs) {
+            return Some(exidx.offset.get() as usize..(exidx.offset + exidx.size).get() as usize);
+        }
+        // Embedded tables are code chunks too; invalidate only their existing spans.
+        layout.script.arm_exidx_spans.iter().fold(None, |range, &(section, at, size)| {
+            let start = (layout.sections.outsecs[section].offset + at).get() as usize;
+            let end = start + size as usize;
+            Some(range.map_or(start..end, |old: std::ops::Range<usize>| old.start.min(start)..old.end.max(end)))
+        })
     }
 
     /// What the edits can learn from the inputs and the layout alone, while
@@ -108,7 +118,10 @@ impl ImageEdits {
                 .map(|veneer| veneer.address)
                 .chain(layout.relocations.erratum_patches.iter().filter(|patch| !patch.adr).map(|patch| patch.stub))
                 .collect();
-            let track = layout.relocations.emit_relocs.iter().any(|r| outsecs[r.target].sh_type == 0x7000_0001);
+            let track = layout.relocations.emit_relocs.iter().any(|r| {
+                outsecs[r.target].sh_type == 0x7000_0001
+                    || layout.script.arm_exidx_spans.iter().any(|span| span.0 == r.target)
+            });
             let offsets = bald_arm_exidx::finish(
                 out,
                 (files, &sections.icf_folded),

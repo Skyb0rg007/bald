@@ -30,7 +30,7 @@ pub fn write_iplt(out: &mut [u8], layout: RelocationLayout<'_, '_>, dynamic: Rel
     if rela_plt.is_nobits() {
         return Ok(());
     }
-    let word_size = layout.arch.word_size();
+    let word_size = if layout.arch == Arch::Ppc64V1 { bald_elf_ppc64::V1_DESCRIPTOR } else { layout.arch.word_size() };
     let stride = layout.arch.reloc_entry_size();
     let igot = &layout.outsecs[ifunc_sections.igot];
     let mut offset = (rela_plt.offset
@@ -273,7 +273,7 @@ fn write_ifunc_records(
     if layout.arch == Arch::Ppc64V1 {
         for &(entry, offset_in_got) in &layout.got.entries {
             if let Some((target, 0)) = layout.got.address_entry(entry)
-                && bald_reloc::ifunc_got_target(files, layout.global_flags, target)
+                && bald_reloc::ifunc_got_target(files, (layout.global_flags, layout.iplt), target)
             {
                 let slot = layout.iplt.slots.get(&target).internal_context("missing ELFv1 IFUNC resolver")?;
                 layout.put(
@@ -690,7 +690,7 @@ fn write_pie_relative<C: Capture, const INPUT_ONLY: bool>(
         };
         if layout.arch == Arch::Ppc64V1
             && addend == 0
-            && bald_reloc::ifunc_got_target(files, layout.global_flags, target)
+            && bald_reloc::ifunc_got_target(files, (layout.global_flags, layout.iplt), target)
         {
             continue;
         }
@@ -738,6 +738,7 @@ fn non_pie_file_symbolic(
     let mut symbolic = Vec::new();
     let words = (dynamic.preemptible, layout.global_flags);
     let fixed_ifunc64 = layout.arch == Arch::X86_64 && !layout.iplt.keys.is_empty();
+    let fixed_ifunc_v1 = layout.arch == Arch::Ppc64V1 && !layout.iplt.keys.is_empty();
     for &site in &layout.abs64_sites[file_index] {
         let section_index = site.section().index();
         let placement = &layout.placements[file_index][section_index];
@@ -745,7 +746,7 @@ fn non_pie_file_symbolic(
         let relas = object.relas_for(section_index)?;
         let relocation = &relas.at(site.relocation().index());
         let target = InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
-        if (layout.arch == Arch::Ppc64V1 || fixed_ifunc64 && relocation.rtype() == bald_elf_types::R_X86_64_64)
+        if (fixed_ifunc_v1 || fixed_ifunc64 && relocation.rtype() == bald_elf_types::R_X86_64_64)
             && relocation.r_addend == 0
             && let Some(ifunc) =
                 bald_reloc::irelative_site(object, resolution, (layout.global_flags, Some(layout.iplt)), target)

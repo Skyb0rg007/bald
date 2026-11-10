@@ -381,6 +381,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 && flags & PF_W != 0
                 && !data_placed
                 && placed[seg_idx].is_none()
+                && (headerless || separate == SeparateCode::Off && !has_relro(outsecs, order, now, (false, None)))
             {
                 data_placed = true;
                 *vaddr =
@@ -416,7 +417,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             if let Some(addr) = placed_addr
                 && !detached
                 && !headerless
-                && !headers_taken
+                && (!headers_taken || scriptless && !control.ld_lld && addr < initial_vaddr)
                 && magic == Magic::Normal
                 && seg_idx > 0
                 && placed[..seg_idx].iter().all(Option::is_none)

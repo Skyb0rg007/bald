@@ -5854,6 +5854,7 @@ dependencies = [
  "bald-got-types",
  "bald-input-types",
  "bald-layout-merge-types",
+ "bald-layout-placement",
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-resolve-types",
@@ -14365,11 +14366,14 @@ dependencies = [
  "anyhow",
  "bald-elf-arch-dynamic",
  "bald-elf-types",
+ "bald-got-types",
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-types",
  "bald-reloc",
+ "bald-reloc-scan",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -14774,6 +14778,7 @@ dependencies = [
  "anyhow",
  "bald-elf-abi",
  "bald-elf-m68k",
+ "bald-elf-types",
  "bald-error",
  "bald-got-types",
  "bald-input-types",
@@ -16387,7 +16392,19 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-resolve-types",
+ "bald-symbol-order-warnings",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-symbol-order-warnings"
+version = "1.0.0"
+dependencies = [
+ "bald-args-diagnostics",
+ "bald-dynamic",
+ "bald-input-types",
+ "bald-layout-placement",
+ "bald-resolve-types",
 ]
 
 [[package]]

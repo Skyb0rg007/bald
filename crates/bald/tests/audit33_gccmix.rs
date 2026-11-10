@@ -10,7 +10,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn gnu_ld() -> PathBuf {
-    PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld")
+    // The oracle is pinned to GNU 2.44, but its installation prefix is not.
+    // Honor the same reference override as the other GNU integration tests.
+    let configured = std::env::var_os("BALD_REFERENCE_GNU_LD").map(PathBuf::from);
+    let fallback = PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld");
+    configured
+        .into_iter()
+        .chain([fallback.clone(), PathBuf::from("/usr/bin/ld")])
+        .find(|program| {
+            Command::new(program).arg("--version").output().is_ok_and(|output| {
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout).lines().next().is_some_and(|line| {
+                        line.starts_with("GNU ld ") && line.split_whitespace().last() == Some("2.44")
+                    })
+            })
+        })
+        .unwrap_or(fallback)
 }
 
 fn ok(command: &mut Command, what: &str) -> Output {

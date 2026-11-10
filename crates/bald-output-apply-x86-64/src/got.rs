@@ -1,7 +1,7 @@
 use crate::{ApplyInput, got_addr_offset, preemptible_plt_target};
 use anyhow::Result;
+use bald_elf_types::R_X86_64_GOTPCREL;
 use bald_elf_types::SHF_EXECINSTR;
-use bald_elf_types::{R_X86_64_CODE_4_GOTPCRELX, R_X86_64_GOTPCREL};
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
 use bald_reloc_scan::{absolute_global, gotpcrel_relaxable};
@@ -133,7 +133,7 @@ pub(crate) fn apply<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '
                         if gotpcrel_reach(use_kind, pic, absolute, (s, a, p), 0) != GotReach::Immediate {
                             break 'relaxed true;
                         }
-                        rewrite_immediate(dst, off, use_kind, rtype == R_X86_64_CODE_4_GOTPCRELX);
+                        rewrite_immediate(dst, off, use_kind, rtype);
                         unsafe { write32_at_off(dst, off, s as u32) };
                     }
                     GotUse::RelaxCallToDirect => {
@@ -187,7 +187,7 @@ fn rewrite_out_of_reach(
 ) -> bool {
     match gotpcrel_reach(kind, pic, absolute, (s, a, p), 0) {
         GotReach::Immediate => {
-            rewrite_immediate(dst, off, kind, rtype == R_X86_64_CODE_4_GOTPCRELX);
+            rewrite_immediate(dst, off, kind, rtype);
             unsafe { write32_at_off(dst, off, s as u32) };
             true
         }

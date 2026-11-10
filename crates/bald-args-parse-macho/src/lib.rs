@@ -297,10 +297,10 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         // ld64 ignores -sdk_version beside -platform_version, which names
         // the SDK itself.
         "-sdk_version" => {
+            let sdk = parse_deployment_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?;
             if state.macho.platform_variant.is_some() {
                 bail!("-sdk_version may not be used for zippered binaries");
             }
-            let sdk = parse_deployment_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?;
             state.macho.sdk_version = Some(sdk);
             if !state.macho.explicit_platform_version || state.macho.legacy_platform_version {
                 state.macho.platform_version.2 = sdk;

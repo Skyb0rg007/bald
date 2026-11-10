@@ -24,6 +24,8 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
 pub struct ScanResult {
     pub got: Vec<GotEntry>,
     pub relaxable_got: bool,
+    /// m68k has 8/16-bit GOT displacements requiring priority placement.
+    pub narrow_got: bool,
     pub ifunc_targets: Vec<GotTarget>,
     pub canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
     pub imports: Vec<(GlobalId, ImportKind)>,
@@ -35,7 +37,7 @@ pub struct ScanResult {
     pub has_auth_data: bool,
     /// GNU x86 PC-relative loader words may settle locally after COPY selection.
     pub has_pc_relative_imports: bool,
-    /// i386 positive initial-exec (bit 0) and dynamic TLS models (bit 1).
+    /// GNU i386/AArch64 initial-exec (bit 0) and dynamic TLS models (bit 1).
     pub i386_tls_models: u8,
     /// ppc64: a Power10 call (`R_PPC64_REL24_NOTOC`) goes through the PLT.
     /// Such a call enters with no TOC pointer in r2, so the loader must not
@@ -368,6 +370,7 @@ pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
         Arch::Ppc32 => return matches!(rtype, R_PPC_DTPREL32 | R_PPC_TPREL32 | R_PPC_REL32),
         Arch::M68k => return matches!(rtype, R_68K_8 | R_68K_16 | R_68K_PC32),
         Arch::Sh4 | Arch::Sh4Be => return rtype == R_SH_REL32,
+        Arch::S390x => return rtype == bald_elf_s390x::R_390_PC32DBL,
         Arch::Sparc64 => {
             return matches!(
                 sparc::r_type(rtype),
@@ -434,6 +437,8 @@ pub fn tp_word(arch: Arch, rtype: u32) -> bool {
     module_tls_word(arch, rtype)
         || rtype == bald_elf_ppc64::R_PPC64_TPREL64 && arch.is_ppc64()
         || rtype == bald_elf_ppc32::R_PPC_TPREL32 && arch == Arch::Ppc32
+        || arch == Arch::Sparc64
+            && matches!(rtype, bald_elf_sparc64::R_SPARC_TLS_LE_HIX22 | bald_elf_sparc64::R_SPARC_TLS_LE_LOX10)
 }
 
 /// GNU SPARC shared local-exec instructions are filled from this module's TLS block.
@@ -491,6 +496,8 @@ pub fn check_narrow_field(
 /// Policy used only by the x86-64 relocation scanner.
 #[derive(Clone, Copy)]
 pub struct X86ScanOptions<'a> {
+    /// GNU IFUNCs whose direct addresses bind to a PLT entry under symbolic binding.
+    pub symbolic_ifuncs: Option<&'a FxHashSet<GlobalId>>,
     pub has_interposable: bool,
     /// Publish locally settled weak references under -z dynamic-undefined-weak.
     pub publish_weak: bool,

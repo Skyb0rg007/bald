@@ -346,6 +346,7 @@ enum Probe {
     Record(u64),
     Block(u64),
     ObjcCategory,
+    ObjcOrSwift,
     CIdentifierSection,
 }
 fn block_text(width: usize, block: &[u8], inherited: &[Vec<Op>], wanted: Probe) -> Result<Option<Vec<u8>>> {
@@ -376,11 +377,12 @@ fn block_text(width: usize, block: &[u8], inherited: &[Vec<Op>], wanted: Probe) 
                 parsed.0
             }
         };
-        if matches!(wanted, Probe::ObjcCategory | Probe::CIdentifierSection) && code == 5 {
+        if matches!(wanted, Probe::ObjcCategory | Probe::ObjcOrSwift | Probe::CIdentifierSection) && code == 5 {
             let section = if values.is_empty() { blob } else { &values };
             if matches!(wanted, Probe::CIdentifierSection) && crate::sections::identifier(section)
-                || matches!(wanted, Probe::ObjcCategory)
+                || matches!(wanted, Probe::ObjcCategory | Probe::ObjcOrSwift)
                     && (section.starts_with(b"__DATA,__objc_catlist") || section.starts_with(b"__OBJC,__category"))
+                || matches!(wanted, Probe::ObjcOrSwift) && section.starts_with(b"__TEXT,__swift")
             {
                 return Ok(Some(Vec::new()));
             }
@@ -492,6 +494,13 @@ pub fn module_triple(bytes: &[u8]) -> Result<Option<Vec<u8>>> {
 /// Match libLTO's Objective-C category section prefixes, including unused names.
 pub fn has_objc_category(bytes: &[u8]) -> Result<bool> {
     Ok(module_probe(bytes, Probe::ObjcCategory)?.is_some())
+}
+
+/// Mach-O `-ObjC` also retains Swift type/conformance metadata. Older libLTO
+/// category queries omit these section names, so a negative answer needs this
+/// header-only probe. It skips function bodies and accepts wrapped bitcode.
+pub fn has_objc_or_swift(bytes: &[u8]) -> Result<bool> {
+    Ok(module_probe(bytes, Probe::ObjcOrSwift)?.is_some())
 }
 
 /// Explicit C-identifier section names in module headers; function bodies stay opaque.

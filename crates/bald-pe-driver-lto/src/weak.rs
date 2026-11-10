@@ -1,4 +1,3 @@
-//! COFF's IR weak definitions replace native weak externals before codegen.
 use anyhow::Result;
 use bald_coff::CoffObject;
 use bald_coff_types::{
@@ -24,13 +23,18 @@ impl Selection {
     pub fn select(
         &mut self,
         native: &[&CoffObject<'_>],
-        weak: &[FxHashSet<Vec<u8>>],
-        ir_strong: &FxHashSet<Vec<u8>>,
+        bindings: &bald_pe_lto_support::symbols::Bindings,
+        positions: &[usize],
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.losers.clear();
-        let names: FxHashSet<_> = weak.iter().flat_map(|names| names.iter().map(Vec::as_slice)).collect();
+        let (weak, ir_strong) = (&bindings.weak, &bindings.strong);
+        let names: FxHashSet<_> = weak
+            .iter()
+            .flat_map(|names| names.iter().map(Vec::as_slice))
+            .chain(bindings.strong_positions.keys().map(Vec::as_slice))
+            .collect();
         let mut strong = FxHashSet::default();
-        for object in native {
+        for (native_index, object) in native.iter().enumerate() {
             for (index, symbol) in object.symbols.iter().enumerate() {
                 let name = object.symbol_name(symbol);
                 if !names.contains(name) {
@@ -46,6 +50,10 @@ impl Selection {
                         || object.symbols[target.index()].section_number == IMAGE_SYM_ABSOLUTE
                             && object.symbols[target.index()].value == 0)
                 {
+                    if bindings.strong_positions.get(name).is_some_and(|&position| position >= positions[native_index])
+                    {
+                        continue;
+                    }
                     self.losers.entry(object.data.as_ptr() as usize).or_default().push((index, target.index()));
                 }
             }

@@ -188,10 +188,7 @@ fn order_sections(
         bald_layout_builtin_order::sort_rosegment(outsecs, &mut order);
     }
     let tls_align = outsecs.iter().filter(|s| s.flags & SHF_TLS != 0).map(|s| s.align).max();
-    let lld_tls = opts.lld
-        && script.is_none_or(|script| script.insert().is_some())
-        && opts.magic == Magic::Normal
-        && control.builtin_separate_code(opts.arch, opts.execute_only) != SeparateCode::Off;
+    let lld_tls = opts.lld && script.is_none_or(|script| script.insert().is_some()) && opts.magic == Magic::Normal;
     let mut restore_tls_align = None;
     if (!opts.lld || lld_tls)
         && !opts.headerless
@@ -707,7 +704,7 @@ pub fn prepare<'link>(
         Some(p) => p.headers_size,
         None => ehdr_size(arch) + phnum * phdr_size(arch),
     };
-    let builtin_execute_only = opts.execute_only && script_plan.is_none() && ordered.is_none();
+    let implicit_execute_only = opts.execute_only && ordered.is_none();
     let AssignedAddresses {
         headers_addr,
         adjusted_phnum,
@@ -779,7 +776,7 @@ pub fn prepare<'link>(
     }
     let spare_program_headers = spare_program_headers + unused_phdrs;
     let headers_size = adjusted_phnum.map_or(headers_size, |count| ehdr_size(arch) + count * phdr_size(arch));
-    if builtin_execute_only {
+    if implicit_execute_only && script.script_phdrs.is_none() {
         bald_layout_segments::execute_only(&mut segments, headers_size);
     }
     let phnum = adjusted_phnum.unwrap_or(phnum);

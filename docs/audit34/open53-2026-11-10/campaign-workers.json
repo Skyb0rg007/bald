@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "campaign": "open53-2026-11-10",
+  "recorded_utc": "2026-11-10T01:35:50.886931+00:00",
+  "accounting_authority": "Root-provided task assignments and inherited campaign summary; worker names identify separate assigned agents, not bug counts.",
+  "initial_distinct_worker_count": 10,
+  "initial_workers": [
+    {
+      "agent": "/root/recent_performance",
+      "assigned_work": "Performance fixtures, immutable baseline, source guards and preparation"
+    },
+    {
+      "agent": "/root/recent_minorarch",
+      "assigned_work": "Minor architectures, instruction relocations and allocation hot paths"
+    },
+    {
+      "agent": "/root/recent_tls_review",
+      "assigned_work": "Dynamic linking, TLS, IFUNC and i386 pointer binding"
+    },
+    {
+      "agent": "/root/open53_insert",
+      "assigned_work": "INSERT scripts and layout convergence"
+    },
+    {
+      "agent": "/root/open53_macho",
+      "assigned_work": "Mach-O command, platform and chained-fixup behavior"
+    },
+    {
+      "agent": "/root/recent_inventory",
+      "assigned_work": "Script semantics and fixture inventory"
+    },
+    {
+      "agent": "/root/publication_review",
+      "assigned_work": "PE and WebAssembly repairs and reference checks"
+    },
+    {
+      "agent": "/root/archive_hotpath_review",
+      "assigned_work": "Aliases, script bounds and archive hot paths"
+    },
+    {
+      "agent": "/root/fix_regress",
+      "assigned_work": "Options, diagnostics and LTO provenance"
+    },
+    {
+      "agent": "/root/audit_inventory",
+      "assigned_work": "Frozen finding scope and before/after evidence"
+    }
+  ],
+  "additional_integration_workers": [
+    {
+      "agent": "/root/merge_arch",
+      "assigned_work": "Architecture integration and reference boundary checks"
+    },
+    {
+      "agent": "/root/merge_dynamic",
+      "assigned_work": "Dynamic/TLS integration and binding reference checks"
+    },
+    {
+      "agent": "/root/merge_macho",
+      "assigned_work": "Mach-O/PE integration and fixture checks"
+    },
+    {
+      "agent": "/root/merge_script",
+      "assigned_work": "Script integration and preservation regression repair"
+    },
+    {
+      "agent": "/root/merge_lto",
+      "assigned_work": "LTO and symbol-ordering integration"
+    },
+    {
+      "agent": "/root/performance_final",
+      "assigned_work": "Final performance preflight and qualification"
+    },
+    {
+      "agent": "/root/preserve_prior",
+      "assigned_work": "Historical regression preservation packet"
+    },
+    {
+      "agent": "/root/final_evidence",
+      "assigned_work": "Final validation evidence bookkeeping"
+    }
+  ],
+  "total_listed_distinct_workers": 18,
+  "boundaries": [
+    "The first ten workers participated before the environment restart; later workers continue integration and validation.",
+    "This assignment roster makes no claim that a worker independently executed every validation or repaired a distinct finding.",
+    "Finding totals remain 53 reports: 52 baseline defects repaired and one existing repair verified.",
+    "The original PE supplementary receipt records the ten-worker count at that earlier point; later integration workers do not alter its execution attribution."
+  ]
+}

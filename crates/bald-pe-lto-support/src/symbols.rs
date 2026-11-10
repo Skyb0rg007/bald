@@ -1,20 +1,33 @@
 //! Native archive demand follows the bitcode file's serialized linker-symbol order.
 use bald_llvm_irsymtab::SymbolKind;
 use bald_llvm_lto_types::ModuleMetadata;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub struct Bindings {
     pub weak: Vec<FxHashSet<Vec<u8>>>,
     pub strong: FxHashSet<Vec<u8>>,
+    pub strong_positions: FxHashMap<Vec<u8>, usize>,
 }
 /// Collect original IR strength before codegen turns interposable probe
 /// definitions into COFF weak externals with private fallback COMDATs.
-pub fn bindings<'a>(modules: impl Iterator<Item = anyhow::Result<&'a ModuleMetadata>>) -> anyhow::Result<Bindings> {
+pub fn bindings<'a>(
+    modules: impl Iterator<Item = anyhow::Result<&'a ModuleMetadata>>,
+    positions: &[usize],
+    native_weak: impl Iterator<Item = &'a [u8]>,
+) -> anyhow::Result<Bindings> {
     let modules = modules.collect::<anyhow::Result<Vec<_>>>()?;
-    let mut result = Bindings { weak: Vec::new(), strong: FxHashSet::default() };
-    for module in &modules {
+    let native_weak: FxHashSet<_> = native_weak.collect();
+    let mut result =
+        Bindings { weak: Vec::new(), strong: FxHashSet::default(), strong_positions: FxHashMap::default() };
+    for (module, &position) in modules.iter().zip(positions) {
         let mut weak = FxHashSet::default();
         for (name, flags) in &module.symbols {
+            if !native_weak.is_empty()
+                && native_weak.contains(name.as_slice())
+                && (flags & 0x700 == 0x100 || flags & 0x700 == 0x300 && flags & 0x4000 != 0)
+            {
+                result.strong_positions.entry(name.clone()).or_insert(position);
+            }
             if flags & 0x700 == 0x300 && flags & 0x4000 == 0 {
                 weak.insert(name.clone());
             }

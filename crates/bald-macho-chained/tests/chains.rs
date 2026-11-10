@@ -290,3 +290,18 @@ fn rejects_fixups_covered_by_overlapping_spans() {
     let error = build(&mut image, &segments, &mut one_rebase(0), &[], 0x1000, false).unwrap_err();
     assert!(error.message().contains("overlapping segment spans"), "{error}");
 }
+
+#[test]
+fn old_target_uses_absolute_rebases_and_legacy_pointer_format() {
+    let mut image = vec![0u8; 0x8000];
+    let segs = vec![span(0, 0x8000)];
+    let mut fx = one_rebase(0x4000);
+    fx[0].kind = FixupKind::Rebase { target: 0x1234 };
+    let blob =
+        bald_macho_chained::build_for_target(&mut image, &segs, &mut fx, &[], 0x4000, false, Some(0x1_0000_0000))
+            .unwrap();
+    assert_eq!(u64::from_le_bytes(image[0x4000..0x4008].try_into().unwrap()) & 0xf_ffff_ffff, 0x1_0000_1234);
+    let starts = u32::from_le_bytes(blob[4..8].try_into().unwrap()) as usize;
+    let segment = starts + u32::from_le_bytes(blob[starts + 4..starts + 8].try_into().unwrap()) as usize;
+    assert_eq!(u16::from_le_bytes(blob[segment + 6..segment + 8].try_into().unwrap()), 2);
+}

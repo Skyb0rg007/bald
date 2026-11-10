@@ -229,6 +229,8 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     let encoded_load_config = encoded_directory(load_config_dir, "load configuration")?;
     let encoded_delay = encoded_directory(delay_dir, "delay import")?;
 
+    let direct_mapping =
+        opts.optional.section_alignment < 0x1000 && u64::from(opts.optional.section_alignment) >= file_align;
     let mut encoded_sections = Vec::with_capacity(order.len());
     let mut size_code = 0u64;
     let mut size_init = 0u64;
@@ -292,10 +294,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
             virtual_size: u32_field(os.size, "section virtual size")?,
             rva: u32_field(os.rva, "section RVA")?,
             raw_size: if os.raw_size() != 0 { u32_field(aligned_size, "section raw size")? } else { 0 },
-            file_offset: if os.raw_size() != 0
-                || opts.optional.section_alignment < 0x1000
-                    && opts.optional.section_alignment >= opts.optional.file_alignment
-            {
+            file_offset: if os.raw_size() != 0 || direct_mapping {
                 u32_field(os.file_off, "section file offset")?
             } else {
                 0
@@ -685,12 +684,37 @@ mod tests {
     }
 
     #[test]
+    fn flat_mapped_bss_header_retains_its_rva_pointer_without_raw_bytes() {
+        let sections = [OutSec {
+            name: b".bss".to_vec(),
+            chars: IMAGE_SCN_CNT_UNINITIALIZED_DATA,
+            align: 4,
+            size: 1024,
+            rva: 0x600,
+            file_off: 0x600,
+            has_raw: false,
+            initialized_size: None,
+        }];
+        for (alignment, pointer) in [(0x200, 0x600u32), (0x1000, 0)] {
+            let mut options = HeaderOptions::default();
+            options.optional.section_alignment = alignment;
+            options.optional.file_alignment = 0x200;
+            let mut file = vec![0u8; 0x200];
+            write_headers(&mut file, &inputs(options, &sections, &[OutputSectionId::default()])).unwrap();
+            let section_header = recorded_pe_offset(&file) + 24 + 240;
+            assert_eq!(u32::from_le_bytes(file[section_header + 16..section_header + 20].try_into().unwrap()), 0);
+            assert_eq!(u32::from_le_bytes(file[section_header + 20..section_header + 24].try_into().unwrap()), pointer);
+        }
+    }
+
+    #[test]
     fn writes_a_minimal_header() {
         let options = HeaderOptions::default();
         let mut file = vec![0u8; 0x200];
         write_headers(&mut file, &inputs(options, &[], &[])).unwrap();
         assert_eq!(&file[..2], b"MZ");
-        assert_eq!(&file[128..132], b"PE\0\0");
+        let pe = recorded_pe_offset(&file);
+        assert_eq!(&file[pe..pe + 4], b"PE\0\0");
     }
 
     #[test]

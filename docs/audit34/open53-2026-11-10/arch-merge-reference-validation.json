@@ -1,0 +1,412 @@
+{
+  "recorded_utc": "2026-11-10T01:32:17.509020+00:00",
+  "reason": "Preserve incoming D34 PIC rejection while retaining all eight newly supported absolute34 forms; GNU2.44 proves the same requirement for every form.",
+  "reference_version": "GNU ld (GNU Binutils for Debian) 2.44",
+  "candidate5_binary": "/tmp/open53-candidate5-debug-bald",
+  "candidate5_sha256": "82588e4b42314588bdf3d3fa262d39b73a25d3169efa674ad220fdcef61a8a8b",
+  "baseline_source": "5a14812f26e2a4d3d88320c5a63d2d3efbda37a4",
+  "incoming_source": "554590da658e6c230c14a5a242c253d1a688c7cb",
+  "observations": {
+    "reference_fixed_accepts": 8,
+    "reference_pic_rejects": 16,
+    "candidate5_pic_incorrectly_accepts": 16
+  },
+  "merged_rule": "Before generic address_form handling, every absolute34(rtype) goes through ScanResult::absolute_field with the existing PIC policy. Fixed static fields stay supported; moving PIC fields are rejected.",
+  "merged_binary_replay_status": "Required after root builds the final merged candidate; no merged binary pass claimed here.",
+  "inputs": {
+    "ADDR16_HIGHER34/input.o": {
+      "sha256": "8ce76403eccce133bc44a11e9f630d94901e5407c4e11d484140d6faf9a1a22a"
+    },
+    "ADDR16_HIGHER34/input.s": {
+      "sha256": "870dbfb5171d05738416c04d35060a64e0b91381e46a3c1773412086ae501a5a",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .short 0\n.reloc site,R_PPC64_ADDR16_HIGHER34,v\n.data\nv: .quad 1\n"
+    },
+    "ADDR16_HIGHERA34/input.o": {
+      "sha256": "2ffcb6981b2124a7bd3254bc582d69ed42d6cddd717ad52823d5929284290d10"
+    },
+    "ADDR16_HIGHERA34/input.s": {
+      "sha256": "bd7554179e26172ee95d1e1cf9034bf8cbcd3a368bb9d73cacd4ec22dfb0f441",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .short 0\n.reloc site,R_PPC64_ADDR16_HIGHERA34,v\n.data\nv: .quad 1\n"
+    },
+    "ADDR16_HIGHEST34/input.o": {
+      "sha256": "116ca9a88096d0b543d13d85ee1729af3e5d4c4571326df996e311d0aae9b834"
+    },
+    "ADDR16_HIGHEST34/input.s": {
+      "sha256": "032b2849e81aea19b8dd918847b5e11e39acc17ee27eb7a48c74b2c2456e4936",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .short 0\n.reloc site,R_PPC64_ADDR16_HIGHEST34,v\n.data\nv: .quad 1\n"
+    },
+    "ADDR16_HIGHESTA34/input.o": {
+      "sha256": "6b3d1550e343812c3fa71a78340b9ac3676ce8fcc2191eee139654fe18375377"
+    },
+    "ADDR16_HIGHESTA34/input.s": {
+      "sha256": "e0abad6526e63f23c2e12933827ec53e4fdf45dad66b58660617b07972253c18",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .short 0\n.reloc site,R_PPC64_ADDR16_HIGHESTA34,v\n.data\nv: .quad 1\n"
+    },
+    "D34/input.o": {
+      "sha256": "3db19e4d343819848638e9f62594a46a576cf007cb14c9d1917e92385c563091"
+    },
+    "D34/input.s": {
+      "sha256": "b18005ac68da9751a1958409a04e65133a5cc4123ee1fddd2f7f85a078738f89",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .long 0x06000000,0x38600000\n.reloc site,R_PPC64_D34,v\n.data\nv: .quad 1\n"
+    },
+    "D34_HA30/input.o": {
+      "sha256": "b06c7d0c53720a15de3b875d80e45d47b25370c90b2c9ae9c92d0df1b31c5f80"
+    },
+    "D34_HA30/input.s": {
+      "sha256": "88fbd279bbdc8de38ced4215c520697cd06afe3702e25752e2f297cc6cc311ec",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .long 0x06000000,0x38600000\n.reloc site,R_PPC64_D34_HA30,v\n.data\nv: .quad 1\n"
+    },
+    "D34_HI30/input.o": {
+      "sha256": "39df0643fb48af8740d00b96ab1627c78e2736e4d36c5000ae9939b476598b4b"
+    },
+    "D34_HI30/input.s": {
+      "sha256": "b1311e509d2aa2ae805e4eaec4695cef89d56f839d854beb7e697994ed4b947f",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .long 0x06000000,0x38600000\n.reloc site,R_PPC64_D34_HI30,v\n.data\nv: .quad 1\n"
+    },
+    "D34_LO/input.o": {
+      "sha256": "8dd9df52d739829a31983aa3521211356a6a391903bb1473b7112cf6da1a3aa9"
+    },
+    "D34_LO/input.s": {
+      "sha256": "c044ac5fdfac4491473488acd5b1d7a9752a9d81cafd9b6e2f5755248bf9228c",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .long 0x06000000,0x38600000\n.reloc site,R_PPC64_D34_LO,v\n.data\nv: .quad 1\n"
+    }
+  },
+  "link_results": [
+    {
+      "relocation": "D34",
+      "mode": "fixed",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34",
+      "mode": "fixed",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34",
+      "mode": "pie",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/D34/input.o: R_PPC64_D34 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "D34",
+      "mode": "pie",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34",
+      "mode": "shared",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/D34/input.o: R_PPC64_D34 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "D34",
+      "mode": "shared",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_LO",
+      "mode": "fixed",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_LO",
+      "mode": "fixed",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_LO",
+      "mode": "pie",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/D34_LO/input.o: R_PPC64_D34_LO against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "D34_LO",
+      "mode": "pie",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_LO",
+      "mode": "shared",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/D34_LO/input.o: R_PPC64_D34_LO against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "D34_LO",
+      "mode": "shared",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_HI30",
+      "mode": "fixed",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_HI30",
+      "mode": "fixed",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_HI30",
+      "mode": "pie",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/D34_HI30/input.o: R_PPC64_D34_HI30 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "D34_HI30",
+      "mode": "pie",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_HI30",
+      "mode": "shared",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/D34_HI30/input.o: R_PPC64_D34_HI30 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "D34_HI30",
+      "mode": "shared",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_HA30",
+      "mode": "fixed",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_HA30",
+      "mode": "fixed",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_HA30",
+      "mode": "pie",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/D34_HA30/input.o: R_PPC64_D34_HA30 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "D34_HA30",
+      "mode": "pie",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "D34_HA30",
+      "mode": "shared",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/D34_HA30/input.o: R_PPC64_D34_HA30 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "D34_HA30",
+      "mode": "shared",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHER34",
+      "mode": "fixed",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHER34",
+      "mode": "fixed",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHER34",
+      "mode": "pie",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHER34/input.o: R_PPC64_ADDR16_HIGHER34 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "ADDR16_HIGHER34",
+      "mode": "pie",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHER34",
+      "mode": "shared",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHER34/input.o: R_PPC64_ADDR16_HIGHER34 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "ADDR16_HIGHER34",
+      "mode": "shared",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHERA34",
+      "mode": "fixed",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHERA34",
+      "mode": "fixed",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHERA34",
+      "mode": "pie",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHERA34/input.o: R_PPC64_ADDR16_HIGHERA34 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "ADDR16_HIGHERA34",
+      "mode": "pie",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHERA34",
+      "mode": "shared",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHERA34/input.o: R_PPC64_ADDR16_HIGHERA34 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "ADDR16_HIGHERA34",
+      "mode": "shared",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHEST34",
+      "mode": "fixed",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHEST34",
+      "mode": "fixed",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHEST34",
+      "mode": "pie",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHEST34/input.o: R_PPC64_ADDR16_HIGHEST34 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "ADDR16_HIGHEST34",
+      "mode": "pie",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHEST34",
+      "mode": "shared",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHEST34/input.o: R_PPC64_ADDR16_HIGHEST34 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "ADDR16_HIGHEST34",
+      "mode": "shared",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHESTA34",
+      "mode": "fixed",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHESTA34",
+      "mode": "fixed",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHESTA34",
+      "mode": "pie",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHESTA34/input.o: R_PPC64_ADDR16_HIGHESTA34 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "ADDR16_HIGHESTA34",
+      "mode": "pie",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    },
+    {
+      "relocation": "ADDR16_HIGHESTA34",
+      "mode": "shared",
+      "tool": "powerpc64le-linux-gnu-ld",
+      "status": 1,
+      "stderr": "powerpc64le-linux-gnu-ld: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHESTA34/input.o: R_PPC64_ADDR16_HIGHESTA34 against v is not supported by glibc as a dynamic relocation\n"
+    },
+    {
+      "relocation": "ADDR16_HIGHESTA34",
+      "mode": "shared",
+      "tool": "/tmp/open53-candidate5-debug-bald",
+      "status": 0,
+      "stderr": ""
+    }
+  ]
+}

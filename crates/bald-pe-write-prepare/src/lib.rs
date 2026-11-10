@@ -230,6 +230,7 @@ pub fn prepare_timed<'a>(
         })
         .collect();
     let call_graph = bald_pe_section_plan::CallGraphOptions { order: &order, ..opts.call_graph };
+    let roots = symbols::export_roots(&export_requests, opts.entry);
     let mut sections = plan_sections(
         objects,
         opts.gc_entry.map(|entry| GcOptions {
@@ -262,7 +263,6 @@ pub fn prepare_timed<'a>(
         bald_pe_script_plan::apply(objects, script, &mut sections, sect_align, opts.image_base)?;
     }
     phase("pe-section-layout");
-    let roots = symbols::export_roots(&export_requests, opts.entry);
     let one_hop = opts.one_hop_alternates.then_some(symbols::OneHop { roots: &roots, imports: source_imports });
     let mut symbols = symbols::plan(
         objects,

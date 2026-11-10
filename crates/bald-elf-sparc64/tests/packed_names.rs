@@ -7,6 +7,8 @@ fn frozen_relocation_name_numbering_and_fallbacks_agree() {
     for number in (0..=511_u32).chain([u32::MAX, u32::MAX - 1]) {
         let kind = number & 0xff;
         let expected = match kind {
+            // Newly supported compare-and-branch relocation (GNU psABI #88).
+            88 => "R_SPARC_WDISP10".to_owned(),
             248 => "R_SPARC_JMP_IREL".to_owned(),
             249 => "R_SPARC_IRELATIVE".to_owned(),
             _ => names.get(kind as usize).map_or_else(|| format!("R_SPARC_<{kind}>"), |name| (*name).to_owned()),

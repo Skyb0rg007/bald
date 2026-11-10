@@ -79,9 +79,11 @@ pub fn collect(
     let gnu_canonical = !scan_options.prepare.lld_exports
         && (scan_options.arch == bald_elf_types::Arch::Ppc64V1
             || !pic && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv()));
-    // Only fixed GNU x86-64 needs direct demands separate from canonical slots.
-    let separate_direct =
-        !scan_options.prepare.lld_exports && !pic && scan_options.arch == bald_elf_types::Arch::X86_64;
+    // ELFv1 direct references keep descriptors; data-only words retain resolver values.
+    let descriptor_direct = !pic && scan_options.arch == bald_elf_types::Arch::Ppc64V1;
+    let separate_direct = !pic
+        && (!scan_options.prepare.lld_exports && scan_options.arch == bald_elf_types::Arch::X86_64
+            || descriptor_direct);
     let has_ifuncs = files.iter().any(|file| file.symbol_features.has_ifunc());
     let mut largest_got: &[bald_got_types::GotEntry] = &[];
     for scan in &per_file_got {
@@ -98,6 +100,9 @@ pub fn collect(
             for &target in targets.iter() {
                 if separate_direct {
                     direct_ifuncs.insert(target);
+                }
+                if descriptor_direct {
+                    continue;
                 }
                 if !scan_options.prepare.lld_exports {
                     if gnu_canonical {
@@ -183,7 +188,7 @@ pub fn collect(
     let mut relaxed_imports = Vec::new();
     let folded = bald_folded_sections::FoldedSections::new(folds, files.iter().map(|object| object.sections.len()));
     let excluded = files.iter().any(|file| file.section_features.has_excluded(scan_options.prepare.lld_exports));
-    if separate_direct && direct_ifuncs.len() > 1 && iplt.slots.len() != iplt.keys.len() {
+    if separate_direct && !descriptor_direct && direct_ifuncs.len() > 1 && iplt.slots.len() != iplt.keys.len() {
         let ordered: Vec<_> = per_file_got
             .iter()
             .filter_map(|scan| scan.canonical_ifuncs.as_deref())
@@ -204,8 +209,6 @@ pub fn collect(
     }
     let tls_offset_words = scan_options.prepare.lld_exports
         && outsecs.secs.iter().any(|section| section.flags & bald_elf_types::SHF_TLS != 0);
-    // Each input's absolute sites are filtered independently of the others,
-    // so filter them in parallel; each result is raised at its input's turn.
     let filtered: Vec<Result<()>> = {
         use rayon::prelude::*;
         (per_file_got.par_iter_mut().enumerate())
@@ -227,7 +230,6 @@ pub fn collect(
                         &mut scan.absolute_sites,
                     )?;
                 }
-                // Authenticated sites leave the list first; keep those inputs serial.
                 if tls_offset_words && !scan.has_auth_data && !scan.absolute_sites.is_empty() {
                     bald_reloc_recovery::tls::retain(files, resolution, &global_flags, file, &mut scan.absolute_sites);
                 }
@@ -235,7 +237,9 @@ pub fn collect(
             })
             .collect()
     };
+    let mut narrow_got = false;
     for ((file, mut scan), filtered) in per_file_got.into_iter().enumerate().zip(filtered) {
+        narrow_got |= scan.narrow_got;
         got.no_relaxable_addresses &= !scan.relaxable_got;
         filtered?;
         if scan.has_auth_data {
@@ -254,7 +258,6 @@ pub fn collect(
                 .push((bald_input_types::FileId::from_usize_unchecked(file), authenticated));
         }
         relaxed_imports.extend(scan.relaxed_imports);
-        // Inputs without authenticated data had TLS words dropped in parallel.
         if tls_offset_words && scan.has_auth_data && !scan.absolute_sites.is_empty() {
             bald_reloc_recovery::tls::retain(files, resolution, &global_flags, file, &mut scan.absolute_sites);
         }
@@ -303,7 +306,7 @@ pub fn collect(
             }
         }
     }
-    if scan_options.arch == bald_elf_types::Arch::M68k {
+    if scan_options.arch == bald_elf_types::Arch::M68k && narrow_got {
         bald_reloc_scan_m68k::arrange_got(files, resolution, &mut got, |file, section| {
             placements[file][section]
                 .out_sec
@@ -327,11 +330,7 @@ pub fn collect(
         && !scan_options.prepare.gc_sections
         && (scan_options.prepare.shared || !dsos.is_empty())
     {
-        // With GC, only the live relocation demands collected above qualify;
-        // whole-input declarations can belong solely to discarded sections.
-        // Without GC, LLD publishes regular undefined declarations even when their only
-        // relocations were settled statically (including weak absolute uses).
-        // Strong declarations are already in strong_dynamic_references above.
+        // Publish weak declarations settled statically too; strong ones are already recorded.
         let mut weak = resolution
             .undefined
             .iter()

@@ -64,6 +64,31 @@ fn exidx_section(outsecs: &[OutputSection]) -> Option<usize> {
     Some(tables.find(|(_, section)| &*section.name == NAME).map_or(first, |(index, _)| index))
 }
 
+// A firmware script can keep unwind inputs in an ordinary executable
+// output. Reuse its input summary only when no dedicated table exists.
+fn script_table(
+    files: &[FileRef],
+    placements: &[&mut [Placement]],
+    outsecs: &[OutputSection],
+    plans: &[ScriptSecPlan],
+) -> Option<usize> {
+    exidx_section(outsecs).or_else(|| {
+        plans.iter().find_map(|plan| {
+            (outsecs[plan.out_sec].flags & SHF_ALLOC != 0
+                && plan.items.iter().any(|item| {
+                    if let ScriptItem::Input { section, .. } = item {
+                        files[section.file().index()].sections[section.section().index()].sh_type == SHT_ARM_EXIDX
+                            && placements[section.file().index()][section.section().index()].out_sec.output_section()
+                                == Some(plan.out_sec)
+                    } else {
+                        false
+                    }
+                }))
+            .then_some(plan.out_sec.index())
+        })
+    })
+}
+
 /// Each `SHT_ARM_EXIDX` input placed in a table, as (file, section index,
 /// output section).
 fn inputs<'a>(
@@ -74,7 +99,8 @@ fn inputs<'a>(
     files.iter().zip(placements).enumerate().flat_map(move |(file, (obj, placements))| {
         (obj.sections.iter().enumerate()).filter_map(move |(index, section)| {
             let output = placements[index].out_sec.output_section()?.index();
-            (section.sh_type == SHT_ARM_EXIDX && is_table(&outsecs[output])).then_some((file, index, output))
+            (section.sh_type == SHT_ARM_EXIDX && outsecs[output].flags & SHF_ALLOC != 0)
+                .then_some((file, index, output))
         })
     })
 }
@@ -127,15 +153,19 @@ fn uncovered(
                     }
                     let output = placement.out_sec.output_section()?.index();
                     let code = outsecs[output].flags & (SHF_ALLOC | SHF_EXECINSTR) == SHF_ALLOC | SHF_EXECINSTR;
-                    (code && !covered[index] && obj.section_geometry(index).0 != 0).then(|| {
-                        (
-                            output,
-                            order
-                                .get(&InputSectionId::from_usize_unchecked(file, index))
-                                .copied()
-                                .unwrap_or(placement.offset),
-                        )
-                    })
+                    (code
+                        && obj.sections[index].sh_type != SHT_ARM_EXIDX
+                        && !covered[index]
+                        && obj.section_geometry(index).0 != 0)
+                        .then(|| {
+                            (
+                                output,
+                                order
+                                    .get(&InputSectionId::from_usize_unchecked(file, index))
+                                    .copied()
+                                    .unwrap_or(placement.offset),
+                            )
+                        })
                 })
                 .collect::<Vec<_>>()
         })
@@ -214,8 +244,9 @@ fn table_entries(
     outsecs: &[OutputSection],
     plans: &[ScriptSecPlan],
     lld: bool,
+    embedded: Option<usize>,
 ) -> Option<(usize, Vec<(Entries, u64)>)> {
-    let exidx = exidx_section(outsecs).filter(|_| arm(files))?;
+    let exidx = embedded.or_else(|| script_table(files, placements, outsecs, plans)).filter(|_| arm(files))?;
     let order: FxHashMap<_, _> = plans
         .iter()
         .flat_map(|plan| plan.items.iter().enumerate())
@@ -310,7 +341,7 @@ pub fn reserve(
     merge: bool,
     lld: bool,
 ) {
-    let Some((exidx, tables)) = table_entries(files, placements, outsecs, plans, lld) else {
+    let Some((exidx, tables)) = table_entries(files, placements, outsecs, plans, lld, None) else {
         return;
     };
     for (table, (mut entries, copied)) in tables.into_iter().enumerate() {
@@ -333,7 +364,8 @@ pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: &[(OutputSec
         return;
     }
     let outsecs = &bin.outsecs.secs;
-    let Some((exidx, mut tables)) = table_entries(files, &bin.placements, outsecs, &[], lld) else {
+    let embedded = script_table(files, &bin.placements, outsecs, &bin.script_plans);
+    let Some((exidx, mut tables)) = table_entries(files, &bin.placements, outsecs, &[], lld, embedded) else {
         return;
     };
     let (entries, copied) = std::mem::take(&mut tables[exidx]);
@@ -376,7 +408,7 @@ pub fn refine(
     plans: &mut [ScriptSecPlan],
     merge: bool,
 ) -> bool {
-    let Some(exidx) = exidx_section(outsecs) else {
+    let Some(exidx) = script_table(files, placements, outsecs, plans) else {
         return false;
     };
     let table = outsecs[exidx].addr;
@@ -387,7 +419,7 @@ pub fn refine(
     {
         return false;
     }
-    let Some((_, mut tables)) = table_entries(files, placements, outsecs, &[], true) else {
+    let Some((_, mut tables)) = table_entries(files, placements, outsecs, &[], true, Some(exidx)) else {
         return false;
     };
     let distant: FxHashSet<_> = uncovered(files, placements, outsecs, &FxHashMap::default(), None, true)
@@ -446,7 +478,14 @@ pub fn finish(
         let bytes = bytes[..4].try_into().unwrap();
         if big { u32::from_be_bytes(bytes) } else { u32::from_le_bytes(bytes) }
     };
-    let Some(exidx) = exidx_section(outsecs).filter(|_| arm(files)) else {
+    let Some(exidx) = exidx_section(outsecs)
+        .or_else(|| {
+            spans
+                .iter()
+                .find_map(|(section, _, _)| (outsecs[*section].flags & SHF_ALLOC != 0).then_some(section.index()))
+        })
+        .filter(|_| arm(files))
+    else {
         return Ok(Vec::new());
     };
     let mut originals = Vec::new();

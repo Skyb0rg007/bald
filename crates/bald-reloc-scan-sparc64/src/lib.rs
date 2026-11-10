@@ -78,12 +78,13 @@ pub fn scan_file_sparc64(
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let mut scan = Sparc64 { pie, calls_tls_get_addr: false };
+    let mut scan = Sparc64 { pie, gnu_shared: context.common.shared && !context.common.lld, calls_tls_get_addr: false };
     scan_file(&mut scan, &context.common, file_idx, obj, placements)
 }
 
 struct Sparc64 {
     pie: bool,
+    gnu_shared: bool,
     /// Whether a kept general- or local-dynamic call needs `__tls_get_addr`.
     calls_tls_get_addr: bool,
 }
@@ -130,6 +131,7 @@ impl RelocScan for Sparc64 {
     #[inline(always)]
     fn absolute(&self, rtype: u32) -> bool {
         matches!(rtype, R_SPARC_64 | R_SPARC_UA64)
+            || self.gnu_shared && matches!(rtype, R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10)
     }
 
     #[inline(always)]
@@ -152,7 +154,7 @@ impl RelocScan for Sparc64 {
             R_SPARC_8 | R_SPARC_5 | R_SPARC_6 | R_SPARC_7 | R_SPARC_10 | R_SPARC_11 | R_SPARC_13 | R_SPARC_16
             | R_SPARC_22 | R_SPARC_32 | R_SPARC_UA16 | R_SPARC_UA32 | R_SPARC_REGISTER | R_SPARC_OLO10
             | R_SPARC_LO10 | R_SPARC_HI22 | R_SPARC_LOX10 | R_SPARC_HIX22 | R_SPARC_HH22 | R_SPARC_HM10
-            | R_SPARC_LM22 | R_SPARC_H44 | R_SPARC_M44 | R_SPARC_L44 | R_SPARC_H34 => {
+            | R_SPARC_LM22 | R_SPARC_H34 | R_SPARC_H44 | R_SPARC_M44 | R_SPARC_L44 => {
                 if !pic
                     && s.cx.common.no_copy_reloc
                     && !s.cx.common.lld
@@ -254,9 +256,8 @@ impl RelocScan for Sparc64 {
             // may name an import, as GNU ld lets it; an executable may not.
             R_SPARC_TLS_LDO_HIX22 if !shared => s.module_tls_offset(|| rtype_name(rtype))?,
             R_SPARC_TLS_LDO_HIX22 => {}
-            R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if shared && !s.cx.common.lld => {
-                s.module_tls_offset(|| rtype_name(rtype))?;
-                out.absolute.push(bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index));
+            R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if self.gnu_shared => {
+                s.module_tls_offset(|| rtype_name(rtype))?
             }
             R_SPARC_TLS_LE_HIX22 | R_SPARC_TLS_LE_LOX10 if shared => {
                 return Err(pic_error(rtype_name, s.cx.obj, s.rtype(), s.si(), "cannot be used in a shared library"));

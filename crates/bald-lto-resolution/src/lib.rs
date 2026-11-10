@@ -261,7 +261,8 @@ pub struct ClaimedFile<'a> {
 #[derive(Clone, Copy)]
 pub struct ResolutionOptions<'a> {
     pub exports_all: bool,
-    /// A relocatable link keeps every prevailing IR definition visible.
+    /// A relocatable link preserves definitions for later native links; GNU
+    /// still lets the plugin omit discardable IR-only copies.
     pub preserve_all: bool,
     pub allow_multiple_definitions: bool,
     pub duplicate_warnings: Option<&'a bald_args_diagnostics::Diagnostics>,

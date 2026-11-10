@@ -614,9 +614,6 @@ pub fn apply_link_order(
     }
     link_order_targets
 }
-/// A seeded shuffle: the same seed gives the same link, so a program that
-/// misbehaves under one can be relinked exactly. splitmix64 over (seed,
-/// section, position): no state to thread, and deterministic per element.
 fn shuffle<T>(list: &mut [T], seed: u64, output_section: OutputSectionId) {
     for i in (1..list.len()).rev() {
         let j = (splitmix64(seed ^ ((output_section.get() as u64) << 32) ^ (i as u64).wrapping_mul(0x9E37))
@@ -667,8 +664,6 @@ fn place_ranked(
     place_first(&orphans, files, deletions, placements, outsecs, incremental);
     Ok(())
 }
-
-/// Shuffle each unsorted wildcard before profile and symbol priorities are applied.
 pub fn shuffle_plans(files: &[FileRef], plans: &mut [ScriptSecPlan], order: &bald_args_elf::SectionOrder) {
     for plan in plans {
         for group in &plan.order_groups {
@@ -714,7 +709,6 @@ pub fn shuffle_plans(files: &[FileRef], plans: &mut [ScriptSecPlan], order: &bal
         }
     }
 }
-
 pub fn shuffle_before_ordering(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],

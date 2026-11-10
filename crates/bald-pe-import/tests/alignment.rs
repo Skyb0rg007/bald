@@ -1,0 +1,33 @@
+use bald_pe_import::{Needed, plan, write};
+
+#[test]
+fn merged_directory_keeps_ilt_iat_and_named_entries_consistent() {
+    for dlls in 1..=2 {
+        let needed: Vec<_> = (0..dlls)
+            .map(|index| Needed {
+                dll: format!("d{index}.dll").into(),
+                symbol: format!("f{index}").into(),
+                name: format!("f{index}").into(),
+                hint: 0,
+                by_ordinal: false,
+            })
+            .collect();
+        for base in [0x2000, 0x2004] {
+            let mut table = plan(&needed, 8).unwrap();
+            table.align_tables(base);
+            let bytes = write(&table, base).unwrap();
+            assert_eq!(bytes.len() as u64, table.size);
+            for index in 0..dlls {
+                let descriptor = index * 20;
+                let get32 = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as u64;
+                let ilt = get32(descriptor);
+                let iat = get32(descriptor + 16);
+                assert_eq!((ilt % 8, iat % 8), (0, 0));
+                assert_eq!(table.slot_off[needed[index].symbol.as_slice()] + base, iat);
+                let hint_name =
+                    u64::from_le_bytes(bytes[(ilt - base) as usize..(ilt - base + 8) as usize].try_into().unwrap());
+                assert!(bytes[(hint_name - base) as usize + 2..].starts_with(needed[index].name.as_slice()));
+            }
+        }
+    }
+}

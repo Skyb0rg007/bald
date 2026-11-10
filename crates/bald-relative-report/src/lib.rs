@@ -3,7 +3,8 @@
 //! input section it came from.
 
 use anyhow::Result;
-use bald_elf_arch_dynamic::r_relative;
+mod slots;
+use bald_elf_arch_dynamic::{r_irelative, r_relative};
 use bald_elf_types::{Arch, STT_SECTION};
 use bald_input_types::{FileId, FileRef, InputSymbolId, SymbolId};
 use bald_layout_placement::MERGE_SEC;
@@ -21,17 +22,14 @@ pub fn report(
     layout: &Layout<'_>,
 ) -> Result<Vec<String>> {
     let arch = layout.target.arch;
-    let Some(_) = layout.dynamic.info.as_ref() else {
+    if layout.dynamic.info.is_none() && layout.synthetic.iplt.keys.is_empty() {
         return Ok(Vec::new());
-    };
+    }
     let name = match arch {
         Arch::X86_64 => "R_X86_64_RELATIVE",
         Arch::X86 => "R_386_RELATIVE",
         _ => return Ok(Vec::new()),
     };
-    if !(layout.image.pie || layout.dynamic.shared) {
-        return Ok(Vec::new());
-    }
     let mut lines = Vec::new();
     for (file_index, object) in files.iter().enumerate() {
         for &site in &layout.relocations.abs64_sites[file_index] {
@@ -41,34 +39,47 @@ pub fn report(
             let relocation = &object.relas_for(section)?.at(site.relocation().index());
             let target =
                 InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
-            // The writer's own test: a SIZE site, and an i386 word naming an
-            // IFUNC (R_386_IRELATIVE), take no RELATIVE record.
+            // Use the writers' distinction between base-relative words and
+            // resolver-filled IFUNC words (IRELATIVE).
             let flags = &layout.relocations.global_flags;
-            if !bald_reloc::base_relative_site(
-                object,
-                resolution,
-                (flags, Some(&layout.synthetic.iplt)),
-                target,
-                arch,
-                (relocation.rtype(), relocation.r_addend),
-            ) {
+            let relative = (layout.image.pie || layout.dynamic.shared)
+                && bald_reloc::base_relative_site(
+                    object,
+                    resolution,
+                    (flags, Some(&layout.synthetic.iplt)),
+                    target,
+                    arch,
+                    (relocation.rtype(), relocation.r_addend),
+                );
+            let ifunc = (!relative)
+                .then(|| bald_reloc::irelative_site(object, resolution, (flags, Some(&layout.synthetic.iplt)), target))
+                .flatten();
+            if !relative && ifunc.is_none() {
                 continue;
             }
             let symbol = &object.symbols[target.sym.index()];
             let symbol_section = object.sym_real_section(target.sym.index());
-            let value = match symbol_section {
-                Some(index)
-                    if symbol.sym_type() == STT_SECTION
-                        && layout.sections.placements[file_index][index.index()].out_sec == MERGE_SEC =>
-                {
-                    let merged = &layout.sections.placements[file_index][index.index()];
-                    layout.sections.merge[merged.merge_map().index()]
-                        .map_addr(&layout.sections.outsecs, symbol.st_value.wrapping_add(relocation.r_addend as u64))
-                        .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
+            let value = if let Some(ifunc) = ifunc {
+                let slot = layout.synthetic.iplt.slots[&ifunc];
+                layout.synthetic.iplt_resolvers[slot.index()].wrapping_add_signed(relocation.r_addend)
+            } else {
+                match symbol_section {
+                    Some(index)
+                        if symbol.sym_type() == STT_SECTION
+                            && layout.sections.placements[file_index][index.index()].out_sec == MERGE_SEC =>
+                    {
+                        let merged = &layout.sections.placements[file_index][index.index()];
+                        layout.sections.merge[merged.merge_map().index()]
+                            .map_addr(
+                                &layout.sections.outsecs,
+                                symbol.st_value.wrapping_add(relocation.r_addend as u64),
+                            )
+                            .map_err(|error| anyhow::anyhow!("{}: {error}", object.name))?
+                    }
+                    _ => layout.symbols.values[file_index][target.sym.index()]
+                        .resolved_value()
+                        .wrapping_add(relocation.r_addend as u64),
                 }
-                _ => layout.symbols.values[file_index][target.sym.index()]
-                    .resolved_value()
-                    .wrapping_add(relocation.r_addend as u64),
             };
             let against = match symbol_section {
                 Some(index) if symbol.sym_type() == STT_SECTION => object.section_name(&object.sections[index.index()]),
@@ -85,7 +96,11 @@ pub fn report(
                     relocation.r_offset,
                     layout.target.lld,
                 )?;
-            let info = r_relative(arch);
+            let (name, info) = if ifunc.is_some() {
+                (if arch == Arch::X86_64 { "R_X86_64_IRELATIVE" } else { "R_386_IRELATIVE" }, r_irelative(arch))
+            } else {
+                (name, r_relative(arch))
+            };
             let addend = if arch.uses_rela() { format!(", addend: {value:#x}") } else { String::new() };
             lines.push(format!(
                 "{output}: {name} (offset: {offset:#x}, info: {info:#x}{addend}) against '{}' \
@@ -96,5 +111,6 @@ pub fn report(
             ));
         }
     }
+    slots::report(output, files, resolution, layout, &mut lines)?;
     Ok(lines)
 }

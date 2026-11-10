@@ -3,48 +3,6 @@ use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_placement::Placement;
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::{FxHashMap, FxHashSet};
-fn warn(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    files: &[FileRef],
-    resolution: &Resolution,
-    (lld, dsos): (bool, &[bald_dynamic::SharedObject]),
-    name: &[u8],
-) {
-    let text = String::from_utf8_lossy(name);
-    if !lld {
-        diagnostics.warn(format_args!("symbol ordering file: no section defines `{text}`"));
-        return;
-    }
-    match resolution.lookup(name).map(|global| global.def) {
-        Some(Definition::Section(origin)) => {
-            let file = files[origin.file.index()];
-            if file.sym_real_section(origin.sym.index()).is_some() {
-                diagnostics.warn(format_args!("{}: unable to order discarded symbol: {text}", file.name));
-            } else {
-                diagnostics.warn(format_args!("unable to order absolute symbol: {text}"));
-            }
-        }
-        Some(Definition::Absolute { .. } | Definition::LinkerDefined) => {
-            diagnostics.warn(format_args!("unable to order absolute symbol: {text}"))
-        }
-        Some(Definition::Dynamic { source, .. }) if source.dso().is_some() => {
-            let provider = source.dso().and_then(|id| dsos.get(id.index()));
-            diagnostics.warn(format_args!(
-                "{}: unable to order shared symbol: {text}",
-                provider.map_or("<shared>", |dso| dso.name.as_str())
-            ));
-        }
-        Some(
-            Definition::Dynamic { .. }
-            | Definition::Common { .. }
-            | Definition::WeakUndef
-            | Definition::DeferredUndef
-            | Definition::DiscardedCommon { .. },
-        ) => diagnostics.warn(format_args!("unable to order undefined symbol: {text}")),
-        None => diagnostics.warn(format_args!("symbol ordering file: no such symbol: {text}")),
-    }
-}
-
 pub fn collect(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
@@ -102,8 +60,8 @@ pub fn collect(
     let mut seen = FxHashSet::default();
     let wanted = (ranked.into_iter()).filter_map(|(_, section)| seen.insert(section).then_some(section)).collect();
     if warn_missing {
-        for (name, _) in symbol_order.iter().zip(&found).filter(|(_, found)| !**found) {
-            warn(diagnostics, files, resolution, (lld, dsos), name);
+        for (name, &found) in symbol_order.iter().zip(&found).filter(|(_, found)| !**found) {
+            bald_symbol_order_warnings::warn(diagnostics, (files, dsos, placements), resolution, (name, found, lld));
         }
     }
     wanted

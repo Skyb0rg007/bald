@@ -3,7 +3,7 @@ use anyhow::Result;
 use bald_dynamic::DsoRefKind;
 use bald_elf_types::{STB_WEAK, STT_TLS};
 use bald_input_storage::LinkStorage;
-use bald_input_types::RawInput;
+use bald_input_types::{LazySym, RawInput};
 use bald_link_lto_plugin::fat::{Pending, native_member};
 use bald_lto_resolution::NativeSymbols;
 use bald_resolve_extract_types::Roots;
@@ -21,6 +21,7 @@ type BeforeCodegen<'a, 'names> = (&'a [&'a [u8]], &'a FxHashMap<Vec<u8>, u8>, Op
 /// stronger copy cannot suppress an earlier unclaimed weak fat provider.
 fn demanded(
     files: &[RawInput<'_>],
+    pending: &[Pending<'_>],
     roots: Roots<'_>,
     (ir_undefined, visibility, native, final_image): BeforeCodegen<'_, '_>,
     (start, count): (usize, usize),
@@ -34,6 +35,9 @@ fn demanded(
                 || plan.provides.iter().any(|provide| !provide.reads.is_empty())
         })
     {
+        return true;
+    }
+    if weak_pending_demand(files, pending, native) {
         return true;
     }
     let mut wanted: Vec<_> = roots
@@ -112,6 +116,70 @@ fn demanded(
     })
 }
 
+/// Preindex native referrers once, then probe the smaller side of each DSO.
+/// Ordinary links, and pending providers unrelated to native weak references,
+/// allocate no index and never traverse a DSO symbol table.
+fn weak_pending_demand(files: &[RawInput<'_>], pending: &[Pending<'_>], native: Option<&NativeSymbols<'_>>) -> bool {
+    let Some(weak) = native.and_then(|native| native.rescan_weak.as_deref()) else { return false };
+    if weak.is_empty() || !files.iter().any(|input| matches!(input, RawInput::Dso(_))) {
+        return false;
+    }
+    let mut candidates = FxHashMap::default();
+    for member in pending {
+        for symbol in member.unit.syms.unwrap_or_default() {
+            let (LazySym::StrongDef(name) | LazySym::Def(name) | LazySym::Common(name)) = symbol else { continue };
+            if let Some(&(file, rank)) = weak.get(name)
+                && member.unit.rank <= rank
+            {
+                candidates.insert(*name, (file, rank));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return false;
+    }
+    let mut positions: FxHashMap<_, _> = candidates.values().copied().map(|key| (key, usize::MAX)).collect();
+    for (index, input) in files.iter().enumerate() {
+        if let RawInput::Object(object) = input
+            && let Some(at) = positions.get_mut(&(object.name, object.origin.rank()))
+        {
+            *at = (*at).min(index);
+        }
+    }
+    let wanted: FxHashMap<_, _> = candidates
+        .into_iter()
+        .filter_map(|(name, key)| {
+            let at = positions[&key];
+            (at != usize::MAX).then_some((name, at))
+        })
+        .collect();
+    if wanted.is_empty() {
+        return false;
+    }
+    // definition() also accepts foo@@VER through the unversioned default.
+    let defaults: FxHashMap<_, _> = wanted
+        .iter()
+        .filter_map(|(&name, &at)| {
+            let split = name.windows(2).position(|part| part == b"@@")?;
+            Some(((&name[..split], &name[split + 2..]), at))
+        })
+        .collect();
+    for (index, input) in files.iter().enumerate() {
+        let RawInput::Dso(dso) = input else { continue };
+        if wanted.len() <= dso.defs.len() {
+            if wanted.iter().any(|(&name, &at)| at < index && dso.definition(name).is_some()) {
+                return true;
+            }
+        } else if dso.defs.iter().any(|(&name, symbol)| {
+            wanted.get(name).is_some_and(|&at| at < index)
+                || symbol.version.is_some_and(|version| defaults.get(&(name, version)).is_some_and(|&at| at < index))
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Reinsert native providers at their original gaps, keeping the generated
 /// span contiguous and returning its new start and the number restored.
 pub fn restore<'link>(
@@ -123,7 +191,7 @@ pub fn restore<'link>(
     roots: Roots<'_>,
     before_codegen: BeforeCodegen<'_, '_>,
 ) -> Result<(usize, usize)> {
-    if pending.is_empty() || !demanded(files, roots, before_codegen, (start, count)) {
+    if pending.is_empty() || !demanded(files, &pending, roots, before_codegen, (start, count)) {
         return Ok((start, 0));
     }
     let rescan = count != 0 || files.len() > kept_positions.len();
@@ -139,6 +207,8 @@ pub fn restore<'link>(
         if precedes_codegen {
             before += 1;
         }
+        // GNU's post-plugin scan starts at codegen. Earlier fat providers
+        // keep their original boundary, even for optional shared weak hooks.
         if rescan
             && !precedes_codegen
             && let RawInput::Member(member) = &native

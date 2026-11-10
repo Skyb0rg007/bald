@@ -77,7 +77,7 @@ pub fn compile<'a>(
         for (file, bits) in inputs.files.iter().zip(&mut resolutions) {
             for (symbol, bits) in file.symbols.iter().zip(bits) {
                 if redefined.contains(symbol.name.as_ref()) {
-                    *bits = (*bits & !4) | 8;
+                    *bits = if symbol.flags & 16 != 0 { *bits | 8 } else { (*bits & !4) | 8 };
                 }
             }
         }

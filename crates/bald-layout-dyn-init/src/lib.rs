@@ -144,3 +144,11 @@ pub fn configure_static_interpreter(
         configure_interpreter(outsecs, true, false, interp);
     }
 }
+
+/// Whether an input-owned `.interp` suppresses the generated interpreter.
+pub fn interpreter_has_inputs(outsecs: &OutSecs, placements: &[&mut [bald_layout_placement::Placement]]) -> bool {
+    outsecs.by_name.get(b".interp".as_slice()).is_some_and(|&section| {
+        outsecs.secs[section].size > 0
+            || placements.iter().any(|file| file.iter().any(|p| p.out_sec.output_section() == Some(section)))
+    })
+}

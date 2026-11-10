@@ -256,6 +256,7 @@ pub fn replay(
     let output = &outputs[section];
     let script = inputs.layout.sections;
     Ok(!script.regions().is_empty()
+        || inputs.lld && script.insert().is_some() && output.is_nobits() && output.flags & bald_elf_types::SHF_TLS != 0
         || !inputs.lld
             && !inputs.injected_tails.is_empty()
             && output.name.as_ref() == b".bss"
@@ -264,10 +265,6 @@ pub fn replay(
         || !inputs.injected_tails.is_empty()
             && output.addr < *dot
             && !(output.is_nobits() && output.flags & bald_elf_types::SHF_TLS != 0)
-        || !inputs.injected_tails.is_empty()
-            && inputs.lld
-            && output.is_nobits()
-            && output.flags & bald_elf_types::SHF_TLS != 0
         || output.script_index().is_some_and(|command| {
             script.command_owns_address(command)
                 || bald_script_inserts::dot_owns_address(script, command)

@@ -130,11 +130,10 @@ pub fn scan_prepare(
         no_dynamic_linker,
         pie,
         script,
-        gc_sections: _,
-        allow_shlib_undefined: _,
         lld_exports,
         needed,
         notext_weak_words,
+        ..
     } = opts;
     let mut script_defined: FxHashSet<&[u8]> =
         script.map(|sc| sc.symbols().iter().map(|(name, ..)| *name).collect()).unwrap_or_default();
@@ -594,7 +593,7 @@ pub fn scan_pre(
     opts: ScanOptions<'_>,
     prepared: Option<ScanPrepare>,
 ) -> Result<ScanPre> {
-    let pic = opts.pie || opts.prepare.shared;
+    let (pic, lld) = (opts.pie || opts.prepare.shared, opts.prepare.lld_exports);
     let ScanPrepare {
         mut exports,
         dso_name_globals,
@@ -612,13 +611,14 @@ pub fn scan_pre(
         None => scan_prepare(files, dsos, resolution, opts.prepare)?,
     };
     if opts.arch.is_ppc64() {
-        let gnu = !opts.prepare.lld_exports;
-        bald_reloc_scan_ppc64::record_attributes(files, dsos, resolution, &mut gflags, gnu && !pic, gnu);
+        bald_reloc_scan_ppc64::record_attributes(files, dsos, resolution, &mut gflags, !pic && !lld, !lld);
     }
-    if opts.arch == Arch::Ppc32 && !pic && !opts.prepare.lld_exports {
+    if opts.arch == Arch::Ppc32 && !pic && !lld {
         bald_reloc_scan_ppc32::protected::mark(dsos, resolution, &mut gflags);
     }
     let eh = unsafe { bald_reloc_scan::EhInputs::new(files, placements) };
+    let symbolic_ifuncs = (has_ifuncs && opts.prepare.shared && !lld && opts.arch == Arch::X86_64)
+        .then(|| ifunc_binding::local_ifuncs(files, resolution, opts.prepare, &preemptible, &[]));
     let tls_ie = (opts.tls_ie_layout && !opts.prepare.shared && (opts.arch.is_aarch64() || opts.arch.is_loongarch()))
         .then(|| {
             bald_tls_ie_bounds::prepare(files, resolution, opts.arch, |id| gflags[id.index()] & GF_INTERPOSABLE == 0)
@@ -629,7 +629,7 @@ pub fn scan_pre(
         memtag: opts.prepare.memtag,
         diagnostics: opts.prepare.diagnostics,
         arch: opts.arch,
-        lld: opts.prepare.lld_exports,
+        lld,
         no_dynamic_linker: opts.prepare.no_dynamic_linker,
         inputs: ScanInputs {
             files,
@@ -644,13 +644,14 @@ pub fn scan_pre(
                 pic,
                 has_ifuncs,
                 has_interposable,
-                lld: opts.prepare.lld_exports,
+                lld,
                 no_copy_reloc: opts.no_copy_reloc,
                 notext_words: opts.notext_words,
                 notext_protected: opts.notext_protected,
             },
         },
         x86: X86ScanOptions {
+            symbolic_ifuncs: symbolic_ifuncs.as_ref(),
             has_interposable,
             publish_weak: opts.prepare.dynamic_undefined_weak == Some(true),
             has_absolute,
@@ -689,14 +690,14 @@ pub fn scan_pre(
         }
         Ok(result)
     }))?;
-    if opts.arch == Arch::X86_64 && opts.prepare.shared && !opts.prepare.lld_exports {
-        bald_reloc_scan_x86_64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
-    } else if opts.arch.is_aarch64() && opts.prepare.shared && !opts.prepare.lld_exports {
-        bald_reloc_scan_aarch64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
-    } else if opts.arch == Arch::X86 && !opts.prepare.lld_exports {
+    if !lld && opts.arch == Arch::X86 {
         bald_reloc_scan_i386::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
+    } else if !lld && opts.arch.is_aarch64() && opts.prepare.shared {
+        bald_reloc_scan_aarch64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
+    } else if !lld && opts.arch == Arch::X86_64 && opts.prepare.shared {
+        bald_reloc_scan_x86_64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
     }
-    if has_ifuncs && opts.prepare.shared && !opts.prepare.lld_exports {
+    if has_ifuncs && opts.prepare.shared && !lld {
         let local = ifunc_binding::local_ifuncs(files, resolution, opts.prepare, &preemptible, &per_file_got);
         if !local.is_empty() {
             let indices = preemptible.iter().filter(|id| !local.contains(id)).collect();
@@ -741,7 +742,7 @@ pub fn scan_pre(
     }
     if bald_layout_gnu_got_exports::enabled(
         opts.arch,
-        opts.prepare.shared || opts.prepare.export_dynamic || opts.prepare.lld_exports,
+        opts.prepare.shared || opts.prepare.export_dynamic || lld,
         opts.prepare.pie_loader || !dsos.is_empty(),
     ) {
         bald_layout_gnu_got_exports::append(
@@ -754,11 +755,10 @@ pub fn scan_pre(
             (&mut exports, &mut library_exports, &mut export_node, &mut explicit_ver),
         );
     }
-    let direct_sites = if opts.noinhibit_exec && opts.prepare.lld_exports {
-        bald_reloc_recovery::capture(&scan_context, dsos, &per_file_got, placements, scan_file)?
-    } else {
-        None
-    };
+    let direct_sites = (opts.noinhibit_exec && lld)
+        .then(|| bald_reloc_recovery::capture(&scan_context, dsos, &per_file_got, placements, scan_file))
+        .transpose()?
+        .flatten();
     Ok(ScanPre {
         direct_sites,
         exports,

@@ -122,7 +122,7 @@ impl GotEntry {
 
 #[derive(Clone, Default)]
 pub struct GotTable {
-    /// Byte offset of each entry within .got.
+    /// Byte offset from .got; lazy GNU TLSDESC offsets reach .got.plt after layout.
     offsets: FxHashMap<GotEntry, u64>,
     // Address and TLS dense namespaces share one nullable index.
     global_addr: Option<Box<local::Addresses>>,

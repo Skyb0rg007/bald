@@ -195,8 +195,10 @@ pub fn count_tls_relocations(
         .sum()
 }
 
-/// GAS emits an unused GOT symbol for TLS instructions even after local-exec
-/// relaxation. Its mere presence must not create an empty backend section.
+/// GAS emits an unused GOT symbol for TLS and GOT instructions even after
+/// their relaxation. Its mere presence must not create an empty backend
+/// section. Out-of-range relaxed loads get real slots in the reach pass and
+/// repeat layout, so they do not require an empty placeholder here.
 pub fn tls_only_empty_got(
     files: &[bald_input_types::FileRef<'_>],
     got: &GotTable,
@@ -209,7 +211,6 @@ pub fn tls_only_empty_got(
     };
     if !matches!(target, (Arch::X86_64 | Arch::X86, true))
         || !got.entries.is_empty()
-        || !got.no_relaxable_addresses
         || resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none()
     {
         return Ok(false);

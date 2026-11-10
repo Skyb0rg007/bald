@@ -98,6 +98,7 @@ fn main() {
         import_thunks: &thunks,
         range_thunks: &FxHashMap::default(),
         symbols: shape != "disabled",
+        tail_merge_strings: false,
         alias_publics: &[],
         referenced_only: shape == "referenced",
         discardable_long_names: false,

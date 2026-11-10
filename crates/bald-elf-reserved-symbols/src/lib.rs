@@ -152,7 +152,7 @@ pub fn is_linker_defined(name: &[u8]) -> bool {
 }
 
 /// GNU's header marker exists only when an input EH frame can make a header.
-/// Probe the referenced name before looking at inputs: ordinary links do no scan.
+/// The GNU backend supplies it even when no input references the name.
 #[cold]
 pub fn eh_frame_hdr(
     mid: &bald_resolve_shards::ResolveMid<'_>,
@@ -164,9 +164,7 @@ pub fn eh_frame_hdr(
     use bald_resolve_types::Definition;
     use bald_script_sections::Place;
     const NAME: &[u8] = b"__GNU_EH_FRAME_HDR";
-    let Some(definition) = mid.lookup_def(NAME) else {
-        return Ok(());
-    };
+    let definition = mid.lookup_def(NAME).unwrap_or(&Definition::WeakUndef);
     if symbols.iter().any(|(name, _, _)| *name == NAME)
         || script.and_then(|s| s.claim_linker_made(b".eh_frame_hdr")) == Some(Place::Discard)
         || !files.iter().any(|file| {
