@@ -79,7 +79,10 @@ fn sysroot_library_directory_prefix_preserves_each_personality() {
                 argv.push(root_flag);
             }
             let args = parsed(mode, &argv);
-            assert_eq!(args.common.lib_dirs, [std::path::PathBuf::from(expected)], "{mode} {argv:?}");
+            // LLD precollects -L paths for earlier scripts, then parses them again.
+            // Check every effective directory, independent of that existing duplication.
+            assert!(!args.common.lib_dirs.is_empty(), "{mode} {argv:?}");
+            assert!(args.common.lib_dirs.iter().all(|path| path == std::path::Path::new(expected)), "{mode} {argv:?}");
         }
     }
 }

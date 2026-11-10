@@ -12,7 +12,7 @@
     "candidate5_pic_incorrectly_accepts": 16
   },
   "merged_rule": "Before generic address_form handling, every absolute34(rtype) goes through ScanResult::absolute_field with the existing PIC policy. Fixed static fields stay supported; moving PIC fields are rejected.",
-  "merged_binary_replay_status": "Required after root builds the final merged candidate; no merged binary pass claimed here.",
+  "merged_binary_replay_status": "PASS: qualified source5995fb96fa85100d6d76c594a82c5529d9885154, 24 acceptance/rejection cases,55 exact instruction fields and3 signed34 overflow rejections; see qualified-arch-validation.json.",
   "inputs": {
     "ADDR16_HIGHER34/input.o": {
       "sha256": "8ce76403eccce133bc44a11e9f630d94901e5407c4e11d484140d6faf9a1a22a"

@@ -1,0 +1,70 @@
+{
+  "binary": "/tmp/open53-qualified-debug-bald",
+  "binary_sha256": "4fabb69ae02f95ff28b78c353601f698a09ac2b0832b190e3abf4ffe93568ee4",
+  "checks": [
+    {
+      "check": "ld call_offset_from_global_target",
+      "passed": true
+    },
+    {
+      "check": "GNU alias metadata and call entry unchanged vs5a baseline",
+      "passed": true
+    },
+    {
+      "check": "ld.lld call_offset_from_global_target",
+      "passed": true
+    },
+    {
+      "check": "LLD alias local-entry metadata matches reference0",
+      "passed": true
+    }
+  ],
+  "records": [
+    {
+      "mode": "ld",
+      "kind": "candidate",
+      "alias_localentry_bits": 0,
+      "call_offset_from_global_target": 8,
+      "output_sha256": "b15beadfc25f987b17b05d69ea314d13a057384f18531f31c74c9eee5871a338",
+      "symbols": "\nSymbol table '.symtab' contains 4 entries:\n   Num:    Value          Size Type    Bind   Vis                    Ndx Name\n     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT                UND \n     1: 0000000000000000     0 FUNC    GLOBAL DEFAULT                  1 alias\n     2: 000000000000000c     0 FUNC    GLOBAL DEFAULT                  1 _start\n     3: 0000000000000000     0 FUNC    GLOBAL DEFAULT [<other: 0x60>]   1 target\n",
+      "disassembly": "\n/tmp/open53-qualified-ppc-alias/ld-candidate:\tfile format elf64-powerpcle\n\nDisassembly of section .text:\n\n0000000000000000 <target>:\n       0: 00 00 00 60  \tnop\n       4: 00 00 00 60  \tnop\n       8: 20 00 80 4e  \tblr\n\n000000000000000c <_start>:\n       c: fd ff ff 4b  \tbl 0x8 <target+0x8>\n      10: 00 00 00 60  \tnop\n      14: 00 00 60 38  \tli 3, 0\n      18: 01 00 00 38  \tli 0, 1\n      1c: 02 00 00 44  \tsc\n"
+    },
+    {
+      "mode": "ld",
+      "kind": "reference",
+      "alias_localentry_bits": 96,
+      "call_offset_from_global_target": 8,
+      "output_sha256": "af832e5c47c7186af270e9b94c625198f0cd55203c9dbea092641c68f6981fc2",
+      "symbols": "\nSymbol table '.symtab' contains 5 entries:\n   Num:    Value          Size Type    Bind   Vis                    Ndx Name\n     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT                UND \n     1: 0000000000000000     0 SECTION LOCAL  DEFAULT                  1 .text\n     2: 000000000000000c     0 FUNC    GLOBAL DEFAULT                  1 _start\n     3: 0000000000000000     0 FUNC    GLOBAL DEFAULT [<other: 0x60>]   1 alias\n     4: 0000000000000000     0 FUNC    GLOBAL DEFAULT [<other: 0x60>]   1 target\n",
+      "disassembly": "\n/tmp/open53-qualified-ppc-alias/ld-reference:\tfile format elf64-powerpcle\n\nDisassembly of section .text:\n\n0000000000000000 <target>:\n       0: 00 00 00 60  \tnop\n       4: 00 00 00 60  \tnop\n       8: 20 00 80 4e  \tblr\n\n000000000000000c <_start>:\n       c: fd ff ff 4b  \tbl 0x8 <target+0x8>\n      10: 00 00 00 60  \tnop\n      14: 00 00 60 38  \tli 3, 0\n      18: 01 00 00 38  \tli 0, 1\n      1c: 02 00 00 44  \tsc\n"
+    },
+    {
+      "mode": "ld",
+      "kind": "baseline",
+      "alias_localentry_bits": 0,
+      "call_offset_from_global_target": 8,
+      "output_sha256": "b15beadfc25f987b17b05d69ea314d13a057384f18531f31c74c9eee5871a338",
+      "symbols": "\nSymbol table '.symtab' contains 4 entries:\n   Num:    Value          Size Type    Bind   Vis                    Ndx Name\n     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT                UND \n     1: 0000000000000000     0 FUNC    GLOBAL DEFAULT                  1 alias\n     2: 000000000000000c     0 FUNC    GLOBAL DEFAULT                  1 _start\n     3: 0000000000000000     0 FUNC    GLOBAL DEFAULT [<other: 0x60>]   1 target\n",
+      "disassembly": "\n/tmp/open53-qualified-ppc-alias/ld-baseline:\tfile format elf64-powerpcle\n\nDisassembly of section .text:\n\n0000000000000000 <target>:\n       0: 00 00 00 60  \tnop\n       4: 00 00 00 60  \tnop\n       8: 20 00 80 4e  \tblr\n\n000000000000000c <_start>:\n       c: fd ff ff 4b  \tbl 0x8 <target+0x8>\n      10: 00 00 00 60  \tnop\n      14: 00 00 60 38  \tli 3, 0\n      18: 01 00 00 38  \tli 0, 1\n      1c: 02 00 00 44  \tsc\n"
+    },
+    {
+      "mode": "ld.lld",
+      "kind": "candidate",
+      "alias_localentry_bits": 0,
+      "call_offset_from_global_target": 0,
+      "output_sha256": "00ca9fc78a9965389f3577fc28b2a7cb32f15e8cf077dc44a463650ae16adf03",
+      "symbols": "\nSymbol table '.symtab' contains 4 entries:\n   Num:    Value          Size Type    Bind   Vis                    Ndx Name\n     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT                UND \n     1: 0000000010010000     0 FUNC    GLOBAL DEFAULT [<other: 0x60>]   1 target\n     2: 000000001001000c     0 FUNC    GLOBAL DEFAULT                  1 _start\n     3: 0000000010010000     0 FUNC    GLOBAL DEFAULT                  1 alias\n",
+      "disassembly": "\n/tmp/open53-qualified-ppc-alias/ld.lld-candidate:\tfile format elf64-powerpcle\n\nDisassembly of section .text:\n\n0000000010010000 <target>:\n10010000: 00 00 00 60  \tnop\n10010004: 00 00 00 60  \tnop\n10010008: 20 00 80 4e  \tblr\n\n000000001001000c <_start>:\n1001000c: f5 ff ff 4b  \tbl 0x10010000 <target>\n10010010: 00 00 00 60  \tnop\n10010014: 00 00 60 38  \tli 3, 0\n10010018: 01 00 00 38  \tli 0, 1\n1001001c: 02 00 00 44  \tsc\n"
+    },
+    {
+      "mode": "ld.lld",
+      "kind": "reference",
+      "alias_localentry_bits": 0,
+      "call_offset_from_global_target": 0,
+      "output_sha256": "df761c0ac9db33a1e2a21d802f10f4b17e9a0a87e01ef721c2a82c178f642c6c",
+      "symbols": "\nSymbol table '.symtab' contains 4 entries:\n   Num:    Value          Size Type    Bind   Vis                    Ndx Name\n     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT                UND \n     1: 0000000010010158     0 FUNC    GLOBAL DEFAULT [<other: 0x60>]   1 target\n     2: 0000000010010164     0 FUNC    GLOBAL DEFAULT                  1 _start\n     3: 0000000010010158     0 FUNC    GLOBAL DEFAULT                  1 alias\n",
+      "disassembly": "\n/tmp/open53-qualified-ppc-alias/ld.lld-reference:\tfile format elf64-powerpcle\n\nDisassembly of section .text:\n\n0000000010010158 <target>:\n10010158: 00 00 00 60  \tnop\n1001015c: 00 00 00 60  \tnop\n10010160: 20 00 80 4e  \tblr\n\n0000000010010164 <_start>:\n10010164: f5 ff ff 4b  \tbl 0x10010158 <target>\n10010168: 00 00 00 60  \tnop\n1001016c: 00 00 60 38  \tli 3, 0\n10010170: 01 00 00 38  \tli 0, 1\n10010174: 02 00 00 44  \tsc\n"
+    }
+  ],
+  "limits": "GNU alias symtab st_other0 differs GNU2.44 0x60 but is unchanged vs5a baseline; GNU call uses local-entry+8, LLD alias metadata0/call global-entry+0 match actual LLD23."
+}

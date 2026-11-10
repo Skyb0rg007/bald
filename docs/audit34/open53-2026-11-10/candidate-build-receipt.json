@@ -29,9 +29,9 @@
   },
   "compiler_version": "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1",
   "cargo_version": "cargo 1.99.0 (5f94df478 2026-08-27)",
-  "qualified_source_commit": "13f520364b68d15f0f7ebdf998ae351fc9067535",
-  "qualified_git_tree": "c2ab79f534d7ea7259ad1ad58f6f039cb5f63c82",
-  "candidate_build_status": "rejected-before-completion",
+  "qualified_source_commit": "5995fb96fa85100d6d76c594a82c5529d9885154",
+  "qualified_git_tree": "2d8a19667ca8ccd48b269bfef9ded1dbc45e1d29",
+  "candidate_build_status": "ready",
   "candidate_worktree": "/tmp/recent100-perf-build",
   "candidate_worktree_clean": true,
   "production_file_sha256": {
@@ -48,6 +48,7 @@
     "crates/bald-args-parse-macho/src/more.rs": "8e4047c3961ccfdfed7b5cb25b7c6ed572397ae5187843025f734bbfed5bab0c",
     "crates/bald-args-spelling/src/targets.rs": "36124dbec8d342504db65614c8a13a8a4be799f3b8bfb702123632d5b1217856",
     "crates/bald-args-values/src/lib.rs": "fb9a97c6f3b440043fc07648e0e43c8a99a4b366e8953742ef09bc025db175d9",
+    "crates/bald-args/src/lib.rs": "c6cd331f54068eb29def5d55e0df88250478e21bcb6a0e341968a5c6d9bb2400",
     "crates/bald-arm-exidx/src/lib.rs": "1ea17f06bcaa77f15d167d5077c8eb1557c46e33da20e9e496bfb008e911b0ff",
     "crates/bald-dynamic/src/lib.rs": "cc1fd2783056082a198fc21f8c5cd8c15cb9830fb711274f1a352818db1626c3",
     "crates/bald-elf-absolute-assignments/src/lib.rs": "800cff4ddd2da85dff918223a319850885cec5cb94868a7e97604c2be38e2956",
@@ -226,10 +227,17 @@
     "crates/bald-wasm-gc-walk/src/lib.rs": "6ce945453757a43a5077a79598abb57325c89c1ba5cc4be51754f7e77f723883",
     "crates/bald-x86-got-relax/src/lib.rs": "bdf96d8cad184a9d308f5b7f4355c47db23a0a3b53c1d0066fa7a19253090f2e"
   },
-  "production_manifest_sha256": "1a13f5a1c07086d47f7aea23f16c06642033b8ae225fd89232c7de7a80f9542e",
-  "expected_production_path_count": 190,
+  "production_manifest_sha256": "5f872eeafa3840c193acf444e37e793f29a9cbe73d1a6705f28eb898451e50fd",
+  "expected_production_path_count": 191,
   "qualified_deleted_production_paths": [],
-  "build_log": "/tmp/open53-optimized-candidate-final13f-build.log",
-  "recorded_utc": "2026-11-10T01:45:46.474910+00:00",
-  "measurement_status": "Stopped before capture/counters: broader unit test found incoming LLD =dir path-neighbor regression; root repairs cold args loop before final freeze."
+  "build_log": "/tmp/open53-optimized-candidate-final5995-build.log",
+  "recorded_utc": "2026-11-10T01:58:09.336031+00:00",
+  "measurement_status": "Immutable optimized build facts only; no performance acceptance.",
+  "candidate_binary": "/tmp/open53-optimized-candidate-5995-bald",
+  "candidate_binary_sha256": "3c0bfb0d8261a0df04ca1972278c92e8ade4e53be9da2e65f9099f3770a8b288",
+  "candidate_binary_bytes": 99333152,
+  "candidate_binary_version": "GNU ld (bald-1.0.0; GNU Binutils compatible) 2.44",
+  "build_log_sha256": "3f4979544adfbedd37fbaadd0811e7fdb821d19c6b88bbf3a8d2aa9785aa114b",
+  "snapshot_matches_main_production_at_build_end": true,
+  "build_end_main_head": "5995fb96fa85100d6d76c594a82c5529d9885154"
 }

@@ -1,0 +1,965 @@
+{
+  "recorded_utc": "2026-11-10T01:57:40.269242+00:00",
+  "qualified_source": "5995fb96fa85100d6d76c594a82c5529d9885154",
+  "binary": "/tmp/open53-qualified-debug-bald",
+  "binary_sha256": "4fabb69ae02f95ff28b78c353601f698a09ac2b0832b190e3abf4ffe93568ee4",
+  "reference_version": "GNU ld (GNU Binutils for Debian) 2.44",
+  "coverage": {
+    "absolute34_moving_target_cases": 24,
+    "fixed_static_accepts": 8,
+    "pie_shared_rejects": 16,
+    "exact_instruction_fields_compared": 55,
+    "d34_overflow_rejections_compared": 3
+  },
+  "inputs": {
+    "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHER34/input.o": {
+      "sha256": "8ce76403eccce133bc44a11e9f630d94901e5407c4e11d484140d6faf9a1a22a",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .short 0\n.reloc site,R_PPC64_ADDR16_HIGHER34,v\n.data\nv: .quad 1\n"
+    },
+    "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHERA34/input.o": {
+      "sha256": "2ffcb6981b2124a7bd3254bc582d69ed42d6cddd717ad52823d5929284290d10",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .short 0\n.reloc site,R_PPC64_ADDR16_HIGHERA34,v\n.data\nv: .quad 1\n"
+    },
+    "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHEST34/input.o": {
+      "sha256": "116ca9a88096d0b543d13d85ee1729af3e5d4c4571326df996e311d0aae9b834",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .short 0\n.reloc site,R_PPC64_ADDR16_HIGHEST34,v\n.data\nv: .quad 1\n"
+    },
+    "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHESTA34/input.o": {
+      "sha256": "6b3d1550e343812c3fa71a78340b9ac3676ce8fcc2191eee139654fe18375377",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .short 0\n.reloc site,R_PPC64_ADDR16_HIGHESTA34,v\n.data\nv: .quad 1\n"
+    },
+    "/tmp/open53-merge-arch-pic-fields/D34/input.o": {
+      "sha256": "3db19e4d343819848638e9f62594a46a576cf007cb14c9d1917e92385c563091",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .long 0x06000000,0x38600000\n.reloc site,R_PPC64_D34,v\n.data\nv: .quad 1\n"
+    },
+    "/tmp/open53-merge-arch-pic-fields/D34_HA30/input.o": {
+      "sha256": "b06c7d0c53720a15de3b875d80e45d47b25370c90b2c9ae9c92d0df1b31c5f80",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .long 0x06000000,0x38600000\n.reloc site,R_PPC64_D34_HA30,v\n.data\nv: .quad 1\n"
+    },
+    "/tmp/open53-merge-arch-pic-fields/D34_HI30/input.o": {
+      "sha256": "39df0643fb48af8740d00b96ab1627c78e2736e4d36c5000ae9939b476598b4b",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .long 0x06000000,0x38600000\n.reloc site,R_PPC64_D34_HI30,v\n.data\nv: .quad 1\n"
+    },
+    "/tmp/open53-merge-arch-pic-fields/D34_LO/input.o": {
+      "sha256": "8dd9df52d739829a31983aa3521211356a6a391903bb1473b7112cf6da1a3aa9",
+      "assembly": ".abiversion 2\n.text\n.globl _start\n_start:\nsite: .long 0x06000000,0x38600000\n.reloc site,R_PPC64_D34_LO,v\n.data\nv: .quad 1\n"
+    },
+    "/tmp/open53-minor-ref/matrix.o": {
+      "sha256": "852640bca62edc61156f03f70fe08cde47e8ec7171cb50a531afe393389c0353",
+      "assembly": ".text\n.abiversion 2\n.globl _start\n_start:\n.reloc .,R_PPC64_D34_LO,v\npli 3,0\n.reloc .,R_PPC64_D34_HI30,v\npli 3,0\n.reloc .,R_PPC64_D34_HA30,v\npli 3,0\n.reloc .,R_PPC64_ADDR16_HIGHER34,v\n.short 0\n.reloc .,R_PPC64_ADDR16_HIGHERA34,v\n.short 0\n.reloc .,R_PPC64_ADDR16_HIGHEST34,v\n.short 0\n.reloc .,R_PPC64_ADDR16_HIGHESTA34,v\n.short 0\n"
+    },
+    "/tmp/open53-qualified-arch/d34.o": {
+      "sha256": "ed44db7c35e3645cad2d0407f2d007c07a3c077f506c3cdaa0d52816917b8570",
+      "assembly": ".text\n.abiversion 2\n.globl _start\n_start:\n.reloc .,R_PPC64_D34,v\npli 3,0\n"
+    }
+  },
+  "field_comparisons": [
+    {
+      "forms": 7,
+      "value": "0x0",
+      "reference_text": "0000000600006038000000060000603800000006000060380000000000000000",
+      "qualified_text": "0000000600006038000000060000603800000006000060380000000000000000",
+      "exact_text_match": true
+    },
+    {
+      "forms": 7,
+      "value": "0x1ffffffff",
+      "reference_text": "ffff0106ffff6038000000060000603800000006000060380000000000000000",
+      "qualified_text": "ffff0106ffff6038000000060000603800000006000060380000000000000000",
+      "exact_text_match": true
+    },
+    {
+      "forms": 7,
+      "value": "0x200000000",
+      "reference_text": "0000020600006038000000060000603800000006010060380000010000000000",
+      "qualified_text": "0000020600006038000000060000603800000006010060380000010000000000",
+      "exact_text_match": true
+    },
+    {
+      "forms": 7,
+      "value": "0x3ffffffff",
+      "reference_text": "ffff0306ffff6038000000060000603800000006010060380000010000000000",
+      "qualified_text": "ffff0306ffff6038000000060000603800000006010060380000010000000000",
+      "exact_text_match": true
+    },
+    {
+      "forms": 7,
+      "value": "0x123456789abcdef",
+      "reference_text": "ab890306efcd60384800000659d16038480000065ad1603859d15ad148004800",
+      "qualified_text": "ab890306efcd60384800000659d16038480000065ad1603859d15ad148004800",
+      "exact_text_match": true
+    },
+    {
+      "forms": 7,
+      "value": "0x8000000000000000",
+      "reference_text": "0000000600006038002000060000603800200006000060380000000000200020",
+      "qualified_text": "0000000600006038002000060000603800200006000060380000000000200020",
+      "exact_text_match": true
+    },
+    {
+      "forms": 7,
+      "value": "0xffffffffffffffff",
+      "reference_text": "ffff0306ffff6038ff3f0006ffff60380000000600006038ffff0000ff3f0000",
+      "qualified_text": "ffff0306ffff6038ff3f0006ffff60380000000600006038ffff0000ff3f0000",
+      "exact_text_match": true
+    },
+    {
+      "forms": 1,
+      "value": "0x0",
+      "reference_text": "0000000600006038",
+      "qualified_text": "0000000600006038",
+      "exact_text_match": true
+    },
+    {
+      "forms": 1,
+      "value": "0x7fff",
+      "reference_text": "00000006ff7f6038",
+      "qualified_text": "00000006ff7f6038",
+      "exact_text_match": true
+    },
+    {
+      "forms": 1,
+      "value": "0x8000",
+      "reference_text": "0000000600806038",
+      "qualified_text": "0000000600806038",
+      "exact_text_match": true
+    },
+    {
+      "forms": 1,
+      "value": "0x1ffffffff",
+      "reference_text": "ffff0106ffff6038",
+      "qualified_text": "ffff0106ffff6038",
+      "exact_text_match": true
+    },
+    {
+      "forms": 1,
+      "value": "0xfffffffe00000000",
+      "reference_text": "0000020600006038",
+      "qualified_text": "0000020600006038",
+      "exact_text_match": true
+    },
+    {
+      "forms": 1,
+      "value": "0xffffffffffffffff",
+      "reference_text": "ffff0306ffff6038",
+      "qualified_text": "ffff0306ffff6038",
+      "exact_text_match": true
+    }
+  ],
+  "link_results": [
+    {
+      "case": "ADDR16_HIGHER34-fixed",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHER34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHER34-fixed"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "ADDR16_HIGHER34-pie",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-pie",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHER34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHER34-pie"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHER34/input.o: R_PPC64_ADDR16_HIGHER34 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "ADDR16_HIGHER34-shared",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-shared",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHER34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHER34-shared"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHER34/input.o: R_PPC64_ADDR16_HIGHER34 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "ADDR16_HIGHERA34-fixed",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHERA34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHERA34-fixed"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "ADDR16_HIGHERA34-pie",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-pie",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHERA34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHERA34-pie"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHERA34/input.o: R_PPC64_ADDR16_HIGHERA34 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "ADDR16_HIGHERA34-shared",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-shared",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHERA34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHERA34-shared"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHERA34/input.o: R_PPC64_ADDR16_HIGHERA34 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "ADDR16_HIGHEST34-fixed",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHEST34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHEST34-fixed"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "ADDR16_HIGHEST34-pie",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-pie",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHEST34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHEST34-pie"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHEST34/input.o: R_PPC64_ADDR16_HIGHEST34 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "ADDR16_HIGHEST34-shared",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-shared",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHEST34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHEST34-shared"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHEST34/input.o: R_PPC64_ADDR16_HIGHEST34 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "ADDR16_HIGHESTA34-fixed",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHESTA34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHESTA34-fixed"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "ADDR16_HIGHESTA34-pie",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-pie",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHESTA34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHESTA34-pie"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHESTA34/input.o: R_PPC64_ADDR16_HIGHESTA34 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "ADDR16_HIGHESTA34-shared",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-shared",
+        "/tmp/open53-merge-arch-pic-fields/ADDR16_HIGHESTA34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/ADDR16_HIGHESTA34-shared"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/ADDR16_HIGHESTA34/input.o: R_PPC64_ADDR16_HIGHESTA34 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "D34-fixed",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "/tmp/open53-merge-arch-pic-fields/D34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34-fixed"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "D34-pie",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-pie",
+        "/tmp/open53-merge-arch-pic-fields/D34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34-pie"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/D34/input.o: R_PPC64_D34 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "D34-shared",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-shared",
+        "/tmp/open53-merge-arch-pic-fields/D34/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34-shared"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/D34/input.o: R_PPC64_D34 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "D34_HA30-fixed",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "/tmp/open53-merge-arch-pic-fields/D34_HA30/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34_HA30-fixed"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "D34_HA30-pie",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-pie",
+        "/tmp/open53-merge-arch-pic-fields/D34_HA30/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34_HA30-pie"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/D34_HA30/input.o: R_PPC64_D34_HA30 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "D34_HA30-shared",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-shared",
+        "/tmp/open53-merge-arch-pic-fields/D34_HA30/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34_HA30-shared"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/D34_HA30/input.o: R_PPC64_D34_HA30 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "D34_HI30-fixed",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "/tmp/open53-merge-arch-pic-fields/D34_HI30/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34_HI30-fixed"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "D34_HI30-pie",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-pie",
+        "/tmp/open53-merge-arch-pic-fields/D34_HI30/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34_HI30-pie"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/D34_HI30/input.o: R_PPC64_D34_HI30 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "D34_HI30-shared",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-shared",
+        "/tmp/open53-merge-arch-pic-fields/D34_HI30/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34_HI30-shared"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/D34_HI30/input.o: R_PPC64_D34_HI30 against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "D34_LO-fixed",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "/tmp/open53-merge-arch-pic-fields/D34_LO/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34_LO-fixed"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "D34_LO-pie",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-pie",
+        "/tmp/open53-merge-arch-pic-fields/D34_LO/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34_LO-pie"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/D34_LO/input.o: R_PPC64_D34_LO against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "D34_LO-shared",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-shared",
+        "/tmp/open53-merge-arch-pic-fields/D34_LO/input.o",
+        "-o",
+        "/tmp/open53-qualified-arch/D34_LO-shared"
+      ],
+      "status": 1,
+      "stderr": "bald: error[unsupported-feature]: /tmp/open53-merge-arch-pic-fields/D34_LO/input.o: R_PPC64_D34_LO against `v` cannot be used in a position-independent output; recompile with -fPIC\n",
+      "expected_success": false
+    },
+    {
+      "case": "split-0-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x0",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-0-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-0-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x0",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-0-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-1ffffffff-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x1ffffffff",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-1ffffffff-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-1ffffffff-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x1ffffffff",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-1ffffffff-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-200000000-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x200000000",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-200000000-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-200000000-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x200000000",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-200000000-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-3ffffffff-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x3ffffffff",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-3ffffffff-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-3ffffffff-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x3ffffffff",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-3ffffffff-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-123456789abcdef-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x123456789abcdef",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-123456789abcdef-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-123456789abcdef-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x123456789abcdef",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-123456789abcdef-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-8000000000000000-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x8000000000000000",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-8000000000000000-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-8000000000000000-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x8000000000000000",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-8000000000000000-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-ffffffffffffffff-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0xffffffffffffffff",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-ffffffffffffffff-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "split-ffffffffffffffff-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0xffffffffffffffff",
+        "/tmp/open53-minor-ref/matrix.o",
+        "-o",
+        "/tmp/open53-qualified-arch/split-ffffffffffffffff-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "assemble-d34",
+      "command": [
+        "powerpc64le-linux-gnu-as",
+        "-mpower10",
+        "/tmp/open53-qualified-arch/d34.s",
+        "-o",
+        "/tmp/open53-qualified-arch/d34.o"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-0-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x0",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-0-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-0-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x0",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-0-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-7fff-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x7fff",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-7fff-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-7fff-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x7fff",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-7fff-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-8000-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x8000",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-8000-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-8000-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x8000",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-8000-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-1ffffffff-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x1ffffffff",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-1ffffffff-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-1ffffffff-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x1ffffffff",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-1ffffffff-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-fffffffe00000000-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0xfffffffe00000000",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-fffffffe00000000-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-fffffffe00000000-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0xfffffffe00000000",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-fffffffe00000000-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-ffffffffffffffff-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0xffffffffffffffff",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-ffffffffffffffff-GNU2.44"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-ffffffffffffffff-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0xffffffffffffffff",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-ffffffffffffffff-qualified"
+      ],
+      "status": 0,
+      "stderr": "",
+      "expected_success": true
+    },
+    {
+      "case": "d34-200000000-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x200000000",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-200000000-GNU2.44"
+      ],
+      "status": 1,
+      "stderr": "/tmp/open53-qualified-arch/d34.o: in function `_start':\n(.text+0x0): relocation truncated to fit: R_PPC64_D34 against symbol `v' defined in *ABS* section in /tmp/open53-qualified-arch/d34-200000000-GNU2.44\n",
+      "expected_success": false
+    },
+    {
+      "case": "d34-200000000-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x200000000",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-200000000-qualified"
+      ],
+      "status": 1,
+      "stderr": "bald: error[malformed-input]: /tmp/open53-qualified-arch/d34.o: relocation R_PPC64_D34 against `v` is out of range: 0x200000000\n",
+      "expected_success": false
+    },
+    {
+      "case": "d34-3ffffffff-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x3ffffffff",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-3ffffffff-GNU2.44"
+      ],
+      "status": 1,
+      "stderr": "/tmp/open53-qualified-arch/d34.o: in function `_start':\n(.text+0x0): relocation truncated to fit: R_PPC64_D34 against symbol `v' defined in *ABS* section in /tmp/open53-qualified-arch/d34-3ffffffff-GNU2.44\n",
+      "expected_success": false
+    },
+    {
+      "case": "d34-3ffffffff-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0x3ffffffff",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-3ffffffff-qualified"
+      ],
+      "status": 1,
+      "stderr": "bald: error[malformed-input]: /tmp/open53-qualified-arch/d34.o: relocation R_PPC64_D34 against `v` is out of range: 0x3ffffffff\n",
+      "expected_success": false
+    },
+    {
+      "case": "d34-fffffffdffffffff-GNU2.44",
+      "command": [
+        "powerpc64le-linux-gnu-ld",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0xfffffffdffffffff",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-fffffffdffffffff-GNU2.44"
+      ],
+      "status": 1,
+      "stderr": "/tmp/open53-qualified-arch/d34.o: in function `_start':\n(.text+0x0): relocation truncated to fit: R_PPC64_D34 against symbol `v' defined in *ABS* section in /tmp/open53-qualified-arch/d34-fffffffdffffffff-GNU2.44\n",
+      "expected_success": false
+    },
+    {
+      "case": "d34-fffffffdffffffff-qualified",
+      "command": [
+        "/tmp/open53-qualified-debug-bald",
+        "-static",
+        "-Ttext=0x10000",
+        "--defsym=v=0xfffffffdffffffff",
+        "/tmp/open53-qualified-arch/d34.o",
+        "-o",
+        "/tmp/open53-qualified-arch/d34-fffffffdffffffff-qualified"
+      ],
+      "status": 1,
+      "stderr": "bald: error[malformed-input]: /tmp/open53-qualified-arch/d34.o: relocation R_PPC64_D34 against `v` is out of range: 0xfffffffdffffffff\n",
+      "expected_success": false
+    }
+  ],
+  "binary_and_source_guards": true
+}

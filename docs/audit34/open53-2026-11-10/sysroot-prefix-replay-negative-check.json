@@ -1,0 +1,12 @@
+{
+  "purpose": "Negative check: actual archive-selection runtime probe rejects the pre-fix LLD personality.",
+  "command": [
+    "python3",
+    "docs/audit34/open53-2026-11-10/replay-sysroot-prefix.py",
+    "/tmp/open53-final-debug-bald",
+    "/tmp/open53-sysroot-prefix-before-fix-negative"
+  ],
+  "returncode": 1,
+  "log": "/tmp/open53-sysroot-prefix-negative-replay.log",
+  "log_sha256": "d613c28fa65866e124e5d602b1e9fb386fb0bcc7d0f7f0f48acba51d87508e46"
+}

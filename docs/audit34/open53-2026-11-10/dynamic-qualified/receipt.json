@@ -1,0 +1,125 @@
+{
+  "recorded_utc": "2026-11-10T01:59:43.836326+00:00",
+  "qualified_source_commit": "5995fb96fa85100d6d76c594a82c5529d9885154",
+  "qualified_git_tree": "2d8a19667ca8ccd48b269bfef9ded1dbc45e1d29",
+  "binary": "/tmp/open53-qualified-debug-bald",
+  "binary_sha256": "4fabb69ae02f95ff28b78c353601f698a09ac2b0832b190e3abf4ffe93568ee4",
+  "debug_build_receipt": "/tmp/open53-qualified-debug-receipt.json",
+  "debug_build_receipt_sha256": "31eeb4c8e8e43c57b39b364bf71b881bd290e52e891fe463a19b41646908045e",
+  "source_clean_for_build": true,
+  "i386": {
+    "exact_reference_checks_passed": 51,
+    "exact_reference_checks_total": 56,
+    "LLD23_passed": 28,
+    "LLD23_total": 28,
+    "GNU244_passed": 23,
+    "GNU244_total": 28,
+    "baseline_reference_checks_passed": 41,
+    "new_GNU_nonPIE_PC32_improvements": [
+      "False pc32-no-pie-0 candidate-gnu",
+      "False pc32-no-pie-7 candidate-gnu",
+      "False pc32-no-pie--4 candidate-gnu",
+      "False pc32-no-pie-2147483648 candidate-gnu",
+      "False pc32call-no-pie-0 candidate-gnu",
+      "True pc32-no-pie-0 candidate-gnu",
+      "True pc32-no-pie-7 candidate-gnu",
+      "True pc32-no-pie--4 candidate-gnu",
+      "True pc32-no-pie-2147483648 candidate-gnu",
+      "True pc32call-no-pie-0 candidate-gnu"
+    ],
+    "regressions": [],
+    "unchanged_reference_exceptions": [
+      {
+        "case": [
+          true,
+          "-pie",
+          "pc32",
+          0,
+          "candidate-gnu"
+        ],
+        "classification": "Pre-existing GNU protected-PIE accepted-link difference; baseline/candidate success while GNU2.44 rejects"
+      },
+      {
+        "case": [
+          true,
+          "-pie",
+          "pc32",
+          7,
+          "candidate-gnu"
+        ],
+        "classification": "Pre-existing GNU protected-PIE accepted-link difference; baseline/candidate success while GNU2.44 rejects"
+      },
+      {
+        "case": [
+          true,
+          "-pie",
+          "pc32",
+          -4,
+          "candidate-gnu"
+        ],
+        "classification": "Pre-existing GNU protected-PIE accepted-link difference; baseline/candidate success while GNU2.44 rejects"
+      },
+      {
+        "case": [
+          true,
+          "-pie",
+          "pc32",
+          2147483648,
+          "candidate-gnu"
+        ],
+        "classification": "Pre-existing GNU protected-PIE accepted-link difference; baseline/candidate success while GNU2.44 rejects"
+      },
+      {
+        "case": [
+          true,
+          "-pie",
+          "pc32call",
+          0,
+          "candidate-gnu"
+        ],
+        "classification": "Pre-existing GNU protected-PIE accepted-link difference; baseline/candidate success while GNU2.44 rejects"
+      }
+    ],
+    "actual_QEMU_address_comparisons_passed": 60,
+    "expected_QEMU_exit": 42
+  },
+  "TLS": {
+    "cases": 19,
+    "exact_GNU_status_parity": 15,
+    "native_NOTYPE_OBJECT_unused_to_native_TLS_rejections": 6,
+    "native_TLS_global_weak_to_NOTYPE_DSO_both_order_rejections": 4,
+    "IR_only_or_NOTYPE_native_used_unused_success_and_stdout": "Five cases link and run 363 363",
+    "preexisting_GNU_status_differences": [
+      "IR-native-used-object.o-last",
+      "IR-native-used-object.o-first",
+      "IR-plain.so-last",
+      "IR-plain.so-first"
+    ],
+    "preexisting_differences_verified_reject_on": [
+      "5a14812f26e2a4d3d88320c5a63d2d3efbda37a4 baseline",
+      "candidate5 before merge"
+    ],
+    "new_regressions": 0,
+    "limits": "GNU accepts four IR/typed-native-or-DSO combinations that baseline, candidate5 and qualified reject. These are explicitly retained differences outside the frozen53 findings; no parity claim for them."
+  },
+  "PPC": {
+    "checks_passed": 4,
+    "checks_total": 4,
+    "limits": "GNU alias symtab st_other0 differs GNU2.44 0x60 but is unchanged vs5a baseline; GNU call uses local-entry+8, LLD alias metadata0/call global-entry+0 match actual LLD23."
+  },
+  "guards": {
+    "binary_digest_verified_before_and_after": true,
+    "no_Cargo_build_source_edits_HEAD_change_or_new_instruction_counters": true
+  },
+  "files_sha256": {
+    "logs.tar.gz": "c2702f94fd6d33d4868bf640e3e9ab5f1fd0a5e7e6d26237335ed58e6c9bdfd2",
+    "pointer-baseline-results.json": "8a178de0ef80d1898da0e5aef818515a41230ce9595ed713a75fce96f91dd834",
+    "pointer-results.json": "cd2e1d14918ab26ae405a729593c4c992d479d6f0d9c85056e943b7160f87237",
+    "ppc-results.json": "c96ed2e9a0c0e94ec397139a576aea9406867b4933493b85a35b41fd7cca352a",
+    "replay-pointer.py": "d2ee026bee3d1b1f1aa053eb22c1075a6b57395ca0d0811c0aaf7f2addefbd26",
+    "replay-ppc.py": "8a66696732b4404c5736ebd6cf773f19e9d1c19ee7f1e5e424d340df4f8b5737",
+    "replay-tls.py": "e9d796ad794e2a6575f765663ea1b45744e1256d09bab8e05f4a14aedb8402d5",
+    "tls-historical-differences.json": "ad18f5a8677e681ab83a12311d8b13c36f99fd93ae9da9f8b1f5059315c6e1de",
+    "tls-results.json": "6f699f5567bf33c8facc952354968b1971ccd0b98773d6f4e7462f8b084ffabe"
+  }
+}
