@@ -112,8 +112,10 @@ _start:
 /// `symbol_policy` (`arch.is_aarch64()` instead of "not x86 or PowerPC").
 #[test]
 fn a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak() {
-    const SYSROOT: &str = "/usr/riscv64-linux-gnu";
-    if !have("llvm-mc") || !have("qemu-riscv64-static") || !Path::new(SYSROOT).join("lib/libc.so.6").exists() {
+    let sysroot = std::env::var_os("BALD_TEST_RISCV64_SYSROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/usr/riscv64-linux-gnu"));
+    if !have("llvm-mc") || !have("qemu-riscv64-static") || !sysroot.join("lib/libc.so.6").exists() {
         eprintln!("skipping: llvm-mc, qemu-riscv64-static or the RISC-V sysroot not found");
         return;
     }
@@ -140,7 +142,9 @@ fn a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak() {
         ]);
         let status = Case::status(
             Command::new("qemu-riscv64-static")
-                .args(["-L", SYSROOT, "-E", &format!("LD_LIBRARY_PATH={}", case.dir.display())])
+                .arg("-L")
+                .arg(&sysroot)
+                .args(["-E", &format!("LD_LIBRARY_PATH={}", case.dir.display())])
                 .args(["-E", "LD_PRELOAD=libp.so"])
                 .arg(case.path(&image)),
         );
@@ -216,24 +220,52 @@ fn a34_fixregress11_02_insert_before_bss_stays_below_bss_start() {
         return;
     }
     let case = Case::new();
-    let obj = case.asm("x86_64", &[], "start", X86_64_CLEAR_BSS);
     std::fs::write(case.path("keep.ld"), "SECTIONS { .keep (NOLOAD) : { *(.keep) } } INSERT BEFORE .bss;\n").unwrap();
+    let combined = X86_64_CLEAR_BSS
+        .replace("\tmovl\t$7, zero(%rip)\n", "\tmovl\t$7, zero(%rip)\n\tmovl\t$9, small_bss(%rip)\n")
+        .replace(
+            "2:\tmovl\t$60, %eax\n",
+            "2:\tcmpl\t$0, small_bss(%rip)\n\tje\t3f\n\torl\t$4, %edi\n3:\tmovl\t$60, %eax\n",
+        )
+        + ".section .sbss,\"aw\",@nobits\n.p2align 2\nsmall_bss: .zero 4\n";
     let mut failures = Vec::new();
+    for (variant, source) in [("original", X86_64_CLEAR_BSS), ("with-sbss", combined.as_str())] {
+        let obj = case.asm("x86_64", &[], &format!("start-{variant}"), source);
+        for mode in [&["-no-pie"][..], &["-static"], &["-static", "-pie", "--no-dynamic-linker"]] {
+            let image = format!("keep-{variant}-{}.out", mode.len());
+            let mut args = mode.to_vec();
+            args.extend(["-T", "keep.ld", "-o", &image, &obj]);
+            case.link(&args);
+            let status = Case::status(&mut Command::new(case.path(&image)));
+            if status != 0 {
+                failures.push(format!(
+                    "{variant} {mode:?}: exit {status} (bit 0: `.keep` cleared; bit 1: `.bss` not cleared; bit 2: `.sbss` not cleared; GNU ld 2.44 exits 0)\n{}",
+                    symbols(&case.path(&image))
+                        .lines()
+                        .filter(|l| l.contains("keep") || l.contains("bss") || l.contains(" _end"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                ));
+            }
+        }
+    }
+    // GNU places an AFTER fragment behind an empty .bss statement's orphans.
+    // _end must cover both the orphan .sbss and the following inserted .keep.
+    let absent = combined
+        .replace("\tmovl\t$7, zero(%rip)\n", "")
+        .replace("1:\tcmpl\t$0, zero(%rip)\n\tje\t2f\n\torl\t$2, %edi\n", "1:\n")
+        .replace("\t.bss\n\t.p2align 2\nzero:\t.zero 4\n", "")
+        + ".data\n.quad 1\n.section .sdata,\"aw\"\n.p2align 2\n.long 5\n";
+    let obj = case.asm("x86_64", &[], "start-empty-bss", &absent);
+    std::fs::write(case.path("after.ld"), "SECTIONS { .keep (NOLOAD) : { *(.keep) } } INSERT AFTER .bss;\n").unwrap();
     for mode in [&["-no-pie"][..], &["-static"], &["-static", "-pie", "--no-dynamic-linker"]] {
-        let image = format!("keep{}.out", mode.len());
+        let image = format!("after-empty-bss-{}.out", mode.len());
         let mut args = mode.to_vec();
-        args.extend(["-T", "keep.ld", "-o", &image, &obj]);
+        args.extend(["-T", "after.ld", "-o", &image, &obj]);
         case.link(&args);
         let status = Case::status(&mut Command::new(case.path(&image)));
-        if status != 0 {
-            failures.push(format!(
-                "{mode:?}: exit {status} (bit 0: `.keep` cleared with [__bss_start, _end); GNU ld 2.44/2.42 exit 0)\n{}",
-                symbols(&case.path(&image))
-                    .lines()
-                    .filter(|l| l.contains("keep") || l.contains("bss") || l.contains(" _end"))
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            ));
+        if status != 1 {
+            failures.push(format!("AFTER empty .bss {mode:?}: exit {status}, want 1 (both .keep and .sbss cleared)"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

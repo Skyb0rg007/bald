@@ -159,8 +159,13 @@ impl<'a> BindingPolicy<'a> {
             let explicit_list = self.dynamic_list.is_some_and(DynamicList::has_explicit_input);
             let local_tls = sym_type == Some(STT_TLS)
                 && files.first().is_some_and(|file| {
-                    matches!(file.e_machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64 | bald_elf_types::EM_68K)
-                        || file.e_machine == bald_elf_types::EM_LOONGARCH && explicit_list
+                    matches!(
+                        file.e_machine,
+                        bald_elf_types::EM_ARM
+                            | bald_elf_types::EM_PPC
+                            | bald_elf_types::EM_PPC64
+                            | bald_elf_types::EM_68K
+                    ) || file.e_machine == bald_elf_types::EM_LOONGARCH && explicit_list
                 });
             if !local_tls
                 && (sym_type != Some(STT_GNU_IFUNC)

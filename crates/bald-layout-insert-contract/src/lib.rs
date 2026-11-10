@@ -231,6 +231,20 @@ pub fn default_order(name: &[u8], flags: u64, sh_type: u32) -> u16 {
     bald_gnu_default_order::default_order(name, flags, sh_type)
 }
 
+/// GNU's RELRO cutoff among default INSERT statements. SPARC ends before
+/// .got when lazy and after .got when eager, ahead of its writable PLT/data.
+#[inline]
+pub fn relro_position(arch: Arch, now: bool, (rank, after): (u16, bool)) -> bool {
+    if arch == Arch::Sparc64 {
+        return rank >= DATA_START_ORDER && (rank < GOT_ORDER || rank == GOT_ORDER && (now || !after));
+    }
+    let limit = if now { DATA_ORDER } else { GOT_ORDER };
+    rank >= DATA_START_ORDER
+        && (rank < limit
+            || rank == limit && (!now && !arch.is_arm() || !after)
+            || !now && !after && rank == default_order(b".got.plt", 0, 0))
+}
+
 pub fn duplicate_unwind(name: &[u8]) -> bool {
     matches!(name, b".eh_frame" | b".sframe" | b".gnu_extab" | b".gcc_except_table" | b".exception_ranges")
 }

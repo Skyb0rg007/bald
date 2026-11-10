@@ -95,13 +95,22 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
         return Ok(EmitRelocOutput::default());
     }
 
+    // Default merged inputs use fragment maps instead of hosted input bits.
+    // This table is needed only after opting into retained relocations.
+    let mut merged_sections = vec![false; if lld { outsecs.len() } else { 0 }];
+    if lld {
+        for map in merge {
+            merged_sections[map.outsec.index()] = true;
+        }
+    }
     let n_file_locals: usize = local_chunks.iter().map(|c| c.len()).sum();
     // One STT_SECTION local per output section, in section-header order —
     // minus the relocation sections this flag is creating, which ld does
     // not name either and no record points at.
     let named_sec = |section: OutputSectionId| {
         let osec = &outsecs[section];
-        (!lld || osec.inputs.any()) && (osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0)
+        (!lld || osec.inputs.any() || merged_sections[section.index()])
+            && (osec.sh_type != SHT_RELA || osec.flags & SHF_ALLOC != 0)
     };
     let section_syms: Vec<(Sym, &'link [u8])> = order
         .iter()

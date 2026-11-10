@@ -317,3 +317,39 @@ pub fn address_plts(
     }
     addresses
 }
+
+/// Ordinary IFUNC GOT slots keep short PPC32 offsets and ELFv1 descriptors.
+/// Return (RELATIVE records replaced, local IRELATIVE records required).
+pub fn count_ifunc_got_relocations(
+    arch: Arch,
+    files: &[FileRef],
+    (flags, iplt): (&[u8], &IpltTable),
+    got: &GotTable,
+    imports: Option<&[GlobalId]>,
+) -> (u64, u64) {
+    let v1 = arch == Arch::Ppc64V1;
+    if !v1 && (arch != Arch::Ppc32 || iplt.resolver_words.is_empty()) {
+        return (0, 0);
+    }
+    let loader = (!v1).then(|| GlobalSet::from_slice(imports.unwrap_or_default(), flags.len()));
+    let mut counts = (0, 0);
+    for &(entry, _) in &got.entries {
+        let Some((target, 0)) = got.address_entry(entry) else { continue };
+        if !bald_reloc::ifunc_got_resolver(arch, files, (flags, iplt), target)
+            || matches!(target, GotTarget::Global(id) if loader.as_ref().is_some_and(|set| set.contains(&id)))
+        {
+            continue;
+        }
+        let relative = v1
+            || match target {
+                GotTarget::Global(id) => flags[id.index()] & GF_BASE_REL != 0,
+                GotTarget::Local(file, sym) => {
+                    let sym = &files[file.index()].symbols[sym.index()];
+                    !sym.is_abs() && !sym.is_undef()
+                }
+            };
+        counts.0 += u64::from(relative);
+        counts.1 += 1;
+    }
+    counts
+}

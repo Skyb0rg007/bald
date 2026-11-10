@@ -1,4 +1,4 @@
-//! Expression uses that retain an otherwise empty LLD output description.
+//! References and activated symbols that retain empty LLD output descriptions.
 use bald_script_expr::Expr;
 use bald_script_sections::{Command, Sections};
 use rustc_hash::FxHashSet;
@@ -6,7 +6,24 @@ use rustc_hash::FxHashSet;
 #[derive(Default)]
 pub struct Retention(std::sync::Arc<std::sync::OnceLock<Vec<bool>>>, std::cell::OnceCell<Vec<bool>>);
 impl Retention {
-    /// Retention references depend only on the immutable script. LMA/address
+    /// An activated PROVIDE keeps its otherwise empty LLD output description.
+    pub fn with_provided(script: &Sections, provided: &FxHashSet<bald_script_expr::AssignId>) -> Self {
+        let retention = Self::default();
+        if script.lld && !provided.is_empty() {
+            let mut kept = retained(script);
+            for (index, command) in script.commands().iter().enumerate() {
+                kept[index] |= command.output().is_some_and(|output| {
+                    output.body.iter().any(|item| {
+                        matches!(item, bald_script_sections::SecCommand::Assign(a) if a.provide && provided.contains(&a.id))
+                    })
+                });
+            }
+            let _ = retention.0.set(kept);
+        }
+        retention
+    }
+
+    /// Retention reasons are fixed across settling passes. LMA/address
     /// history depends on each layout pass and must start fresh.
     pub fn for_pass(&self) -> Self {
         Self(self.0.clone(), Default::default())
@@ -126,8 +143,8 @@ pub fn forward_alignment(
 #[cfg(test)]
 mod tests {
     use super::Retention;
-    use bald_script_expr::Expr;
-    use bald_script_sections::{Command, OutputSection, Sections};
+    use bald_script_expr::{Assign, AssignId, Expr};
+    use bald_script_sections::{Command, OutputSection, SecCommand, Sections};
 
     fn script(expression: Expr) -> Sections {
         let mut commands: Vec<_> = [".condition", ".yes", ".no", ".unreferenced"]
@@ -178,5 +195,38 @@ mod tests {
         ));
         let retention = Retention::default();
         assert!((0..4).all(|command| !retention.keeps(&script, command)));
+    }
+
+    #[test]
+    fn selected_provides_retain_only_their_own_output_and_survive_new_passes() {
+        let mut commands: Vec<_> = [".condition", ".yes", ".no", ".unreferenced"]
+            .into_iter()
+            .map(|name| Command::Output(Box::new(OutputSection { name: name.into(), ..Default::default() })))
+            .collect();
+        commands.push(Command::Assert(Expr::Addr(".yes".into()), "retention observation".into()));
+        for (index, command) in commands.iter_mut().enumerate().take(3) {
+            let Command::Output(output) = command else { unreachable!() };
+            output.body.push(SecCommand::Assign(Assign {
+                wrapped_name: None,
+                id: AssignId::from_u32(index as u32),
+                name: format!("provided{index}").into(),
+                expr: Expr::Dot,
+                provide: true,
+                overlay_boundary: false,
+                hidden: false,
+            }));
+        }
+        let mut script = Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
+        let provided = [AssignId::from_u32(0)].into_iter().collect();
+        for lld in [false, true] {
+            script.lld = lld;
+            let retention = Retention::with_provided(&script, &provided);
+            for pass in [retention.for_pass(), retention.for_pass()] {
+                assert_eq!(
+                    (0..4).map(|command| pass.keeps(&script, command)).collect::<Vec<_>>(),
+                    [lld, true, false, false]
+                );
+            }
+        }
     }
 }

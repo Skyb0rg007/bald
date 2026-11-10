@@ -125,7 +125,8 @@ pub fn header_loads_prepared(
 }
 
 /// Selectors for absent backend inputs do not create an LLD output section.
-/// Actual empty inputs and descriptions with symbols/address users still do.
+/// Actual empty inputs and descriptions with symbols/address users still do;
+/// selected PROVIDEs join the prepared retention bitmap.
 pub fn absent(
     output: &OutputSection,
     script: &bald_script_sections::Sections,
@@ -136,8 +137,10 @@ pub fn absent(
         && !output.inputs.boundary()
         && output.script_index().is_some_and(|command| {
             script.commands()[command].output().is_some_and(|description| {
-                description.body.iter().all(|item| matches!(item, bald_script_sections::SecCommand::Input(_)))
-                    && !description.overlay_lead
+                description.body.iter().all(|item| {
+                    matches!(item, bald_script_sections::SecCommand::Input(_))
+                        || matches!(item, bald_script_sections::SecCommand::Assign(a) if a.provide)
+                }) && !description.overlay_lead
                     && !retention.keeps(script, command)
             })
         })

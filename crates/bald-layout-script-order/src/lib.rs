@@ -412,9 +412,13 @@ pub fn insert_order(
                 .iter()
                 .find_map(|id| {
                     let output = &outsecs[*id];
-                    (output.script_index().is_none()
-                        && insert::default_order(&output.name, output.flags, output.sh_type) > rank)
-                        .then_some((output.name.as_ref(), false))
+                    let output_rank = if after && anchor == b".bss" {
+                        // AFTER the empty statement also follows its orphans.
+                        insert::default_order(&output.name, output.flags, output.sh_type)
+                    } else {
+                        insert::bounds::statement_order(output, arch)
+                    };
+                    (output.script_index().is_none() && output_rank > rank).then_some((output.name.as_ref(), false))
                 })
                 .unwrap_or((b"", true))
         } else {
@@ -467,7 +471,10 @@ pub fn insert_order(
             while order.get(at).is_some_and(|section| {
                 let output = &outsecs[*section];
                 output.script_index().is_none()
-                    && insert::default_order(&output.name, output.flags, output.sh_type) == statement_rank
+                    && (insert::default_order(&output.name, output.flags, output.sh_type) == statement_rank
+                        || anchor == b".bss"
+                            && output.name.as_ref() == b".sbss"
+                            && insert::bounds::statement_order(output, arch) == statement_rank + 1)
             }) {
                 at += 1;
             }
@@ -512,6 +519,9 @@ use rank::section_rank;
 /// their address is ALIGN(.) rather than a fixed address. Built-in sections
 /// retain the snapshot addresses; only the appended descriptions use this dot.
 pub fn owns_addresses(script: &Sections, outputs: &[OutputSection]) -> bool {
+    if bald_script_inserts::default_overwrite(script) && bald_script_inserts::needs_reflow(script) {
+        return false;
+    }
     if script.owns_addresses() {
         return true;
     }

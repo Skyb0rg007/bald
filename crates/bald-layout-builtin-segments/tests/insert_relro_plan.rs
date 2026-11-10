@@ -77,3 +77,42 @@ fn tls_nobits_does_not_create_insert_relro_but_tls_data_does() {
         }
     }
 }
+
+#[test]
+fn gnu_insert_relro_matches_target_default_script_boundaries() {
+    let outputs = [output(b".text", None), output(b".w", NonZeroU32::new(1))];
+    let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+    // GNU ld 2.44: SPARC moves RELRO_END across .got for -z now,
+    // while its writable PLT keeps the cutoff ahead of .data in both modes.
+    for (arch, now, anchor, after, expected) in [
+        (Arch::Sparc64, false, ".got", false, true),
+        (Arch::Sparc64, false, ".got", true, false),
+        (Arch::Sparc64, true, ".got", false, true),
+        (Arch::Sparc64, true, ".got", true, true),
+        (Arch::Sparc64, false, ".data", false, false),
+        (Arch::Sparc64, true, ".data", false, false),
+        (Arch::Sparc64, true, ".data", true, false),
+        (Arch::Arm, false, ".got", false, true),
+        (Arch::Arm, false, ".got", true, false),
+        (Arch::Arm, true, ".data", false, true),
+        (Arch::X86_64, false, ".got", true, true),
+        (Arch::X86_64, true, ".data", false, true),
+    ] {
+        let script = Sections::from_parsed(
+            vec![Command::Output(Box::new(bald_script_sections::OutputSection {
+                name: ".w".into(),
+                ..Default::default()
+            }))],
+            vec![],
+            vec![Insert { start: 0, end: 1, section: anchor.into(), after }],
+            vec![],
+            vec![],
+            vec![],
+        );
+        assert_eq!(
+            has_relro(&outputs, &order, now, (false, Some(&script), arch)),
+            expected,
+            "{arch:?} now={now} {anchor} after={after}"
+        );
+    }
+}

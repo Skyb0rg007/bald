@@ -37,19 +37,24 @@ impl Case {
 
     /// Compile C `source` for `target` with clang (`-O1 -fPIC`) into `name`.o.
     fn cc(&self, target: &str, name: &str, source: &str) -> String {
+        self.cc_pic(target, name, source, "-fPIC")
+    }
+
+    fn cc_pic(&self, target: &str, name: &str, source: &str, pic: &str) -> String {
         std::fs::write(self.path(&format!("{name}.c")), source).unwrap();
         let obj = format!("{name}.o");
         let out = Command::new("clang")
             .args([
                 &format!("--target={target}"),
                 "-O1",
-                "-fPIC",
+                pic,
                 "-fno-asynchronous-unwind-tables",
                 "-c",
                 &format!("{name}.c"),
                 "-o",
                 &obj,
             ])
+            .args((target == "powerpc-linux-gnu" && pic == "-fpic").then_some("-msecure-plt"))
             .current_dir(&self.dir)
             .output()
             .unwrap();
@@ -160,11 +165,16 @@ fn a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export
         let record = case.record_at(&image, word);
         let fields: Vec<&str> = record.split_whitespace().collect();
         let addend = fields.last().and_then(|a| u64::from_str_radix(a, 16).ok());
+        // LLVM versions that predate SPARC IRELATIVE print "Unknown"; require
+        // the precise ABI wire type and zero symbol index, never that label.
+        let info = u64::from_str_radix(fields[1], 16).unwrap();
+        let (irelative, absolute, shift) = if target == "powerpc-linux-gnu" { (248, 1, 8) } else { (249, 32, 32) };
         // The address other modules get for `g`, and the one `lib_word` gets.
         let consistent = if kind == "IFUNC" {
-            record.contains("IRELATIVE") && addend == Some(value) || record.contains(" g + 0")
+            info == irelative && addend == Some(value)
+                || info >> shift != 0 && info & ((1u64 << shift) - 1) == absolute && record.contains(" g + 0")
         } else {
-            record.contains("_RELATIVE") && addend == Some(value)
+            info == 22 && addend == Some(value)
         };
         assert!(
             consistent,
@@ -173,5 +183,42 @@ fn a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export
              the same function (GNU ld 2.44 writes an IRELATIVE with the resolver as addend)",
             if kind == "IFUNC" { "the resolver's result" } else { "that address" }
         );
+    }
+}
+
+#[test]
+fn protected_ifunc_native_aliases_keep_local_resolver_records() {
+    if !have("clang") || !have("llvm-readelf") {
+        eprintln!("skipping: clang/llvm-readelf not found");
+        return;
+    }
+    let case = Case::new();
+    let source = format!(
+        "{PROTECTED_IFUNC_LIBRARY}\nextern int alias(void) __attribute__((alias(\"g\")));\nvoid *alias_word = (void *)alias;\n"
+    );
+    std::fs::write(case.path("list"), "{ lib_addr; };\n").unwrap();
+    for (target, pic) in
+        [("powerpc-linux-gnu", "-fPIC"), ("powerpc-linux-gnu", "-fpic"), ("sparc64-linux-gnu", "-fPIC")]
+    {
+        let object = case.cc_pic(target, &format!("{target}{pic}"), &source, pic);
+        for policy in ["-Bsymbolic", "-Bsymbolic-functions", "--dynamic-list=list"] {
+            let image = format!("{target}{pic}-{policy}.so");
+            case.link("ld", &["-shared", policy, "-o", &image, &object]);
+            let (kind, resolver) = case.dynsym(&image, "g");
+            assert_eq!(kind, "IFUNC");
+            assert_eq!(case.dynsym(&image, "alias"), (kind, resolver));
+            for name in ["lib_word", "alias_word"] {
+                let (_, address) = case.dynsym(&image, name);
+                let record = case.record_at(&image, address);
+                let info = u64::from_str_radix(record.split_whitespace().nth(1).unwrap(), 16).unwrap();
+                let expected = if target == "powerpc-linux-gnu" { 248 } else { 249 };
+                assert_eq!(info, expected, "{target} {pic} {policy} {name}: {record}");
+                assert_eq!(
+                    record.split_whitespace().last().and_then(|value| u64::from_str_radix(value, 16).ok()),
+                    Some(resolver),
+                    "{target} {policy} {name}: {record}",
+                );
+            }
+        }
     }
 }

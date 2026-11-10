@@ -575,7 +575,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             align = align.max(declared_align);
             self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
         }
+        // Default LLD INSERT replay retains its input alignment.
         if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands().get(index))
+            && (inputs.assign_addresses || !inputs.lld)
             && (output.addr.is_some()
                 || start.is_some()
                 || (output.overlay.is_some() && self.overlay.group == output.overlay))

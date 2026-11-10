@@ -288,7 +288,11 @@ pub fn ifunc_address_slot(
     };
     let canonical = layout.iplt.canonical.contains(&ifunc);
     if layout.lld && canonical
-        || !bald_layout_ifunc_aliases::resolver_got(layout.arch, layout.lld, layout.pie || layout.shared, canonical)
+        || !bald_layout_ifunc_aliases::resolver_got_target(
+            layout.iplt,
+            ifunc,
+            (layout.arch, layout.lld, layout.pie || layout.shared, canonical),
+        )
     {
         return Ok(None);
     }

@@ -93,6 +93,7 @@ fn exit_code(exe: &Path) -> Option<i32> {
 #[test]
 fn a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input() {
     if !have("as") {
+        eprintln!("skipping: as not found");
         return;
     }
     let dir = scratch("01");
@@ -102,13 +103,24 @@ fn a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols
         ".globl _start\n_start:\n  lea nb_e(%rip), %rax\n  lea nb_s(%rip), %rdi\n  sub %rdi, %rax\n  mov %eax, %edi\n  mov $60, %eax\n  syscall\n\
          .section .nb0,\"aw\",@nobits\n.p2align 4\n.globl nb0_b\nnb0_b: .zero 32\n.data\n.quad 1\n",
     );
-    std::fs::write(
-        dir.join("ins.ld"),
-        "SECTIONS {\n  .snb ALIGN(8) : { nb_s = .; KEEP(*(.nb0)) nb_e = .; }\n} INSERT AFTER .data;\n",
-    )
-    .unwrap();
-    let exe = link(&dir, "ld.lld", &["-static", obj.to_str().unwrap(), "-T", "ins.ld"]).unwrap();
-    assert_eq!(exit_code(&exe), Some(32), "nb_e - nb_s must be the 32 bytes of .nb0 (LLD 23 exits 32)");
+    for address in ["ALIGN(8)", ".", ". + 0", "ALIGN(., 8)", "0x203008"] {
+        std::fs::write(
+            dir.join("ins.ld"),
+            format!("SECTIONS {{ .snb {address} : {{ nb_s = .; KEEP(*(.nb0)) nb_e = .; }} }} INSERT AFTER .data;\n"),
+        )
+        .unwrap();
+        let exe = link(&dir, "ld.lld", &["-static", obj.to_str().unwrap(), "-T", "ins.ld"]).unwrap();
+        assert_eq!(exit_code(&exe), Some(32), "{address}: nb_e - nb_s must be the 32 bytes of .nb0 (LLD 23 exits 32)");
+    }
+    // A replacing script still honors a deliberately unaligned address,
+    // including when it contains an INSERT fragment.
+    let full = "ENTRY(_start)\nPHDRS { text PT_LOAD FLAGS(5); data PT_LOAD FLAGS(6); }\n\
+                SECTIONS { . = 0x200000 + SIZEOF_HEADERS; .text : { *(.text) } :text\n\
+                . = ALIGN(4096); .data : { *(.data) } :data }\n\
+                SECTIONS { .snb 0x203008 : { nb_s = .; KEEP(*(.nb0)) nb_e = .; } :data } INSERT AFTER .data;\n";
+    std::fs::write(dir.join("full.ld"), full).unwrap();
+    let exe = link(&dir, "ld.lld", &["-static", obj.to_str().unwrap(), "-T", "full.ld"]).unwrap();
+    assert_eq!(exit_code(&exe), Some(40), "full script keeps its explicit unaligned section address (LLD 23 exits 40)");
 }
 
 /// Severity: wrong-output (category A: wrong run-time value) and valid link
@@ -150,12 +162,18 @@ fn a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_section
          .section .eh_frame,\"a\",@progbits\n.p2align 3\n.quad 0\n\
          .data\n.p2align 2\nval: .long 12\n",
     );
-    std::fs::write(dir.join("ow.ld"), "OVERWRITE_SECTIONS { .rodata ALIGN(64) : { *(.rodata) } }\n").unwrap();
     let o = obj.to_str().unwrap();
-    let pie = link(&dir, "ld.lld", &["-pie", "--no-dynamic-linker", o, "-T", "ow.ld"]).unwrap();
-    assert_eq!(exit_code(&pie), Some(42), "static-PIE: .rodata must hold 30 (LLD 23 exits 42)");
-    let stat = link(&dir, "ld.lld", &["-static", o, "-T", "ow.ld"]).expect("LLD 23 links the -static program");
-    assert_eq!(exit_code(&stat), Some(42), "static: LLD 23 exits 42");
+    for description in [
+        ".rodata ALIGN(64) : { *(.rodata) }",
+        ".rodata : { . = ALIGN(64); *(.rodata) }",
+        ".myro : { . = ALIGN(32); *(.rodata) }",
+    ] {
+        std::fs::write(dir.join("ow.ld"), format!("OVERWRITE_SECTIONS {{ {description} }}\n")).unwrap();
+        let pie = link(&dir, "ld.lld", &["-pie", "--no-dynamic-linker", o, "-T", "ow.ld"]).unwrap();
+        assert_eq!(exit_code(&pie), Some(42), "static-PIE {description}: LLD 23 exits 42");
+        let stat = link(&dir, "ld.lld", &["-static", o, "-T", "ow.ld"]).expect("LLD 23 links the -static program");
+        assert_eq!(exit_code(&stat), Some(42), "static {description}: LLD 23 exits 42");
+    }
 }
 
 /// Severity: valid link refused (category D).
@@ -193,12 +211,33 @@ fn a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links() {
         "OVERWRITE_SECTIONS { .data : { ds_ = .; *(.data) de_ = .; } }\nSECTIONS { .ins : { is_ = .; KEEP(*(.ins.*)) } } INSERT AFTER .text;\n",
     )
     .unwrap();
+    let overwrite = "OVERWRITE_SECTIONS { .data : { ds_ = .; *(.data) de_ = .; } }\n";
+    let insert = "SECTIONS { .ins : { is_ = .; KEEP(*(.ins.*)) } } INSERT AFTER .text;\n";
+    std::fs::write(dir.join("overwrite.ld"), overwrite).unwrap();
+    std::fs::write(dir.join("insert.ld"), insert).unwrap();
+    std::fs::write(dir.join("reverse.ld"), format!("{insert}{overwrite}")).unwrap();
     let o = obj.to_str().unwrap();
-    for mode in [&["-static"][..], &["-pie", "--no-dynamic-linker"][..]] {
-        let args: Vec<&str> = mode.iter().copied().chain([o, "-T", "q.ld"]).collect();
-        let exe = link(&dir, "ld.lld", &args).expect("LLD 23 links OVERWRITE_SECTIONS with an INSERT fragment");
-        assert_eq!(exit_code(&exe), Some(46), "{mode:?}: LLD 23 exits 46");
+    for scripts in [
+        &["-T", "q.ld"][..],
+        &["-T", "reverse.ld"][..],
+        &["-T", "overwrite.ld", "-T", "insert.ld"][..],
+        &["-T", "insert.ld", "-T", "overwrite.ld"][..],
+    ] {
+        for mode in [&["-static"][..], &["-pie", "--no-dynamic-linker"][..]] {
+            let args: Vec<&str> = mode.iter().copied().chain([o]).chain(scripts.iter().copied()).collect();
+            let exe = link(&dir, "ld.lld", &args).expect("LLD 23 links OVERWRITE_SECTIONS with an INSERT fragment");
+            assert_eq!(exit_code(&exe), Some(46), "{mode:?} {scripts:?}: LLD 23 exits 46");
+        }
     }
+    std::fs::write(
+        dir.join("full.ld"),
+        "SECTIONS { . = 0x400000 + SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) } }\n\
+         OVERWRITE_SECTIONS { .data ALIGN(4096) : { ds_ = .; *(.data) de_ = .; } }\n\
+         SECTIONS { .ins ALIGN(4096) : { is_ = .; KEEP(*(.ins.*)) } } INSERT AFTER .text;\n",
+    )
+    .unwrap();
+    let full = link(&dir, "ld.lld", &["-static", o, "-T", "full.ld"]).unwrap();
+    assert_eq!(exit_code(&full), Some(46), "full SECTIONS plus overwrite and INSERT: LLD 23 exits 46");
 }
 
 /// Assembles `source` for `triple` with LLVM MC.

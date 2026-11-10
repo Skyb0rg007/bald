@@ -1,13 +1,13 @@
 //! Built-in and scripted output address assignment.
 mod insert;
 mod paged;
-mod unpaged;
 use anyhow::Result;
 use bald_address_domains::FileOffset;
 use bald_args_elf::Magic;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_layout_assign_state::PreparedScript;
+use bald_layout_builtin_reuse::unpaged;
 use bald_layout_builtin_segments::BuiltinLayout;
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -71,6 +71,10 @@ pub fn assign_addresses(
     mut script_data: Vec<ScriptDataSite>,
     mut script_fills: Vec<ScriptWrite>,
 ) -> Result<AssignedAddresses> {
+    let overwrite = inputs.script.and_then(|script| {
+        bald_script_inserts::overwrite_reflow(script, || insert::reflow_needed(script, inputs.script_plans, outsecs))
+    });
+    let inputs = AddressInputs { script: overwrite.as_ref().or(inputs.script), ..inputs };
     if script_plan.is_none()
         && inputs.script.is_some_and(|script| {
             script.insert().is_some_and(|_| !script.default_precedes)

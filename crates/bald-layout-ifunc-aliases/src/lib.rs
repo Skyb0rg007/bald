@@ -176,6 +176,18 @@ pub fn resolver_got(arch: bald_elf_types::Arch, lld: bool, pic: bool, direct: bo
         && (pic || !direct && arch != Arch::X86)
 }
 
+/// A tagged native alias uses the same loader-filled resolver slot as its
+/// protected GNU export, including under function-only symbolic binding.
+#[inline]
+pub fn resolver_got_target(
+    iplt: &IpltTable,
+    target: bald_got_types::GotTarget,
+    (arch, lld, pic, direct): (bald_elf_types::Arch, bool, bool, bool),
+) -> bool {
+    resolver_got(arch, lld, pic, direct)
+        || !lld && pic && arch == bald_elf_types::Arch::Sparc64 && iplt.resolver_words.contains(&target)
+}
+
 #[inline]
 pub fn is_ifunc(
     files: &[bald_input_types::FileRef<'_>],
@@ -204,5 +216,5 @@ pub fn retain_got_address(
     !((has_ifuncs || matches!(target, bald_got_types::GotTarget::Global(_)))
         && is_ifunc(files, flags, iplt, target)
         && !matches!(target, bald_got_types::GotTarget::Global(global) if imported(global))
-        && resolver_got(arch, lld, pic, canonical && iplt.canonical.contains(&target)))
+        && resolver_got_target(iplt, target, (arch, lld, pic, canonical && iplt.canonical.contains(&target))))
 }

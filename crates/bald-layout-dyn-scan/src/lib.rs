@@ -2,7 +2,7 @@ mod dispatch;
 mod ifunc_binding;
 mod noload;
 use anyhow::Result;
-use bald_elf_types::{Arch, SHT_NOBITS, STT_OBJECT};
+use bald_elf_types::{Arch, EM_ARM, EM_PPC, EM_SPARCV9, SHT_NOBITS, STT_OBJECT};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId};
@@ -10,10 +10,8 @@ use bald_layout_dyn_common::export_versions::{exported_spelling, lookup_export};
 use bald_layout_dyn_common::split_symver;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
-use bald_reloc_scan::{
-    GF_INTERPOSABLE, GF_NOTEXT_WORD, GF_UNDEFINED_WEAK, ScanCommonInputs, ScanContext, ScanInputs, ScanResult,
-    X86ScanOptions,
-};
+use bald_reloc_scan::{GF_INTERPOSABLE, GF_NOTEXT_WORD, GF_UNDEFINED_WEAK};
+use bald_reloc_scan::{ScanCommonInputs, ScanContext, ScanInputs, ScanResult, X86ScanOptions};
 use bald_resolve_types::{Definition, Global, Resolution};
 use dispatch::scan_file;
 use rayon::prelude::*;
@@ -147,11 +145,12 @@ pub fn scan_prepare(
     let collect_ifuncs = shared
         && !lld_exports
         && has_ifuncs
-        && files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_ARM);
+        && files.first().is_some_and(|file| matches!(file.e_machine, EM_ARM | EM_PPC | EM_SPARCV9));
     let ifunc_exports = std::sync::Mutex::new(Vec::new());
     let record_ifunc = |global: &Global| {
         if let Definition::Section(origin) = global.def
             && files[origin.file.index()].symbols[origin.sym.index()].sym_type() == bald_elf_types::STT_GNU_IFUNC
+            && (global.visibility() == 3 || files[origin.file.index()].e_machine == EM_ARM)
         {
             ifunc_exports.lock().unwrap().push(origin);
         }

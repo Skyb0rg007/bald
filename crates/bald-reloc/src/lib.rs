@@ -236,9 +236,7 @@ pub fn base_relative_site(
             && (flags & GF_INTERPOSABLE == 0
                 || matches!(arch, Arch::Ppc64 | Arch::Ppc64Be) && flags & GF_RELAXABLE != 0)
             && (resolver_word
-                || addend == 0
-                    && arch.is_arm()
-                    && iplt.is_some_and(|table| table.resolver_words.contains(&GotTarget::global(gidx))))
+                || addend == 0 && iplt.is_some_and(|table| table.resolver_words.contains(&GotTarget::global(gidx))))
         {
             return false;
         }
@@ -253,7 +251,6 @@ pub fn base_relative_site(
         if sym.sym_type() == STT_GNU_IFUNC
             && (resolver_word
                 || addend == 0
-                    && arch.is_arm()
                     && iplt
                         .is_some_and(|table| table.resolver_words.contains(&GotTarget::local(target.file, target.sym))))
             && !iplt.is_some_and(|table| table.canonical.contains(&GotTarget::local(target.file, target.sym)))
@@ -312,21 +309,23 @@ pub fn ifunc_got_target(
         GotTarget::Local(file, symbol) => files[file.index()].symbols[symbol.index()].sym_type() == STT_GNU_IFUNC,
     }
 }
-pub fn ppc64_ifunc_got_count(
+/// Ordinary GOT slots that hold a locally evaluated IFUNC resolver result.
+#[inline]
+pub fn ifunc_got_resolver(
     arch: Arch,
     files: &[FileRef<'_>],
-    flags: (&[u8], &bald_layout_types::IpltTable),
-    got: &GotTable,
-) -> u64 {
-    if arch != Arch::Ppc64V1 {
-        return 0;
+    (flags, iplt): (&[u8], &bald_layout_types::IpltTable),
+    target: GotTarget,
+) -> bool {
+    if arch == Arch::Ppc64V1 {
+        return ifunc_got_target(files, (flags, iplt), target);
     }
-    got.entries
-        .iter()
-        .filter(|&&(entry, _)| {
-            got.address_entry(entry).is_some_and(|(target, a)| a == 0 && ifunc_got_target(files, flags, target))
-        })
-        .count() as u64
+    arch == Arch::Ppc32
+        && iplt.resolver_words.contains(&target)
+        && match target {
+            GotTarget::Global(id) => flags[id.index()] & GF_IFUNC != 0,
+            GotTarget::Local(file, sym) => files[file.index()].symbols[sym.index()].sym_type() == STT_GNU_IFUNC,
+        }
 }
 /// Does a reference to this global bind through the loader: its definition
 /// lives in a DSO, or it is a preemptible export of this shared library?
@@ -879,9 +878,7 @@ pub fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLa
         let GotEntry::Addr(target) = entry else {
             continue;
         };
-        if layout.arch == Arch::Ppc64V1
-            && ifunc_got_target(files, (layout.global_flags, &layout.synthetic.iplt), target)
-        {
+        if ifunc_got_resolver(layout.arch, files, (layout.global_flags, &layout.synthetic.iplt), target) {
             continue;
         }
         let slot_at = layout.synthetic.got_addr + goff;

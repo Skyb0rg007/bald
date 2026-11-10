@@ -18,7 +18,12 @@ pub fn mark_words(files: &[FileRef<'_>], resolution: &Resolution<'_>, exports: &
     let exported: FxHashSet<_> = exports.iter().copied().map(identity).collect();
     for &target in iplt.slots.keys() {
         let origin = match target {
-            GotTarget::Global(id) => match resolution.globals[id.index()].def.section() {
+            GotTarget::Global(id) => match std::iter::successors(Some(id), |&id| {
+                resolution.script_symbol(id).and_then(|symbol| symbol.alias)
+            })
+            .take(resolution.script_symbols.len() + 1)
+            .find_map(|id| resolution.globals[id.index()].def.section())
+            {
                 Some(origin) => origin,
                 None => continue,
             },

@@ -301,7 +301,7 @@ pub fn assign(
     // script's addresses split more LOADs than that, the table must still
     // hold every header the image gets.
     let mut header_floor = 0;
-    let empty_retention = bald_script_empty_policy::Retention::default();
+    let empty_retention = bald_script_empty_policy::Retention::with_provided(sc, provided);
     for _ in 0..8 {
         refresh_objsyms(&mut objsyms, placements);
         bald_layout_script_state::refresh_merged_symbols(&mut objsyms, &merge_bases);

@@ -15,11 +15,8 @@ pub fn place<'a, const COMMON: bool>(
         return Ok(None);
     };
     let section = &obj.sections[index];
-    let name = if script.lld && obj.e_machine == EM_ARM && section.sh_type == 0x7000_0001 {
-        b".ARM.exidx".as_slice()
-    } else {
-        name
-    };
+    let arm_exidx = obj.e_machine == EM_ARM && section.sh_type == 0x7000_0001;
+    let name = if script.lld && arm_exidx { b".ARM.exidx".as_slice() } else { name };
     let own = bald_layout_bin_names::script_place::<COMMON>(script, obj, name, section.sh_flags);
     if own == Some(Place::Discard) || section.sh_flags & SHF_LINK_ORDER == 0 {
         return Ok(own);
@@ -34,7 +31,11 @@ pub fn place<'a, const COMMON: bool>(
         };
         let target_name = obj.section_name(target);
         if script.place(source, target_name, target.sh_flags) == Some(Place::Discard) {
-            if let Some(Place::Into { rank, .. }) = own {
+            // ARM unwind entries disappear with their described code, even
+            // when a preceding output statement placed the index explicitly.
+            if let Some(Place::Into { rank, .. }) = own
+                && !arm_exidx
+            {
                 let discarded_later = script.commands().iter().any(|command| {
                     if let Command::Discard(specs) = command {
                         specs.iter().any(|spec| spec.rank > rank && spec.matches(source, target_name, target.sh_flags))

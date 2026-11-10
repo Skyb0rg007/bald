@@ -65,6 +65,7 @@ pub struct RelaxInputs<'a, 'link> {
     files: &'a [FileRef<'link>],
     resolution: &'a Resolution<'link>,
     preemptible: Option<&'a GlobalSet>,
+    global_flags: &'a [u8],
     shared: bool,
     /// Whether the optional relaxations run; `R_LARCH_ALIGN` always does.
     relax: bool,
@@ -90,6 +91,7 @@ impl<'a, 'link> RelaxInputs<'a, 'link> {
             files,
             resolution,
             preemptible: layout.dynamic.info.as_ref().map(|info| &info.metadata.preemptible),
+            global_flags: &layout.relocations.global_flags,
             shared: layout.dynamic.shared,
             relax,
             outsecs: &layout.sections.outsecs,
@@ -137,11 +139,13 @@ impl Section<'_, '_, '_> {
     }
 
     fn descriptor_form(&self, sym: usize) -> TlsDescForm {
-        let target = bald_reloc_scan::target_of(
-            self.global_id(sym),
-            InputSymbolId::new(self.file, SymbolId::from_usize_unchecked(sym)),
-        );
-        tlsdesc_form(self.inputs.shared, self.interposable(sym), self.inputs.got, target)
+        let global = self.global_id(sym);
+        let target =
+            bald_reloc_scan::target_of(global, InputSymbolId::new(self.file, SymbolId::from_usize_unchecked(sym)));
+        // Match scan/apply for undefined weak TLS supplied by the loader too.
+        let loader_bound =
+            global.is_some_and(|g| self.inputs.global_flags[g.index()] & bald_reloc_scan::GF_INTERPOSABLE != 0);
+        tlsdesc_form(self.inputs.shared, loader_bound, self.inputs.got, target)
     }
 
     /// The symbol's address, when it is one relaxation may measure a

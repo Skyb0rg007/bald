@@ -135,6 +135,16 @@ impl Section<'_, '_> {
         self.layout.got_slot(self.obj, self.resolution, id, kind)
     }
 
+    fn address_slot(&self, sym: usize) -> Result<u64> {
+        let id = InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym));
+        Ok(self.layout.got_addr.wrapping_add(bald_output_apply_routing::got_addr_offset(
+            self.obj,
+            self.resolution,
+            self.layout,
+            id,
+        )?))
+    }
+
     /// A call's target: a preemptible export of this library, or a weak
     /// function an executable may still bind, through its PLT entry.
     fn call(&self, sym: usize, value: u64) -> u64 {
@@ -414,7 +424,7 @@ pub fn apply_section<'link>(
             R_SPARC_L44 => patch(dst, off, 0xfff, bits(sa, 11, 0)),
             // GOT-relative slot offsets (the psABI's G, with no addend).
             R_SPARC_GOT10 | R_SPARC_GOT13 | R_SPARC_GOT22 => {
-                let g = s.slot(sym, GotEntry::Addr)?.wrapping_sub(got);
+                let g = s.address_slot(sym)?.wrapping_sub(got);
                 match rtype {
                     R_SPARC_GOT10 => patch(dst, off, 0x3ff, bits(g, 9, 0)),
                     R_SPARC_GOT13 => {
@@ -435,7 +445,10 @@ pub fn apply_section<'link>(
                 }
             }
             R_SPARC_GOTDATA_OP_HIX22 | R_SPARC_GOTDATA_OP_LOX10 | R_SPARC_GOTDATA_OP => {
-                let mut form = gotdata_form(s.interposable(sym), s.absolute(sym));
+                let id = InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym));
+                let resolver = !layout.iplt.resolver_words.is_empty()
+                    && bald_output_apply_routing::ifunc_address_slot(obj, resolution, layout, id)?.is_some();
+                let mut form = gotdata_form(s.interposable(sym) || resolver, s.absolute(sym));
                 let base = if form == GotData::GotRelative { got } else { 0 };
                 // The `%hix`/`%lox` pair reaches [-2^32, 2^32). A value
                 // beyond keeps its GOT load, as GNU ld keeps it; the
@@ -448,7 +461,7 @@ pub fn apply_section<'link>(
                     form = GotData::Slot;
                 }
                 let value = match form {
-                    GotData::Slot => s.slot(sym, GotEntry::Addr)?.wrapping_sub(got),
+                    GotData::Slot => s.address_slot(sym)?.wrapping_sub(got),
                     GotData::Absolute | GotData::GotRelative => {
                         check(sa.wrapping_sub(base) as i64, fits_signed(sa.wrapping_sub(base) as i64, 33))? as u64
                     }

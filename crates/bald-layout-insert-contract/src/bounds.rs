@@ -46,7 +46,7 @@ pub fn evaluate(
     let rank = |name: &[u8]| u32::from(default_order(name, 0, 0));
     // Small data may be an orphan, but remains inside the default data bounds.
     let file_rank = rank(b".sdata");
-    let bss_rank = rank(b".sbss");
+    let bss_rank = rank(bss_statement(arch));
     let cutoffs = [
         if arch == Arch::S390x { rank(b".bss") * 4 + 1 } else { file_rank * 4 + 3 },
         bss_rank * 4 + 1,
@@ -74,13 +74,10 @@ pub fn evaluate(
                     outputs
                         .iter()
                         .find(|s| s.name.as_ref() == name && s.script_index().is_none())
-                        .map(|s| default_order(&s.name, s.flags, s.sh_type))
+                        .map(|s| statement_order(s, arch))
                 })
             })
-            .map_or_else(
-                || u32::from(default_order(&output.name, output.flags, output.sh_type)) * 4 + 1,
-                |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 },
-            );
+            .map_or_else(|| output_key(output, arch), |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 });
         for i in 0..cutoffs.len() {
             if key < cutoffs[i] && previous[i].is_none_or(|(last, _)| key >= last) {
                 previous[i] = Some((key, id));
@@ -133,7 +130,13 @@ pub fn replay_assignments(
     if script.commands()[command + 1..range.end].iter().any(|c| matches!(c, bald_script_sections::Command::Output(_))) {
         return;
     }
-    let Some((rank, after)) = inserted_position(script, command, |_| None) else {
+    let existing = |name: &[u8]| {
+        if name != b".sbss" {
+            return None;
+        }
+        outputs.iter().find(|s| s.name.as_ref() == name && s.script_index().is_none()).map(|s| statement_order(s, arch))
+    };
+    let Some((rank, after)) = inserted_position(script, command, &existing) else {
         return;
     };
     // Replay each default assignment only when it follows the splice. A
@@ -141,7 +144,7 @@ pub fn replay_assignments(
     let start = u32::from(rank) * 4 + if after { 3 } else { 0 };
     let r = |name: &[u8]| u32::from(default_order(name, 0, 0)) * 4;
     let file = if arch == Arch::S390x { r(b".bss") + 1 } else { r(b".sdata") + 3 };
-    let bss = r(b".sbss") + 1;
+    let bss = r(bss_statement(arch)) + 1;
     let queries = [
         (&[b"_edata".as_slice(), b"edata"][..], file, if arch == Arch::S390x { 2 } else { 1 }),
         (&[b"__bss_start".as_slice(), b"__bss_start__"][..], bss, if arch == Arch::S390x { 2 } else { 1 }),
@@ -160,10 +163,10 @@ pub fn replay_assignments(
         if output.flags & SHF_ALLOC == 0 || output.size == 0 || output.is_nobits() && output.flags & SHF_TLS != 0 {
             continue;
         }
-        let key = output.script_index().and_then(|index| inserted_position(script, index, |_| None)).map_or_else(
-            || u32::from(default_order(&output.name, output.flags, output.sh_type)) * 4 + 1,
-            |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 },
-        );
+        let key = output
+            .script_index()
+            .and_then(|index| inserted_position(script, index, &existing))
+            .map_or_else(|| output_key(output, arch), |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 });
         for (cursor, (_, cutoff, _)) in cursors.iter_mut().zip(queries) {
             if key > start && key < cutoff && key >= cursor.0 {
                 *cursor = (key, output.addr + output.size);
@@ -189,4 +192,38 @@ pub fn replay_assignments(
             }
         }
     }
+}
+
+// These GNU scripts assign __bss_start before their small zero-fill inputs;
+// the other targets assign it immediately before .bss, after any BEFORE splice.
+fn bss_statement(arch: Arch) -> &'static [u8] {
+    if arch.is_riscv() || arch.is_loongarch() || arch == Arch::Ppc32 || arch.is_sh4() { b".sbss" } else { b".bss" }
+}
+
+/// An orphan .sbss follows .bss instead of acting as a small-BSS statement.
+/// Keep cursor queries and absent-anchor searches consistent with that order.
+pub fn statement_order(output: &OutputSection, arch: Arch) -> u16 {
+    let orphan = output.name.as_ref() == b".sbss"
+        && output.script_index().is_none()
+        && output.is_nobits()
+        && output.flags & (SHF_ALLOC | SHF_TLS) == SHF_ALLOC
+        && !crate::default_anchor(arch, b".sbss");
+    if orphan {
+        default_order(b".bss", output.flags, output.sh_type) + 1
+    } else {
+        default_order(&output.name, output.flags, output.sh_type)
+    }
+}
+
+fn output_key(output: &OutputSection, arch: Arch) -> u32 {
+    let mut rank = statement_order(output, arch);
+    if output.name.as_ref() == b".sbss" {
+        let bss = default_order(b".bss", 0, 0);
+        if rank == bss + 1 {
+            // Orphans share .bss's output phase, in physical encounter order;
+            // an AFTER .bss splice follows all of them before later symbols.
+            rank = bss;
+        }
+    }
+    u32::from(rank) * 4 + 1
 }

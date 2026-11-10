@@ -393,13 +393,8 @@ pub fn build_dynamic_shape(
             )?;
         }
     }
-    let got_relative = count_got_relative_relocations(
-        files,
-        dynamic.metadata().map(|metadata| metadata.glob_dat.as_slice()),
-        &global_flags,
-        &got,
-        pic,
-    );
+    let got_imports = dynamic.metadata().map(|metadata| metadata.glob_dat.as_slice());
+    let got_relative = count_got_relative_relocations(files, got_imports, &global_flags, &got, pic);
     counts.relative += got_relative;
     if relr.enabled && opts.output.arch.is_aarch64() {
         for &(entry, _) in &got.entries {
@@ -417,9 +412,15 @@ pub fn build_dynamic_shape(
             counts.relative_unpackable += u64::from(tagged);
         }
     }
-    let ifunc_got = bald_reloc::ppc64_ifunc_got_count(opts.output.arch, files, (&global_flags, &iplt), &got);
-    counts.relative -= if pic { ifunc_got } else { 0 };
-    counts.symbolic += ifunc_got;
+    let (ifunc_relative, ifunc_symbolic) = bald_layout_dyn_got::count_ifunc_got_relocations(
+        opts.output.arch,
+        files,
+        (&global_flags, &iplt),
+        &got,
+        got_imports,
+    );
+    counts.relative -= if pic { ifunc_relative } else { 0 };
+    counts.symbolic += ifunc_symbolic;
     if opts.output.shared
         && !opts.output.lld
         && outsecs.by_name.get(b".preinit_array".as_slice()).is_some_and(|&s| outsecs.secs[s].size != 0)
@@ -565,7 +566,7 @@ pub fn build_dynamic_shape(
         let got_counts = if !got.authenticated().is_empty() || relr.enabled && info.layout.memtag_globals.is_some() {
             (0, 0)
         } else {
-            let relative = if relr.enabled { 0 } else { got_relative - if pic { ifunc_got } else { 0 } };
+            let relative = if relr.enabled { 0 } else { got_relative - if pic { ifunc_relative } else { 0 } };
             let tls = bald_layout_dyn_got::count_tls_relocations(
                 &got,
                 opts.output.shared,
@@ -582,7 +583,7 @@ pub fn build_dynamic_shape(
                 },
             );
             let tls = tls - info.layout.tlsdesc.as_ref().map_or(0, |plan| plan.count);
-            (relative + got.import_slot_count(&info.metadata.glob_dat) as u64 + tls + ifunc_got, relative)
+            (relative + got.import_slot_count(&info.metadata.glob_dat) as u64 + tls + ifunc_symbolic, relative)
         };
         bald_layout_dyn_claims::configure(
             opts.script,

@@ -3,7 +3,7 @@ use bald_args_elf::Magic;
 use bald_arithmetic::{align_up_pow2 as align_up, checked_align_up_pow2 as checked_align_up};
 use bald_elf_types::{Arch, PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_control::{LayoutControl, SeparateCode};
-use bald_layout_insert_contract::{DATA_ORDER, DATA_START_ORDER, GOT_ORDER, default_order, inserted_position};
+use bald_layout_insert_contract::{DATA_START_ORDER, default_order, inserted_position};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
@@ -918,15 +918,9 @@ fn insert_relro(
     (now, arch): (bool, Arch),
     outsecs: &[OutputSection],
 ) -> bool {
-    let (rank, after) = insert_position(script, section, outsecs);
-    let limit = if now { DATA_ORDER } else { GOT_ORDER };
-    // ARM's lazy script places RELRO_END before .got, after BEFORE inserts.
     !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (now || !section.inputs.lazy_binding_slots())
-        && rank >= data_rank()
-        && (rank < limit
-            || rank == limit && (!now && !arch.is_arm() || !after)
-            || !now && !after && rank == default_order(b".got.plt", 0, 0))
+        && bald_layout_insert_contract::relro_position(arch, now, insert_position(script, section, outsecs))
 }
 fn insert_data_base(
     outsecs: &[OutputSection],

@@ -172,8 +172,15 @@ fn a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page()
         \x20 . = ALIGN(CONSTANT(MAXPAGESIZE)) + (. & (CONSTANT(MAXPAGESIZE) - 1));\n\
         \x20 .rodata : { *(.rodata) }\n  .kset : ALIGN(8) { PROVIDE(__start_k = .); }\n\
         \x20 .rodata2 : { *(.rodata2) }\n}\n";
-    let exe = link(&dir, script, &[obj], &[], "provide_only").unwrap();
-    assert_eq!(run(&exe, None), (Some(7), "ok\n".to_owned()));
+    for (name, script, args) in [
+        ("provide_only", script.to_owned(), &[][..]),
+        ("provide_used", script.to_owned(), &["-u", "__start_k"][..]),
+        ("plain_symbol", script.replace("PROVIDE(__start_k = .);", "__start_k = .;"), &[][..]),
+        ("address_used", script.replace("}\n", " kaddr = ADDR(.kset);\n}\n"), &[][..]),
+    ] {
+        let exe = link(&dir, &script, std::slice::from_ref(&obj), args, name).unwrap();
+        assert_eq!(run(&exe, None), (Some(7), "ok\n".to_owned()), "{name}");
+    }
 }
 
 /// Severity: valid link refused (category D).

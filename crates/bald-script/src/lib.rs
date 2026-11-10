@@ -480,13 +480,29 @@ mod tests {
         assert!(alone.insert().is_none(), "does not invent an INSERT anchor");
         assert!(alone.place("a.o", b".bar", 0x2).is_some());
 
+        for text in [
+            "SECTIONS { .added : { *(.added) } } INSERT AFTER .text; OVERWRITE_SECTIONS { .foo : { *(.foo) } }",
+            "OVERWRITE_SECTIONS { .foo : { *(.foo) } } SECTIONS { .added : { *(.added) } } INSERT AFTER .text;",
+        ] {
+            let sections = parse_lld(text).sections.unwrap();
+            assert!(sections.insert().is_some());
+            assert!(sections.output(b".foo").unwrap().overwrite_orphan);
+            assert!(sections.place("a.o", b".foo", 0x2).is_some());
+            assert!(sections.place("a.o", b".added", 0x2).is_some());
+        }
+
+        let gnu = super::parse_linking_for(
+            "SECTIONS {} INSERT AFTER .text; OVERWRITE_SECTIONS { .foo : { *(.foo) } }",
+            None,
+            false,
+            false,
+        )
+        .unwrap_err();
+        assert!(gnu.to_string().contains("cannot be combined with INSERT"));
+
         for (src, needle) in [
             ("OVERWRITE_SECTIONS { x = 1; }", "output section descriptions"),
             ("OVERWRITE_SECTIONS { .foo : { *(.foo) } } INSERT AFTER .text;", "unknown script command `INSERT`"),
-            (
-                "SECTIONS {} INSERT AFTER .text; OVERWRITE_SECTIONS { .foo : { *(.foo) } }",
-                "cannot be combined with INSERT",
-            ),
         ] {
             let e = super::parse_linking_for(src, None, false, true).unwrap_err();
             assert!(e.to_string().contains(needle), "{src}\n-> {e}");

@@ -174,7 +174,7 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
         layout.put(out, &mut symbolic_offset, relocation)?;
     }
     if !INPUT_ONLY {
-        write_ifunc_records(out, files, layout, &mut symbolic_offset)?;
+        write_ifunc_records(out, files, layout, dynamic.glob_dat, &mut symbolic_offset)?;
         bald_aarch64_pauth_got::write_dynamic(resolution, auth, dynamic.dynsym_map, true, |r| {
             layout.put(out, &mut symbolic_offset, r)
         })?;
@@ -245,6 +245,7 @@ fn write_ifunc_records(
     out: &mut [u8],
     files: &[FileRef],
     layout: RelocationLayout<'_, '_>,
+    imports: &[GlobalId],
     offset: &mut usize,
 ) -> Result<()> {
     // Follow allocation, including loader-backed outputs with no ordinary PLT.
@@ -270,18 +271,24 @@ fn write_ifunc_records(
             )?;
         }
     }
-    if layout.arch == Arch::Ppc64V1 {
+    if layout.arch == Arch::Ppc64V1 || layout.arch == Arch::Ppc32 && !layout.iplt.resolver_words.is_empty() {
+        let loader = (layout.arch == Arch::Ppc32).then(|| GlobalSet::from_slice(imports, layout.global_flags.len()));
         for &(entry, offset_in_got) in &layout.got.entries {
             if let Some((target, 0)) = layout.got.address_entry(entry)
-                && bald_reloc::ifunc_got_target(files, (layout.global_flags, layout.iplt), target)
+                && bald_reloc::ifunc_got_resolver(layout.arch, files, (layout.global_flags, layout.iplt), target)
+                && !matches!(target, GotTarget::Global(id) if loader.as_ref().is_some_and(|set| set.contains(&id)))
             {
-                let slot = layout.iplt.slots.get(&target).internal_context("missing ELFv1 IFUNC resolver")?;
+                let slot = layout.iplt.slots.get(&target).internal_context("missing local GOT IFUNC resolver")?;
                 layout.put(
                     out,
                     offset,
                     Rela {
                         r_offset: layout.got_addr + offset_in_got,
-                        r_info: bald_elf_ppc64::R_PPC64_IRELATIVE as u64,
+                        r_info: if layout.arch == Arch::Ppc64V1 {
+                            bald_elf_ppc64::R_PPC64_IRELATIVE as u64
+                        } else {
+                            r_irelative(layout.arch) as u64
+                        },
                         r_addend: layout.iplt_resolvers[slot.index()] as i64,
                     },
                 )?;
@@ -556,7 +563,7 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
             || layout.arch.is_aarch64()
             || layout.arch.is_riscv()
             || layout.arch.is_ppc64()
-            || matches!(layout.arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1))
+            || matches!(layout.arch, Arch::X86 | Arch::X86_64 | Arch::Ppc64V1 | Arch::Ppc32 | Arch::Sparc64))
             && let Some(ifunc) =
                 bald_reloc::irelative_site(object, resolution, (layout.global_flags, Some(layout.iplt)), target)
         {
@@ -688,9 +695,7 @@ fn write_pie_relative<C: Capture, const INPUT_ONLY: bool>(
         let Some((target, addend)) = layout.got.address_entry(entry) else {
             continue;
         };
-        if layout.arch == Arch::Ppc64V1
-            && addend == 0
-            && bald_reloc::ifunc_got_target(files, (layout.global_flags, layout.iplt), target)
+        if addend == 0 && bald_reloc::ifunc_got_resolver(layout.arch, files, (layout.global_flags, layout.iplt), target)
         {
             continue;
         }

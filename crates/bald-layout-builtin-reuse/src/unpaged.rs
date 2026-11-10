@@ -4,7 +4,7 @@ use bald_elf_types::SHF_TLS;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 
-pub(super) fn groups(
+pub fn groups(
     original: &[(usize, usize, u32)],
     outputs: &[OutputSection],
     order: &[OutputSectionId],
@@ -45,6 +45,6 @@ pub(super) fn groups(
     result
 }
 
-pub(super) fn same(a: &[Segment], b: &[Segment]) -> bool {
+pub fn same(a: &[Segment], b: &[Segment]) -> bool {
     a.len() == b.len() && a.iter().all(|a| b.iter().any(|b| a.first == b.first && a.last == b.last))
 }

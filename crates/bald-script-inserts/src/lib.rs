@@ -127,3 +127,32 @@ pub fn needs_address_reflow(sections: &Sections) -> bool {
 pub fn relative_address(sections: &Sections, command: usize) -> bool {
     !sections.command_owns_address(command) && sections.insert_groups().any(|(_, range)| range.contains(&command))
 }
+
+/// Replay geometry-changing LLD overwrites against the built-in layout. The
+/// temporary INSERT context preserves output order but lets following sections
+/// advance with a moved description instead of resetting to their old addresses.
+#[cold]
+pub fn overwrite_reflow(sections: &Sections, needs_reflow: impl FnOnce() -> bool) -> Option<Sections> {
+    if !default_overwrite(sections) || !needs_reflow() {
+        return None;
+    }
+    let mut replay = sections.clone();
+    replay.default_precedes = false;
+    replay.inserts.push(bald_script_decls::Insert {
+        start: 0,
+        end: replay.commands().len(),
+        after: true,
+        section: Default::default(),
+    });
+    Some(replay)
+}
+
+/// An OVERWRITE-only script augments LLD's built-in descriptions.
+pub fn default_overwrite(sections: &Sections) -> bool {
+    sections.lld
+        && sections.default_precedes
+        && sections
+            .commands()
+            .iter()
+            .any(|command| matches!(command, Command::Output(output) if output.overwrite_orphan))
+}

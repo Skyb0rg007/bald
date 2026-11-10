@@ -194,6 +194,7 @@ pub fn write_symbols<'link>(
         });
         let script_resolver = ((layout.pic || !layout.lld)
             && (alias_owner.is_some()
+                || dynamic.iplt.resolver_words.contains(&GotTarget::global(gidx))
                 || matches!(layout.arch, Arch::X86 | Arch::X86_64)
                 || !layout.lld && (layout.arch.is_aarch64() || layout.arch.is_riscv()))
             && matches!(g.def, Definition::LinkerDefined)
@@ -292,13 +293,14 @@ pub fn write_symbols<'link>(
                 // slot. Export its resolver too, so aliases and other modules
                 // obtain the same function address.
                 let pic_ifunc = resolver.is_some()
-                    && alias_resolver.unwrap_or_else(|| {
-                        exports_ifunc_resolver(
-                            &layout,
-                            g.visibility(),
-                            dynamic.iplt.canonical.contains(&GotTarget::global(gidx)),
-                        )
-                    });
+                    && (dynamic.iplt.resolver_words.contains(&GotTarget::global(gidx))
+                        || alias_resolver.unwrap_or_else(|| {
+                            exports_ifunc_resolver(
+                                &layout,
+                                g.visibility(),
+                                dynamic.iplt.canonical.contains(&GotTarget::global(gidx)),
+                            )
+                        }));
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {
                     resolver
                 } else if sym.sym_type() == STT_TLS && sym.is_abs() {
