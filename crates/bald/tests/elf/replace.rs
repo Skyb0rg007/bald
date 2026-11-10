@@ -1538,3 +1538,44 @@ fn a_shared_librarys_thread_local_is_read_through_a_slot() {
         }
     }
 }
+
+#[test]
+fn objects_built_without_function_sections_or_unwind_tables_are_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    // One `.text` whose functions call each other where the assembler put
+    // them, `.debug_frame` in place of `.eh_frame`, and name tables.
+    let flags = ["-O0", "-fPIE", "-g", "-ggnu-pubnames", "-fno-asynchronous-unwind-tables", "-fno-exceptions"];
+    let lib = |extra: &str, body: &str| {
+        format!(
+            "static int depth(int x) {{ return x <= 0 ? 0 : 1 + depth(x - 1); }}\n{extra}\n\
+             int value(int x) {{ return {body}; }}\nconst char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib("", "depth(x) + 1"), &flags);
+    let inputs = [main, t.path("lib.o")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 2\n");
+    for (extra, body) in [
+        ("int added(int x) { return depth(x) * 3; }", "added(x) + depth(x + 4) + 1"),
+        ("int added(int x) { return depth(x) * 5; }\nint more(int x) { return added(x) + 2; }", "more(x) + depth(x)"),
+        ("", "depth(x) + 7"),
+    ] {
+        t.obj("lib.c", &lib(extra, body), &flags);
+        let (image, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        // Each function's frame description is the one for where it is now.
+        let frames = Command::new("readelf").arg("--debug-dump=frames").arg(&image).output().unwrap();
+        let frames = String::from_utf8_lossy(&frames.stdout).into_owned();
+        let symbols = Command::new("nm").arg(&image).output().unwrap();
+        let value = String::from_utf8_lossy(&symbols.stdout)
+            .lines()
+            .find_map(|line| line.strip_suffix(" T value").map(str::to_owned))
+            .expect("value is defined");
+        let described = frames.lines().filter(|line| line.contains(&format!("pc={value}.."))).count();
+        assert!(described <= 1, "{frames}");
+    }
+}

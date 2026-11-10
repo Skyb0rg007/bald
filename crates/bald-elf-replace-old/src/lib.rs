@@ -73,7 +73,7 @@ pub fn from_cache(
         .ok_or("a changed object's cache record is unreadable")?;
     let mut old = Old::default();
     // The full link's debug sections, where it put them.
-    let debug: Vec<(&[u8], u64, u64)> = [b".debug_info".as_slice(), b".debug_aranges"]
+    let debug: Vec<(&[u8], u64, u64)> = bald_elf_replace_state::EMPTIED
         .into_iter()
         .filter_map(|name| {
             let moved = state.and_then(|s| s.regions.iter().find(|r| r.name == name));

@@ -73,7 +73,13 @@ reading them.
   where it was is written there again. One that no longer fits moves to the
   code segment, and its old address becomes a `jmp rel32` to the new body.
   References, the changed object's own included, keep the old address, so
-  function identity holds. Pinned data that would move links in full. A name
+  function identity holds. Code can also name an address without a
+  relocation, where the assembler knew the distance: a moved function that a
+  RIP-relative `lea` in its own section names that way links in full, as
+  does a section with a `call` to its next instruction, which reads the PC
+  itself. A call the assembler bound (a recursion, a call to a local
+  function of the section) moves with what it calls. Pinned data that would
+  move links in full. A name
   keeps its address when it moves to another changed object, as rustc moves
   generic instantiations between codegen units.
 * Everything else the changed object defines may move anywhere: only that
@@ -144,7 +150,9 @@ reading them.
   relaxes it. Otherwise it uses the import's existing GOT slot, or a slot the
   patch adds. Thread-local accesses become local-exec, as an executable's are: the
   general- and local-dynamic sequences lose their `__tls_get_addr` call,
-  and initial-exec loads become immediates.
+  and initial-exec loads become immediates. An access to a shared library's
+  variable stays or becomes initial-exec: it reads the offset the loader
+  puts in a GOT slot, the image's or one the patch adds.
 * **Dynamic relocations** of a PIE. `.rela.dyn` is rewritten in the read-only
   segment: the changed objects' old entries are dropped and their new ones
   added. `RELATIVE` entries come first, as `DT_RELACOUNT` requires.
@@ -173,9 +181,10 @@ reading them.
 * **Debug sections.** The changed objects' contributions are appended to
   each debug section they add to, in the room after it, and relocated. A
   section whose room runs out moves to the end of the file, with room to
-  grow. The objects' old compile units become empty units, and their old
-  address-range sets become empty sets, so a debugger sees one description
-  of each function. An image without a debug section a changed object adds
+  grow. The objects' old compile units become empty units, their old
+  address-range sets and name sets (`.debug_pubnames` and its kin) become
+  empty sets, and their old `.debug_frame` descriptions cover no code, so
+  a debugger sees one description of each function. An image without a debug section a changed object adds
   to links in full. Sections a patch adds from an unchanged object get no
   debug information: the object's compile unit, which the image already
   has, does not describe them.

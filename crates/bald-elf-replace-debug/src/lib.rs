@@ -34,6 +34,11 @@ pub fn supported(name: &[u8]) -> bool {
             | b".debug_aranges"
             | b".debug_str_offsets"
             | b".debug_addr"
+            | b".debug_frame"
+            | b".debug_gnu_pubnames"
+            | b".debug_gnu_pubtypes"
+            | b".debug_pubnames"
+            | b".debug_pubtypes"
     )
 }
 
@@ -199,9 +204,94 @@ pub fn empty_ranges(aranges: &mut [u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Give every frame description of a contribution to `.debug_frame` an
+/// empty address range: the code it described went or moved.
+pub fn empty_frames(frames: &mut [u8]) -> Result<(), String> {
+    let mut at = 0;
+    while at + 4 <= frames.len() {
+        let length = u32_at(frames, at).ok_or("a frame entry is truncated")? as usize;
+        if length == 0xffff_ffff {
+            return Err("64-bit DWARF is not re-placed".into());
+        }
+        let end = at + 4 + length;
+        if end > frames.len() || length < 4 {
+            return Err("a frame entry overruns its contribution".into());
+        }
+        // A common information entry's identifier is all ones; a frame
+        // description has its entry's offset there, then where its code
+        // starts and how long it is.
+        if u32_at(frames, at + 4) != Some(u32::MAX) {
+            frames
+                .get_mut(at + 16..at + 24)
+                .filter(|_| at + 24 <= end)
+                .ok_or("a frame description is truncated")?
+                .fill(0);
+        }
+        at = end;
+    }
+    Ok(())
+}
+
+/// Empty every name set of a contribution to `.debug_pubnames` and its
+/// kin: what follows a set's header becomes its terminator, so that no
+/// name leads to a unit the patch emptied.
+pub fn empty_names(names: &mut [u8]) -> Result<(), String> {
+    let mut at = 0;
+    while at + 4 <= names.len() {
+        let length = u32_at(names, at).ok_or("a name set is truncated")? as usize;
+        if length == 0xffff_ffff {
+            return Err("64-bit DWARF is not re-placed".into());
+        }
+        let end = at + 4 + length;
+        if end > names.len() || length < 10 {
+            return Err("a name set overruns its contribution".into());
+        }
+        names[at + 14..end].fill(0);
+        at = end;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emptied_frame_descriptions_cover_no_code() {
+        // A common entry, then two descriptions of 0x40 and 0x80 bytes.
+        let mut frames = vec![12, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 4, 0, 1, 0x78, 0x10, 0, 0, 0];
+        for range in [0x40u64, 0x80] {
+            frames.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0]);
+            frames.extend_from_slice(&0x1000u64.to_le_bytes());
+            frames.extend_from_slice(&range.to_le_bytes());
+        }
+        let before = frames.clone();
+        empty_frames(&mut frames).unwrap();
+        assert_eq!(frames[..32], before[..32]);
+        assert_eq!(frames[32..40], [0; 8]);
+        assert_eq!(frames[40..56], before[40..56]);
+        assert_eq!(frames[56..64], [0; 8]);
+        assert!(empty_frames(&mut frames[..30]).is_err());
+    }
+
+    #[test]
+    fn an_emptied_name_set_keeps_its_header_and_names_nothing() {
+        let mut sets = Vec::new();
+        for name in [b"first".as_slice(), b"second_name"] {
+            let length = 10 + 4 + 1 + name.len() + 1 + 4;
+            sets.extend_from_slice(&(length as u32).to_le_bytes());
+            sets.extend_from_slice(&[2, 0, 0x40, 0, 0, 0, 0x80, 0, 0, 0]);
+            sets.extend_from_slice(&[0x2a, 0, 0, 0, 0x30]);
+            sets.extend_from_slice(name);
+            sets.extend_from_slice(&[0, 0, 0, 0, 0]);
+        }
+        let before = sets.clone();
+        empty_names(&mut sets).unwrap();
+        assert_eq!(sets[..14], before[..14]);
+        assert!(sets[14..before.len() / 2 - 3].iter().all(|&byte| byte == 0));
+        assert_eq!(u32_at(&sets, 14), Some(0));
+        assert!(empty_names(&mut sets[..20]).is_err());
+    }
 
     #[test]
     fn emptied_units_keep_their_length() {
