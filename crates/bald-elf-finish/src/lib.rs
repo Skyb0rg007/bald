@@ -579,7 +579,6 @@ pub fn finish_link_expanded<'link>(
         bald_output_rel::write(
             storage,
             bald_output_rel::RelocatableOutput {
-                entry: args.common.requested_entry().map(|name| (name, diagnostics)),
                 alignment_padding: &alignment_padding,
                 entry: (args.common.entry_explicit || args.common.entry_from_script)
                     .then_some((args.common.entry_name(), args.common.thumb_entry)),
