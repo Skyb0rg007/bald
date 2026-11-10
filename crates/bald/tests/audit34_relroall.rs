@@ -83,3 +83,124 @@ fn a34_relroall_01_gnu_x86_norelro_now_noseparate_code_insert_at_got_plt_links()
         );
     }
 }
+
+/// glibc's RELRO `mprotect` range: PT_GNU_RELRO's start and end rounded
+/// down to 4 KiB pages.
+fn protected_pages(readelf_l: &str) -> Option<(u64, u64)> {
+    readelf_l.lines().find_map(|line| {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        (fields.first() == Some(&"GNU_RELRO")).then(|| {
+            let start = u64::from_str_radix(fields[2].trim_start_matches("0x"), 16).unwrap();
+            let size = u64::from_str_radix(fields[5].trim_start_matches("0x"), 16).unwrap();
+            (start & !0xfff, (start + size) & !0xfff)
+        })
+    })
+}
+
+fn readelf(args: &[&str], file: &Path) -> String {
+    let out = Command::new("readelf").args(args).arg(file).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Severity: crash (category A), A34-RELROALL-02.
+/// Reference: GNU ld 2.44 (ARM, armeb) puts its linker-created `.got.plt`
+/// input (PLT header words and the lazy `R_ARM_JUMP_SLOT` slots) where the
+/// script's `*(.got.plt)` pattern sends it. A full script with the layout of
+/// the x86 / AArch64 default scripts (`.got : { *(.got) *(.igot) }
+/// . = DATA_SEGMENT_RELRO_END (0, .); .got.plt : { *(.got.plt) *(.igot.plt) }`)
+/// therefore keeps the slots in `.got.plt`, past the RELRO end: the program
+/// below (it calls `f` from `libf.so` through the PLT, `f` returns 13) exits
+/// 13 under qemu-arm with Ubuntu's glibc 2.39 ld.so, lazily and with
+/// `-z now`.
+/// bald as `ld` folds the slots into its `.got` output section whatever the
+/// script says (`.got.plt` is not emitted); the jump slot lands at the end of
+/// `.got`, inside PT_GNU_RELRO (slot 0x2fffc, RELRO 0x2ff60..0x30000), so
+/// ld.so's lazy binding store faults: SIGSEGV under qemu-arm (the `-z now`
+/// program exits 13). Same for every output kind with a PLT and for big
+/// endian (`--be8`); LLD mode and the built-in layout are right. The test
+/// checks the protected pages (runs the program when an armhf ld.so and
+/// qemu-arm are installed).
+/// Offender: `crates/bald-layout-dyn/src/sections.rs` (`arm_got:
+/// opts.arch.is_arm() && !opts.lld && ...` ignores a script `.got.plt`
+/// statement) and `crates/bald-layout-dyn-plt/src/lib.rs`
+/// `configure_plt_relocations` (`table_name` `.got`).
+#[test]
+fn a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable() {
+    if !have("clang") || !have("readelf") {
+        println!("skipping: clang or readelf not found");
+        return;
+    }
+    let dir = scratch("02");
+    std::fs::write(
+        dir.join("lib.s"),
+        ".eabi_attribute 28, 1\n.text\n.globl f\n.type f,%function\nf: mov r0, #13\n bx lr\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("m.s"),
+        ".eabi_attribute 28, 1\n.text\n.globl _start\n.type _start,%function\n_start:\n bl f\n mov r7, #1\n svc 0\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("s.ld"),
+        "SECTIONS\n{\n  . = SEGMENT_START(\"text-segment\", 0x10000) + SIZEOF_HEADERS;\n\
+         .interp : { *(.interp) }\n  .hash : { *(.hash) }\n  .gnu.hash : { *(.gnu.hash) }\n\
+         .dynsym : { *(.dynsym) }\n  .dynstr : { *(.dynstr) }\n  .rel.dyn : { *(.rel.dyn) }\n\
+         .rel.plt : { *(.rel.plt) }\n  .plt : { *(.plt) }\n  .text : { *(.text .text.*) }\n\
+         . = DATA_SEGMENT_ALIGN (CONSTANT (MAXPAGESIZE), CONSTANT (COMMONPAGESIZE));\n\
+         .dynamic : { *(.dynamic) }\n  .got : { *(.got) *(.igot) }\n\
+         . = DATA_SEGMENT_RELRO_END (0, .);\n  .got.plt : { *(.got.plt) *(.igot.plt) }\n\
+         .data : { *(.data .data.*) }\n  .bss : { *(.bss .bss.*) }\n  . = DATA_SEGMENT_END (.);\n}\n",
+    )
+    .unwrap();
+    for (src, obj) in [("lib.s", "lib.o"), ("m.s", "m.o")] {
+        let st = Command::new("clang")
+            .current_dir(&dir)
+            .args(["--target=armv7a-linux-gnueabihf", "-c", src, "-o", obj])
+            .status()
+            .unwrap();
+        assert!(st.success());
+    }
+    let bald_ld = bald_bin(&dir).join("ld");
+    let ld = |args: &[&str]| {
+        let out = Command::new(&bald_ld).current_dir(&dir).env("BALD_CACHE", "0").args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    ld(&["-shared", "lib.o", "-o", "libf.so", "-soname", "libf.so"]);
+    let rpath = dir.display().to_string();
+    ld(&[
+        "-z",
+        "relro",
+        "-z",
+        "lazy",
+        "-rpath",
+        &rpath,
+        "-dynamic-linker",
+        "/lib/ld-linux-armhf.so.3",
+        "m.o",
+        "libf.so",
+        "-T",
+        "s.ld",
+        "-o",
+        "p",
+    ]);
+    let exe = dir.join("p");
+    let (lo, hi) = protected_pages(&readelf(&["-lW"], &exe)).expect("PT_GNU_RELRO");
+    let relocs = readelf(&["-rW"], &exe);
+    let slot = relocs
+        .lines()
+        .find(|line| line.contains("R_ARM_JUMP_SLOT"))
+        .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
+        .expect("a jump slot");
+    assert!(
+        !(lo..hi).contains(&slot),
+        "lazy R_ARM_JUMP_SLOT at {slot:#x} lies in the RELRO pages {lo:#x}..{hi:#x}: lazy binding faults"
+    );
+    let sysroot = Path::new("/usr/arm-linux-gnueabihf");
+    if sysroot.join("lib/ld-linux-armhf.so.3").exists() && have("qemu-arm-static") {
+        let run = Command::new("qemu-arm-static").arg("-L").arg(sysroot).arg(&exe).output().unwrap();
+        assert_eq!(run.status.code(), Some(13));
+    } else {
+        println!("not run: no armhf ld.so / qemu-arm-static (page check above is the evidence)");
+    }
+}
