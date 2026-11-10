@@ -458,3 +458,23 @@ Round 17 adds **17 distinct strict-criteria bugs** (15 A, 1 C, 1 D). Running tot
 **758 distinct bugs**.
 
 The 18 findings selected at `6ad4a6bbe8` now have repaired and verified source at `cbddef8161ed09687366cd9481ec0475ad531bf4`; see the [repair and verification report](open18-2026-11-10/README.md). The closeout covers the 16 selected A34 rows in INCRRUN, GCCLTORES-02..06, FIXREGRESS14, LLDINSERT2-02, TEXTRELRUN and SCRIPTRUN-05, plus the two tests `audit35_a64::aarch64_got_load_of_label_in_far_empty_section_keeps_its_slot` and `audit35_a64::gnu_section_start_of_empty_orphan_keeps_its_symbol_address`. No new IDs are invented for those two test-only reports. GCCLTORES-01 and LLDINSERT2-01 were already repaired and remain excluded. Repairs combine this batch and upstream commits `e33b07e978`, `fab3c07a29` and `e84864302d`. Finding-time totals above remain cumulative historical counts; this closeout does not claim that later audit additions are fixed.
+
+## Round 18 — strict correctness criteria
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-FIXREGRESS15-01 | A | GNU mode: a later `PROVIDE(x = 2)` overrides an earlier definition of `x` (regression from 6649d61f6f) |
+| A34-RELOCATABLERUN-02 | A | GNU-mode `-r --unique` merges every input's `.ctors`/`.init_array`/`.dtors`/`.fini_array`; final link runs constructors out of input order |
+| A34-CROSSRAND-01 | A | ppc64le Power10: far `_savegpr0_N`/`_restgpr0_N` calls go through an r2-relative long-branch thunk with no TOC pointer, SIGILL/SIGSEGV |
+| A34-LLDLTORES-01 | A | ld.lld `--exclude-libs`: COMMON owner ignores an earlier shared definition's size, symbol exported/hidden the wrong way |
+| A34-LLDLTORES-03 | A | ld.lld LTO: member extracted after LTO loses its weak definition of an internalized IR name; reads 0/garbage, static segfaults |
+| A34-LLDLTORES-04 | A | ld.lld LTO: `__real_` reference in an unused bitcode `--wrap` wrapper keeps an `--as-needed` library (its constructor runs) |
+| A34-LLDLTORES-05 | A | ld.lld `--exclude-libs` with mixed bitcode/native COMMONs: symbol hidden though LLD's owner is outside the excluded archive |
+| A34-RELOCATABLERUN-01 | C | GNU-mode ARM `-r --unique`: one `.ARM.exidx` per input linked to one `.text`; LLD's final link loses EH entries, `std::terminate` |
+| A34-WASMRAND-01 | D | wasm `-g --no-gc-sections` C++: DWARF relocation to a discarded COMDAT copy's local refused |
+| A34-LLDLTORES-02 | D | ld.lld: weak hidden + strong reference past a shared definition refused instead of extracting the archive member |
+
+Clean under strict criteria: incremental re-placing patches (INCRRUN2: ≈2,400 relinks covering new imports, export changes, shared-library TLS, constructors, debug info; one crash found was already fixed on main by 6922840b01); ≈2,900 `-r` pipelines on 7 targets apart from the two above; ≈700 random multi-module cross-arch programs (LoongArch64, s390x, ppc64le, RISC-V, ARM, AArch64) apart from CROSSRAND-01; ≈5,000 random wasm programs apart from WASMRAND-01; ≈30,000 clang LTO programs apart from the LLDLTORES bugs. MIPS untested: bald rejects MIPS objects.
+
+Round 18 adds **10 distinct strict-criteria bugs** (7 A, 1 C, 2 D). Running total:
+**768 distinct bugs**.
