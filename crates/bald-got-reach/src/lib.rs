@@ -45,6 +45,7 @@ pub fn extend_far_targets(
     files: &[FileRef],
     resolution: &Resolution,
     layout: &Layout,
+    script: Option<&bald_script_sections::Sections>,
     relax: bool,
     far: &mut FxHashSet<GotTarget>,
 ) -> Result<bool> {
@@ -53,6 +54,17 @@ pub fn extend_far_targets(
         Arch::Aarch64 | Arch::Aarch64Be => 1i64 << 32,
         _ => return Ok(false),
     };
+    // Script values do not appear in any input symbol's st_value. Check
+    // only these assigned names, retaining the object-only fast path.
+    let script_wide = relax
+        && layout.target.arch.is_aarch64()
+        && script.is_some_and(|script| {
+            script.effective_assignments().any(|assignment| {
+                resolution.lookup(assignment.name.as_bytes()).is_some_and(|global| {
+                    global.value.resolved_value() >= bald_input_types::symbol_flags::SMALL_ADDRESS_LIMIT
+                })
+            })
+        });
     if !relax
         || layout.target.arch == Arch::X86_64 && layout.synthetic.got.no_relaxable_addresses
         || !long_image(layout, reach)
@@ -61,6 +73,7 @@ pub fn extend_far_targets(
             // HWASan section aliases carry their tag in st_value, even in a
             // small image. Reuse parsing's per-object fact; ordinary A64
             // objects need neither symbol marking nor a relocation walk.
+            && !script_wide
             && !(layout.target.arch.is_aarch64() && files.iter().any(|file| file.symbol_features.has_large_offset()))
     {
         return Ok(false);
@@ -70,11 +83,12 @@ pub fn extend_far_targets(
     // When every such value is a local (assembler constants such as
     // compiler-rt's FEAT_SME2_MASK), only its own file can load it.
     let only_large = layout.target.arch.is_aarch64()
+        && !script_wide
         && !long_image(layout, reach)
         && files.iter().filter(|file| file.symbol_features.has_large_offset()).all(|file| {
-            file.symbols.get(file.first_global..).is_some_and(|globals| {
-                globals.iter().all(|symbol| symbol.st_value < (1u64 << 31) - (16 << 20))
-            })
+            file.symbols
+                .get(file.first_global..)
+                .is_some_and(|globals| globals.iter().all(|symbol| symbol.st_value < (1u64 << 31) - (16 << 20)))
         });
     let found: Vec<Vec<GotTarget>> = files
         .par_iter()
@@ -101,8 +115,8 @@ fn wide_addresses(flags: &[u8]) -> bool {
         || tail.iter().any(|flag| flag & wide != 0)
 }
 
-/// Whether the allocated sections span far enough for a PC-relative
-/// reference between them to leave the ±`reach` range.
+/// Whether allocated addresses need a reach walk independently of known
+/// large input values: a wide span or a high image with low absolute targets.
 fn long_image(layout: &Layout, reach: i64) -> bool {
     let (low, high) = layout
         .sections
@@ -113,7 +127,10 @@ fn long_image(layout: &Layout, reach: i64) -> bool {
             (low.min(section.addr), high.max(section.addr.saturating_add(section.size)))
         });
     high.saturating_sub(low) >= (reach - MARGIN) as u64
-        || layout.target.arch == Arch::X86_64 && high >= bald_input_types::symbol_flags::SMALL_ADDRESS_LIMIT
+        // Low absolute globals (or weak zero) can be far from a high
+        // image even when its sections span only a few bytes. The local-
+        // only shortcut also relies on a small positive image address.
+        || high >= bald_input_types::symbol_flags::SMALL_ADDRESS_LIMIT
 }
 
 fn file_far_targets(

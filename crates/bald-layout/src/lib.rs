@@ -2,6 +2,7 @@ use anyhow::Result;
 use bald_args_diagnostics::Diagnostics;
 use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_error::{ErrorKind, ResultExt as _};
+use bald_got_reach::extend_far_targets;
 use bald_input_cache_state::CacheRecorder;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, SectionFold};
@@ -73,11 +74,12 @@ pub fn compute<'link>(
 ) -> bald_error::Result<Layout<'link>> {
     let branch_to_branch = inputs.options.target.branch_to_branch && !inputs.options.image.relocatable;
     let (files, relax) = (inputs.files, inputs.options.target.relax);
+    let script = inputs.options.script.sections;
     let malformed = ErrorKind::MalformedInput;
     let kept = KeptBin::default();
     let mut layout = compute_impl(diagnostics, cache, inputs, resolution, pre, (None, &kept)).with_kind(malformed)?;
     let mut far = rustc_hash::FxHashSet::default();
-    while bald_got_reach::extend_far_targets(files, resolution, &layout, relax, &mut far).with_kind(malformed)? {
+    while extend_far_targets(files, resolution, &layout, script, relax, &mut far).with_kind(malformed)? {
         drop(layout);
         layout =
             compute_impl(diagnostics, cache, inputs, resolution, None, (Some(&far), &kept)).with_kind(malformed)?;

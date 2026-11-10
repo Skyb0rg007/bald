@@ -3558,6 +3558,7 @@ dependencies = [
  "bald-rayon",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-x86-got-relax",
  "rustc-hash",
 ]
