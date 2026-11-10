@@ -100,6 +100,8 @@ pub enum Slot {
     Address(u64),
     Absolute(u64),
     Import(u32),
+    /// A thread-local import's offset from the thread pointer.
+    ThreadImport(u32),
 }
 pub struct Plan {
     /// A pinned name changed objects: later edits must prove storage ownership.

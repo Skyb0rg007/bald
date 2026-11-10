@@ -92,6 +92,18 @@ pub fn resolve(
                     target.address = stub;
                     continue;
                 }
+                // A shared library's thread-local is read through a slot the
+                // loader fills with its offset, as a full link has it.
+                if let Some(import) = import
+                    && matches!(rela.kind, bald_elf_types::R_X86_64_GOTTPOFF | bald_elf_types::R_X86_64_TLSGD)
+                {
+                    let key = [name.as_slice(), b"@tpoff"].concat();
+                    target.got = Some(match import.thread_got {
+                        Some(slot) => slot,
+                        None => slot_for(&mut slots, &key, areas, plan, Slot::ThreadImport(import.index))?,
+                    });
+                    continue;
+                }
                 if target.got.is_none()
                     && needs_got(rela.kind, bytes, rela.offset, rela.addend, target, executable, &context)
                 {

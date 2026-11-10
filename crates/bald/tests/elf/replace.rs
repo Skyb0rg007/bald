@@ -1480,3 +1480,61 @@ fn a_patch_changes_only_the_exports_its_link_says_it_may() {
     assert_eq!(route(&log), "full", "{log}");
     assert!(log.contains("a shared library uses used, which goes"), "{log}");
 }
+
+#[test]
+fn a_shared_librarys_thread_local_is_read_through_a_slot() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // Initial-exec as a PIE's code reads it, general-dynamic as a static
+    // library built for shared use does.
+    for model in ["-fPIE", "-fPIC"] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", MAIN, FLAGS);
+        let shared = t.obj(
+            "shared.c",
+            "__thread int counter = 40;\n__thread int other = 2;\nint bump(void) { return ++counter; }\n",
+            &["-fPIC"],
+        );
+        output_ok(driver(&t, "cc").arg("-shared").arg("-o").arg(t.path("libshared.so")).arg(&shared), "library");
+        // A patch adds no import: `keeper` has the image read both already.
+        let keeper = t.obj(
+            "keeper.c",
+            "extern __thread int counter, other;\nint bump(void);\n\
+             int keep(void) { return counter; }\nint unused(void) { return other + bump(); }\n",
+            FLAGS,
+        );
+        let flags: Vec<&str> = FLAGS.iter().copied().filter(|flag| *flag != "-fPIE").chain([model]).collect();
+        let lib = |body: &str| {
+            format!(
+                "extern __thread int counter, other;\nint bump(void);\nint keep(void);\n\
+                 int value(int x) {{ return {body}; }}\nconst char *greet(void) {{ return \"hi\"; }}\n"
+            )
+        };
+        t.obj("lib.c", &lib("x + keep()"), &flags);
+        let inputs = [main, t.path("lib.o"), keeper, t.path("libshared.so")];
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
+            command.arg(format!("-Wl,-rpath,{}", t.path("").display())).args(&inputs);
+            let cached = image == "out";
+            let out = command.env("BALD_CACHE", if cached { t.path("cache") } else { "0".into() }).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        assert_eq!(route(&relink(&t, "out")), "full");
+        assert_eq!(stdout(&t.path("out"), &[]), "hi 41\n");
+        for (body, expected) in [
+            ("x + counter + bump()", "hi 82\n"),
+            ("x + counter + other + bump() + keep()", "hi 125\n"),
+            ("x + other", "hi 3\n"),
+        ] {
+            t.obj("lib.c", &lib(body), &flags);
+            let log = relink(&t, "out");
+            assert_eq!(route(&log), "replace", "{model} {body}: {log}");
+            relink(&t, "fresh");
+            assert_eq!(stdout(&t.path("out"), &[]), expected, "{model} {body}");
+            assert_eq!(stdout(&t.path("fresh"), &[]), expected, "{model} {body}");
+        }
+    }
+}

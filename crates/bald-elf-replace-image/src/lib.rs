@@ -70,6 +70,9 @@ pub struct Import {
     pub got: Option<u64>,
     /// A `JUMP_SLOT` slot: the address a PLT entry jumps through.
     pub plt_got: Option<u64>,
+    /// The slot that holds a thread-local import's offset from the thread
+    /// pointer, if the image reads one.
+    pub thread_got: Option<u64>,
 }
 
 impl<'a> Image<'a> {
@@ -273,6 +276,7 @@ impl<'a> Image<'a> {
             };
             match rela.kind {
                 R_X86_64_GLOB_DAT => import.got = Some(rela.offset),
+                bald_elf_types::R_X86_64_TPOFF64 => import.thread_got = Some(rela.offset),
                 R_X86_64_JUMP_SLOT => import.plt_got = Some(rela.offset),
                 _ => {}
             }
