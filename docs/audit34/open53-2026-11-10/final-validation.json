@@ -1,0 +1,368 @@
+{
+  "schema_version": 1,
+  "recorded_utc": "2026-11-10T04:09:36.220868+00:00",
+  "status": "accepted",
+  "qualified_production_source": "98aa38cbfe4a5916b5568a486074cf1ef743904f",
+  "qualified_git_tree": "768459d3ccba57bed40ec77485771038f6e2a5e1",
+  "qualified_source_published": true,
+  "publication_boundary": "Root confirmed this code source pushed to origin/main. A later publication guard records the final documentation commit, descendant relationship, complete production equivalence and remote hash; this receipt does not claim those later docs were already pushed.",
+  "scope": {
+    "selected_reports": 53,
+    "new_repairs": 52,
+    "verified_existing_repairs": 1,
+    "verified_existing_id": "A34-SCRIPTRUN-05",
+    "primary_methods": 54,
+    "baseline_failed_methods": 53,
+    "baseline_failed_finding_ids": 52,
+    "baseline_existing_passes": 1,
+    "later_reports_and_eight_excluded_byte_cases_do_not_expand_this_count": true
+  },
+  "final_cli_artifact": {
+    "binary": "/tmp/open53-optimized-candidate-98aa-bald",
+    "sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+    "immutable_optimized_copy": true,
+    "build_receipt": {
+      "path": "final-optimized-build-receipt.json",
+      "sha256": "f3b2efecd7aeb3e596115b49eb5918ff0735b1b98aaec8d2123260622d264908"
+    },
+    "actual_build_command": [
+      "cargo",
+      "build",
+      "--locked",
+      "--profile",
+      "ci-test",
+      "-p",
+      "bald",
+      "--bin",
+      "bald"
+    ],
+    "profile": {
+      "optimized": true,
+      "name": "ci-test",
+      "default_features": true,
+      "debug": 0,
+      "codegen_units": 16,
+      "lto": false
+    },
+    "compiler_version": "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1",
+    "cargo_version": "cargo 1.99.0 (5f94df478 2026-08-27)",
+    "environment": {
+      "CARGO_BUILD_JOBS": "4",
+      "CARGO_PROFILE_CI_TEST_DEBUG": "0",
+      "CARGO_PROFILE_CI_TEST_CODEGEN_UNITS": "16",
+      "CARGO_TARGET_DIR": "/tmp/bald-audit34-baseline-target",
+      "CARGO_INCREMENTAL": "0",
+      "RUSTFLAGS": "",
+      "CARGO_ENCODED_RUSTFLAGS": ""
+    },
+    "actual_optimized_cli_executed_for_both_final_packets": true,
+    "debug_boundary": "No new whole-debug-CLI build is claimed for the snapshot-sharing revision. Earlier debug54/217 packets remain separately attributed history; the final optimized binary itself passes the complete primary and preservation packets."
+  },
+  "primary_regressions": {
+    "passed": 54,
+    "failed": 0,
+    "ignored": 0,
+    "blocked": 0,
+    "explicit_skips": 0,
+    "harnesses": 18,
+    "harness_identity_matches_qualified_baseline_by_suite_and_sha256": true,
+    "baseline_receipt": {
+      "path": "qualified-baseline-results.json",
+      "sha256": "cbf8e91efb054f8472de245f3ac1c64491c69332c10ddcff6b8363109c2cbc78"
+    },
+    "results": {
+      "path": "final-primary-results.json",
+      "sha256": "e341bcfca64fa5ce0733b0835229683e5945807ab88b504d5436025cd7a40076"
+    },
+    "transcripts": {
+      "path": "final-primary-logs.tar.gz",
+      "sha256": "35fb3d934774ceb69734af7fcc32f595b16673e176bacb3e350128502a4aeb5b"
+    },
+    "archived_log_count": 54,
+    "all_log_and_harness_and_binary_hashes_reverified": true
+  },
+  "prior_fix_preservation": {
+    "passed": 217,
+    "failed": 0,
+    "blocked_skip": 0,
+    "invalid_count": 0,
+    "harnesses": 25,
+    "historical_harness_source": "15e53a1287db8943203a0333402ac1974db674c8",
+    "results": {
+      "path": "prior-fixes-preservation/optimized98aa.json",
+      "sha256": "cfc59c2af9878f2fd978d5e0b6d68a971ba675ff526d1fcd99603a815a7ea15c"
+    },
+    "transcripts": {
+      "path": "prior-fixes-preservation/optimized98aa-logs.tar.gz",
+      "sha256": "b9e8902cc283502018dffcce0be19df919323e4ad8c81a8d2cbe0c189ca8c510"
+    },
+    "all217_archived_log_hashes_reverified": true,
+    "no_additional_finding_count": true
+  },
+  "performance": {
+    "status": "accepted",
+    "result": {
+      "path": "performance-results.json",
+      "sha256": "d9fd62eeedffc8a6d8502781f4efb33028f4ef11c34ddbe45bf8ac17ab820d4c"
+    },
+    "workloads": 43,
+    "pairs_each": 3,
+    "order": [
+      "AB",
+      "BA",
+      "AB"
+    ],
+    "statistic": "Median of the three paired ratios(candidate/baseline - 1), multiplied by100. Eachcontrol must be strictly below1%.",
+    "strict_budget_percent": 1.0,
+    "all43_paired_medians_independently_recomputed": true,
+    "all43_paired_medians_strictly_below_budget": true,
+    "maximum_increase": {
+      "name": "elf-relr4000",
+      "paired_median_percent": 0.7313706272709553,
+      "instructions": {
+        "baseline": [
+          4096551,
+          4096556,
+          4096555
+        ],
+        "candidate": [
+          4126516,
+          4126510,
+          4126516
+        ]
+      },
+      "outputs_equal": true,
+      "pass": true,
+      "record": "accepted-98aa/main38.json"
+    },
+    "byte_identical_workloads": 42,
+    "remaining_intended_difference": "Loongcross-input GOT0\u21928192WA; independent1024instruction/actualtarget/type/hidden/payload/slot oracles unchanged and passing.",
+    "all_correctness_oracles_passed": true,
+    "raw_manifest": {
+      "path": "accepted-98aa/raw-manifest.json",
+      "sha256": "38057c6235db506757e0d6a6dbce50995030a0bc6f9b9d206788f392973f5605"
+    },
+    "raw_archive_receipt": {
+      "path": "accepted-98aa/raw-archive.json",
+      "sha256": "76b94b6293b3bb1343e6951f60bb0d18363195fd7d46758dc518ec8ce6193d8c"
+    },
+    "all409_members_independently_verified_in_six_archives": true,
+    "boundary": "Softwareparent-processinstructioncontrols only. LLVMgoldcodegenworkeruntraced; parentIRprovenancecovered. No elapsed-time, wholeLLVMworker, shippingThinLTO or fullscorecardclaim.",
+    "rejected_measurements_retained": [
+      "rejected-582c/",
+      "rejected-0094/",
+      "rejected-a3ea/"
+    ]
+  },
+  "cache_correctness": {
+    "five_phase_upgrade": {
+      "status": "passed",
+      "receipt": {
+        "path": "cache-upgrade-results.json",
+        "sha256": "52f18700a5cb3a6c99d8ba8e6fe9f03ae83b3b8cef77876eaab0d481f4718bdb"
+      },
+      "phase_exit_statuses": [
+        0,
+        3,
+        3,
+        0,
+        0
+      ],
+      "phase_null_link_flags": [
+        false,
+        false,
+        true,
+        false,
+        true
+      ],
+      "meaning": "The old baseline cache reuses its wrong output; the final candidate rejects it, rebuilds without forced cache disablement and subsequently reuses the corrected output."
+    },
+    "private_dense_GOT_cold_and_null_reuse": {
+      "status": "passed",
+      "receipt": {
+        "path": "dense-got-cache-proof.json",
+        "sha256": "04a072e4f6334a0aca4828016fad27f4b36943dccc49cdf515fdf55af14dca49"
+      },
+      "phases": 2,
+      "counts_as_additional_performance_workload": false
+    }
+  },
+  "source_guards": {
+    "expanded_changed_input_count": 202,
+    "full_baseline_input_count": 3843,
+    "production_manifest_sha256": "ac06f1ad29062600ed0265b04d2a10008e044aabeff30893bf83d12509abe2bc",
+    "complete_changed_path_set_and_Git_main_isolated_digests_independently_verified": true,
+    "baseline_additional_native_runtime_build_input_Git_hashes_independently_verified": true,
+    "scope": "Original Rust/Cargo scope plus all other package files outside standard tests/benches/examples, .cargo and root build.rs; covers native adapters, shims and included runtime data.",
+    "end_guards": {
+      "path": "accepted-98aa/final-end-guards.json",
+      "sha256": "7bc2d2d59fe989e33f8bab6d8aafc6aa127501eb0b179911312f45631199a62e"
+    },
+    "baseline_extension": {
+      "path": "baseline-build-inputs-extension.json",
+      "sha256": "4dbae5db5b08ba9e42fb935b6352542ba6ea096e5618b3e97c4e42f436841a0f"
+    },
+    "negative_checks": {
+      "path": "source-guard-negative-checks.json",
+      "sha256": "37321ce61e0610695ba890d6990ed3d7b946476b0761166f557af32c25e47a45"
+    },
+    "all10_omission_mutation_and_unexpected_input_checks_rejected": true
+  },
+  "focused_final_revision_checks": {
+    "packages": [
+      "bald-elf-reuse",
+      "bald-got-types",
+      "bald-layout-assign-finish",
+      "bald-layout-assign-sections",
+      "bald-layout-assign-state",
+      "bald-layout-dyn",
+      "bald-layout-types",
+      "bald-output-apply-routing",
+      "bald-tlsdesc"
+    ],
+    "clippy": {
+      "command": [
+        "cargo",
+        "clippy",
+        "--locked",
+        "--no-deps",
+        "--keep-going",
+        "-p",
+        "bald-elf-reuse",
+        "-p",
+        "bald-got-types",
+        "-p",
+        "bald-layout-assign-finish",
+        "-p",
+        "bald-layout-assign-sections",
+        "-p",
+        "bald-layout-assign-state",
+        "-p",
+        "bald-layout-dyn",
+        "-p",
+        "bald-layout-types",
+        "-p",
+        "bald-output-apply-routing",
+        "-p",
+        "bald-tlsdesc",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "status": "passed",
+      "path": "/tmp/open53-round4-clippy.log",
+      "sha256": "7807ea941d229d6acb6a552017dd6683bfb7d3b005aa61490fdb181bca822cac"
+    },
+    "all_target_tests": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "bald-elf-reuse",
+        "-p",
+        "bald-got-types",
+        "-p",
+        "bald-layout-assign-finish",
+        "-p",
+        "bald-layout-assign-sections",
+        "-p",
+        "bald-layout-assign-state",
+        "-p",
+        "bald-layout-dyn",
+        "-p",
+        "bald-layout-types",
+        "-p",
+        "bald-output-apply-routing",
+        "-p",
+        "bald-tlsdesc",
+        "--all-targets",
+        "--no-fail-fast"
+      ],
+      "status": "passed",
+      "summary_targets": 23,
+      "passed": 43,
+      "failed": 0,
+      "ignored": 0,
+      "path": "/tmp/open53-round4-tests.log",
+      "sha256": "88e86a28e8312048bce07c996b01f81051599da042422cd98725394c6e09a136"
+    },
+    "GOT_focused_retest": {
+      "command": [
+        "cargo",
+        "test",
+        "--locked",
+        "-p",
+        "bald-got-types",
+        "--test",
+        "bulk_addresses"
+      ],
+      "status": "passed",
+      "passed": 7,
+      "failed": 0,
+      "ignored": 0,
+      "count_boundary": "The focused retest repeats tests included in the package packet; it does not add seven new independent methods.",
+      "path": "/tmp/open53-round4-got-retest.log",
+      "sha256": "227414377496552aa81ae203c41c27103a5cdd78dd1e9c2ca471ddd8a77be6d8"
+    },
+    "copy_on_write_isolation": {
+      "existing_extended_method": "bald-tlsdesc/tests/lazy_tlsdesc.rs::lazy_descriptors_move_without_holes_or_changing_other_got_lookups",
+      "test_source_sha256": "1322fa4bae151f612bcac3e1bbe57c9710b37cfafac13016fc87357a203bdabf",
+      "included_in_43_test_count": true,
+      "checks": [
+        "Snapshot and working copy initially share the same Arc.",
+        "Rebasing uses Arc::make_mut and separates the working copy.",
+        "Retained snapshot entries and every original offset remain unchanged.",
+        "Rebased descriptors and neighboring ordinary GOT lookups preserve expected values."
+      ]
+    },
+    "format_check": {
+      "status": "passed",
+      "path": "/tmp/open53-round4-fmt.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "governance": [
+      {
+        "command": [
+          "python3",
+          "scripts/check-crate-size.py"
+        ],
+        "status": "passed",
+        "path": "/tmp/open53-final-governance-size.log",
+        "sha256": "558df62a0fb3e09ef8d4082614717f800e843f4320a9b2506dba76dca5b8b04f",
+        "observed": "crate-size: OK (1163 first-party crates)"
+      },
+      {
+        "command": [
+          "python3",
+          "scripts/check-path-attributes.py"
+        ],
+        "status": "passed",
+        "path": "/tmp/open53-final-governance-path.log",
+        "sha256": "8708b1f2d21d80cf2435bed54e523b54a0412ca5acc1d2f6860fb7b4468e104b",
+        "observed": "path-attributes: OK"
+      },
+      {
+        "command": [
+          "python3",
+          "scripts/check-wildcard-imports.py"
+        ],
+        "status": "passed",
+        "path": "/tmp/open53-final-governance-wildcard.log",
+        "sha256": "9282024d548a4f52a9aaa10d96e4a55e3834aa5b0aa7e7dbbe14fb06b2aa642d",
+        "observed": "wildcard-imports: OK"
+      }
+    ],
+    "historical_broader_checks": "validation.json retains the earlier152-crate check conjunction, original fixture failure and successful targeted retest. Those executions are not mislabeled as a fresh152-crate run at source98aa."
+  },
+  "worker_accounting": {
+    "distinct_listed_agents": 20,
+    "receipt": {
+      "path": "campaign-workers.json",
+      "sha256": "5b343fae5ecdb049b60156da06b7008af4c48974ec693ca5b2545c964356aa17"
+    },
+    "boundary": "Assigned agents do not inflate finding counts or imply every agent ran every check."
+  },
+  "final_evidence_file_stability": "Performance owner explicitly confirmed FINAL FILES STABLE before these references were hashed."
+}

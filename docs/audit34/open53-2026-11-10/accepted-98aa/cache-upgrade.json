@@ -1,0 +1,338 @@
+{
+  "status": "passed",
+  "selected_finding": "A34-DEFSCRIPTT-02",
+  "qualified_source_commit": "98aa38cbfe4a5916b5568a486074cf1ef743904f",
+  "baseline_source": "5a14812f26e2a4d3d88320c5a63d2d3efbda37a4",
+  "baseline_binary_sha256": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+  "candidate_binary_sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+  "input_sha256": {
+    "probe.s": "7ed1fb351f3a694fff91952918e9dc3d14e66549ffa8fbf56540072d6fc6bb9b",
+    "insert.ld": "0cd39b20dc3e94b7a77ea0a67b3a12246c83328d96bccbbcdfee58be7aa9242e",
+    "probe.o": "9f71ba2bd827db7b7a0de11ef7d7eda4b33fcf9f6e6b8ef59c680d560878504b"
+  },
+  "script_sha256": "eac99dbbab7e3eb4f97dfe87cf3f557004088ca432f279f3a658b62859460186",
+  "reference_exit_status": 0,
+  "reference_symbol_facts": {
+    "small_data": {
+      "value": 4206604,
+      "section": ".sdata",
+      "bind": 0,
+      "type": 0,
+      "visibility": 0
+    },
+    "small_bss": {
+      "value": 4206640,
+      "section": ".sbss",
+      "bind": 0,
+      "type": 0,
+      "visibility": 0
+    },
+    "__bss_start": {
+      "value": 4206608,
+      "section": ".bss",
+      "bind": 1,
+      "type": 0,
+      "visibility": 0
+    },
+    "_edata": {
+      "value": 4206608,
+      "section": ".sdata",
+      "bind": 1,
+      "type": 0,
+      "visibility": 0
+    },
+    "_end": {
+      "value": 4206648,
+      "section": ".sbss",
+      "bind": 1,
+      "type": 0,
+      "visibility": 0
+    }
+  },
+  "reference_tool": "GNU ld (GNU Binutils for Debian) 2.44",
+  "phases": [
+    {
+      "phase": "candidate fresh, cache disabled",
+      "binary_sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+      "argv": [
+        "/tmp/open53-cache-upgrade-98aa/ld",
+        "--no-fork",
+        "--threads=1",
+        "-T",
+        "/tmp/open53-cache-upgrade-98aa/insert.ld",
+        "/tmp/open53-cache-upgrade-98aa/probe.o",
+        "-o",
+        "/tmp/open53-cache-upgrade-98aa/image",
+        "--stats"
+      ],
+      "output_sha256": "ab2bd4a306d81f69fdec7ecf836a75eca0db1213ceef17d8f37a02cf46e73b06",
+      "null_link_reported": false,
+      "exit_status": 0,
+      "symbol_facts": {
+        "small_data": {
+          "value": 4206604,
+          "section": ".sdata",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "small_bss": {
+          "value": 4206608,
+          "section": ".sbss",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "_edata": {
+          "value": 4206608,
+          "section": ".sdata",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "__bss_start": {
+          "value": 4206608,
+          "section": ".sbss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "_end": {
+          "value": 4206656,
+          "section": ".bss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: fast relink declined: state: the cache is disabled for this link\nbald:  startup:    0.391 ms  x7.17 cpus     739 flt  +  0.0MB (total 0.391 ms)\nbald:   expand:    0.426 ms  x0.88 cpus      26 flt  +  0.0MB (total 0.816 ms)\nbald:      lto:    0.058 ms  x0.99 cpus       7 flt  +  0.0MB (total 0.874 ms)\nbald:    parse:    0.023 ms  x0.98 cpus       1 flt  +  0.0MB (total 0.897 ms)\nbald:  extract:    0.038 ms  x1.04 cpus       6 flt  +  0.0MB (total 0.936 ms)\nbald:  resolve:    0.131 ms  x1.00 cpus      24 flt  +  0.0MB (total 1.067 ms)\nbald:       gc:    0.074 ms  x1.00 cpus       6 flt  +  0.0MB (total 1.141 ms)\nbald:   layout:    0.448 ms  x1.00 cpus      86 flt  +  0.0MB (total 1.589 ms)\nbald: compress-debug:    0.042 ms  x1.00 cpus       2 flt  +  0.0MB (total 1.631 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.332 ms  x0.93 cpus      24 flt  +  0.0MB (total 1.963 ms)\n"
+    },
+    {
+      "phase": "baseline seeds wrong output",
+      "binary_sha256": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+      "argv": [
+        "/tmp/open53-cache-upgrade-98aa/ld",
+        "--no-fork",
+        "--threads=1",
+        "-T",
+        "/tmp/open53-cache-upgrade-98aa/insert.ld",
+        "/tmp/open53-cache-upgrade-98aa/probe.o",
+        "-o",
+        "/tmp/open53-cache-upgrade-98aa/image",
+        "--stats"
+      ],
+      "output_sha256": "d2d569c9dfbb390536814dde23bd6f47d48c6647951c6b94e18b0f329f6a813a",
+      "null_link_reported": false,
+      "exit_status": 3,
+      "symbol_facts": {
+        "small_data": {
+          "value": 4206604,
+          "section": ".sdata",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "small_bss": {
+          "value": 4206608,
+          "section": ".sbss",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "_edata": {
+          "value": 4206604,
+          "section": ".data",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "__bss_start": {
+          "value": 4206624,
+          "section": ".bss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "_end": {
+          "value": 4206656,
+          "section": ".bss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    0.411 ms  x5.44 cpus     754 flt  +  0.0MB (total 0.411 ms)\nbald:   expand:    0.257 ms  x1.00 cpus      15 flt  +  0.0MB (total 0.668 ms)\nbald:      lto:    0.044 ms  x0.99 cpus       9 flt  +  0.0MB (total 0.711 ms)\nbald:    parse:    0.019 ms  x0.99 cpus       1 flt  +  0.0MB (total 0.730 ms)\nbald:  extract:    0.028 ms  x1.01 cpus       7 flt  +  0.0MB (total 0.758 ms)\nbald:  resolve:    0.106 ms  x1.00 cpus      27 flt  +  0.0MB (total 0.864 ms)\nbald:       gc:    0.042 ms  x1.00 cpus       6 flt  +  0.0MB (total 0.906 ms)\nbald:   layout:    0.435 ms  x1.00 cpus      92 flt  +  0.0MB (total 1.341 ms)\nbald: compress-debug:    0.034 ms  x1.00 cpus       2 flt  +  0.0MB (total 1.375 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.166 ms  x1.00 cpus      24 flt  +  0.0MB (total 1.540 ms)\n"
+    },
+    {
+      "phase": "baseline proves old null reuse",
+      "binary_sha256": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+      "argv": [
+        "/tmp/open53-cache-upgrade-98aa/ld",
+        "--no-fork",
+        "--threads=1",
+        "-T",
+        "/tmp/open53-cache-upgrade-98aa/insert.ld",
+        "/tmp/open53-cache-upgrade-98aa/probe.o",
+        "-o",
+        "/tmp/open53-cache-upgrade-98aa/image",
+        "--stats"
+      ],
+      "output_sha256": "d2d569c9dfbb390536814dde23bd6f47d48c6647951c6b94e18b0f329f6a813a",
+      "null_link_reported": true,
+      "exit_status": 3,
+      "symbol_facts": {
+        "small_data": {
+          "value": 4206604,
+          "section": ".sdata",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "small_bss": {
+          "value": 4206608,
+          "section": ".sbss",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "_edata": {
+          "value": 4206604,
+          "section": ".data",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "__bss_start": {
+          "value": 4206624,
+          "section": ".bss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "_end": {
+          "value": 4206656,
+          "section": ".bss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: null-link:    0.397 ms  x5.16 cpus     756 flt  +  0.0MB (total 0.397 ms)\n"
+    },
+    {
+      "phase": "candidate rejects old output and rebuilds unforced",
+      "binary_sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+      "argv": [
+        "/tmp/open53-cache-upgrade-98aa/ld",
+        "--no-fork",
+        "--threads=1",
+        "-T",
+        "/tmp/open53-cache-upgrade-98aa/insert.ld",
+        "/tmp/open53-cache-upgrade-98aa/probe.o",
+        "-o",
+        "/tmp/open53-cache-upgrade-98aa/image",
+        "--stats"
+      ],
+      "output_sha256": "ab2bd4a306d81f69fdec7ecf836a75eca0db1213ceef17d8f37a02cf46e73b06",
+      "null_link_reported": false,
+      "exit_status": 0,
+      "symbol_facts": {
+        "small_data": {
+          "value": 4206604,
+          "section": ".sdata",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "small_bss": {
+          "value": 4206608,
+          "section": ".sbss",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "_edata": {
+          "value": 4206608,
+          "section": ".sdata",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "__bss_start": {
+          "value": 4206608,
+          "section": ".sbss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "_end": {
+          "value": 4206656,
+          "section": ".bss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    0.422 ms  x5.61 cpus     753 flt  +  0.0MB (total 0.422 ms)\nbald:   expand:    0.381 ms  x0.68 cpus      14 flt  +  0.0MB (total 0.803 ms)\nbald:      lto:    0.165 ms  x0.38 cpus       7 flt  +  0.0MB (total 0.968 ms)\nbald:    parse:    0.118 ms  x0.35 cpus       1 flt  +  0.0MB (total 1.086 ms)\nbald:  extract:    0.131 ms  x0.44 cpus       7 flt  +  0.0MB (total 1.217 ms)\nbald:  resolve:    0.215 ms  x0.69 cpus      26 flt  +  0.0MB (total 1.432 ms)\nbald:       gc:    0.130 ms  x0.47 cpus       6 flt  +  0.0MB (total 1.562 ms)\nbald:   layout:    0.584 ms  x0.86 cpus      91 flt  +  0.0MB (total 2.146 ms)\nbald: compress-debug:    0.161 ms  x0.42 cpus       2 flt  +  0.0MB (total 2.307 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.278 ms  x0.67 cpus      23 flt  +  0.0MB (total 2.585 ms)\n"
+    },
+    {
+      "phase": "candidate proves corrected null reuse",
+      "binary_sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+      "argv": [
+        "/tmp/open53-cache-upgrade-98aa/ld",
+        "--no-fork",
+        "--threads=1",
+        "-T",
+        "/tmp/open53-cache-upgrade-98aa/insert.ld",
+        "/tmp/open53-cache-upgrade-98aa/probe.o",
+        "-o",
+        "/tmp/open53-cache-upgrade-98aa/image",
+        "--stats"
+      ],
+      "output_sha256": "ab2bd4a306d81f69fdec7ecf836a75eca0db1213ceef17d8f37a02cf46e73b06",
+      "null_link_reported": true,
+      "exit_status": 0,
+      "symbol_facts": {
+        "small_data": {
+          "value": 4206604,
+          "section": ".sdata",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "small_bss": {
+          "value": 4206608,
+          "section": ".sbss",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "_edata": {
+          "value": 4206608,
+          "section": ".sdata",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "__bss_start": {
+          "value": 4206608,
+          "section": ".sbss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "_end": {
+          "value": 4206656,
+          "section": ".bss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: null-link:    0.396 ms  x5.72 cpus     754 flt  +  0.0MB (total 0.396 ms)\n"
+    }
+  ],
+  "instrumented": false,
+  "source_guard_verified_at_start_and_end": true,
+  "boundary": "Separate from instruction controls. Executable identity and namespace guards may both reject old proofs; no salt-only causality claim."
+}

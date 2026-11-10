@@ -1,0 +1,14 @@
+{
+  "status": "passed",
+  "qualified_source_commit": "98aa38cbfe4a5916b5568a486074cf1ef743904f",
+  "production_delta_paths": 202,
+  "complete_source_set_Git_main_isolated_digests_verified": true,
+  "native_adapter_selection_h_sha256": "c9c8b10d4663ebcd828ec0afd2888a244ed2b796eeb40d34e1e1a8585642db6b",
+  "baseline_extension_sha256": "4dbae5db5b08ba9e42fb935b6352542ba6ea096e5618b3e97c4e42f436841a0f",
+  "binary_sha256": {
+    "baseline": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+    "candidate": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707"
+  },
+  "all43paired_medians_recomputed_and_strictly_below1percent": true,
+  "raw_archive_record_sha256": "76b94b6293b3bb1343e6951f60bb0d18363195fd7d46758dc518ec8ce6193d8c"
+}

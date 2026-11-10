@@ -1,5 +1,40 @@
 # Open53: selected regression results
 
+## Final optimized qualification
+
+**All 53 selected reports are addressed: 52 new repairs and one verified existing repair.**
+The final source is `98aa38cbfe4a5916b5568a486074cf1ef743904f`. Its immutable
+optimized binary passes all **54 primary methods and 217 preservation methods**,
+with zero skipped or blocked methods. The same 18 primary harness identities
+reproduce 52 failing finding IDs on baseline5a; SCRIPTRUN05 already passes there.
+
+All **43 performance controls pass the unchanged strict 1% instruction budget**
+using three alternating pairs per control. The largest paired-median increase
+is **0.7314%** (`elf-relr4000`). Forty-two workloads remain byte-identical; the
+remaining predeclared Loong GOT correction passes every frozen instruction,
+address, payload and slot oracle. Both the five-phase cache-upgrade proof and
+the separate dense-GOT cold/null-reuse proof pass. These are bounded
+parent-process instruction controls; no elapsed-time, full LLVM worker or
+whole-scorecard claim is made.
+
+[final-validation.json](final-validation.json) binds the final artifact,
+[build receipt](final-optimized-build-receipt.json),
+[54 primary results](final-primary-results.json),
+[217 preservation results](prior-fixes-preservation/optimized98aa.json),
+[performance results](performance-results.json), exact check commands and logs.
+The expanded source guard covers all 202 changed production inputs, including
+native build adapters and included runtime data, against a complete 3,843-input
+baseline. The nine affected crates pass the final focused checks, including the
+extended existing copy-on-write isolation test. The named campaign roster
+contains 20 workers. Code source98aa has been pushed; the final documentation
+publication and remote-head guard are recorded separately by root.
+
+The following sections retain initial debug and intermediate evidence. Their
+source and artifact identities remain historical; final qualification uses
+the optimized artifact above. Rejected performance attempts are preserved.
+
+## Initial debug evidence (retained)
+
 **52 defects are repaired; one additional report was already repaired.** The
 frozen scope contains 53 reported IDs and 54 regression methods across 18 suites.
 On baseline `5a14812f26e2a4d3d88320c5a63d2d3efbda37a4`, 53 methods fail and

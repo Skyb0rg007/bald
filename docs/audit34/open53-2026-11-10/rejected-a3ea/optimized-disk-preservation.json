@@ -1,0 +1,11 @@
+{
+  "original": "/tmp/open53-optimized-candidate-a3ea-bald",
+  "compressed": "/tmp/open53-optimized-candidate-a3ea-bald.gz",
+  "uncompressed_bytes": 99315200,
+  "compressed_bytes": 30468570,
+  "uncompressed_sha256": "894f9fc76a3c39bcbd0ef4e02ff6db86cb41339ec7283a0f091477b6bb098858",
+  "compressed_sha256": "a27c537fda0326d5ba575e4a70000608e7ed13330ff4eccfbbcfaff01d8e46f8",
+  "lossless_verified_before_original_removed": true,
+  "authorization": "Root authorized superseded rejected894 compression after immutable3044 capture; no active894 jobs.",
+  "recorded_utc": "2026-11-10T03:50:28.834224+00:00"
+}

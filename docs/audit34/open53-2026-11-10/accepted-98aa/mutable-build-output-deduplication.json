@@ -1,0 +1,12 @@
+{
+  "purpose": "Root authorized removing only mutable CI build-output duplicates after accepted immutable3044 samebytes verified. No activeCargo/CG jobs remain.",
+  "retained_immutable_binary": "/tmp/open53-optimized-candidate-98aa-bald",
+  "retained_sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+  "removed_mutable_hardlinks": [
+    "/tmp/bald-audit34-baseline-target/ci-test/bald",
+    "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-ff18690854753b39"
+  ],
+  "recovered_bytes": 99318360,
+  "all_original_bytes_retained_exactly": true,
+  "recorded_utc": "2026-11-10T04:03:05.355327+00:00"
+}

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "campaign": "open53-2026-11-10",
-  "recorded_utc": "2026-11-10T01:35:50.886931+00:00",
+  "recorded_utc": "2026-11-10T04:01:34.939901+00:00",
   "accounting_authority": "Root-provided task assignments and inherited campaign summary; worker names identify separate assigned agents, not bug counts.",
   "initial_distinct_worker_count": 10,
   "initial_workers": [
@@ -78,9 +78,17 @@
     {
       "agent": "/root/final_evidence",
       "assigned_work": "Final validation evidence bookkeeping"
+    },
+    {
+      "agent": "/root/got_performance",
+      "assigned_work": "GOT hot-path profiling and performance repair"
+    },
+    {
+      "agent": "/root/got_snapshot",
+      "assigned_work": "Shared GOT snapshot and copy-on-write validation"
     }
   ],
-  "total_listed_distinct_workers": 18,
+  "total_listed_distinct_workers": 20,
   "boundaries": [
     "The first ten workers participated before the environment restart; later workers continue integration and validation.",
     "This assignment roster makes no claim that a worker independently executed every validation or repaired a distinct finding.",

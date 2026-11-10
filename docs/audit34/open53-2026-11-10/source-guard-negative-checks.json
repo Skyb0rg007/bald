@@ -1,7 +1,7 @@
 {
   "status": "passed",
-  "qualified_source_commit": "a3eaa679ba6a50fc8e8d9961c72ed03f95164998",
-  "production_path_count": 198,
+  "qualified_source_commit": "98aa38cbfe4a5916b5568a486074cf1ef743904f",
+  "production_path_count": 202,
   "harness_sha256": "a1cd2846eef0393f3b3ef33864c4ac0720190f91067130426e27620249d689ff",
   "fixture_only_not_binary_qualification": false,
   "method": "Execute actual guard AST functions read-only; mutate receipts or observations in memory.",
@@ -47,5 +47,5 @@
       "reason": "('candidate source changed', '/tmp/recent100-perf-build', 'crates/bald-llvm-lto/adapter/selection.h')"
     }
   },
-  "recorded_utc": "2026-11-10T03:10:18.775113+00:00"
+  "recorded_utc": "2026-11-10T03:43:01.398179+00:00"
 }
