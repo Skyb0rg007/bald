@@ -361,34 +361,12 @@ pub fn load_plugins<'link>(
     Ok(plugins)
 }
 
-/// Backend files must never acquire a directory inside the member parentheses.
-/// Original names remain on the units for provenance and archive exclusions.
+#[inline]
 pub fn module_name(
     name: &str,
     archive_name_len: u32,
     offset: Option<std::num::NonZeroU64>,
     lld: bool,
 ) -> std::borrow::Cow<'_, str> {
-    let prefix = archive_name_len as usize;
-    if prefix == 0 {
-        return std::borrow::Cow::Borrowed(name);
-    }
-    let Some(member) =
-        name.get(prefix..).and_then(|tail| tail.strip_prefix('(')).and_then(|tail| tail.strip_suffix(')'))
-    else {
-        return std::borrow::Cow::Borrowed(name);
-    };
-    if lld && let Some(offset) = offset {
-        return std::borrow::Cow::Owned(bald_input_archive::lto::format(
-            &name[..prefix],
-            member,
-            offset.get(),
-            bald_input_archive::lto::Port::Elf,
-        ));
-    }
-    let basename = member.rsplit(['/', '\\']).next().unwrap_or(member);
-    if basename == member {
-        return std::borrow::Cow::Borrowed(name);
-    }
-    std::borrow::Cow::Owned(format!("{}({basename})", &name[..prefix]))
+    bald_input_archive::lto::module_name(name, archive_name_len, offset, lld)
 }

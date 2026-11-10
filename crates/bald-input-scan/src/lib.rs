@@ -49,7 +49,7 @@ fn scan_gcc_lto_symbols<'link>(
     const WEAK_UNDEF: u8 = 3;
     const COMMON: u8 = 4;
 
-    let next = |data: &'link [u8], pos: &mut usize| -> Option<LazySym<'link>> {
+    let next = |data: &'link [u8], pos: &mut usize| -> Option<(LazySym<'link>, u32)> {
         let rest = data.get(*pos..)?;
         let name_len = rest.iter().position(|&byte| byte == 0)?;
         let name = &rest[..name_len];
@@ -67,7 +67,7 @@ fn scan_gcc_lto_symbols<'link>(
             _ => return None,
         };
         *pos += RECORD_TAIL;
-        Some(symbol)
+        Some((symbol, if tail[1] != 0 { GsymMeta::LOCAL_REFERENCE } else { 0 }))
     };
     let decode = |data: &'link [u8]| {
         let mut pos = 0usize;
@@ -83,25 +83,37 @@ fn scan_gcc_lto_symbols<'link>(
             symbol?;
             count += 1;
         }
-        return Some(retain_plugin_summary(storage, name_hash_keys, count, decode(data).flatten()));
+        return Some(retain_summary_rows(
+            storage,
+            name_hash_keys,
+            count,
+            decode(data).flatten(),
+            GsymMeta::PLUGIN_IR_DEFINITION,
+        ));
     }
     // Several tables: a relocatable link (`ld -r`) of LTO objects keeps each
     // input's. A name one of them defines is no longer undefined.
     let symbols = (tables.iter()).flat_map(|data| decode(data)).collect::<Option<Vec<_>>>()?;
     let defined = (symbols.iter())
-        .filter_map(|symbol| match *symbol {
+        .filter_map(|(symbol, _)| match *symbol {
             LazySym::StrongDef(name) | LazySym::Def(name) | LazySym::Common(name) => Some(name),
             LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => None,
         })
         .collect::<std::collections::HashSet<_>>();
     let symbols = symbols
         .into_iter()
-        .filter(|symbol| match *symbol {
+        .filter(|(symbol, _)| match *symbol {
             LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => !defined.contains(name),
             LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_) => true,
         })
         .collect::<Vec<_>>();
-    Some(retain_plugin_summary(storage, name_hash_keys, symbols.len(), symbols.into_iter()))
+    Some(retain_summary_rows(
+        storage,
+        name_hash_keys,
+        symbols.len(),
+        symbols.into_iter(),
+        GsymMeta::PLUGIN_IR_DEFINITION,
+    ))
 }
 
 /// GCC plugin IR definitions can satisfy GNU's archive upgrade of a COMMON,
@@ -179,14 +191,26 @@ fn retain_summary_flags<'link>(
     symbols: impl Iterator<Item = LazySym<'link>>,
     definition_flags: u32,
 ) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
+    retain_summary_rows(storage, name_hash_keys, count, symbols.map(|symbol| (symbol, 0)), definition_flags)
+}
+fn retain_summary_rows<'link>(
+    storage: &'link LinkStorage,
+    name_hash_keys: &NameHashKeys,
+    count: usize,
+    symbols: impl Iterator<Item = (LazySym<'link>, u32)>,
+    definition_flags: u32,
+) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
     let (meta, syms) = storage
         .with_arena(|arena| (arena.slice_zeroed::<GsymMeta>(count), arena.slice_uninit::<LazySym<'link>>(count)));
     let mut written = 0;
-    for ((row, slot), symbol) in meta.iter_mut().zip(syms.iter_mut()).zip(symbols) {
+    let mut has_common = false;
+    for ((row, slot), (symbol, flags)) in meta.iter_mut().zip(syms.iter_mut()).zip(symbols) {
+        has_common |= definition_flags != 0 && matches!(symbol, LazySym::Common(_));
         let name = symbol.name();
         *row = GsymMeta {
             len: name.len() as u32,
-            flags: default_version_flag(matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_)), name)
+            flags: flags
+                | default_version_flag(matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_)), name)
                 | if definition_flags != 0 { GsymMeta::PLUGIN_IR_SOURCE } else { 0 }
                 | if matches!(symbol, LazySym::StrongDef(_) | LazySym::Def(_) | LazySym::Common(_)) {
                     definition_flags
@@ -200,6 +224,9 @@ fn retain_summary_flags<'link>(
         written += 1;
     }
     assert_eq!(written, count, "symbol summary changed length while copied");
+    if has_common && let Some(first) = meta.first_mut() {
+        first.flags |= GsymMeta::PLUGIN_HAS_COMMON;
+    }
     // SAFETY: the assertion proves every slot was initialized.
     let syms = unsafe { assume_init_prefix(syms, count) };
     (syms, meta)

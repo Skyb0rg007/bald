@@ -539,12 +539,6 @@ impl State {
                 }
             }
         }
-        // An accepted default owns expression-only demand even while its RHS waits.
-        if entry.expression
-            && self.defaults.get(&Key::Table(entry.entry.key())).is_some_and(|&index| self.providers[index].accepted)
-        {
-            return false;
-        }
         if self.active.is_empty() && self.suppressed.is_empty() {
             return true;
         }

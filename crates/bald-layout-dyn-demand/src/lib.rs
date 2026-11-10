@@ -30,6 +30,8 @@ pub struct DemandState<'link> {
     pub unresolved: FxHashMap<&'link [u8], Demand>,
     pub strong_regular_defs: Option<FxHashSet<&'link [u8]>>,
     pub available_regular_defs: FxHashSet<&'link [u8]>,
+    /// GNU LTO COMMON imports retain the provider selected by positional replay.
+    pub common_providers: FxHashMap<&'link [u8], DsoId>,
     pub archive_order: Option<Vec<DsoId>>,
 }
 #[derive(Default)]

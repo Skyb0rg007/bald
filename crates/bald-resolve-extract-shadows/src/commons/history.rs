@@ -7,13 +7,13 @@ use bald_resolve_lazy_table::{EntryRef, LazyTable};
 use bald_resolve_scan_order::{ScanOrder, Visit};
 use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
-
 const UNWATCHED: usize = usize::MAX;
 const EMPTY: usize = usize::MAX - 1;
 #[derive(Clone, Copy)]
 enum Event {
-    Weak,
-    Common,
+    Weak(bool),
+    Common(bool),
+    Local,
     Shared(Provider),
 }
 struct Node {
@@ -69,7 +69,7 @@ impl Replay {
 struct Native {
     key: usize,
     visit: Visit,
-    weak: bool,
+    event: Event,
 }
 struct Deferred {
     watched: Heads,
@@ -79,12 +79,12 @@ struct Deferred {
     ready: OnceLock<Replay>,
 }
 impl Deferred {
-    fn record(&mut self, key: usize, visit: Visit, weak: bool) {
+    fn record(&mut self, key: usize, visit: Visit, event: Event) {
         if let Some(ready) = self.ready.get_mut() {
-            ready.insert(key, visit, if weak { Event::Weak } else { Event::Common });
+            ready.insert(key, visit, event);
             self.native = Vec::new();
         } else {
-            self.native.push(Native { key, visit, weak });
+            self.native.push(Native { key, visit, event });
         }
     }
 }
@@ -102,7 +102,7 @@ impl History {
         // No allocation without a real weak/provider collision. A bounded dense
         // index avoids one hash table and heap vector per short-history name.
         for (file, input) in files.iter().enumerate() {
-            let mut weak = |name, metadata: Option<&GsymMeta>, selected| {
+            let mut weak = |name, metadata: Option<&GsymMeta>, event: Option<Event>| {
                 let entry = match metadata {
                     Some(meta) => lazy.entry(meta.h, meta.c, meta.len as usize),
                     None => lazy.entry_by_name(keys, name),
@@ -122,8 +122,8 @@ impl History {
                     if data.watched.get(entry.key()) == UNWATCHED {
                         data.watched.set(entry.key(), EMPTY);
                     }
-                    if selected {
-                        data.record(entry.key(), order.read(file), true);
+                    if let Some(event) = event {
+                        data.record(entry.key(), order.read(file), event);
                     }
                 }
             };
@@ -131,16 +131,32 @@ impl History {
                 ExtractionView::Object(object) => {
                     let metadata = object.gsym_meta_all();
                     for (index, symbol) in object.symbols[object.first_global..].iter().enumerate() {
-                        if symbol.binding() == bald_elf_types::STB_WEAK && !symbol.is_undef() && !symbol.is_common() {
+                        let local = symbol.st_other & 3 != 0;
+                        let definition =
+                            symbol.binding() == bald_elf_types::STB_WEAK && !symbol.is_undef() && !symbol.is_common();
+                        if definition || local {
                             let meta = metadata.get(index);
-                            weak(meta.map_or_else(|| object.sym_name(symbol), |_| &[]), meta, true);
+                            let event = if definition {
+                                Some(Event::Weak(local))
+                            } else if symbol.is_common() {
+                                None
+                            } else {
+                                Some(Event::Local)
+                            };
+                            weak(meta.map_or_else(|| object.sym_name(symbol), |_| &[]), meta, event);
                         }
                     }
                 }
                 ExtractionView::Summary { syms, meta, lazy, .. } => {
                     for (index, symbol) in syms.iter().enumerate() {
-                        if let LazySym::Def(name) = symbol {
-                            weak(name, meta.get(index), !lazy);
+                        let local = meta.get(index).is_some_and(|m| m.flags & GsymMeta::LOCAL_REFERENCE != 0);
+                        if matches!(symbol, LazySym::Def(_)) || local {
+                            let event = match symbol {
+                                LazySym::Def(_) => Some(Event::Weak(local)),
+                                LazySym::Common(_) => None,
+                                _ => Some(Event::Local),
+                            };
+                            weak(symbol.name(), meta.get(index), if lazy { None } else { event });
                         }
                     }
                 }
@@ -152,7 +168,7 @@ impl History {
         };
         data.starts = (0..files.len()).map(|file| order.read(file)).collect();
         for (file, input) in files.iter().enumerate() {
-            let mut common = |name, metadata: Option<&GsymMeta>| {
+            let mut common = |name, metadata: Option<&GsymMeta>, local| {
                 let entry = match metadata {
                     Some(meta) => lazy.entry(meta.h, meta.c, meta.len as usize),
                     None => lazy.entry_by_name(keys, name),
@@ -160,7 +176,7 @@ impl History {
                 if let Some(entry) = entry
                     && data.watched.get(entry.key()) != UNWATCHED
                 {
-                    data.record(entry.key(), order.read(file), false);
+                    data.record(entry.key(), order.read(file), Event::Common(local));
                 }
             };
             match input.extraction_view() {
@@ -169,14 +185,22 @@ impl History {
                     for (index, symbol) in object.symbols[object.first_global..].iter().enumerate() {
                         if symbol.is_common() {
                             let meta = metadata.get(index);
-                            common(meta.map_or_else(|| object.sym_name(symbol), |_| &[]), meta);
+                            common(
+                                meta.map_or_else(|| object.sym_name(symbol), |_| &[]),
+                                meta,
+                                symbol.st_other & 3 != 0,
+                            );
                         }
                     }
                 }
                 ExtractionView::Summary { syms, meta, lazy: false, .. } => {
                     for (index, symbol) in syms.iter().enumerate() {
                         if let LazySym::Common(name) = symbol {
-                            common(name, meta.get(index));
+                            common(
+                                name,
+                                meta.get(index),
+                                meta.get(index).is_some_and(|m| m.flags & GsymMeta::LOCAL_REFERENCE != 0),
+                            );
                         }
                     }
                 }
@@ -189,16 +213,19 @@ impl History {
         &mut self,
         (file, visit): (usize, Visit),
         symbols: &[LazySym<'_>],
+        metadata: &[GsymMeta],
         entries: &[Option<EntryRef<'_>>],
     ) {
         let Some(data) = &mut self.0 else {
             return;
         };
         let visit = visit.max(data.starts[file]);
-        for (symbol, entry) in symbols.iter().zip(entries) {
+        for ((symbol, metadata), entry) in symbols.iter().zip(metadata).zip(entries) {
+            let local = metadata.flags & GsymMeta::LOCAL_REFERENCE != 0;
             let event = match symbol {
-                LazySym::Def(_) => true,
-                LazySym::Common(_) => false,
+                LazySym::Def(_) => Event::Weak(local),
+                LazySym::Common(_) => Event::Common(local),
+                _ if local => Event::Local,
                 LazySym::StrongDef(_) | LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
             };
             if let Some(entry) = entry
@@ -225,7 +252,7 @@ impl History {
             let mut ready =
                 Replay { heads: deferred.watched.clone(), events: Vec::with_capacity(deferred.native.len()) };
             for native in &deferred.native[..deferred.initial] {
-                ready.insert(native.key, native.visit, if native.weak { Event::Weak } else { Event::Common });
+                ready.insert(native.key, native.visit, native.event);
             }
             for (&key, first) in providers {
                 if deferred.watched.get(key) != UNWATCHED {
@@ -235,45 +262,82 @@ impl History {
                 }
             }
             for native in &deferred.native[deferred.initial..] {
-                ready.insert(native.key, native.visit, if native.weak { Event::Weak } else { Event::Common });
+                ready.insert(native.key, native.visit, native.event);
             }
             ready
         });
         ready.bound(key, visit, eligible)
     }
+    pub(super) fn reopened(
+        &self,
+        key: usize,
+        visit: Visit,
+        order: &ScanOrder,
+        providers: &FxHashMap<usize, Provider>,
+        extra: &FxHashMap<usize, Vec<Provider>>,
+    ) -> bool {
+        let eligible = |provider: &Provider| !provider.conditional;
+        let _ = self.bound(key, visit, eligible, (order, providers, extra));
+        self.0
+            .as_ref()
+            .and_then(|data| data.ready.get())
+            .and_then(|ready| ready.binding(key, visit, eligible))
+            .is_some_and(|binding| matches!(binding, Binding::Reopened))
+    }
 }
 impl Replay {
     fn bound(&self, key: usize, visit: Visit, eligible: impl Fn(&Provider) -> bool) -> Option<bool> {
+        self.binding(key, visit, eligible).map(|binding| matches!(binding, Binding::Weak | Binding::Shared))
+    }
+    fn binding(&self, key: usize, visit: Visit, eligible: impl Fn(&Provider) -> bool) -> Option<Binding> {
         let mut next = self.heads.get(key);
         if next == UNWATCHED {
             return None;
         }
         let mut binding = Binding::Undefined;
+        let mut local = false;
         while let Some(node) = self.events.get(next) {
             if node.visit > visit {
                 break;
             }
-            binding = match (node.event, binding) {
-                (Event::Shared(provider), Binding::Undefined | Binding::Common) if eligible(&provider) => {
-                    Binding::Shared
+            match node.event {
+                Event::Local => {
+                    local = true;
+                    if matches!(binding, Binding::Shared) {
+                        binding = Binding::Reopened;
+                    }
                 }
-                (Event::Weak, Binding::Undefined | Binding::Weak | Binding::Shared) => Binding::Weak,
-                (Event::Common, Binding::Undefined | Binding::Weak | Binding::Common) => Binding::Common,
-                (Event::Shared(_), _) | (Event::Weak, Binding::Common) | (Event::Common, Binding::Shared) => binding,
-            };
+                Event::Weak(hidden) => {
+                    local |= hidden;
+                    if !matches!(binding, Binding::Common) {
+                        binding = Binding::Weak;
+                    }
+                }
+                Event::Common(hidden) => {
+                    local |= hidden;
+                    if hidden || !matches!(binding, Binding::Shared) {
+                        binding = Binding::Common;
+                    }
+                }
+                Event::Shared(provider)
+                    if !local
+                        && eligible(&provider)
+                        && matches!(binding, Binding::Undefined | Binding::Common | Binding::Reopened) =>
+                {
+                    binding = Binding::Shared
+                }
+                Event::Shared(_) => {}
+            }
             next = node.next;
         }
-        Some(match binding {
-            Binding::Weak | Binding::Shared => true,
-            Binding::Undefined | Binding::Common => false,
-        })
+        Some(binding)
     }
 }
-
 /// What the replayed events up to a visit bind a watched name to.
 #[derive(Clone, Copy)]
 enum Binding {
     Undefined,
+    Reopened,
     /// A native weak definition; a later COMMON does not replace it here.
     Weak,
     /// A COMMON; an eligible shared provider still overrides it.
@@ -281,7 +345,6 @@ enum Binding {
     /// An eligible shared library definition; a COMMON does not replace it.
     Shared,
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,7 +370,7 @@ mod tests {
                 watched.set(key, EMPTY);
                 let mut history = History(Some(Box::new(Deferred {
                     watched,
-                    native: vec![Native { key, visit: third, weak: false }],
+                    native: vec![Native { key, visit: third, event: Event::Common(false) }],
                     initial: 1,
                     starts: Vec::new(),
                     ready: OnceLock::new(),
@@ -320,7 +383,7 @@ mod tests {
                 }
                 // A selected member inserts an earlier weak definition before
                 // a future eager COMMON, in either preparation state.
-                history.0.as_mut().unwrap().record(key, second, true);
+                history.0.as_mut().unwrap().record(key, second, Event::Weak(false));
                 let results: Vec<_> = [
                     (first, true),
                     (first, false),

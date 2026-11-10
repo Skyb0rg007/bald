@@ -162,13 +162,26 @@ pub fn local_positions(
 
 pub fn collect_nonpositional_common<'link>(
     dsos: &[SharedObject<'link>],
-    resolution: &Resolution,
+    resolution: &Resolution<'link>,
     state: &mut bald_layout_dyn_demand::DemandState<'link>,
 ) {
+    for history in &resolution.positional_history {
+        if let bald_resolve_types::PositionalHistory::CommonDefinition { global, .. } = *history {
+            let global = &resolution.globals[global.index()];
+            if let Definition::Dynamic { source, .. } = global.def
+                && let Some(provider) = source.dso()
+            {
+                state.common_providers.insert(global.name, provider);
+            }
+        }
+    }
     for dso in dsos {
         for (name, symbol) in &dso.defs {
-            if dso.displaces_common(symbol)
-                && resolution.lookup(name).is_some_and(|global| matches!(global.def, Definition::Common { .. }))
+            if !dso.common_checked
+                && dso.displaces_common(symbol)
+                && resolution
+                    .lookup(name)
+                    .is_some_and(|global| global.visibility() == 0 && matches!(global.def, Definition::Common { .. }))
             {
                 state.unresolved.entry(name).or_default().common = true;
                 state.available_regular_defs.insert(name);

@@ -126,49 +126,20 @@ pub fn preserve_with_history<'link>(
     }
 }
 
-/// A deferred DSO may also define an interposing IR symbol. Make it visible
-/// outside IR while letting the plugin omit discardable COMDAT copies, as for
-/// a retained shared definition; regular native references still take priority.
+/// Seed sparse collision history before the existing native-symbol walk.
+pub fn prepare_commons(claimed: &[ClaimedFile<'_>], native: &mut NativeSymbols<'_>) {
+    bald_lto_common_order::prepare(claimed, native);
+}
+
+/// Pending shared definitions retain their original COMMON chronology.
 #[cold]
 pub fn preserve_definitions<'link: 'names, 'names>(
     inputs: &[RawInput<'link>],
+    positions: &[usize],
     claimed: &[ClaimedFile<'_>],
     native: &mut NativeSymbols<'names>,
 ) {
-    let libraries: Vec<_> = inputs
-        .iter()
-        .filter_map(|input| match input {
-            RawInput::Dso(dso) if dso.as_needed && !dso.defs.is_empty() => Some(&**dso),
-            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
-        })
-        .collect();
-    if libraries.is_empty() {
-        return;
-    }
-    let mut retained = FxHashSet::default();
-    for symbol in claimed.iter().flat_map(|file| &file.symbols).filter(|symbol| {
-        matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) && !matches!(symbol.visibility, 1 | 2)
-    }) {
-        if native.references.contains(symbol.name.as_slice()) {
-            continue;
-        }
-        for definitions in &libraries {
-            if let Some((&name, definition)) = definitions.defs.get_key_value(symbol.name.as_slice()) {
-                if !native.lld && symbol.kind == LDPK_COMMON && definitions.displaces_common(definition) {
-                    native.dynamic_commons.insert(name);
-                }
-                retained.insert(name);
-                break;
-            }
-        }
-    }
-    if !retained.is_empty() {
-        for symbol in claimed.iter().flat_map(|file| &file.symbols).filter(|symbol| matches!(symbol.visibility, 1 | 2))
-        {
-            retained.remove(symbol.name.as_slice());
-        }
-        native.dynamic.extend(retained);
-    }
+    bald_lto_common_order::preserve_definitions(inputs, positions, claimed, native);
 }
 
 /// Definitions shared by independent plugins must remain visible to native code.

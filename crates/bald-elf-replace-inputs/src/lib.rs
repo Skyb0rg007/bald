@@ -1,5 +1,6 @@
 //! Unchanged objects' references and definitions for names affected by a relink.
 pub mod dso;
+mod live;
 mod selection;
 use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};

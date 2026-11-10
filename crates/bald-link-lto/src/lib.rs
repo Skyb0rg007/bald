@@ -123,6 +123,7 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut kept_positions = Vec::with_capacity(raw_count - lto_count);
     let mut native = NativeSymbols::default();
     native.lld = symbol_options.extraction.ld_lld;
+    native.after_plugin.extend(selection.into_iter().flat_map(|selection| &selection.after_plugin));
     native.references.extend(
         selection
             .iter()
@@ -300,6 +301,7 @@ fn claim_inputs<'link: 'names, 'names>(
         }
     }
     let plugin_count = plugins.len();
+    bald_lto_symbols::initial_bindings::prepare_commons(&claimed, &mut native);
     let comdats = bald_lto_symbols::groups::select(
         storage,
         &kept,
@@ -576,7 +578,10 @@ pub fn run<'link: 'options, 'options>(
             &lto_undefined,
             &mut native,
         );
-        bald_lto_symbols::initial_bindings::preserve_definitions(&kept, &claimed, &mut native);
+        bald_lto_symbols::initial_bindings::preserve_definitions(&kept, &kept_positions, &claimed, &mut native);
+        if !native.common_bindings.is_empty() {
+            ir.get_or_insert_with(Default::default).common_bindings = std::mem::take(&mut native.common_bindings);
+        }
     }
     let mut resolutions = build_resolutions(
         &claimed,

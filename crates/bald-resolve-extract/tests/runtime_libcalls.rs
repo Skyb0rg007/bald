@@ -25,6 +25,7 @@ fn select(symbols: &[&[LazySym<'_>]], libcalls: &[&str]) -> Selection {
         .zip(&metadata)
         .enumerate()
         .map(|(index, (&syms, meta))| LtoUnit {
+            read_until: 0,
             has_object_only: false,
             grouped: false.into(),
             name: ["main.o", "a.a(first.o)", "b.a(second.o)", "c.a(third.o)"][index],

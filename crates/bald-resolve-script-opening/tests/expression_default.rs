@@ -7,7 +7,7 @@ use bald_resolve_script_opening::{Commands, State};
 use bald_script_name::Name;
 
 #[test]
-fn accepted_default_waits_for_rhs_without_extracting_an_expression_only_fallback() {
+fn accepted_default_waits_for_rhs_without_suppressing_expression_archive_demand() {
     let context = NameHashContext::default();
     let keys = context.keys();
     let symbols = [LazySym::StrongDef(b"fallback")];
@@ -52,8 +52,8 @@ fn accepted_default_waits_for_rhs_without_extracting_an_expression_only_fallback
     );
     queued.expression = true;
     assert!(
-        !state.allows(lazy.order(), &queued, None),
-        "the accepted script default supplies its earlier expression's operand"
+        state.allows(lazy.order(), &queued, None),
+        "an accepted but unready default leaves expression archive demand unresolved"
     );
     assert_eq!(state.provided(), Some(vec![(b"fallback".to_vec(), 0)]));
 }

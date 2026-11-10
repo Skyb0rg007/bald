@@ -4,6 +4,7 @@ use bald_dynamic::SharedObject;
 use bald_elf_types::{SHF_EXCLUDE, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT, STT_TLS};
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId, SymbolId};
 use bald_layout_dyn_select::{ImportFlags, SelectionOptions, UnresolvedPolicy};
+use bald_lto_abi::CommonProvider;
 use bald_resolve_types::{
     Definition, DynamicSource, PositionalHistory, RANK_COMMON, RANK_UNDEF, RANK_WEAK, Resolution,
 };
@@ -43,11 +44,15 @@ pub fn bind(
     input: &super::CommonInputs<'_>,
 ) -> anyhow::Result<()> {
     let (file_positions, dso_positions, arrivals) = (input.file_positions, input.dso_positions, None);
+    let original: FxHashMap<&[u8], &CommonProvider> =
+        input.common_bindings.iter().map(|fact| (fact.name.as_slice(), &fact.provider)).collect();
     let mut candidates = Vec::new();
     let mut copy_references = None;
     let mut by_global = FxHashMap::default();
     for (index, global) in resolution.globals.iter().enumerate() {
-        if !matches!(global.def, Definition::Common { .. }) {
+        if !matches!(global.def, Definition::Common { .. })
+            && !(global.rank <= RANK_COMMON && original.contains_key(global.name))
+        {
             continue;
         }
         let events: Vec<_> = dsos
@@ -154,6 +159,8 @@ pub fn bind(
     for mut candidate in candidates {
         candidate.events.sort_by_key(|&(at, within, _)| (at, within));
         let name = resolution.globals[candidate.global.index()].name;
+        let preferred = original.get(name).copied();
+        let (mut preferred_weak, mut preferred_dso) = (None, None);
         let mut state = Binding::Empty;
         let mut first_provider = None;
         let mut bound_common = false;
@@ -163,13 +170,16 @@ pub fn bind(
         let mut initialized_provider = None;
         let mut common_size = 0;
         let mut common_align = 1;
-        // x86-64 checks real copy sites, including this COMMON's own object.
-        // Other targets retain their existing undefined-reference policy.
-        let referenced = files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_X86_64)
-            || candidate.events.iter().any(|&(_, _, event)| matches!(event, Event::Reference));
+        let referenced = files.first().is_some_and(|file| {
+            matches!(file.e_machine, bald_elf_types::EM_X86_64 | bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV)
+        }) || candidate.events.iter().any(|&(_, _, event)| matches!(event, Event::Reference));
         for (_, _, event) in candidate.events {
             match event {
                 Event::Provider(provider) => {
+                    if matches!(preferred, Some(CommonProvider::Dynamic { library }) if library == &dsos[provider].name)
+                    {
+                        preferred_dso = Some(provider);
+                    }
                     if local {
                         continue;
                     }
@@ -285,6 +295,14 @@ pub fn bind(
                     };
                 }
                 Event::Weak(reference) => {
+                    let file = files[reference.file.index()];
+                    if match preferred {
+                        Some(CommonProvider::IrWeak) => file.symbol_features.lto_generated(),
+                        Some(CommonProvider::NativeWeak { file: owner }) => *owner == file.name.as_ptr() as usize,
+                        _ => false,
+                    } {
+                        preferred_weak.get_or_insert(reference);
+                    }
                     local |= files[reference.file.index()].symbols[reference.sym.index()].st_other & 3 != 0;
                     match &mut state {
                         Binding::Empty | Binding::Dynamic { .. } => state = Binding::Weak(reference),
@@ -310,6 +328,17 @@ pub fn bind(
                 Event::Reference => {}
             }
         }
+        state = match preferred {
+            Some(CommonProvider::Common) => Binding::Common { size: common_size, align: common_align, provider: None },
+            Some(CommonProvider::IrWeak | CommonProvider::NativeWeak { .. }) => {
+                preferred_weak.map_or(state, Binding::Weak)
+            }
+            Some(CommonProvider::Dynamic { .. }) => preferred_dso.map_or(state, |provider| {
+                bound_common = true;
+                Binding::Dynamic { source: provider, binding: provider }
+            }),
+            None => state,
+        };
         let (copy_size, copy_align) = match state {
             Binding::Common { size, align, .. } => (size, align),
             Binding::Empty | Binding::Weak(_) | Binding::Dynamic { .. } => (common_size, common_align),

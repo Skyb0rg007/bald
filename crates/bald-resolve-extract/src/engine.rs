@@ -7,11 +7,11 @@ use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::{Chosen, DrainOrder, forget_attempt};
 use bald_resolve_extract_demand::DemandScan;
 use bald_resolve_extract_drain::DrainState;
+use bald_resolve_extract_expressions as expressions;
 use bald_resolve_extract_members::metadata::{self, collect_lazy_metadata};
 use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
 use bald_resolve_extract_queue::QueueEntry;
-use bald_resolve_extract_seeds::shadows::dso_shadows;
-use bald_resolve_extract_seeds::{FileSeed, activation, collect_eager_seeds};
+use bald_resolve_extract_seeds::{FileSeed, activation, collect_eager_seeds, shadows::dso_shadows};
 use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::expressions::Provide;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer, eager_inputs};
@@ -21,8 +21,10 @@ use bald_resolve_extract_worklist::{
 };
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
 use bald_resolve_types::wrap_rename::build_wrap_rename;
-use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, Ordering},
+};
 struct Pipeline<'a, 'link> {
     pre: Option<&'a PreParsed<'link>>,
     parsed_scheduled: &'a [AtomicBool],
@@ -45,7 +47,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
 ) -> Result<Selection> {
     let provisional = values.is_some();
     let values = values.unwrap_or_else(|| roots.expressions.map_or(&[], |plan| plan.provides.as_slice()));
-    let expanded = bald_resolve_extract_expressions::prepare(files, roots.undefined, roots.expressions, |plan| {
+    let expanded = expressions::prepare(files, roots.undefined, roots.expressions, |plan| {
         let mut reading = roots;
         reading.expressions = Some(plan);
         select_live_inputs(storage, files, reading, pre, None, None, None, Some(values), globs)
@@ -77,7 +79,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     } = roots;
     let wrap_rename = build_wrap_rename(storage, if ld_lld { &[] } else { wrap });
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
-    let wrap_queries = bald_resolve_extract_expressions::query_names(ld_lld, wrap, undefined, expressions);
+    let wrap_queries = expressions::query_names(ld_lld, wrap, undefined, expressions);
     let query_undefined = if wrap_queries.is_empty() { undefined } else { &wrap_queries };
     let lazy_metadata = collect_lazy_metadata(files, pre);
     let filter_queries = ld_lld || (definitions.is_empty() && forced.is_empty() && lto.count == 0);
@@ -99,15 +101,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         ld_lld,
     );
     let initial = globs.map_or(undefined, |(_, start)| &undefined[..start]);
-    let wrapped_roots = bald_resolve_extract_expressions::wrapped_roots(ld_lld, files, initial, wrap);
+    let wrapped_roots = expressions::wrapped_roots(ld_lld, files, initial, wrap);
     let undefined = if wrapped_roots.is_empty() { initial } else { &wrapped_roots };
-    bald_resolve_extract_expressions::configure_table(
-        &mut lazy,
-        ld_lld,
-        skip_backward,
-        skip_backward_from_dsos,
-        keep_commons,
-    );
+    expressions::configure_table(&mut lazy, ld_lld, skip_backward, skip_backward_from_dsos, keep_commons);
     let mut scan =
         DemandScan::for_candidates(name_hash_keys, files, &lazy, &wrap_rename, lto.library_rescan.is_some(), values);
     let common_names = bald_resolve_extract_shadows::common_names::potential(name_hash_keys, files, &lazy);
@@ -123,14 +119,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let (ordinary_reads, late_reads) = bald_resolve_extract_types::expressions::split_reads(expressions);
     let reads = bald_resolve_script_opening::Reads::new(files, &ordinary_reads, ld_lld);
     let expression_names = if expressions.is_some() {
-        bald_resolve_extract_expressions::seed(
-            storage,
-            name_hash_keys,
-            &lazy,
-            &mut file_seeds,
-            &reads.ordinary,
-            why.is_some(),
-        )
+        expressions::seed(storage, name_hash_keys, &lazy, &mut file_seeds, &reads.ordinary, why.is_some())
     } else {
         Vec::new()
     };
@@ -204,7 +193,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     );
     let mut conditional_providers = false;
     if !ld_lld {
-        let deferred = bald_resolve_extract_expressions::deferred_assignments(values);
+        let deferred = expressions::deferred_assignments(values);
         for (name, position, provide) in definitions {
             let Some(target) = lazy.entry_by_name(name_hash_keys, name.as_slice()) else {
                 continue;
@@ -239,7 +228,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
                     }
                 } else if !lto.library_rescan.map_or_else(
                     || shadows.hides(&entry, index, lazy.order(), false),
-                    |_| shadows.hides_plugin_reference(&entry, lto.start + lto.count),
+                    |_| shadows.hides_plugin_reference(&entry, lto.start + lto.count, lazy.order()),
                 ) {
                     entry.after_provider = true;
                     codegen.queue.push(entry);
@@ -335,7 +324,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     } else {
         initial_choice(ld_lld, compact || lazy.is_partitioned() || !forced.is_empty() || conditional || load_order)
     };
-    if ld_lld && (load_order || globs.is_some()) {
+    if ld_lld && (load_order || globs.is_some() || why.is_some()) {
         chosen.lld_frontiers = Some((0..files.len()).collect());
     }
     chosen.restart_on_conflict |= chosen.lld_watch();
@@ -344,7 +333,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         forget_attempt(&lazy, why.as_deref_mut(), recorded);
         let mut chosen = Chosen::default();
         chosen.order = DrainOrder::LldDepthFirst;
-        if load_order || globs.is_some() {
+        if load_order || globs.is_some() || why.is_some() {
             chosen.lld_frontiers = Some((0..files.len()).collect());
         }
         selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
@@ -376,6 +365,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             &resolved,
             &shadows,
         );
+    let mut retention_scan = None;
     if conditional || later_reference || pending_activation && lto.count != 0 && lto.library_rescan.is_some() {
         let mut active = active;
         let mut activated = shadows.clone();
@@ -424,6 +414,9 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
             activation_scan = activation_scan.as_ref().map(|scan| scan.after_loads(&selected.load_at));
         }
+        if catalog.is_some() {
+            retention_scan = activation_scan;
+        }
     }
     if !ld_lld {
         loop {
@@ -441,15 +434,16 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             selected = extract(&replay, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
         }
     }
-    if !expression_names.is_empty() {
-        bald_resolve_extract_expressions::report_roots(&expression_names, why, recorded);
+    if !expression_names.is_empty() || ld_lld && why.is_some() {
+        expressions::report_roots(&expression_names, why, recorded, chosen.lld_frontiers.as_deref());
     }
-    if let Some(catalog) = catalog {
-        *catalog = scan.as_ref().map(DemandScan::catalog);
-    }
+
     if provisional && !ld_lld {
         let mut actual = held::script_scan(&scan, &selected.live, &selected.load_at);
         held::retain_libraries(name_hash_keys, files, values, &mut selected.live, &mut actual);
+    }
+    if let Some(catalog) = catalog {
+        *catalog = retention_scan.or(scan).map(DemandScan::into_catalog);
     }
     Ok(selected)
 }
@@ -553,7 +547,8 @@ where
         worklist.read_definitions.sort_unstable_by_key(bald_resolve_extract_queue::ReadDefinition::point);
     }
     let deferred_commons: Vec<_> = (file_seeds.iter()).flat_map(|file| file.deferred_commons.iter().copied()).collect();
-    queue_file_seeds(file_seeds, shadows, lazy, want_why, &held, &mut worklist.queue, &mut worklist.causes);
+    let Worklist { queue, causes, .. } = &mut worklist;
+    queue_file_seeds(file_seeds, shadows, &chosen.shared_commons, lazy, want_why, &held, queue, causes);
     if !chosen.lld_order() {
         drop_defined_command_line_seeds((file_seeds, shadows), &mut worklist, command_line_seeds, want_why);
     }
@@ -577,11 +572,7 @@ where
     let mut libcalls = libcalls.iter();
     let mut late_reads = Some(late_reads);
     let mut real_roots = bald_resolve_extract_wrap::RealRoots::default();
-    let mut scripts = bald_resolve_extract_expressions::globs::Scripts::defer(
-        globs.is_some(),
-        &mut worklist.queue,
-        &mut worklist.causes,
-    );
+    let mut scripts = expressions::globs::Scripts::defer(globs.is_some(), &mut worklist.queue, &mut worklist.causes);
     loop {
         drain_with_pipeline(
             storage,
@@ -619,7 +610,7 @@ where
         };
         if !chosen.needs_restart()
             && !released
-            && bald_resolve_extract_expressions::globs::stage(
+            && expressions::globs::stage(
                 storage,
                 name_hash_keys,
                 files,

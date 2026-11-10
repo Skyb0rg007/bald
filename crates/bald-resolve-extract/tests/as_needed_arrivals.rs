@@ -32,6 +32,7 @@ fn needed_dso_answers_later_reference_without_backward_archive_member() {
         .collect();
     let units: Vec<LtoUnit<'_>> = (0..5)
         .map(|i| LtoUnit {
+            read_until: 0,
             has_object_only: false,
             grouped: false.into(),
             name: ["a.o", "early.a(m0.o)", "early.a(m1.o)", "main.o", "late.o"][i],

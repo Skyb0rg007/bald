@@ -94,6 +94,7 @@ pub fn shifted<'link>(storage: &'link LinkStorage, unit: RawInput<'link>, shift:
             arena.boxed_borrowed(LtoUnit {
                 grouped: unit.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
                 rank,
+                read_until: unit.read_until.saturating_add(shift),
                 ..*unit
             })
         }),

@@ -17,7 +17,10 @@ pub fn added<'s>(
         return Ok(());
     }
     let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
-    let used = tables.get_or_init(|| shelf.tables()).references(names, &skip).ok_or("cannot prove new bindings")?;
+    let used = tables
+        .get_or_init(|| shelf.tables())
+        .live_references(names, &skip, shelf)
+        .ok_or("cannot prove new bindings")?;
     if let Some(name) = used.iter().next() {
         return Err(format!("{} was unresolved in unchanged code", String::from_utf8_lossy(name)));
     }
@@ -83,7 +86,7 @@ pub fn prove<'s>(
         let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
         let used = tables.references(&possibly_lost, &skip).ok_or("cannot prove existing import references")?;
         if let Some(name) = possibly_lost.iter().find(|name| !used.contains(*name)) {
-            return Err(format!("{} loses its last import reference", lossy(name)));
+            return Err(format!("{} loses its last import reference", String::from_utf8_lossy(name)));
         }
     }
     Ok(())

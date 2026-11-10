@@ -10,7 +10,7 @@
 //! /opt/bald-test instead of bald, to check the expected outputs.
 
 use bald_test_support_base::bald_executable;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 struct Target {
@@ -35,6 +35,7 @@ struct Case {
     _tmp: tempfile::TempDir,
     dir: PathBuf,
     target: &'static Target,
+    sysroot: Option<PathBuf>,
 }
 
 fn works(program: &str, arg: &str) -> bool {
@@ -47,22 +48,32 @@ impl Case {
             eprintln!("skipping: {} not found", target.cc);
             return None;
         }
+        let sysroot = target.run.get(2).map(|root| {
+            let variable = if target.cc == AARCH64.cc { "BALD_A34_SYSROOT_AARCH64" } else { "BALD_A34_RISCV_SYSROOT" };
+            std::env::var_os(variable).map_or_else(|| PathBuf::from(root), PathBuf::from)
+        });
         if let Some(qemu) = target.run.first() {
             if !works(qemu, "--version") {
                 eprintln!("skipping: {qemu} not found");
                 return None;
             }
-            if !Path::new(target.run[2]).is_dir() {
-                eprintln!("skipping: no sysroot {}", target.run[2]);
+            if !sysroot.as_ref().unwrap().is_dir() {
+                eprintln!("skipping: no sysroot {}", sysroot.as_ref().unwrap().display());
                 return None;
             }
         }
         let linker = if std::env::var_os("BALD_A35_GNURES_REFERENCE").is_some() {
-            if !Path::new(target.reference).is_file() {
-                eprintln!("skipping: {} not found", target.reference);
+            let variable = match target.cc {
+                "gcc" => "BALD_REFERENCE_GNU_LD",
+                "aarch64-linux-gnu-gcc" => "BALD_A35_GNU_LD_AARCH64",
+                _ => "BALD_A35_GNU_LD_RISCV64",
+            };
+            let reference = std::env::var_os(variable).map_or_else(|| PathBuf::from(target.reference), PathBuf::from);
+            if !reference.is_file() {
+                eprintln!("skipping: {} not found", reference.display());
                 return None;
             }
-            PathBuf::from(target.reference)
+            reference
         } else {
             bald_executable()
         };
@@ -70,7 +81,7 @@ impl Case {
         let dir = tmp.path().to_path_buf();
         std::fs::create_dir(dir.join("bin")).unwrap();
         std::os::unix::fs::symlink(linker, dir.join("bin/ld")).unwrap();
-        Some(Self { _tmp: tmp, dir, target })
+        Some(Self { _tmp: tmp, dir, target, sysroot })
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -102,9 +113,9 @@ impl Case {
         let link = command.output().unwrap();
         assert!(link.status.success(), "link {out} {inputs:?}: {}", String::from_utf8_lossy(&link.stderr));
         let mut run = match self.target.run.split_first() {
-            Some((qemu, args)) => {
+            Some((qemu, _)) => {
                 let mut run = Command::new(qemu);
-                run.args(args).arg(self.dir.join(out));
+                run.arg("-L").arg(self.sysroot.as_ref().unwrap()).arg(self.dir.join(out));
                 run
             }
             None => Command::new(self.dir.join(out)),
@@ -163,6 +174,9 @@ fn gnu_weak_shared_definition_needs_a_copy_site_to_displace_a_later_common_on_aa
             "{}: GOT-only accesses must keep the COMMON (GNU ld 2.44: `0 0` both)",
             target.cc
         );
+        case.cc(&["-O1", "-fno-pie", "-fcommon", "-c", "m.c", "c.c"]);
+        let direct = case.link_and_run("direct", &["-no-pie", "m.o", "-ldw", "c.o"]);
+        assert_eq!(direct, "150 150\n", "{}: direct access must retain the shared initializer", target.cc);
     }
 }
 
@@ -349,6 +363,16 @@ fn gnu_lto_rescan_does_not_extract_an_archive_before_the_ir_for_a_versioned_as_n
     case.cc(&["-O1", "-fPIE", "-flto", "-c", "m.c", "-o", "m_ir.o"]);
     let out = case.link_and_run("prog", &["-flto", "liba.a", "m_ir.o", "-Wl,--as-needed", "-ld"]);
     assert_eq!(out, "2\n", "foo must bind to libd.so's foo@@V1 (GNU ld 2.44: 2)");
+    let after = case.link_and_run("after", &["-flto", "m_ir.o", "-Wl,--as-needed", "-ld", "liba.a"]);
+    assert_eq!(after, "1\n", "an archive after the insertion point remains eligible for the plugin rescan");
+    let retained = case.link_and_run("retained", &["-flto", "liba.a", "m_ir.o", "-ld"]);
+    assert_eq!(retained, "2\n", "an unconditional shared provider must keep its original binding");
+    case.cc(&["-O1", "-fPIE", "-c", "m.c", "-o", "m_native.o"]);
+    let native = case.link_and_run("native", &["liba.a", "m_native.o", "-Wl,--as-needed", "-ld"]);
+    assert_eq!(native, "2\n", "native references keep their ordinary archive frontier");
+    case.cc(&["-O1", "-fPIC", "-shared", "d.c", "-o", "libplain.so"]);
+    let plain = case.link_and_run("plain", &["-flto", "liba.a", "m_ir.o", "-Wl,--as-needed", "-lplain"]);
+    assert_eq!(plain, "2\n", "unversioned conditional providers retain the ordinary IR reference");
 }
 
 /// Severity: runtime. Input: compiler-generated (found by `cvz.py` x86_64

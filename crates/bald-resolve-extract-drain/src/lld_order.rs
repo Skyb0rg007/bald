@@ -93,6 +93,7 @@ where
         }
     }
     loop {
+        chosen.causal_only = !stack.is_empty();
         let position = match stack.pop() {
             Some(position) => position,
             None => {

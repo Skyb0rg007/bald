@@ -13,13 +13,11 @@ use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{Definition, LazyTable};
 use bald_resolve_types::{name_confirm, name_hash};
 use rayon::prelude::*;
-
 #[derive(Default)]
 pub struct CodegenSeeds<'link, 'table> {
     pub queue: Vec<QueueEntry<'table>>,
     pub causes: Vec<Cause<'link>>,
 }
-
 pub struct Worklist<'link, 'table> {
     pub lazy: &'table LazyTable,
     /// Draining in lld's order, the definitions inputs make after their
@@ -30,7 +28,6 @@ pub struct Worklist<'link, 'table> {
     pub live: Vec<bool>,
     pub order: Vec<usize>,
 }
-
 /// Choose speculative restart policy once for the process topology.
 #[inline]
 pub fn restart_on_conflict() -> bool {
@@ -110,7 +107,6 @@ pub fn read_definitions<'table>(
     definitions.sort_by_key(ReadDefinition::point);
     definitions
 }
-
 /// The references of --as-needed libraries, by library: GNU ld drops one
 /// nothing before it needs with its references, so they extract nothing
 /// until a drain shows that something does. A member extracted before the
@@ -242,6 +238,7 @@ pub fn apply_definitions(file_seeds: &[FileSeed<'_, '_>]) {
 pub fn queue_file_seeds<'link, 'table>(
     file_seeds: &[FileSeed<'link, 'table>],
     shadows: &DsoShadows,
+    commons: &bald_resolve_extract_shadows::commons::Commons,
     lazy: &LazyTable,
     want_why: bool,
     held: &[HeldReferences<'_, 'link, 'table>],
@@ -262,7 +259,10 @@ pub fn queue_file_seeds<'link, 'table>(
         for (symbol_index, entry) in file.queue.iter().enumerate() {
             // Script reads attached to this input boundary outlive a dropped DSO.
             let keep = (!held_library || entry.expression)
-                && keeps_seed(lazy, entry)
+                && (keeps_seed(lazy, entry)
+                    || entry.local
+                        && entry.entry.regular_state(lazy) == Definition::Common
+                        && commons.reopened(order, entry.entry.key(), order.read(file_index)))
                 && !shadows.hides(entry, file_index, order, !file.dso)
                 && !(file.dso
                     && !entry.expression

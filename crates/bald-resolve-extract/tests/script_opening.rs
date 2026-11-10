@@ -33,6 +33,7 @@ fn select_scope(
         .zip(&images)
         .enumerate()
         .map(|(index, ((syms, lazy), data))| LtoUnit {
+            read_until: 0,
             has_object_only: false,
             grouped: grouped.into(),
             name: if *lazy { "a.a(member)" } else { "regular.o" },
@@ -245,6 +246,7 @@ fn native_backward_fallback_is_deferred_for_pre_codegen_ir_but_not_lld() {
     let reference = [LazySym::StrongUndef(b"called")];
     let images = [script_opening_fixture::image(&definition), script_opening_fixture::image(&reference)];
     let unit = |name, data, syms, meta, lazy| LtoUnit {
+        read_until: 0,
         has_object_only: false,
         name,
         data,
@@ -300,6 +302,7 @@ fn generated_native_demands_and_explicit_roots_are_distinct_from_original_ir_hin
                     let generated = if actual_reference { &reference[..] } else { &[][..] };
                     let images = [script_opening_fixture::image(&definition), script_opening_fixture::image(generated)];
                     let unit = |name, data, syms, lazy| LtoUnit {
+                        read_until: 0,
                         has_object_only: false,
                         name,
                         data,
@@ -375,6 +378,7 @@ fn completed_original_ir_demand_seeds_the_gnu_rescan_after_codegen_removes_its_r
         .iter()
         .enumerate()
         .map(|(index, data)| LtoUnit {
+            read_until: 0,
             has_object_only: false,
             name: if index == 0 { "lib.a(member)" } else { "generated.o" },
             data,
@@ -425,6 +429,7 @@ fn extern_replay_keeps_an_original_ir_definition_settled_after_codegen() {
                     .iter()
                     .enumerate()
                     .map(|(index, data)| LtoUnit {
+                        read_until: 0,
                         has_object_only: false,
                         name: if index == 1 { "libfallback.a(member)" } else { "generated.o" },
                         data,
@@ -488,6 +493,7 @@ fn only_opening_time_ready_provides_publish_a_settled_rescan_binding() {
         .zip(&images)
         .enumerate()
         .map(|(index, (symbols, data))| LtoUnit {
+            read_until: 0,
             has_object_only: false,
             grouped: false.into(),
             name: "input",

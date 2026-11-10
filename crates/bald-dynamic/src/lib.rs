@@ -119,6 +119,8 @@ pub struct SharedObject<'link> {
     pub refs: Vec<DsoRef<'link>>,
     /// Loaded under --as-needed: only record DT_NEEDED if actually used.
     pub as_needed: bool,
+    /// GNU LTO already settled COMMON demand at the original input positions.
+    pub common_checked: bool,
     /// Loaded through DT_NEEDED: bind weak regular references without a direct dependency.
     pub indirect: bool,
     /// Archive member, with its -static mode; None for an ordinary DSO input.
@@ -166,6 +168,7 @@ impl<'link> SharedObject<'link> {
             runpath,
             refs,
             as_needed,
+            common_checked,
             indirect,
             archive_mode,
             copy_needed,
@@ -198,6 +201,7 @@ impl<'link> SharedObject<'link> {
             runpath: runpath.clone(),
             refs: refs.clone(),
             as_needed: *as_needed,
+            common_checked: *common_checked,
             indirect: *indirect,
             archive_mode: *archive_mode,
             copy_needed: *copy_needed,
@@ -677,6 +681,7 @@ impl<'link> SharedObject<'link> {
             runpath,
             refs,
             as_needed,
+            common_checked: false,
             archive_mode: None,
             rank: 0,
             grouped: false,

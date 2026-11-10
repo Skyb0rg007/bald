@@ -15,6 +15,8 @@ pub struct FirstSeen {
     pub definition: Vec<usize>,
     pub common: Vec<usize>,
     pub strong_definition: Vec<usize>,
+    /// Loaded strong IR providers settle dependency-only IR demand before codegen.
+    pub plugin_definition: rustc_hash::FxHashSet<usize>,
 }
 impl FirstSeen {
     pub fn new(slots: usize) -> Self {
@@ -50,6 +52,7 @@ impl FirstSeen {
         self.strong_definition.fill(usize::MAX);
         self.plugin_reference.clear();
         self.weak_reference.clear();
+        self.plugin_definition.clear();
     }
     #[inline]
     pub fn reference(&self, slot: usize, name: &[u8], symbol: &DsoSym<'_>) -> usize {
@@ -77,7 +80,7 @@ impl FirstSeen {
         if symbol.version.is_some() && !name.contains(&b'@') {
             return native;
         }
-        if self.retain_ir_dependencies && plugin < library {
+        if self.retain_ir_dependencies && plugin < library && !self.plugin_definition.contains(&slot) {
             return plugin;
         }
         if self.weak_reference.is_empty() {

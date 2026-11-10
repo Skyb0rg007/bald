@@ -119,10 +119,11 @@ pub fn finish(
     (lld, shared): (bool, bool),
     version_script: Option<&bald_version_script::VersionScript>,
 ) -> anyhow::Result<()> {
-    finish_with_warnings(resolution, (files, discarded), libraries, positions, (lld, shared), version_script, None)
+    finish_with_warnings(resolution, (files, discarded), libraries, positions, (lld, shared), version_script, None, &[])
 }
 
 /// The driver supplies its warning sink; policy-only callers need no diagnostics.
+#[expect(clippy::too_many_arguments)]
 pub fn finish_with_warnings(
     resolution: &mut Resolution<'_>,
     (files, discarded): (&[FileRef<'_>], &[Option<Vec<bool>>]),
@@ -131,13 +132,15 @@ pub fn finish_with_warnings(
     (lld, shared): (bool, bool),
     version_script: Option<&bald_version_script::VersionScript>,
     warning: Option<&dyn Fn(&str)>,
+    common_bindings: &[bald_lto_abi::CommonBinding],
 ) -> anyhow::Result<()> {
-    if resolution.has_common {
+    if resolution.has_common || !common_bindings.is_empty() {
         bald_resolve_dso_commons::bind(
             resolution,
             libraries.0,
             files,
             &bald_resolve_dso_commons::CommonInputs {
+                common_bindings,
                 file_positions: positions.0,
                 dso_positions: positions.1,
                 discarded,

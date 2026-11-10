@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-common-order = { path = "../bald-lto-common-order" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-dynamic = { path = "../bald-dynamic" }

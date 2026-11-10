@@ -119,32 +119,48 @@ pub struct DemandScan {
     plugin_rescan: Option<Arc<PluginRescan>>,
 }
 pub struct DemandCatalog {
-    interest: Interest,
-    libraries: Arc<Vec<usize>>,
-    slots: Arc<Vec<Vec<usize>>>,
+    scan: DemandScan,
 }
 impl DemandCatalog {
+    pub fn kept(&self) -> &[usize] {
+        &self.scan.kept
+    }
+    /// Only modeled GNU rescans need an initial retention query; symbol facts stay cached.
+    pub fn initial_retention<'link, T: ExtractionInput<'link>>(
+        self,
+        keys: &NameHashKeys,
+        files: &[T],
+        live: &[bool],
+    ) -> Self {
+        let libraries = self.scan.libraries.clone();
+        let mut scan = Some(self.scan);
+        as_needed_libraries_demanded(keys, files, &libraries, live, &mut scan);
+        Self { scan: scan.unwrap() }
+    }
     /// Reindex unchanged DSOs after removing regular inputs; reject removals or reordered libraries.
     pub fn remapped(mut self, positions: &[Option<usize>]) -> Option<Self> {
-        let libraries: Option<Vec<_>> = self.libraries.iter().map(|&i| positions.get(i).copied().flatten()).collect();
+        let libraries: Option<Vec<_>> =
+            self.scan.libraries.iter().map(|&i| positions.get(i).copied().flatten()).collect();
         let libraries = libraries?;
         if libraries.windows(2).any(|pair| pair[0] >= pair[1]) {
             return None;
         }
-        self.libraries = Arc::new(libraries);
+        self.scan.kept = self.scan.kept.iter().filter_map(|&i| positions.get(i).copied().flatten()).collect();
+        self.scan.libraries = Arc::new(libraries);
         Some(self)
     }
     /// Begin a fresh query using the same link keys and unchanged DSO definition order.
     pub fn fresh_scan<'link, T: ExtractionInput<'link>>(self, files: &[T]) -> Option<DemandScan> {
-        for (&library, slots) in self.libraries.iter().zip(self.slots.iter()) {
+        let scan = self.scan;
+        for (&library, slots) in scan.libraries.iter().zip(scan.slots.iter()) {
             if !matches!(files.get(library).map(ExtractionInput::extraction_view),
                 Some(ExtractionView::Dso(dso)) if dso.defs.len() == slots.len())
             {
                 return None;
             }
         }
-        let limit = group_limit(files, *self.libraries.last()?);
-        Some(DemandScan::empty(self.interest, self.slots, self.libraries, limit))
+        let limit = group_limit(files, *scan.libraries.last()?);
+        Some(DemandScan::empty(scan.interest, scan.slots, scan.libraries, limit))
     }
 }
 impl DemandScan {
@@ -198,7 +214,10 @@ impl DemandScan {
             .is_some_and(|slot| self.seen.replaced_ir(slot, library, end))
     }
     pub fn catalog(&self) -> DemandCatalog {
-        DemandCatalog { interest: self.interest.clone(), libraries: self.libraries.clone(), slots: self.slots.clone() }
+        self.clone().into_catalog()
+    }
+    pub fn into_catalog(self) -> DemandCatalog {
+        DemandCatalog { scan: self }
     }
     #[cold]
     pub fn for_group_libraries<'link, T: ExtractionInput<'link>>(
@@ -395,7 +414,27 @@ impl DemandScan {
         let mut dsos = Vec::new();
         let mut candidates = Vec::new();
         let mut track_weak = plugin_libraries;
+        let mut common = false;
         for (index, file) in files.iter().enumerate() {
+            if !common
+                && file.is_plugin_input()
+                && matches!(file.extraction_view(), ExtractionView::Summary { meta, .. }
+                    if meta.first().is_some_and(|row| row.flags & GsymMeta::PLUGIN_HAS_COMMON != 0))
+            {
+                common = true;
+                libraries.clear();
+                dsos.clear();
+                candidates.clear();
+                for (prior, file) in files[..index].iter().enumerate() {
+                    if let ExtractionView::Dso(dso) = file.extraction_view()
+                        && dso.as_needed
+                    {
+                        libraries.push(prior);
+                        dsos.push(dso);
+                        candidates.push((prior, dso, true));
+                    }
+                }
+            }
             if !track_weak {
                 track_weak = file.is_plugin_input();
             }
@@ -403,7 +442,8 @@ impl DemandScan {
                 continue;
             };
             let candidate = dso.as_needed
-                && (names.iter().any(|name| dso.definition(name).is_some())
+                && (common
+                    || names.iter().any(|name| dso.definition(name).is_some())
                     || dso.refs.iter().any(|reference| {
                         !reference.versioned
                             && (reference.kind == DsoRefKind::Strong
@@ -492,6 +532,10 @@ impl DemandScan {
                             policy.filter(|policy| !policy.original.contains(&slot)).map_or(arrival, |p| p.boundary);
                         (seen.plugin_reference_slot(slot, policy.is_some()), at)
                     }
+                    DemandKind::PluginDefinition => {
+                        seen.plugin_definition.insert(slot);
+                        (&mut seen.definition[slot], arrival)
+                    }
                     DemandKind::WeakDefinition | DemandKind::StrongDefinition | DemandKind::Common => {
                         (&mut seen.definition[slot], arrival)
                     }
@@ -499,7 +543,7 @@ impl DemandScan {
                 *first = (*first).min(at);
                 let first = match kind {
                     DemandKind::Common => &mut seen.common[slot],
-                    DemandKind::StrongDefinition => &mut seen.strong_definition[slot],
+                    DemandKind::StrongDefinition | DemandKind::PluginDefinition => &mut seen.strong_definition[slot],
                     DemandKind::Reference
                     | DemandKind::PluginReference
                     | DemandKind::WeakReference
@@ -635,6 +679,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         let boundaries: Vec<usize> = asked.iter().map(|&library| self.boundary(library)).collect();
         let keys = self.name_hash_keys;
         let plugin_boundary = self.plugin_rescan.as_ref().map(|p| p.boundary);
+        let files = self.files;
         let referrers = self.strong_referrers();
         let candidates: Vec<Option<Candidates<'link>>> = {
             use rayon::prelude::*;
@@ -645,7 +690,12 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                         &scan.seen,
                         referrers,
                         |name| scan.interest.names.find(name_confirm(keys, name), name.len()),
-                        (library, boundary, plugin_boundary.unwrap_or(boundary)),
+                        (
+                            library,
+                            boundary,
+                            plugin_boundary.unwrap_or(boundary),
+                            if plugin_boundary.is_some() { group_limit(files, library) } else { boundary },
+                        ),
                         dso,
                         slots,
                     ))
@@ -734,6 +784,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     ) -> bool {
         let seen = &scan.seen;
         let boundary = self.boundary(library);
+        let common_boundary = if self.plugin_rescan.is_some() { group_limit(self.files, library) } else { boundary };
         let regular = candidates.guarded.iter().any(|&(name, symbol, slot)| {
             let first_reference = seen.reference_at(slot, name, symbol, library, boundary);
             let reference = first_reference < boundary
@@ -742,9 +793,9 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                     || seen.definition[slot] >= boundary
                     || !self.settled_at_group_end(boundary, name))
                 && !self.shared_definition_before(scan, library, name);
-            let common = seen.common[slot] < boundary
+            let common = seen.common[slot] < common_boundary
                 && dso.displaces_common(symbol)
-                && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { boundary }
+                && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { common_boundary }
                 && !self.shared_before(library).any(|(index, earlier)| {
                     self.kept(index, earlier)
                         && earlier.definition(name).is_some_and(|symbol| earlier.displaces_common(symbol))

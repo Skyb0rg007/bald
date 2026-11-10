@@ -316,9 +316,9 @@ fn version_alias_only_defers_unneeded_plugin_archive_shadows() {
                 "{versioned}/{plugin}"
             );
             shadows.plugin_version_aliases.insert((entry.key(), 1));
-            assert!(!shadows.hides_plugin_reference(&reference, 1));
+            assert!(!shadows.hides_plugin_reference(&reference, 1, table.order()));
             shadows.record_active(1);
-            assert!(shadows.hides_plugin_reference(&reference, 1));
+            assert!(shadows.hides_plugin_reference(&reference, 1, table.order()));
         }
     }
 }
@@ -685,5 +685,42 @@ fn shared_referrer_intersection_preserves_sparse_dense_aliases_and_rescans() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn ir_provider_settles_dependency_only_demand_after_native_weak_replacement() {
+    for ir_provider in [false, true] {
+        let storage = LinkStorage::new();
+        let keys = storage.name_hash().keys();
+        let image = library_image(None);
+        let library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+        let strong = [LazySym::StrongUndef(b"hook")];
+        let weak = [LazySym::WeakUndef(b"hook")];
+        let definition = [LazySym::StrongDef(b"hook")];
+        let metadata = [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
+        let files: Vec<_> = (0..5)
+            .map(|index| {
+                let symbols = match index {
+                    0 => &strong[..],
+                    1 => &weak[..],
+                    4 => &definition[..],
+                    _ => &[],
+                };
+                Input {
+                    library: (index == 2).then_some(&library),
+                    symbols,
+                    metadata: if symbols.is_empty() { &[] } else { &metadata },
+                    plugin: index == 0 || index == 4 && ir_provider,
+                    lazy: false,
+                }
+            })
+            .collect();
+        let mut scan = None;
+        assert_eq!(as_needed_libraries_demanded(keys, &files, &[2], &[true; 5], &mut scan), [false]);
+        scan.as_mut().unwrap().plugin_rescan(keys, 0..0, &[], files.len());
+        assert_eq!(as_needed_libraries_demanded(keys, &files, &[2], &[true; 5], &mut scan), [false]);
+        assert!(scan.as_mut().unwrap().retain_ir_dependencies());
+        assert_eq!(as_needed_libraries_demanded(keys, &files, &[2], &[true; 5], &mut scan), [!ir_provider]);
     }
 }

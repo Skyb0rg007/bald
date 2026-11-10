@@ -393,16 +393,20 @@ fn walk_occurrences<'link>(
             if state.direct_identities.as_ref().is_some_and(|seen| seen.contains(&identities[index])) {
                 return (state.used_dsos.len(), state.dso_undefined_generation);
             }
-            let answers = |d: &Demand, symbol| {
-                d.regular
+            let answers = |d: &Demand, symbol, provider: Option<&DsoId>| {
+                d.regular && provider.is_none_or(|provider| provider.index() == index)
                     || d.dso && !already_available
                     || d.common && dso.displaces_common(symbol)
                     || d.archive && dso.archive_mode.is_some()
             };
             let demanded_directly = if dso.defs.len() < state.unresolved.len() {
-                (dso.defs.iter()).any(|(name, symbol)| state.unresolved.get(name).is_some_and(|d| answers(d, symbol)))
+                (dso.defs.iter()).any(|(name, symbol)| {
+                    state.unresolved.get(name).is_some_and(|d| answers(d, symbol, state.common_providers.get(name)))
+                })
             } else {
-                (state.unresolved.iter()).any(|(name, demand)| dso.definition(name).is_some_and(|s| answers(demand, s)))
+                (state.unresolved.iter()).any(|(name, demand)| {
+                    dso.definition(name).is_some_and(|s| answers(demand, s, state.common_providers.get(name)))
+                })
             };
             let demanded_directly = demanded_directly
                 || (!lld
@@ -412,10 +416,10 @@ fn walk_occurrences<'link>(
                             || defined_by(dsos, &state.used_dsos, name)
                     }))
                 || defaults.iter().any(|name| {
-                    state
-                        .unresolved
-                        .get(name)
-                        .is_some_and(|demand| dso.definition(name).is_some_and(|symbol| answers(demand, symbol)))
+                    state.unresolved.get(name).is_some_and(|demand| {
+                        dso.definition(name)
+                            .is_some_and(|symbol| answers(demand, symbol, state.common_providers.get(name)))
+                    })
                 });
             if dso.as_needed
                 && !demanded_directly

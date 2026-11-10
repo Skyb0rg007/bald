@@ -119,8 +119,21 @@ mod tests {
 
 /// Settled original symbol facts retained across codegen and archive replay.
 /// Backend elimination does not undo definition or weak-reference history.
+#[derive(Clone, Debug)]
+pub enum CommonProvider {
+    Common,
+    IrWeak,
+    NativeWeak { file: usize },
+    Dynamic { library: String },
+}
+#[derive(Clone, Debug)]
+pub struct CommonBinding {
+    pub name: Vec<u8>,
+    pub provider: CommonProvider,
+}
 #[derive(Default)]
 pub struct IrFacts {
+    pub common_bindings: Vec<CommonBinding>,
     pub definitions: Vec<(Vec<u8>, u8)>,
     /// GNU IR placeholders have no TLS type while pre-codegen references are read.
     pub plugin_definitions: Vec<Vec<u8>>,
@@ -130,6 +143,7 @@ pub struct IrFacts {
 }
 impl IrFacts {
     pub const EMPTY: Self = Self {
+        common_bindings: Vec::new(),
         definitions: Vec::new(),
         plugin_definitions: Vec::new(),
         weak_undefined: Vec::new(),

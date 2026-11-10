@@ -67,8 +67,31 @@ fn gnu_provide_rhs_demands_later_defaults_before_the_next_archive_scan() {
         if calls == 2 {
             assert!(read(b"generic"), "activate the later PROVIDE before selecting the archive's fallback");
         }
-        Ok(vec![true, read(b"generic"), read(b"fallback") && !read(b"generic")])
+        Ok(vec![true, read(b"generic"), read(b"fallback")])
     })
     .unwrap();
     assert!(expanded.reads.iter().any(|read| read.name.as_bytes() == b"generic"));
+    assert!(expanded.reads.iter().any(|read| read.name.as_bytes() == b"fallback"));
+}
+
+#[test]
+fn later_provide_rhs_does_not_reopen_an_earlier_unreferenced_default() {
+    let root = Input { symbols: vec![LazySym::StrongUndef(b"handler")], lazy: false };
+    let generic = Input { symbols: vec![LazySym::StrongDef(b"generic")], lazy: true };
+    let fallback = Input { symbols: vec![LazySym::StrongDef(b"fallback")], lazy: true };
+    let provide = |name: &str, target: &str| Provide {
+        name: name.into(),
+        position: 1,
+        unconditional: false,
+        reads: vec![Read { guard: None, name: target.into(), position: 1, scan_position: 1 }],
+    };
+    let plan =
+        Plan { provides: vec![provide("fallback", "generic"), provide("handler", "fallback")], ..Default::default() };
+    let expanded = expand(&[&root, &generic, &fallback], &[], &plan, |plan| {
+        let read = |name: &[u8]| plan.reads.iter().any(|read| read.name.as_bytes() == name);
+        Ok(vec![true, read(b"generic"), read(b"fallback")])
+    })
+    .unwrap();
+    assert!(expanded.reads.iter().any(|read| read.name.as_bytes() == b"fallback"));
+    assert!(!expanded.reads.iter().any(|read| read.name.as_bytes() == b"generic"));
 }
