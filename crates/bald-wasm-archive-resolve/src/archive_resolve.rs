@@ -91,6 +91,9 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
         .collect();
     debug_assert!(remaining.is_empty());
     let mut extraction = bald_wasm_archive_index::order(&names, provider_names, &lazy, &member_definitions)?;
+    // The interned prefix includes bitcode metadata; the native definition
+    // count above is only an allocation/unique-provider fast-path estimate.
+    let lazy_names = names.symbol_count();
     timer.phase("wasm-inputs");
     let mut roots = opts.exports.clone();
     if let Some(entry) = &opts.entry {
@@ -233,7 +236,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                             ordered_exports |= s.flags & 0x20 != 0;
                             // An unextracted lazy name keeps its insertion
                             // position when this later native file defines it.
-                            if !lazy_symbol_order && i < eager && id < provider_names {
+                            if !lazy_symbol_order && i < eager && id < lazy_names {
                                 lazy_symbol_order = extraction
                                     .first_unselected_provider(&id)
                                     .is_some_and(|member| lazy_positions[member] <= i);
