@@ -3,6 +3,7 @@
 mod capacity;
 mod complete;
 mod ctf;
+mod exports;
 pub mod verified;
 use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options};
@@ -24,6 +25,7 @@ pub struct Attempt {
     stats: bool,
     provided: rustc_hash::FxHashSet<Vec<u8>>,
     required: rustc_hash::FxHashSet<Vec<u8>>,
+    exports: Option<std::sync::Arc<exports::Policy>>,
 }
 /// Add `verified` to the members the state knows unchanged; a member a
 /// patch placed is its record's.
@@ -91,8 +93,6 @@ pub fn prepare(
     if !matches!(elf.output_kind, OutputKind::Executable | OutputKind::Pie)
         || elf.script.script_sections.is_some()
         || !elf.dynamic.wrap.is_empty()
-        || elf.dynamic.dynamic_list.is_some()
-        || elf.linking.export_dynamic
         || elf.optimization.emit_relocs
         || elf.layout.content.zero_to_bss
         || args.common.map_file.is_some()
@@ -100,6 +100,7 @@ pub fn prepare(
     {
         return Err(Some("its output kind, script, map or ICF is not re-placed".into()));
     }
+    let exports = exports::Policy::of(elf).map(std::sync::Arc::new);
     if elf.linking.retain_symbols.is_some() {
         return Err(Some("re-placement requires an unfiltered global symbol table".into()));
     }
@@ -131,6 +132,7 @@ pub fn prepare(
         miss: *miss,
         stats: args.common.stats,
         required: required.clone(),
+        exports: exports.clone(),
         provided: elf
             .dynamic
             .extraction_definitions
@@ -260,6 +262,9 @@ pub fn run(
     bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
     complete::transitions(&parsed, &changed, &shelf, &tables)?;
     unused.retain(|name| !attempt.required.contains(name));
+    if let Some(policy) = &attempt.exports {
+        policy.unchanged(&parsed, &changed)?;
+    }
     timer.phase("replace-scan");
     if attempt.stats {
         let bytes: usize = changed.iter().map(|c| c.object.elf.data.len()).sum();

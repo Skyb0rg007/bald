@@ -2981,6 +2981,7 @@ dependencies = [
  "bald-rayon",
  "bald-rustc-unit-name",
  "bald-timing",
+ "bald-version-script",
  "memmap2",
  "rustc-hash",
 ]
