@@ -55,7 +55,10 @@ lists") says unlisted thread-locals are bound directly. Suggested repair:
 add `EM_ARM` to the `local_tls` back-end list (the GNU branch then binds
 unlisted / non-data thread-locals locally, as for PPC and m68k).
 
-Notes on -02: the same link without any shared library (the undefined
+Notes on -02: other ways to make the symbol loader-bound hit the same
+mismatch: in ld.lld mode `-z dynamic-undefined-weak`, and
+`--unresolved-symbols=ignore-all` with a non-weak undefined thread-local
+in a link with a shared library. The same link without any shared library (the undefined
 weak resolves to 0 at link time) relaxes consistently to local-exec in
 both relaxer and writer. A non-weak imported thread-local is fine. glibc
 2.39's LoongArch loader also crashes on `R_LARCH_TLS_TPREL64` against an
@@ -86,6 +89,14 @@ as bald's), so the demonstration resolves `U` at run time.
 - Undefined weak thread-locals: `&U` null/non-null agrees with the
   reference for every model and output on x86-64, i386, AArch64, ARM,
   RISC-V (x86-64/AArch64/RISC-V static too).
+
+- ppc32: clang 18's PIC/PIE initial-exec code clobbers LR (`bl .+8` with
+  no save), so ppc32 ran GD/LD libraries with non-PIE IE/LE executables
+  only (84 pairs; GNU-mode equal, LLD 23's programs segfault). m68k: clang
+  18 `-O0` programs of this size misbehave whatever the linker (vararg
+  and return-value mismatches), so m68k was compared structurally only
+  (the binding survey). SH-4 (no compiler here) and RISC-V 32 (no
+  sysroot) were not run.
 
 ## Areas checked and clean
 
