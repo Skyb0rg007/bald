@@ -20,6 +20,7 @@ bald-script-pattern-order = { path = "../bald-script-pattern-order" }
 bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }
 bald-script-dot = { path = "../bald-script-dot" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-layout-default-names = { path = "../bald-layout-default-names" }
 bald-layout-script-replay = { path = "../bald-layout-script-replay" }
 bald-layout-script-flags = { path = "../bald-layout-script-flags" }
 bald-layout-placement = { path = "../bald-layout-placement" }

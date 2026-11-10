@@ -888,6 +888,11 @@ impl Sections {
     pub fn owns_addresses(&self) -> bool {
         self.inserts.is_empty() || self.default_precedes && (!self.regions.is_empty() || !self.phdrs.is_empty())
     }
+    /// LLD OVERWRITE_SECTIONS retains built-in ordering for unclaimed arrays.
+    #[inline]
+    pub fn owns_init_priority(&self) -> bool {
+        self.owns_addresses() && !(self.lld && self.default_precedes)
+    }
     pub fn starting_dot(&self, assign: bool, base: u64, headers: u64) -> Option<u64> {
         bald_script_linker_made::starting_dot(
             assign,

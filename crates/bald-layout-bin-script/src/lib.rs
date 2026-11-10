@@ -279,23 +279,48 @@ pub fn apply_script_order(
         }
     };
     let specs = bald_script_pattern_order::specs(sc);
+    let implicit_priority = lld && !relocatable && !sc.owns_init_priority();
+    let sort_priority = |bucket: &mut [Contrib<'_>]| {
+        if implicit_priority && let Some(first) = bucket.first() {
+            let name = &outsecs.secs[first.out_sec].name;
+            // Legacy lists sort only their first input description, including CRT sentinels.
+            let legacy = matches!(name.as_ref(), b".ctors" | b".dtors")
+                && outsecs.secs[first.out_sec]
+                    .script_index()
+                    .and_then(|at| sc.commands()[at].input_specs().next())
+                    .is_some_and(|spec| Some(spec.rank) == first.rank.spec());
+            if legacy || matches!(name.as_ref(), b".init_array" | b".fini_array") {
+                bucket.sort_by_key(|c| {
+                    let crt = if legacy {
+                        bald_layout_default_names::lld_crt_rank(files[c.section.file().index()].name)
+                    } else {
+                        1
+                    };
+                    (crt, bald_layout_bin_names::init_priority(c.name, name, true))
+                });
+            }
+        }
+    };
     for rank in 0..nspecs {
         let spec = InputSpecId::from_usize_unchecked(rank);
         let pattern_order = sc.lld && specs[rank].is_some_and(|spec| spec.sections.len() > 1);
         let mixed = pattern_order || specs[rank].is_some_and(bald_script_pattern_order::mixed);
         let (kind, file_sort) = (sc.sort_kind(spec), sc.file_sort(spec));
+        let range = ends[rank] as usize..ends[rank + 1] as usize;
         if !mixed && kind == SortKind::None && file_sort == FileSort::None && !commons {
+            sort_priority(&mut sorted[range]);
             continue;
         }
-        let range = ends[rank] as usize..ends[rank + 1] as usize;
         if !mixed && file_sort == FileSort::None && !commons {
             match kind {
                 SortKind::ByName => {
-                    sorted[range].sort_by(|a, b| a.name.cmp(b.name).then_with(|| a.section.cmp(&b.section)));
+                    sorted[range.clone()].sort_by(|a, b| a.name.cmp(b.name).then_with(|| a.section.cmp(&b.section)));
+                    sort_priority(&mut sorted[range]);
                     continue;
                 }
                 SortKind::ByAlignment | SortKind::ByAlignmentWithReverse => {
-                    sorted[range].sort_by(|a, b| b.align.cmp(&a.align).then_with(|| a.section.cmp(&b.section)));
+                    sorted[range.clone()].sort_by(|a, b| b.align.cmp(&a.align).then_with(|| a.section.cmp(&b.section)));
+                    sort_priority(&mut sorted[range]);
                     continue;
                 }
                 _ => {}
@@ -339,6 +364,7 @@ pub fn apply_script_order(
         } else {
             bucket.sort_by(|a, b| order(a, b).then_with(|| tie(kind, a.section.cmp(&b.section))));
         }
+        sort_priority(bucket);
     }
     let contribs = sorted;
     let spec_range = |rank: InputSpecId| {

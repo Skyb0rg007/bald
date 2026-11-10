@@ -143,7 +143,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         files,
         (
             relocatable && !core_options.relocatable_merge_sections,
-            opts.script.is_some_and(|script| script.owns_addresses()),
+            opts.script.is_some_and(|script| script.owns_init_priority()),
             opts.lld,
             *opts.section_order == bald_args_elf::SectionOrder::SortByName,
         ),

@@ -121,12 +121,26 @@ int main(void) { putchar('|'); return 0; }
     // Control: without a script the priorities are honoured.
     let plain = gcc_lld(&dir, source, &["-no-pie"], "plain");
     assert_eq!(stdout_of(&plain), "abcd|CBA\n", "control link without a script");
+    // More than 8192 input headers selects parallel binning. Empty nonallocated
+    // sections keep the executable's runtime behavior unchanged.
+    let padding: String = (0..8192).map(|index| format!(".section .priority_padding{index},\"\"\n")).collect();
+    std::fs::write(dir.join("padding.s"), padding).unwrap();
+    assert!(
+        Command::new("gcc").current_dir(&dir).args(["-c", "padding.s", "-o", "padding.o"]).status().unwrap().success()
+    );
     let mut failures = Vec::new();
-    for mode in ["-no-pie", "-pie", "-static"] {
-        let exe = gcc_lld(&dir, source, &[mode, "-Wl,-T,ow.ld"], &format!("ow{}", mode.trim_start_matches('-')));
-        let got = stdout_of(&exe);
-        if got != "abcd|CBA\n" {
-            failures.push(format!("{mode}: {got:?}"));
+    for threads in [1, 4] {
+        for mode in ["-no-pie", "-pie", "-static"] {
+            let flag = format!("-Wl,--threads={threads}");
+            let mut args = vec![mode, "-Wl,-T,ow.ld", flag.as_str()];
+            if threads == 4 {
+                args.push("padding.o");
+            }
+            let exe = gcc_lld(&dir, source, &args, &format!("ow{}-{threads}", mode.trim_start_matches('-')));
+            let got = stdout_of(&exe);
+            if got != "abcd|CBA\n" {
+                failures.push(format!("{mode} threads={threads}: {got:?}"));
+            }
         }
     }
     assert!(
@@ -134,6 +148,115 @@ int main(void) { putchar('|'); return 0; }
         "OVERWRITE_SECTIONS script: constructors/destructors out of priority order \
          (LLD 23.1.1 prints \"abcd|CBA\"): {failures:?}"
     );
+}
+
+#[test]
+fn lld_overwrite_array_priorities_respect_description_boundaries() {
+    if !have(&["gcc"]) {
+        return;
+    }
+    let dir = scratch("priority-descriptions");
+    let source = r#"#include <stdio.h>
+__attribute__((constructor(300))) static void c300(void) { putchar('c'); }
+__attribute__((constructor(101))) static void c101(void) { putchar('a'); }
+__attribute__((constructor(200))) static void c200(void) { putchar('b'); }
+__attribute__((constructor)) static void cdef(void) { putchar('d'); }
+__attribute__((destructor(200))) static void d200(void) { putchar('B'); }
+__attribute__((destructor(300))) static void d300(void) { putchar('C'); }
+__attribute__((destructor(101))) static void d101(void) { putchar('A'); putchar('\n'); }
+int main(void) { putchar('|'); return 0; }
+"#;
+    for (label, script, expected) in [
+        (
+            "wildcard",
+            "OVERWRITE_SECTIONS { .init_array : { *(.init_array.*) *(.init_array) } .fini_array : { *(.fini_array.*) *(.fini_array) } }",
+            "abcd|CBA\n",
+        ),
+        ("none", "OVERWRITE_SECTIONS { .init_array : { *(SORT_NONE(.init_array.*)) *(.init_array) } }", "abcd|CBA\n"),
+        (
+            "sort",
+            "OVERWRITE_SECTIONS { .init_array : { *(SORT_BY_INIT_PRIORITY(.init_array.*)) *(.init_array) } }",
+            "abcd|CBA\n",
+        ),
+        ("reverse", "OVERWRITE_SECTIONS { .init_array : { *(REVERSE(.init_array.*)) *(.init_array) } }", "abcd|CBA\n"),
+        (
+            "groups",
+            "OVERWRITE_SECTIONS { .init_array : { *(.init_array.00300) *(.init_array.00101) *(.init_array.00200) *(.init_array) } }",
+            "cabd|CBA\n",
+        ),
+        (
+            "insert",
+            "SECTIONS { .init_array : { *(.init_array.*) *(.init_array) } } INSERT BEFORE .fini_array;",
+            "abcd|CBA\n",
+        ),
+        ("assignment", "answer = 1;", "abcd|CBA\n"),
+    ] {
+        std::fs::write(dir.join("control.ld"), script).unwrap();
+        let exe = gcc_lld(&dir, source, &["-no-pie", "-Wl,-T,control.ld"], label);
+        assert_eq!(stdout_of(&exe), expected, "{label}");
+    }
+}
+
+#[test]
+#[cfg(target_arch = "x86_64")]
+fn lld_overwrite_legacy_arrays_keep_crt_sentinels_and_explicit_groups() {
+    if !have(&["gcc", "objcopy"]) {
+        return;
+    }
+    let dir = scratch("legacy-priority");
+    let mut lists = ".text\n.globl _start\n_start: ret\n".to_owned();
+    for prefix in [".ctors", ".dtors"] {
+        for (suffix, value) in [(".65335", 200), (".65434", 101), (".65235", 300), ("", 65535)] {
+            lists.push_str(&format!(".section {prefix}{suffix},\"aw\",@progbits\n.quad {value}\n"));
+        }
+    }
+    for (label, source) in [
+        ("lists", lists),
+        ("crtbegin", ".section .ctors,\"aw\",@progbits\n.quad -1\n.section .dtors,\"aw\",@progbits\n.quad -1\n".into()),
+        ("crtend", ".section .ctors,\"aw\",@progbits\n.quad 0\n.section .dtors,\"aw\",@progbits\n.quad 0\n".into()),
+    ] {
+        std::fs::write(dir.join(format!("{label}.s")), source).unwrap();
+        assert!(
+            Command::new("gcc")
+                .current_dir(&dir)
+                .args(["-c", &format!("{label}.s"), "-o", &format!("{label}.o")])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    for (label, body, expected) in [
+        ("wildcard", "*(.ctors.* .ctors)", [-1i64, 65535, 300, 200, 101, 0]),
+        ("groups", "*(.ctors.65335) *(.ctors.65434) *(.ctors.65235) *(.ctors)", [200, 101, 300, 65535, -1, 0]),
+    ] {
+        let script = format!(
+            "OVERWRITE_SECTIONS {{ .ctors : {{ {body} }} .dtors : {{ {} }} }}",
+            body.replace(".ctors", ".dtors")
+        );
+        std::fs::write(dir.join("control.ld"), script).unwrap();
+        let result = Command::new(bald_bin(&dir).join("ld.lld"))
+            .current_dir(&dir)
+            .env("BALD_CACHE", "0")
+            .args(["lists.o", "crtbegin.o", "crtend.o", "-T", "control.ld", "-o", "legacy.out"])
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{label}: {}", String::from_utf8_lossy(&result.stderr));
+        for section in [".ctors", ".dtors"] {
+            assert!(
+                Command::new("objcopy")
+                    .current_dir(&dir)
+                    .arg(format!("--dump-section={section}=words"))
+                    .arg("legacy.out")
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let bytes = std::fs::read(dir.join("words")).unwrap();
+            let words: Vec<_> =
+                bytes.chunks_exact(8).map(|word| i64::from_le_bytes(word.try_into().unwrap())).collect();
+            assert_eq!(words, expected, "{label} {section}");
+        }
+    }
 }
 
 /// The program's exit status and standard output.

@@ -219,7 +219,7 @@ fn bin_impl<'link, const COMMON: bool, const ROUTING: bool>(
                 rank = ContribRank::named(r)?;
             }
             if (!relocatable || opts.relocatable_merge_sections)
-                && script.is_none_or(|script| !script.owns_addresses())
+                && script.is_none_or(|script| !script.owns_init_priority())
                 && script_place.is_none()
             {
                 let init_name =

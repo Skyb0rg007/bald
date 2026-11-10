@@ -541,9 +541,9 @@ impl<'script, 'link> Walk<'script, 'link> {
                         gnu_text::rank(script.is_none(), naming.lld, in_name)?,
                     ),
                 };
-                // Replacing scripts own priority ordering. INSERT augmentation
-                // leaves unclaimed arrays under the built-in description.
-                let priority = script.is_none_or(|script| !script.owns_addresses())
+                // Replacing scripts own priority ordering. INSERT/LLD OVERWRITE
+                // augmentation leaves unclaimed arrays under the built-in description.
+                let priority = script.is_none_or(|script| !script.owns_init_priority())
                     && placed.is_none()
                     && (matches!(oname, b".init_array" | b".fini_array")
                         || naming.lld && matches!(oname, b".ctors" | b".dtors"));
