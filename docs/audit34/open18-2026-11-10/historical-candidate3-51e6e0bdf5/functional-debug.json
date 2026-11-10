@@ -1,0 +1,45 @@
+{
+  "status": "passed",
+  "profile": "debug",
+  "qualified_source_commit": "51e6e0bdf5266c6bb1234af88fa24b0937ae5246",
+  "binary": "/tmp/r17-candidate3-debug-bald",
+  "binary_sha256": "92492afddaff8d5ea2130f132ef048e86e5ab0d74443f3dfd9775a0179626103",
+  "binary_sha256_before_after_identical": true,
+  "selected_findings_passed": 18,
+  "selected_findings": [
+    "A34-INCRRUN-01",
+    "A34-INCRRUN-02",
+    "A34-INCRRUN-03",
+    "A34-INCRRUN-04",
+    "A34-INCRRUN-05",
+    "A34-INCRRUN-06",
+    "A34-GCCLTORES-02",
+    "A34-GCCLTORES-03",
+    "A34-GCCLTORES-04",
+    "A34-GCCLTORES-05",
+    "A34-GCCLTORES-06",
+    "A34-FIXREGRESS14-01",
+    "A34-LLDINSERT2-02",
+    "A34-TEXTRELRUN-01",
+    "A34-TEXTRELRUN-02",
+    "A34-SCRIPTRUN-05",
+    "aarch64_got_load_of_label_in_far_empty_section_keeps_its_slot",
+    "gnu_section_start_of_empty_orphan_keeps_its_symbol_address"
+  ],
+  "no_skips": true,
+  "preservation_status": "passed",
+  "preservation_expected": 348,
+  "preservation_passed": 348,
+  "known_unchanged_assertions": [
+    "ifunc_binding_aliases_and_slot_order",
+    "lld_raw_symbol_insertion_order",
+    "lld_selected_archive_members_insert_undefined_names_at_load_time"
+  ],
+  "focused_package_tests": 213,
+  "packets": {
+    "/tmp/r17-evidence/candidate3-debug-selected/report.json": "7db7fca1864d3d97ad7ddf9bbd76b49f818dd697e126d5ce6c83b4e3d43539c9",
+    "/tmp/r17-evidence/candidate3-debug-preservation/results.json": "d9cb362f553e28276d565581d17fddee309fca3bda87716cd236a1f528cdd6d1",
+    "/tmp/r17-evidence/candidate3-debug-expanded-final/results.json": "13e7ae5e5ba4feb96c9124062747f08c774b538e351aee58f50f9af960427a5e",
+    "/tmp/r17-evidence/focused-packages-final.log": "7bd753c71c87a2539601bbd0aad4a23fb77523b0bee8adba04078978e6ff4f64"
+  }
+}

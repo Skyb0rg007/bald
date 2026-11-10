@@ -1,5 +1,7 @@
 # Audit 34 (round 17) — FIXREGRESS14: regressions and incomplete repairs after FIXREGRESS13
 
+Current repair status (2026-11-10): FIXREGRESS14-01 is fixed in `cbddef8161ed09687366cd9481ec0475ad531bf4` through the combined batch and concurrent upstream COFF repair; see the [repair and verification report](open18-2026-11-10/README.md). The separately mentioned SCRIPTRUN-05 settling defect is also covered there. Original finding-time observations and counts below remain historical.
+
 Round 17 strict criteria: only (A) run-time divergences, (B) linker
 crashes, (C) output a real consumer misreads, and (D) valid links refused
 are counted. Every probe value was compared individually (exit codes and
@@ -14,7 +16,7 @@ regression.
 
 | ID | Cat | Title | Severity | File:function | Test | Status |
 |----|-----|-------|----------|---------------|------|--------|
-| A34-FIXREGRESS14-01 | A | COFF LTO (lld-link and MinGW ld.lld, `-flto` and `-flto=thin`): two bitcode modules with the same weak default next to a native inline copy. bald keeps the first module's definition and LLD 23 keeps the last, so the program exits 41 where LLD's exits 42, and the reverse when the order is reversed | wrong-output | `bald-pe-lto-support/src/symbols.rs`:`bindings` (`weak_winners` = earliest module) with `bald-pe-driver-lto/src/weak.rs`:`Selection` | `crates/bald/tests/audit34_fixregress14.rs::a34_fixregress14_01_lto_equal_weak_defaults_keep_lld_s_winner_beside_a_native_inline_copy` | failing |
+| A34-FIXREGRESS14-01 | A | COFF LTO (lld-link and MinGW ld.lld, `-flto` and `-flto=thin`): two bitcode modules with the same weak default next to a native inline copy. bald keeps the first module's definition and LLD 23 keeps the last, so the program exits 41 where LLD's exits 42, and the reverse when the order is reversed | wrong-output | `bald-pe-lto-support/src/symbols.rs`:`bindings` (`weak_winners` = earliest module) with `bald-pe-driver-lto/src/weak.rs`:`Selection` | `crates/bald/tests/audit34_fixregress14.rs::a34_fixregress14_01_lto_equal_weak_defaults_keep_lld_s_winner_beside_a_native_inline_copy` | fixed ([verification](open18-2026-11-10/README.md)) |
 
 The test was compiled with rustc 1.99.0 against support crates built in
 this worktree. It was run against `/home/user/bald/target/debug/bald`

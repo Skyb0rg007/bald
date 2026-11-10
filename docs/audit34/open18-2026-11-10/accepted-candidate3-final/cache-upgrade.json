@@ -1,0 +1,345 @@
+{
+  "status": "passed",
+  "selected_finding": "gnu_section_start_of_empty_orphan_keeps_its_symbol_address",
+  "baseline_source": "4b63f534c69696ee53a8a23912b16cf40cb63f68",
+  "baseline_binary_sha256": "547a0757de81a9763159a296c4c1c8d759f5d765e19423bd639936651e3e7845",
+  "input_sha256": {
+    "start.o": "046f8adb482fb5e337e73780d3de12abdba77c0902ecdfe8356893664a408140",
+    "start.s": "46b73f6f80431643e30b5015661c363d4f36269f6ae854a8ecad5d7f3813eae7",
+    "hi.s": "a89d45feb22035ef1bc9c644ef1756ea423ed0c6110dde097c4fb280efea508b",
+    "hi.o": "701a14e727dab20d47702c00a0408d2747717e296d30954a34d8187dafc8cc5a"
+  },
+  "script_sha256": "06516b65fec34c436288eecdb3d979f1157d8327ef524a7d6783b56cb9d0b950",
+  "reference_tool": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty.",
+  "reference_binary_sha256": "d2766988b6a1b1d1518cdc09242e726d1f24e151e16410ada3092b11ffd9081b",
+  "reference_sha256": "ede2255ce1b6135b6aba222e1a885d53cd055f0d277a6580d7207b069e7e4bd9",
+  "reference_exit_status": 0,
+  "reference_elf_projection": {
+    "symbols": {
+      "far": {
+        "value": 536870912,
+        "size": 0,
+        "section": ".text",
+        "bind": 1,
+        "type": 1,
+        "visibility": 0
+      },
+      "farptr": {
+        "value": 4202496,
+        "size": 8,
+        "section": ".data",
+        "bind": 1,
+        "type": 1,
+        "visibility": 0
+      }
+    },
+    "farptr_payload": 536870912,
+    "farptr_offset_in_data": 0,
+    "data_size": 8
+  },
+  "execution": "native x86-64 freestanding; exact symbol and relocated pointer payload oracle",
+  "phases": [
+    {
+      "phase": "candidate-fresh",
+      "binary_sha256": "b61bf8f09b7114115980ed052d5f7db3bf84d04bba7bb08752f1d3bb27a8f490",
+      "argv": [
+        "/tmp/open18-cache-upgrade-candidate3/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "hi.o",
+        "--section-start=.hi=0x20000000",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "0",
+      "output_sha256": "415e1c6ef685295423723e92af2a2e83a5536ecbe0eb34a2bad73333968bb4ad",
+      "null_link_reported": false,
+      "exit_status": 0,
+      "elf_projection": {
+        "symbols": {
+          "far": {
+            "value": 536870912,
+            "size": 0,
+            "section": ".data",
+            "bind": 1,
+            "type": 1,
+            "visibility": 0
+          },
+          "farptr": {
+            "value": 4202496,
+            "size": 8,
+            "section": ".data",
+            "bind": 1,
+            "type": 1,
+            "visibility": 0
+          }
+        },
+        "farptr_payload": 536870912,
+        "farptr_offset_in_data": 0,
+        "data_size": 8
+      },
+      "stats": "bald: fast relink declined: state: the cache is disabled for this link\nbald:  startup:    0.246 ms  x8.69 cpus     732 flt  +  0.0MB (total 0.246 ms)\nbald:   expand:    0.601 ms  x0.58 cpus      27 flt  +  0.0MB (total 0.847 ms)\nbald:      lto:    0.052 ms  x1.00 cpus      10 flt  +  0.0MB (total 0.899 ms)\nbald:    parse:    0.015 ms  x0.98 cpus       1 flt  +  0.0MB (total 0.914 ms)\nbald:  extract:    0.029 ms  x1.02 cpus       6 flt  +  0.0MB (total 0.943 ms)\nbald:  resolve:    0.103 ms  x1.00 cpus      24 flt  +  0.0MB (total 1.046 ms)\nbald:       gc:    0.025 ms  x0.99 cpus       4 flt  +  0.0MB (total 1.071 ms)\nbald:   layout:    0.319 ms  x1.00 cpus      81 flt  +  0.0MB (total 1.390 ms)\nbald: compress-debug:    0.024 ms  x0.98 cpus       2 flt  +  0.0MB (total 1.415 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.166 ms  x1.00 cpus      19 flt  +  0.0MB (total 1.581 ms)\n",
+      "cache_files": {},
+      "preserved_image": "/tmp/open18-cache-upgrade-candidate3/images/candidate-fresh"
+    },
+    {
+      "phase": "baseline-seeds-wrong-output",
+      "binary_sha256": "547a0757de81a9763159a296c4c1c8d759f5d765e19423bd639936651e3e7845",
+      "argv": [
+        "/tmp/open18-cache-upgrade-candidate3/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "hi.o",
+        "--section-start=.hi=0x20000000",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/tmp/open18-cache-upgrade-candidate3/cache",
+      "output_sha256": "0c3e8fe88b2df6d3fb1939186b2c40dc71eecd34156d593b817f7855e74ac0ef",
+      "null_link_reported": false,
+      "exit_status": 1,
+      "elf_projection": {
+        "symbols": {
+          "far": {
+            "value": 0,
+            "size": 0,
+            "section": ".text",
+            "bind": 1,
+            "type": 1,
+            "visibility": 0
+          },
+          "farptr": {
+            "value": 4202496,
+            "size": 8,
+            "section": ".data",
+            "bind": 1,
+            "type": 1,
+            "visibility": 0
+          }
+        },
+        "farptr_payload": 0,
+        "farptr_offset_in_data": 0,
+        "data_size": 8
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    0.563 ms  x5.15 cpus     766 flt  +  0.0MB (total 0.563 ms)\nbald:   expand:    0.332 ms  x1.00 cpus      19 flt  +  0.0MB (total 0.896 ms)\nbald:      lto:    0.069 ms  x1.00 cpus      10 flt  +  0.0MB (total 0.965 ms)\nbald:    parse:    0.019 ms  x1.00 cpus       2 flt  +  0.0MB (total 0.984 ms)\nbald:  extract:    0.038 ms  x1.03 cpus       7 flt  +  0.0MB (total 1.021 ms)\nbald:  resolve:    0.218 ms  x1.09 cpus      33 flt  +  0.0MB (total 1.239 ms)\nbald:       gc:    0.081 ms  x0.76 cpus       5 flt  +  0.0MB (total 1.320 ms)\nbald:   layout:    0.567 ms  x1.00 cpus     110 flt  +  0.0MB (total 1.887 ms)\nbald: compress-debug:    0.024 ms  x0.97 cpus       2 flt  +  0.0MB (total 1.910 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.234 ms  x1.00 cpus      36 flt  +  0.0MB (total 2.144 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "8bbbf20f276aef0aff70c997349e831bfdc13eedc44cf9840deceb6d0f31588b",
+          "size": 9504
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "a861d5d753be35cc9e52693237df23abe3ac854bcfe0b4d23f467b02c01250a4",
+          "size": 763
+        }
+      },
+      "preserved_image": "/tmp/open18-cache-upgrade-candidate3/images/baseline-seeds-wrong-output"
+    },
+    {
+      "phase": "baseline-null-reuses-wrong-output",
+      "binary_sha256": "547a0757de81a9763159a296c4c1c8d759f5d765e19423bd639936651e3e7845",
+      "argv": [
+        "/tmp/open18-cache-upgrade-candidate3/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "hi.o",
+        "--section-start=.hi=0x20000000",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/tmp/open18-cache-upgrade-candidate3/cache",
+      "output_sha256": "0c3e8fe88b2df6d3fb1939186b2c40dc71eecd34156d593b817f7855e74ac0ef",
+      "null_link_reported": true,
+      "exit_status": 1,
+      "elf_projection": {
+        "symbols": {
+          "far": {
+            "value": 0,
+            "size": 0,
+            "section": ".text",
+            "bind": 1,
+            "type": 1,
+            "visibility": 0
+          },
+          "farptr": {
+            "value": 4202496,
+            "size": 8,
+            "section": ".data",
+            "bind": 1,
+            "type": 1,
+            "visibility": 0
+          }
+        },
+        "farptr_payload": 0,
+        "farptr_offset_in_data": 0,
+        "data_size": 8
+      },
+      "stats": "bald: null-link:    0.660 ms  x4.21 cpus     760 flt  +  0.0MB (total 0.660 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "209a51bc96bf97a1eeedd1fa429caacf94183bc71c34fb98eeb7143178a3e1b1",
+          "size": 9504
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "a861d5d753be35cc9e52693237df23abe3ac854bcfe0b4d23f467b02c01250a4",
+          "size": 763
+        }
+      },
+      "preserved_image": "/tmp/open18-cache-upgrade-candidate3/images/baseline-null-reuses-wrong-output"
+    },
+    {
+      "phase": "candidate-unforced-rebuild",
+      "binary_sha256": "b61bf8f09b7114115980ed052d5f7db3bf84d04bba7bb08752f1d3bb27a8f490",
+      "argv": [
+        "/tmp/open18-cache-upgrade-candidate3/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "hi.o",
+        "--section-start=.hi=0x20000000",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/tmp/open18-cache-upgrade-candidate3/cache",
+      "output_sha256": "415e1c6ef685295423723e92af2a2e83a5536ecbe0eb34a2bad73333968bb4ad",
+      "null_link_reported": false,
+      "exit_status": 0,
+      "elf_projection": {
+        "symbols": {
+          "far": {
+            "value": 536870912,
+            "size": 0,
+            "section": ".data",
+            "bind": 1,
+            "type": 1,
+            "visibility": 0
+          },
+          "farptr": {
+            "value": 4202496,
+            "size": 8,
+            "section": ".data",
+            "bind": 1,
+            "type": 1,
+            "visibility": 0
+          }
+        },
+        "farptr_payload": 536870912,
+        "farptr_offset_in_data": 0,
+        "data_size": 8
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    0.442 ms  x5.58 cpus     754 flt  +  0.0MB (total 0.442 ms)\nbald:   expand:    0.297 ms  x1.00 cpus      15 flt  +  0.0MB (total 0.739 ms)\nbald:      lto:    0.043 ms  x1.01 cpus       9 flt  +  0.0MB (total 0.782 ms)\nbald:    parse:    0.024 ms  x0.99 cpus       1 flt  +  0.0MB (total 0.806 ms)\nbald:  extract:    0.029 ms  x1.05 cpus       7 flt  +  0.0MB (total 0.835 ms)\nbald:  resolve:    0.100 ms  x0.99 cpus      26 flt  +  0.0MB (total 0.934 ms)\nbald:       gc:    0.024 ms  x1.02 cpus       4 flt  +  0.0MB (total 0.959 ms)\nbald:   layout:    0.413 ms  x1.00 cpus      85 flt  +  0.0MB (total 1.372 ms)\nbald: compress-debug:    0.024 ms  x1.01 cpus       2 flt  +  0.0MB (total 1.396 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.193 ms  x0.94 cpus      22 flt  +  0.0MB (total 1.589 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "c37ce21ffe98270d1aaad4a81c0caaf3365f493b14411d230f01b6bb79094913",
+          "size": 9504
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "7715da2a56430c63b4218e8daf09a76ce02a55953877fb2c4b6f39e97c27f3a5",
+          "size": 763
+        }
+      },
+      "preserved_image": "/tmp/open18-cache-upgrade-candidate3/images/candidate-unforced-rebuild"
+    },
+    {
+      "phase": "candidate-null-reuses-corrected-output",
+      "binary_sha256": "b61bf8f09b7114115980ed052d5f7db3bf84d04bba7bb08752f1d3bb27a8f490",
+      "argv": [
+        "/tmp/open18-cache-upgrade-candidate3/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "hi.o",
+        "--section-start=.hi=0x20000000",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/tmp/open18-cache-upgrade-candidate3/cache",
+      "output_sha256": "415e1c6ef685295423723e92af2a2e83a5536ecbe0eb34a2bad73333968bb4ad",
+      "null_link_reported": true,
+      "exit_status": 0,
+      "elf_projection": {
+        "symbols": {
+          "far": {
+            "value": 536870912,
+            "size": 0,
+            "section": ".data",
+            "bind": 1,
+            "type": 1,
+            "visibility": 0
+          },
+          "farptr": {
+            "value": 4202496,
+            "size": 8,
+            "section": ".data",
+            "bind": 1,
+            "type": 1,
+            "visibility": 0
+          }
+        },
+        "farptr_payload": 536870912,
+        "farptr_offset_in_data": 0,
+        "data_size": 8
+      },
+      "stats": "bald: null-link:    0.453 ms  x39.69 cpus     747 flt  +  0.0MB (total 0.453 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "9f2d85457c4a659d2577f23a4a7c348ce913480e98ceb9333349537cabaa8df4",
+          "size": 9504
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "7715da2a56430c63b4218e8daf09a76ce02a55953877fb2c4b6f39e97c27f3a5",
+          "size": 763
+        }
+      },
+      "preserved_image": "/tmp/open18-cache-upgrade-candidate3/images/candidate-null-reuses-corrected-output"
+    }
+  ],
+  "instrumented": false,
+  "required_acceptance_exit_statuses": [
+    0,
+    1,
+    1,
+    0,
+    0
+  ],
+  "required_acceptance_null_reuse": [
+    false,
+    false,
+    true,
+    false,
+    true
+  ],
+  "baseline_finding_reproduced": true,
+  "old_and_new_cache_shards_preserved_per_phase": true,
+  "all_retained_cache_snapshot_sizes_and_hashes_verified_at_end": true,
+  "boundary": "Same fixture bytes/driver/argv/output/cache path in every phase. No cache deletion, forced relink or mutation between upgrades. Binary identity and namespace guards may both reject stale proofs; no salt-only cause claim. Outside43 performance counters.",
+  "recorded_utc": "2026-11-10T17:52:06.736796+00:00",
+  "qualified_source_commit": "51e6e0bdf5266c6bb1234af88fa24b0937ae5246",
+  "candidate_binary_sha256": "b61bf8f09b7114115980ed052d5f7db3bf84d04bba7bb08752f1d3bb27a8f490",
+  "source_guards_verified_at_start_and_end": true,
+  "candidate_finding_fixed": true,
+  "stale_cache_rejected": true,
+  "corrected_null_reuse_verified": true
+}

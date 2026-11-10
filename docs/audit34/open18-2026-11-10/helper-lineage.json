@@ -1,0 +1,110 @@
+{
+  "status": "initial preparation; final hashes must be captured at root freeze",
+  "inherited_report": "docs/audit34/round14-2026-11-10",
+  "helpers": {
+    "prepare-candidate-build.py": {
+      "inherited_sha256": "0ca09e060e7b4d5548f60c0edb2141790b5020ae19e621bf020e740eddfc7811",
+      "prepared_sha256": "f9e72da1034690be97a8e43d6a0c8f52c5a34eb035a0a5c2f68963bc2ed5d568"
+    },
+    "capture-candidate-build.py": {
+      "inherited_sha256": "16a71e8d79aa311b50cf4c83afdbf63db1c60b5375ff549d2864915c2757e915",
+      "prepared_sha256": "16a71e8d79aa311b50cf4c83afdbf63db1c60b5375ff549d2864915c2757e915"
+    },
+    "measure.py": {
+      "inherited_sha256": "b75ef220cb9c21072384afa34c1897bc92898976427de3f2ba5712ef02efdf8a",
+      "prepared_sha256": "bf75b54fbf4234017d993876a0e2430758c2a358b726399b9b46bf1f0e0947d3"
+    },
+    "run-extra-archive.py": {
+      "inherited_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "prepared_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34"
+    },
+    "run-loong-got.py": {
+      "inherited_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "prepared_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64"
+    },
+    "elf_oracles.py": {
+      "inherited_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "prepared_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c"
+    },
+    "macho_oracles.py": {
+      "inherited_sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "prepared_sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9"
+    },
+    "loong_got_oracle.py": {
+      "inherited_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "prepared_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2"
+    },
+    "lto_oracle.py": {
+      "inherited_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "prepared_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e"
+    },
+    "run-packet.py": {
+      "inherited_sha256": "1ca1ed8b8b753919e820fdc4764adee08d55d4e9d6e6df78badf1996a7a96243",
+      "prepared_sha256": "1ca1ed8b8b753919e820fdc4764adee08d55d4e9d6e6df78badf1996a7a96243"
+    },
+    "verify-publication.py": {
+      "inherited_sha256": "d40e2e27792eced7deb69c43bcb42facaee2fa20ac23e8c06cdbb921266a2dae",
+      "prepared_sha256": "d40e2e27792eced7deb69c43bcb42facaee2fa20ac23e8c06cdbb921266a2dae"
+    },
+    "baseline-supplemental-preflight.py": {
+      "inherited_sha256": "bed80c90387250f16e7dd5490fed7e9dc140e3b30c3da6e1f862faccc124ff2c",
+      "prepared_sha256": "d112e44c1d70b6f99436c0c00e6684536f069340879fac5c79d97a0e68935b07"
+    },
+    "cross_version_cache.py": {
+      "inherited_sha256": "b0ab35c6422e5b65594278f132d91f48737919a3ee732f7582119a723bd987a6",
+      "prepared_sha256": "b0ab35c6422e5b65594278f132d91f48737919a3ee732f7582119a723bd987a6"
+    },
+    "bounded-run.py": {
+      "inherited_sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "prepared_sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c"
+    },
+    "capture-d112-baseline.py": {
+      "inherited_sha256": "619291d3e553822f7604bf4d1c91aa5be9ee3bd34c7003bb2ce4575ad8b3b0ff",
+      "prepared_sha256": "4779a62f1c7024b6e27ceb68fbb257760d570b87c27a624eec46f398498e73a0"
+    },
+    "baseline-d112-supplemental-preflight.py": {
+      "inherited_sha256": "da7467ed7efa15e9cbd2a4a9e8c10d42220169e0114ef1a9c69d6cdb59680df9",
+      "prepared_sha256": "0c55497e1ccdde1c737e276b936d8cdc7da06dcc33319a3f43ac72b8d10b8dcc"
+    },
+    "finalize-d112-preflight.py": {
+      "inherited_sha256": "5ab2c8bc620edd6815d8ee4e561dbcd9dca17ad0f71e64e7a23792e80f7833a5",
+      "prepared_sha256": "c61eda6ce3afd288c89cb81e30c9f6f5270dad647afa97ec28fda9fddc027d07"
+    },
+    "run-performance-qualification.py": {
+      "inherited_sha256": "c0982ff4d69de7a740a996aed1cf50dad2a260098f4a8e406f8ee73642f09930",
+      "prepared_sha256": "6bfcfe29e58d1f600114f394b41ed523845cecae1c586a9ca5892b1417644145"
+    },
+    "archive-performance-attempt.py": {
+      "inherited_sha256": "2697d9741dc66605366333c09869e8f9678c6b4cd6c97316421e7582c174b996",
+      "prepared_sha256": "4cb1322fba3cb62830eb6a35f9ec0e16de86d7c1bb04ac9f62d6ef3554156109"
+    },
+    "future-e155-migration/migrate-icf-proof.py": {
+      "inherited_sha256": "2460232f372444fcf581426ed300ad0e29ad795de3e7106d2e153eb62af19483",
+      "prepared_sha256": "2460232f372444fcf581426ed300ad0e29ad795de3e7106d2e153eb62af19483"
+    },
+    "capture-e155-baseline.py": {
+      "inherited_sha256": "4c7ee6269e11fb9819ed96848a118be2f72ac49f87fc4c5cb4b1370839dfa1ac",
+      "prepared_sha256": "d5a2bf7c882232a6af8514124098533f1a24f8869d3974a2d28cc8a35f18ae3f"
+    },
+    "baseline-e155-supplemental-preflight.py": {
+      "inherited_sha256": "3ae56ff77c39e23bc01ec8617de2c63806157fca0daa91ca1132721eecd6ec06",
+      "prepared_sha256": "a7d2d2e9417be157c700cafe045bca38f3d7786ee7f4d86f6c7275fd9c56dd92"
+    },
+    "finalize-e155-preflight.py": {
+      "inherited_sha256": "68ed83bbfd77b1264fd581e02e619f78c018ac142fd2e74fc2e375e5d60fc35e",
+      "prepared_sha256": "55b63c749655739004c3edfe9170950c59d684475057558eee061be69b9d92ed"
+    },
+    "capture-upstream-baseline.py": {
+      "inherited_sha256": "fe42ff82c3b0ec55b265cb5c1d4660d263543452e0859441c2fbb9055fa46373",
+      "prepared_sha256": "c37fc07a6f0473f7d90d8a4bb0b67423d1d89aa62e6c668b66315331a2a522a1"
+    },
+    "baseline-tagged-supplemental-preflight.py": {
+      "inherited_sha256": "e958f38e7021274cf410cca359c8e50a2782f5f51cff29fa721cd9318f6758ec",
+      "prepared_sha256": "2a0337104782198aa66dd5983cc6bc143394ed9974cf3f10783a790fc2d7072b"
+    },
+    "finalize-upstream-preflight.py": {
+      "inherited_sha256": "602f5f9755c3f50ca4793f15de58f9c2f3546290c8e153f8ea8ef54337d25743",
+      "prepared_sha256": "7ce5027485e68ff52be4a7d45657ed51a0cef8134aac27d4dec3e1081ecf4de7"
+    }
+  }
+}

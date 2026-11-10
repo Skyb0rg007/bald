@@ -1,0 +1,82 @@
+{
+  "status": "passed",
+  "source": "51e6e0bdf5266c6bb1234af88fa24b0937ae5246",
+  "candidate": "/tmp/r17-candidate3-debug-bald",
+  "candidate_sha256": "92492afddaff8d5ea2130f132ef048e86e5ab0d74443f3dfd9775a0179626103",
+  "runtime_executions": 132,
+  "independently_checked_images": 198,
+  "matrices": [
+    {
+      "directory": "prefix-positive-final",
+      "status": "passed",
+      "commands": 151,
+      "runtime_executions": 36,
+      "images_checked": 54,
+      "gnu_hash_lookups": 60,
+      "sysv_hash_lookups": 66,
+      "named_load_bias_anchors": 9
+    },
+    {
+      "directory": "prefix-register-final",
+      "status": "passed",
+      "commands": 51,
+      "runtime_executions": 12,
+      "images_checked": 18,
+      "gnu_hash_lookups": 20,
+      "sysv_hash_lookups": 22,
+      "named_load_bias_anchors": 3
+    },
+    {
+      "directory": "prefix-copyalias7",
+      "status": "passed",
+      "commands": 44,
+      "runtime_executions": 12,
+      "images_checked": 18,
+      "gnu_hash_lookups": 28,
+      "sysv_hash_lookups": 34,
+      "named_load_bias_anchors": 9
+    },
+    {
+      "directory": "prefix-copyalias-large-final",
+      "status": "passed",
+      "commands": 44,
+      "runtime_executions": 12,
+      "images_checked": 18,
+      "gnu_hash_lookups": 32828,
+      "sysv_hash_lookups": 32834,
+      "named_load_bias_anchors": 9
+    },
+    {
+      "directory": "prefix-collision-final",
+      "status": "passed",
+      "commands": 151,
+      "runtime_executions": 36,
+      "images_checked": 54,
+      "gnu_hash_lookups": 60,
+      "sysv_hash_lookups": 66,
+      "named_load_bias_anchors": 9
+    },
+    {
+      "directory": "prefix-copyalias-weak-final",
+      "status": "passed",
+      "commands": 44,
+      "runtime_executions": 12,
+      "images_checked": 18,
+      "gnu_hash_lookups": 36,
+      "sysv_hash_lookups": 42,
+      "named_load_bias_anchors": 9
+    },
+    {
+      "directory": "prefix-copyalias-weak-large-final",
+      "status": "passed",
+      "commands": 44,
+      "runtime_executions": 12,
+      "images_checked": 18,
+      "gnu_hash_lookups": 32836,
+      "sysv_hash_lookups": 32842,
+      "named_load_bias_anchors": 9
+    }
+  ],
+  "skips": 0,
+  "static_spelling_boundary": "The weak COPY alias large-table fixture exposes a preexisting static .symtab version-spelling issue, reproduced byte-for-byte on the fixed4b63 baseline. Dynamic symbol/version/hash and runtime assertions all pass; this proof does not claim the static spelling repaired. See prefix-static-spelling-baseline/result.json."
+}

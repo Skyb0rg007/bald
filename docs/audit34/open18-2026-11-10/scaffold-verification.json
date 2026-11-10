@@ -1,0 +1,16 @@
+{
+  "status": "prepared scaffold verified; not functional/performance acceptance",
+  "selected_count": 18,
+  "inherited_helper_count": 26,
+  "current_helper_count": 27,
+  "identical_workload_count": 43,
+  "same_input_hash_declarations": true,
+  "same_measurement_policy": true,
+  "same_correctness_policy_and_oracles": true,
+  "four_oracle_helpers_and_coff_metadata_byte_identical": true,
+  "all_current_declared_helper_hashes_match": true,
+  "python_AST_validation": "passed",
+  "queue_only_smoke": "passed; no output namespace created, no subprocess commands or counters executed",
+  "plan_frozen": false,
+  "old_report_changed": false
+}

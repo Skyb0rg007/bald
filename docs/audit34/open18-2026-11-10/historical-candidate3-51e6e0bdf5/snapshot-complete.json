@@ -1,0 +1,62 @@
+{
+  "status": "complete verified accepted historical snapshot; safe for root to prepare new qualification metadata",
+  "qualified_source_commit": "51e6e0bdf5266c6bb1234af88fa24b0937ae5246",
+  "frozen_helpers": 35,
+  "frozen_metadata": 14,
+  "declared_fixture_files": 404,
+  "all_required_source_metadata_gate_and_fixture_bytes_verified": true,
+  "context_files": 523,
+  "context_manifest": "context/logical-manifest.json",
+  "context_manifest_sha256": "9e3cc993441f6407527bca4d15677aebef6b4294bb780d47e5f398335bd77401",
+  "context_shards": [
+    {
+      "path": "functional-000.tar.gz",
+      "size": 1583991,
+      "sha256": "4c6961248baba26512586a4da0972fd59ff241b55657d18191c76c3a5b855a6a",
+      "members": 199,
+      "all_members_stream_verified": true
+    },
+    {
+      "path": "functional-001.tar.gz",
+      "size": 957074,
+      "sha256": "1e38294707f51acbf637883b4b40f910146e7ed7fcc3dd173b3bae7facbe14aa",
+      "members": 310,
+      "all_members_stream_verified": true
+    },
+    {
+      "path": "functional-002.tar.gz",
+      "size": 76103,
+      "sha256": "e861cbdf107ccb9ad84c97df3e8377c7e56ceef9eab487d99441a637463ca7f2",
+      "members": 14,
+      "all_members_stream_verified": true
+    }
+  ],
+  "context_compressed_bytes": 2617168,
+  "shared_raw_shards_manifest": "shared-raw-shards.json",
+  "shared_raw_shards_manifest_sha256": "5ff61fa51a52b0268ef7656d646ba7ef03ea710d0d500809f51a8ec7d2f2f8a9",
+  "shared_raw_shards": 39,
+  "shared_compressed_bytes": 34171890,
+  "shared_raw_bytes_not_duplicated": true,
+  "all_shared_raw_shard_hashes_reverified": true,
+  "flat_readable_files": {
+    "scope.json": "6df7ea41caf31df89b590dd6ec986296cebc9633832dab08ad7663fecb1c05fc",
+    "baseline-build-receipt.json": "356be416e02451a620b526663c7c9f6f360775d75e761077cfcfb39397e49949",
+    "candidate-build-receipt.json": "3ef4b7e04dc1b01eb5179163c39ae675c131c07e7afc23621558ec035b5d0133",
+    "performance-plan.json": "9725f1f985a9adaf9eac568eabd2068d5d29ed473151c62d46021ce7074a3886",
+    "performance-results.json": "493288150166e1b8005a45e88c82ce13b4b0876b7fcd040b27837b56e2ebc618",
+    "all45-performance-results.json": "b8111c912c19f17373add685d4358e90eca15f370be449dd8db4f6ccb68473fd",
+    "incremental-performance-results.json": "59422005ac44831f05c4d179d9f1d8edb69c73f36457c19e9a8797525a46f9f5",
+    "common-archive-performance-results.json": "ed5ec72409aa747513ef00e1d58a1938a56898151f51447ac80e98f3b705bb65",
+    "validation-summary.json": "d82166f7f319c4afa2b9f507f1e397eadd47300ea75aa3e2c1a06c3c0635ccd8",
+    "functional-debug.json": "686e64b60c63e51ab876d3baa4dcf8f2b5cb368616347608a2e38913eab9ec1e",
+    "functional-optimized.json": "446c34d912be0a54987534a6a3a3367787561b89deb81741c0be55c1a1572971",
+    "evidence-index.json": "d45a90b6354c1a101e1ef895b0ef25b31193fc8ee05538649e307a07865d1573"
+  },
+  "accepted_report_sha256": "3be5c384aa965ada295ad526cb8ccd17a3aa352ae2c33d0d38ed6d39ea5c3011",
+  "accepted_performance_controls": 45,
+  "maximum_increase_percent": 0.5021709727179635,
+  "collected_callgrind_traces": 270,
+  "CLI_or_SDK_binaries_copied": false,
+  "original_frozen_files_overwritten": false,
+  "recorded_utc": "2026-11-10T18:58:38.817383+00:00"
+}

@@ -1,0 +1,45 @@
+{
+  "status": "passed source integration and targeted runtime checks",
+  "qualified_performance_commit": "cbddef8161ed09687366cd9481ec0475ad531bf4",
+  "published_code_commit": "2fa72bcbbde20eebefa74a4ed44965ca562ee9e0",
+  "observed_upstream": "e48c2b4eb083a035cc818c9786efe48ef2a7a26b",
+  "qualified_is_ancestor": true,
+  "repair_paths_unchanged": {
+    "crates/bald-elf-replace-dynsym/src/arena.rs": "de99857e07eaa8513189f1183e8c0281b9827bda3766b503c30a094cfae66219",
+    "crates/bald-elf-replace-dynsym/src/lib.rs": "1b3dbbdfc7e48adee30cd65820d14cbee2711dea54d8a8d7383063ef303dc48b",
+    "crates/bald-elf-replace-headers/src/lib.rs": "899ffef78862cb3bf38cc43ae6c2dfa03e1d0f9427c50d1b760ccddb524d1d4b",
+    "crates/bald-elf-replace-relink/src/lib.rs": "4ced4c2f511af298b40e727a99369d3072dd18d3107a59d0661eeb8dc9c57647",
+    "crates/bald-elf-replace-state/src/lib.rs": "ab60c9136e35b5b623546dac7f9fcea2dbab9ccb94c86286b99f42704be58982",
+    "crates/bald-elf-replace/src/layout.rs": "1b06db4f20d7ecfd414406e1ba84913d0ad3b7392989a99062586a2cb7c14ab1",
+    "crates/bald-elf-replace/src/lib.rs": "d669257f2cbf21b2d3f3e392f6648e1abb1af774e28c24d91dd055c49c0ac0b0",
+    "crates/bald-input-cache-io/src/namespace.rs": "04dd384165044598666c5ed0c2e0d702bec713b8fa19d1774cd7521eaa63f1c0",
+    "crates/bald-layout-assign-addresses/src/insert.rs": "5b563cea1252ecb0f7b2c50b5e1b8180b6e45dfa1342209cbc1ed173cd40796c",
+    "crates/bald-layout-assign-addresses/src/lib.rs": "ed61796ced64049b6caff46b18474e3822e01125b10f8507cd6d4eb527f2e608",
+    "crates/bald-layout-builtin-reuse/src/lib.rs": "14756c6c4d7a3636f4c63642702f144f0c192991718ac438fcf7bd745ea50f56",
+    "crates/bald-layout-default-queries/src/lib.rs": "b5f24fee131a8f9ab3d27cea0806a2d24fa0017283c0fcce2a482ecfc8e2ba0a",
+    "crates/bald-layout-default-queries/src/tests.rs": "679a827bf8d3e4b52a11a800d6a9e49bfdbdf325e38d6f0c992d88542fcf0f08"
+  },
+  "postqualification_production_changes": {
+    "Cargo.lock": "afd8cba93fa8bef43afbac9f8948709b034a46df380eee85b608095e1e6d0e6a",
+    "crates/bald-layout-retain/Cargo.toml": "e9154b7774115d0c0d8f90d1868fa8f40bcad8a5a7e1c031d31c5cc628ea220f",
+    "crates/bald-layout-retain/src/lib.rs": "f1693f2630ca221618d40427b3b86ad967faec3cd1611cdb1987dd63d8709453",
+    "crates/bald-layout/src/lib.rs": "b88a86f84a982b2c0f12552bf4b39a4250cdb6c729f42bdc7854162348963608"
+  },
+  "postqualification_changes_identical_to_upstream": true,
+  "classification_helper_sha256": "9847f99c381b31d9fb300a84395cd85e7a72e3a93bbd4f15f2be3c704858cafd",
+  "performance_scope": "All45 comparisons qualify cbddef8161, before the independent upstream EH settling-copy optimization. No performance claim is extended to unmeasured later source.",
+  "all18_published_debug_checks": {
+    "status": "passed",
+    "report": "published-integration-debug.json",
+    "sha256": "85cbc9787d9a8020f736ece17924b72856ac4716251cecb8293fea1aa420852b",
+    "count": 18,
+    "no_skips": true,
+    "binary_sha256": "c10b9dabfaaa3b63b10c1ce716ed2602cd3009c7b0e5e46d183aae28baaff21c"
+  },
+  "eh_policy_checks": {
+    "status": "passed",
+    "test_count": 15,
+    "returncode": 0,
+    "log_sha256": "9f08325d39d72ec09c30f4a1d2c8dfc721947c54efb50b87b449de04b7f07326"
+  }
+}

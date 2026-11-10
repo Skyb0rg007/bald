@@ -1,0 +1,562 @@
+{
+  "status": "diagnostic-passed",
+  "purpose": "Neutral GNU LLVMgold cold link exercises prevailing-IR sparse TLS provenance facts for512 exported noinline definitions and one same-TU defined/used TLS object. This is not the failing LTO02 multipart fixture.",
+  "qualified_source_commit": "cbddef8161ed09687366cd9481ec0475ad531bf4",
+  "baseline_source": "4b63f534c69696ee53a8a23912b16cf40cb63f68",
+  "shape": {
+    "exported_noinline_functions": 512,
+    "TLS_definitions": 1,
+    "TLS_used_same_TU": true,
+    "bitcode_TUs": 1,
+    "plugin_jobs": 1
+  },
+  "binary_sha256": {
+    "baseline": "547a0757de81a9763159a296c4c1c8d759f5d765e19423bd639936651e3e7845",
+    "candidate": "c0623748ea79f0f690e30995269c8ffc25225f10eadb0d99f00406881f10714b"
+  },
+  "input_receipt": {
+    "status": "Freshupstream uninstrumented baseline validated; no counters/candidate acceptance",
+    "purpose": "Neutral GNU LLVMgold cold link exercises prevailing-IR sparse TLS provenance facts for512 exported noinline definitions and one same-TU defined/used TLS object. This is not the failing LTO02 multipart fixture.",
+    "baseline_source": "4b63f534c69696ee53a8a23912b16cf40cb63f68",
+    "baseline": "/tmp/r17-baseline-4b63-optimized-bald",
+    "baseline_sha256": "547a0757de81a9763159a296c4c1c8d759f5d765e19423bd639936651e3e7845",
+    "head": "cbddef8161ed09687366cd9481ec0475ad531bf4",
+    "production_file_sha256": {
+      "Cargo.lock": "244561f22b469156dd27f4ba3a5f514b3773ce8563656710b665182a3ed343b3",
+      "crates/bald-code-addresses/src/lib.rs": "648cd4e6ade5ca5e95ef3bb32fdab92049806a88b7fb46d209b0c9c169d35b1c",
+      "crates/bald-code-addresses/src/tests.rs": "989e9f5e32063d7c5433b0d4d85b15f0fd0e8c79ee701d802852bbf86099e20d",
+      "crates/bald-coff/src/lib.rs": "606169ed5f4a79013df0d44a90fdc2a4a86c548bdd489c6403ad9dffe150865e",
+      "crates/bald-dso-selection-policy/Cargo.toml": "579d952b03d739ec30c522a0df06aafb04791c5d235c9779ffe92d3bd88655fc",
+      "crates/bald-dso-selection-policy/src/lib.rs": "e458f087c53ffde67e4f2dd058b3580e1d722403c8b6b929d1ebc9e74f4926cc",
+      "crates/bald-dynamic/src/lib.rs": "a4f20c450fd12d7543076bb7283876e76beb32cbf11f3f3a746701dd79598ebf",
+      "crates/bald-elf-finish-resolution/src/resolution.rs": "b8f466c9f4bc3e1d45b060cc7679459348a102b7f55b43b6ad6ffdd2506ada87",
+      "crates/bald-elf-provide-facts/src/lib.rs": "e9038246e152ed698ff737620a73cb88a185f21952d08bba300c2426ded90ce8",
+      "crates/bald-elf-replace-complete/Cargo.toml": "53269cd9b9ccfa4501020b86ad57e78387a86f7f8af0bc0a71f9c05c39ca17af",
+      "crates/bald-elf-replace-complete/src/lib.rs": "765fc66590603197f2645e2161d14ae9f055ea142ceea9b662b6bbd58cf1ca3f",
+      "crates/bald-elf-replace-complete/src/weak.rs": "38c2fb79a7f6d7de3dd3e0208bd3139b53b2aca79bc7da1f27f73eb5fbe27522",
+      "crates/bald-elf-replace-debug/src/lib.rs": "cbf916f5e1dede08c02c59c12ad35ac1d2d0da907fba9be22826c7fccf57a080",
+      "crates/bald-elf-replace-debug/src/rewrite.rs": "e8c501970fbcb0a194f2575c7d9cb71e4646aefc35f1c91b40287adb0500523f",
+      "crates/bald-elf-replace-dynsym/Cargo.toml": "20796e4a1a2ff47090b7c4978cf320aa9f7978f741b9db477345777a0ebc9bcb",
+      "crates/bald-elf-replace-dynsym/src/arena.rs": "de99857e07eaa8513189f1183e8c0281b9827bda3766b503c30a094cfae66219",
+      "crates/bald-elf-replace-dynsym/src/hash.rs": "301999a1a0f32b220421ca322c044b29c2487c7f23cb2c1d388ff7e62a26274c",
+      "crates/bald-elf-replace-dynsym/src/imports.rs": "b6b21d904f5fcc879a7bb244c488cec0504c51d08e32aa6ead72e727a062f32a",
+      "crates/bald-elf-replace-dynsym/src/lib.rs": "1b3dbbdfc7e48adee30cd65820d14cbee2711dea54d8a8d7383063ef303dc48b",
+      "crates/bald-elf-replace-elf/src/lib.rs": "c565fd22d89dbf7be854ec8426b1a35ce07efa0837e616e141a64d60647ca108",
+      "crates/bald-elf-replace-headers/src/lib.rs": "899ffef78862cb3bf38cc43ae6c2dfa03e1d0f9427c50d1b760ccddb524d1d4b",
+      "crates/bald-elf-replace-image/src/lib.rs": "f65dbc52e843114cc702c3d0877ae77cd7c5d5175211ac99be8f633ade48c674",
+      "crates/bald-elf-replace-image/src/tests.rs": "fcae890807ac72ded9d6c8de9a1d736bb9b5e68872810b1c6074a8af9bd7146a",
+      "crates/bald-elf-replace-imports/src/lib.rs": "7aea312e4fddc84282893ee4c7aab84c260458babdbf3f4767b664d0c01062fb",
+      "crates/bald-elf-replace-inputs/Cargo.toml": "46f502c359d10cc44e9d19f76ce974339a70d23b0d0508ad89494e8a07c7dc5d",
+      "crates/bald-elf-replace-inputs/src/dso.rs": "aa0d6851689a49be31d7027d32939b0905eab8b74f044d95cfb16814d3aafdf6",
+      "crates/bald-elf-replace-inputs/src/lib.rs": "5c26d6aa962cb58cc79d8c1983d66e13bc3f7747a51ba1d0813b60cce203eea7",
+      "crates/bald-elf-replace-inputs/src/live.rs": "0103e0d36cbdaa2f70578fcc3dc7d95e098b19699a1a3e10bc798f8286e50323",
+      "crates/bald-elf-replace-object/src/identity.rs": "418bca9f3a03a971df859d5fa28965a01b6c5e653b265a0dc279e54bb0098994",
+      "crates/bald-elf-replace-old/src/lib.rs": "4c8c5ee7ca1d7d01321726d0ccb06be60dbb283faff1848c8d134cf2913eca73",
+      "crates/bald-elf-replace-plan/src/lib.rs": "95b0250018133d6f9d2f0c81fb398919bf3141f391b5cbd6f9b779b02d5f2ae0",
+      "crates/bald-elf-replace-plan/src/resolve.rs": "cc7c6b366d0866c57fb980a2a275d857e06b2980f0375471f5213c4fa07b9668",
+      "crates/bald-elf-replace-relink/Cargo.toml": "61f4203b5e728a5bd288b20d991354a9a1d6c20ab556f30a0deabe1ebd382d3b",
+      "crates/bald-elf-replace-relink/src/complete.rs": null,
+      "crates/bald-elf-replace-relink/src/exports.rs": "f31c5f08c84ea54181df3ba596a25e411c514086eda1b0eeba91ef7254e4e242",
+      "crates/bald-elf-replace-relink/src/lib.rs": "4ced4c2f511af298b40e727a99369d3072dd18d3107a59d0661eeb8dc9c57647",
+      "crates/bald-elf-replace-reloc/src/lib.rs": "d7f62a7a62167ec0a34424590a3c69e31227a38a459532ee57ca7d62d84b29da",
+      "crates/bald-elf-replace-state/src/lib.rs": "ab60c9136e35b5b623546dac7f9fcea2dbab9ccb94c86286b99f42704be58982",
+      "crates/bald-elf-replace/Cargo.toml": "cc2be90a1f1bd95ee0efbaa9853eeef062242c4d4fac08dd6275023fbd37db0f",
+      "crates/bald-elf-replace/src/apply.rs": "741bdc5bbce30bcbea05f14e5c04d80662c4e337282349d88744085190746c67",
+      "crates/bald-elf-replace/src/layout.rs": "1b06db4f20d7ecfd414406e1ba84913d0ad3b7392989a99062586a2cb7c14ab1",
+      "crates/bald-elf-replace/src/lib.rs": "d669257f2cbf21b2d3f3e392f6648e1abb1af774e28c24d91dd055c49c0ac0b0",
+      "crates/bald-elf-replace/src/symtab.rs": "b1d4489cf3acc16c2ad13754c36b5a3498bff5a354e847abec3bcbc152c0b2a8",
+      "crates/bald-elf-replace/src/tables.rs": "97558cc0a3906d18128efa54ec0e90a2c26ccc974693fc69dedfb42eb08a8aed",
+      "crates/bald-got-reach/src/lib.rs": "b5db9f9c2083dfa64ba6c8171a2651c8394ad48902b64f42adfe224145611568",
+      "crates/bald-input-archive/src/lto.rs": "5e1bba744fe00f9532de23fb30b02a54d87766a65b352aec2491918081c7c314",
+      "crates/bald-input-cache-io/src/namespace.rs": "04dd384165044598666c5ed0c2e0d702bec713b8fa19d1774cd7521eaa63f1c0",
+      "crates/bald-input-dedup/src/lib.rs": "7b19b5899b2a13f3115a5c022ddc8fd136b4a5bb737eb1fe92c91ac6df51f087",
+      "crates/bald-input-expansion-units/src/lib.rs": "a2e44d7e05de610092705dc3cdd38f4237a35534a0e1cf3fbb5a7e9758bc2c6a",
+      "crates/bald-input-rank/src/lib.rs": "27c7b229969a203e485dcc124eddf71f09dfdcada2364c7e9b8a34a846de27a8",
+      "crates/bald-input-scan/src/lib.rs": "960a0199ff8963111f150ab62b4f65110b06aa0eceefd2c18f74fac69fb4af95",
+      "crates/bald-input-script/src/provide.rs": "26605e8078deec6b91635b6072c6cbbb405f7133cfcd10e9f35fb1a40c807143",
+      "crates/bald-input-types/src/lib.rs": "85a35854dd8d7af3537ea0181a265eb48c6b5440ba07ac4a8b85d6039caa6637",
+      "crates/bald-layout-assign-addresses/src/insert.rs": "5b563cea1252ecb0f7b2c50b5e1b8180b6e45dfa1342209cbc1ed173cd40796c",
+      "crates/bald-layout-assign-addresses/src/lib.rs": "ed61796ced64049b6caff46b18474e3822e01125b10f8507cd6d4eb527f2e608",
+      "crates/bald-layout-assign-link-order/src/starts.rs": "655093ec15d0be519d2135993894c410b32fc63f75b672b6e8e178a8f5fcde3f",
+      "crates/bald-layout-builtin-reuse/src/lib.rs": "14756c6c4d7a3636f4c63642702f144f0c192991718ac438fcf7bd745ea50f56",
+      "crates/bald-layout-default-queries/src/lib.rs": "b5f24fee131a8f9ab3d27cea0806a2d24fa0017283c0fcce2a482ecfc8e2ba0a",
+      "crates/bald-layout-default-queries/src/tests.rs": "679a827bf8d3e4b52a11a800d6a9e49bfdbdf325e38d6f0c992d88542fcf0f08",
+      "crates/bald-layout-dyn-demand/src/lib.rs": "dcdc7cd4a0720e4257bedf4315c1d66491571f7757bcb5d42a7bc9faeac6dc2c",
+      "crates/bald-layout-dyn-select/src/selection.rs": "a0758c5605366e0ae8f6958f0c73934c47e4c319286286739e76b2c8d62890b9",
+      "crates/bald-layout-dyn-strings/src/strings.rs": "51f002ab0a38672bc5a2097cec884d910f5df242131743074683f778f21a6974",
+      "crates/bald-layout-dyn/Cargo.toml": "9132d7c3884f01fce19ff8e13d6c2a5ae14a04c654e5d1cfd2686a5f0ec3d538",
+      "crates/bald-layout-dyn/src/lib.rs": "8721429b14ca6bfac6db8b7321f709213c8826adad21ca8505e679f41e56b82e",
+      "crates/bald-layout-dyn/src/sections.rs": "06c0debde3a47462687e288b34e4d9c72d3b3bdf94b463b07651bac904623f20",
+      "crates/bald-layout-script-regions/src/lib.rs": "ec605c0cf48148dff02995554350867a453b983351e935a6e1303ddc85df4102",
+      "crates/bald-layout-script-state/src/lib.rs": "18b4e554a087c0fd1b926efb6b45033d5a3c9703165879b7ec21362699286afc",
+      "crates/bald-layout-types/src/lib.rs": "15ae3abe4eca2242b5f4acecee19c6ed5b175a70c4dcfde25b73ef4ac4f4f725",
+      "crates/bald-link-lto-plugin/Cargo.toml": "de6314655ead3af95a4a22e64af838f184d1186de44f9c146cf77bb0319a11c9",
+      "crates/bald-link-lto-plugin/src/fat.rs": "2e46409702444131f2f62c536b136034ca14a48b2632a4beae59e430d2cc2f3b",
+      "crates/bald-link-lto-plugin/src/lib.rs": "9d488254bebce1683107558881dcc17d240e52c2dab46d1852837d72bf4454ec",
+      "crates/bald-link-lto-plugin/src/runtime.rs": "da9f1a1b90e36a11c00f3b3ff7a97def821a07c0e0986a5223b8e9ee9483df4f",
+      "crates/bald-link-lto-select/src/lib.rs": "05943bd95985a7cad42c04dccf1d7024cc9566c7f5080c11e3a92185e18b1873",
+      "crates/bald-link-lto/src/lib.rs": "7c157c2ea3c0d02cb872888c6abe25828ec79096ab317e15a2ba886a1ecff85b",
+      "crates/bald-lto-abi/src/lib.rs": "b00e5ae0ae820298f00dbd0eaac738e1f6ef05e096971a0777344bd9c625045e",
+      "crates/bald-lto-common-order/Cargo.toml": "a1004eaf81731969e85293842cde0caf64112f0ef9471ab619c2ee5939ee4f30",
+      "crates/bald-lto-common-order/src/lib.rs": "4d660e2d96288cdcb31b11e00172fa93c614b30bc70335f0fee60dce1e4de885",
+      "crates/bald-lto-resolution/src/lib.rs": "d9bb0555ef871ddc913cbc0f8de719c5fa0cf46b1b1926383b8c0046c59d864f",
+      "crates/bald-lto-symbols/Cargo.toml": "9a99450e47e16cde64d8dc3c5d75978ed1f120fe5fe8a5c83d5df58a9dae822f",
+      "crates/bald-lto-symbols/src/initial_bindings.rs": "0366b80c02f0f66c6e823a741dc059e5e4e1b2dd7140d2ad293828f005fe9157",
+      "crates/bald-macho-incr-imports/src/declarations.rs": "9efb7cf77d9b8768e03255896615195430bb188beb0d03583055ed2a9a649fbc",
+      "crates/bald-macho-incr-imports/src/policy.rs": "2c06c8dd160cbf80360132ece01a8a1a441957f8f102a5293267619725339c72",
+      "crates/bald-macho-incr-imports/src/strength.rs": "b74d060d7d6b0998fb36c13690ec10260b627365a66b08e5cd25f2b4ff5759c5",
+      "crates/bald-macho-incr-next/src/lib.rs": "7e42de412510483d6338c3b722fc0e83155b961e15ec74f0f9a2accc1ca841a6",
+      "crates/bald-macho-incr-place/src/place.rs": "43c908f3e2ba742baf6801899675fdc261a30485190be59879d92b2b830450ea",
+      "crates/bald-macho-incr/src/patch.rs": "e549d1fdd7b07d1a5d1667e6a52c011ce1d0c4a759b45e11cd481fab5faba606",
+      "crates/bald-output-dyn-symbols/src/lib.rs": "edf2e0b5627ed91e91b772150bcd410692485d5162cbdca59dc7bae78b545806",
+      "crates/bald-output-dyn/src/lib.rs": "76283cd1fd94a8bf60bc70703f0e293f527d5844bde167aea2176984fb7a12af",
+      "crates/bald-pe-auto-export/src/lib.rs": "8db97213a9067a5a471bd0d50f06e92a6d3112d57c95b52ddd303bc1bb8efb71",
+      "crates/bald-pe-lto-support/src/symbols.rs": "36e2babbdbe76759f28f8c96781b36fd1f8f5e9f7af3c2d93b880d8697909173",
+      "crates/bald-reloc-recovery/src/tls.rs": "72bb2f82eaf0b4671a9b307d69ef9104670227516d54bdee4bf93f81fd1cda24",
+      "crates/bald-resolve-demand-state/src/candidates.rs": "56c649bd885e83bf883c8925b97752a2f3eb0967d3072b7fa7ebac77db8e8b90",
+      "crates/bald-resolve-demand-state/src/lib.rs": "4da9aec1c0037eb9b0efc1b187aeb7eff5e19b82ef85c98c8681862d562b2405",
+      "crates/bald-resolve-dso-commons/Cargo.toml": "97f1feafbb3391eb8924602fbe1300dcb9659c4540608abeca4099bbf1d301f5",
+      "crates/bald-resolve-dso-commons/src/lib.rs": "9adf2e0824f9a24f68c2cc7b02866442fc1bcde0f6d28b26fd051e9a28164ffa",
+      "crates/bald-resolve-dso-commons/src/references.rs": "4ed9f07acb582fb8189adec0ce0ea12e4383bbcdf51d47e36fc217f923fc74e3",
+      "crates/bald-resolve-dso-commons/src/replay.rs": "dfcaebbcf36916f801cdca2a3188b87d916598a4360b2c655dbb5ccc700000fe",
+      "crates/bald-resolve-dso-types/Cargo.toml": "30d01395cf9f1de6b9cda74f55f5ea5b83959d5c600edcf142fa090526affaa6",
+      "crates/bald-resolve-dso-types/src/lib.rs": "2fde2fdb47a6995e62bf02ec6b0a2c98fc00b37dfef9f85977efff73c8ef68ae",
+      "crates/bald-resolve-extract-demand/src/lib.rs": "cabf850debe29ff7d36d15e17f48296adeb58ea7e72fb7ef8abb78aae409a949",
+      "crates/bald-resolve-extract-drain/src/lld_order.rs": "63e3ff22d9d138b7794a5f2b7bf60cd231bb4bbd1210ef22cc428bb0c89bce8e",
+      "crates/bald-resolve-extract-expressions/src/completion.rs": "d118bb68259166827b947be34ca76b57ad1b03ded0133b97896e61d467e13f65",
+      "crates/bald-resolve-extract-expressions/src/lib.rs": "d8774ec9757eac030e1376e34e1648856c888fde5699c0c610bf2937b74b9550",
+      "crates/bald-resolve-extract-shadows/src/commons.rs": "d3fef1d3505b7a0ab059a41467c4ec75fd346aa322e847a670b4d3d1634be7d7",
+      "crates/bald-resolve-extract-shadows/src/commons/history.rs": "25c4919b495ac1f14820d59a143c7ddc636e2c8121a8c7769ff988e0a8c387b1",
+      "crates/bald-resolve-extract-shadows/src/lib.rs": "85ea0d1848a2d36e5373470c7a5f49b545e22d72dd81694fd2732f6e7578cdea",
+      "crates/bald-resolve-extract-types/src/demand.rs": "ec9fbbb88b4074873cb0c6c1c899314a8272b0551e5bbca8eedf2440ede07813",
+      "crates/bald-resolve-extract-types/src/lib.rs": "98f02645d346e8269868417b344e45f51bb143dcb7afbbcdeeed9647fb1bcb61",
+      "crates/bald-resolve-extract-worklist/src/lib.rs": "be53d0c3d7f9470f9dcf77ddd91bc10e21e16fb25b3fe040c8ac0198d7b0d8e9",
+      "crates/bald-resolve-extract/src/engine.rs": "38122b4a4ccdd95809ab32a7da37db347971e89dc12584ee6dfd0dec13e4baa5",
+      "crates/bald-resolve-extract/src/group_libraries.rs": "fa18e2c1326a33550da9d094e4ecfc99a13a7c827a9813fb8fc1862e5c680dfe",
+      "crates/bald-resolve-extract/src/lib.rs": "0d32508be493cd9ca542993d7d7056a37030eac9a17e973819e3838152952373",
+      "crates/bald-resolve-script-opening/src/lib.rs": "8b9f81e24ff1664769228679f0496c747bbfe55f2eca79d6a3798f4ead4a1484",
+      "crates/bald-test-support-pe/src/pe.rs": "64d610879e9fb1f411ef5add3b55df8eecfc106ee143de4721d9e3cc8cbe0eda"
+    },
+    "inputs_sha256": {
+      "lto.c": "bf9495892ddb9611dc3cb22d83204061175a919ba0e4871e6ea849679c5a6985",
+      "lto.o": "24cb91875bc613719e9237d225647323e8b9548cc39c42567d9b207776b49585",
+      "lto.ll": "053e6721c06420289c1d580c228cdd288a5ee7750c70a6156fee5d654cd6e69f"
+    },
+    "plugin": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/lib/LLVMgold.so",
+    "plugin_sha256": "7b7b1252ac66de06160a4a1726afe88a5bd0b1fd883003c22fc6ed2291107408",
+    "compile_arguments": [
+      "clang",
+      "-target",
+      "x86_64-linux-gnu",
+      "-O2",
+      "-flto",
+      "-fPIC",
+      "-c",
+      "/tmp/open53-lto512-diagnostic/lto.c",
+      "-o",
+      "/tmp/open53-lto512-diagnostic/lto.o"
+    ],
+    "clang_version": "Debian clang version 18.1.8 (18+b1)",
+    "arguments": [
+      "--no-fork",
+      "--threads=1",
+      "-shared",
+      "-plugin",
+      "/workspace/.bald-tools/llvm/usr/lib/llvm-18/lib/LLVMgold.so",
+      "-plugin-opt=jobs=1",
+      "-plugin-opt=O2",
+      "/tmp/open53-lto512-diagnostic/lto.o",
+      "-o",
+      "/tmp/open53-lto512-diagnostic/image.so"
+    ],
+    "environment": {
+      "BALD_CACHE": "0",
+      "RAYON_NUM_THREADS": "1",
+      "LANG": "C",
+      "LC_ALL": "C",
+      "TZ": "UTC"
+    },
+    "shape": {
+      "exported_noinline_functions": 512,
+      "TLS_definitions": 1,
+      "TLS_used_same_TU": true,
+      "bitcode_TUs": 1,
+      "plugin_jobs": 1
+    },
+    "predeclared_qualification": {
+      "pairs": 3,
+      "order": [
+        "AB",
+        "BA",
+        "AB"
+      ],
+      "strict_instruction_budget_percent": 1.0,
+      "outputs": "exact bytes across all six outputs; exported function/TLS schema plus fresh-process runtime TLS read/write also required"
+    },
+    "IR_retention_proof": {
+      "defined_function_count": 512,
+      "names_exact": true,
+      "TLS_initial_value": 7,
+      "TLS_def_and_use_in_same_module": true,
+      "noinline_attribute_definition_present": true,
+      "all512_definitions_have_noinline_attribute": true
+    },
+    "independent_GNU_validation": {
+      "tool": "GNU ld (GNU Binutils for Debian) 2.44",
+      "output_sha256": "d1c9086766f750db5e4d715dfa66c2f59a35a1abc3f0635121c8ff709a41f68f",
+      "oracle": {
+        "exported_FUNCTION_count": 512,
+        "TLS": {
+          "type": 6,
+          "bind": 1,
+          "visibility": 0,
+          "size": 4,
+          "section": ".tdata"
+        },
+        "runtime": {
+          "TLS_read_after_write": 22,
+          "called_exported_functions": 512,
+          "initial_TLS": 7,
+          "mutated_TLS": 19
+        }
+      }
+    },
+    "oracle_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+    "instrumentation_boundary": "Callgrind parent process only, matching original38. Isolated LLVMgold codegen worker is untraced; targeted build_resolutions IR-provenance collection runs in the measured parent. No full plugin-worker instruction claim.",
+    "oracle": "lto512-export-tls-runtime",
+    "inherited_receipt": {
+      "path": "docs/audit34/round14-2026-11-10/open53-lto512-diagnostic-input-receipt.json",
+      "sha256": "6e74b21d02e563876e25ba963877cfe009d6aac0d7b7c46b165c91f0315f597d"
+    },
+    "baseline_output": "/tmp/open18-baseline-4b63-supplemental-preflight/open53-lto512-diagnostic",
+    "baseline_output_sha256": "b41c519f4b3fe97ac8be6b377ffc238d990bcf65dfc1ac57855911bf36ca00fd",
+    "baseline_oracle": {
+      "exported_FUNCTION_count": 512,
+      "TLS": {
+        "type": 6,
+        "bind": 1,
+        "visibility": 0,
+        "size": 4,
+        "section": ".tdata"
+      },
+      "runtime": {
+        "TLS_read_after_write": 22,
+        "called_exported_functions": 512,
+        "initial_TLS": 7,
+        "mutated_TLS": 19
+      }
+    }
+  },
+  "candidate_receipt": {
+    "baseline_source": "4b63f534c69696ee53a8a23912b16cf40cb63f68",
+    "build_command": [
+      "cargo",
+      "build",
+      "-p",
+      "bald",
+      "--profile",
+      "ci-test"
+    ],
+    "build_environment": {
+      "CARGO_PROFILE_CI_TEST_DEBUG": "0",
+      "CARGO_INCREMENTAL": "0",
+      "CARGO_BUILD_JOBS": "8",
+      "CARGO_TARGET_DIR": "/tmp/bald-audit34-baseline-target",
+      "RUSTFLAGS": null,
+      "LLVM_CONFIG": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-config"
+    },
+    "profile": {
+      "name": "ci-test",
+      "opt_level": 3,
+      "debug": 0,
+      "lto": false,
+      "codegen_units": 16,
+      "default_features": true
+    },
+    "compiler_version": "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1\n",
+    "cargo_version": "cargo 1.99.0 (5f94df478 2026-08-27)\n",
+    "qualified_source_commit": "cbddef8161ed09687366cd9481ec0475ad531bf4",
+    "baseline_receipt_sha256": "356be416e02451a620b526663c7c9f6f360775d75e761077cfcfb39397e49949",
+    "production_scope": "Original Rust/Cargo scope plus all other package files outside standard tests/benches/examples, .cargo and root build.rs; covers native adapters, shims and included runtime data.",
+    "baseline_build_inputs_extension": {
+      "path": "/workspace/bald/docs/audit34/open18-2026-11-10/baseline-build-inputs-extension.json",
+      "sha256": "cc4f2de933e1f6cde57b2d61e32180710404fd5693ae557ace319d3cf0c9f3ba",
+      "full_baseline_production_path_count": 3858
+    },
+    "qualified_git_tree": "4fdd363e0a5eb75ae663a73d1af0f2862b723153",
+    "candidate_build_status": "ready",
+    "candidate_worktree": "/tmp/recent100-perf-build",
+    "candidate_worktree_clean": true,
+    "production_file_sha256": {
+      "Cargo.lock": "244561f22b469156dd27f4ba3a5f514b3773ce8563656710b665182a3ed343b3",
+      "crates/bald-code-addresses/src/lib.rs": "648cd4e6ade5ca5e95ef3bb32fdab92049806a88b7fb46d209b0c9c169d35b1c",
+      "crates/bald-code-addresses/src/tests.rs": "989e9f5e32063d7c5433b0d4d85b15f0fd0e8c79ee701d802852bbf86099e20d",
+      "crates/bald-coff/src/lib.rs": "606169ed5f4a79013df0d44a90fdc2a4a86c548bdd489c6403ad9dffe150865e",
+      "crates/bald-dso-selection-policy/Cargo.toml": "579d952b03d739ec30c522a0df06aafb04791c5d235c9779ffe92d3bd88655fc",
+      "crates/bald-dso-selection-policy/src/lib.rs": "e458f087c53ffde67e4f2dd058b3580e1d722403c8b6b929d1ebc9e74f4926cc",
+      "crates/bald-dynamic/src/lib.rs": "a4f20c450fd12d7543076bb7283876e76beb32cbf11f3f3a746701dd79598ebf",
+      "crates/bald-elf-finish-resolution/src/resolution.rs": "b8f466c9f4bc3e1d45b060cc7679459348a102b7f55b43b6ad6ffdd2506ada87",
+      "crates/bald-elf-provide-facts/src/lib.rs": "e9038246e152ed698ff737620a73cb88a185f21952d08bba300c2426ded90ce8",
+      "crates/bald-elf-replace-complete/Cargo.toml": "53269cd9b9ccfa4501020b86ad57e78387a86f7f8af0bc0a71f9c05c39ca17af",
+      "crates/bald-elf-replace-complete/src/lib.rs": "765fc66590603197f2645e2161d14ae9f055ea142ceea9b662b6bbd58cf1ca3f",
+      "crates/bald-elf-replace-complete/src/weak.rs": "38c2fb79a7f6d7de3dd3e0208bd3139b53b2aca79bc7da1f27f73eb5fbe27522",
+      "crates/bald-elf-replace-debug/src/lib.rs": "cbf916f5e1dede08c02c59c12ad35ac1d2d0da907fba9be22826c7fccf57a080",
+      "crates/bald-elf-replace-debug/src/rewrite.rs": "e8c501970fbcb0a194f2575c7d9cb71e4646aefc35f1c91b40287adb0500523f",
+      "crates/bald-elf-replace-dynsym/Cargo.toml": "20796e4a1a2ff47090b7c4978cf320aa9f7978f741b9db477345777a0ebc9bcb",
+      "crates/bald-elf-replace-dynsym/src/arena.rs": "de99857e07eaa8513189f1183e8c0281b9827bda3766b503c30a094cfae66219",
+      "crates/bald-elf-replace-dynsym/src/hash.rs": "301999a1a0f32b220421ca322c044b29c2487c7f23cb2c1d388ff7e62a26274c",
+      "crates/bald-elf-replace-dynsym/src/imports.rs": "b6b21d904f5fcc879a7bb244c488cec0504c51d08e32aa6ead72e727a062f32a",
+      "crates/bald-elf-replace-dynsym/src/lib.rs": "1b3dbbdfc7e48adee30cd65820d14cbee2711dea54d8a8d7383063ef303dc48b",
+      "crates/bald-elf-replace-elf/src/lib.rs": "c565fd22d89dbf7be854ec8426b1a35ce07efa0837e616e141a64d60647ca108",
+      "crates/bald-elf-replace-headers/src/lib.rs": "899ffef78862cb3bf38cc43ae6c2dfa03e1d0f9427c50d1b760ccddb524d1d4b",
+      "crates/bald-elf-replace-image/src/lib.rs": "f65dbc52e843114cc702c3d0877ae77cd7c5d5175211ac99be8f633ade48c674",
+      "crates/bald-elf-replace-image/src/tests.rs": "fcae890807ac72ded9d6c8de9a1d736bb9b5e68872810b1c6074a8af9bd7146a",
+      "crates/bald-elf-replace-imports/src/lib.rs": "7aea312e4fddc84282893ee4c7aab84c260458babdbf3f4767b664d0c01062fb",
+      "crates/bald-elf-replace-inputs/Cargo.toml": "46f502c359d10cc44e9d19f76ce974339a70d23b0d0508ad89494e8a07c7dc5d",
+      "crates/bald-elf-replace-inputs/src/dso.rs": "aa0d6851689a49be31d7027d32939b0905eab8b74f044d95cfb16814d3aafdf6",
+      "crates/bald-elf-replace-inputs/src/lib.rs": "5c26d6aa962cb58cc79d8c1983d66e13bc3f7747a51ba1d0813b60cce203eea7",
+      "crates/bald-elf-replace-inputs/src/live.rs": "0103e0d36cbdaa2f70578fcc3dc7d95e098b19699a1a3e10bc798f8286e50323",
+      "crates/bald-elf-replace-object/src/identity.rs": "418bca9f3a03a971df859d5fa28965a01b6c5e653b265a0dc279e54bb0098994",
+      "crates/bald-elf-replace-old/src/lib.rs": "4c8c5ee7ca1d7d01321726d0ccb06be60dbb283faff1848c8d134cf2913eca73",
+      "crates/bald-elf-replace-plan/src/lib.rs": "95b0250018133d6f9d2f0c81fb398919bf3141f391b5cbd6f9b779b02d5f2ae0",
+      "crates/bald-elf-replace-plan/src/resolve.rs": "cc7c6b366d0866c57fb980a2a275d857e06b2980f0375471f5213c4fa07b9668",
+      "crates/bald-elf-replace-relink/Cargo.toml": "61f4203b5e728a5bd288b20d991354a9a1d6c20ab556f30a0deabe1ebd382d3b",
+      "crates/bald-elf-replace-relink/src/complete.rs": null,
+      "crates/bald-elf-replace-relink/src/exports.rs": "f31c5f08c84ea54181df3ba596a25e411c514086eda1b0eeba91ef7254e4e242",
+      "crates/bald-elf-replace-relink/src/lib.rs": "4ced4c2f511af298b40e727a99369d3072dd18d3107a59d0661eeb8dc9c57647",
+      "crates/bald-elf-replace-reloc/src/lib.rs": "d7f62a7a62167ec0a34424590a3c69e31227a38a459532ee57ca7d62d84b29da",
+      "crates/bald-elf-replace-state/src/lib.rs": "ab60c9136e35b5b623546dac7f9fcea2dbab9ccb94c86286b99f42704be58982",
+      "crates/bald-elf-replace/Cargo.toml": "cc2be90a1f1bd95ee0efbaa9853eeef062242c4d4fac08dd6275023fbd37db0f",
+      "crates/bald-elf-replace/src/apply.rs": "741bdc5bbce30bcbea05f14e5c04d80662c4e337282349d88744085190746c67",
+      "crates/bald-elf-replace/src/layout.rs": "1b06db4f20d7ecfd414406e1ba84913d0ad3b7392989a99062586a2cb7c14ab1",
+      "crates/bald-elf-replace/src/lib.rs": "d669257f2cbf21b2d3f3e392f6648e1abb1af774e28c24d91dd055c49c0ac0b0",
+      "crates/bald-elf-replace/src/symtab.rs": "b1d4489cf3acc16c2ad13754c36b5a3498bff5a354e847abec3bcbc152c0b2a8",
+      "crates/bald-elf-replace/src/tables.rs": "97558cc0a3906d18128efa54ec0e90a2c26ccc974693fc69dedfb42eb08a8aed",
+      "crates/bald-got-reach/src/lib.rs": "b5db9f9c2083dfa64ba6c8171a2651c8394ad48902b64f42adfe224145611568",
+      "crates/bald-input-archive/src/lto.rs": "5e1bba744fe00f9532de23fb30b02a54d87766a65b352aec2491918081c7c314",
+      "crates/bald-input-cache-io/src/namespace.rs": "04dd384165044598666c5ed0c2e0d702bec713b8fa19d1774cd7521eaa63f1c0",
+      "crates/bald-input-dedup/src/lib.rs": "7b19b5899b2a13f3115a5c022ddc8fd136b4a5bb737eb1fe92c91ac6df51f087",
+      "crates/bald-input-expansion-units/src/lib.rs": "a2e44d7e05de610092705dc3cdd38f4237a35534a0e1cf3fbb5a7e9758bc2c6a",
+      "crates/bald-input-rank/src/lib.rs": "27c7b229969a203e485dcc124eddf71f09dfdcada2364c7e9b8a34a846de27a8",
+      "crates/bald-input-scan/src/lib.rs": "960a0199ff8963111f150ab62b4f65110b06aa0eceefd2c18f74fac69fb4af95",
+      "crates/bald-input-script/src/provide.rs": "26605e8078deec6b91635b6072c6cbbb405f7133cfcd10e9f35fb1a40c807143",
+      "crates/bald-input-types/src/lib.rs": "85a35854dd8d7af3537ea0181a265eb48c6b5440ba07ac4a8b85d6039caa6637",
+      "crates/bald-layout-assign-addresses/src/insert.rs": "5b563cea1252ecb0f7b2c50b5e1b8180b6e45dfa1342209cbc1ed173cd40796c",
+      "crates/bald-layout-assign-addresses/src/lib.rs": "ed61796ced64049b6caff46b18474e3822e01125b10f8507cd6d4eb527f2e608",
+      "crates/bald-layout-assign-link-order/src/starts.rs": "655093ec15d0be519d2135993894c410b32fc63f75b672b6e8e178a8f5fcde3f",
+      "crates/bald-layout-builtin-reuse/src/lib.rs": "14756c6c4d7a3636f4c63642702f144f0c192991718ac438fcf7bd745ea50f56",
+      "crates/bald-layout-default-queries/src/lib.rs": "b5f24fee131a8f9ab3d27cea0806a2d24fa0017283c0fcce2a482ecfc8e2ba0a",
+      "crates/bald-layout-default-queries/src/tests.rs": "679a827bf8d3e4b52a11a800d6a9e49bfdbdf325e38d6f0c992d88542fcf0f08",
+      "crates/bald-layout-dyn-demand/src/lib.rs": "dcdc7cd4a0720e4257bedf4315c1d66491571f7757bcb5d42a7bc9faeac6dc2c",
+      "crates/bald-layout-dyn-select/src/selection.rs": "a0758c5605366e0ae8f6958f0c73934c47e4c319286286739e76b2c8d62890b9",
+      "crates/bald-layout-dyn-strings/src/strings.rs": "51f002ab0a38672bc5a2097cec884d910f5df242131743074683f778f21a6974",
+      "crates/bald-layout-dyn/Cargo.toml": "9132d7c3884f01fce19ff8e13d6c2a5ae14a04c654e5d1cfd2686a5f0ec3d538",
+      "crates/bald-layout-dyn/src/lib.rs": "8721429b14ca6bfac6db8b7321f709213c8826adad21ca8505e679f41e56b82e",
+      "crates/bald-layout-dyn/src/sections.rs": "06c0debde3a47462687e288b34e4d9c72d3b3bdf94b463b07651bac904623f20",
+      "crates/bald-layout-script-regions/src/lib.rs": "ec605c0cf48148dff02995554350867a453b983351e935a6e1303ddc85df4102",
+      "crates/bald-layout-script-state/src/lib.rs": "18b4e554a087c0fd1b926efb6b45033d5a3c9703165879b7ec21362699286afc",
+      "crates/bald-layout-types/src/lib.rs": "15ae3abe4eca2242b5f4acecee19c6ed5b175a70c4dcfde25b73ef4ac4f4f725",
+      "crates/bald-link-lto-plugin/Cargo.toml": "de6314655ead3af95a4a22e64af838f184d1186de44f9c146cf77bb0319a11c9",
+      "crates/bald-link-lto-plugin/src/fat.rs": "2e46409702444131f2f62c536b136034ca14a48b2632a4beae59e430d2cc2f3b",
+      "crates/bald-link-lto-plugin/src/lib.rs": "9d488254bebce1683107558881dcc17d240e52c2dab46d1852837d72bf4454ec",
+      "crates/bald-link-lto-plugin/src/runtime.rs": "da9f1a1b90e36a11c00f3b3ff7a97def821a07c0e0986a5223b8e9ee9483df4f",
+      "crates/bald-link-lto-select/src/lib.rs": "05943bd95985a7cad42c04dccf1d7024cc9566c7f5080c11e3a92185e18b1873",
+      "crates/bald-link-lto/src/lib.rs": "7c157c2ea3c0d02cb872888c6abe25828ec79096ab317e15a2ba886a1ecff85b",
+      "crates/bald-lto-abi/src/lib.rs": "b00e5ae0ae820298f00dbd0eaac738e1f6ef05e096971a0777344bd9c625045e",
+      "crates/bald-lto-common-order/Cargo.toml": "a1004eaf81731969e85293842cde0caf64112f0ef9471ab619c2ee5939ee4f30",
+      "crates/bald-lto-common-order/src/lib.rs": "4d660e2d96288cdcb31b11e00172fa93c614b30bc70335f0fee60dce1e4de885",
+      "crates/bald-lto-resolution/src/lib.rs": "d9bb0555ef871ddc913cbc0f8de719c5fa0cf46b1b1926383b8c0046c59d864f",
+      "crates/bald-lto-symbols/Cargo.toml": "9a99450e47e16cde64d8dc3c5d75978ed1f120fe5fe8a5c83d5df58a9dae822f",
+      "crates/bald-lto-symbols/src/initial_bindings.rs": "0366b80c02f0f66c6e823a741dc059e5e4e1b2dd7140d2ad293828f005fe9157",
+      "crates/bald-macho-incr-imports/src/declarations.rs": "9efb7cf77d9b8768e03255896615195430bb188beb0d03583055ed2a9a649fbc",
+      "crates/bald-macho-incr-imports/src/policy.rs": "2c06c8dd160cbf80360132ece01a8a1a441957f8f102a5293267619725339c72",
+      "crates/bald-macho-incr-imports/src/strength.rs": "b74d060d7d6b0998fb36c13690ec10260b627365a66b08e5cd25f2b4ff5759c5",
+      "crates/bald-macho-incr-next/src/lib.rs": "7e42de412510483d6338c3b722fc0e83155b961e15ec74f0f9a2accc1ca841a6",
+      "crates/bald-macho-incr-place/src/place.rs": "43c908f3e2ba742baf6801899675fdc261a30485190be59879d92b2b830450ea",
+      "crates/bald-macho-incr/src/patch.rs": "e549d1fdd7b07d1a5d1667e6a52c011ce1d0c4a759b45e11cd481fab5faba606",
+      "crates/bald-output-dyn-symbols/src/lib.rs": "edf2e0b5627ed91e91b772150bcd410692485d5162cbdca59dc7bae78b545806",
+      "crates/bald-output-dyn/src/lib.rs": "76283cd1fd94a8bf60bc70703f0e293f527d5844bde167aea2176984fb7a12af",
+      "crates/bald-pe-auto-export/src/lib.rs": "8db97213a9067a5a471bd0d50f06e92a6d3112d57c95b52ddd303bc1bb8efb71",
+      "crates/bald-pe-lto-support/src/symbols.rs": "36e2babbdbe76759f28f8c96781b36fd1f8f5e9f7af3c2d93b880d8697909173",
+      "crates/bald-reloc-recovery/src/tls.rs": "72bb2f82eaf0b4671a9b307d69ef9104670227516d54bdee4bf93f81fd1cda24",
+      "crates/bald-resolve-demand-state/src/candidates.rs": "56c649bd885e83bf883c8925b97752a2f3eb0967d3072b7fa7ebac77db8e8b90",
+      "crates/bald-resolve-demand-state/src/lib.rs": "4da9aec1c0037eb9b0efc1b187aeb7eff5e19b82ef85c98c8681862d562b2405",
+      "crates/bald-resolve-dso-commons/Cargo.toml": "97f1feafbb3391eb8924602fbe1300dcb9659c4540608abeca4099bbf1d301f5",
+      "crates/bald-resolve-dso-commons/src/lib.rs": "9adf2e0824f9a24f68c2cc7b02866442fc1bcde0f6d28b26fd051e9a28164ffa",
+      "crates/bald-resolve-dso-commons/src/references.rs": "4ed9f07acb582fb8189adec0ce0ea12e4383bbcdf51d47e36fc217f923fc74e3",
+      "crates/bald-resolve-dso-commons/src/replay.rs": "dfcaebbcf36916f801cdca2a3188b87d916598a4360b2c655dbb5ccc700000fe",
+      "crates/bald-resolve-dso-types/Cargo.toml": "30d01395cf9f1de6b9cda74f55f5ea5b83959d5c600edcf142fa090526affaa6",
+      "crates/bald-resolve-dso-types/src/lib.rs": "2fde2fdb47a6995e62bf02ec6b0a2c98fc00b37dfef9f85977efff73c8ef68ae",
+      "crates/bald-resolve-extract-demand/src/lib.rs": "cabf850debe29ff7d36d15e17f48296adeb58ea7e72fb7ef8abb78aae409a949",
+      "crates/bald-resolve-extract-drain/src/lld_order.rs": "63e3ff22d9d138b7794a5f2b7bf60cd231bb4bbd1210ef22cc428bb0c89bce8e",
+      "crates/bald-resolve-extract-expressions/src/completion.rs": "d118bb68259166827b947be34ca76b57ad1b03ded0133b97896e61d467e13f65",
+      "crates/bald-resolve-extract-expressions/src/lib.rs": "d8774ec9757eac030e1376e34e1648856c888fde5699c0c610bf2937b74b9550",
+      "crates/bald-resolve-extract-shadows/src/commons.rs": "d3fef1d3505b7a0ab059a41467c4ec75fd346aa322e847a670b4d3d1634be7d7",
+      "crates/bald-resolve-extract-shadows/src/commons/history.rs": "25c4919b495ac1f14820d59a143c7ddc636e2c8121a8c7769ff988e0a8c387b1",
+      "crates/bald-resolve-extract-shadows/src/lib.rs": "85ea0d1848a2d36e5373470c7a5f49b545e22d72dd81694fd2732f6e7578cdea",
+      "crates/bald-resolve-extract-types/src/demand.rs": "ec9fbbb88b4074873cb0c6c1c899314a8272b0551e5bbca8eedf2440ede07813",
+      "crates/bald-resolve-extract-types/src/lib.rs": "98f02645d346e8269868417b344e45f51bb143dcb7afbbcdeeed9647fb1bcb61",
+      "crates/bald-resolve-extract-worklist/src/lib.rs": "be53d0c3d7f9470f9dcf77ddd91bc10e21e16fb25b3fe040c8ac0198d7b0d8e9",
+      "crates/bald-resolve-extract/src/engine.rs": "38122b4a4ccdd95809ab32a7da37db347971e89dc12584ee6dfd0dec13e4baa5",
+      "crates/bald-resolve-extract/src/group_libraries.rs": "fa18e2c1326a33550da9d094e4ecfc99a13a7c827a9813fb8fc1862e5c680dfe",
+      "crates/bald-resolve-extract/src/lib.rs": "0d32508be493cd9ca542993d7d7056a37030eac9a17e973819e3838152952373",
+      "crates/bald-resolve-script-opening/src/lib.rs": "8b9f81e24ff1664769228679f0496c747bbfe55f2eca79d6a3798f4ead4a1484",
+      "crates/bald-test-support-pe/src/pe.rs": "64d610879e9fb1f411ef5add3b55df8eecfc106ee143de4721d9e3cc8cbe0eda"
+    },
+    "production_manifest_sha256": "7975a7884518dd3f99f407ee52e0a4a97153aa272f166e07f235c6da17871118",
+    "expected_production_path_count": 114,
+    "qualified_deleted_production_paths": [
+      "crates/bald-elf-replace-relink/src/complete.rs"
+    ],
+    "build_log": "/tmp/open18-optimized-candidate-candidate7-build.log",
+    "recorded_utc": "2026-11-10T19:41:26.709721+00:00",
+    "measurement_status": "Immutable optimized build facts only; no performance acceptance.",
+    "candidate_binary": "/tmp/r17-candidate7-optimized-bald",
+    "candidate_binary_sha256": "c0623748ea79f0f690e30995269c8ffc25225f10eadb0d99f00406881f10714b",
+    "candidate_binary_bytes": 101171776,
+    "candidate_binary_version": "GNU ld (bald-1.0.0; GNU Binutils compatible) 2.44",
+    "build_log_sha256": "c3892c043b3f8837c26e6bb2496dd44b616bf5fb7d463ade4925403239ef714e",
+    "snapshot_matches_main_production_at_build_end": true,
+    "build_end_main_head": "cbddef8161ed09687366cd9481ec0475ad531bf4"
+  },
+  "script_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+  "instructions": {
+    "baseline": [
+      6345792,
+      6345797,
+      6345794
+    ],
+    "candidate": [
+      6338654,
+      6338689,
+      6338879
+    ]
+  },
+  "output_sha256": {
+    "baseline": [
+      "b41c519f4b3fe97ac8be6b377ffc238d990bcf65dfc1ac57855911bf36ca00fd",
+      "b41c519f4b3fe97ac8be6b377ffc238d990bcf65dfc1ac57855911bf36ca00fd",
+      "b41c519f4b3fe97ac8be6b377ffc238d990bcf65dfc1ac57855911bf36ca00fd"
+    ],
+    "candidate": [
+      "b41c519f4b3fe97ac8be6b377ffc238d990bcf65dfc1ac57855911bf36ca00fd",
+      "b41c519f4b3fe97ac8be6b377ffc238d990bcf65dfc1ac57855911bf36ca00fd",
+      "b41c519f4b3fe97ac8be6b377ffc238d990bcf65dfc1ac57855911bf36ca00fd"
+    ]
+  },
+  "outputs_equal": true,
+  "paired_median_percent": -0.11201114690557734,
+  "pairs": 3,
+  "order": [
+    "AB",
+    "BA",
+    "AB"
+  ],
+  "strict_instruction_budget_percent": 1.0,
+  "full_source_set_and_digests_verified_at_start_and_end": true,
+  "production_path_count": 114,
+  "oracle_proofs": {
+    "baseline": [
+      {
+        "exported_FUNCTION_count": 512,
+        "TLS": {
+          "type": 6,
+          "bind": 1,
+          "visibility": 0,
+          "size": 4,
+          "section": ".tdata"
+        },
+        "runtime": {
+          "TLS_read_after_write": 22,
+          "called_exported_functions": 512,
+          "initial_TLS": 7,
+          "mutated_TLS": 19
+        }
+      },
+      {
+        "exported_FUNCTION_count": 512,
+        "TLS": {
+          "type": 6,
+          "bind": 1,
+          "visibility": 0,
+          "size": 4,
+          "section": ".tdata"
+        },
+        "runtime": {
+          "TLS_read_after_write": 22,
+          "called_exported_functions": 512,
+          "initial_TLS": 7,
+          "mutated_TLS": 19
+        }
+      },
+      {
+        "exported_FUNCTION_count": 512,
+        "TLS": {
+          "type": 6,
+          "bind": 1,
+          "visibility": 0,
+          "size": 4,
+          "section": ".tdata"
+        },
+        "runtime": {
+          "TLS_read_after_write": 22,
+          "called_exported_functions": 512,
+          "initial_TLS": 7,
+          "mutated_TLS": 19
+        }
+      }
+    ],
+    "candidate": [
+      {
+        "exported_FUNCTION_count": 512,
+        "TLS": {
+          "type": 6,
+          "bind": 1,
+          "visibility": 0,
+          "size": 4,
+          "section": ".tdata"
+        },
+        "runtime": {
+          "TLS_read_after_write": 22,
+          "called_exported_functions": 512,
+          "initial_TLS": 7,
+          "mutated_TLS": 19
+        }
+      },
+      {
+        "exported_FUNCTION_count": 512,
+        "TLS": {
+          "type": 6,
+          "bind": 1,
+          "visibility": 0,
+          "size": 4,
+          "section": ".tdata"
+        },
+        "runtime": {
+          "TLS_read_after_write": 22,
+          "called_exported_functions": 512,
+          "initial_TLS": 7,
+          "mutated_TLS": 19
+        }
+      },
+      {
+        "exported_FUNCTION_count": 512,
+        "TLS": {
+          "type": 6,
+          "bind": 1,
+          "visibility": 0,
+          "size": 4,
+          "section": ".tdata"
+        },
+        "runtime": {
+          "TLS_read_after_write": 22,
+          "called_exported_functions": 512,
+          "initial_TLS": 7,
+          "mutated_TLS": 19
+        }
+      }
+    ]
+  },
+  "instrumentation_boundary": "Callgrind parent process only, matching original38. Isolated LLVMgold codegen worker is untraced; targeted build_resolutions IR-provenance collection runs in the measured parent. No full plugin-worker instruction claim.",
+  "recorded_utc": "2026-11-10T20:06:40.493843+00:00"
+}

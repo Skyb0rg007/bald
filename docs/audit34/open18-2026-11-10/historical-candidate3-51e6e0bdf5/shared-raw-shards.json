@@ -1,0 +1,242 @@
+{
+  "status": "verified shared immutable bytes",
+  "qualified_source_commit": "51e6e0bdf5266c6bb1234af88fa24b0937ae5246",
+  "shards": [
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-00.tar.gz",
+      "bytes": 1181298,
+      "sha256": "45e6d9a726a4e619ac7bc4ab1fae5865149fb6f9486367d7fca3aa57cfe28bca",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-01.tar.gz",
+      "bytes": 1484579,
+      "sha256": "28faa455f2a318487da453d15487839710d5b612d774a843bb1e48012150e532",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-02.tar.gz",
+      "bytes": 1443227,
+      "sha256": "7bbd9095c916848d06e1799ebef662b92551a99990b56091a46ed03de07c4aca",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-03.tar.gz",
+      "bytes": 1632136,
+      "sha256": "19f2fcf32ddc8dd5b13433b29ee9aff7bdf09b0d761f5e3c558e404ad964d395",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-04.tar.gz",
+      "bytes": 1640278,
+      "sha256": "5cf21d479b2b71491de3410ec8e89157d909191955b66cc28f94e5b1be68b961",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-05.tar.gz",
+      "bytes": 1562022,
+      "sha256": "b742b31d2749d1a009cd184faadae65ca3aef6a45b61804d95fb39279f85c090",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-06.tar.gz",
+      "bytes": 1563937,
+      "sha256": "0dd4661f9b5e1ebd1cd09451ca9019508ccb4a36f51de5b29c5639b8bb0a2b40",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-07.tar.gz",
+      "bytes": 1665078,
+      "sha256": "82d0c1eb963785e5ed53adff963bebd239e0bd8faafbb62cd6c10c1c7352f200",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-08.tar.gz",
+      "bytes": 1665435,
+      "sha256": "5974f725ae56aab8739adae373994b0090288e2c0a7fb2d47d4c0948ab01813c",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-09.tar.gz",
+      "bytes": 1648360,
+      "sha256": "dc5877ce8e70fc0e19a8105b2bbf9a57b25b537d3f309fa0d5af4b5486c9343b",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-10.tar.gz",
+      "bytes": 1571365,
+      "sha256": "c08db5d8fa31e122f776d8847122b0778b16973a900a1536683af91197b7f4d0",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-11.tar.gz",
+      "bytes": 1481510,
+      "sha256": "3dcb3c6697b2e3dbb558e55f2f182e46900f9a1e8ccbbfdded098d35da785bac",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-12.tar.gz",
+      "bytes": 1546035,
+      "sha256": "d36b3f749b82b6ef652dbb7d0db62c57e7471407489c60b2302e9422a82bcb67",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-candidate3-final/raw-traces-13.tar.gz",
+      "bytes": 921761,
+      "sha256": "ac1eb62e0bc057772f4a5c078b2c6fc03363ad11d6c4abad339e17665676b631",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-common-archive-candidate3/functional-000.tar.gz",
+      "bytes": 1167152,
+      "sha256": "e0c97038c01a9763a3696a4024d54f7270731b442f6bfa7125825834b3c4204a",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-common-archive-candidate3/functional-001.tar.gz",
+      "bytes": 55660,
+      "sha256": "f8dcda0c285182f654106bb134cdded70c176cd870c06033b7538507cf456dfc",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-incremental-candidate3/functional-000.tar.gz",
+      "bytes": 407865,
+      "sha256": "32c39bb21d8dea6b8f8374a4798f6ce6ad115f6c562d9ce8626f18b69d295458",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-incremental-candidate3/functional-001.tar.gz",
+      "bytes": 247433,
+      "sha256": "92fec3444a5cbde949c74579b8f1cdc833d03758d41d27fb51312b518aaa8b30",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-incremental-candidate3/functional-002.tar.gz",
+      "bytes": 247850,
+      "sha256": "a9deb3f89aa5aded7b46460c2aad0571139efe0af7e7e9d7015e1590b1ce5066",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-incremental-candidate3/functional-003.tar.gz",
+      "bytes": 247404,
+      "sha256": "2d2b0f6dbff9f54f81ec48be2ee668f2c25978133195c18061741f7b2f9bd04e",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-incremental-candidate3/functional-004.tar.gz",
+      "bytes": 247719,
+      "sha256": "ab3a4a3659e23be6efeb53b7e5b16b788b638529b6a416fc6d891011f43cb0bf",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "accepted-incremental-candidate3/functional-005.tar.gz",
+      "bytes": 91875,
+      "sha256": "5588eee50bce134e875099102507f1f673bdf993261eb39aae8fa75fe03cd63a",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-000.tar.gz",
+      "bytes": 489599,
+      "sha256": "102bd727976845ab2b69c343e91454b6d81cfe662727450b8df599982ff536e0",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-001.tar.gz",
+      "bytes": 395019,
+      "sha256": "87a37ecaa2565e27ca2dbb8f73f189bda926c8ce80de64cf0c0cab6a4d19d311",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-002.tar.gz",
+      "bytes": 703379,
+      "sha256": "3240f6ee62cb55313a441d03c5140df0821decc32779fd1ba3b0dde55c8d1e70",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-003.tar.gz",
+      "bytes": 226030,
+      "sha256": "53ac496f4c2a54bfa41319cfe736e9601c856f8c05d1d7c2b364d38195901baf",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-004.tar.gz",
+      "bytes": 896645,
+      "sha256": "e18282fce53ead5978c213f0d5da4bc3e90fdd7458d923da1aba7b9650d8b6a0",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-005.tar.gz",
+      "bytes": 814926,
+      "sha256": "b72025d0768ddaf884ab6027c053cfd44d1a9e1e977fea78c8c0d5306008cbdb",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-006.tar.gz",
+      "bytes": 151148,
+      "sha256": "05bae1041c1eb7a616cd63a13d21cf6b3c15dc7e98d2e7d4a0b2d5ad2ef38129",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-007.tar.gz",
+      "bytes": 897111,
+      "sha256": "b717f36c3a314156033768c1130b05155d796764f91cf833c3feff80395ca512",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-008.tar.gz",
+      "bytes": 467414,
+      "sha256": "2ce5a4369a577ff4868b711ab60dca0762aa1aa9b7f4d5cfce49a852391bf6ba",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-009.tar.gz",
+      "bytes": 605486,
+      "sha256": "f0e139f66ddbaa2ef779f060b8157643582222a41c9336176cfc32707e4db3c0",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-010.tar.gz",
+      "bytes": 896342,
+      "sha256": "c0a419e47a7c5cbe953c4dce51e27be4760ac2066ccaa3645be9e13d238953c5",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-011.tar.gz",
+      "bytes": 816396,
+      "sha256": "0a8b7e55aeb4661750de1791db86a07e9d0a5705493f8bde441060f5a8ef291a",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-012.tar.gz",
+      "bytes": 153035,
+      "sha256": "7cfbbeddb6de604e17b960b6ed7689a06e807acdc529b35310e19ca50b684cab",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-013.tar.gz",
+      "bytes": 896823,
+      "sha256": "b498f4acf42ecef6a98d0c11a1b6ecc45521248853bb773e0f286c1b3db7b60f",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-014.tar.gz",
+      "bytes": 1109482,
+      "sha256": "df5240ef89dd6a6eb1fc72c8a3b341c4b691bcff759e25ad673a090708d649d1",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-015.tar.gz",
+      "bytes": 490068,
+      "sha256": "b179e0c418cc7ce3cd86113b54243a11b79adf52ddf11c380b4589d90048d967",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    },
+    {
+      "path_from_report_root": "final-functional-evidence/functional-016.tar.gz",
+      "bytes": 443008,
+      "sha256": "db30815d18b645ee7a1aa77625e8eef58ce6118c74b207bd6312b643090bcd3e",
+      "retention": "immutable shared C3 raw shard; do not overwrite during C4 publication"
+    }
+  ],
+  "shard_count": 39,
+  "compressed_bytes": 34171890
+}

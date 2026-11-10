@@ -456,3 +456,5 @@ patches. Not counted: GNU ld 2.44's `--as-needed` rescan rule that differs from
 
 Round 17 adds **17 distinct strict-criteria bugs** (15 A, 1 C, 1 D). Running total:
 **758 distinct bugs**.
+
+The 18 findings selected at `6ad4a6bbe8` now have repaired and verified source at `cbddef8161ed09687366cd9481ec0475ad531bf4`; see the [repair and verification report](open18-2026-11-10/README.md). The closeout covers the 16 selected A34 rows in INCRRUN, GCCLTORES-02..06, FIXREGRESS14, LLDINSERT2-02, TEXTRELRUN and SCRIPTRUN-05, plus the two tests `audit35_a64::aarch64_got_load_of_label_in_far_empty_section_keeps_its_slot` and `audit35_a64::gnu_section_start_of_empty_orphan_keeps_its_symbol_address`. No new IDs are invented for those two test-only reports. GCCLTORES-01 and LLDINSERT2-01 were already repaired and remain excluded. Repairs combine this batch and upstream commits `e33b07e978`, `fab3c07a29` and `e84864302d`. Finding-time totals above remain cumulative historical counts; this closeout does not claim that later audit additions are fixed.
