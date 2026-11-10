@@ -63,11 +63,15 @@ pub fn exported_section_roots(
             let Definition::Section(r) = g.def else {
                 return None;
             };
+            // The row's own facts first: hidden definitions (most of a
+            // -fvisibility=hidden program) never touch their object.
+            if !matches!(g.visibility(), 0 | 3) {
+                return None;
+            }
             let obj = &files[r.file.index()];
             obj.symbols.get(r.sym.index())?;
-            if !matches!(g.visibility(), 0 | 3)
-                || version_script
-                    .is_some_and(|script| script.classify_global(&resolution.globals, index, g.name, true).is_none())
+            if version_script
+                .is_some_and(|script| script.classify_global(&resolution.globals, index, g.name, true).is_none())
             {
                 return None;
             }
