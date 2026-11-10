@@ -17,6 +17,7 @@ bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-error = { path = "../bald-error" }
 
 [dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }
 bald-script-symbol-types = { path = "../bald-script-symbol-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 
