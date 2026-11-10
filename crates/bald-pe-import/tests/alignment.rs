@@ -17,16 +17,16 @@ fn merged_directory_keeps_ilt_iat_and_named_entries_consistent() {
             table.align_tables(base);
             let bytes = write(&table, base).unwrap();
             assert_eq!(bytes.len() as u64, table.size);
-            for index in 0..dlls {
+            for (index, import) in needed.iter().enumerate() {
                 let descriptor = index * 20;
                 let get32 = |offset| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap()) as u64;
                 let ilt = get32(descriptor);
                 let iat = get32(descriptor + 16);
                 assert_eq!((ilt % 8, iat % 8), (0, 0));
-                assert_eq!(table.slot_off[needed[index].symbol.as_slice()] + base, iat);
+                assert_eq!(table.slot_off[import.symbol.as_slice()] + base, iat);
                 let hint_name =
                     u64::from_le_bytes(bytes[(ilt - base) as usize..(ilt - base + 8) as usize].try_into().unwrap());
-                assert!(bytes[(hint_name - base) as usize + 2..].starts_with(needed[index].name.as_slice()));
+                assert!(bytes[(hint_name - base) as usize + 2..].starts_with(import.name.as_slice()));
             }
         }
     }

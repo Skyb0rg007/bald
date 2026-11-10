@@ -9,7 +9,6 @@ use bald_layout_dyn_init::{configure_dynamic_flags, configure_init_fini, configu
 use bald_layout_dyn_options::DynamicOutputOptions;
 use bald_layout_dyn_plt::{PltProtection, configure_plt_relocations};
 use bald_layout_merge_types::OutputSectionId;
-use bald_layout_placement::Placement;
 use bald_layout_placement::sym_size;
 use bald_layout_script_types::OutSecs;
 use bald_layout_types::{DynInfo, DynamicLayout, DynamicMetadata, IpltTable};

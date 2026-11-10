@@ -1,6 +1,6 @@
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
-use bald_input_types::RawInput;
+use bald_input_types::{LazySym, RawInput};
 use bald_lto_symbols::apply_bindings;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -208,7 +208,7 @@ fn settled_shared_definitions_do_not_reopen_lazy_providers_after_codegen() {
             .iter()
             .filter_map(|symbol| match symbol {
                 bald_input_types::LazySym::StrongDef(name) => Some(*name),
-                _ => None,
+                LazySym::StrongUndef(_) | LazySym::WeakUndef(_) | LazySym::Def(_) | LazySym::Common(_) => None,
             })
             .collect();
         assert_eq!(definitions.contains(&b"api".as_slice()), !dynamic);

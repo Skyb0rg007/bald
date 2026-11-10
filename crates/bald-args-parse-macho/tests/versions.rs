@@ -91,6 +91,6 @@ fn sdk_version_rejects_both_zippered_argument_orders() {
         vec!["-macos_version_min", "13", "-maccatalyst_version_min", "16", "-sdk_version", "14"],
         vec!["-sdk_version", "14", "-macos_version_min", "13", "-maccatalyst_version_min", "16"],
     ] {
-        assert!(parse(&args).unwrap_err().to_string().contains("zippered"));
+        assert!(parse(&args).err().expect("zippered SDK must be rejected").to_string().contains("zippered"));
     }
 }
