@@ -2,6 +2,7 @@
 use bald_resolve_types::Resolution;
 use std::borrow::Cow;
 
+#[inline]
 pub fn indices(resolution: &Resolution<'_>) -> Vec<usize> {
     if !resolution.lld_symbol_ranks.is_empty() {
         let mut ordered = vec![usize::MAX; resolution.globals.len()];
@@ -22,7 +23,8 @@ pub fn indices(resolution: &Resolution<'_>) -> Vec<usize> {
     // won is emitted in file order.
     use rayon::prelude::*;
     use std::sync::atomic::{AtomicU64, Ordering};
-    let first: Vec<AtomicU64> = (0..resolution.globals.len()).into_par_iter().map(|_| AtomicU64::new(u64::MAX)).collect();
+    let first: Vec<AtomicU64> =
+        (0..resolution.globals.len()).into_par_iter().map(|_| AtomicU64::new(u64::MAX)).collect();
     let mut bases = Vec::with_capacity(resolution.file_globals.len());
     let mut at = 0u64;
     for ids in &resolution.file_globals {
@@ -54,6 +56,7 @@ pub fn indices(resolution: &Resolution<'_>) -> Vec<usize> {
     ordered
 }
 
+#[inline]
 pub fn records<'a, T: Copy + Send + Sync>(records: &'a [Option<T>], indices: &[usize]) -> Cow<'a, [Option<T>]> {
     use rayon::prelude::*;
     if indices.is_empty() {

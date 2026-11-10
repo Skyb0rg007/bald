@@ -3,6 +3,8 @@
 //! assignments, defined at the copies a large COPY table placed, sized 0
 //! for `--defsym` aliases and localized by a version script.
 
+pub mod order;
+
 use bald_elf_abi::Sym;
 use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_TLS};
 use bald_got_types::GotTarget;
