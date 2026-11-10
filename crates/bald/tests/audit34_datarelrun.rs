@@ -65,11 +65,13 @@ fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
 /// prints `BAD BAD`, and calling through `tab[1]` would jump to an unmapped
 /// address. The same happens in ld.lld mode on AArch64, s390x and ARM (seen
 /// under qemu-user); ppc64le, RISC-V, LoongArch and i386 keep the record.
-/// Offending code: the ld.lld-personality handling of read-only absolute
-/// words naming a copy-relocated or canonical-PLT import under `-z notext`
-/// (`GF_BASE_REL` words outside writable sections; cf.
-/// `crates/bald-layout-dyn-inputs/src/relocations.rs` counting and the
-/// RELATIVE emission in `crates/bald-output-dyn-relocs`).
+/// Offending code: `crates/bald-layout-dyn/src/lib.rs` calls
+/// `bald_layout_dyn_inputs::sizes::readonly_imports` (`crates/bald-layout-dyn-inputs/src/sizes.rs`)
+/// for every ld.lld-mode PIE with copies or canonical PLT entries; it drops
+/// the read-only sites naming such symbols ("LLD resolves a PIE's read-only
+/// words ... at link time"), which is LLD's `-z text` behaviour only. Under
+/// `-z notext` LLD keeps the record. Likely fix: also require
+/// `opts.output.text` there. Introduced by 5859016e5e.
 #[test]
 fn lld_pie_notext_readonly_word_naming_a_copied_import_is_relocated() {
     if !have("gcc") || !have("as") {
