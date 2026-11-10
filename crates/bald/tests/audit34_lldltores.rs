@@ -282,7 +282,9 @@ fn lld_weak_hidden_reference_lets_a_later_strong_reference_extract_past_a_shared
 /// address-like garbage value such as `140164365309760`), the hidden data
 /// reference resolves to address 0 (the `-static` program segfaults), and
 /// with default visibility the link is refused ("R_X86_64_PC32 against `s2`
-/// cannot bind to a preemptible symbol"). Likely: the post-LTO archive
+/// cannot bind to a preemptible symbol"). The IR copy's kind does not
+/// matter (a strong hidden or a COMMON `s2` in `i1.o` fails the same way);
+/// a strong or COMMON `s2` in the member works. Likely: the post-LTO archive
 /// extraction in the ld.lld personality (crates/bald-link-lto /
 /// crates/bald-lto-resolution) keeps the pre-LTO resolution of `s2` to the
 /// IR definition, so a weak definition from a member loaded after LTO
