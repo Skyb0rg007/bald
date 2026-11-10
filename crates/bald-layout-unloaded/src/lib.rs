@@ -60,3 +60,23 @@ pub fn add_room(slack: bool, outsecs: &mut [OutputSection], order: &[OutputSecti
     }
     cursor.max(end)
 }
+
+/// The rooms `add_room` left, up to `end`: no section covers them and a full
+/// link writes nothing there, so the finished file reads as zeros in them.
+pub fn rooms(outsecs: &[OutputSection], order: &[OutputSectionId], end: u64) -> Vec<(u64, u64)> {
+    let mut rooms = Vec::new();
+    let mut pending: Option<(u64, u64)> = None;
+    for &i in order {
+        let section = &outsecs[i];
+        if section.flags & SHF_ALLOC != 0 || section.is_nobits() {
+            continue;
+        }
+        let offset = section.offset.get();
+        rooms.extend(pending.take().filter(|&(start, stop)| offset >= stop || offset + section.size <= start));
+        if section.name.starts_with(b".debug_") && section.size != 0 {
+            pending = Some((offset + section.size, offset + section.size + room(section.size)));
+        }
+    }
+    rooms.extend(pending.filter(|&(_, stop)| end >= stop));
+    rooms
+}

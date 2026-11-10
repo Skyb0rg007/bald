@@ -9769,6 +9769,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-types",
+ "bald-layout-unloaded",
  "bald-output-apply-eh",
  "bald-output-apply-types",
  "bald-output-binary",

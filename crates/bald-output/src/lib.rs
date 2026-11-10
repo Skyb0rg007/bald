@@ -205,6 +205,13 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         .and_then(|d| d.layout.auth_relr.as_ref())
         .is_some_and(|state| state.section.is_some());
     let early_digest_discard = hash_id && mode.streaming_write() && !image_edits.outside_code() && !auth_edits;
+    // An `--incremental` link's room after its debug sections is a hole.
+    let rooms = if hash_id && layout.image.incremental {
+        bald_layout_unloaded::rooms(&layout.sections.outsecs, &layout.sections.order, symtab_off)
+    } else {
+        Vec::new()
+    };
+    let zero_chunks = bald_output_digest::whole_chunks(&rooms, boundary_chunk);
     let early_partials: Vec<std::sync::Mutex<Option<DigestPartial>>> = if early_digest_discard {
         (0..boundary_chunk).map(|_| std::sync::Mutex::new(None)).collect()
     } else {
@@ -425,6 +432,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                                 .take()
                                 .unwrap_or_else(|| {
+                                    if zero_chunks.binary_search(&chunk).is_ok() {
+                                        return bald_output_digest::digest_zero_chunk(chunk);
+                                    }
                                     let start = chunk * DIGEST_CHUNK;
                                     let bytes = &content[start..start + DIGEST_CHUNK];
                                     let partial = digest_chunk_partial(chunk, bytes);
@@ -442,7 +452,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         .collect()
                 } else {
                     // SAFETY: joined content writers; prefix owns complete shared-file pages.
-                    unsafe { digest_mapped_prefix(content, boundary_chunk, compare_reused) }
+                    unsafe { digest_mapped_prefix(content, boundary_chunk, compare_reused, &zero_chunks) }
                 }
             });
             (content_res, dyn_eh_res, partials)

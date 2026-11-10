@@ -518,11 +518,9 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         const ZERO_CHUNK: usize = 2 << 20;
         let ranges =
             upfront_ranges.internal_context("internal error: reused output is missing its validated clear ranges")?;
-        // A large gap (an `--incremental` link's room after a debug
-        // section) becomes a hole rather than written zeros.
         let pieces: Vec<(usize, usize)> = ranges
             .into_iter()
-            .flat_map(|(start, end)| punch(file, start, end))
+            .flat_map(|(start, end)| stored_parts(file, start, end))
             .flat_map(|(start, end)| {
                 (start..end).step_by(ZERO_CHUNK).map(move |offset| (offset, offset.saturating_add(ZERO_CHUNK).min(end)))
             })
@@ -541,31 +539,61 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     Ok(MappedOutput { map, prepared_covers_output, population: Population { stop, handle } })
 }
 
-/// The parts of `start..end` still to clear by writing: all of it, or the
-/// ends around the pages a hole now holds.
-fn punch(file: &std::fs::File, start: usize, end: usize) -> Vec<(usize, usize)> {
-    const PAGE: usize = 4096;
-    let (first, last) = (start.div_ceil(PAGE) * PAGE, end / PAGE * PAGE);
-    if last <= first || last - first < 8 << 20 || !punch_hole(file, first, last - first) {
+/// The parts of `start..end` still to clear by writing. A large gap (an
+/// `--incremental` link's room after a debug section) is a hole wherever
+/// nothing was stored since the link that made it, and a hole reads as the
+/// zeros wanted: only what the file holds there is cleared. Punching the
+/// rest out instead flushed and unmapped every prepared page of it, on one
+/// thread (1.6 s of a 2.8 GB image's link).
+fn stored_parts(file: &std::fs::File, start: usize, end: usize) -> Vec<(usize, usize)> {
+    if end - start < 8 << 20 {
         return vec![(start, end)];
     }
-    vec![(start, first), (last, end)]
+    stored_extents(file, start, end).unwrap_or_else(|| vec![(start, end)])
 }
 
+/// The data the file holds in `start..end`, as its file system reports it
+/// (dirty pages of a mapping included); `None` where it cannot say.
 #[cfg(target_os = "linux")]
-fn punch_hole(file: &std::fs::File, at: usize, len: usize) -> bool {
+fn stored_extents(file: &std::fs::File, start: usize, end: usize) -> Option<Vec<(usize, usize)>> {
     use std::os::fd::AsRawFd as _;
-    let (Ok(at), Ok(len)) = (libc::off_t::try_from(at), libc::off_t::try_from(len)) else {
-        return false;
+    let fd = file.as_raw_fd();
+    let (first, last) = (libc::off_t::try_from(start).ok()?, libc::off_t::try_from(end).ok()?);
+    // SAFETY: seeks on an open descriptor; its position is put back below.
+    let position = unsafe { libc::lseek(fd, 0, libc::SEEK_CUR) };
+    let mut extents = Vec::new();
+    let mut at = first;
+    let complete = loop {
+        // SAFETY: as above.
+        let data = unsafe { libc::lseek(fd, at, libc::SEEK_DATA) };
+        if data < 0 {
+            // No data from `at` to the end of the file.
+            break std::io::Error::last_os_error().raw_os_error() == Some(libc::ENXIO);
+        }
+        if data >= last {
+            break true;
+        }
+        // SAFETY: as above.
+        let hole = unsafe { libc::lseek(fd, data, libc::SEEK_HOLE) };
+        if hole <= data {
+            break false;
+        }
+        extents.push((data.max(first) as usize, hole.min(last) as usize));
+        if hole >= last {
+            break true;
+        }
+        at = hole;
     };
-    let mode = libc::FALLOC_FL_PUNCH_HOLE | libc::FALLOC_FL_KEEP_SIZE;
-    // SAFETY: an open descriptor and a range within the file.
-    unsafe { libc::fallocate(file.as_raw_fd(), mode, at, len) == 0 }
+    if position >= 0 {
+        // SAFETY: as above.
+        unsafe { libc::lseek(fd, position, libc::SEEK_SET) };
+    }
+    complete.then_some(extents)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn punch_hole(_file: &std::fs::File, _at: usize, _len: usize) -> bool {
-    false
+fn stored_extents(_file: &std::fs::File, _start: usize, _end: usize) -> Option<Vec<(usize, usize)>> {
+    None
 }
 
 fn grow_prepared_mapping(map: MmapMut, file: &std::fs::File, path: &Path, len: usize) -> Result<MmapMut> {
@@ -755,6 +783,45 @@ mod tests {
                 assert_eq!(std::fs::read(file.path()).unwrap(), expected);
             });
         }
+    }
+
+    #[test]
+    fn reused_output_clears_what_a_sparse_gap_holds() {
+        use std::os::unix::fs::FileExt as _;
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let len = 40usize << 20;
+        file.as_file().set_len(len as u64).unwrap();
+        // Written through the descriptor, and through a mapping still dirty.
+        file.as_file().write_all_at(&[7; 5000], 3 << 20).unwrap();
+        file.as_file().write_all_at(&[8; 3], (30 << 20) - 1).unwrap();
+        let mut old = unsafe { MmapMut::map_mut(file.as_file()) }.unwrap();
+        old[(17 << 20) + 5..(17 << 20) + 9000].fill(9);
+        old[..100].fill(1);
+        old[len - 100..].fill(2);
+        let mut expected = vec![0; len];
+        expected[..100].fill(1);
+        expected[len - 100..].fill(2);
+        expected[30 << 20..(30 << 20) + 2].fill(8);
+        let range = (100usize, 30usize << 20);
+        let MappedOutput { map, population, .. } = map_output(MapRequest {
+            compare_reused: false,
+            path: file.path(),
+            file: file.as_file(),
+            prepared_map: None,
+            total_size: len as u64,
+            symtab_off: len as u64,
+            section_bytes: len as u64,
+            sparse_output: false,
+            reused: true,
+            streaming_write: false,
+            upfront: &[(range.0 as u64, range.1 as u64)],
+            upfront_code: (&[], bald_elf_types::Arch::X86_64, false),
+        })
+        .unwrap();
+        population.stop().unwrap();
+        assert!(*map == *expected);
+        drop((map, old));
+        assert!(std::fs::read(file.path()).unwrap() == expected);
     }
 
     #[test]

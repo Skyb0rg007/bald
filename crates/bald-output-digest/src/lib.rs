@@ -166,6 +166,25 @@ mod digest_x86;
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod digest_arm;
 
+/// Chunk `ci`'s partial where the file is known to hold zeros there (a hole
+/// no writer fills): faulting a hole in through a mapping costs far more
+/// than hashing this many zeros.
+pub fn digest_zero_chunk(ci: usize) -> DigestPartial {
+    static ZERO: [u8; DIGEST_CHUNK] = [0; DIGEST_CHUNK];
+    digest_chunk_partial(ci, &ZERO)
+}
+
+/// The chunks below `limit` that lie wholly inside one of `ranges`, ascending
+/// when the ranges are.
+pub fn whole_chunks(ranges: &[(u64, u64)], limit: usize) -> Vec<usize> {
+    let chunk = DIGEST_CHUNK as u64;
+    ranges
+        .iter()
+        .flat_map(|&(start, end)| start.div_ceil(chunk)..(end / chunk).min(limit as u64))
+        .map(|ci| ci as usize)
+        .collect()
+}
+
 pub fn digest_partials(data: &[u8], from: usize, to: usize) -> Vec<DigestPartial> {
     let lo = (from * DIGEST_CHUNK).min(data.len());
     let hi = (to * DIGEST_CHUNK).min(data.len());
