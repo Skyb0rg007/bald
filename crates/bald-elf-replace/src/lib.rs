@@ -22,12 +22,17 @@ pub struct Options<'a> {
     pub lld: bool,
     pub dead_reloc: &'a [(String, u64)],
     pub unused: rustc_hash::FxHashSet<Vec<u8>>,
+    /// The names the changed objects newly define that the link exports,
+    /// when the patch may change what the image exports.
+    pub exports: Option<rustc_hash::FxHashSet<Vec<u8>>>,
 }
 pub struct Patched {
     pub writes: Writes,
     pub length: u64,
     pub build_id: Option<(u64, usize)>,
     pub state: State,
+    /// The exported names the patch removed.
+    pub unexported: Vec<Vec<u8>>,
 }
 fn cursor(area: Area) -> Cursor {
     Cursor { next: area.vaddr + area.used, end: area.end() }
@@ -67,7 +72,9 @@ pub fn patch(
     let mut areas = Areas { code: cursor(state.code), rodata: cursor(state.rodata), data: cursor(state.data) };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     let dead_reloc = options.dead_reloc;
+    let exports = options.exports.as_ref();
     let options = bald_elf_replace_plan::Options {
+        exports: exports.cloned(),
         gc: options.gc,
         pie: image.pie,
         relax: options.relax,
@@ -80,7 +87,20 @@ pub fn patch(
     state.code.used = areas.code.next - state.code.vaddr;
     state.rodata.used = areas.rodata.next - state.rodata.vaddr;
     state.data.used = areas.data.next - state.data.vaddr;
-    let tables = tables::rewrite(image, &mut state, first, &objects, &plan, &applied, &mut writes)?;
+    let symbols = symtab::rewrite(image, &state, &objects, &plan)?;
+    let retired = objects.iter().flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice)).collect();
+    let exported = bald_elf_replace_dynsym::rewrite(
+        image,
+        &mut state,
+        &bald_elf_replace_dynsym::Exports {
+            retired,
+            defined: &symbols.defined,
+            added: exports,
+            unused: &options.unused,
+        },
+        &mut writes,
+    )?;
+    let tables = tables::rewrite(image, &mut state, first, &objects, &plan, &applied, exported.as_ref(), &mut writes)?;
     let debug = bald_elf_replace_debug::rewrite::rewrite(
         image,
         &mut state,
@@ -90,7 +110,6 @@ pub fn patch(
         options.lld,
         dead_reloc,
     )?;
-    let symbols = symtab::rewrite(image, &state, &objects, &plan, &tables)?;
     let headers = headers::rewrite(image, &mut state, first, &tables, symbols, &mut writes)?;
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
         state.objects.retain(|object| object.key != changed.key);
@@ -98,5 +117,6 @@ pub fn patch(
     }
     let length = state.end().max(data.len() as u64);
     state.output_size = length;
-    Ok(Patched { writes, length, build_id: headers.build_id, state })
+    let unexported = exported.map(|e| e.removed).unwrap_or_default();
+    Ok(Patched { writes, length, build_id: headers.build_id, state, unexported })
 }

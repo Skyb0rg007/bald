@@ -73,6 +73,10 @@ pub struct State {
     pub eh_frame: Area,
     pub eh_frame_hdr: Area,
     pub rela_dyn: Area,
+    /// Room in `rodata` for `.dynsym`, `.dynstr`, `.gnu.hash` and
+    /// `.gnu.version`, which move there (`used` is then not zero) once a
+    /// patch changes what the image exports.
+    pub dynamic: [Area; 4],
     /// Non-loaded tables moved to the end of the file.
     pub regions: Vec<Region>,
     /// The full link's `.symtab` (offset, size, first global) and `.strtab`
@@ -127,7 +131,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x08";
+const MAGIC: &[u8; 8] = b"BALDERP\x09";
 
 struct Writer(Vec<u8>);
 
@@ -175,7 +179,8 @@ impl State {
         let mut w = Writer(MAGIC.to_vec());
         w.0.extend_from_slice(&self.generation);
         w.u64(self.output_size);
-        for area in [self.code, self.rodata, self.data, self.eh_frame, self.eh_frame_hdr, self.rela_dyn] {
+        let fixed = [self.code, self.rodata, self.data, self.eh_frame, self.eh_frame_hdr, self.rela_dyn];
+        for area in fixed.into_iter().chain(self.dynamic) {
             w.area(area);
         }
         for value in self.original_symbols {
@@ -260,6 +265,7 @@ impl State {
             eh_frame: r.area()?,
             eh_frame_hdr: r.area()?,
             rela_dyn: r.area()?,
+            dynamic: [r.area()?, r.area()?, r.area()?, r.area()?],
             original_symbols: [r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u64()?],
             empty_abbreviations: Some(r.u64()?).filter(|&at| at != u64::MAX),
             bounds_unused: r.u64()? == 1,

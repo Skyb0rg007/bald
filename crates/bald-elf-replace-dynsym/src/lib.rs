@@ -1,0 +1,233 @@
+//! What the image exports after a re-placing patch. When the changed
+//! objects define an exported name more or fewer, `.dynsym`, `.dynstr`,
+//! `.gnu.hash` and `.gnu.version` are rebuilt in the room the first patch
+//! left for them in its read-only segment, and `.dynamic` names them there.
+//!
+//! Imports keep their indices: only the hashed entries, which the loader
+//! finds by name, are put in order again. The names the image has stay
+//! where they are in `.dynstr`, whose other users index it too.
+
+use bald_elf_replace_elf::{RELA_SIZE, Rela, SYMBOL_SIZE, Symbol, Writes, string};
+use bald_elf_replace_image::Image;
+use bald_elf_replace_state::State;
+use bald_elf_types::{DT_GNU_HASH, DT_RELA, DT_STRSZ, DT_STRTAB, DT_SYMTAB, DT_VERSYM, SHF_ALLOC, SHN_UNDEF, SHT_RELA};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+mod hash;
+
+/// The moved sections, in the order of [`State::dynamic`].
+pub const NAMES: [&[u8]; 4] = [b".dynsym", b".dynstr", b".gnu.hash", b".gnu.version"];
+
+/// An index for an entry the patch removed.
+pub const GONE: u32 = u32::MAX;
+
+pub struct Exports<'a> {
+    /// The names the changed objects defined in the image before the patch.
+    pub retired: FxHashSet<&'a [u8]>,
+    /// Their global definitions now, as the patch writes them to `.symtab`.
+    pub defined: &'a [(Vec<u8>, Symbol)],
+    /// The names among them the link exports that the image did not have,
+    /// when a patch may add any.
+    pub added: Option<&'a FxHashSet<Vec<u8>>>,
+    /// The names the changed objects may stop defining.
+    pub unused: &'a FxHashSet<Vec<u8>>,
+}
+
+/// A moved section: its name, then its address, file offset and size.
+pub type Moved = (&'static [u8], (u64, u64, u64));
+
+pub struct Rebuilt {
+    pub sections: Vec<Moved>,
+    /// Where each entry of the image's `.dynsym` is now, or [`GONE`].
+    pub index: Vec<u32>,
+    /// The exported names that went.
+    pub removed: Vec<Vec<u8>>,
+}
+
+struct Entry {
+    old: Option<usize>,
+    symbol: Symbol,
+    hash: u32,
+}
+
+/// Rebuild the tables if the patch changes what the image exports.
+pub fn rewrite(
+    image: &Image<'_>,
+    state: &mut State,
+    exports: &Exports<'_>,
+    writes: &mut Writes,
+) -> Result<Option<Rebuilt>, String> {
+    let Some(table) = image.dynsym else {
+        return Ok(None);
+    };
+    let section = image.elf.sections[table];
+    let symbols = image.elf.symbols(table).ok_or("the image's .dynsym is malformed")?;
+    let names_at = usize::try_from(section.link).map_err(|_| "bad .dynsym")?;
+    let names = image.elf.bytes(names_at).ok_or("the image's .dynstr is malformed")?;
+    let defined: FxHashMap<&[u8], Symbol> = exports.defined.iter().map(|(name, s)| (name.as_slice(), *s)).collect();
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut present: FxHashSet<&[u8]> = FxHashSet::default();
+    let mut removed = Vec::new();
+    let mut hashed = None;
+    for (i, symbol) in symbols.iter().enumerate() {
+        if symbol.shndx == u32::from(SHN_UNDEF) {
+            if hashed.is_some() {
+                return Err("the image's .dynsym has an import among its exports".into());
+            }
+            continue;
+        }
+        hashed.get_or_insert(i);
+        let name = string(names, symbol.name).ok_or("an exported name is malformed")?;
+        present.insert(name);
+        let mut symbol = *symbol;
+        if exports.retired.contains(name) {
+            match defined.get(name) {
+                Some(now) => symbol = Symbol { name: symbol.name, other: symbol.other, ..*now },
+                None if exports.added.is_some() && exports.unused.contains(name) => {
+                    removed.push(name.to_vec());
+                    continue;
+                }
+                // An object the patch only adds sections to defines it still.
+                None => {}
+            }
+        }
+        entries.push(Entry { old: Some(i), symbol, hash: hash::of(name) });
+    }
+    let kept = entries.len();
+    let mut appended = Vec::new();
+    for (name, symbol) in exports.defined {
+        if exports.added.is_some_and(|added| added.contains(name)) && present.insert(name) {
+            if symbol.visibility() != 0 {
+                return Err(format!("{} would be exported protected", String::from_utf8_lossy(name)));
+            }
+            let at = u32::try_from(names.len() + appended.len()).map_err(|_| ".dynstr is too large")?;
+            appended.extend_from_slice(name);
+            appended.push(0);
+            entries.push(Entry { old: None, symbol: Symbol { name: at, ..*symbol }, hash: hash::of(name) });
+        }
+    }
+    if removed.is_empty() && entries.len() == kept {
+        return Ok(None);
+    }
+    let first = hashed.unwrap_or(symbols.len());
+    if image.elf.find(b".hash").is_some() {
+        return Err("a changed export needs the image's SysV hash table rebuilt".into());
+    }
+    let table_at = image.elf.find(NAMES[2]).ok_or("a changed export needs a .gnu.hash table")?;
+    let shape = hash::Shape::read(image.elf.bytes(table_at).ok_or("the image's .gnu.hash is malformed")?)
+        .filter(|shape| shape.first as usize == first)
+        .ok_or("the image's .gnu.hash does not match its .dynsym")?;
+    entries.sort_by_key(|entry| entry.hash % shape.buckets);
+    let mut index: Vec<u32> = (0..symbols.len() as u32).map(|i| if (i as usize) < first { i } else { GONE }).collect();
+    for (n, entry) in entries.iter().enumerate() {
+        if let Some(old) = entry.old {
+            index[old] = u32::try_from(first + n).map_err(|_| "too many dynamic symbols")?;
+        }
+    }
+    let old = image.elf.bytes(table).ok_or("the image's .dynsym is malformed")?;
+    let mut dynsym = old.get(..first * SYMBOL_SIZE).ok_or("the image's .dynsym is malformed")?.to_vec();
+    dynsym.extend(entries.iter().flat_map(|entry| entry.symbol.encode()));
+    let versions = match image.elf.find(NAMES[3]) {
+        Some(at) => {
+            let old = image.elf.bytes(at).filter(|old| old.len() == symbols.len() * 2);
+            let old = old.ok_or("the image's .gnu.version is malformed")?;
+            let mut versions = old[..first * 2].to_vec();
+            for entry in &entries {
+                // A name the patch adds is of the base version, as the rest.
+                versions.extend_from_slice(entry.old.map_or(&[1, 0], |i| &old[i * 2..i * 2 + 2]));
+            }
+            versions
+        }
+        None => Vec::new(),
+    };
+    let hashes: Vec<u32> = entries.iter().map(|entry| entry.hash).collect();
+    let table_bytes = shape.build(&hashes);
+    let strings = names.len() as u64 + appended.len() as u64;
+    let sizes = [dynsym.len() as u64, strings, table_bytes.len() as u64, versions.len() as u64];
+    for (n, size) in sizes.into_iter().enumerate() {
+        if size > state.dynamic[n].capacity {
+            return Err(format!("the moved {} is full", String::from_utf8_lossy(NAMES[n])));
+        }
+    }
+    relocations(image, table, &index, writes)?;
+    // The names the image has are in the file: they move once.
+    let strings_at = state.dynamic[1];
+    if strings_at.used == 0 {
+        writes.copy(image.elf.sections[names_at].offset, strings_at.offset, names.len() as u64);
+    } else if image.elf.sections[names_at].offset != strings_at.offset {
+        return Err("the moved .dynstr is not where the last patch left it".into());
+    }
+    writes.put(strings_at.offset + names.len() as u64, appended);
+    writes.put(state.dynamic[0].offset, dynsym);
+    writes.put(state.dynamic[2].offset, table_bytes);
+    writes.put(state.dynamic[3].offset, versions);
+    let dynamic = image.dynamic.as_ref().ok_or("the image has no .dynamic")?;
+    let mut set = |tag: i64, value: u64, required: bool| -> Result<(), String> {
+        match dynamic.get(tag as u64) {
+            Some((at, _)) => writes.put(at + 8, value.to_le_bytes().to_vec()),
+            None if required => return Err("a dynamic entry is missing".into()),
+            None => {}
+        }
+        Ok(())
+    };
+    set(DT_SYMTAB, state.dynamic[0].vaddr, true)?;
+    set(DT_STRTAB, state.dynamic[1].vaddr, true)?;
+    set(DT_STRSZ, strings, true)?;
+    set(DT_GNU_HASH, state.dynamic[2].vaddr, true)?;
+    set(DT_VERSYM, state.dynamic[3].vaddr, sizes[3] != 0)?;
+    let mut sections = Vec::with_capacity(NAMES.len());
+    for (n, size) in sizes.into_iter().enumerate() {
+        state.dynamic[n].used = size;
+        if size != 0 {
+            sections.push((NAMES[n], (state.dynamic[n].vaddr, state.dynamic[n].offset, size)));
+        }
+    }
+    Ok(Some(Rebuilt { sections, index, removed }))
+}
+
+/// `sym` as `index` renumbers it.
+pub fn renumbered(index: &[u32], sym: u32) -> Result<u32, String> {
+    match index.get(sym as usize).copied() {
+        Some(GONE) | None => Err("a dynamic relocation names an export that goes".into()),
+        Some(now) => Ok(now),
+    }
+}
+
+/// Renumber the symbols of the dynamic relocations that stay where they
+/// are; the patch rewrites `.rela.dyn` itself.
+fn relocations(image: &Image<'_>, table: usize, index: &[u32], writes: &mut Writes) -> Result<(), String> {
+    let rewritten = image.dynamic.as_ref().and_then(|dynamic| dynamic.get(DT_RELA as u64)).map(|(_, at)| at);
+    for (i, section) in image.elf.sections.iter().enumerate() {
+        if section.kind != SHT_RELA
+            || section.flags & SHF_ALLOC == 0
+            || section.link as usize != table
+            || Some(section.addr) == rewritten
+        {
+            continue;
+        }
+        let bytes = image.elf.bytes(i).ok_or("a dynamic relocation table is malformed")?;
+        for at in (0..bytes.len() / RELA_SIZE).map(|n| n * RELA_SIZE) {
+            let rela = Rela::read(bytes, at).ok_or("a dynamic relocation is malformed")?;
+            let sym = renumbered(index, rela.sym)?;
+            if sym != rela.sym {
+                let info = (u64::from(sym) << 32) | u64::from(rela.kind);
+                writes.put(section.offset + at as u64 + 8, info.to_le_bytes().to_vec());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{GONE, renumbered};
+
+    #[test]
+    fn a_relocation_follows_its_symbol_or_fails_with_it() {
+        let index = [0, 1, 4, GONE, 2];
+        assert_eq!(renumbered(&index, 1), Ok(1));
+        assert_eq!(renumbered(&index, 2), Ok(4));
+        assert!(renumbered(&index, 3).is_err());
+        assert!(renumbered(&index, 9).is_err());
+    }
+}

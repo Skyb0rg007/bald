@@ -2751,6 +2751,7 @@ name = "bald-elf-replace"
 version = "1.0.0"
 dependencies = [
  "bald-elf-replace-debug",
+ "bald-elf-replace-dynsym",
  "bald-elf-replace-eh",
  "bald-elf-replace-elf",
  "bald-elf-replace-headers",
@@ -2812,6 +2813,17 @@ dependencies = [
  "bald-fast-relink-plan",
  "bald-input-fingerprint",
  "bald-input-name",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-dynsym"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-state",
+ "bald-elf-types",
  "rustc-hash",
 ]
 
