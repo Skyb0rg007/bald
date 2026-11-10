@@ -61,6 +61,7 @@ pub struct NativeSymbols<'a> {
     pub lld: bool,
     comdats: FxHashSet<(u64, u32)>,
     pub dynamic: FxHashSet<&'a [u8]>,
+    pub dynamic_commons: FxHashSet<&'a [u8]>,
     pub references: FxHashSet<&'a [u8]>,
     pub weak_references: Option<Box<FxHashSet<&'a [u8]>>>,
     /// GNU weak references from native archive inputs loaded before codegen.
@@ -278,6 +279,7 @@ pub struct ResolutionOptions<'a> {
 enum Winner {
     /// A native object's definition; IR copies are preempted.
     Native,
+    Dynamic,
     /// The IR definition at (claim, symbol).
     Ir(usize, usize),
 }
@@ -397,7 +399,14 @@ fn settle(
             }
             definition.position.before(claimed[claim].position)
         });
-        let winner = if native_wins { Winner::Native } else { Winner::Ir(claim, index) };
+        let winner = if native_wins {
+            Winner::Native
+        } else if !options.lld && rank == RANK_COMMON && symbol.visibility == 0 && native.dynamic_commons.contains(name)
+        {
+            Winner::Dynamic
+        } else {
+            Winner::Ir(claim, index)
+        };
         winners.insert(name.to_vec(), winner);
     }
     if !errors.is_empty() {
@@ -580,6 +589,7 @@ fn resolve_one(
     match symbol.kind {
         LDPK_UNDEF | LDPK_WEAKUNDEF => match winner {
             Some(Winner::Native) => LDPR_RESOLVED_EXEC,
+            Some(Winner::Dynamic) => LDPR_RESOLVED_DYN,
             None if native.redefined.contains(lookup) => LDPR_RESOLVED_EXEC,
             Some(Winner::Ir(owner, _)) if claimed[owner].plugin != claimed[claim].plugin => LDPR_RESOLVED_EXEC,
             Some(Winner::Ir(..)) => LDPR_RESOLVED_IR,
@@ -589,6 +599,7 @@ fn resolve_one(
         },
         LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON => match winner {
             Some(Winner::Native) => LDPR_PREEMPTED_REG,
+            Some(Winner::Dynamic) => LDPR_RESOLVED_DYN,
             Some(Winner::Ir(winning_claim, winning_index)) if (winning_claim, winning_index) == (claim, index) => {
                 // Native references, a losing native copy (which must not
                 // outlive an internalized winner) and partial links need the

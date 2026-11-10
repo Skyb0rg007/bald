@@ -153,7 +153,13 @@ fn aarch64_gcc_lto() -> Result<(String, String, PathBuf), String> {
         .into_iter()
         .find(|qemu| Command::new(qemu).arg("--version").output().is_ok_and(|o| o.status.success()))
         .ok_or("qemu-aarch64 not found")?;
-    let sysroot = PathBuf::from("/usr/aarch64-linux-gnu");
+    let sysroot = std::env::var_os("BALD_A34_SYSROOT_AARCH64")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("BALD_TEST_SYSROOT_PREFIX")
+                .map(|prefix| PathBuf::from(prefix).join("usr/aarch64-linux-gnu"))
+        })
+        .unwrap_or_else(|| PathBuf::from("/usr/aarch64-linux-gnu"));
     if !sysroot.join("lib/libc.so.6").is_file() {
         return Err("no AArch64 glibc sysroot in /usr/aarch64-linux-gnu".into());
     }
@@ -221,5 +227,6 @@ fn gnu_gcc_lto_common_overridden_by_an_initialized_library_definition_links_on_a
         .arg(case.dir.join("prog"))
         .output()
         .unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(String::from_utf8_lossy(&run.stdout), "547\n", "{}", String::from_utf8_lossy(&run.stderr));
 }

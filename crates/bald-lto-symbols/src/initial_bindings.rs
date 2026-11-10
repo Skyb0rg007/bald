@@ -138,7 +138,7 @@ pub fn preserve_definitions<'link: 'names, 'names>(
     let libraries: Vec<_> = inputs
         .iter()
         .filter_map(|input| match input {
-            RawInput::Dso(dso) if dso.as_needed && !dso.defs.is_empty() => Some(&dso.defs),
+            RawInput::Dso(dso) if dso.as_needed && !dso.defs.is_empty() => Some(&**dso),
             RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
         })
         .collect();
@@ -153,7 +153,10 @@ pub fn preserve_definitions<'link: 'names, 'names>(
             continue;
         }
         for definitions in &libraries {
-            if let Some((&name, _)) = definitions.get_key_value(symbol.name.as_slice()) {
+            if let Some((&name, definition)) = definitions.defs.get_key_value(symbol.name.as_slice()) {
+                if !native.lld && symbol.kind == LDPK_COMMON && definitions.displaces_common(definition) {
+                    native.dynamic_commons.insert(name);
+                }
                 retained.insert(name);
                 break;
             }
