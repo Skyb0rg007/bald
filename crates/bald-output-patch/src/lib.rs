@@ -448,6 +448,19 @@ pub fn patch_output_mode(
     output_transaction: &bald_output_io::OutputTransaction,
     mode: bald_output_io::OutputMode,
 ) -> Result<Vec<std::ops::Range<usize>>> {
+    patch_output_beside(path, plan, output_transaction, mode, None)
+}
+
+/// [`patch_output_mode`] for the output `cache` describes: a content-hash
+/// build ID is then brought up to date from the chunk digests kept beside
+/// the cache, rather than by hashing the whole file again.
+pub fn patch_output_beside(
+    path: &std::path::Path,
+    plan: &bald_input_cache_patch::PatchPlan,
+    output_transaction: &bald_output_io::OutputTransaction,
+    mode: bald_output_io::OutputMode,
+    cache: Option<&std::path::Path>,
+) -> Result<Vec<std::ops::Range<usize>>> {
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -536,8 +549,12 @@ pub fn patch_output_mode(
         }
     }
     if let Some(range) = build_id_range {
+        let old = map[range.as_range()].to_vec();
         map[range.as_range()].fill(0);
-        let digest = build_id_bytes(&map, range.len());
+        let digest = match cache.filter(|_| bald_build_id_ledger::covers(range.len())) {
+            Some(cache) => bald_build_id_ledger::patched(cache, &map, (map.len(), &old), range.as_range(), &dirty),
+            None => build_id_bytes(&map, range.len()),
+        };
         map[range.as_range()].copy_from_slice(&digest);
         dirty.push(range.as_range());
     }

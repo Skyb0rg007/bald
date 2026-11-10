@@ -289,6 +289,8 @@ pub fn run(
     }
     timer.phase("replace-plan");
     drop(changed);
+    let old_id =
+        patched.build_id.and_then(|(at, len)| Some((image.len(), image.get(at as usize..at as usize + len)?.to_vec())));
     drop(map);
     bald_output_io::stage_for_patch(output, &file, transaction, bald_output_io::OutputMode::Executable)
         .map_err(|error| error.to_string())?;
@@ -316,7 +318,10 @@ pub fn run(
             let mut map = unsafe { memmap2::MmapMut::map_mut(&file) }?;
             let field = at as usize..at as usize + len;
             map[field.clone()].fill(0);
-            let digest = bald_output_patch::build_id_bytes(&map, len);
+            let digest = match old_id.as_ref().filter(|_| bald_build_id_ledger::covers(len)) {
+                Some((size, id)) => bald_build_id_ledger::patched(cache_path, &map, (*size, id), field.clone(), &dirty),
+                None => bald_output_patch::build_id_bytes(&map, len),
+            };
             map[field.clone()].copy_from_slice(&digest);
             dirty.push(field);
         }

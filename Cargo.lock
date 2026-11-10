@@ -1023,6 +1023,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-build-id-ledger"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "bald-output-digest",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-build-runtime"
 version = "1.0.0"
 
@@ -2949,6 +2958,7 @@ dependencies = [
  "bald-args-common",
  "bald-args-elf",
  "bald-atomic-write",
+ "bald-build-id-ledger",
  "bald-elf-archive-patch",
  "bald-elf-archive-units",
  "bald-elf-ctf",
@@ -9739,6 +9749,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arithmetic",
+ "bald-build-id-ledger",
  "bald-cache-metadata-types",
  "bald-elf-reuse",
  "bald-elf-types",
@@ -10862,6 +10873,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-arm-exidx",
+ "bald-build-id-ledger",
  "bald-code-rewrite",
  "bald-elf-abi",
  "bald-elf-arm",

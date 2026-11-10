@@ -552,6 +552,10 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
                 _ => digest_partials(out, 0, chunks),
             };
             let digest = digest_finish(&partials, out.len());
+            // A later step that rewrites the image settles its own ID.
+            if let Some(path) = cache.read().cache_path().filter(|_| retain.is_none()) {
+                bald_build_id_ledger::save(path, out.len(), &partials);
+            }
             out[descriptor..descriptor + descriptor_len].copy_from_slice(&digest[..descriptor_len]);
             if snapshot && let Some(digests) = cache::output_digests(cache.read()) {
                 digests.record_retained(out.len() as u64, descriptor as u64, digest);
