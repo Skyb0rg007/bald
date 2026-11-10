@@ -42,8 +42,7 @@ SH-4 accepts relaxation bookkeeping without changing instruction lengths,
 so no relaxation convergence pass or section rebuild is required. Ordinary
 word relocation application retains its existing arithmetic path.
 
-These are implementation arguments, not measurements. Performance results
-must be recorded before claiming that measured performance is unchanged.
+These implementation arguments complement the measurements below.
 
 ## Validation
 
@@ -73,4 +72,10 @@ have executed successfully. The TLS assertion also fails on the exact
 `3dee9e1b84` baseline; the PLT assertion fails on the pre-session binary.
 These are not counted as passing tests.
 
-Optimized paired performance measurements: pending.
+Optimized paired measurements against exact main `3dee9e1b84` use standalone
+ELF `ci-test` builds without ThinLTO, 40 balanced pairs per workload, cache
+disabled and one pinned CPU. All generated outputs exit 42. Full-link paired
+B/A is **1.009** (95% bootstrap interval **0.989–1.041**); INSERT reflow is
+**0.972** (**0.957–1.010**). No timing difference is established. The full-link
+interval allows a small slowdown; these results do not certify production
+ThinLTO or other workloads. See [raw results, method and reproduction scripts](../../scripts/results/audit34-round15-fixes-2026-11-10/perf/README.md).
