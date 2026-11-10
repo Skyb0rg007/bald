@@ -1,0 +1,17 @@
+[
+  {
+    "original_path": "measure.py",
+    "original_sha256": "ef74bf671f5790b3bc1b0bb644e9c2c1e2f756daf1783c9b5d1f4ccb5bd618e3",
+    "historical_copy": "historical-rust-cargo-only-measure.py"
+  },
+  {
+    "original_path": "prepare-candidate-build.py",
+    "original_sha256": "a5dade459178a9e5862186e92af37eb61dc3a3a508dfda537abb66a1a09fbd1f",
+    "historical_copy": "historical-rust-cargo-only-prepare-candidate-build.py"
+  },
+  {
+    "original_path": "source-guard-negative-checks.py",
+    "original_sha256": "14529579bafa1a52a83028542ce396596bf3a6bbc1dc8fcace4f47a163831bf1",
+    "historical_copy": "historical-rust-cargo-only-source-guard-negative-checks.py"
+  }
+]

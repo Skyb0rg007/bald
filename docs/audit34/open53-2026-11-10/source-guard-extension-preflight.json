@@ -1,0 +1,51 @@
+{
+  "status": "passed",
+  "qualified_source_commit": "0094cdb0766c079bc454f45838a5104213a13d52",
+  "production_path_count": 195,
+  "harness_sha256": "a1cd2846eef0393f3b3ef33864c4ac0720190f91067130426e27620249d689ff",
+  "fixture_only_not_binary_qualification": true,
+  "method": "Execute actual guard AST functions read-only; mutate receipts or observations in memory.",
+  "checks": {
+    "omitted_receipt_path": {
+      "rejected": true,
+      "reason": "('receipt path set differs from qualified Git source', ['crates/bald-pe-write-link/src/lib.rs'], [])"
+    },
+    "omitted_compiled_adapter_header": {
+      "rejected": true,
+      "reason": "('receipt path set differs from qualified Git source', ['crates/bald-llvm-lto/adapter/selection.h'], [])"
+    },
+    "unexpected_receipt_path": {
+      "rejected": true,
+      "reason": "('receipt path set differs from qualified Git source', [], ['crates/fabricated/src/lib.rs'])"
+    },
+    "unexpected_rust_input": {
+      "rejected": true,
+      "reason": "('production path set changed', '/tmp/recent100-perf-build', ['crates/fabricated/src/lib.rs'], [])"
+    },
+    "unexpected_adapter_input": {
+      "rejected": true,
+      "reason": "('production path set changed', '/tmp/recent100-perf-build', ['crates/bald-llvm-lto/adapter/fabricated.h'], [])"
+    },
+    "changed_included_runtime_data": {
+      "rejected": true,
+      "reason": "('production path set changed', '/tmp/recent100-perf-build', ['crates/bald-lto-runtime-symbols/runtime-data/profiles.txt'], [])"
+    },
+    "changed_standalone_Rust_shim": {
+      "rejected": true,
+      "reason": "('production path set changed', '/tmp/recent100-perf-build', ['crates/bald-run-wrapper/shim/bald-wrapper.rs'], [])"
+    },
+    "unexpected_root_cargo_configuration": {
+      "rejected": true,
+      "reason": "('production path set changed', '/tmp/recent100-perf-build', ['.cargo/config.toml'], [])"
+    },
+    "working_tree_byte_digest_change": {
+      "rejected": true,
+      "reason": "('candidate source changed', '/tmp/recent100-perf-build', 'crates/bald-pe-write-link/src/lib.rs')"
+    },
+    "adapter_byte_digest_change": {
+      "rejected": true,
+      "reason": "('candidate source changed', '/tmp/recent100-perf-build', 'crates/bald-llvm-lto/adapter/selection.h')"
+    }
+  },
+  "recorded_utc": "2026-11-10T03:07:01.895872+00:00"
+}

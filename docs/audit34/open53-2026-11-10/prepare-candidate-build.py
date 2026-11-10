@@ -23,9 +23,24 @@ if previous.exists():
     assert not archived.exists() or archived.read_bytes() == previous.read_bytes()
     archived.write_bytes(previous.read_bytes())
 subprocess.run(['git', 'checkout', '--detach', qualified], cwd=work, check=True)
-scope = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates', 'third-party']
+scope = ['.']  # Classify the whole repository, including root .cargo inputs.
 def production(name):
-    return name in ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') or name.startswith('third-party/') or '/src/' in name or name.endswith(('/Cargo.toml', '/build.rs'))
+    # Keep the original scope and conservatively include custom package build
+    # inputs such as adapter/, shim/ and runtime-data/ outside Rust's src/.
+    return (name in ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs')
+            or name.startswith(('.cargo/', 'third-party/'))
+            or '/src/' in name or name.endswith(('/Cargo.toml', '/build.rs'))
+            or name.startswith('crates/')
+            and not any(part in {'tests', 'benches', 'examples'} for part in name.split('/')[2:]))
+extension_path = records / 'baseline-build-inputs-extension.json'
+extension = json.loads(extension_path.read_text())
+assert extension['baseline_source'] == baseline['baseline_source']
+assert extension['baseline_binary_sha256'] == baseline['baseline_binary_sha256']
+baseline_paths = subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', baseline['baseline_source'], '--', *scope], cwd=main, text=True).splitlines()
+assert {name for name in baseline_paths if production(name)} == set(extension['full_production_file_sha256'])
+assert all(extension['full_production_file_sha256'][name] == digest for name, digest in baseline['baseline_production_file_sha256'].items())
+for name, digest in extension['additional_file_sha256'].items():
+    assert hashlib.sha256(subprocess.check_output(['git', 'show', baseline['baseline_source'] + ':' + name], cwd=main)).hexdigest() == digest
 names = subprocess.check_output(['git', 'diff', '--name-only', '--no-renames', baseline['baseline_source'], qualified, '--', *scope], cwd=main, text=True).splitlines()
 paths = sorted(n for n in names if production(n))
 tracked = set(subprocess.check_output(['git', 'ls-tree', '-r', '--name-only', qualified, '--', *scope], cwd=main, text=True).splitlines())
@@ -44,6 +59,8 @@ actual += subprocess.check_output(['git', 'ls-files', '--others', '--exclude-sta
 assert {n for n in actual if production(n)} == set(digests)
 receipt = {k: baseline[k] for k in ('baseline_source', 'build_command', 'build_environment', 'profile', 'compiler_version', 'cargo_version')}
 receipt.update(qualified_source_commit=qualified,
+               production_scope='Original Rust/Cargo scope plus all other package files outside standard tests/benches/examples, .cargo and root build.rs; covers native adapters, shims and included runtime data.',
+               baseline_build_inputs_extension={'path': str(extension_path), 'sha256': sha(extension_path), 'full_baseline_production_path_count': len(extension['full_production_file_sha256'])},
                qualified_git_tree=subprocess.check_output(['git', 'rev-parse', qualified + '^{tree}'], cwd=main, text=True).strip(),
                candidate_build_status='building', candidate_worktree=str(work), candidate_worktree_clean=True,
                production_file_sha256=digests, production_manifest_sha256=hashlib.sha256(json.dumps(digests, sort_keys=True).encode()).hexdigest(),

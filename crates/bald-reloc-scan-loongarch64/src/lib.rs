@@ -25,7 +25,7 @@ use bald_elf_loongarch::{
     R_LARCH_TLS_LE_HI20, R_LARCH_TLS_LE_HI20_R, R_LARCH_TLS_LE_LO12, R_LARCH_TLS_LE_LO12_R, R_LARCH_TLS_LE64_HI12,
     R_LARCH_TLS_LE64_LO20, is_addi_d, is_ld_d, rd, rj,
 };
-use bald_elf_types::{SHN_ABS, STT_GNU_IFUNC};
+use bald_elf_types::{SHN_ABS, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, STT_GNU_IFUNC};
 use bald_got_types::GotEntry;
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
@@ -157,9 +157,15 @@ fn same_section_got_reaches(s: Site<'_>) -> bool {
         origin.sym.index()
     };
     let Some(target) = s.cx.obj.symbols.get(sym) else { return false };
-    target.sym_type() != STT_GNU_IFUNC
-        && s.cx.obj.sym_real_section(sym).is_some_and(|section| section.index() == s.shndx)
-        && bounded_pcala_gap(target.st_value, s.rela.r_offset, s.rela.r_addend)
+    let shndx = target.st_shndx;
+    if shndx < SHN_LORESERVE {
+        if shndx == SHN_UNDEF || usize::from(shndx) != s.shndx {
+            return false;
+        }
+    } else if shndx != SHN_XINDEX || s.cx.obj.sym_real_section(sym).is_none_or(|section| section.index() != s.shndx) {
+        return false;
+    }
+    target.sym_type() != STT_GNU_IFUNC && bounded_pcala_gap(target.st_value, s.rela.r_offset, s.rela.r_addend)
 }
 fn bounded_pcala_gap(symbol: u64, place: u64, addend: i64) -> bool {
     symbol.abs_diff(place).checked_add(addend.unsigned_abs()).is_some_and(|span| span <= (1 << 31) - 0x1800)

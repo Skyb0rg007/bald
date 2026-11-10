@@ -97,23 +97,26 @@ fn classify<'a>(
             }
         }
     }
-    // Entry/export roots can only raise retained executable chunks to 16.
-    // If the normal CFG records already cover those chunks (or their own
-    // alignment does), resolving the root names cannot change placement.
-    // Import classification still needs every root, including unresolved ones.
-    if imports
-        || objects.iter().enumerate().any(|(oi, object)| {
-            object.sections.iter().enumerate().any(|(si, section)| {
-                section.characteristics & IMAGE_SCN_MEM_EXECUTE != 0
-                    && !placements[oi][si].dropped
-                    && !placements[oi][si].folded
-                    && !result[oi][si]
-                    && align_of_characteristics(section.characteristics) < 16
+    // Placement only consumes marks for retained executable chunks below 16.
+    // Once every such chunk is covered, more root names cannot change it.
+    // Import classification must instead preserve all unresolved root names.
+    let mut remaining: usize = if imports {
+        0
+    } else {
+        objects
+            .iter()
+            .enumerate()
+            .map(|(oi, object)| {
+                (0..object.sections.len())
+                    .filter(|&si| needs_alignment(object, &placements[oi], &result[oi], si))
+                    .count()
             })
-        })
-    {
-        unresolved.extend(roots.iter().map(|&name| (name, true)));
+            .sum()
+    };
+    if !imports && remaining == 0 {
+        return (result, unresolved);
     }
+    unresolved.extend(roots.iter().map(|&name| (name, true)));
     if !unresolved.is_empty() {
         for (oi, object) in objects.iter().enumerate() {
             for symbol in &object.symbols {
@@ -131,10 +134,26 @@ fn classify<'a>(
                 unresolved.remove(name);
                 if explicit || symbol.sym_type & 0x30 == 0x20 {
                     let target = folds.get(&target).copied().unwrap_or(target);
-                    result[target.object().index()][target.section().index()] = true;
+                    let (oi, si) = (target.object().index(), target.section().index());
+                    let covered = !imports && needs_alignment(&objects[oi], &placements[oi], &result[oi], si);
+                    result[oi][si] = true;
+                    if covered {
+                        remaining -= 1;
+                        if remaining == 0 {
+                            return (result, unresolved);
+                        }
+                    }
                 }
             }
         }
     }
     (result, unresolved)
+}
+fn needs_alignment(object: &CoffObject<'_>, placements: &[Placement], aligned: &[bool], index: usize) -> bool {
+    let section = &object.sections[index];
+    section.characteristics & IMAGE_SCN_MEM_EXECUTE != 0
+        && !placements[index].dropped
+        && !placements[index].folded
+        && !aligned[index]
+        && align_of_characteristics(section.characteristics) < 16
 }

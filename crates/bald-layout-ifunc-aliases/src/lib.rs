@@ -1,5 +1,6 @@
 //! Preserve canonical IFUNC addresses through linker-defined aliases.
 pub mod exported;
+pub mod got;
 use bald_input_types::{FileRef, GlobalId, InputSymbolId};
 use bald_layout_types::{IpltSlotId, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
@@ -177,4 +178,19 @@ pub fn is_ifunc(
                 && !iplt.canonical.contains(&target)
         }
     }
+}
+
+/// Whether an ordinary address keeps its GOT slot rather than an IFUNC resolver slot.
+#[inline]
+pub fn retain_got_address(
+    (files, flags, iplt): (&[bald_input_types::FileRef<'_>], &[u8], &IpltTable),
+    target: bald_got_types::GotTarget,
+    (arch, lld, pic, canonical): (bald_elf_types::Arch, bool, bool, bool),
+    has_ifuncs: bool,
+    imported: impl Fn(bald_input_types::GlobalId) -> bool,
+) -> bool {
+    !((has_ifuncs || matches!(target, bald_got_types::GotTarget::Global(_)))
+        && is_ifunc(files, flags, iplt, target)
+        && !matches!(target, bald_got_types::GotTarget::Global(global) if imported(global))
+        && resolver_got(arch, lld, pic, canonical && iplt.canonical.contains(&target)))
 }

@@ -102,12 +102,13 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 let global = &resolution.globals[index.index()];
                 // A deferred-undefined slot target (`call *___tls_get_addr@GOT`
                 // kept with no definition) has no address to store.
-                global.value().with_context(|| {
-                    format!(
+                let Some(value) = global.value() else {
+                    bail!(
                         "undefined symbol {} (reference survived TLS relaxation)",
                         String::from_utf8_lossy(global.name)
-                    )
-                })?
+                    );
+                };
+                value
             }
             GotTarget::Local(file, section) => layout.values[file.index()][section.index()].resolved_value(),
         })
@@ -363,7 +364,6 @@ fn address_slots(output: &mut [u8], first: u64, count: usize) -> Result<&mut [u8
         count.checked_mul(8).and_then(|bytes| start.checked_add(bytes)).context("GOT entry range overflows usize")?;
     output.get_mut(start..end).context("GOT entry range exceeds its output section")
 }
-
 /// All identities and offsets must match before the output is changed.
 #[inline]
 fn zero_tagged_addresses(

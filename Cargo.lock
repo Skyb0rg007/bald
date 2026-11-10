@@ -6167,6 +6167,7 @@ dependencies = [
 name = "bald-layout-ifunc-aliases"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-elf-types",
  "bald-got-types",
  "bald-input-types",

@@ -23,6 +23,8 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
 /// Per-file demands discovered while streaming allocated relocations.
 pub struct ScanResult {
     pub got: Vec<GotEntry>,
+    /// Ordinary global addresses queued for layout's typed namespace merge.
+    pub deferred_global_addresses: bool,
     pub relaxable_got: bool,
     /// m68k has 8/16-bit GOT displacements requiring priority placement.
     pub narrow_got: bool,
@@ -56,13 +58,11 @@ pub struct ScanResult {
 #[cfg(target_pointer_width = "64")]
 const _: [(); 136] = [(); std::mem::size_of::<ScanResult>()];
 impl ScanResult {
-    /// Drop repeated demands, keeping first occurrences so the link-wide slot
-    /// assignment is unchanged. Every reference pushes a demand, so a file
-    /// that calls one import ten times offers ten identical ones (a debug
-    /// Rust link: 64,748 GOT keys for 12,766 entries). Folding them here, in
-    /// the parallel per-file scan, keeps that work off the serial merge.
+    /// Drop repeats in first-use order, bounding the serial GOT merge.
+    /// Explicit callers always receive fully deduplicated large streams.
     #[inline(always)]
     pub fn deduped(mut self) -> Self {
+        self.deferred_global_addresses = false;
         if self.got.len() > 8 && !got_demands::dense_addresses(&mut self.got) {
             dedup(&mut self.got);
         }
@@ -273,6 +273,8 @@ impl<'a> EhInputs<'a> {
 /// Inputs every architecture-specific relocation scanner consumes.
 #[derive(Clone, Copy)]
 pub struct ScanCommonInputs<'a> {
+    /// The layout collector can fuse ordinary global GOT deduplication and allocation.
+    pub defer_global_got: bool,
     pub eh: Option<&'a EhInputs<'a>>,
     pub report_errors: Option<&'a bald_args_diagnostics::Diagnostics>,
     pub resolution: &'a Resolution<'a>,

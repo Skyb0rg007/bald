@@ -274,7 +274,13 @@ impl GotTable {
     /// Reserve for a known per-file demand set before the serial merge. Using
     /// the largest set bounds spare capacity when many files share their GOT.
     pub fn reserve(&mut self, sample: &[GotEntry], num_globals: usize) {
-        self.entries.reserve(sample.len());
+        self.reserve_with_hint(sample, num_globals, sample.len());
+    }
+    /// Layout already proved the deferred stream has at least this many unique keys.
+    pub fn reserve_deferred_global_addresses(&mut self, sample: &[GotEntry], num_globals: usize) {
+        self.reserve_with_hint(sample, num_globals, num_globals.div_ceil(4).max(64));
+    }
+    fn reserve_with_hint(&mut self, sample: &[GotEntry], num_globals: usize, hint: usize) {
         if self.entries.is_empty()
             && sample.len() >= 64
             && num_globals <= sample.len().saturating_mul(4)
@@ -283,18 +289,22 @@ impl GotTable {
             // Four 8-byte cells use the same per-demand bound as two
             // 16-byte Option<u64> cells; sparse global spaces keep hashing.
             self.global_addr = Some(Box::new(local::Addresses::Global(vec![NO_ADDRESS; num_globals])));
+            self.entries.reserve(hint.min(num_globals));
         } else if self.entries.is_empty()
             && sample.len() >= 64
             && let Some(slots) = local::Slots::new(sample)
         {
             self.global_addr = Some(Box::new(local::Addresses::Local(slots)));
+            self.entries.reserve(sample.len());
         } else if self.entries.is_empty()
             && sample.len() >= 64
             && num_globals <= sample.len().saturating_mul(4)
             && sample.iter().all(|key| matches!(key, GotEntry::TpOff(GotTarget::Global(_))))
         {
             self.global_addr = Some(Box::new(local::Addresses::ThreadOffsets(vec![NO_ADDRESS; num_globals])));
+            self.entries.reserve(sample.len().min(num_globals));
         } else {
+            self.entries.reserve(sample.len());
             self.offsets.reserve(sample.len());
         }
     }
@@ -395,6 +405,25 @@ impl GotTable {
                 *slot = self.size;
                 self.entries.push((entry, self.size));
                 self.size += self.word;
+            }
+        }
+        true
+    }
+    /// A typed stream can fuse deduplication and slot allocation in the existing namespace.
+    pub fn extend_global_targets(
+        &mut self,
+        globals: impl ExactSizeIterator<Item = GlobalId>,
+        include: impl Fn(GlobalId) -> bool,
+    ) -> bool {
+        let Some(local::Addresses::Global(slots)) = self.global_addr.as_deref_mut() else { return false };
+        for global in globals {
+            if include(global) {
+                let slot = &mut slots[global.index()];
+                if *slot == NO_ADDRESS {
+                    *slot = self.size;
+                    self.entries.push((GotEntry::Addr(GotTarget::Global(global)), self.size));
+                    self.size += self.word;
+                }
             }
         }
         true
@@ -565,6 +594,22 @@ impl GotTable {
         }
         Some(v)
     }
+}
+
+/// Hash collisions only underestimate this bounded prefix's distinct global keys.
+/// A repeat-heavy stream cannot request a namespace-sized table through raw length.
+pub fn bounded_global_prefix(entries: &[GotEntry], globals: usize) -> bool {
+    if entries.len() < 64 {
+        return false;
+    }
+    let mut seen = [0u64; 8];
+    for entry in entries.iter().take(512) {
+        let GotEntry::Addr(GotTarget::Global(global)) = entry else { return false };
+        let bit = global.index() & 511;
+        seen[bit / 64] |= 1u64 << (bit % 64);
+    }
+    let lower_bound: usize = seen.iter().map(|bits| bits.count_ones() as usize).sum();
+    lower_bound >= 64 && globals <= lower_bound * 4
 }
 
 #[repr(transparent)]

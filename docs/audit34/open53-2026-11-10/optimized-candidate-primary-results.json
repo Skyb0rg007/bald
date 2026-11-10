@@ -1,6 +1,6 @@
 {
-  "binary": "/tmp/open53-optimized-candidate-5995-bald",
-  "binary_sha256": "3c0bfb0d8261a0df04ca1972278c92e8ade4e53be9da2e65f9099f3770a8b288",
+  "binary": "/tmp/open53-optimized-candidate-0094-bald",
+  "binary_sha256": "9c6746d958e304300fe31ab84087115a4550f565de2c7a90d3aeac793c03e0c5",
   "artifacts": [
     {
       "suite": "audit34_tlsrun",
@@ -100,7 +100,7 @@
       "method": "a34_defscriptt_01_builtin_bss_start_precedes_sbss_on_loongarch_and_ppc32",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.06411384799866937,
+      "elapsed_seconds": 0.06501659100467805,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_defscriptt",
         "a34_defscriptt_01_builtin_bss_start_precedes_sbss_on_loongarch_and_ppc32",
@@ -108,7 +108,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-DEFSCRIPTT-01-a34_defscriptt_01_builtin_bss_start_precedes_sbss_on_loongarch_and_ppc32.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-DEFSCRIPTT-01-a34_defscriptt_01_builtin_bss_start_precedes_sbss_on_loongarch_and_ppc32.log",
       "log_sha256": "623de6d4e684c03bd5f803480b7a7d1419145b15325c55958e26fd1ed6b6cbb5",
       "explicit_skip_notices": []
     },
@@ -118,7 +118,7 @@
       "method": "a34_defscriptt_02_insert_moves_edata_before_sdata_and_bss_start_after_sbss",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.07451952299743425,
+      "elapsed_seconds": 0.07540624999819556,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_defscriptt",
         "a34_defscriptt_02_insert_moves_edata_before_sdata_and_bss_start_after_sbss",
@@ -126,7 +126,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-DEFSCRIPTT-02-a34_defscriptt_02_insert_moves_edata_before_sdata_and_bss_start_after_sbss.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-DEFSCRIPTT-02-a34_defscriptt_02_insert_moves_edata_before_sdata_and_bss_start_after_sbss.log",
       "log_sha256": "72a52030856e3041386fad933d7a28001a4b55a2ba4719876b1fab784470f2cd",
       "explicit_skip_notices": []
     },
@@ -136,7 +136,7 @@
       "method": "a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.060839343001134694,
+      "elapsed_seconds": 0.06127744099649135,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_dynrunarch",
         "a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible",
@@ -144,7 +144,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-DYNRUNARCH-01-a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-DYNRUNARCH-01-a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible.log",
       "log_sha256": "87ba377062ccdf4a24ab39dbaa620d06d6dd449ffe5c4e1a962b16b276a3495b",
       "explicit_skip_notices": []
     },
@@ -154,7 +154,7 @@
       "method": "a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.08447485000215238,
+      "elapsed_seconds": 0.07924009799899068,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_dynrunarch",
         "a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally",
@@ -162,7 +162,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-DYNRUNARCH-02-a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-DYNRUNARCH-02-a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally.log",
       "log_sha256": "94be516770468f16220e060fdbf38f542c29e85b886c6bd4d880c2286a950c34",
       "explicit_skip_notices": []
     },
@@ -172,7 +172,7 @@
       "method": "a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.10991139799443772,
+      "elapsed_seconds": 0.09722992200113367,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_dynrunarch",
         "a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible",
@@ -180,8 +180,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-DYNRUNARCH-03-a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible.log",
-      "log_sha256": "09285bacd019d5d41f4191ead4a3941f53699b50a96d601dd7e7b5bfa91dc414",
+      "log": "/tmp/open53-optimized-0094-results/A34-DYNRUNARCH-03-a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible.log",
+      "log_sha256": "b0816d4bb47c5afff3cf14bd3dc881d99dd7effe7ef6c2534cd1d8ad0c277c94",
       "explicit_skip_notices": []
     },
     {
@@ -190,7 +190,7 @@
       "method": "a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.1368652090022806,
+      "elapsed_seconds": 0.13609165899833897,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_dynrunarch",
         "a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated",
@@ -198,8 +198,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-DYNRUNARCH-04-a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated.log",
-      "log_sha256": "4113aa80cec1e4cd32b36b10cf8cd35564a5e31045114a24af36e9249f305730",
+      "log": "/tmp/open53-optimized-0094-results/A34-DYNRUNARCH-04-a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated.log",
+      "log_sha256": "2c7eb22d0e1d3978dfaa66b55a1935dca9c3ebf73a108f11fd78b824a9d0d7b1",
       "explicit_skip_notices": []
     },
     {
@@ -208,7 +208,7 @@
       "method": "a34_dynrunarch_05_big_endian_ppc64_transcode_survives_parallel_swap",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 1.3011404630015022,
+      "elapsed_seconds": 1.1270845719991485,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_dynrunarch",
         "a34_dynrunarch_05_big_endian_ppc64_transcode_survives_parallel_swap",
@@ -216,8 +216,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-DYNRUNARCH-05-a34_dynrunarch_05_big_endian_ppc64_transcode_survives_parallel_swap.log",
-      "log_sha256": "58cab166c8ff2046309e870f0ee66ce9b3120646aef8fe2c317bfd43f2c8b276",
+      "log": "/tmp/open53-optimized-0094-results/A34-DYNRUNARCH-05-a34_dynrunarch_05_big_endian_ppc64_transcode_survives_parallel_swap.log",
+      "log_sha256": "3f60e32d1604071eb9e900287f5e91708967b1d11b0fb778eb1a84e010ac2049",
       "explicit_skip_notices": []
     },
     {
@@ -226,7 +226,7 @@
       "method": "aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.13033317700319458,
+      "elapsed_seconds": 0.12485634599579498,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_farrun",
         "aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs",
@@ -234,8 +234,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-FARRUN-01-aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs.log",
-      "log_sha256": "f1b499db41fe037870a02d734d5fbac39d9212dc3a8f4e56e778af242571eb72",
+      "log": "/tmp/open53-optimized-0094-results/A34-FARRUN-01-aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs.log",
+      "log_sha256": "0e79f86a953ac354523eace7bf59c2d3e47886eb4f73d5a6241f25886693e809",
       "explicit_skip_notices": []
     },
     {
@@ -244,7 +244,7 @@
       "method": "gnu_arm_thumb_function_with_an_odd_addend_is_s_plus_a_or_t",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.03107262300181901,
+      "elapsed_seconds": 0.024378809001063928,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_fixregress7",
         "gnu_arm_thumb_function_with_an_odd_addend_is_s_plus_a_or_t",
@@ -252,8 +252,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-FIXREGRESS7-02-gnu_arm_thumb_function_with_an_odd_addend_is_s_plus_a_or_t.log",
-      "log_sha256": "63192ce2852ac5fb27a98dac536137c9d1ea05a39751e2dbe5ed4160ec148a25",
+      "log": "/tmp/open53-optimized-0094-results/A34-FIXREGRESS7-02-gnu_arm_thumb_function_with_an_odd_addend_is_s_plus_a_or_t.log",
+      "log_sha256": "7c70836590951b70d34d4455b9c86b9ab889523b8e74bc4827ec6ced98029a69",
       "explicit_skip_notices": []
     },
     {
@@ -262,7 +262,7 @@
       "method": "gnu_end_after_removed_large_data_sections_of_the_default_script",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.07260020700050518,
+      "elapsed_seconds": 0.07007445699855452,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_fixregress8",
         "gnu_end_after_removed_large_data_sections_of_the_default_script",
@@ -270,7 +270,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-FIXREGRESS8-01-gnu_end_after_removed_large_data_sections_of_the_default_script.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-FIXREGRESS8-01-gnu_end_after_removed_large_data_sections_of_the_default_script.log",
       "log_sha256": "f0146f716a78292b81647ea9773107835b9a7ffe344bc181f6526b8851bbcb9b",
       "explicit_skip_notices": []
     },
@@ -280,7 +280,7 @@
       "method": "a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.07955704400228569,
+      "elapsed_seconds": 0.072652699003811,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_loadersem",
         "a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak",
@@ -288,8 +288,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-LOADERSEM-02-a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak.log",
-      "log_sha256": "1c37da7d2a00b16ac7c9baba8524ce26a43e4474fc544b40733a247faef55416",
+      "log": "/tmp/open53-optimized-0094-results/A34-LOADERSEM-02-a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak.log",
+      "log_sha256": "8168a31e3a7d1a846cea3db197cc02b593b1858690efec00fc592c7879b5aa24",
       "explicit_skip_notices": []
     },
     {
@@ -298,7 +298,7 @@
       "method": "gnu_lto_partitions_untyped_reference_to_a_tls_variable_links",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.15951383000356145,
+      "elapsed_seconds": 0.14596218699443853,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_ltorun",
         "gnu_lto_partitions_untyped_reference_to_a_tls_variable_links",
@@ -306,8 +306,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-LTORUN-02-gnu_lto_partitions_untyped_reference_to_a_tls_variable_links.log",
-      "log_sha256": "67a9c6ca3ebc5cfe7f50a5e237388a8f3c5897933ab6ade9f4eefcfa470825d9",
+      "log": "/tmp/open53-optimized-0094-results/A34-LTORUN-02-gnu_lto_partitions_untyped_reference_to_a_tls_variable_links.log",
+      "log_sha256": "cdb0037c668501c6af72844c7e4ac743fa4bb6b2a4898ea5bfda2f652e476bd8",
       "explicit_skip_notices": []
     },
     {
@@ -316,7 +316,7 @@
       "method": "chained_fixups_default_follows_backdeployed_device_minimums",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.25706890700530494,
+      "elapsed_seconds": 0.22939795400452567,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_machokinds",
         "chained_fixups_default_follows_backdeployed_device_minimums",
@@ -324,8 +324,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-MACHOKINDS-01-chained_fixups_default_follows_backdeployed_device_minimums.log",
-      "log_sha256": "83e7be63c1d07d35404b44e9de1c4c0607ecd7fd552704cfe0943252f3ac7652",
+      "log": "/tmp/open53-optimized-0094-results/A34-MACHOKINDS-01-chained_fixups_default_follows_backdeployed_device_minimums.log",
+      "log_sha256": "2fa9325ae8a561043814cd81a7af53d1b3a17378f3c4f0566a236044cd70a276",
       "explicit_skip_notices": []
     },
     {
@@ -334,7 +334,7 @@
       "method": "static_executable_ignores_dylib_inputs",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.11125959399942076,
+      "elapsed_seconds": 0.11355417800223222,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_machokinds",
         "static_executable_ignores_dylib_inputs",
@@ -342,7 +342,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-MACHOKINDS-02-static_executable_ignores_dylib_inputs.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-MACHOKINDS-02-static_executable_ignores_dylib_inputs.log",
       "log_sha256": "0f8281a112017bed6f5d4254e16b2d33a1605722cf21ad42fb9cedb6279d1a57",
       "explicit_skip_notices": []
     },
@@ -352,7 +352,7 @@
       "method": "chained_pointer_format_follows_deployment_target",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.10515250899334205,
+      "elapsed_seconds": 0.10063145800086204,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_machokinds",
         "chained_pointer_format_follows_deployment_target",
@@ -360,7 +360,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-MACHOKINDS-04-chained_pointer_format_follows_deployment_target.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-MACHOKINDS-04-chained_pointer_format_follows_deployment_target.log",
       "log_sha256": "546b6c1424a4f2f24ab8b330ae5d0886d6a76e51efa270f0e90a8e21d5c1760a",
       "explicit_skip_notices": []
     },
@@ -370,7 +370,7 @@
       "method": "init_routine_requires_a_dylib",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.08552213700022548,
+      "elapsed_seconds": 0.08126643899595365,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_machokinds",
         "init_routine_requires_a_dylib",
@@ -378,7 +378,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-MACHOKINDS-05-init_routine_requires_a_dylib.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-MACHOKINDS-05-init_routine_requires_a_dylib.log",
       "log_sha256": "31025a7562566dbe0afffb9759527632900063bd05543721087dd879dd6434b8",
       "explicit_skip_notices": []
     },
@@ -388,7 +388,7 @@
       "method": "static_executable_rejects_dyld_only_options",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.08996192199992947,
+      "elapsed_seconds": 0.08538104599574581,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_machokinds",
         "static_executable_rejects_dyld_only_options",
@@ -396,8 +396,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-MACHOKINDS-06-static_executable_rejects_dyld_only_options.log",
-      "log_sha256": "d079d0c0904e9e287b0f8bb24a49c67134b1c204c8c5d2d4f76838a9b67c1c38",
+      "log": "/tmp/open53-optimized-0094-results/A34-MACHOKINDS-06-static_executable_rejects_dyld_only_options.log",
+      "log_sha256": "043042a308ea855adea1252f316088ccd1081e08deff6c79de75e994769a0971",
       "explicit_skip_notices": []
     },
     {
@@ -406,7 +406,7 @@
       "method": "newer_dylib_deployment_target_warns",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.12774110400641803,
+      "elapsed_seconds": 0.11495914400438778,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_machokinds",
         "newer_dylib_deployment_target_warns",
@@ -414,8 +414,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-MACHOKINDS-07-newer_dylib_deployment_target_warns.log",
-      "log_sha256": "fbdd7ff475613183f38643274d62ea687b6d0ee8f32d0b849518b2430849b711",
+      "log": "/tmp/open53-optimized-0094-results/A34-MACHOKINDS-07-newer_dylib_deployment_target_warns.log",
+      "log_sha256": "a01937541b059910274f6c69b45abe49145e760e350fbbca823c68e71244df1e",
       "explicit_skip_notices": []
     },
     {
@@ -424,7 +424,7 @@
       "method": "version_min_link_infers_sdk_from_syslibroot",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.10934583200287307,
+      "elapsed_seconds": 0.10810884799866471,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_machokinds",
         "version_min_link_infers_sdk_from_syslibroot",
@@ -432,7 +432,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-MACHOKINDS-08-version_min_link_infers_sdk_from_syslibroot.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-MACHOKINDS-08-version_min_link_infers_sdk_from_syslibroot.log",
       "log_sha256": "9c14a93915a5c2e92871290ba396c3f6ca124939b1aefb31f213988e70a46a52",
       "explicit_skip_notices": []
     },
@@ -442,7 +442,7 @@
       "method": "static_executable_load_commands_follow_ld64",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.10871717699774308,
+      "elapsed_seconds": 0.10933305200160248,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_machokinds",
         "static_executable_load_commands_follow_ld64",
@@ -450,7 +450,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-MACHOKINDS-09-static_executable_load_commands_follow_ld64.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-MACHOKINDS-09-static_executable_load_commands_follow_ld64.log",
       "log_sha256": "82008c0ecff79f9061553be7df4bac51bd2eca549597ee26769b656eacee0142",
       "explicit_skip_notices": []
     },
@@ -460,7 +460,7 @@
       "method": "sdk_version_is_refused_for_zippered_output",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.0918148420023499,
+      "elapsed_seconds": 0.08102149100159295,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_machokinds",
         "sdk_version_is_refused_for_zippered_output",
@@ -468,8 +468,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-MACHOKINDS-10-sdk_version_is_refused_for_zippered_output.log",
-      "log_sha256": "6b6c0171809d500bf9a9e92cdda03058871592043bb52d0afb6bce369be4ddcb",
+      "log": "/tmp/open53-optimized-0094-results/A34-MACHOKINDS-10-sdk_version_is_refused_for_zippered_output.log",
+      "log_sha256": "cf09d61369a0a1411290a8cdda19c0fce94d645492a1de3850b22ece0d4841c6",
       "explicit_skip_notices": []
     },
     {
@@ -478,7 +478,7 @@
       "method": "source_version_command_follows_ld64_rules",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.15384228999755578,
+      "elapsed_seconds": 0.1563779499992961,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_machokinds",
         "source_version_command_follows_ld64_rules",
@@ -486,7 +486,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-MACHOKINDS-11-source_version_command_follows_ld64_rules.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-MACHOKINDS-11-source_version_command_follows_ld64_rules.log",
       "log_sha256": "46de6fcdd526982989f574353b8aaf6a62ccf5e7a15f0fce8ec9ce395bc20ce7",
       "explicit_skip_notices": []
     },
@@ -496,7 +496,7 @@
       "method": "lld_symbol_ordering_warnings_classify_discarded_absolute_shared_and_undefined_names",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.04255701700458303,
+      "elapsed_seconds": 0.04306387499673292,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_optcombo",
         "lld_symbol_ordering_warnings_classify_discarded_absolute_shared_and_undefined_names",
@@ -504,7 +504,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-OPTCOMBO-01-lld_symbol_ordering_warnings_classify_discarded_absolute_shared_and_undefined_names.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-OPTCOMBO-01-lld_symbol_ordering_warnings_classify_discarded_absolute_shared_and_undefined_names.log",
       "log_sha256": "71d4c336765508aea49b4e39def779d7a886452f6a886ab6d228ae643b649c59",
       "explicit_skip_notices": []
     },
@@ -514,7 +514,7 @@
       "method": "relocatable_link_honours_an_explicit_entry",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.05430892300501,
+      "elapsed_seconds": 0.05932941799983382,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_optcombo",
         "relocatable_link_honours_an_explicit_entry",
@@ -522,8 +522,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-OPTCOMBO-02-relocatable_link_honours_an_explicit_entry.log",
-      "log_sha256": "2a8108975fb5a24899310d32d8abb63837e1364ed23226728104a5a216c7db1b",
+      "log": "/tmp/open53-optimized-0094-results/A34-OPTCOMBO-02-relocatable_link_honours_an_explicit_entry.log",
+      "log_sha256": "cfcc75059072888050c70ddb39aeab9f3179c3ab9bee4bdd868e3a16fe945b0c",
       "explicit_skip_notices": []
     },
     {
@@ -532,7 +532,7 @@
       "method": "lld_shared_link_warns_about_a_missing_script_entry",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.02689105500030564,
+      "elapsed_seconds": 0.032729023005231284,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_optcombo",
         "lld_shared_link_warns_about_a_missing_script_entry",
@@ -540,7 +540,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-OPTCOMBO-03-lld_shared_link_warns_about_a_missing_script_entry.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-OPTCOMBO-03-lld_shared_link_warns_about_a_missing_script_entry.log",
       "log_sha256": "3dc099f25c9235d15074b991ec4b0afff63da30ff2c66a4cb166c25063f5c807",
       "explicit_skip_notices": []
     },
@@ -550,7 +550,7 @@
       "method": "gnu_partial_lto_link_lets_llvm_localize_an_omittable_inline_copy",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.07460160100163193,
+      "elapsed_seconds": 0.07754649200069252,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_optcombo",
         "gnu_partial_lto_link_lets_llvm_localize_an_omittable_inline_copy",
@@ -558,8 +558,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-OPTCOMBO-04-gnu_partial_lto_link_lets_llvm_localize_an_omittable_inline_copy.log",
-      "log_sha256": "8e51f053120db031defc9c762c61a838b10c5ac816eef4fb2953586ac0edc9e2",
+      "log": "/tmp/open53-optimized-0094-results/A34-OPTCOMBO-04-gnu_partial_lto_link_lets_llvm_localize_an_omittable_inline_copy.log",
+      "log_sha256": "0969aa983b052795d8c3eee0c32b160a95f62f84af76c723740d30ff353a8a69",
       "explicit_skip_notices": []
     },
     {
@@ -568,7 +568,7 @@
       "method": "a34_pearm64_06_cfg_aligns_entry_exports_and_thunks",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.1153591280017281,
+      "elapsed_seconds": 0.11512014600157272,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_pearm64",
         "a34_pearm64_06_cfg_aligns_entry_exports_and_thunks",
@@ -576,7 +576,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-PEARM64-06-a34_pearm64_06_cfg_aligns_entry_exports_and_thunks.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-PEARM64-06-a34_pearm64_06_cfg_aligns_entry_exports_and_thunks.log",
       "log_sha256": "f73c800f3e6b55b5d43aeddd45b53560a29ede73c0e0b31f6beac318ad1a0156",
       "explicit_skip_notices": []
     },
@@ -586,7 +586,7 @@
       "method": "a34_pearm64_13_ambiguous_mains_warn",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.07703485600359272,
+      "elapsed_seconds": 0.07385524900018936,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_pearm64",
         "a34_pearm64_13_ambiguous_mains_warn",
@@ -594,8 +594,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-PEARM64-13-a34_pearm64_13_ambiguous_mains_warn.log",
-      "log_sha256": "6681f03be1ba30bec2cfb9cd8ebd3dc66846112a71f35747ac5fbebae17efe98",
+      "log": "/tmp/open53-optimized-0094-results/A34-PEARM64-13-a34_pearm64_13_ambiguous_mains_warn.log",
+      "log_sha256": "3bb4c823cedaca15e08c534c0313e849b5e661fd668c5679c72f8ab4b4d7464c",
       "explicit_skip_notices": []
     },
     {
@@ -604,7 +604,7 @@
       "method": "gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 4.139777573000174,
+      "elapsed_seconds": 4.126355369997327,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_perun",
         "gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping",
@@ -612,8 +612,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-PERUN-01-gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping.log",
-      "log_sha256": "40930b865cd51ba32a86960d443a4538c2bd1c142fab793b1c170e8ed35ac31d",
+      "log": "/tmp/open53-optimized-0094-results/A34-PERUN-01-gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping.log",
+      "log_sha256": "f49d8ecae82572f8ab7be504e54cd3067813ec71d46fc152a3c5a9beb8a3f050",
       "explicit_skip_notices": []
     },
     {
@@ -622,7 +622,7 @@
       "method": "gnu_ppc64_rel16dx_ha_addpcis_links_and_runs",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.05047832899435889,
+      "elapsed_seconds": 0.05497567199927289,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_relocrun",
         "gnu_ppc64_rel16dx_ha_addpcis_links_and_runs",
@@ -630,7 +630,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-RELOCRUN-02-gnu_ppc64_rel16dx_ha_addpcis_links_and_runs.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-RELOCRUN-02-gnu_ppc64_rel16dx_ha_addpcis_links_and_runs.log",
       "log_sha256": "ea6d974e6a18e5911ffb1bbe6348d6060570f6307449357550f60130da222097",
       "explicit_skip_notices": []
     },
@@ -640,7 +640,7 @@
       "method": "gnu_ppc64_d34_pli_links_and_runs",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.04284653200011235,
+      "elapsed_seconds": 0.043027692001487594,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_relocrun",
         "gnu_ppc64_d34_pli_links_and_runs",
@@ -648,7 +648,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-RELOCRUN-03-gnu_ppc64_d34_pli_links_and_runs.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-RELOCRUN-03-gnu_ppc64_d34_pli_links_and_runs.log",
       "log_sha256": "318007ff3ce39759e5aa35b10aa5fc2cb036a75c65620ba9c9273950c49734db",
       "explicit_skip_notices": []
     },
@@ -658,7 +658,7 @@
       "method": "lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.04242838299978757,
+      "elapsed_seconds": 0.041930674997274764,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_relocrun",
         "lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load",
@@ -666,7 +666,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-RELOCRUN-04-lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-RELOCRUN-04-lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load.log",
       "log_sha256": "13eeb52e76414e425e9d060d6839654614fbdac2bcb45dc39d7aca04ed592096",
       "explicit_skip_notices": []
     },
@@ -676,7 +676,7 @@
       "method": "gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.071711023003445,
+      "elapsed_seconds": 0.07542360899969935,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_relocrun",
         "gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address",
@@ -684,7 +684,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-RELOCRUN-05-gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-RELOCRUN-05-gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address.log",
       "log_sha256": "8dac5af0536859d0698513e94e211b05ad422aec3b23bf76c484709e609dfbb7",
       "explicit_skip_notices": []
     },
@@ -694,7 +694,7 @@
       "method": "a34_scriptrun_01_static_rela_dyn_holding_rela_iplt_before_other_relocations_links",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.05153669800347416,
+      "elapsed_seconds": 0.052427128997805994,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun",
         "a34_scriptrun_01_static_rela_dyn_holding_rela_iplt_before_other_relocations_links",
@@ -702,7 +702,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN-01-a34_scriptrun_01_static_rela_dyn_holding_rela_iplt_before_other_relocations_links.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN-01-a34_scriptrun_01_static_rela_dyn_holding_rela_iplt_before_other_relocations_links.log",
       "log_sha256": "ff70a6848b14ce673258a2bca9f3063240e09399b4cc223f61e3cbeafe9f329d",
       "explicit_skip_notices": []
     },
@@ -712,7 +712,7 @@
       "method": "a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.04408098100248026,
+      "elapsed_seconds": 0.06448075800290098,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun",
         "a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls",
@@ -720,8 +720,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN-02-a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls.log",
-      "log_sha256": "39e1f6e9c0668dbfa04b4a51f0793fcd58eccc8cec61ce9894be153c916507e8",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN-02-a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls.log",
+      "log_sha256": "57ae5d258a2ddacbd84714cf1d9e4fed4db3e65e1148acf4f499e42d7abd3daf",
       "explicit_skip_notices": []
     },
     {
@@ -730,7 +730,7 @@
       "method": "a34_scriptrun_03_lld_dropped_only_if_ro_symbol_stays_weak_undefined",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.03509689099882962,
+      "elapsed_seconds": 0.0377414670001599,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun",
         "a34_scriptrun_03_lld_dropped_only_if_ro_symbol_stays_weak_undefined",
@@ -738,8 +738,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN-03-a34_scriptrun_03_lld_dropped_only_if_ro_symbol_stays_weak_undefined.log",
-      "log_sha256": "78ee298e8a65783b6297d78cd2234a962dc0d9a0bae45ceb5e113f9e199b7e51",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN-03-a34_scriptrun_03_lld_dropped_only_if_ro_symbol_stays_weak_undefined.log",
+      "log_sha256": "ea182628f3378075e8f869eb8885c5a37d8962d00ffb8a377775167e7fb2e607",
       "explicit_skip_notices": []
     },
     {
@@ -748,7 +748,7 @@
       "method": "a34_scriptrun_04_riscv_gnu_insert_script_with_relaxation_settles",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.697686594001425,
+      "elapsed_seconds": 0.7916082310039201,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun",
         "a34_scriptrun_04_riscv_gnu_insert_script_with_relaxation_settles",
@@ -756,8 +756,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN-04-a34_scriptrun_04_riscv_gnu_insert_script_with_relaxation_settles.log",
-      "log_sha256": "3b0506e816c7b02b05635dbc4da81f83488f3983ec18269132b0eb5790dde746",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN-04-a34_scriptrun_04_riscv_gnu_insert_script_with_relaxation_settles.log",
+      "log_sha256": "4a9934918e8c98817e1b594fa4c21833955286053ae85c3022fa272bd5697587",
       "explicit_skip_notices": []
     },
     {
@@ -766,7 +766,7 @@
       "method": "a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.03575390599871753,
+      "elapsed_seconds": 0.04280377900431631,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun",
         "a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles",
@@ -774,8 +774,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN-05-a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles.log",
-      "log_sha256": "b0e1abc385f3741745c18e50d5dddc74dce42555d51b8d78e6ef87bbed54956a",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN-05-a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles.log",
+      "log_sha256": "4259d1a1cadbf3afc0847448e0f777602ca4695aa3de6464af6a9ad0c6237428",
       "explicit_skip_notices": []
     },
     {
@@ -784,7 +784,7 @@
       "method": "a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.6913075940028648,
+      "elapsed_seconds": 0.7355405400012387,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun",
         "a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata",
@@ -792,8 +792,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN-06-a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata.log",
-      "log_sha256": "02505eeab8435ffb9ed15806f4884a13fcff68f9010b1eca7c272d89a1c5e6d9",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN-06-a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata.log",
+      "log_sha256": "07de4dea8ad897068d79ae95b90035fd2bf296376c64db207e4857590440dee6",
       "explicit_skip_notices": []
     },
     {
@@ -802,7 +802,7 @@
       "method": "a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_section",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.03344394300074782,
+      "elapsed_seconds": 0.035093961996608414,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun",
         "a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_section",
@@ -810,7 +810,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN-07-a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_section.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN-07-a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_section.log",
       "log_sha256": "e082488583e91cc5272a501ddfbdba4fe1497b5b26c173c5faf6b28e79de12fc",
       "explicit_skip_notices": []
     },
@@ -820,7 +820,7 @@
       "method": "a34_scriptrun2_01_lld_insert_subalign_section_matches_its_load_segment",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.026950895000481978,
+      "elapsed_seconds": 0.03208598199853441,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun2",
         "a34_scriptrun2_01_lld_insert_subalign_section_matches_its_load_segment",
@@ -828,7 +828,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN2-01-a34_scriptrun2_01_lld_insert_subalign_section_matches_its_load_segment.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN2-01-a34_scriptrun2_01_lld_insert_subalign_section_matches_its_load_segment.log",
       "log_sha256": "ed72aa8f2f3d37505f883d6415c6973faee4958f4a07d52aea1da758bfc46ab5",
       "explicit_skip_notices": []
     },
@@ -838,7 +838,7 @@
       "method": "a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_page",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.034905984000943135,
+      "elapsed_seconds": 0.03656407899688929,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun2",
         "a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_page",
@@ -846,7 +846,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN2-02-a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_page.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN2-02-a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_page.log",
       "log_sha256": "97df293f4f87efe2beea3c6f9b49e3f6b343f68ee3a488dd0d3464cb045479c8",
       "explicit_skip_notices": []
     },
@@ -856,7 +856,7 @@
       "method": "a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.0352338270022301,
+      "elapsed_seconds": 0.039947568002389744,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun2",
         "a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order",
@@ -864,8 +864,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN2-03-a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order.log",
-      "log_sha256": "6b4b595fd254ebdfe61b92bd9dcfd93cabd526e19c4a0db13d88a11aae3b440b",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN2-03-a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order.log",
+      "log_sha256": "f99ff60b332f7ff0b4eeca10d5d475315d1e7824702c4c064d054cce33bc9126",
       "explicit_skip_notices": []
     },
     {
@@ -874,7 +874,7 @@
       "method": "a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.038390431996958796,
+      "elapsed_seconds": 0.039927928999532014,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_scriptrun2",
         "a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable",
@@ -882,7 +882,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SCRIPTRUN2-04-a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-SCRIPTRUN2-04-a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable.log",
       "log_sha256": "424158ad401b708118c7d02eadd24eecfce684d3496728c7a20d34888db32086",
       "explicit_skip_notices": []
     },
@@ -892,7 +892,7 @@
       "method": "a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_relocated",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.08983378799894126,
+      "elapsed_seconds": 0.09361150000040652,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_symrun",
         "a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_relocated",
@@ -900,7 +900,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SYMRUN-01-a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_relocated.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-SYMRUN-01-a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_relocated.log",
       "log_sha256": "745c44a977b59665e247c4ec2d971b40ca4f774a241348e3f167f4f4a13652cc",
       "explicit_skip_notices": []
     },
@@ -910,7 +910,7 @@
       "method": "a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.09330152099573752,
+      "elapsed_seconds": 0.11934385499625932,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_symrun",
         "a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated",
@@ -918,8 +918,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SYMRUN-01-a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated.log",
-      "log_sha256": "9e22a22b9ffdcabcf751bc211ac92769edb1a62bdba68a7dc4904937d7c55606",
+      "log": "/tmp/open53-optimized-0094-results/A34-SYMRUN-01-a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated.log",
+      "log_sha256": "51b85cb09663089277621ed3aab41e627ffbdacf237829f3505c750a31210aa9",
       "explicit_skip_notices": []
     },
     {
@@ -928,7 +928,7 @@
       "method": "a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.05929722500150092,
+      "elapsed_seconds": 0.06284153999877162,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_symrun",
         "a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links",
@@ -936,7 +936,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SYMRUN-02-a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-SYMRUN-02-a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links.log",
       "log_sha256": "ac18aff7e1012d171ccf87ca0f8157a0c183a0f4876e44d3bafeace3783f4daf",
       "explicit_skip_notices": []
     },
@@ -946,7 +946,7 @@
       "method": "a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.07791202600492397,
+      "elapsed_seconds": 0.08747359800327104,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_symrun",
         "a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl",
@@ -954,8 +954,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SYMRUN-03-a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl.log",
-      "log_sha256": "909165029675ac33a21f2e30873a287c3ceb6aa97b275a731641d2edb901ee74",
+      "log": "/tmp/open53-optimized-0094-results/A34-SYMRUN-03-a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl.log",
+      "log_sha256": "5d8e701e8aad5aaf131a10ea5fc05859ccdd3a728992a347fe0be240f6909938",
       "explicit_skip_notices": []
     },
     {
@@ -964,7 +964,7 @@
       "method": "a34_symrun2_01_s390x_gnu_pie_defsym_alias_of_an_ifunc_keeps_its_address",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.10510905199771514,
+      "elapsed_seconds": 0.11599632499564905,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_symrun2",
         "a34_symrun2_01_s390x_gnu_pie_defsym_alias_of_an_ifunc_keeps_its_address",
@@ -972,8 +972,8 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SYMRUN2-01-a34_symrun2_01_s390x_gnu_pie_defsym_alias_of_an_ifunc_keeps_its_address.log",
-      "log_sha256": "866a49cd9f89391034429f86c370ce7ec8f4ddc2340f4b0b4d3f3b9a96941722",
+      "log": "/tmp/open53-optimized-0094-results/A34-SYMRUN2-01-a34_symrun2_01_s390x_gnu_pie_defsym_alias_of_an_ifunc_keeps_its_address.log",
+      "log_sha256": "8b281663b0a3778537165343187ec47efd59ad50b74cbea70eb437b40674a311",
       "explicit_skip_notices": []
     },
     {
@@ -982,7 +982,7 @@
       "method": "a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.07297324899991509,
+      "elapsed_seconds": 0.07033095600490924,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_symrun2",
         "a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs",
@@ -990,7 +990,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SYMRUN2-02-a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-SYMRUN2-02-a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs.log",
       "log_sha256": "0e2555da00dd314f7132be5847e8480657e579ec529ce3bab01a8c90ae59e134",
       "explicit_skip_notices": []
     },
@@ -1000,7 +1000,7 @@
       "method": "a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.05205969500093488,
+      "elapsed_seconds": 0.05296218500006944,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_symrun2",
         "a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code",
@@ -1008,7 +1008,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SYMRUN2-03-a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-SYMRUN2-03-a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code.log",
       "log_sha256": "eb4611c869a2cb3b59f7d4f57dff4a4711f5c1cd37c2f33a12487c023b2a23b2",
       "explicit_skip_notices": []
     },
@@ -1018,7 +1018,7 @@
       "method": "a34_symrun2_04_gnu_inhibit_common_allocation_input_script_links_an_executable_and_r",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.059465132995683234,
+      "elapsed_seconds": 0.06349393699929351,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_symrun2",
         "a34_symrun2_04_gnu_inhibit_common_allocation_input_script_links_an_executable_and_r",
@@ -1026,7 +1026,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-SYMRUN2-04-a34_symrun2_04_gnu_inhibit_common_allocation_input_script_links_an_executable_and_r.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-SYMRUN2-04-a34_symrun2_04_gnu_inhibit_common_allocation_input_script_links_an_executable_and_r.log",
       "log_sha256": "5b1a6f19b719116d8e4bd5fe3d40a6ba6453ccf06fcb4f85bfe9f48ae30b1e4d",
       "explicit_skip_notices": []
     },
@@ -1036,7 +1036,7 @@
       "method": "a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.08547737800108735,
+      "elapsed_seconds": 0.08518271399952937,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_tlsrun",
         "a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible",
@@ -1044,7 +1044,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-TLSRUN-01-a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-TLSRUN-01-a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible.log",
       "log_sha256": "f0ea1662b543e7563fa1728833c7c64eec21b3c8d7f25542a58702850d8128c0",
       "explicit_skip_notices": []
     },
@@ -1054,7 +1054,7 @@
       "method": "lld_local_export_name_is_not_exported",
       "status": "passed",
       "rc": 0,
-      "elapsed_seconds": 0.13700321100623114,
+      "elapsed_seconds": 0.14254489899758482,
       "command": [
         "/tmp/open53-final-harness-bin/audit34_wasmfeat",
         "lld_local_export_name_is_not_exported",
@@ -1062,7 +1062,7 @@
         "--show-output",
         "--test-threads=1"
       ],
-      "log": "/tmp/open53-optimized-5995-results/A34-WASMFEAT-01-lld_local_export_name_is_not_exported.log",
+      "log": "/tmp/open53-optimized-0094-results/A34-WASMFEAT-01-lld_local_export_name_is_not_exported.log",
       "log_sha256": "af9b7a4f9498278db5a2265e41b6a07c158b60851ef24e0f328fa731a1a1be23",
       "explicit_skip_notices": []
     }

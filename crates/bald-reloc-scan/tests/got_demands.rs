@@ -6,6 +6,7 @@ use std::collections::HashSet;
 fn scan(got: Vec<GotEntry>) -> Vec<GotEntry> {
     ScanResult {
         got,
+        deferred_global_addresses: false,
         relaxable_got: false,
         narrow_got: false,
         ifunc_targets: Vec::new(),

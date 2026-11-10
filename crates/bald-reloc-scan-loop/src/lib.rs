@@ -492,7 +492,7 @@ pub fn scan_file<A: RelocScan>(
     let mut out = Demands::new();
     scan_sections(arch, &cx, placements, 0..placements.len(), &mut out)?;
     arch.finish(&cx, &mut out)?;
-    Ok(out.finish())
+    Ok(if common.defer_global_got { out.finish_for_got_merge(common.resolution.globals.len()) } else { out.finish() })
 }
 
 /// Scan the file's sections in `sections` (indices into `placements`) into

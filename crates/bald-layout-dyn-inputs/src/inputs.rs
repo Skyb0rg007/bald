@@ -86,9 +86,11 @@ pub fn collect(
             || descriptor_direct);
     let has_ifuncs = files.iter().any(|file| file.symbol_features.has_ifunc());
     let mut largest_got: &[bald_got_types::GotEntry] = &[];
+    let mut largest_deferred = false;
     for scan in &per_file_got {
         if scan.got.len() > largest_got.len() {
             largest_got = &scan.got;
+            largest_deferred = scan.deferred_global_addresses;
         }
         if let Some(targets) = &scan.canonical_ifuncs {
             if gnu_canonical && iplt.canonical.is_empty() {
@@ -152,7 +154,11 @@ pub fn collect(
     }
     bald_layout_ifunc_aliases::exported::mark_words(files, resolution, &ifunc_exports, &mut iplt);
     if largest_got.len() >= 64 {
-        got.reserve(largest_got, resolution.globals.len());
+        if largest_deferred {
+            got.reserve_deferred_global_addresses(largest_got, resolution.globals.len());
+        } else {
+            got.reserve(largest_got, resolution.globals.len());
+        }
     }
     let (mut import_flags, mut import_order) =
         dense_imports(&per_file_got, resolution.globals.len()).unwrap_or_else(|| {
@@ -265,49 +271,20 @@ pub fn collect(
         has_pc_relative_imports |= scan.has_pc_relative_imports;
         notoc_plt |= scan.notoc_plt;
         toc_base |= scan.toc_base;
-        if got.extend_global_addresses(&scan.got, |id| global_flags[id.index()] & bald_reloc_scan::GF_IFUNC == 0) {
-            continue;
-        }
-        for key in scan.got {
-            if let bald_got_types::GotEntry::Addr(target) = key
-                && (has_ifuncs || matches!(target, bald_got_types::GotTarget::Global(_)))
-                && bald_layout_ifunc_aliases::is_ifunc(files, &global_flags, &iplt, target)
-                && !matches!(target, bald_got_types::GotTarget::Global(id) if import_flags.contains_key(&id) && import_flags[&id].got())
-                && bald_layout_ifunc_aliases::resolver_got(
-                    scan_options.arch,
-                    scan_options.prepare.lld_exports,
-                    pic,
-                    (gnu_canonical || separate_direct || scan_options.prepare.lld_exports)
-                        && iplt.canonical.contains(&target),
-                )
-            {
-                continue;
-            }
-            if let bald_got_types::GotEntry::AddrAt(file, site)
-            | bald_got_types::GotEntry::DtpOffAt(file, site)
-            | bald_got_types::GotEntry::TpOffAt(file, site) = key
-            {
-                let object = &files[file.index()];
-                let relocation = object.relas_for(site.section().index())?.at(site.relocation().index());
-                let symbol = bald_input_types::SymbolId::from_u32(relocation.sym());
-                let target = if symbol.index() < object.first_global {
-                    bald_got_types::GotTarget::Local(file, symbol)
-                } else {
-                    bald_got_types::GotTarget::Global(
-                        resolution.file_globals[file.index()][symbol.index() - object.first_global],
-                    )
-                };
-                if matches!(key, bald_got_types::GotEntry::DtpOffAt(..)) {
-                    got.add_dtpoff_at(key, target, relocation.r_addend);
-                } else if matches!(key, bald_got_types::GotEntry::TpOffAt(..)) {
-                    got.add_tpoff_at(key, target, relocation.r_addend);
-                } else {
-                    got.add_address_at(key, target, relocation.r_addend);
-                }
-            } else {
-                got.add(key);
-            }
-        }
+        bald_layout_ifunc_aliases::got::merge(
+            &mut got,
+            &scan.got,
+            scan.deferred_global_addresses,
+            (files, resolution, &global_flags, &iplt),
+            (
+                scan_options.arch,
+                scan_options.prepare.lld_exports,
+                pic,
+                gnu_canonical || separate_direct || scan_options.prepare.lld_exports,
+                has_ifuncs,
+            ),
+            |id| import_flags.contains_key(&id) && import_flags[&id].got(),
+        )?;
     }
     if scan_options.arch == bald_elf_types::Arch::M68k && narrow_got {
         bald_reloc_scan_m68k::arrange_got(files, resolution, &mut got, |file, section| {

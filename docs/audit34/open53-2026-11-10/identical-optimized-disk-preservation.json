@@ -1,0 +1,11 @@
+{
+  "recorded_utc": "2026-11-10T03:07:58.519772+00:00",
+  "kind": "lossless hardlink deduplication of identical immutable intermediate binaries",
+  "paths": [
+    "/tmp/open53-optimized-candidate-5995-bald",
+    "/tmp/open53-optimized-candidate-qualified-bald"
+  ],
+  "sha256": "3c0bfb0d8261a0df04ca1972278c92e8ade4e53be9da2e65f9099f3770a8b288",
+  "bytes_reclaimed": 99333152,
+  "both_original_paths_and_bytes_preserved": true
+}

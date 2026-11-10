@@ -79,6 +79,7 @@ impl Demands {
     pub fn finish(self) -> ScanResult {
         ScanResult {
             got: self.got,
+            deferred_global_addresses: false,
             relaxable_got: self.relaxable_got,
             narrow_got: self.narrow_got,
             ifunc_targets: self.ifunc_targets,
@@ -93,6 +94,18 @@ impl Demands {
             relaxed_imports: self.relaxed_imports,
         }
         .deduped()
+    }
+    /// Layout's dense namespace can merge ordinary addresses in one pass.
+    pub fn finish_for_got_merge(mut self, globals: usize) -> ScanResult {
+        let pending = (bald_got_types::bounded_global_prefix(&self.got, globals)
+            && self.got.iter().all(|key| matches!(key, GotEntry::Addr(GotTarget::Global(id)) if id.index() < globals)))
+        .then(|| std::mem::take(&mut self.got));
+        let mut result = self.finish();
+        if let Some(got) = pending {
+            result.got = got;
+            result.deferred_global_addresses = true;
+        }
+        result
     }
     /// The loader binds `global` (a dynamic symbol) for a reference of
     /// `kind`.

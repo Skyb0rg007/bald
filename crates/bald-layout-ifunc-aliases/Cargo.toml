@@ -6,6 +6,7 @@ license.workspace = true
 description.workspace = true
 include.workspace = true
 [dependencies]
+anyhow.workspace = true
 bald-got-types = { path = "../bald-got-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }

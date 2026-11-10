@@ -304,12 +304,15 @@ if not prepare:
     receipt = json.loads((records / 'candidate-build-receipt.json').read_text())
     assert receipt['candidate_build_status'] == 'ready'
     def production_path(name):
-        return (name in {'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml'}
-                or name.startswith('third-party/')
-                or '/src/' in name or name.endswith('/Cargo.toml') or name.endswith('/build.rs'))
+        # Preserve the old scope and cover custom package build resources too.
+        return (name in {'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'build.rs'}
+                or name.startswith(('.cargo/', 'third-party/'))
+                or '/src/' in name or name.endswith('/Cargo.toml') or name.endswith('/build.rs')
+                or name.startswith('crates/')
+                and not any(part in {'tests', 'benches', 'examples'} for part in name.split('/')[2:]))
 
     def changed_production_paths(tree, commit=None):
-        scope = ['Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'crates', 'third-party']
+        scope = ['.']  # Do not hide root .cargo or nonstandard build inputs.
         command = ['git', 'diff', '--name-only', '--no-renames', receipt['baseline_source']]
         if commit:
             command.append(commit)
@@ -320,6 +323,8 @@ if not prepare:
         return {name for name in names if production_path(name)}
 
     def verify_snapshot():
+        if extension := receipt.get('baseline_build_inputs_extension'):
+            assert digest(Path(extension['path'])) == extension['sha256'], 'baseline build-input extension changed'
         captured = set(receipt['production_file_sha256'])
         main = Path('/workspace/bald')
         expected = changed_production_paths(main, receipt['qualified_source_commit'])

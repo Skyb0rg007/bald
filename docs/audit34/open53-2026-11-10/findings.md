@@ -127,3 +127,21 @@ complete production set and all 191 changed production paths. This is a
 publication snapshot; later evidence commits can advance main. Optimized
 performance qualification is recorded separately and is not claimed by this
 debug validation addendum.
+
+## Functional recheck after performance changes
+
+Performance measurements rejected the earlier candidate under the unchanged
+budgets and cross-input Loong GOT oracle; that evidence is retained in
+`rejected-582c/`. The subsequent production revision
+`0094cdb0766c079bc454f45838a5104213a13d52` passes all 54 debug primary methods
+again, using the same 18 hash-bound harnesses. Its nine affected crates pass
+Clippy and all 69 tests across 25 result targets.
+
+[final-optimization-validation.json](final-optimization-validation.json) records
+the 194 changed production paths, build and log hashes, exact commands and
+[primary results](optimization-debug-primary-results.json). The tested binary
+uses a controlled build-output path with hashes checked before and after the
+packet; it is not described as an immutable copy. These checks do not claim
+completion of the new historical-preservation replay, comparative performance
+acceptance or final publication rebind, which are recorded separately when
+complete. Earlier source5995 evidence remains available as prior-state evidence.
