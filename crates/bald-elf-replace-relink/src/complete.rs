@@ -264,23 +264,6 @@ pub(super) fn transitions<'s>(
         }
     }
     bald_elf_replace_imports::prove(image, changed, shelf, tables, &undefined)?;
-    let possibly_lost: FxHashSet<Vec<u8>> = image
-        .import_names()
-        .into_iter()
-        .filter(|name| {
-            !undefined.contains(*name)
-                && changed.iter().any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
-        })
-        .map(<[u8]>::to_vec)
-        .collect();
-    if !possibly_lost.is_empty() {
-        let tables = tables.get_or_init(|| shelf.tables());
-        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
-        let used = tables.references(&possibly_lost, &skip).ok_or("cannot prove existing import references")?;
-        if let Some(name) = possibly_lost.iter().find(|name| !used.contains(*name)) {
-            return Err(format!("{} loses its last import reference", lossy(name)));
-        }
-    }
     let known =
         if new.is_empty() { FxHashMap::default() } else { image.globals(&new.iter().map(Vec::as_slice).collect()) };
     new.retain(|name| !known.contains_key(name));

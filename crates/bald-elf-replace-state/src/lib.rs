@@ -133,7 +133,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x09";
+const MAGIC: &[u8; 8] = b"BALDERP\x0a";
 
 struct Writer(Vec<u8>);
 
@@ -365,11 +365,15 @@ mod tests {
                 present: Some(vec![(3, 0x9000)]),
             }],
             empty_abbreviations: Some(8),
+            dynamic: [Area { vaddr: 0x100, offset: 0x200, used: 0x10, capacity: 0x100 }; 4],
             bounds_unused: true,
             shared_ownership: true,
             unchanged: vec![("lib.rlib(a.o)".into(), 9)],
             ..State::default()
         };
+        let mut previous = state.encode();
+        previous[7] = 9;
+        assert!(State::decode(&previous).is_none());
         assert_eq!(State::decode(&state.encode()), Some(state));
         assert_eq!(State::decode(b"BALDERP\x03"), None);
     }
