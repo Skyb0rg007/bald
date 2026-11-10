@@ -177,6 +177,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     let mut symbols = dynsym::build(
         dynstr,
         resolution,
+        dsos,
         dynsym::DynsymPolicy {
             lld: options.lld,
             shared: options.shared,
