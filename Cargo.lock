@@ -7687,6 +7687,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-elf-types",
+ "bald-input-name",
  "bald-input-types",
  "bald-lto-abi",
  "bald-lto-comdat",
