@@ -17,3 +17,11 @@ policy and subsequent incremental state. Flat binds resolve retained cached
 references as one provider batch. The existing two-level fallback for removing
 an entire dead-only library namespace remains; it is not a general fallback for
 weak declarations or flat images.
+
+The fresh candidate passes all six cases with zero mismatches and an exact
+`bald: patch-link:` completion line in each patch (not merely patch-linkedit).
+`after.log` retains those phase lines. The two assigned Rust audit functions
+also pass without skips; the four architecture/case variants in the non-ELF
+function each perform a second patch that changes the other object and checks
+that the newly recorded dead declaration still controls library strength.
+Candidate identity is recorded in `candidate.json`.

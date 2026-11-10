@@ -1,0 +1,8 @@
+{
+  "path": "/workspace/scratch/round17-macho-candidate",
+  "sha256": "580acf29ef0cba0e94f745bf5451ef934c3feb2b993596d10ef452a3483fadb7",
+  "reference": "LLD 23.1.1 (pinned rust-lld flavor ld64.lld)",
+  "cases": 6,
+  "test_modules_passed": 2,
+  "skips": 0
+}

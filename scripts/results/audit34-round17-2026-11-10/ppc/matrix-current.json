@@ -1,0 +1,1164 @@
+{
+  "baseline": "/workspace/scratch/round17-baseline-4864",
+  "candidate_scope": "bb60f0066a",
+  "sides": [
+    "gnu",
+    "baseline",
+    "latest"
+  ],
+  "cases": [
+    {
+      "case": "le-v2/static/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/static/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/pie/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/shared/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "le-v2/nonpie/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/static/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/pie/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/shared/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v2/nonpie/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/static/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/pie/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/shared/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/lazy/before-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/lazy/after-plt",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/lazy/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/lazy/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/lazy/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/lazy/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/now/before-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/now/after-plt",
+      "protected": {
+        "gnu": true,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/now/before-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/now/after-tocbss",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/now/before-data-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    },
+    {
+      "case": "be-v1/nonpie/now/after-toc-align",
+      "protected": {
+        "gnu": false,
+        "baseline": false,
+        "latest": false
+      }
+    }
+  ],
+  "count": 144
+}

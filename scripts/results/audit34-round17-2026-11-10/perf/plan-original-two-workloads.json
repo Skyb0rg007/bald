@@ -1,0 +1,17 @@
+{
+  "baseline": "bb60f0066a010b41c580e41d927c3290b6589107",
+  "candidate": "final upcoming repair snapshot including A64 fix, incoming upstream performance changes, and newly reported init-priority fix",
+  "before_results_plan": "100 balanced AB/BA blocks then all three independent executable-copy sets of 40 blocks, three measured links per arm, two AArch64 workloads, every output executed with qemu-aarch64 and exit 42",
+  "workloads": [
+    "32768 functions / 65536 GOT relocations in 256 small objects, unrelated local absolute 8GiB symbol",
+    "same corpus plus a near implicit-script assignment address used through GOT"
+  ],
+  "pin_cpu": 0,
+  "threads": 1,
+  "cache": false,
+  "warmups_per_arm_per_workload": 5,
+  "bootstrap_resamples": 10000,
+  "scope": "standalone optimized native ELF frontend, no LLVM LTO input support, no production ThinLTO, no unified allocator",
+  "plan_revision_before_any_timing": "case2 changed from near numeric --defsym to near implicit script after parent confirmed the regression concerns implicit scripts, before any baseline or candidate timings",
+  "additional_scope_revision_before_any_timing": "No timings taken for initial4-file A64 checkpoint. Root integrated later production commits and a new init-priority report; all changed production files will be synchronized before the single planned final run."
+}

@@ -1,0 +1,74 @@
+{
+  "exploratory": true,
+  "preregistered": false,
+  "new_measurements": false,
+  "note": "Post-hoc numerical summary only. Stratified intervals treat the four executable sets as fixed. Equal-set cluster intervals resample only four sets and are imprecise; neither is an acceptance equivalence test. No multiplicity adjustment.",
+  "workloads": {
+    "local-large": {
+      "block_count": 220,
+      "set_median_ratios": [
+        1.0198926997787738,
+        1.0092981878298275,
+        0.9964391375101218,
+        1.0067085755378664
+      ],
+      "set_positive_directions": 3,
+      "sets_with_positive_lower95": 1,
+      "pooled_block_median_ratio": 1.0141038771937898,
+      "fixed_set_stratified_bootstrap95": [
+        0.9991120460757114,
+        1.0254622860777909
+      ],
+      "equal_set_median_of_medians": 1.008003381683847,
+      "four_set_cluster_bootstrap95": [
+        0.9916372626842009,
+        1.0306536996604208
+      ],
+      "bootstrap_resamples": 20000
+    },
+    "local-large-near-script": {
+      "block_count": 220,
+      "set_median_ratios": [
+        1.018303469256546,
+        1.0273927883163947,
+        1.0081672545340628,
+        0.9991730175961456
+      ],
+      "set_positive_directions": 3,
+      "sets_with_positive_lower95": 1,
+      "pooled_block_median_ratio": 1.0159788030816461,
+      "fixed_set_stratified_bootstrap95": [
+        1.0029308768604948,
+        1.0260394768821048
+      ],
+      "equal_set_median_of_medians": 1.0132353618953043,
+      "four_set_cluster_bootstrap95": [
+        0.9893619727482825,
+        1.0310493651840622
+      ],
+      "bootstrap_resamples": 20000
+    },
+    "local-large-overwrite": {
+      "block_count": 220,
+      "set_median_ratios": [
+        0.9892727664874708,
+        1.012481344055331,
+        1.0263321452488565,
+        1.0114866774377054
+      ],
+      "set_positive_directions": 3,
+      "sets_with_positive_lower95": 1,
+      "pooled_block_median_ratio": 1.0096066248310582,
+      "fixed_set_stratified_bootstrap95": [
+        0.9871136857392276,
+        1.0290007119210047
+      ],
+      "equal_set_median_of_medians": 1.0119840107465183,
+      "four_set_cluster_bootstrap95": [
+        0.9805193273620295,
+        1.0347617154290698
+      ],
+      "bootstrap_resamples": 20000
+    }
+  }
+}

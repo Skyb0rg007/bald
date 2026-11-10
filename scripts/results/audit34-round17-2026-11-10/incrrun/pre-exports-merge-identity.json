@@ -1,0 +1,6 @@
+{
+  "path": "/dev/shm/round17-incremental-after-bald",
+  "sha256": "e06627f48dfe73624d67843d9a9a7102df9dfef46fe7e0665370fd414d52978b",
+  "scope": "Combined all-cohort candidate before cd6e43bd43 export-table merge and final GCC04 correction; GNURES03/06 adapter and IFUNC resolver fix included",
+  "derivative": "strip --strip-debug of /dev/shm/bald-round17-final-target/debug/bald"
+}

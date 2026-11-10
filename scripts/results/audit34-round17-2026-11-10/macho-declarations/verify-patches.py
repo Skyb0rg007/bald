@@ -49,7 +49,7 @@ for label,main,before,after,flags,oldweak,newweak in cases:
   stats=link(a.bald,cached,True);fresh=sub/'fresh';link(a.bald,fresh);ref=sub/'reference';link(reference,ref)
   assert loads(fresh)==loads(ref),(label,arch,loads(fresh),loads(ref))
   assert (newweak,install) in loads(fresh),(label,arch,loads(fresh))
-  patch='patch-link' in stats
+  patch=any(line.startswith('bald: patch-link:') for line in stats.splitlines())
   mismatch=loads(cached)!=loads(fresh);failures+=mismatch
   print(label,arch,'patch-link=',patch,'cached weak=',(True,install) in loads(cached),'fresh/LLD weak=',newweak,'match=',not mismatch)
   print('\n'.join(x for x in stats.splitlines() if 'patch-link' in x or 'declined' in x))

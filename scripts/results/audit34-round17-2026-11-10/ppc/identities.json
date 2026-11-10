@@ -1,0 +1,29 @@
+{
+  "source_commits": {
+    "baseline": "4864b8ef4127333e793b1a0e7955b1420b63ad03",
+    "latest": "bb60f0066a"
+  },
+  "executables": {
+    "baseline_4864": {
+      "path": "/workspace/scratch/round17-baseline-4864",
+      "sha256": "02a1e3eb1e9c48a8ca8ba78009062b4639f7dc27993ded223bd1a3316d1a8055"
+    },
+    "latest_bb60": {
+      "path": "/dev/shm/round17-baseline-bb60",
+      "sha256": "dcd8036de35e1c157ad496c7b8db0955d7eb47f5760819256ca9d4af5160216b"
+    },
+    "gnu_ppc64": {
+      "path": "/workspace/.bald-tools/cross/usr/bin/powerpc64-linux-gnu-ld",
+      "sha256": "43be842ecb109fcd2b5715b06d073741c64eed33d68101c302193eb6527afcb7"
+    },
+    "gnu_ppc64le": {
+      "path": "/workspace/.bald-tools/cross/usr/bin/powerpc64le-linux-gnu-ld",
+      "sha256": "e333d8806b2abe5db98e495370a4fd6a50f90d3de7f991902c423582eba251f0"
+    }
+  },
+  "versions": {
+    "llvm_mc": "Debian LLVM19.1.7",
+    "GNU_ld": "GNU Binutils for Debian2.44",
+    "qemu_ppc64le_and_ppc64": "Debian10.0.13"
+  }
+}

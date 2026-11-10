@@ -20,7 +20,7 @@ and visibility-induced exports rebuild when their old bindings cannot be
 preserved. A persisted rare ownership-transfer flag gates the saved-range
 proof for later donation histories; ordinary patches do not build or sort
 that range index. The first donation and nonoverlapping edits remain allowed.
-State format 9 rejects older ambiguous placement records.
+State format 10 rejects older ambiguous placement records and safely combines the independently added upstream dynamic-export state.
 
 The state codec unit test passes. Final runtime validation is performed by
 the root agent against its fresh unified binary; see the central audit log.
@@ -36,3 +36,13 @@ unchanged resolver owner does not reject other objects' edits: the eighth
 runtime control explicitly retains a real replacement, and the focused
 image unit suite passes all five tests. The initial combined failure is
 retained in `first-cohort-candidate.log`.
+
+
+The corrected combined candidate passes all eight runtime methods on
+executable tmpfs, including both safe controls. Seven existing replacement
+neighbors also pass with actual patch-route assertions. These pre-exports-
+merge results and exact stripped executable identity are retained separately.
+A later upstream export-table merge combines dynamic-table placement with
+ownership history; the combined codec uses format 10, with a passing roundtrip
+that exercises both fields and rejects previous-format bytes. Final merged
+runtime requalification belongs to the root's complete run.

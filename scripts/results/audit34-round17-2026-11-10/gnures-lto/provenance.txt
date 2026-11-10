@@ -1,0 +1,3 @@
+Reference: native GCC14 and /usr/bin/ld (GNU Binutils2.44), five GNURES LTO tests, no skips.
+Reference harness is audit35_gnures.rs with only X86_64.reference redirected from unavailable /opt path to /usr/bin/ld, BALD_A35_GNURES_REFERENCE=1.
+Before: frozen /dev/shm/round17-cohort-candidate, first round17 multi-cohort candidate, prior to additional late COMMON fallback / initial DSO retention repairs. Four failures, one pass. This binary includes prior round17 source fixes and is not an exact upstream revision.
