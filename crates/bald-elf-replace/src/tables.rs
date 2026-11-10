@@ -131,7 +131,7 @@ pub fn rewrite(
         align: 4,
     };
     writes.put(segment_at(image, index), hdr.encode().to_vec());
-    let rela_dyn = rela_dyn(image, state, objects, applied, exports.map(|e| e.index.as_slice()), writes)?;
+    let rela_dyn = rela_dyn(image, state, objects, applied, exports, writes)?;
     if first {
         let spare = image.spare_segments();
         for (n, (area, flags)) in
@@ -165,9 +165,10 @@ fn rela_dyn(
     state: &mut State,
     objects: &[(&Object<'_>, &Old)],
     applied: &Applied,
-    renumbered: Option<&[u32]>,
+    exports: Option<&bald_elf_replace_dynsym::Rebuilt>,
     writes: &mut Writes,
 ) -> Result<Option<(u64, u64, u64)>, String> {
+    let renumbered = exports.map(|e| e.index.as_slice());
     let Some((_, current)) = image.rela_dyn() else {
         if applied.dynamic.is_empty() {
             return Ok(None);
@@ -177,12 +178,15 @@ fn rela_dyn(
     let dynamic = image.dynamic.as_ref().ok_or("the image has no .dynamic")?;
     let old = replaced(objects, false);
     let in_old = |address: u64| old.contains(address);
-    let mut records: Vec<Rela> = current.into_iter().filter(|r| !in_old(r.offset)).collect();
-    // The entries that stay name their exports where the patch put them.
+    // An import that goes takes the entries of the slots it was bound through.
+    let unimported = |sym: u32| exports.is_some_and(|e| e.unimported.contains(&sym));
+    let mut records: Vec<Rela> = current.into_iter().filter(|r| !in_old(r.offset) && !unimported(r.sym)).collect();
+    records.extend_from_slice(&applied.dynamic);
+    // Each names its symbol where the patch put it: an export among the
+    // others again, an import the patch adds after the image's.
     for record in records.iter_mut().filter(|_| renumbered.is_some()) {
         record.sym = bald_elf_replace_dynsym::renumbered(renumbered.unwrap_or_default(), record.sym)?;
     }
-    records.extend_from_slice(&applied.dynamic);
     records.sort_by_key(|r| r.kind != R_X86_64_RELATIVE);
     let relative = (records.iter()).take_while(|r| r.kind == R_X86_64_RELATIVE);
     let relative = relative.count() as u64;

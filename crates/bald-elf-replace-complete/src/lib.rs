@@ -14,6 +14,7 @@ use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use bald_input_cache_format::Loaded;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+mod weak;
 pub const MOST_OBJECTS: usize = 2048;
 fn lossy(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
@@ -245,6 +246,15 @@ pub fn complete<'a>(
         }
     }
 }
+/// What [`transitions`] finds.
+pub struct Bindings {
+    /// No object the image holds uses one of its bound symbols.
+    pub bounds_unused: bool,
+    /// The imports the patch adds.
+    pub imports: Vec<NewImport>,
+    /// The imports an earlier patch added that the patch takes out.
+    pub unimported: Vec<Vec<u8>>,
+}
 /// Changes to bindings outside the rewritten objects require a full link.
 /// Returns whether no object the image holds uses one of its bound symbols,
 /// which `bounds_unused` says the last patch already found (`None` on the
@@ -256,7 +266,8 @@ pub fn transitions<'s>(
     tables: &std::cell::OnceCell<Tables<'s>>,
     bounds_unused: Option<bool>,
     wanted: &FxHashSet<Vec<u8>>,
-) -> Result<(bool, Vec<NewImport>), String> {
+    removable: &[Vec<u8>],
+) -> Result<Bindings, String> {
     let old_names = changed.iter().flat_map(|c| c.old.globals.keys().map(Vec::as_slice)).collect();
     if image.globals(&old_names).values().any(|s| s.is_some_and(|s| s.kind() == bald_elf_types::STT_GNU_IFUNC)) {
         return Err("an old indirect function needs a full link".into());
@@ -277,7 +288,7 @@ pub fn transitions<'s>(
             }
         }
     }
-    bald_elf_replace_imports::prove(image, changed, shelf, tables, &undefined)?;
+    let unimported = bald_elf_replace_imports::prove(image, changed, shelf, tables, &undefined, removable)?;
     let known =
         if new.is_empty() { FxHashMap::default() } else { image.globals(&new.iter().map(Vec::as_slice).collect()) };
     new.retain(|name| !known.contains_key(name));
@@ -345,7 +356,7 @@ pub fn transitions<'s>(
     let mut queried = undefined;
     queried.extend(visible.iter().cloned());
     if queried.is_empty() {
-        return Ok((unused, Vec::new()));
+        return Ok(Bindings { bounds_unused: unused, imports: Vec::new(), unimported });
     }
     let dsos = shelf.dsos(&queried)?;
     let strong = |name: &[u8]| {
@@ -361,7 +372,9 @@ pub fn transitions<'s>(
             return Err(format!("the image would export {} to a shared library", lossy(name)));
         }
     }
+    let mut resolved = FxHashSet::default();
     for (name, version) in dsos.defined {
+        resolved.insert(name.clone());
         if visible.contains(&name) {
             return Err(format!("the image would export {} over a shared-library definition", lossy(&name)));
         }
@@ -385,6 +398,42 @@ pub fn transitions<'s>(
     if let Some(name) = wanted.iter().find(|name| !imported.iter().any(|import| &import.name == *name)) {
         return Err(format!("{} needs a new strong definition", lossy(name)));
     }
+    // A weak reference to a name nothing defines is left to the loader, as
+    // a full link leaves it: whatever is loaded with the image may define it.
+    let nowhere = |name: &&Vec<u8>| {
+        !(resolved.contains(*name) || imports.contains_key(*name) || new.contains(*name) || name.contains(&b'@'))
+    };
+    let mut unbound: FxHashSet<&[u8]> = queried.iter().filter(nowhere).map(Vec::as_slice).collect();
+    unbound.retain(|name| !strong(name));
+    for c in changed {
+        for (i, symbol) in c.object.symbols.iter().enumerate() {
+            // Hidden, it is the link's own to leave at zero; defined by an
+            // object the patch lays out, it is bound there.
+            if symbol.in_section() || (symbol.shndx == u32::from(SHN_UNDEF) && symbol.visibility() != 0) {
+                unbound.remove(c.object.symbol_name(i));
+            }
+        }
+    }
+    if let Some(table) = image.symtab.filter(|_| !unbound.is_empty() && image.dynsym.is_some()) {
+        // Nor is it a name the image has in any form (a hidden definition
+        // is a local there).
+        let symbols = image.elf.symbols(table).ok_or("the image symbols are unreadable")?;
+        for symbol in &symbols {
+            if let Some(name) = image.elf.symbol_name(table, *symbol) {
+                unbound.remove(name);
+            }
+        }
+        if !unbound.is_empty() && weak::published(image, table, &symbols, changed, &unbound)? {
+            let weak = |name: &[u8]| NewImport {
+                name: name.to_vec(),
+                version: None,
+                weak: true,
+                kind: 0,
+                libraries: Vec::new(),
+            };
+            imported.extend(unbound.into_iter().map(weak));
+        }
+    }
     imported.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok((unused, imported))
+    Ok(Bindings { bounds_unused: unused, imports: imported, unimported })
 }

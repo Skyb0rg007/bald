@@ -248,9 +248,7 @@ fn edits_a_re_placing_patch_cannot_place_link_in_full() {
     let inputs = [main, lib];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
     let debug = [FLAGS, &["-g"]].concat();
-    // Shape changes may re-place, a new import with them; removing the last
-    // reference to an import rebuilds the dynamic symbol table with a full
-    // link.
+    // Shape changes may re-place, an import that comes and goes with them.
     for (edit, flags, verdict) in [
         // A global nothing else uses goes away.
         (format!("int value(int x) {{ return x + 2; }}\n{greet}"), FLAGS, "replace"),
@@ -263,8 +261,9 @@ fn edits_a_re_placing_patch_cannot_place_link_in_full() {
             FLAGS,
             "replace",
         ),
-        // Returning to the base removes the last reference to getenv.
-        (base.clone(), FLAGS, "full"),
+        // Returning to the base removes the last reference to getenv:
+        // an import a patch added, which a patch takes out again.
+        (base.clone(), FLAGS, "replace"),
         // An image without debug sections has none to add to; one with
         // them empties the units that go.
         (base.clone(), &debug[..], "full"),
@@ -1665,7 +1664,8 @@ fn a_patch_imports_what_its_objects_newly_use() {
         t.obj("lib.c", "int value(int x) { volatile int y = x; return y + 1; }\n", &flags);
         let relink = |t: &TestDir, image: &str| {
             let mut command = driver(t, "cc");
-            command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"]);
+            // Exporting, so that the imports are numbered among other symbols.
+            command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"]);
             // Without it the link drops the math library, which nothing uses yet.
             command.args(needed.then_some("-Wl,--no-as-needed")).arg("-o").arg(t.path(image)).args(&inputs).arg("-lm");
             let cached = image == "out";
@@ -1691,27 +1691,55 @@ fn a_patch_imports_what_its_objects_newly_use() {
         if !needed {
             continue;
         }
-        // The loader's tables are as a full link's: every import with the
-        // version its library defines it with.
-        let listed = |image: &str| {
-            let out = Command::new("readelf").args(["--dyn-syms", "-W"]).arg(t.path(image)).output().unwrap();
-            let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .filter(|line| line.contains(" UND ") && line.contains('@'))
-                .filter_map(|line| {
-                    Some(format!("{} {}", line.split_whitespace().nth(4)?, line.split_whitespace().nth(7)?))
-                })
+        // The loader's tables are as a full link's: every import with its
+        // binding and the version its library defines it with, and the
+        // versions required of each library.
+        let listed = |t: &TestDir, image: &str| {
+            let read = |arguments: &[&str]| {
+                let out = Command::new("readelf").args(arguments).arg(t.path(image)).output().unwrap();
+                String::from_utf8_lossy(&out.stdout).into_owned()
+            };
+            let mut lines: Vec<String> = (read(&["--dyn-syms", "-W"]).lines())
+                .filter(|line| line.contains(" UND ") && !line.contains(" LOCAL "))
+                .filter_map(|line| Some(format!("{} {}", line.split_whitespace().nth(4)?, line.split_whitespace().nth(7)?)))
                 .collect();
-            names.sort();
-            names
+            let versions = read(&["-V", "-W"]);
+            let required = versions.lines().filter(|line| line.contains("File: ") || line.contains("Name: "));
+            lines.extend(required.map(|line| line.split_whitespace().skip(1).take(3).collect::<Vec<_>>().join(" ")));
+            lines.sort();
+            lines
         };
-        assert_eq!(listed("out"), listed("fresh"));
+        assert_eq!(listed(&t, "out"), listed(&t, "fresh"));
+        assert!(listed(&t, "out").iter().any(|line| line == "WEAK defined_nowhere"), "{:?}", listed(&t, "out"));
+        // What is loaded with the image may define the name nothing did.
+        let late = t.obj("late.c", "int defined_nowhere(int x) { return x; }\n", &["-fPIC"]);
+        output_ok(driver(&t, "cc").arg("-shared").arg("-o").arg(t.path("late.so")).arg(&late), "library");
+        let preloaded = Command::new(t.path("out")).env("LD_PRELOAD", t.path("late.so")).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&preloaded.stdout), "unset 1\n7 1 4\n");
         // One more, in the tables where the last patch left them.
         let more = "return (int)strtol(text + 6, 0, 10) + 33 + (int)strlen(text);";
         t.obj("lib.c", &printing.replace("return (int)strlen(text);", more), &flags);
         let log = relink(&t, "out");
         assert_eq!(route(&log), "replace", "{log}");
         assert_eq!(run(&t, "out"), (Some(41), "unset 1\n7 0 4\n".to_owned()), "{log}");
+        relink(&t, "fresh");
+        assert_eq!(listed(&t, "out"), listed(&t, "fresh"));
+        // Nothing uses them any more: the patch takes its imports out, and
+        // the versions only they required.
+        t.obj("lib.c", "int value(int x) { volatile int y = x; return y + 3; }\n", &flags);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), "replace", "{log}");
+        relink(&t, "fresh");
+        assert_eq!(run(&t, "out"), (Some(4), String::new()));
+        assert_eq!(listed(&t, "out"), listed(&t, "fresh"));
+        assert!(!listed(&t, "out").iter().any(|line| line.contains("puts") || line.contains("GLIBC_2.4")));
+        // And puts them back.
+        t.obj("lib.c", printing, &flags);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), "replace", "{log}");
+        relink(&t, "fresh");
+        assert_eq!(run(&t, "out"), (Some(7), "unset 1\n7 0 4\n".to_owned()), "{log}");
+        assert_eq!(listed(&t, "out"), listed(&t, "fresh"));
     }
 }
 

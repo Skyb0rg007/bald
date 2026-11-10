@@ -122,8 +122,17 @@ reading them.
   a GOT slot the patch adds. The library must be one the image loads
   (`--as-needed` drops one nothing used), and code that reads a library's
   variable without the GOT, which a full link answers with a copy of the
-  variable, links in full. So does an edit that drops the image's last
-  reference to an import, which a full link would remove, and adding
+  variable, links in full. A weak reference to a name nothing defines
+  becomes a weak import too, which whatever is loaded with the image may
+  define, where the image's link leaves such names to the loader: the
+  image's own show it (`__gmon_start__`, say, among its dynamic symbols or
+  not). An image that shows neither or both, and a reference that is neither
+  a GOT load nor a call, link in full. An import a patch added goes again when nothing uses it any more:
+  its `.dynsym` entry, the relocation of its slot, and a version only it
+  required are taken out, so the image imports what a full link's would. An
+  import the full link made may be bound through the procedure linkage
+  table, which cannot lose an entry: dropping the image's last reference
+  to one links in full. So does adding
   zero-filled data to an unchanged object: the cache
   records where the full link copied each input section, but not where it
   put zero-filled ones.
@@ -180,8 +189,8 @@ reading them.
   `.dynsym`, `.dynstr`, `.gnu.hash` and `.gnu.version` are rebuilt in room
   the first patch leaves for them in the read-only segment (twice their size
   and 64 KiB each), and `DT_SYMTAB`, `DT_STRTAB`, `DT_STRSZ`, `DT_GNU_HASH`
-  and `DT_VERSYM` name them there. Imports keep their indices, and new
-  ones follow them. A new import's version is one `.gnu.version_r` requires
+  and `DT_VERSYM` name them there. Imports keep their order, new ones
+  follow them, and one a patch takes out closes up. A new import's version is one `.gnu.version_r` requires
   of its library already, or is added to it there: that table then moves
   too, and `DT_VERNEED` and `DT_VERNEEDNUM` with it. The exported
   entries are put in hash-bucket order again, with the bucket count and

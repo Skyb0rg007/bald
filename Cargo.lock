@@ -2790,6 +2790,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-replace",
  "bald-elf-replace-dynsym",
+ "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-imports",
  "bald-elf-replace-inputs",
