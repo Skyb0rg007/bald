@@ -258,13 +258,17 @@ pub fn run(
     }
     let parsed = bald_elf_replace_image::Image::parse(image)?;
     let named = changed.len();
+    // Before the unchanged inputs are read: a full link is the answer.
+    if let Some(policy) = &attempt.exports {
+        policy.unchanged(&parsed, &changed)?;
+    }
     let (changed, mut unused) = complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables)?;
     bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
     let bounds_unused =
         complete::transitions(&parsed, &changed, &shelf, &tables, state.as_ref().is_some_and(|s| s.bounds_unused))?;
     unused.retain(|name| !attempt.required.contains(name));
-    if let Some(policy) = &attempt.exports {
-        policy.unchanged(&parsed, &changed)?;
+    if let Some(policy) = attempt.exports.as_ref().filter(|_| changed.len() > named) {
+        policy.unchanged(&parsed, &changed[named..])?;
     }
     timer.phase("replace-scan");
     if attempt.stats {
