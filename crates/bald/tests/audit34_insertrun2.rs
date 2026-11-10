@@ -157,3 +157,46 @@ fn a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_section
     let stat = link(&dir, "ld.lld", &["-static", o, "-T", "ow.ld"]).expect("LLD 23 links the -static program");
     assert_eq!(exit_code(&stat), Some(42), "static: LLD 23 exits 42");
 }
+
+/// Severity: valid link refused (category D).
+///
+/// Reference rule: LLD accepts `OVERWRITE_SECTIONS` together with `INSERT`
+/// fragments (each overwrite description replaces the built-in description
+/// of its name; the fragments are inserted into the resulting layout).
+/// LLD 23.1.1 links `OVERWRITE_SECTIONS { .data : { ds_ = .; *(.data) de_ = .; } }`
+/// plus `SECTIONS { .ins : { is_ = .; KEEP(*(.ins.*)) } } INSERT AFTER .text;`
+/// (one script file, or one `-T` each, in either order) with the assembler
+/// program below, `-static` and `-pie --no-dynamic-linker`, and the program
+/// exits 46 (`de_ - ds_` = 16 plus the 30 at `is_`); glibc C programs
+/// (PIE, static) on x86-64, AArch64 and i386 run too.
+///
+/// Repro: ld.lld mode refuses every such link: "failed to parse linker
+/// script: OVERWRITE_SECTIONS cannot be combined with INSERT". (The refusal
+/// is an explicit check with a unit test, but `docs/compatibility.md` does
+/// not list it as a limitation.)
+///
+/// Offender: `crates/bald-script-parse-state/src/lib.rs` `Acc::apply_overwrite`.
+#[test]
+fn a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links() {
+    if !have("as") {
+        return;
+    }
+    let dir = scratch("03");
+    let obj = assemble(
+        &dir,
+        "q",
+        ".globl _start\n_start:\n  lea de_(%rip), %rax\n  lea ds_(%rip), %rdi\n  sub %rdi, %rax\n  add is_(%rip), %eax\n  mov %eax, %edi\n  mov $60, %eax\n  syscall\n\
+         .section .ins.0,\"a\"\n.p2align 2\n.long 30\n.data\n.p2align 3\n.quad 1, 2\n",
+    );
+    std::fs::write(
+        dir.join("q.ld"),
+        "OVERWRITE_SECTIONS { .data : { ds_ = .; *(.data) de_ = .; } }\nSECTIONS { .ins : { is_ = .; KEEP(*(.ins.*)) } } INSERT AFTER .text;\n",
+    )
+    .unwrap();
+    let o = obj.to_str().unwrap();
+    for mode in [&["-static"][..], &["-pie", "--no-dynamic-linker"][..]] {
+        let args: Vec<&str> = mode.iter().copied().chain([o, "-T", "q.ld"]).collect();
+        let exe = link(&dir, "ld.lld", &args).expect("LLD 23 links OVERWRITE_SECTIONS with an INSERT fragment");
+        assert_eq!(exit_code(&exe), Some(46), "{mode:?}: LLD 23 exits 46");
+    }
+}
