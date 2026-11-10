@@ -183,7 +183,7 @@ pub fn write_dynamic<'link>(
         copy_aliases: &metadata.copy_aliases,
         preemptible: &metadata.preemptible,
         dynsym_map: &metadata.dynsym_map,
-        unaligned_base: metadata.unaligned_base,
+        unaligned_base: metadata.unaligned_base.map(|(index, _)| index),
         loader: sections.interp_sec.is_some() || layout.shared,
     };
     if let Some(plan) = sections.tlsdesc.as_deref() {

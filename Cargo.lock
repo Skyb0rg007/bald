@@ -5665,6 +5665,7 @@ dependencies = [
  "bald-layout-dyn-refs",
  "bald-layout-dyn-scan",
  "bald-layout-dyn-select",
+ "bald-layout-dyn-strings",
  "bald-layout-dyn-version-nodes",
  "bald-layout-dynamic-discard",
  "bald-layout-dynamic-inputs",

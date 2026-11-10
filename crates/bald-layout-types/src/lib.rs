@@ -302,7 +302,7 @@ pub struct DynamicMetadata {
     pub dynsyms: Vec<GlobalId>,
     /// SPARC application-register ABI entries, including nameless scratch reservations.
     pub sparc_registers: Vec<(DynamicSymbolId, Sym)>,
-    pub unaligned_base: Option<DynamicSymbolId>,
+    pub unaligned_base: Option<(DynamicSymbolId, DynStringOffset)>,
     /// Sparse (type | st_other << 8, size) corrections for undefined dynsyms whose actual retained provider differs
     /// from resolution's first DSO, or whose type comes only from a retained direct DSO reference.
     pub dynsym_undef_overrides: FxHashMap<GlobalId, (u16, u64)>,
@@ -352,7 +352,7 @@ impl DynamicMetadata {
     pub fn dynsym_len(&self) -> usize {
         (1 + self.dynsyms.len() + self.copy_aliases.len())
             .max(self.sparc_registers.last().map_or(0, |(index, _)| index.index() + 1))
-            .max(self.unaligned_base.map_or(0, |index| index.index() + 1))
+            .max(self.unaligned_base.map_or(0, |(index, _)| index.index() + 1))
     }
 }
 /// Synthetic output sections and loader flags assigned after dynamic metadata
