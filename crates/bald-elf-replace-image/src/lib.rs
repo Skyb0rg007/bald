@@ -14,6 +14,9 @@ mod copied;
 #[cfg(test)]
 mod tests;
 
+/// A symbol table's entries with their names.
+type Named<'a> = Vec<(&'a [u8], Symbol)>;
+
 pub struct Image<'a> {
     pub elf: Elf<'a>,
     pub symtab: Option<usize>,
@@ -28,7 +31,7 @@ pub struct Image<'a> {
     /// The symbols `globals` answers from, named once. A patch asks half a
     /// dozen times, and finding the end of every name of a debug image's
     /// 780,000 symbols took 30 ms each time.
-    named: OnceLock<Option<Vec<(&'a [u8], Symbol)>>>,
+    named: OnceLock<Option<Named<'a>>>,
     relocations: OnceLock<Vec<Rela>>,
     copied: OnceLock<Result<Vec<copied::Definition<'a>>, String>>,
 }
@@ -155,7 +158,7 @@ impl<'a> Image<'a> {
         found
     }
 
-    fn name_globals(&self) -> Option<Vec<(&'a [u8], Symbol)>> {
+    fn name_globals(&self) -> Option<Named<'a>> {
         let symbols = self.symbols()?;
         let strings = self.elf.bytes(usize::try_from(self.elf.sections.get(self.symtab?)?.link).ok()?)?;
         let eligible = |symbol: &&Symbol| {
