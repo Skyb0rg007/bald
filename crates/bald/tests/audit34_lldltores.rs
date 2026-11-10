@@ -122,7 +122,10 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
 /// bald decides by the owner of the largest COMMON instead: it exports `s0`
 /// in the first link (`libd.so` reads the executable's zero: `0 0 0`) and
 /// hides it when the archive's COMMON is larger in the second (`7000 0 0`),
-/// for native and bitcode inputs alike. Likely: `hide_excluded` in
+/// for native and bitcode inputs alike; with equal sizes, a native object
+/// first and a bitcode member it also hides `s0` (`7000 0 0`; seed 60299,
+/// where the library only references `s0`, is refused: "non-exported
+/// symbol 's0' in 'n1.o' is referenced by DSO 'libd.so'"). Likely: `hide_excluded` in
 /// crates/bald-elf-common-policy/src/lib.rs (the `common_owners` test uses
 /// `bald_layout_common_storage::owners`, the largest-COMMON owner, where LLD
 /// keeps the first COMMON's file).
@@ -143,25 +146,30 @@ fn lld_exclude_libs_follows_the_first_common_not_the_largest() {
     let reference = reference_lld_path(Flavor::LdLld);
     let bald = bald_lld(&dir);
     // (archive COMMON size, object COMMON size, archive first, LLD output)
-    let cases = [(1, 2, true, "7000 0 0\n"), (4, 1, false, "0 0 0\n")];
-    for lto in [&["-flto"][..], &["-flto=thin"], &[]] {
+    let cases = [(1, 2, true, "7000 0 0\n"), (4, 1, false, "0 0 0\n"), (4, 4, false, "0 0 0\n")];
+    // (archive member flags, object flags)
+    let builds: [(&[&str], &[&str]); 4] =
+        [(&["-flto"], &["-flto"]), (&["-flto=thin"], &["-flto=thin"]), (&[], &[]), (&["-flto"], &[])];
+    for (member_flags, object_flags) in builds {
         for (archive_size, object_size, archive_first, want) in cases {
             compile(
                 &dir,
                 "a",
                 &format!("__attribute__((common)) long s0[{archive_size}];\nlong aget(void) {{ return s0[0]; }}\n"),
-                lto,
+                member_flags,
             );
             compile(
                 &dir,
                 "i",
                 &format!("__attribute__((common)) long s0[{object_size}];\nlong iget(void) {{ return s0[0]; }}\n"),
-                lto,
+                object_flags,
             );
             archive(&dir, "libA.a", &["a.o"]);
             let order: [&str; 2] = if archive_first { ["libA.a", "i.o"] } else { ["i.o", "libA.a"] };
             let args = ["-no-pie", "libd.so", "m.o", order[0], order[1], "-Wl,--exclude-libs=ALL"];
-            let what = format!("{lto:?} archive s0[{archive_size}] object s0[{object_size}] order {order:?}");
+            let what = format!(
+                "{member_flags:?}/{object_flags:?} archive s0[{archive_size}] object s0[{object_size}] order {order:?}"
+            );
             let expected = link_and_run(&dir, &reference, &args, "ref").expect("LLD 23 links");
             assert_eq!(expected, want, "LLD 23 ({what})");
             assert_eq!(
@@ -188,7 +196,9 @@ fn lld_exclude_libs_follows_the_first_common_not_the_largest() {
 /// `long s0[4] = {55}` extracts `ai.o` for the strong reference that
 /// follows the hidden one, and the program prints `7000 56 57` (`libd.so`
 /// keeps its own `s0`). The same holds with `i1.o` before `libd.so`, with
-/// the definition in a `--start-lib` group, and for COMMON, weak and
+/// the definition in a `--start-lib` group, with the strong reference
+/// before the weak hidden one (`m.o an.o i1.o libd.so liba1.a`; seed 60609,
+/// a `-shared` link), and for COMMON, weak and
 /// protected definitions in the member; with a strong hidden reference in
 /// `i1.o`, or with `ai.o` as a plain object, bald agrees.
 ///
@@ -233,6 +243,7 @@ fn lld_weak_hidden_reference_lets_a_later_strong_reference_extract_past_a_shared
             &["-pie", "libd.so", "i1.o", "m.o", "an.o", "liba1.a"][..],
             &["-pie", "i1.o", "libd.so", "m.o", "an.o", "liba1.a"],
             &["-pie", "i1.o", "libd.so", "m.o", "-Wl,--start-lib", "ai.o", "-Wl,--end-lib", "an.o"],
+            &["-pie", "m.o", "an.o", "i1.o", "libd.so", "liba1.a"],
         ] {
             let expected = link_and_run(&dir, &reference, args, "ref").expect("LLD 23 links");
             assert_eq!(expected, "7000 56 57\n", "LLD 23 ({lto:?} {args:?})");
