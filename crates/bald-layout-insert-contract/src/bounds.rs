@@ -44,9 +44,9 @@ pub fn evaluate(
         !script.lld && !script.owns_addresses() && script.inserts.iter().any(|insert| !insert.section.is_empty())
     })?;
     let rank = |name: &[u8]| u32::from(default_order(name, 0, 0));
-    // Small data may be an orphan, but remains inside the default data bounds.
-    let file_rank = rank(b".sdata");
-    let bss_rank = rank(b".sbss");
+    // x86 assigns _edata after .data1, before its trailing INSERTs.
+    let file_rank = rank(if matches!(arch, Arch::X86 | Arch::X86_64) { b".data1" } else { b".sdata" });
+    let bss_rank = rank(if matches!(arch, Arch::X86 | Arch::X86_64) { b".bss" } else { b".sbss" });
     let cutoffs = [
         if arch == Arch::S390x { rank(b".bss") * 4 + 1 } else { file_rank * 4 + 3 },
         bss_rank * 4 + 1,
@@ -140,8 +140,14 @@ pub fn replay_assignments(
     // surviving output resets the cursor to its end, including its alignment.
     let start = u32::from(rank) * 4 + if after { 3 } else { 0 };
     let r = |name: &[u8]| u32::from(default_order(name, 0, 0)) * 4;
-    let file = if arch == Arch::S390x { r(b".bss") + 1 } else { r(b".sdata") + 3 };
-    let bss = r(b".sbss") + 1;
+    let file = if arch == Arch::S390x {
+        r(b".bss") + 1
+    } else if matches!(arch, Arch::X86 | Arch::X86_64) {
+        r(b".data1") + 3
+    } else {
+        r(b".sdata") + 3
+    };
+    let bss = r(if matches!(arch, Arch::X86 | Arch::X86_64) { b".bss" } else { b".sbss" }) + 1;
     let queries = [
         (&[b"_edata".as_slice(), b"edata"][..], file, if arch == Arch::S390x { 2 } else { 1 }),
         (&[b"__bss_start".as_slice(), b"__bss_start__"][..], bss, if arch == Arch::S390x { 2 } else { 1 }),
