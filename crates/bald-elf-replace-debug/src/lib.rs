@@ -35,6 +35,8 @@ pub fn supported(name: &[u8]) -> bool {
             | b".debug_str_offsets"
             | b".debug_addr"
             | b".debug_frame"
+            | b".debug_macro"
+            | b".debug_macinfo"
             | b".debug_gnu_pubnames"
             | b".debug_gnu_pubtypes"
             | b".debug_pubnames"

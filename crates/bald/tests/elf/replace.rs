@@ -1547,8 +1547,8 @@ fn objects_built_without_function_sections_or_unwind_tables_are_re_placed() {
     let mut t = TestDir::new();
     let main = t.obj("main.c", MAIN, FLAGS);
     // One `.text` whose functions call each other where the assembler put
-    // them, `.debug_frame` in place of `.eh_frame`, and name tables.
-    let flags = ["-O0", "-fPIE", "-g", "-ggnu-pubnames", "-fno-asynchronous-unwind-tables", "-fno-exceptions"];
+    // them, `.debug_frame` in place of `.eh_frame`, name tables and macros.
+    let flags = ["-O0", "-fPIE", "-g3", "-ggnu-pubnames", "-fno-asynchronous-unwind-tables", "-fno-exceptions"];
     let lib = |extra: &str, body: &str| {
         format!(
             "static int depth(int x) {{ return x <= 0 ? 0 : 1 + depth(x - 1); }}\n{extra}\n\

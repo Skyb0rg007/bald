@@ -190,7 +190,8 @@ reading them.
   grow. The objects' old compile units become empty units, their old
   address-range sets and name sets (`.debug_pubnames` and its kin) become
   empty sets, and their old `.debug_frame` descriptions cover no code, so
-  a debugger sees one description of each function. An image without a debug section a changed object adds
+  a debugger sees one description of each function. Macro units
+  (`.debug_macro`) are appended; the old ones stay, which no unit names. An image without a debug section a changed object adds
   to links in full. Sections a patch adds from an unchanged object get no
   debug information: the object's compile unit, which the image already
   has, does not describe them.
