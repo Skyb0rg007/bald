@@ -784,18 +784,8 @@ pub fn write_eh_frame<'link>(
         bytes[4..].copy_from_slice(if layout.arch.big_endian() { &pointer[8 - width..] } else { &pointer[..width] });
         return Ok(());
     }
-    let header_size = fde_table
-        .len()
-        .checked_mul(2 * width)
-        .and_then(|size| size.checked_add(8 + width))
-        .ok_or_else(|| missing(".eh_frame_hdr size overflows usize"))?;
     let h = usize::try_from(hdr.offset).map_err(|e| integer(e, ".eh_frame_hdr offset exceeds usize"))?;
-    let header_end = h.checked_add(header_size).ok_or_else(|| missing(".eh_frame_hdr output range overflows usize"))?;
-    // Rows reserved for FDEs whose addresses repeat stay zero, past the count.
-    let reserved_end = usize::try_from(hdr.size).ok().and_then(|size| h.checked_add(size)).unwrap_or(header_end);
-    if let Some(tail) = out.get_mut(header_end..reserved_end) {
-        tail.fill(0);
-    }
+    let header_end = clear_header_tail(out, h, fde_table.len(), layout.eh.fde_count, width)?;
     let header = out.get_mut(h..header_end).ok_or_else(|| missing(".eh_frame_hdr output range exceeds the image"))?;
     header[0] = 1;
     header[2] = 0x03; // DW_EH_PE_udata4
@@ -848,10 +838,55 @@ pub fn write_eh_frame<'link>(
     }
     Ok(())
 }
+// Only unused synthetic rows belong to this writer. Input sections and
+// script data can occupy the rest of the output .eh_frame_hdr section.
+fn clear_header_tail(out: &mut [u8], start: usize, rows: usize, reserved: usize, width: usize) -> Result<usize> {
+    let end = start
+        .checked_add(eh_header_size(rows, width)?)
+        .ok_or_else(|| missing(".eh_frame_hdr output range overflows usize"))?;
+    let reserved_end = start
+        .checked_add(eh_header_size(reserved, width)?)
+        .ok_or_else(|| missing(".eh_frame_hdr output range overflows usize"))?;
+    out.get_mut(end..reserved_end)
+        .ok_or_else(|| missing(".eh_frame_hdr reserved rows exceed the image or plan"))?
+        .fill(0);
+    Ok(end)
+}
+
+fn eh_header_size(rows: usize, width: usize) -> Result<usize> {
+    rows.checked_mul(2 * width)
+        .and_then(|size| size.checked_add(8 + width))
+        .ok_or_else(|| missing(".eh_frame_hdr size overflows usize"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bald_elf_types::{R_386_32, R_AARCH64_ABS32, R_RISCV_32, R_X86_64_32};
+    #[test]
+    fn unused_header_rows_clear_without_touching_input_payload() {
+        for width in [4, 8] {
+            let start = 16;
+            let written = 8 + width + 2 * width;
+            let reserved = 8 + width + 3 * 2 * width;
+            let mut output = vec![0x5a; start + reserved + 64];
+            let end = clear_header_tail(&mut output, start, 1, 3, width).unwrap();
+            assert_eq!(end, start + written);
+            assert!(output[..end].iter().all(|&byte| byte == 0x5a));
+            assert!(output[end..start + reserved].iter().all(|&byte| byte == 0));
+            assert!(output[start + reserved..].iter().all(|&byte| byte == 0x5a));
+        }
+    }
+
+    #[test]
+    fn invalid_header_reservations_leave_the_output_untouched() {
+        let mut output = [0x5a; 64];
+        assert!(clear_header_tail(&mut output, 0, 3, 1, 4).is_err());
+        assert!(clear_header_tail(&mut output, usize::MAX, 0, 0, 4).is_err());
+        assert!(clear_header_tail(&mut output, 0, 0, usize::MAX, 8).is_err());
+        assert_eq!(output, [0x5a; 64]);
+    }
+
     #[test]
     fn only_modulo_width_architectures_use_wrapping_abs32() {
         assert!(matches!(eh_reloc_kind::<false>(Arch::X86, R_386_32, false), Some(EhReloc::Wrap32)));
