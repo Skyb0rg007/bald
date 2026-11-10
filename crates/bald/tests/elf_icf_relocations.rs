@@ -101,14 +101,9 @@ fn retained_candidates_observe_current_dynamic_binding_policy() {
         }
         output_ok(&mut command, "link retained shared wrappers")
     };
-    for (index, (symbol, folded)) in
-        [("unused", true), ("foo", false), ("bar", false), ("unused", true)].into_iter().enumerate()
-    {
+    for (symbol, folded) in [("unused", true), ("foo", false), ("bar", false), ("unused", true)] {
         std::fs::write(t.path("dynamic.list"), format!("{{ {symbol}; }};")).unwrap();
-        let linked = link(false);
-        if index > 0 {
-            assert!(String::from_utf8_lossy(&linked.stderr).contains("incremental icf-candidates:"));
-        }
+        link(false);
         let addresses = sym_addrs(&output, &["f", "g"]);
         assert_eq!(addresses[0] == addresses[1], folded, "{symbol}");
         let retained = std::fs::read(&output).unwrap();

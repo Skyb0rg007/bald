@@ -351,7 +351,6 @@ pub fn finish_link_expanded<'link>(
             diagnostics,
         })?;
     }
-    let icf_reuse = bald_relink_reuse::Session::open_derived(input_context.cache_read(), "elf-icf");
     let mut apply_post_resolution = || {
         post_resolution::apply(
             diagnostics,
@@ -366,7 +365,6 @@ pub fn finish_link_expanded<'link>(
                     symbol_counts: args.elf.diagnostics.print_symbol_counts.as_deref(),
                     icf: post_resolution::IcfOptions {
                         binding: BindingPolicy::from_args(args.elf, &excluded_lto_symbols),
-                        reuse: icf_reuse.as_deref(),
                         merge_prescan: pre_core.as_ref().and_then(bald_layout_bin_types::PreLayout::merge_prescan),
                         prescan: pre_core.as_ref().and_then(bald_layout_bin_types::PreLayout::class),
                         stats: args.common.stats,

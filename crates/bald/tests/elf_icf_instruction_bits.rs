@@ -109,22 +109,13 @@ fn check(target: &str, setup: &str, first: &str, second: &str, size: usize) {
     let folded = t.path("folded");
     for revision in [1, 2] {
         clang_object(&src, &source(revision), &flags);
-        let out = link(&folded, "--icf=all", true);
+        link(&folded, "--icf=all", true);
         run(&folded);
         let addresses = pointers(&folded);
         assert_ne!(addresses[0], addresses[1], "{target}: different instructions folded");
         assert_eq!(addresses[0], addresses[2], "{target}: identical instructions did not fold");
         assert_eq!(read_at_va(&folded, addresses[0], size), first_bytes);
         assert_eq!(read_at_va(&folded, addresses[1], size), second_bytes);
-        if revision == 2 {
-            let stats = String::from_utf8_lossy(&out.stderr);
-            let reused = stats
-                .lines()
-                .find_map(|line| line.strip_prefix("bald: incremental icf-candidates: reused "))
-                .and_then(|line| line.split_whitespace().next())
-                .and_then(|count| count.parse::<usize>().ok());
-            assert!(reused.is_some_and(|count| count > 0), "{stats}");
-        }
     }
 }
 

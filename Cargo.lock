@@ -2138,7 +2138,6 @@ dependencies = [
  "bald-lto-abi",
  "bald-output-io",
  "bald-rayon",
- "bald-relink-reuse",
  "bald-resolve-dso-types",
  "bald-resolve-run",
  "bald-resolve-shards",
@@ -3577,7 +3576,6 @@ dependencies = [
  "bald-icf-candidates",
  "bald-icf-merge-targets",
  "bald-icf-refine",
- "bald-icf-reuse",
  "bald-icf-types",
  "bald-icf-unwind",
  "bald-input-types",
@@ -3586,7 +3584,6 @@ dependencies = [
  "bald-layout-bin-names",
  "bald-layout-dyn-common",
  "bald-rayon",
- "bald-relink-reuse",
  "bald-resolve-types",
  "bald-script-sections",
  "rustc-hash",
@@ -3678,7 +3675,6 @@ dependencies = [
  "bald-icf-types",
  "bald-icf-unwind",
  "bald-input-types",
- "bald-relink-reuse",
  "bald-reloc-records",
 ]
 
@@ -3699,20 +3695,6 @@ dependencies = [
  "bald-elf-sparc64",
  "bald-elf-types",
  "bald-riscv-encoding",
-]
-
-[[package]]
-name = "bald-icf-reuse"
-version = "1.0.0"
-dependencies = [
- "bald-elf-abi",
- "bald-icf-candidates",
- "bald-icf-relocations",
- "bald-icf-types",
- "bald-input-types",
- "bald-relink-reuse",
- "serde",
- "serde_json",
 ]
 
 [[package]]

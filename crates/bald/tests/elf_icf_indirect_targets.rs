@@ -70,7 +70,7 @@ implementation:
                     // Retain parsed/derived caches while requiring a full write.
                     std::fs::remove_file(t.path(tag)).unwrap();
                 }
-                let out = output_ok(
+                output_ok(
                     with_bald("cc", &t)
                         .current_dir(t.dir.path())
                         .args(["-no-pie", "-o", tag, "main.o"])
@@ -84,17 +84,6 @@ implementation:
                 let pointers = read_at_va(&image, sym_addr(&image, "probes"), 24);
                 assert_ne!(&pointers[..8], &pointers[8..16]);
                 assert_eq!(pointers[..8] == pointers[16..24], tag == "folded");
-                if tag == "folded" && revision == 2 {
-                    let stats = String::from_utf8_lossy(&out.stderr);
-                    assert!(
-                        stats.lines().any(|line| line
-                            .strip_prefix("bald: incremental icf-candidates: reused ")
-                            .and_then(|rest| rest.split_whitespace().next())
-                            .and_then(|count| count.parse::<usize>().ok())
-                            .is_some_and(|count| count >= 3)),
-                        "{stats}"
-                    );
-                }
             }
         }
     }

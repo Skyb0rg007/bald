@@ -40,16 +40,7 @@ fn run(triple: &str, arm: bool) {
         if step > 0 {
             std::fs::remove_file(dir.join("out")).unwrap();
         }
-        let log = link(dir, false);
-        if step > 0 {
-            let line = log
-                .lines()
-                .find(|line| line.contains("incremental icf-candidates: reused "))
-                .unwrap_or_else(|| panic!("{log}"));
-            let count: usize =
-                line.split("reused ").nth(1).unwrap().split_whitespace().next().unwrap().parse().unwrap();
-            assert!(count >= 2, "{triple}: {log}");
-        }
+        link(dir, false);
         link(dir, true);
         assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }

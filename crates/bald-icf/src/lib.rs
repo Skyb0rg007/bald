@@ -26,7 +26,7 @@ use bald_error::implementation::integer_context as int_context;
 use bald_icf_candidates::{
     AddressSignificance, CandidateContext, GlobalTargets, RelocationContext, build_candidate, collect_candidates,
 };
-use bald_icf_refine::refine_classes_reusing;
+use bald_icf_refine::refine_classes;
 use bald_icf_types::target_record::TargetContext;
 use bald_icf_types::{Cand, Folds, IcfMode};
 use bald_icf_unwind::fde_index;
@@ -38,7 +38,6 @@ use rayon::prelude::*;
 /// sections must keep an address of their own.
 pub struct AddressPolicy<'a> {
     pub binding: bald_layout_dyn_common::binding::BindingPolicy<'a>,
-    pub reuse: Option<&'a bald_relink_reuse::Session>,
     pub merge_prescan: Option<&'a bald_layout_bin_merge_dedup::Prescanned<'a>>,
     /// --keep-unique: sections that must keep their own address, whatever
     /// they are identical to.
@@ -128,45 +127,21 @@ pub fn compute(
         fde_indexes: &fde_indexes,
         lsda_indexes: &locations.lsda_indexes,
     };
-    let proof = policy
-        .reuse
-        .map(|_| bald_icf_reuse::Proof::new(&context, locations.order.len(), !locations.fingerprints.is_empty()));
     let builtin_prefixes = policy.script.is_none() && policy.binding.lld && policy.keep_text_prefix;
     let mut candidates: Vec<Option<Cand>> = locations
         .order
         .par_iter()
         .enumerate()
         .map(|(index, &section)| {
-            if let Some((session, proof)) = policy.reuse.zip(proof.as_ref())
-                && let Some(candidate) = proof.load(session, section, files)
-            {
-                return candidate.map(|mut candidate| {
-                    if builtin_prefixes {
-                        let file = &files[section.file().index()];
-                        let name = file.section_name(&file.sections[section.section().index()]);
-                        candidate.seed = bald_icf_types::h(candidate.seed, builtin_output_group(name));
-                    }
-                    candidate
-                });
-            }
             let fingerprint = locations.fingerprints.get(index).copied().unwrap_or(0);
-            let candidate = build_candidate(&context, section, fingerprint, |candidate, name| {
-                if let Some((session, proof)) = policy.reuse.zip(proof.as_ref()) {
-                    proof.record(session, section, Some(candidate));
-                }
+            build_candidate(&context, section, fingerprint, |candidate, name| {
                 if builtin_prefixes {
                     candidate.seed = bald_icf_types::h(candidate.seed, builtin_output_group(name));
                 }
-            });
-            if candidate.is_none()
-                && let Some((session, proof)) = policy.reuse.zip(proof.as_ref())
-            {
-                proof.record(session, section, None);
-            }
-            candidate
+            })
         })
         .collect();
-    let mut classes = refine_classes_reusing(files, &fde_indexes, &candidates, arch, policy.reuse, &target_context);
+    let mut classes = refine_classes(files, &fde_indexes, &candidates, arch, &target_context);
     if policy.script.is_some() {
         separate_outputs(
             files,
@@ -175,7 +150,7 @@ pub fn compute(
             policy.prescan,
             (&locations.order, &locations.counts),
             (&mut candidates, &mut classes),
-            |candidates| refine_classes_reusing(files, &fde_indexes, candidates, arch, policy.reuse, &target_context),
+            |candidates| refine_classes(files, &fde_indexes, candidates, arch, &target_context),
         );
     }
     // Millions of candidate records own small vectors; free them in parallel.

@@ -20,7 +20,6 @@ bald-elf-script-constraints = { path = "../bald-elf-script-constraints" }
 bald-script-gc-roots = { path = "../bald-script-gc-roots" }
 bald-script-name = { path = "../bald-script-name" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-elf-absolute-assignments = { path = "../bald-elf-absolute-assignments" }
 bald-join = { path = "../bald-join" }
 bald-elf-common-policy = { path = "../bald-elf-common-policy" }
