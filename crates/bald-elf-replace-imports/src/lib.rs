@@ -54,14 +54,23 @@ pub fn prove<'s>(
     Ok(())
 }
 
-/// Unchanged non-default references remain cheap body edits. Changing their
-/// visibility or removing the last such reference requires symbol resolution.
+/// The non-default undefined references an edit adds (by name) and drops
+/// (by the cache's name hashes), each with its visibility.
+#[derive(Default)]
+pub struct Visibility {
+    added: Vec<(Vec<u8>, u8)>,
+    dropped: Vec<(u64, u64, u32, u8)>,
+}
+
+/// How `object`'s non-default undefined references differ from the ones the
+/// cache records for `key`.
 pub fn visibility(
     loaded: &bald_input_cache_format::Loaded<'_>,
     key: &str,
     object: &bald_elf_replace_object::Object<'_>,
     keys: &bald_input_name::NameHashKeys,
-) -> Result<(), String> {
+    changes: &mut Visibility,
+) {
     let entry = loaded.index.get(key.as_bytes()).or_else(|| {
         loaded
             .index
@@ -70,29 +79,112 @@ pub fn visibility(
             .map(|(_, entry)| entry)
     });
     let mask = bald_input_types::GsymMeta::REFERENCE_VISIBILITY;
-    let old: FxHashSet<_> = entry
+    let mut old: FxHashSet<_> = entry
         .into_iter()
         .flat_map(|entry| entry.meta)
         .filter(|m| m.flags & mask != 0)
-        .map(|m| (m.h, m.c, m.len, m.flags & mask))
+        .map(|m| (m.h, m.c, m.len, ((m.flags & mask) >> 9) as u8))
         .collect();
-    let new: FxHashSet<_> = object
-        .symbols
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| s.binding() != STB_LOCAL && s.shndx == 0 && s.visibility() != 0)
-        .map(|(i, s)| {
-            let name = object.symbol_name(i);
-            (
+    for (i, symbol) in object.symbols.iter().enumerate() {
+        if symbol.binding() == STB_LOCAL || symbol.shndx != 0 || symbol.visibility() == 0 {
+            continue;
+        }
+        let name = object.symbol_name(i);
+        let hashes = (
+            bald_input_name::name_bytes_hash(name),
+            bald_input_name::name_confirm(keys, name),
+            name.len() as u32,
+            symbol.visibility(),
+        );
+        if !old.remove(&hashes) {
+            changes.added.push((name.to_vec(), symbol.visibility()));
+        }
+    }
+    changes.dropped.extend(old);
+}
+
+impl Visibility {
+    /// Prove a full link would give every name these references constrain
+    /// the visibility the image records for it, and export nothing more.
+    ///
+    /// A reference that comes changes nothing where the image already holds
+    /// its definition at that visibility, as rustc's hidden items are; the
+    /// names it lacks are returned for [`defined`]. One
+    /// that goes may leave its name default again: that shows only in
+    /// `.symtab`, unless the link would then export the name (`exported`) or
+    /// a shared library uses it.
+    pub fn prove(
+        &self,
+        image: &Image<'_>,
+        shelf: &Shelf<'_, '_, '_>,
+        keys: &bald_input_name::NameHashKeys,
+        exported: &dyn Fn(&[u8]) -> bool,
+    ) -> Result<Vec<(Vec<u8>, u8)>, String> {
+        let refused = || "a dropped undefined visibility needs a full link".to_string();
+        let names: FxHashSet<&[u8]> = self.added.iter().map(|(name, _)| name.as_slice()).collect();
+        let held = image.globals(&names);
+        // A name the image lacks waits for `defined`: a changed object may
+        // newly define it, as rustc gives a new generic instance to another
+        // codegen unit, or an unchanged one in a section the image dropped.
+        let mut pending = Vec::new();
+        for (name, visibility) in &self.added {
+            match held.get(name) {
+                Some(symbol) if symbol.is_some_and(|s| s.visibility() == *visibility) => {}
+                Some(_) => return Err(unproved(name)),
+                None => pending.push((name.clone(), *visibility)),
+            }
+        }
+        if self.dropped.is_empty() {
+            return Ok(pending);
+        }
+        let lengths: FxHashSet<u32> = self.dropped.iter().map(|&(_, _, len, _)| len).collect();
+        let mut wanted: FxHashSet<_> = self.dropped.iter().copied().collect();
+        let mut freed = FxHashSet::default();
+        for &(name, symbol) in image.named_globals() {
+            if symbol.visibility() == 0 || !lengths.contains(&(name.len() as u32)) {
+                continue;
+            }
+            let hashes = (
                 bald_input_name::name_bytes_hash(name),
                 bald_input_name::name_confirm(keys, name),
                 name.len() as u32,
-                u32::from(s.visibility()) << 9,
-            )
-        })
-        .collect();
-    if old != new {
-        return Err("undefined visibility needs a full link".into());
+                symbol.visibility(),
+            );
+            if wanted.remove(&hashes) {
+                if exported(name) {
+                    return Err(refused());
+                }
+                freed.insert(name.to_vec());
+            }
+        }
+        // A name the image does not hold at that visibility was undefined.
+        if !wanted.is_empty() || !shelf.dsos(&freed)?.undefined.is_empty() {
+            return Err(refused());
+        }
+        Ok(pending)
     }
-    Ok(())
+}
+
+fn unproved(name: &[u8]) -> String {
+    format!("undefined visibility of {} needs a full link", String::from_utf8_lossy(name))
+}
+
+/// Settle what [`Visibility::prove`] left: each name must be one an object
+/// the patch lays out defines at that visibility.
+pub fn defined(pending: &[(Vec<u8>, u8)], changed: &[Changed<'_>]) -> Result<(), String> {
+    let mut wanted: rustc_hash::FxHashMap<&[u8], u8> = pending.iter().map(|(name, v)| (name.as_slice(), *v)).collect();
+    for c in changed {
+        if wanted.is_empty() {
+            break;
+        }
+        for (i, symbol) in c.object.symbols.iter().enumerate() {
+            if symbol.binding() != STB_LOCAL
+                && symbol.in_section()
+                && wanted.get(c.object.symbol_name(i)).is_some_and(|&v| v == symbol.visibility())
+            {
+                wanted.remove(c.object.symbol_name(i));
+            }
+        }
+    }
+    wanted.keys().next().map_or(Ok(()), |name| Err(unproved(name)))
 }

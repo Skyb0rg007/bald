@@ -7,6 +7,7 @@ use bald_elf_types::{
     DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, DT_RELR, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_LOAD, PT_NULL, PT_TLS,
     R_X86_64_GLOB_DAT, R_X86_64_JUMP_SLOT, SHN_UNDEF, SHT_DYNSYM, SHT_RELA, SHT_SYMTAB, STB_LOCAL,
 };
+use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::OnceLock;
 
@@ -127,7 +128,8 @@ impl<'a> Image<'a> {
         })
     }
 
-    fn symbols(&self) -> Option<&[Symbol]> {
+    /// `.symtab`'s entries, decoded once.
+    pub fn symbols(&self) -> Option<&[Symbol]> {
         self.symbols.get_or_init(|| self.elf.symbols(self.symtab?)).as_deref()
     }
 
@@ -158,6 +160,11 @@ impl<'a> Image<'a> {
         found
     }
 
+    /// Every symbol `globals` answers from, with its name.
+    pub fn named_globals(&self) -> &[(&'a [u8], Symbol)] {
+        self.named.get_or_init(|| self.name_globals()).as_deref().unwrap_or_default()
+    }
+
     fn name_globals(&self) -> Option<Named<'a>> {
         let symbols = self.symbols()?;
         let strings = self.elf.bytes(usize::try_from(self.elf.sections.get(self.symtab?)?.link).ok()?)?;
@@ -165,11 +172,12 @@ impl<'a> Image<'a> {
             !(symbol.binding() == STB_LOCAL && symbol.visibility() == STV_DEFAULT)
                 && symbol.shndx != u32::from(SHN_UNDEF)
         };
-        Some(
-            (symbols.iter().filter(eligible))
-                .filter_map(|&symbol| Some((string(strings, symbol.name)?, self.addressed(symbol))))
-                .collect(),
-        )
+        let name = |symbol: &Symbol| Some((string(strings, symbol.name)?, self.addressed(*symbol)));
+        Some(if symbols.len() < 1 << 16 {
+            symbols.iter().filter(eligible).filter_map(name).collect()
+        } else {
+            symbols.par_iter().filter(eligible).filter_map(name).collect()
+        })
     }
 
     /// `symbol` with a thread-local one's value its address.

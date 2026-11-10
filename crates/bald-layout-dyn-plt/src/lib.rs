@@ -37,6 +37,16 @@ pub struct PltProtection {
     pub arm_got: bool,
 }
 
+/// ARM's default script collects PLT slots into `.got`. An explicit script
+/// can claim the linker-created `.got.plt` input into another output instead.
+pub fn gnu_arm_combined_got(script: Option<&bald_script_sections::Sections>) -> bool {
+    script.is_none_or(|script| match script.place(script.linker_file(), b".got.plt", SHF_ALLOC | SHF_WRITE) {
+        None => true,
+        Some(bald_script_sections::Place::Into { name, .. }) => name == b".got",
+        Some(bald_script_sections::Place::Discard) => false,
+    })
+}
+
 /// Size `.rel[a].plt` and the PLT's code and slot sections.
 #[expect(clippy::wildcard_enum_match_arm)]
 pub fn configure_plt_relocations(

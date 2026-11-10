@@ -683,6 +683,44 @@ pub fn record_jobs(
     }
 }
 
+/// One file's [`record_jobs`] placements, and the sections to add to its
+/// opaque ones.
+pub type Placements = (Option<CacheRecordId>, Vec<SectionCopyRecord>, Vec<SectionDeletion>, Vec<SectionId>);
+
+/// [`record_jobs`] and [`CacheRecorder::record_opaque`] for many files
+/// under one lock. The write phase's workers took it twice per object, and
+/// with tens of thousands of objects mostly waited for one another.
+pub fn record_placements(cache: CacheRecorder<'_>, placements: impl IntoIterator<Item = Placements>) {
+    let Some(session) = cache.0 else {
+        return;
+    };
+    let Some(mut pending) = session.pending_records() else {
+        return;
+    };
+    for (id, jobs, deletions, mut opaque) in placements {
+        let Some(id) = id else {
+            continue;
+        };
+        let record = match pending.record_mut(id) {
+            Ok(record) => record,
+            Err(error) => {
+                drop(pending);
+                return session.record_invariant(error);
+            }
+        };
+        if !jobs.is_empty() {
+            record.jobs = jobs;
+            record.deletions = deletions;
+        }
+        if !opaque.is_empty() {
+            opaque.extend_from_slice(&record.opaque);
+            opaque.sort_unstable();
+            opaque.dedup();
+            record.opaque = opaque.into_boxed_slice();
+        }
+    }
+}
+
 /// The output symtab's file offset for st_size drift repairs.
 pub fn record_symtab_base(cache: CacheRecorder<'_>, off: u64) {
     if let Some(session) = cache.0

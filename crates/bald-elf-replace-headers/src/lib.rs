@@ -11,7 +11,10 @@ pub const AREA_NAMES: [&[u8]; 3] = [b".bald.text", b".bald.rodata", b".bald.data
 /// Rebuilt symbol and string tables.
 pub struct Symbols {
     pub symtab: Vec<u8>,
-    pub strtab: Vec<u8>,
+    /// How much of the image's `.strtab` stays, from its start, and the
+    /// names that follow it.
+    pub names_kept: u64,
+    pub names_added: Vec<u8>,
     pub first_global: u32,
 }
 
@@ -114,11 +117,15 @@ pub fn rewrite(
     let table = image.symtab.ok_or("the image has no symbol table")?;
     let strings = usize::try_from(sections[table].link).map_err(|_| "bad .symtab")?;
     let symtab_size = symbols.symtab.len() as u64;
-    let strtab_size = symbols.strtab.len() as u64;
+    let strtab_size = symbols.names_kept + symbols.names_added.len() as u64;
     sections[table].offset = place(state, b".symtab", symbols.symtab, writes);
     sections[table].size = symtab_size;
     sections[table].info = symbols.first_global;
-    sections[strings].offset = place(state, b".strtab", symbols.strtab, writes);
+    // The names kept are in the file already: they move only with the table.
+    let (kept_at, names_at) = (sections[strings].offset, state.make_room(b".strtab", strtab_size, 4096).0);
+    writes.copy(kept_at, names_at, symbols.names_kept);
+    writes.put(names_at + symbols.names_kept, symbols.names_added);
+    sections[strings].offset = names_at;
     sections[strings].size = strtab_size;
     // The patch segments' own sections.
     let constants = state.rela_dyn.vaddr + state.rela_dyn.capacity;

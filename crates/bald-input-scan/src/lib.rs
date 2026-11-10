@@ -1,3 +1,4 @@
+pub mod fat;
 mod indexed;
 pub mod object_only;
 use anyhow::{Context, Result, anyhow, bail};

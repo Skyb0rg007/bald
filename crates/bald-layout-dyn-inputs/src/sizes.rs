@@ -106,8 +106,9 @@ pub fn local_definitions(
     Ok(())
 }
 
-/// LLD resolves a PIE's read-only words to COPY/canonical PLT addresses at
-/// link time, without placing dynamic records in those input sections.
+/// LLD's default text policy settles read-only COPY/canonical PLT words.
+/// Under -z notext the caller must retain these sites: their addresses slide
+/// with the PIE and need the ordinary dynamic relocation count/emission.
 pub fn readonly_imports(
     files: &[FileRef],
     resolution: &Resolution,

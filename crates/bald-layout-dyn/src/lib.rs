@@ -308,6 +308,7 @@ pub fn build_dynamic_shape(
     );
     if opts.output.lld
         && opts.output.pie
+        && opts.output.text
         && !opts.output.shared
         && dynamic.metadata().is_some_and(|m| !m.copies.is_empty() || m.canonical_plts.iter().next().is_some())
     {

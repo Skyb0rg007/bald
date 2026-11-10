@@ -348,17 +348,18 @@ impl<'a> Elf<'a> {
 
     /// The symbols of table `index`, extended section indices resolved.
     pub fn symbols(&self, index: usize) -> Option<Vec<Symbol>> {
+        use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
         let table = self.bytes(index)?;
         let count = table.len() / SYMBOL_SIZE;
-        (0..count)
-            .map(|i| {
-                let mut symbol = Symbol::read(table, i * SYMBOL_SIZE)?;
-                if symbol.shndx == u32::from(SHN_XINDEX) {
-                    symbol.shndx = u32_at(self.extended?, i * 4)?;
-                }
-                Some(symbol)
-            })
-            .collect()
+        let read = |i: usize| {
+            let mut symbol = Symbol::read(table, i * SYMBOL_SIZE)?;
+            if symbol.shndx == u32::from(SHN_XINDEX) {
+                symbol.shndx = u32_at(self.extended?, i * 4)?;
+            }
+            Some(symbol)
+        };
+        // A debug image has most of a million symbols.
+        if count < 1 << 16 { (0..count).map(read).collect() } else { (0..count).into_par_iter().map(read).collect() }
     }
 
     /// The name of `symbol` in table `index`.

@@ -172,7 +172,7 @@ fn arm_and_thumb_runtime_weak_calls_reach_the_plt() {
                     let personality = sym_addr(&image, "personality");
                     let field = u32::from_le_bytes(read_at_va(&image, personality, 4).try_into().unwrap());
                     let personality_target = personality.wrapping_add_signed(((field << 1) as i32 >> 1) as i64);
-                    // GNU ARM ignores both x86/PowerPC weak-policy switches.
+                    // GNU ARM ignores both weak-policy switches.
                     let target = if thumb {
                         thumb_branch_target(&code, pc)
                     } else {
@@ -218,7 +218,7 @@ fn weak_plt_literal(arch: &str, kind: &str, big: bool, entry: u64) {
             let bytes = read_at_va(&image, field, 4).try_into().unwrap();
             let offset = if big { i32::from_be_bytes(bytes) } else { i32::from_le_bytes(bytes) };
             let target = (field as u32).wrapping_add_signed(offset) as u64;
-            // Neither GNU backend implements these weak-policy switches.
+            // GNU m68k and SH-4 ignore both weak-policy switches.
             assert_eq!(target, section_address(&image, ".plt") + entry);
         }
     }
@@ -262,9 +262,11 @@ fn riscv_pic_direct_relocations_refuse_loader_bound_weak_symbols() {
                         if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" },
                     ];
                     let out = link(&image, &[&object], &flags, threads);
+                    // GNU RISC-V keeps these weak imports loader-bound for either switch.
                     assert!(!out.status.success(), "{kind}/{bits}: {out:?}");
-                    // GNU RISC-V ignores both weak-policy switches. JAL may
-                    // use a separately requested PLT, absent in this fixture.
+                    // GNU JAL may use a PLT requested by another call;
+                    // this fixture has none. Other direct fields have
+                    // no PLT alternative and fail the earlier scan.
                     let reason = if kind == "R_RISCV_JAL" { "requires a PLT entry" } else { "loader-bound" };
                     assert!(String::from_utf8_lossy(&out.stderr).contains(reason), "{out:?}");
                 }

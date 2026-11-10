@@ -1,4 +1,5 @@
 //! Re-placed objects' section locations and symbols (`docs/elf-incremental.md`).
+mod bounds;
 mod resolve;
 use bald_elf_replace_eh::Selected;
 use bald_elf_replace_image::Image;

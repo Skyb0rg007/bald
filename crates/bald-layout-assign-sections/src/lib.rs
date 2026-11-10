@@ -188,7 +188,12 @@ fn order_sections(
         bald_layout_builtin_order::sort_rosegment(outsecs, &mut order);
     }
     let tls_align = outsecs.iter().filter(|s| s.flags & SHF_TLS != 0).map(|s| s.align).max();
-    let lld_tls = opts.lld && script.is_none_or(|script| script.insert().is_some()) && opts.magic == Magic::Normal;
+    let lld_tls = opts.lld
+        && opts.magic == Magic::Normal
+        && script.is_none_or(|script| {
+            script.insert().is_some()
+                || script.commands().iter().all(|command| command.output().is_none_or(|output| output.overwrite_orphan))
+        });
     let mut restore_tls_align = None;
     if (!opts.lld || lld_tls)
         && !opts.headerless

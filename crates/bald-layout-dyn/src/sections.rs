@@ -133,7 +133,10 @@ pub(super) fn configure_dynamic_sections(
             retpoline: opts.retpoline_plt,
             bind_now: opts.bind_now,
             pic: opts.shared || opts.pie,
-            arm_got: opts.arch.is_arm() && !opts.lld && tlsdesc_count == 0,
+            arm_got: opts.arch.is_arm()
+                && !opts.lld
+                && tlsdesc_count == 0
+                && bald_layout_dyn_plt::gnu_arm_combined_got(plan.script),
         },
         tlsdesc_count,
     );
@@ -253,7 +256,6 @@ fn configure_symbol_tables(
     let section = &mut outsecs.secs[dynsym];
     section.size = nsym * sym_size(arch);
     section.set_generated_alignment(word);
-
     let dynstr = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
     outsecs.secs[dynstr].size = metadata.dynstr.len() as u64;
     outsecs.secs[dynstr].set_generated_alignment(1);

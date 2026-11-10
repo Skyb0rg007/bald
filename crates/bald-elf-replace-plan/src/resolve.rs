@@ -22,6 +22,7 @@ pub fn resolve(
     let context =
         Context { pie: options.pie, relax: options.relax, lld: options.lld, tls_end: image.tls.map(|tls| tls.end) };
     // Shared across objects: one stub and one slot per import or name.
+    let escaped_data = std::cell::OnceCell::new();
     let mut stubs: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
     let mut slots: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
     for (k, (object, _)) in objects.iter().enumerate() {
@@ -40,7 +41,9 @@ pub fn resolve(
                 if targets.get(index).is_some_and(Option::is_some) {
                     continue;
                 }
-                let target = symbol_target(k, index, objects, plan, image_globals, imports)?;
+                let target = symbol_target(k, index, objects, plan, image_globals, imports, &|| {
+                    *escaped_data.get_or_init(|| crate::bounds::escaped(image, objects, plan))
+                })?;
                 *targets.get_mut(index).ok_or("a relocation names no symbol")? = Some(target);
             }
         }
@@ -133,6 +136,7 @@ fn symbol_target(
     plan: &Plan,
     image_globals: &FxHashMap<Vec<u8>, Symbol>,
     imports: &FxHashMap<Vec<u8>, Import>,
+    escaped_data: &dyn Fn() -> bool,
 ) -> Result<Target, String> {
     let object = objects[k].0;
     let laid = &plan.objects[k];
@@ -167,6 +171,12 @@ fn symbol_target(
         }
     }
     if let Some(global) = image_globals.get(name) {
+        if crate::bounds::data_bound(name) && escaped_data() {
+            return Err(format!(
+                "{} cannot describe re-placed data outside the original data/BSS ranges",
+                String::from_utf8_lossy(name)
+            ));
+        }
         if global.kind() == STT_GNU_IFUNC {
             return Err("an image indirect function needs a full link".into());
         }

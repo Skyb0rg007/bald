@@ -95,8 +95,8 @@ pub fn default_anchor(arch: Arch, name: &[u8]) -> bool {
     }
 }
 
-/// An INSERT group cannot establish its own anchor through a cycle of groups.
-/// Default-script anchors are independent in the GNU personality. Keep this
+/// GNU INSERT groups cannot establish their own anchors through a cycle.
+/// LLD moves groups in document order, so reciprocal anchors are valid. Keep this
 /// work on INSERT-only links, outside ordinary output-section ordering.
 pub fn group_order(sc: &Sections, arch: Arch) -> anyhow::Result<std::borrow::Cow<'static, [usize]>> {
     if sc.insert().is_none() {
@@ -105,11 +105,14 @@ pub fn group_order(sc: &Sections, arch: Arch) -> anyhow::Result<std::borrow::Cow
     if sc.insert_groups().nth(1).is_none() {
         return Ok(std::borrow::Cow::Borrowed(&[0]));
     }
+    if sc.lld {
+        return Ok(std::borrow::Cow::Owned((0..sc.insert_groups().count()).collect()));
+    }
     let groups: Vec<_> = sc.insert_groups().collect();
     let mut edges = vec![None; groups.len()];
     for (i, (insert, own)) in groups.iter().enumerate() {
         let anchor = insert.section.as_bytes();
-        if !sc.lld && default_anchor(arch, anchor) {
+        if default_anchor(arch, anchor) {
             continue;
         }
         let external = sc.commands().iter().enumerate().rfind(|(ci, command)| {
@@ -139,9 +142,8 @@ pub fn group_order(sc: &Sections, arch: Arch) -> anyhow::Result<std::borrow::Cow
             order.push(i);
         }
     }
-    // LLD applies valid INSERT commands in document order. GNU forward
-    // dependencies can otherwise detach an explicitly described section.
-    Ok(std::borrow::Cow::Owned(if sc.lld { (0..groups.len()).collect() } else { order }))
+    // GNU forward dependencies can otherwise detach an explicitly described section.
+    Ok(std::borrow::Cow::Owned(order))
 }
 /// Empty descriptions still mark positions within an INSERT group. Resolve
 /// them to a neighboring emitted description, or their group's own anchor.

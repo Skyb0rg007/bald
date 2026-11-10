@@ -1,7 +1,7 @@
 //! Read-only warm-relink cache probes shared by linker backends.
 
 use bald_args_common::{Input, InputKind};
-use bald_fast_relink_cache::{fast_relink, fast_relink_with_routes, foreign_relink, null_relink};
+use bald_fast_relink_cache::{fast_relink, fast_relink_with_routes, foreign_relink, null_relink, replace_relink};
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict, ForeignVerdict};
 use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_layout_bin_names::is_crt_list_file;
@@ -41,6 +41,11 @@ pub fn cached_foreign_relink(
     fixed_macho_inputs: Option<&dyn bald_fast_relink_plan::ResizeProof>,
 ) -> ForeignVerdict {
     foreign_relink(cache, &|| direct_input_paths(inputs).collect(), fixed_macho_inputs)
+}
+
+/// [`cached_foreign_relink`] for the ELF re-placing patch.
+pub fn cached_replace_relink(cache: CacheRead<'_>, inputs: &[Input<'_>]) -> ForeignVerdict {
+    replace_relink(cache, &|| direct_input_paths(inputs).collect())
 }
 
 /// Whether an ELF link's output depends on its direct inputs' names through

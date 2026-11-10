@@ -642,3 +642,34 @@ pub fn ordered_records<'a, T: Copy + Send + Sync>(
         std::borrow::Cow::Owned(indices.par_iter().with_min_len(4096).map(|&i| records[i]).collect())
     }
 }
+
+/// Serial mention ordering avoids worker overhead on small links.
+#[inline]
+pub fn first_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
+    let mut seen = vec![false; resolution.globals.len()];
+    let mut ordered = Vec::with_capacity(seen.len());
+    for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
+        if !std::mem::replace(&mut seen[id.index()], true) {
+            ordered.push(id.index());
+        }
+    }
+    ordered.extend((0..seen.len()).filter(|&i| !seen[i]));
+    ordered
+}
+
+/// Preserve the precomputed first-mention ranks when available.
+#[inline]
+pub fn ranked_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
+    let mut ordered = vec![usize::MAX; resolution.globals.len()];
+    let mut tail = Vec::new();
+    for (index, &rank) in resolution.lld_symbol_ranks.iter().enumerate() {
+        if rank < ordered.len() {
+            ordered[rank] = index;
+        } else {
+            tail.push(index);
+        }
+    }
+    ordered.retain(|&index| index != usize::MAX);
+    ordered.extend(tail);
+    ordered
+}

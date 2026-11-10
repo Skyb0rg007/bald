@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+rayon.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 memchr.workspace = true
 

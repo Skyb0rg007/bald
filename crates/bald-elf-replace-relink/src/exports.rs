@@ -18,6 +18,14 @@ impl Policy {
         elf.dynamic.dynamic_list.clone().map(Self::Listed)
     }
 
+    /// Whether the policy exports a default-visibility definition of `name`.
+    pub fn exports(&self, name: &[u8], data: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Listed(list) => list.matches(name, data),
+        }
+    }
+
     /// Fail when a full link would export a definition `changed` adds.
     pub fn unchanged(&self, image: &Image<'_>, changed: &[Changed<'_>]) -> Result<(), String> {
         let added = |c: &Changed<'_>| -> Vec<(Vec<u8>, bool)> {
@@ -28,11 +36,7 @@ impl Policy {
         };
         let defined: Vec<(Vec<u8>, bool)> = changed.iter().flat_map(added).collect();
         let known = image.globals(&defined.iter().map(|(name, _)| name.as_slice()).collect());
-        let exported = |name: &[u8], data: bool| match self {
-            Self::All => true,
-            Self::Listed(list) => list.matches(name, data),
-        };
-        match defined.iter().find(|(name, data)| !known.contains_key(name) && exported(name, *data)) {
+        match defined.iter().find(|(name, data)| !known.contains_key(name) && self.exports(name, *data)) {
             Some((name, _)) => Err(format!("the image would export {}", String::from_utf8_lossy(name))),
             None => Ok(()),
         }

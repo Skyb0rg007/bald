@@ -6,7 +6,7 @@
 //! output sections as they stand, so the walk's passes converge on the
 //! values the finished image gives them.
 
-use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 /// Where one of those names lies, recomputed on every pass of the walk.
@@ -149,8 +149,29 @@ pub fn for_script(
     outputs: &[OutputSection],
     base: u64,
     script: &bald_script_sections::Sections,
+    arch: bald_elf_types::Arch,
+    order: &[OutputSectionId],
 ) -> Option<Bound> {
     let original = bound(name, outputs, base)?;
+    if script.lld {
+        return Some(match original {
+            // LLD chooses the last read-only LOAD in output order, including
+            // non-executable sections, rather than an address maximum.
+            Bound::ExecEnd => order
+                .iter()
+                .rev()
+                .copied()
+                .find(|id| {
+                    let section = &outputs[*id];
+                    section.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC
+                        && section.size != 0
+                        && !(section.flags & SHF_TLS != 0 && section.is_nobits())
+                })
+                .map_or(Bound::Base(base), Bound::Stop),
+            Bound::BssStart if arch.is_riscv() => named(outputs, b".sbss").map_or(original, Bound::Start),
+            _ => original,
+        });
+    }
     let follows_edata = |section: &[u8], after: bool| {
         let rank = bald_layout_insert_contract::default_order(section, 0, 0);
         let data1 = bald_layout_insert_contract::default_order(b".data1", 0, 0);

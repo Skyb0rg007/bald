@@ -113,8 +113,8 @@ _start:
 #[test]
 fn a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak() {
     let sysroot = std::env::var_os("BALD_TEST_RISCV64_SYSROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/usr/riscv64-linux-gnu"));
+        .or_else(|| std::env::var_os("BALD_A34_RISCV_SYSROOT"))
+        .map_or_else(|| PathBuf::from("/usr/riscv64-linux-gnu"), PathBuf::from);
     if !have("llvm-mc") || !have("qemu-riscv64-static") || !sysroot.join("lib/libc.so.6").exists() {
         eprintln!("skipping: llvm-mc, qemu-riscv64-static or the RISC-V sysroot not found");
         return;
