@@ -138,9 +138,10 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
     }
     unapplied(&mut k, l, scope);
     for &i in &scope.globals {
+        let id = bald_input_types::GlobalId::from_usize_unchecked(i);
         k.word(i as u64);
         k.word(l.global_flags[i] as u64);
-        k.optional(l.got_addr_off_global[i].map(|o| o.get() as u64));
+        k.optional(l.got.global_addr_offset(id, l.got_addr_off_global));
         let g = &r.globals[i];
         k.bytes(g.name);
         k.hashed(&g.def);

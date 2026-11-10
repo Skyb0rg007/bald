@@ -569,6 +569,19 @@ impl GotTable {
     pub fn offset_of(&self, entry: GotEntry) -> anyhow::Result<u64> {
         self.get(&entry).copied().ok_or_else(missing_got_entry)
     }
+    /// A complete dense namespace already resolves compact ordinary global offsets.
+    pub fn has_dense_global_addresses(&self, num_globals: usize) -> bool {
+        self.size < u32::MAX as u64
+            && matches!(self.global_addr.as_deref(), Some(local::Addresses::Global(offsets)) if offsets.len() == num_globals)
+    }
+    /// Use the flattened accelerator when present, or the table's existing index.
+    #[inline(always)]
+    pub fn global_addr_offset(&self, global: GlobalId, flat: &[Option<GotOffset>]) -> Option<u64> {
+        match flat.get(global.index()) {
+            Some(offset) => offset.map(|offset| offset.get() as u64),
+            None => self.get(&GotEntry::Addr(GotTarget::Global(global))).copied(),
+        }
+    }
     /// Per-global byte offset of each global's `Addr` slot, indexed by global index (`None` where a
     /// global has no `Addr` slot). Built once from the entry list so the apply pass can skip the
     /// per-relocation hash lookup for the common GOTPCREL-slot case.

@@ -20,7 +20,7 @@ use sections::{DynamicSectionPlan, configure_dynamic_sections};
 #[derive(Clone)]
 pub struct DynShape {
     provide_overrides: Vec<bald_resolve_defsym::provides::Decision>,
-    pub got: GotTable,
+    pub got: std::sync::Arc<GotTable>,
     pub iplt: IpltTable,
     pub abs64_sites: std::sync::Arc<Vec<Vec<SectionRelocationId>>>,
     pub auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>>,
@@ -620,7 +620,7 @@ pub fn build_dynamic_shape(
     }
     Ok(DynShape {
         provide_overrides,
-        got,
+        got: std::sync::Arc::new(got),
         iplt,
         abs64_sites: std::sync::Arc::new(abs64_sites),
         auth_data_sites,

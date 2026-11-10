@@ -839,8 +839,10 @@ pub fn prepare<'link>(
             outsecs[section].addr + prefix
         })
         .unwrap_or(0);
-    if let Some(plan) = dyn_info.as_ref().and_then(|info| info.layout.tlsdesc.as_deref()) {
-        bald_tlsdesc::rebase(&mut got, plan, &outsecs, got_addr);
+    if let Some(plan) =
+        dyn_info.as_ref().and_then(|info| info.layout.tlsdesc.as_deref()).filter(|plan| plan.lazy.is_some())
+    {
+        bald_tlsdesc::rebase(std::sync::Arc::make_mut(&mut got), plan, &outsecs, got_addr);
     }
     let got_base = if matches!(arch, Arch::X86 | Arch::X86_64) || arch.is_sh4() {
         dyn_info

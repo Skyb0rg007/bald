@@ -1,0 +1,16 @@
+{
+  "status": "losslessly archived rawfiles removed after every archive/member and original SHA reverified; latestLoongrejectprofilesandanalysisretained",
+  "raw_directory": "/tmp/open53-rejected-a3ea",
+  "removed_files": 386,
+  "removed_bytes": 107432384,
+  "retained_uncompressed_files": [
+    "loong-near-got/a3ea-profile-deltas.json",
+    "loong-near-got/cross-input-section-a3ea-pair0-baseline-annotate.txt",
+    "loong-near-got/cross-input-section-a3ea-pair0-candidate-annotate.txt",
+    "loong-near-got/cross-input-section-pair0-baseline.cg",
+    "loong-near-got/cross-input-section-pair0-candidate.cg"
+  ],
+  "raw_manifest_sha256": "c868652a8d273f9eab7361c61d1666e3cd01057a84a3edebec2419e31c3c98ce",
+  "all_original_bytes_preserved_in_verified_shards": true,
+  "recorded_utc": "2026-11-10T03:31:09.045192+00:00"
+}

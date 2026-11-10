@@ -7,6 +7,42 @@ fn sample() -> Vec<GotEntry> {
 }
 
 #[test]
+fn existing_dense_index_matches_flat_offsets_including_absent_globals() {
+    let keys = sample();
+    for arch in [Arch::X86, Arch::X86_64, Arch::Ppc64] {
+        let mut table = GotTable::new(arch);
+        table.reserve(&keys, 70);
+        assert!(table.extend_global_addresses(&keys, |_| true));
+        let flat = table.global_addr_offsets(70).unwrap();
+        assert!(table.has_dense_global_addresses(70));
+        assert!(!table.has_dense_global_addresses(71));
+        for index in 0..=70 {
+            let global = GlobalId::from_u32(index);
+            assert_eq!(table.global_addr_offset(global, &flat), table.global_addr_offset(global, &[]));
+        }
+        let size = table.size;
+        for limit in [u32::MAX as u64, u32::MAX as u64 + 1] {
+            table.size = limit;
+            assert!(!table.has_dense_global_addresses(70));
+        }
+        table.size = size;
+        table.add(GotEntry::TlsLdIndex);
+        assert!(table.has_dense_global_addresses(70));
+        let mixed = table.global_addr_offsets(70).unwrap();
+        for index in 0..70 {
+            let global = GlobalId::from_u32(index);
+            assert_eq!(table.global_addr_offset(global, &mixed), table.global_addr_offset(global, &[]));
+        }
+    }
+    let mut sparse = GotTable::new(Arch::X86_64);
+    sparse.add(keys[0]);
+    assert!(!sparse.has_dense_global_addresses(70));
+    let flat = sparse.global_addr_offsets(70).unwrap();
+    assert_eq!(sparse.global_addr_offset(GlobalId::from_u32(0), &flat), Some(0));
+    assert_eq!(sparse.global_addr_offset(GlobalId::from_u32(1), &flat), None);
+}
+
+#[test]
 fn aligned_boundary_prefixes_preserve_zero_slots_and_missing_cells() {
     let keys = sample();
     for arch in [Arch::X86, Arch::X86_64] {

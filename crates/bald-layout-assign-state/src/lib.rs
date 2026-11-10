@@ -53,7 +53,7 @@ pub struct PreparedSections<'link> {
 }
 
 pub struct PreparedSynthetic {
-    pub got: GotTable,
+    pub got: std::sync::Arc<GotTable>,
     pub iplt: IpltTable,
     pub abs64_sites: std::sync::Arc<Vec<Vec<SectionRelocationId>>>,
     pub auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>>,

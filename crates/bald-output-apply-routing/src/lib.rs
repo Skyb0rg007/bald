@@ -310,8 +310,8 @@ pub fn got_addr_offset(
     let sym_idx = target.sym.index();
     if sym_idx >= obj.first_global {
         let global = resolution.file_globals[target.file.index()][sym_idx - obj.first_global];
-        if let Some(offset) = layout.got_addr_off_global[global.index()] {
-            return Ok(offset.get() as u64);
+        if let Some(offset) = layout.got.global_addr_offset(global, layout.got_addr_off_global) {
+            return Ok(offset);
         }
     }
     if (layout.pie || !layout.lld || !layout.iplt.keys.is_empty())

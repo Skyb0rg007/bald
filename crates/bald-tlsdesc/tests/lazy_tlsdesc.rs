@@ -45,8 +45,17 @@ fn lazy_descriptors_move_without_holes_or_changing_other_got_lookups() {
     assert_eq!(got.offset_of(entries[2]).unwrap(), 8);
     assert_eq!(plan.count, 2);
     assert_eq!(sections.secs[table].size, 24 + 32, "the two descriptor pairs follow the PLT header words");
+    let original = std::sync::Arc::new(got);
+    let original_entries = original.entries.clone();
+    let mut got = original.clone();
+    assert!(std::sync::Arc::ptr_eq(&original, &got));
     sections.secs[table].addr = 0x1000 - 24;
-    bald_tlsdesc::rebase(&mut got, &plan, &sections.secs, 0x2000);
+    bald_tlsdesc::rebase(std::sync::Arc::make_mut(&mut got), &plan, &sections.secs, 0x2000);
+    assert!(!std::sync::Arc::ptr_eq(&original, &got));
+    assert!(original.entries == original_entries, "rebasing a retry must not mutate the retained snapshot");
+    for (entry, offset) in original_entries {
+        assert_eq!(original.offset_of(entry).unwrap(), offset);
+    }
     for (entry, address) in [(entries[1], 0x1000), (entries[3], 0x1010)] {
         assert_eq!(0x2000u64.wrapping_add(got.offset_of(entry).unwrap()), address);
         assert!(got.entries.iter().any(|&(key, offset)| key == entry && offset == got.offset_of(entry).unwrap()));

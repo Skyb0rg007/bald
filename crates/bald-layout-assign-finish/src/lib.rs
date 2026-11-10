@@ -214,12 +214,13 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         }),
     };
 
-    // Flatten the GOT's per-global `Addr` offsets into a gidx-indexed table so
-    // the apply pass resolves the common GOTPCREL-slot case with an indexed
-    // load rather than re-hashing a `GotEntry` per relocation.
-    let got_addr_off_global = got
-        .global_addr_offsets(resolution.globals.len())
-        .context("GOT address offsets exceed their compact representation")?;
+    // Dense GOTs already have this index; sparse tables need a flat accelerator.
+    let got_addr_off_global = if got.has_dense_global_addresses(resolution.globals.len()) {
+        Vec::new()
+    } else {
+        got.global_addr_offsets(resolution.globals.len())
+            .context("GOT address offsets exceed their compact representation")?
+    };
 
     // Now that every section has an address, each run of notes becomes the
     // segment that makes it reachable.

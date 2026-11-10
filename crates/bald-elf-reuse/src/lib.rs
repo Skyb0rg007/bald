@@ -202,7 +202,7 @@ impl Reuse {
                 key.word(u64::from(*layout.global_flags.get(global.index())?));
                 key.hashed(&resolution.globals.get(global.index())?.def);
                 if scope.needs.got {
-                    key.optional(layout.got_addr_off_global.get(global.index())?.map(|o| o.get() as u64));
+                    key.optional(layout.got.global_addr_offset(*global, layout.got_addr_off_global));
                 }
                 if let Some(d) = layout.dynamic {
                     key.word(d.preemptible.contains(global) as u64);

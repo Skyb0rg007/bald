@@ -773,7 +773,7 @@ pub struct SectionLayout<'link> {
 }
 
 pub struct SyntheticLayout {
-    pub got: GotTable,
+    pub got: std::sync::Arc<GotTable>,
     pub got_sec: Option<OutputSectionId>,
     pub got_addr: u64,
     /// The resolved PowerPC64 TOC pointer, shared by inputs and generated code.
