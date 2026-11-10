@@ -1,5 +1,9 @@
 # Audit 34 (round 15) — BACKENDOPTS: back-end-dependent GNU options and defaults
 
+Repair status (2026-11-10): the round-15 findings below are repaired; see
+[repair details and validation](round15-repairs.md). Table statuses describe
+the discovery baseline. Earlier-round findings remain separately tracked.
+
 Round 15 strict criteria (Round 10 rules: only (A) run-time divergences,
 (B) linker crashes, (C) output a real consumer misreads and (D) valid links
 refused are counted). Every value was checked individually (exit status or
