@@ -129,3 +129,73 @@ int main(void) {
         out.status
     );
 }
+
+fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
+    let src = write(dir, &format!("{name}.s"), source);
+    let obj = dir.join(format!("{name}.o"));
+    run(
+        Command::new("llvm-mc").arg(format!("--triple={triple}")).arg("--filetype=obj").arg(&src).arg("-o").arg(&obj),
+        "llvm-mc",
+    );
+    obj
+}
+
+/// Severity: rejection (category D, valid link refused).
+/// Reference: GNU ld 2.44 (`powerpc64le-linux-gnu-ld`, also big-endian ELFv1
+/// `powerpc64-linux-gnu-ld`) links a shared library under `-z notext` whose
+/// read-only section holds a PC-relative word (`.quad g_data - .`,
+/// `R_PPC64_REL64`; `.long g_data - .`, `R_PPC64_REL32`) naming a
+/// preemptible export: it writes dynamic `R_PPC64_REL64`/`R_PPC64_REL32`
+/// records (text relocations), exactly as for the same words in writable
+/// data, and glibc's ppc64 loader applies them (a program using such a
+/// library ran correctly under qemu-ppc64le/qemu-ppc64 with glibc 2.39: every
+/// PC-relative word equalled the target's address minus its own).
+/// Repro: as below. bald as `ld` links the writable-data form (it keeps the
+/// dynamic record there, as GNU ld) but refuses the read-only one with "R_PPC64_REL64
+/// against `g_data` cannot bind to a preemptible symbol in a shared library;
+/// recompile with -fPIC", although `-z notext` permits the text relocation.
+/// Offending code: `crates/bald-reloc-scan-ppc64/src/lib.rs`, the GNU-mode
+/// `R_PPC64_REL32 | R_PPC64_REL64` loader-word arm, gated on `SHF_WRITE`
+/// without considering `-z notext` (`ScanCommonInputs::notext_words`); the
+/// site then falls through to `pc_relative_dso`'s refusal.
+#[test]
+fn gnu_ppc64_shared_notext_readonly_pc_relative_word_to_a_preemptible_symbol_links() {
+    if !have("llvm-mc") || !have("readelf") {
+        println!("skipping: llvm-mc/readelf not available");
+        return;
+    }
+    let dir = scratch("ppc64-notext-rel64");
+    let data = llvm_mc(
+        &dir,
+        "powerpc64le-linux-gnu",
+        "data",
+        ".data\n.globl g_data\n.type g_data,@object\n.size g_data,8\ng_data: .quad 7\n",
+    );
+    let words = llvm_mc(
+        &dir,
+        "powerpc64le-linux-gnu",
+        "words",
+        ".section .rodata,\"a\",@progbits\n.globl w\n.type w,@object\n.size w,12\nw: .quad g_data - .\n.long g_data - .\n",
+    );
+    let bin = driver_dir(&dir, "ld");
+    let out = Command::new(bin.join("ld"))
+        .current_dir(&dir)
+        .env("BALD_CACHE", "0")
+        .args(["-shared", "-z", "notext", "-o", "libw.so"])
+        .arg(&words)
+        .arg(&data)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "GNU ld 2.44 links this -z notext library (dynamic R_PPC64_REL64/REL32 text relocations); bald refuses:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let relocs = run(Command::new("readelf").args(["-rW"]).arg(dir.join("libw.so")), "readelf");
+    let relocs = String::from_utf8_lossy(&relocs.stdout);
+    assert!(
+        relocs.lines().any(|l| l.contains("R_PPC64_REL64") && l.contains("g_data"))
+            && relocs.lines().any(|l| l.contains("R_PPC64_REL32") && l.contains("g_data")),
+        "expected dynamic R_PPC64_REL64 and R_PPC64_REL32 records against g_data, as GNU ld 2.44 writes:\n{relocs}"
+    );
+}
