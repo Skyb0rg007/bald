@@ -82,6 +82,10 @@ pub struct State {
     /// The offset in the moved `.debug_abbrev` of the table emptied units
     /// use, once a patch added it.
     pub empty_abbreviations: Option<u64>,
+    /// No object the image holds uses one of the image's bound symbols
+    /// (`_end`, `_edata` and the like), as of the patch that left this
+    /// state: the next one need not read every input's symbols to tell.
+    pub bounds_unused: bool,
     pub objects: Vec<Object>,
     /// Archive members a patch found to hold the bytes the image has, by
     /// key, with a hash of those bytes: rustc rewrites an rlib whole.
@@ -123,7 +127,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x07";
+const MAGIC: &[u8; 8] = b"BALDERP\x08";
 
 struct Writer(Vec<u8>);
 
@@ -178,6 +182,7 @@ impl State {
             w.u64(value);
         }
         w.u64(self.empty_abbreviations.unwrap_or(u64::MAX));
+        w.u64(u64::from(self.bounds_unused));
         w.u64(self.regions.len() as u64);
         for region in &self.regions {
             w.bytes(&region.name);
@@ -257,6 +262,7 @@ impl State {
             rela_dyn: r.area()?,
             original_symbols: [r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u64()?],
             empty_abbreviations: Some(r.u64()?).filter(|&at| at != u64::MAX),
+            bounds_unused: r.u64()? == 1,
             ..State::default()
         };
         for _ in 0..r.count()? {
@@ -349,6 +355,7 @@ mod tests {
                 present: Some(vec![(3, 0x9000)]),
             }],
             empty_abbreviations: Some(8),
+            bounds_unused: true,
             unchanged: vec![("lib.rlib(a.o)".into(), 9)],
             ..State::default()
         };

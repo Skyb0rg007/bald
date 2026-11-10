@@ -460,8 +460,17 @@ impl Shelf<'_, '_, '_> {
         tables: &std::cell::OnceCell<Tables<'s>>,
     ) -> Result<(), String> {
         let mut risky = FxHashSet::default();
-        let entries: FxHashMap<String, _> = (self.loaded.index.iter())
-            .filter_map(|(key, entry)| Some((bald_elf_replace_old::stable(std::str::from_utf8(key).ok()?), entry)))
+        // Only the changed objects' records are looked up: naming every
+        // record of a large link on one thread took 60 ms.
+        let wanted: FxHashSet<&str> =
+            changed.iter().filter(|c| c.old.present.is_none()).map(|c| c.key.as_str()).collect();
+        let recorded: Vec<_> = self.loaded.index.iter().collect();
+        let entries: FxHashMap<String, _> = recorded
+            .into_par_iter()
+            .filter_map(|(key, entry)| {
+                let key = bald_elf_replace_old::stable(std::str::from_utf8(key).ok()?);
+                wanted.contains(key.as_str()).then_some((key, entry))
+            })
             .collect();
         for c in changed.iter().filter(|c| c.old.present.is_none()) {
             // A new object (a codegen unit or member that came) made no

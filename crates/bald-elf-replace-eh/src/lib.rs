@@ -136,7 +136,9 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
     let mut cies = FxHashMap::default();
     let mut last_cie_at = usize::MAX;
     let mut last_cie = Cie::default();
-    let mut fdes = Vec::new();
+    // A debug image has half a million records: growing the list copied it
+    // over and over.
+    let mut fdes = Vec::with_capacity(data.len() / 16);
     let mut at = 0;
     while at + 4 <= data.len() {
         let length = u32_at(data, at).ok_or("eh_frame truncated")? as usize;

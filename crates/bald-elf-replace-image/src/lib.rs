@@ -25,6 +25,10 @@ pub struct Image<'a> {
     pub tls: Option<Tls>,
     /// Decoded once per immutable output image, only when a query needs it.
     symbols: OnceLock<Option<Vec<Symbol>>>,
+    /// The symbols `globals` answers from, named once. A patch asks half a
+    /// dozen times, and finding the end of every name of a debug image's
+    /// 780,000 symbols took 30 ms each time.
+    named: OnceLock<Option<Vec<(&'a [u8], Symbol)>>>,
     relocations: OnceLock<Vec<Rela>>,
     copied: OnceLock<Result<Vec<copied::Definition<'a>>, String>>,
 }
@@ -114,6 +118,7 @@ impl<'a> Image<'a> {
             pie,
             dynamic,
             symbols: OnceLock::new(),
+            named: OnceLock::new(),
             relocations: OnceLock::new(),
             copied: OnceLock::new(),
         })
@@ -132,32 +137,36 @@ impl<'a> Image<'a> {
         if names.is_empty() {
             return found;
         }
-        let Some(table) = self.symtab else {
+        let Some(named) = self.named.get_or_init(|| self.name_globals()).as_ref() else {
             return found;
         };
-        let Some(symbols) = self.symbols() else {
-            return found;
-        };
-        let Some(strings) = self.elf.sections.get(table).and_then(|s| self.elf.bytes(usize::try_from(s.link).ok()?))
-        else {
-            return found;
-        };
-        for &symbol in symbols {
-            if (symbol.binding() == STB_LOCAL && symbol.visibility() == STV_DEFAULT)
-                || symbol.shndx == u32::from(SHN_UNDEF)
-            {
-                continue;
-            }
-            let Some(name) = string(strings, symbol.name) else {
-                continue;
-            };
-            if names.contains(name) {
-                let symbol = self.addressed(symbol);
+        // Few names are asked for: most symbols differ from all of them in
+        // length, which is checked without hashing the name.
+        let mut lengths = [0u64; 64];
+        for name in names {
+            lengths[name.len() % 4096 / 64] |= 1 << (name.len() % 64);
+        }
+        for &(name, symbol) in named {
+            if lengths[name.len() % 4096 / 64] & (1 << (name.len() % 64)) != 0 && names.contains(name) {
                 found.entry(name.to_vec()).and_modify(|seen| *seen = None).or_insert(Some(symbol));
             }
         }
         self.add_copied_globals(names, &mut found);
         found
+    }
+
+    fn name_globals(&self) -> Option<Vec<(&'a [u8], Symbol)>> {
+        let symbols = self.symbols()?;
+        let strings = self.elf.bytes(usize::try_from(self.elf.sections.get(self.symtab?)?.link).ok()?)?;
+        let eligible = |symbol: &&Symbol| {
+            !(symbol.binding() == STB_LOCAL && symbol.visibility() == STV_DEFAULT)
+                && symbol.shndx != u32::from(SHN_UNDEF)
+        };
+        Some(
+            (symbols.iter().filter(eligible))
+                .filter_map(|&symbol| Some((string(strings, symbol.name)?, self.addressed(symbol))))
+                .collect(),
+        )
     }
 
     /// `symbol` with a thread-local one's value its address.
