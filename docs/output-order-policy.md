@@ -133,7 +133,9 @@ Each step lands separately, with its determinism test and a measurement.
   keep input order and imported IFUNCs bind after every other import, so a
   resolver that calls back into the output finds the rest of it bound. A
   SysV-hashed `.dynsym`, whose relocations `-z combreloc` sorts by symbol,
-  follows each global's first appearance in input order.
+  follows each global's first appearance in input order, with imported IFUNCs
+  deferred after ordinary symbols when insertion ranks are absent. This keeps
+  resolver callbacks safe after archive extraction.
   Chrome release -5.2%, ClickHouse release -4.7%, Blender release -10.6%,
   Firefox release -3.2%.
 

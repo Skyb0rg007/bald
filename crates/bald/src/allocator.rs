@@ -11,6 +11,22 @@ static STARTUP_THP_OFF: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 /// which the fork-mode link child then copies 4 KiB at a time as it writes
 /// to it. `configure` restores huge pages for everything allocated later.
 extern "C" fn small_startup_pages() {
+    // malloc is also used before Rust starts. Its first mimalloc arena must
+    // leave room for the bump region, inputs and worker stacks under RLIMIT_AS.
+    // Option 23 is arena_reserve (KiB) in the pinned mimalloc 2.3.2 header.
+    // Preserve smaller user settings and leave unlimited processes unchanged.
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit and these mimalloc option operations allocate nothing;
+    // no worker exists and no arena has been reserved by Rust startup yet.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_AS, &mut limit) == 0 && limit.rlim_cur != libc::RLIM_INFINITY {
+            let arena = mold_mimalloc_sys::mi_option_get(23);
+            let budget = libc::c_long::try_from(limit.rlim_cur / (4 * 1024)).unwrap_or(libc::c_long::MAX);
+            if arena > budget {
+                mold_mimalloc_sys::mi_option_set(23, budget);
+            }
+        }
+    }
     // SAFETY: plain prctl calls on this process; no memory is touched.
     unsafe {
         if libc::prctl(libc::PR_GET_THP_DISABLE, 0, 0, 0, 0) == 0

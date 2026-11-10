@@ -78,3 +78,53 @@ fn imported_ifunc(dsos: &[bald_dynamic::SharedObject], resolution: &Resolution<'
         .and_then(|dso| dso.definition(global.name))
         .is_some_and(|symbol| symbol.sym_type == bald_elf_types::STT_GNU_IFUNC)
 }
+
+/// Order a dynamic symbol table by dense insertion ranks. The file-order
+/// fallback must retain the loader-safety rule for imported IFUNCs: relocation
+/// sorting by dynsym index must not run their resolvers before ordinary GOTs.
+pub fn dynsyms(
+    order: &mut [GlobalId],
+    ranks: &[usize],
+    dsos: &[bald_dynamic::SharedObject],
+    resolution: &Resolution<'_>,
+) {
+    let fallback = resolution.lld_symbol_ranks.is_empty();
+    ranked(order, ranks, |id| fallback && imported_ifunc(dsos, resolution, id));
+}
+
+fn ranked(order: &mut [GlobalId], ranks: &[usize], defer: impl Fn(GlobalId) -> bool) {
+    let mut ranked = vec![None; ranks.len()];
+    let mut tail = Vec::new();
+    let mut deferred = Vec::new();
+    for &id in order.iter() {
+        if defer(id) {
+            deferred.push(id);
+            continue;
+        }
+        match ranks.get(id.index()).copied() {
+            Some(rank) if rank < ranked.len() => ranked[rank] = Some(id),
+            _ => tail.push(id),
+        }
+    }
+    for (destination, id) in order.iter_mut().zip(ranked.into_iter().flatten().chain(tail).chain(deferred)) {
+        *destination = id;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ranked;
+    use bald_input_types::GlobalId;
+
+    #[test]
+    fn fallback_keeps_ifuncs_after_ranked_and_unranked_exports() {
+        let ids = [0, 1, 2, 3, 4].map(GlobalId::from_usize_unchecked);
+        let ranks = [1, 0, 3, 2, usize::MAX];
+        let mut order = ids;
+        ranked(&mut order, &ranks, |id| id == ids[1]);
+        assert_eq!(order, [ids[0], ids[3], ids[2], ids[4], ids[1]]);
+        // Full insertion ranks keep their own order, including IFUNCs.
+        ranked(&mut order, &ranks, |_| false);
+        assert_eq!(order, [ids[1], ids[0], ids[3], ids[2], ids[4]]);
+    }
+}

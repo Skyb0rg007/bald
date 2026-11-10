@@ -19,6 +19,14 @@ use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_r
 use bald_lto_symbols::references::{dso_references, script_symbols};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
+fn record_shared<'a>(native: &mut NativeSymbols<'a>, dso: &bald_dynamic::SharedObject<'a>) {
+    native.dynamic.extend(dso.defs.iter().map(|(&name, symbol)| {
+        if !native.lld && dso.displaces_common(symbol) {
+            native.dynamic_commons.insert(name);
+        }
+        name
+    }));
+}
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
@@ -148,7 +156,7 @@ fn claim_inputs<'link: 'names, 'names>(
         (symbol_options.extraction.expressions, selection.and_then(|s| s.script_provided.as_deref())),
     );
     for dso in symbol_options.needed {
-        native.dynamic.extend(dso.defs.keys().copied());
+        record_shared(&mut native, dso);
         native.references.extend(dso_references(dso));
     }
     let mut claim_names: FxHashMap<std::borrow::Cow<'_, str>, usize> = FxHashMap::default();
@@ -283,7 +291,7 @@ fn claim_inputs<'link: 'names, 'names>(
             }
             RawInput::Dso(dso) => {
                 if symbol_options.extraction.ld_lld || !dso.as_needed {
-                    native.dynamic.extend(dso.defs.keys().copied());
+                    record_shared(&mut native, &dso);
                     native.references.extend(dso_references(&dso));
                 }
                 kept_positions.push(index);

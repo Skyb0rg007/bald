@@ -35,6 +35,7 @@ pub(super) struct DynsymInputs<'a> {
 pub(super) fn build(
     dynstr: Vec<u8>,
     resolution: &Resolution,
+    dsos: &[bald_dynamic::SharedObject],
     policy: DynsymPolicy,
     inputs: DynsymInputs<'_>,
 ) -> Result<BuiltSymbols> {
@@ -91,18 +92,7 @@ pub(super) fn build(
     };
     if policy.lld && !ranks.is_empty() {
         let start = if sysv_order { 0 } else { undefined_imports.len() };
-        // Dense insertion ranks permit a linear reorder even for huge export tables.
-        let mut ranked = vec![None; ranks.len()];
-        let mut tail = Vec::new();
-        for &id in &order[start..] {
-            match ranks.get(id.index()).copied() {
-                Some(rank) if rank < ranked.len() => ranked[rank] = Some(id),
-                _ => tail.push(id),
-            }
-        }
-        for (destination, id) in order[start..].iter_mut().zip(ranked.into_iter().flatten().chain(tail)) {
-            *destination = id;
-        }
+        bald_layout_import_flags::order::dynsyms(&mut order[start..], ranks, dsos, resolution);
     }
     let cached_hashes =
         bald_performance_policy::symbols::PRODUCTION.cache_dynsym_hashes(inputs.copies.len(), exports.len());
