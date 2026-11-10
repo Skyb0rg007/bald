@@ -208,7 +208,14 @@ fn discard_link_order_dependents(
         let Some(gone) = gone.as_mut() else {
             return;
         };
+        // Skip without reading the header: sections already gone, and linker
+        // metadata (relocations, symbol and string tables, groups), whose
+        // sh_link names a table ICF never folds.
+        let classes = (file.sec_class.len() == file.sections.len()).then_some(file.sec_class);
         for (index, shdr) in file.sections.iter().enumerate() {
+            if gone[index] || classes.is_some_and(|classes| !classes[index].named()) {
+                continue;
+            }
             if arch == bald_elf_types::Arch::Ppc64V1 && file.section_name(shdr).starts_with(b".opd") {
                 continue;
             }
