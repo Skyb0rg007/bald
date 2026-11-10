@@ -3,32 +3,11 @@ use bald_resolve_types::Resolution;
 
 pub fn indices(resolution: &Resolution<'_>) -> Vec<usize> {
     if !resolution.lld_symbol_ranks.is_empty() {
-        let mut ordered = vec![usize::MAX; resolution.globals.len()];
-        let mut tail = Vec::new();
-        for (index, &rank) in resolution.lld_symbol_ranks.iter().enumerate() {
-            if rank < ordered.len() {
-                ordered[rank] = index;
-            } else {
-                tail.push(index);
-            }
-        }
-        ordered.retain(|&index| index != usize::MAX);
-        ordered.extend(tail);
-        return ordered;
+        return bald_layout_assign_records::ranked_mentions(resolution);
     }
     let entries: usize = resolution.file_globals.iter().map(|ids| ids.len()).sum();
     if entries < 2_000_000 {
-        // Below a few million mentions one sequential walk is cheaper
-        // (Blender, Clang: ~1 ms serial against ~1.2-1.7 ms parallel).
-        let mut seen = vec![false; resolution.globals.len()];
-        let mut ordered = Vec::with_capacity(seen.len());
-        for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
-            if !std::mem::replace(&mut seen[id.index()], true) {
-                ordered.push(id.index());
-            }
-        }
-        ordered.extend((0..seen.len()).filter(|&i| !seen[i]));
-        return ordered;
+        return bald_layout_assign_records::first_mentions(resolution);
     }
     // Emit globals by their earliest parallel-ranked input mention.
     use rayon::prelude::*;
