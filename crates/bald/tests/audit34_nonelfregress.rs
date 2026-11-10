@@ -24,8 +24,20 @@ fn bald_ld_lld(t: &P) -> PathBuf {
 
 /// `clang --target=<target>` driving `linker` as MinGW ld.lld.
 fn mingw_clang(t: &P, target: &str, linker: &Path, args: &[&str]) -> String {
-    run(Command::new("clang")
-        .current_dir(t.path(""))
+    let mut command = Command::new("clang");
+    command.current_dir(t.path(""));
+    if let Some(sysroot) = std::env::var_os("BALD_A34_MINGW_SYSROOT") {
+        command.arg("--sysroot").arg(sysroot);
+        let gcc = Command::new(format!("{target}-gcc"))
+            .arg("-print-libgcc-file-name")
+            .output()
+            .expect("configured MinGW SDK needs its GCC driver");
+        assert!(gcc.status.success(), "MinGW GCC: {}", String::from_utf8_lossy(&gcc.stderr));
+        let library = PathBuf::from(String::from_utf8(gcc.stdout).unwrap().trim());
+        assert!(library.is_file(), "MinGW GCC did not locate libgcc: {}", library.display());
+        command.arg("-L").arg(library.parent().unwrap());
+    }
+    run(command
         .arg(format!("--target={target}"))
         .arg("-fuse-ld=lld")
         .arg(format!("--ld-path={}", linker.display()))
@@ -85,6 +97,25 @@ fn lld_mingw_lto_weak_definition_is_auto_exported() {
     assert_eq!(want, ["api", "hook"], "LLD 23 auto-exports the weak LTO definition");
     let got = link(&bald_ld_lld(&t), "bald.dll");
     assert_eq!(got, want, "bald's export table (LLD 23's)");
+    // Native COFF weak externals keep their existing exclusion policy.
+    mingw_clang(&t, target, &reference, &["-O1", "-c", "c.c", "-o", "native.o"]);
+    for (linker, output) in [(&reference, "native-ref.dll"), (&bald_ld_lld(&t), "native-bald.dll")] {
+        mingw_clang(&t, target, linker, &["-shared", "-o", output, "native.o"]);
+        assert_eq!(exports(&t.path(output)), ["api"]);
+    }
+    // An uncalled IR weak default is still an exported API and a GC root.
+    std::fs::write(
+        t.path("unused.c"),
+        "__attribute__((weak)) int hook(int x) { return x + 1; }\nint api(int x) { return x * 2; }\n",
+    )
+    .unwrap();
+    for mode in ["-flto", "-flto=thin"] {
+        mingw_clang(&t, target, &reference, &["-O1", mode, "-ffunction-sections", "-c", "unused.c", "-o", "unused.o"]);
+        for (linker, output) in [(&reference, "unused-ref.dll"), (&bald_ld_lld(&t), "unused-bald.dll")] {
+            mingw_clang(&t, target, linker, &["-shared", "-Wl,--gc-sections", "-o", output, "unused.o"]);
+            assert_eq!(exports(&t.path(output)), ["api", "hook"], "{mode}: {output}");
+        }
+    }
 }
 
 /// Severity: rejection. Input: compiler-generated (clang++ for
@@ -343,8 +374,8 @@ fn wasm_exports(module: &Path) -> Vec<String> {
 /// `WebAssembly.Module.exports()` and `instance.exports` iteration report.
 #[test]
 fn lld_wasm_bitcode_lazy_member_keeps_its_symbol_rank_for_export_order() {
-    if !has("clang") {
-        eprintln!("skipping: clang missing");
+    if !has("clang") || !has("llvm-ar") {
+        eprintln!("skipping: clang or llvm-ar missing");
         return;
     }
     let reference = reference_lld_path(Flavor::WasmLd);
@@ -365,33 +396,46 @@ fn lld_wasm_bitcode_lazy_member_keeps_its_symbol_rank_for_export_order() {
         "void first(void) {}\n__attribute__((weak)) int shared(void) { return 1; }\nvoid last(void) {}\n",
         &[],
     );
-    for mode in ["-flto=thin", "-flto"] {
+    for mode in ["native", "-flto=thin", "-flto"] {
         let label = mode.trim_start_matches('-');
+        let mode_flags = [mode];
         let lazy = cc(
             &format!("l-{label}.c"),
             "__attribute__((weak)) int shared(void) { return 2; }\nint unused_member(void) { return 3; }\n",
-            &[mode],
+            if mode == "native" { &[] } else { &mode_flags },
         );
-        let link = |linker: &Path, who: &str| {
-            let out = t.path(&format!("{label}.{who}.wasm"));
-            run(Command::new(linker)
-                .env("BALD_CACHE", "0")
-                .args(["--no-entry", "--export-all", "--start-lib"])
-                .arg(&lazy)
-                .arg("--end-lib")
-                .arg(&main)
-                .arg("-o")
-                .arg(&out));
-            let names = wasm_exports(&out);
-            names.into_iter().filter(|n| ["shared", "first", "last"].contains(&n.as_str())).collect::<Vec<_>>()
-        };
-        let want = link(&reference, "ref");
-        assert_eq!(want, ["shared", "first", "last"], "{mode}: wasm-ld 23 keeps the lazy name's rank");
-        let wasm_ld = t.path("wasm-ld");
-        if !wasm_ld.exists() {
-            std::os::unix::fs::symlink(bald_executable(), &wasm_ld).unwrap();
+        let archive = t.path(&format!("{label}.a"));
+        run(Command::new("llvm-ar").arg("rcs").arg(&archive).arg(&lazy));
+        for archived in [false, true] {
+            let link = |linker: &Path, who: &str| {
+                let out = t.path(&format!("{label}-{archived}.{who}.wasm"));
+                let mut command = Command::new(linker);
+                command.env("BALD_CACHE", "0").args(["--no-entry", "--export-all"]);
+                if archived {
+                    command.arg(&archive);
+                } else {
+                    command.arg("--start-lib").arg(&lazy).arg("--end-lib");
+                }
+                run(command.arg(&main).arg("-o").arg(&out));
+                let names = wasm_exports(&out);
+                assert!(
+                    !names.iter().any(|name| name == "unused_member"),
+                    "{mode} archive={archived}: lazy member extracted"
+                );
+                names.into_iter().filter(|n| ["shared", "first", "last"].contains(&n.as_str())).collect::<Vec<_>>()
+            };
+            let want = link(&reference, "ref");
+            assert_eq!(
+                want,
+                ["shared", "first", "last"],
+                "{mode} archive={archived}: wasm-ld 23 keeps the lazy name's rank"
+            );
+            let wasm_ld = t.path("wasm-ld");
+            if !wasm_ld.exists() {
+                std::os::unix::fs::symlink(bald_executable(), &wasm_ld).unwrap();
+            }
+            assert_eq!(link(&wasm_ld, "bald"), want, "{mode} archive={archived}: bald's export order (wasm-ld 23's)");
         }
-        assert_eq!(link(&wasm_ld, "bald"), want, "{mode}: bald's export order (wasm-ld 23's)");
     }
 }
 
@@ -499,6 +543,13 @@ fn macho_incremental_patch_drops_a_reexported_library_only_dead_code_named() {
     let inner = (true, "/usr/lib/libinner.dylib".to_owned());
     assert!(macho_dylib_loads(&cached).contains(&inner), "the dead weak reference loads libinner weakly");
     std::thread::sleep(std::time::Duration::from_millis(1100));
+    let retained_source = helper_source("extern int ifn(void) __attribute__((weak_import));\n")
+        .replace("(int)(long)ifn", "(int)(long)ifn + 1");
+    let helper = t.compile(&target, "helper.c", &retained_source, &["-O1"]);
+    let retained_stats = link(&bald, &cached, Some(&cache), &helper);
+    eprintln!("retained dead weak reference: {}", retained_stats.trim());
+    assert!(macho_dylib_loads(&cached).contains(&inner), "retained dead declaration must keep a weak load");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     let helper = t.compile(&target, "helper.c", &helper_source(""), &["-O1"]);
     let stats = link(&bald, &cached, Some(&cache), &helper);
     let fresh = t.path("fresh");
@@ -512,4 +563,22 @@ fn macho_incremental_patch_drops_a_reexported_library_only_dead_code_named() {
     }
     assert!(!want.iter().any(|(_, name)| name.ends_with("libinner.dylib")), "no load of libinner after the edit");
     assert_eq!(macho_dylib_loads(&cached), want, "patched dylib load commands ({})", stats.trim());
+    eprintln!("removed dead weak reference: {}", stats.trim());
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let helper = t.compile(
+        &target,
+        "helper.c",
+        &helper_source("extern int ifn(void) __attribute__((weak_import));\n"),
+        &["-O1"],
+    );
+    let stats = link(&bald, &cached, Some(&cache), &helper);
+    link(&bald, &fresh, None, &helper);
+    assert!(macho_dylib_loads(&fresh).contains(&inner));
+    assert_eq!(macho_dylib_loads(&cached), macho_dylib_loads(&fresh), "re-added dead weak reference: {stats}");
+    if reference.is_file() {
+        let out = t.path("reference-readded");
+        link(&reference, &out, None, &helper);
+        assert_eq!(macho_dylib_loads(&out), macho_dylib_loads(&fresh));
+    }
+    eprintln!("re-added dead weak reference: {}", stats.trim());
 }
