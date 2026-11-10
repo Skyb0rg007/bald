@@ -43,9 +43,18 @@ layout), bald run as `ld.lld`.
   library, virtual calls, start/stop tables, `-z now`/`norelro`,
   `pack-relative-relocs`, `--gc-sections`, `--icf=all`.
 
+A third generator wrote kernel-style scripts (`LOAD_OFFSET`, `AT(ADDR(x) -
+LOAD_OFFSET)`, a `.data..percpu` section linked at a low VMA with its image
+after `.init`, `__ex_table` PC-relative entries, `SORT(.initcall*.init)`,
+`PT_NOTE`, `/DISCARD/` of `.exit.text`, `-z max-page-size`).
+
+Volume: ≈6,400 firmware programs on 7 targets (≈5,500 compared, the rest
+refused or crashed under LLD too), ≈1,550 kernel-style programs on 6
+targets, ≈1,000 glibc C++ configurations on 3 targets.
+
 | ID | Title | Cat | Offender | Test | Status |
 |---|---|---|---|---|---|
-| A34-LLDSCRIPTRUN-01 | PHDRS: an empty aligned `.tdata` (only a symbol) before `.tbss`, both `:data :tls`, gives the RW PT_LOAD p_filesz 0x40 > p_memsz 0x8: Linux refuses the image (SIGSEGV before the first instruction); LLD sizes it to the last member (memsz 0x48) | A | `crates/bald-layout-script-phdr/src/lib.rs` LLD PT_LOAD extents (filesz to the last member's offset, memsz without `.tbss` / the empty `.tdata`) | `crates/bald/tests/audit34_lldscriptrun.rs::a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz` | failing |
+| A34-LLDSCRIPTRUN-01 | PHDRS: an empty aligned `.tdata` (only a symbol) before `.tbss`, both `:data :tls`, gives the RW PT_LOAD p_filesz 0x40 > p_memsz 0x8: Linux refuses the image (SIGSEGV before the first instruction); LLD sizes it to the last member (memsz 0x48). Same with no `.tdata` input at all when the `.tbss` is 64-byte aligned and last in the LOAD (LLD has the mirror-image problem when a `.bss` follows, which bald gets right) | A | `crates/bald-layout-script-phdr/src/lib.rs` LLD PT_LOAD extents (filesz to the last member's offset, memsz without `.tbss` / the empty `.tdata`) | `crates/bald/tests/audit34_lldscriptrun.rs::a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz` | failing |
 | A34-LLDSCRIPTRUN-02 | an output section holding only an unused `PROVIDE` and an `ALIGN` (`.kset : ALIGN(8) { PROVIDE(__start_k = .); }`) between two read-only sections splits the R PT_LOAD; both halves map the same virtual page from different file pages, so the program reads the wrong `.rodata` bytes (a C++ library's exception `what()` came out empty); LLD drops the section and keeps one LOAD. Second manifestation: with `--no-rosegment` an empty GNU-style `.preinit_array : { PROVIDE_HIDDEN(__preinit_array_start = .); KEEP(*(.preinit_array)) PROVIDE_HIDDEN(...); }` after `. = ALIGN(CONSTANT(MAXPAGESIZE)) + (. & ...)` stretches the R E LOAD of a C++ shared library over the next page, which the RW LOAD also maps: glibc refuses `dlopen`/`DT_NEEDED` ("ELF load command address/offset not page-aligned"; LLD's library loads) | A | `crates/bald-layout-script-segments/src/lld.rs` `header_loads_prepared`/`absent` and the LOAD split in `layout_retained` | `crates/bald/tests/audit34_lldscriptrun.rs::a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page` | failing |
 | A34-LLDSCRIPTRUN-03 | ARM: `.ARM.exidx : { *(.ARM.exidx*) }` then `/DISCARD/ : { *(.exit.text) }` is refused ("sh_link of section `.ARM.exidx` points to discarded section `.exit.text`", both personalities); LLD 23 and GNU ld 2.44/2.42 drop the unwind index with its code and the program exits 7 | D | `crates/bald-layout-input-placement/src/lib.rs` `place` (the `__patchable_function_entries` refusal rule applied to `SHT_ARM_EXIDX`) | `crates/bald/tests/audit34_lldscriptrun.rs::a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped` | failing |
 
@@ -64,6 +73,19 @@ layout), bald run as `ld.lld`.
   programs whose script has `PROVIDE_HIDDEN(__rela_iplt_start = .)` in
   `.rela.dyn` (LLD's `__rela_iplt_*` bracket nothing, `__libc_setup_tls`
   jumps to 0; bald's program runs).
+- LMA bookkeeping around a NOLOAD section between `AT> ROM` sections in a
+  PHDRS LOAD: LLD 23 is itself inconsistent (it refuses some layouts with
+  "load address range overlaps", links others whose physical images
+  overlap); bald refuses some of the latter. Not filed: LLD's accepted
+  outputs place two LMA images on the same ROM bytes.
+- Kernel style with `-z max-page-size=0x200000 --no-rosegment` and a
+  section linked below one page (`.data..percpu 0x100000`): bald refuses
+  ("not enough room for program headers"); LLD 23 links a file that maps
+  its headers at virtual address 0 with a 768 MiB first PT_LOAD, which a
+  kernel with `vm.mmap_min_addr` > 0 will not load. Not filed.
+- Kernel style otherwise clean (only `SIZEOF_HEADERS`-dependent `_text`).
+- ppc64le far calls ROM→RAM: LLD uses a `.branch_lt` thunk, bald another
+  form; `.tdata` moves by 8 bytes, run-time values identical.
 - Layout-only differences: `SIZEOF_HEADERS` (LLD emits two PT_GNU_RELRO
   for the ROM/RAM split, bald one), `_etext`/LMAs moved by different code
   sizes (thunks, RISC-V relaxation).
