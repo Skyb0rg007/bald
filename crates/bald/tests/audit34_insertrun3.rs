@@ -290,32 +290,37 @@ fn a34_insertrun3_03_gnu_ppc32_insert_at_branch_lt_links() {
 ///
 /// Reference rule: an `INSERT` script keeps LLD's default layout, which
 /// allocates the ELF and program headers at the image base in the first
-/// PT_LOAD (with PT_PHDR), where `__ehdr_start` and static glibc's
-/// `_dl_aux_init` (and ld.so, through PT_PHDR) find them; an address
-/// expression on an inserted description (`.pl ALIGN(64) :`, `.ro1
-/// 0x7000000 :`) moves only that section, and `--section-start=NAME=ADDR`
-/// overrides it. LLD 23.1.1 links each case below and the program, which
-/// reads the ELF magic through `__ehdr_start`, exits 0.
+/// PT_LOAD (with PT_PHDR), where `__ehdr_start`, the kernel's `AT_PHDR`,
+/// static libcs (glibc `_dl_aux_init`, musl's TLS setup) and ld.so find
+/// them; an inner `. = ALIGN(n)` or an address expression on an inserted
+/// description (`.pl ALIGN(64) :`, `.ro1 0x7000000 :`) moves only that
+/// section, and `--section-start=NAME=ADDR` overrides such an address.
+/// LLD 23.1.1 links each case below and the program, which reads the ELF
+/// magic through `__ehdr_start`, exits 0.
 ///
-/// Repro: bald as `ld.lld`: (1) `-static`, `SECTIONS { .pl ALIGN(64) : {
-/// *(.pl) } } INSERT AFTER .data;` (also `ALIGN(8)`, `.pl . :`, `.pl
-/// 0x5000000 :`, `INSERT BEFORE .bss`; x86-64 and AArch64): the headers'
-/// own read-only PT_LOAD and PT_PHDR disappear (first PT_LOAD at file offset
-/// 0x1000), `__ehdr_start` (0x200000) is unmapped and the program
-/// segfaults; `.pl : ALIGN(64)` (no address expression) keeps them.
-/// (2) `.ro1 0x7000000 :` / `.ro1 ALIGN(16) :` `INSERT AFTER .text` with
-/// `--section-start=.ro1=0x7000000`, `-static` and `-pie`: the image starts
-/// at 0x7000000 with `.ro1` and the headers are in no PT_LOAD. glibc C
-/// programs whose first section is read-only survive (1) but crash in (2) in
-/// `_dl_aux_init` (static) or in ld.so (`-pie`, non-PIE): seen as `.pl1
-/// ALIGN(4096) : { ... } INSERT AFTER .data` with
-/// `--section-start=.pl1=0x6100000`, and `.pl0 ALIGN(64)` fragments with
-/// `-Tdata=0x2000000`. GNU mode is right.
+/// Repro: bald as `ld.lld`: (1) `-static`, `SECTIONS { .pl : { . =
+/// ALIGN(16); *(.pl) } } INSERT AFTER .data;` or `.pl ALIGN(64) : { *(.pl)
+/// }` (also `ALIGN(8)`, `.pl . :`, `.pl 0x5000000 :`, `INSERT BEFORE .bss`,
+/// with or without `-Ttext`/`-Tdata`/`-Tbss`/`-z max-page-size=0x10000`;
+/// x86-64 and AArch64): when the first section is code, the headers' own
+/// read-only PT_LOAD and PT_PHDR disappear (first PT_LOAD at file offset
+/// 0x1000), `__ehdr_start` (0x200000) is unmapped and the program segfaults;
+/// a header `.pl : ALIGN(64)` (no INSERT reflow) keeps them. (2) The same
+/// with `-pie` plus `-Tdata`/`-Ttext`/`--section-start`, and `.ro1
+/// 0x7000000 :` / `.ro1 ALIGN(16) :` `INSERT AFTER .text` with
+/// `--section-start=.ro1=0x7000000` (`-static`, `-pie`): the image starts at
+/// that address without headers; glibc C programs crash in `_dl_aux_init`
+/// (static) or in ld.so (`-pie`, non-PIE): seen as `.pl1 ALIGN(4096) : {
+/// ... } INSERT AFTER .data` with `--section-start=.pl1=0x6100000`, and
+/// `.pl0 ALIGN(64)` fragments with `-Tdata=0x2000000`. GNU mode is right.
+/// The output kinds A34-INSERTRUN-01's ld.lld-mode case (headers unmapped
+/// through the reflow; `-no-pie`/`-pie`, `INSERT BEFORE .interp`) did not
+/// list.
 ///
-/// Offender: ld.lld-mode INSERT address replay of addressed inserted
-/// descriptions (`crates/bald-layout-assign-addresses/src/insert.rs` `assign`,
+/// Offender: ld.lld-mode INSERT reflow header placement
+/// (`crates/bald-layout-assign-addresses/src/insert.rs` `assign` /
 /// `split_addresses`; `crates/bald-layout-builtin-segments/src/lib.rs`
-/// `layout_reusing`, header placement once a placed address exists).
+/// `layout_reusing`, the header carrier once a placed address exists).
 #[test]
 fn a34_insertrun3_04_lld_addressed_insert_section_keeps_headers_mapped() {
     if !have(&["llvm-mc"]) {
@@ -331,12 +336,15 @@ fn a34_insertrun3_04_lld_addressed_insert_section_keeps_headers_mapped() {
          .data\n.long 3\n.section .pl,\"aw\"\n.long 4\n",
     );
     std::fs::write(dir.join("pl.ld"), "SECTIONS { .pl ALIGN(64) : { *(.pl) } } INSERT AFTER .data;\n").unwrap();
+    std::fs::write(dir.join("inner.ld"), "SECTIONS { .pl : { . = ALIGN(16); *(.pl) } } INSERT AFTER .data;\n").unwrap();
     std::fs::write(dir.join("abs.ld"), "SECTIONS { .ro1 0x7000000 : { *(.ro1) } } INSERT AFTER .text;\n").unwrap();
     std::fs::write(dir.join("align.ld"), "SECTIONS { .ro1 ALIGN(16) : { *(.ro1) } } INSERT AFTER .text;\n").unwrap();
     let o = obj.to_str().unwrap();
     let start = "--section-start=.ro1=0x7000000";
-    let cases: [&[&str]; 5] = [
+    let cases: [&[&str]; 7] = [
         &["-static", o, "-T", "pl.ld"],
+        &["-static", o, "-T", "inner.ld"],
+        &["-pie", o, "-T", "inner.ld", "-Tdata=0x2000000"],
         &["-static", o, "-T", "abs.ld", start],
         &["-pie", o, "-T", "abs.ld", start],
         &["-static", o, "-T", "align.ld", start],
@@ -435,4 +443,95 @@ fn a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Severity: crash (category A: a store into an `INSERT`ed writable section
+/// faults once the loader applies RELRO).
+///
+/// Reference rule: GNU ld 2.44's lazy-binding scripts for RISC-V, s390x and
+/// LoongArch end RELRO before `.got.plt` (`.got ... . =
+/// DATA_SEGMENT_RELRO_END (...); .got.plt ... .data`), so `SECTIONS { .w : {
+/// . = ALIGN(16); KEEP(*(.wtab)) } } INSERT BEFORE .data;` puts `.w` after
+/// the RELRO end (s390x `-static`: `.w` at 0x1002000, RELRO ends 0x1002000);
+/// a glibc `-static` RISC-V program that stores into `.w` prints `1 13`
+/// under qemu-riscv64.
+///
+/// Repro: bald as `ld -static` (lazy) extends PT_GNU_RELRO over `.w` (s390x:
+/// `.w` 0x1002028, RELRO 0x1001ff8..0x1003000; RISC-V: likewise, `.data`
+/// pushed to the next page), so glibc's RELRO `mprotect` makes it read-only
+/// and the store segfaults. It needs a TLS NOBITS section (`.tbss`, present
+/// in every static glibc program) and an `ALIGN` in or on the inserted
+/// section (inner `. = ALIGN(n)`, header `ALIGN(16)`, NOBITS sections, and
+/// A34-SCRIPTRUN-05's `.alsec : { . = ALIGN(64); al_sym = .; LONG(0) }`,
+/// which on x86-64 PIE fails to settle instead); without them, in
+/// PIE/non-PIE/shared links, and on x86-64/AArch64 bald is right. The structural half needs only llvm-mc (s390x); the
+/// run-time half needs the Ubuntu riscv64 cross glibc and qemu-riscv64.
+///
+/// Offender: GNU-mode INSERT reflow RELRO end
+/// (`crates/bald-layout-assign-addresses/src/insert.rs` `assign`, with
+/// `bald_layout_script_output::pass::insert_relro_region`).
+#[test]
+fn a34_insertrun3_07_gnu_static_insert_before_data_with_align_stays_writable() {
+    if !have(&["llvm-mc", "readelf"]) {
+        return;
+    }
+    let dir = scratch("07");
+    std::fs::write(dir.join("w.ld"), "SECTIONS { .w : { . = ALIGN(16); KEEP(*(.wtab)) } } INSERT BEFORE .data;\n")
+        .unwrap();
+    let obj = llvm_mc(
+        &dir,
+        "s390x-linux-gnu",
+        "s",
+        ".text\n.globl _start\n_start:\n lgrl %r1, wtab@GOT\n br %r14\n.section .data.rel.ro,\"aw\"\n.balign 8\n.quad 1\n\
+         .section .wtab,\"aw\"\n.balign 8\n.globl wtab\nwtab: .long 1, 2, 3, 4\n.data\n.balign 8\n.quad 5\n\
+         .section .tdata,\"awT\",@progbits\n.balign 8\n.quad 41\n.section .tbss,\"awT\",@nobits\n.balign 8\n.zero 8\n",
+    );
+    let image = link(&dir, "ld", "s.out", &["-static", obj.to_str().unwrap(), "-T", "w.ld"]).unwrap();
+    let mut bad: Vec<String> = protected(&image, ".w", &[0x1000]).into_iter().collect();
+    let sysroot = Path::new("/usr/riscv64-linux-gnu/lib");
+    let gcc = Path::new("/usr/lib/gcc-cross/riscv64-linux-gnu/13");
+    if !sysroot.join("libc.a").exists() || !gcc.join("libgcc.a").exists() || !have(&["clang", "qemu-riscv64-static"]) {
+        eprintln!("skipping the run-time half: riscv64 cross glibc, clang or qemu-riscv64-static missing");
+    } else {
+        std::fs::write(
+            dir.join("w.c"),
+            "#include <stdio.h>\n__attribute__((section(\".wtab\"), used)) int wtab[4] = {1, 2, 3, 4};\n\
+             int main(void) { wtab[1] = 13; printf(\"%d %d\\n\", wtab[0], wtab[1]); return 0; }\n",
+        )
+        .unwrap();
+        let cc = Command::new("clang")
+            .current_dir(&dir)
+            .args(["--target=riscv64-linux-gnu", "--sysroot=/usr/riscv64-linux-gnu", "-O1", "-fno-pic", "-c", "w.c"])
+            .output()
+            .unwrap();
+        assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+        let (s, g) = (sysroot.to_str().unwrap(), gcc.to_str().unwrap());
+        let args = [
+            "-static".to_owned(),
+            format!("{s}/crt1.o"),
+            format!("{s}/crti.o"),
+            format!("{g}/crtbeginT.o"),
+            "w.o".to_owned(),
+            "-T".to_owned(),
+            "w.ld".to_owned(),
+            "--start-group".to_owned(),
+            format!("{g}/libgcc.a"),
+            format!("{g}/libgcc_eh.a"),
+            format!("{s}/libc.a"),
+            "--end-group".to_owned(),
+            format!("{g}/crtend.o"),
+            format!("{s}/crtn.o"),
+        ];
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let exe = link(&dir, "ld", "w.out", &args).unwrap();
+        let run = Command::new("qemu-riscv64-static").arg(&exe).output().unwrap();
+        let out = String::from_utf8_lossy(&run.stdout).into_owned();
+        if run.status.code() != Some(0) || out != "1 13\n" {
+            bad.push(format!(
+                "riscv64 -static: exit {:?}, stdout {out:?} (GNU ld 2.44: exit 0, \"1 13\")",
+                run.status.code()
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
