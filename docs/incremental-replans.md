@@ -39,11 +39,17 @@ Planning now has persistent reuse at these boundaries:
 * ELF resolution shards retain successful definitions, COMDAT decisions and
   positional history by symbol metadata, rebuilding name tables under the
   current link's hash keys. Archive closure retains ordered selections and
-  extraction explanations. GC closure depends on section edges, FDE structure,
+  extraction explanations, the latter only for links that report them: ranking
+  every extraction's cause is serial work a fifth the size of a Rust debug
+  link's extraction. A replayed closure feeds the merge and GC scan pipelines
+  from the members it materializes, as extraction would have.
+  GC closure depends on section edges, FDE structure,
   root policy, selected symbols and extraction order, rather than instructions.
-  ICF retains candidate analyses by their object contents, candidate identities
-  and resolved targets; equality and partition refinement still verify current
-  bytes. Changed candidates rebuild while independent object analyses survive.
+  ELF ICF runs afresh on every full link. It once retained candidate analyses
+  and partition components, but folding is far cheaper than proving a
+  retained record: clang with `--icf=all` folds in 22 ms and took 180-230 ms
+  through the store even when every record hit, and Chrome's 128 ms fold
+  became 2.2 s.
   GC includes `--just-symbols`: current external definitions are loaded before
   proving the plan, and finished resolution is checked before accepting it.
 * Mach-O retains native archive selection, ordinary external-definition
@@ -92,7 +98,7 @@ Planning now has persistent reuse at these boundaries:
   downstream cone of changed edges or roots. Invalidation follows both the old
   and current graph, so removed bridges and disconnected cycles are collected.
   Current names, diagnostics and required discovery/why-live order are rebuilt
-  from current inputs. ELF, Mach-O and PE ICF retain independent equivalence and
+  from current inputs. Mach-O and PE ICF retain independent equivalence and
   dependency components. Initial exact equality remains current; a unique
   caller cannot join otherwise independent folding components.
 * Generated metadata has independent retained payloads: ELF `.gdb_index` planning
@@ -156,8 +162,7 @@ PE field records cover only the relocation's read/write width, including
 sequential overlap effects. Wasm direct calls do not depend on table-base
 settings. ELF ordinary relocations omit unused GOT/TLS environments and choose
 proof paths from the referenced sections and symbols rather than whole-link
-deletion/IPLT emptiness. ELF candidate proofs cover their code, relevant CFI and
-LSDA records and effective targets; Mach-O and PE also retain individual
+deletion/IPLT emptiness. Mach-O and PE retain individual
 candidate content/shape analyses before current exact partition comparisons.
 Intermediate refusals say `declined`; they do not label a successful structural
 replan as a full link. Intentional performance-policy vetoes are unchanged.
