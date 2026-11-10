@@ -1,7 +1,8 @@
 //! What the image exports after a re-placing patch. When the changed
 //! objects define an exported name more or fewer, `.dynsym`, `.dynstr`,
-//! `.gnu.hash` and `.gnu.version` are rebuilt in the room the first patch
-//! left for them in its read-only segment, and `.dynamic` names them there.
+//! `.gnu.hash` and `.gnu.version` are rebuilt in the tail of the patch's
+//! read-only reserve, and `.dynamic` names them there. Ordinary patches
+//! leave that room available to constants until these tables need it.
 //!
 //! Imports keep their indices: only the hashed entries, which the loader
 //! finds by name, are put in order again. The names the image has stay
@@ -13,6 +14,7 @@ use bald_elf_replace_state::State;
 use bald_elf_types::{DT_GNU_HASH, DT_RELA, DT_STRSZ, DT_STRTAB, DT_SYMTAB, DT_VERSYM, SHF_ALLOC, SHN_UNDEF, SHT_RELA};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+mod arena;
 mod hash;
 pub mod imports;
 use imports::NewImport;
@@ -22,6 +24,11 @@ pub const NAMES: [&[u8]; 5] = [b".dynsym", b".dynstr", b".gnu.hash", b".gnu.vers
 
 /// An index for an entry the patch removed.
 pub const GONE: u32 = u32::MAX;
+
+/// The end of the room constants can use without overwriting moved tables.
+pub fn rodata_limit(state: &State) -> Result<u64, String> {
+    arena::limit(state)
+}
 
 pub struct Exports<'a> {
     /// The names the changed objects defined in the image before the patch.
@@ -187,11 +194,7 @@ pub fn rewrite(
     let table_bytes = shape.map(|shape| shape.build(&hashes)).unwrap_or_default();
     let strings = names.len() as u64 + appended.len() as u64;
     let sizes = [dynsym.len() as u64, strings, table_bytes.len() as u64, versions.len() as u64, required.len() as u64];
-    for (n, size) in sizes.into_iter().enumerate() {
-        if size > state.dynamic[n].capacity {
-            return Err(format!("the moved {} is full", String::from_utf8_lossy(NAMES[n])));
-        }
-    }
+    arena::reserve(state, sizes)?;
     relocations(image, table, &index, writes)?;
     // The names the image has are in the file: they move once.
     let strings_at = state.dynamic[1];

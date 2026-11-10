@@ -143,7 +143,11 @@ pub fn rewrite(
     sections[strings].offset = names_at;
     sections[strings].size = strtab_size;
     // The patch segments' own sections.
-    let constants = state.dynamic[4].vaddr + state.dynamic[4].capacity;
+    let constants = state
+        .rela_dyn
+        .vaddr
+        .checked_add(state.rela_dyn.capacity)
+        .ok_or("the replacement read-only arena is malformed")?;
     let extents = [
         (state.code, state.code.vaddr, SHF_ALLOC | SHF_EXECINSTR, 16),
         (state.rodata, constants, SHF_ALLOC, 16),

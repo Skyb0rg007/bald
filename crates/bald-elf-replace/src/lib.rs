@@ -106,7 +106,10 @@ pub fn patch(
     }
     let mut state = state.unwrap_or_else(|| layout::first(image, generation, data.len() as u64));
     ownership(&state, changed)?;
-    let mut areas = Areas { code: cursor(state.code), rodata: cursor(state.rodata), data: cursor(state.data) };
+    let rodata_end = bald_elf_replace_dynsym::rodata_limit(&state)?;
+    let mut rodata = cursor(state.rodata);
+    rodata.end = rodata_end;
+    let mut areas = Areas { code: cursor(state.code), rodata, data: cursor(state.data) };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     let dead_reloc = options.dead_reloc;
     let exports = options.exports.as_ref();

@@ -150,7 +150,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x0c";
+const MAGIC: &[u8; 8] = b"BALDERP\x0d";
 
 struct Writer(Vec<u8>);
 
@@ -416,11 +416,16 @@ mod tests {
         std::fs::write(&path, &current).unwrap();
         assert!(blocked());
         assert_eq!(load(), Ok(Some(state.clone())));
-        let mut legacy = current.clone();
-        legacy[7] = 9;
+        let mut invalid = Vec::new();
+        for version in 9..=12 {
+            let mut legacy = current.clone();
+            legacy[7] = version;
+            invalid.push(legacy);
+        }
         let mut trailing = current.clone();
         trailing.push(0);
-        for bytes in [legacy, current[..32].to_vec(), trailing] {
+        invalid.extend([current[..32].to_vec(), trailing]);
+        for bytes in invalid {
             std::fs::write(&path, &bytes).unwrap();
             assert!(State::identifies(&bytes, &state.generation, state.output_size));
             assert!(blocked());

@@ -1701,7 +1701,9 @@ fn a_patch_imports_what_its_objects_newly_use() {
             };
             let mut lines: Vec<String> = (read(&["--dyn-syms", "-W"]).lines())
                 .filter(|line| line.contains(" UND ") && !line.contains(" LOCAL "))
-                .filter_map(|line| Some(format!("{} {}", line.split_whitespace().nth(4)?, line.split_whitespace().nth(7)?)))
+                .filter_map(|line| {
+                    Some(format!("{} {}", line.split_whitespace().nth(4)?, line.split_whitespace().nth(7)?))
+                })
                 .collect();
             let versions = read(&["-V", "-W"]);
             let required = versions.lines().filter(|line| line.contains("File: ") || line.contains("Name: "));

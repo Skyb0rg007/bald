@@ -41,11 +41,9 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
     let eh_frame = at.take(section_size(image, b".eh_frame") * 2 + MIB / 4, 16);
     let eh_frame_hdr = at.take(section_size(image, b".eh_frame_hdr") * 2 + MIB / 16, 16);
     let rela_dyn = at.take(section_size(image, b".rela.dyn") * 2 + MIB / 16, 16);
-    // The tables that say what the image exports, should a patch change it.
-    let dynamic = bald_elf_replace_dynsym::NAMES.map(|name| {
-        let size = section_size(image, name);
-        at.take(if size == 0 { 0 } else { size * 2 + MIB / 16 }, 16)
-    });
+    // A later dynamic-table rewrite takes room from the constants' tail.
+    // Ordinary patches keep the original segment sizes and file geometry.
+    let dynamic = bald_elf_replace_dynsym::NAMES.map(|_| at.take(0, 16));
     let constants = at.take((section_size(image, b".rodata") / 4).max(MIB), 16);
     let read_only = align(at.0 - start.0, page);
     at = At(start.0 + read_only, start.1 + read_only);
