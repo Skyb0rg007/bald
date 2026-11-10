@@ -257,6 +257,12 @@ int main(void) { printf("f1=%d f6=%d f2=%d\n", f1(5), f6(5), f2(5)); return 0; }
 "#;
 const MOVE_B: &str = "int f1(int);\nint f2(int x) { return x + f1(x & 3); }\n";
 const ANCHOR: &str = "int anchor(void) { return 0; }\n";
+const RECEIVER_MAIN: &str = r#"#include <stdio.h>
+int f3(int); int f6(int);
+int main(void) { printf("f3=%d f6=%d\n", f3(5), f6(5)); return 0; }
+"#;
+const RECEIVER_A: &str = "int anchor_a(void) { return 1; }\n";
+const RECEIVER_B: &str = "int f6(int x) { return x * 3 + 107; }\nint anchor_b(void) { return 2; }\n";
 
 /// Severity: crash (category A: the relinked program dies with SIGTRAP
 /// calling `f6`; the cold link of the same objects runs and prints its
@@ -265,50 +271,72 @@ const ANCHOR: &str = "int anchor(void) { return 0; }\n";
 /// Reference rule: every call to a defined function reaches its code. A
 /// re-placing patch keeps a moved function's address ("A name keeps its
 /// address when it moves to another changed object",
-/// `docs/elf-incremental.md`), so that address must keep a jump to the
-/// body for as long as anything calls it.
+/// `docs/elf-incremental.md`), so the code at and around that address must
+/// stay live for as long as anything calls it.
 ///
-/// Repro: x86-64 `-no-pie`, `-pie` or `-static-pie`, `--incremental`.
-/// 1. Full link: `a.o` defines `f1`, `f6` and `anchor`; `b.o` defines `f2`.
-/// 2. Move `f6` from a.c to b.c and relink: a re-placing patch. `f6` keeps
-///    its address inside `a.o`'s old text, now a jump to `b.o`'s new body.
-///    The program runs correctly.
-/// 3. Change only a constant in `a.c`'s `f1` and relink: another
-///    re-placing patch. It treats all of `a.o`'s old text that this patch
-///    does not reuse as freed and fills it with `int3`, including `f6`'s
-///    slot, which step 2 gave to `b.o`. `main`'s call to `f6` traps.
+/// Repro: x86-64 `-no-pie` or `-pie`, `--incremental`. Two sequences, each
+/// a full link, then two re-placing patches (`replace-link`):
+/// * Donor re-patched. Full link: `a.o` defines `f1`, `f6` and `anchor`;
+///   `b.o` defines `f2`. Move `f6` from a.c to b.c and relink: `f6` keeps
+///   its address inside `a.o`'s old text, where it now belongs to `b.o`.
+///   Then change only a constant in a.c's `f1` and relink: the patch frees
+///   all of `a.o`'s old text it does not reuse, `f6`'s slot included, and
+///   fills it with `int3`.
+/// * Receiver re-patched. Full link: `b.o` defines `f3`, `f6` and
+///   `anchor_b`; `a.o` defines `anchor_a`. Move `f3` from b.c to a.c and
+///   relink: `f3` keeps its address inside `b.o`'s text. Then change only a
+///   constant in a.c's `f3` and relink: the patch frees the old range it
+///   records for `a.o`, which covers `b.o`'s `f6` beside `f3`, and fills it
+///   with `int3`.
+/// In both, `main`'s call to `f6` traps.
 ///
 /// Offending function: `bald-elf-replace-plan/src/lib.rs` `plan`: `freed`
 /// is `old.replaced()` of the changed objects minus only the ranges this
-/// patch reuses (`reused`); the range an earlier patch handed to another
-/// object's moved definition is not excluded. `bald-elf-replace/src/apply.rs`
-/// `apply` then writes `0xcc` over it.
+/// patch reuses (`reused`). After a name moves between objects, those
+/// per-object ranges cover code another object owns, and nothing excludes
+/// it. `bald-elf-replace/src/apply.rs` `apply` then writes `0xcc` over it.
 #[test]
 fn a34_incrrun_04_repatching_an_object_traps_a_function_an_earlier_patch_moved_out_of_it() {
+    let donor_a = [
+        format!("{}{}{ANCHOR}", grown("f1", 494, 4), grown("f6", 453, 8)),
+        format!("{}{ANCHOR}", grown("f1", 494, 4)),
+        format!("{}{ANCHOR}", grown("f1", 756, 4)),
+    ];
+    let donor_b = [MOVE_B.to_string(), format!("{MOVE_B}{}", grown("f6", 453, 8))];
+    let receiver_a = [
+        RECEIVER_A.to_string(),
+        format!("int f3(int x) {{ return x * 3 + 268; }}\n{RECEIVER_A}"),
+        format!("int f3(int x) {{ return x * 3 + 681; }}\n{RECEIVER_A}"),
+    ];
+    let receiver_b = [format!("int f3(int x) {{ return x * 3 + 268; }}\n{RECEIVER_B}"), RECEIVER_B.to_string()];
     let mut wrong = Vec::new();
-    for (flag, cflag) in [("-no-pie", "-fno-pie"), ("-pie", "-fPIE")] {
-        let dir = scratch(&format!("move{flag}"));
-        let cflags = ["-O1", cflag];
-        let main = compile(&dir, "main", MOVE_MAIN, &cflags);
-        let a = compile(&dir, "a", &format!("{}{}{ANCHOR}", grown("f1", 494, 4), grown("f6", 453, 8)), &cflags);
-        let b = compile(&dir, "b", MOVE_B, &cflags);
-        let exe = dir.join("out");
-        let objects = [main.as_path(), a.as_path(), b.as_path()];
-        link(&dir, &[flag], &objects, &exe, true);
-        compile(&dir, "a", &format!("{}{ANCHOR}", grown("f1", 494, 4)), &cflags);
-        compile(&dir, "b", &format!("{MOVE_B}{}", grown("f6", 453, 8)), &cflags);
-        let moved = link(&dir, &[flag], &objects, &exe, true);
-        let after_move = run(&exe);
-        compile(&dir, "a", &format!("{}{ANCHOR}", grown("f1", 756, 4)), &cflags);
-        let log = link(&dir, &[flag], &objects, &exe, true);
-        let fresh = dir.join("cold");
-        link(&dir, &[flag], &objects, &fresh, false);
-        let (relinked, cold) = (run(&exe), run(&fresh));
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(after_move.0, "exit 0", "{flag}: after moving f6; relink log:\n{moved}");
-        assert_eq!(cold.0, "exit 0", "{flag}: cold link");
-        if relinked != cold {
-            wrong.push(format!("{flag}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}"));
+    for (case, main_src, a_steps, b_steps) in
+        [("donor", MOVE_MAIN, &donor_a, &donor_b), ("receiver", RECEIVER_MAIN, &receiver_a, &receiver_b)]
+    {
+        for (flag, cflag) in [("-no-pie", "-fno-pie"), ("-pie", "-fPIE")] {
+            let dir = scratch(&format!("move-{case}{flag}"));
+            let cflags = ["-O1", cflag];
+            let main = compile(&dir, "main", main_src, &cflags);
+            let a = compile(&dir, "a", &a_steps[0], &cflags);
+            let b = compile(&dir, "b", &b_steps[0], &cflags);
+            let exe = dir.join("out");
+            let objects = [main.as_path(), a.as_path(), b.as_path()];
+            link(&dir, &[flag], &objects, &exe, true);
+            compile(&dir, "a", &a_steps[1], &cflags);
+            compile(&dir, "b", &b_steps[1], &cflags);
+            let moved = link(&dir, &[flag], &objects, &exe, true);
+            let after_move = run(&exe);
+            compile(&dir, "a", &a_steps[2], &cflags);
+            let log = link(&dir, &[flag], &objects, &exe, true);
+            let fresh = dir.join("cold");
+            link(&dir, &[flag], &objects, &fresh, false);
+            let (relinked, cold) = (run(&exe), run(&fresh));
+            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(after_move.0, "exit 0", "{case} {flag}: after the move; relink log:\n{moved}");
+            assert_eq!(cold.0, "exit 0", "{case} {flag}: cold link");
+            if relinked != cold {
+                wrong.push(format!("{case} {flag}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}"));
+            }
         }
     }
     assert!(wrong.is_empty(), "the relinked program differs from the cold link:\n{}", wrong.join("\n"));
