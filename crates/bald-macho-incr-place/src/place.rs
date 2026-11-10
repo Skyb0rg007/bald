@@ -48,6 +48,8 @@ pub struct Mini {
     pub imports: Imports,
     pub import_ordinal: FxHashMap<NameId, DylibOrdinal>,
     pub weak_imports: FxHashSet<NameId>,
+    /// Source declarations, before dead stripping; true means all are weak.
+    pub declared_imports: FxHashMap<NameId, bool>,
     /// The weak names a changed object's copy defines, and those of them
     /// the full link made local.
     pub weak_defs: FxHashSet<NameId>,
@@ -279,12 +281,16 @@ pub fn prepare(
     let mut imports = Imports::default();
     let mut import_ordinal = FxHashMap::default();
     let mut weak_imports = FxHashSet::default();
+    let mut declared_imports = FxHashMap::<_, bool>::default();
     for (object_index, object) in objects.iter().enumerate() {
         for (symbol_index, symbol) in object.symbols.iter().enumerate() {
             if symbol.is_stab() || !symbol.is_ext() || symbol.is_defined_sect() {
                 continue;
             }
             let name = name_of(object_index, symbol_index);
+            if let Some(weak) = declared_imports.get_mut(&name) {
+                *weak &= symbol.n_desc & bald_macho_types::N_WEAK_REF != 0;
+            }
             if globals.contains_key(&name) || imports.names.contains(&name) {
                 continue;
             }
@@ -309,6 +315,7 @@ pub fn prepare(
             }
             // Not a recorded global: an import, old or new. Rare enough to
             // spell out.
+            declared_imports.insert(name, symbol.n_desc & bald_macho_types::N_WEAK_REF != 0);
             let spelled = text(name);
             if let Some(import) = state.import(&spelled) {
                 imports.names.insert(name);
@@ -686,6 +693,7 @@ pub fn prepare(
         imports,
         import_ordinal,
         weak_imports,
+        declared_imports,
         weak_defs: weak.chosen,
         hidden_weak: weak.hidden,
         thunks,

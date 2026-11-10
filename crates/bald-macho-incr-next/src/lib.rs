@@ -342,8 +342,9 @@ fn imports_after(
             objc: gain.objc,
         }
     }));
-    // New imports bound only from data, which took no slot.
-    for &name in &mini.imports.names {
+    // Data-only and dead-only declarations take no slot but still belong to
+    // the next patch's library-policy reference table.
+    for &name in mini.import_ordinal.keys() {
         let spelled = String::from_utf8_lossy(mini.names.get(name)).into_owned();
         if state.import(&spelled).is_some() || gained.contains_key(spelled.as_bytes()) {
             continue;
@@ -351,7 +352,11 @@ fn imports_after(
         imports.push(bald_macho_incr_state::ImportState {
             name: spelled,
             ordinal: mini.import_ordinal.get(&name).map_or(0, |ordinal| ordinal.raw()),
-            weak: mini.weak_imports.contains(&name),
+            weak: if mini.imports.names.contains(&name) {
+                mini.weak_imports.contains(&name)
+            } else {
+                mini.declared_imports.get(&name).copied().unwrap_or(false)
+            },
             stub: None,
             got: None,
             tlv: None,
