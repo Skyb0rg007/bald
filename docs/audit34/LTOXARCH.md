@@ -1,5 +1,9 @@
 # Audit 34 — LTOXARCH (LTO on targets other than x86-64)
 
+Repair update (2026-11-10): the filed round-16 findings below are addressed;
+see [repair details and rebuilt validation](round16-repairs.md). Discovery
+statuses and older coverage notes describe their original baselines.
+
 Round 16 strict criteria.
 
 Method: random multi-file C and C++ programs (2–6 files) with a random

@@ -288,11 +288,11 @@ impl BaseEnv for LayoutEnv<'_> {
         if let Some(value) =
             self.defined_at.and_then(|(id, facts)| bald_script_early::observed_defined(facts, id, name))
         {
-            // A folded PROVIDE must not see its own resolution placeholder
-            // as an earlier definition while evaluating DEFINED(self). Values
-            // already written this pass belong to earlier assignments.
-            if !value
-                && self.assignment == Some(name)
+            // Source-order facts may describe an INSERT assignment that runs
+            // later in layout order. A first self-default cannot see that
+            // assignment, or the preceding pass's value, as already defined.
+            // Only native inputs and values written this pass can define self.
+            if self.assignment == Some(name)
                 && !matches!(
                     self.objsyms.get(name),
                     Some(ObjSym::Abs(_) | ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Merged { .. })

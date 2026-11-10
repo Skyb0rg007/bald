@@ -180,6 +180,9 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         }
         state.elf_dynamic.defsyms.push(("_stack".into(), 0x80000));
     }
+    // Event endpoints still name the source command program. INSERT can prune
+    // duplicate PROVIDEs, so preserve that program before applying its ranges.
+    bald_args_defsym_order::implicit::snapshot(&mut state.script.script_sections, &mut state.elf_dynamic);
     if let Some(sections) = state.script.script_sections.as_mut()
         && sections.pending_inserts
     {
@@ -187,7 +190,6 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         sections.pending_inserts = false;
     }
     let dynamic = &mut state.elf_dynamic;
-    bald_args_defsym_order::implicit::snapshot(&mut state.script.script_sections, dynamic);
     let ordered_defsyms_only = bald_args_script::ordered_defsym_assignments(
         &mut state.script.script_sections,
         dynamic,

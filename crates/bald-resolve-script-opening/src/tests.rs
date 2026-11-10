@@ -36,7 +36,6 @@ fn tracker(key: Key, at: Visit, external: bool) -> State {
         next: 0,
     }
 }
-
 #[test]
 fn accepted_opening_survives_a_later_rhs_without_suppressing_archive_demand() {
     let files: [LoadedFile<'_>; 0] = [];
@@ -59,7 +58,6 @@ fn accepted_opening_survives_a_later_rhs_without_suppressing_archive_demand() {
     defined.finish(&order);
     assert_eq!(defined.provided(), Some(vec![]), "retain the negative opening proof for later scans");
 }
-
 #[test]
 fn deferred_opening_keeps_actual_reads_and_late_extern_cause_suppression() {
     let context = NameHashContext::default();

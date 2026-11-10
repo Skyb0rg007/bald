@@ -361,7 +361,9 @@ fn a34_script_04_defined_is_true_for_a_shared_library_definition() {
         for inputs in [
             &["main.o", "feature.ld"][..],
             &["feature.ld", "main.o"],
+            &["main.o", "-Wl,--no-as-needed", "-lc", "feature.ld"],
             &["main.o", "-Wl,--defsym=have_puts=DEFINED(puts)?1:2"],
+            &["main.o", "-Wl,--no-as-needed", "-lc", "-Wl,--defsym=have_puts=DEFINED(puts)?1:2"],
         ] {
             let out = Command::new("gcc")
                 .arg(format!("-B{}", dir.display()))
@@ -372,6 +374,9 @@ fn a34_script_04_defined_is_true_for_a_shared_library_definition() {
                 .output()
                 .unwrap();
             assert!(out.status.success(), "gcc {inputs:?}: {}", String::from_utf8_lossy(&out.stderr));
+            let program = Command::new(case.dir.join("a.out")).output().unwrap();
+            assert!(program.status.success(), "{who} {inputs:?}: {}", String::from_utf8_lossy(&program.stderr));
+            assert_eq!(program.stdout, b"hi\n", "{who} {inputs:?}");
             let [value] = case.symbols("a.out", &["have_puts"])[..] else { unreachable!() };
             if value != 1 {
                 failures

@@ -6475,6 +6475,7 @@ dependencies = [
  "bald-output-section-bits",
  "bald-script-early",
  "bald-script-expr",
+ "bald-script-parse",
  "bald-script-symbol-types",
 ]
 

@@ -101,8 +101,17 @@ pub fn defer(
     }
     Err(error)
 }
-#[expect(clippy::wildcard_enum_match_arm)]
 fn pending(expression: &bald_script_expr::Expr, env: &bald_layout_script_state::LayoutEnv<'_>, depth: u32) -> bool {
+    pending_in(expression, env, depth, &std::cell::RefCell::new(Vec::new()))
+}
+
+#[expect(clippy::wildcard_enum_match_arm)]
+fn pending_in(
+    expression: &bald_script_expr::Expr,
+    env: &bald_layout_script_state::LayoutEnv<'_>,
+    depth: u32,
+    visited: &std::cell::RefCell<Vec<bald_script_expr::AssignId>>,
+) -> bool {
     use bald_script_expr::Expr;
     if depth >= 256 {
         return false;
@@ -129,9 +138,16 @@ fn pending(expression: &bald_script_expr::Expr, env: &bald_layout_script_state::
             }
             env.sc.effective_assignments().any(|assignment| {
                 assignment.name == *name
-                    && ((!env.syms.contains_key(name.as_bytes())
+                    // Each assignment's dependencies need examining only once.
+                    // Duplicate self-defaults otherwise expand one another
+                    // exponentially despite the recursion-depth safeguard.
+                    && !visited.borrow().contains(&assignment.id)
+                    && {
+                        visited.borrow_mut().push(assignment.id);
+                        ((!env.syms.contains_key(name.as_bytes())
                         && env.previous.is_none_or(|old| !old.values.contains_key(name.as_bytes())))
-                        || pending(&assignment.expr, env, depth + 1))
+                        || pending_in(&assignment.expr, env, depth + 1, visited))
+                    }
             })
         }
         _ => false,

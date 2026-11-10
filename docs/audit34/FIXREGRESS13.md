@@ -1,5 +1,9 @@
 # Audit 34 (round 16) — FIXREGRESS13: regressions after FIXREGRESS12, and incremental-relink sanity checks
 
+Repair update (2026-11-10): the filed round-16 findings below are addressed;
+see [repair details and rebuilt validation](round16-repairs.md). Discovery
+statuses and older coverage notes describe their original baselines.
+
 Round 16 strict criteria: only (A) run-time divergences, (B) linker
 crashes, (C) output a real consumer misreads, and (D) valid links refused
 are counted. Every probe value was compared individually (exit codes and
