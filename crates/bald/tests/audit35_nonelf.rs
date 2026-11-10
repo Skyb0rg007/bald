@@ -410,10 +410,8 @@ fn macho_incremental_patch_recomputes_library_weakness_for_new_dead_only_referen
             // The next edit changes the other object: the newly recorded
             // dead declaration must still influence the library's strength.
             std::thread::sleep(std::time::Duration::from_millis(1100));
-            let retained = main_source.replace(
-                "int main(void) {",
-                "int main(void) { volatile int marker = 1; (void)marker;",
-            );
+            let retained =
+                main_source.replace("int main(void) {", "int main(void) { volatile int marker = 1; (void)marker;");
             t.compile(&compiler, &format!("main-{case}-{arch}.c"), &retained, &["-O1"]);
             let stats = link(&bald, &cached, Some(&cache), &helper);
             assert!(stats.contains("patch-link") || stats.contains("patch-plain"), "{label} {arch}: {stats}");
