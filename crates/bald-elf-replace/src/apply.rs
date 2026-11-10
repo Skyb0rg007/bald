@@ -157,9 +157,10 @@ pub fn apply(
                 }
             }
             Slot::Absolute(value) => put(writes, at, &value.to_le_bytes())?,
-            Slot::Import(sym) => {
+            Slot::Import(sym) | Slot::ThreadImport(sym) => {
                 put(writes, at, &[0; 8])?;
-                dynamics.push(Rela { offset: at, sym, kind: R_X86_64_GLOB_DAT, addend: 0 });
+                let kind = if slot == Slot::Import(sym) { R_X86_64_GLOB_DAT } else { bald_elf_types::R_X86_64_TPOFF64 };
+                dynamics.push(Rela { offset: at, sym, kind, addend: 0 });
             }
         }
     }

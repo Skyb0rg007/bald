@@ -1480,3 +1480,162 @@ fn a_patch_changes_only_the_exports_its_link_says_it_may() {
     assert_eq!(route(&log), "full", "{log}");
     assert!(log.contains("a shared library uses used, which goes"), "{log}");
 }
+
+#[test]
+fn a_shared_librarys_thread_local_is_read_through_a_slot() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // Initial-exec as a PIE's code reads it, general-dynamic as a static
+    // library built for shared use does.
+    for model in ["-fPIE", "-fPIC"] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", MAIN, FLAGS);
+        let shared = t.obj(
+            "shared.c",
+            "__thread int counter = 40;\n__thread int other = 2;\nint bump(void) { return ++counter; }\n",
+            &["-fPIC"],
+        );
+        output_ok(driver(&t, "cc").arg("-shared").arg("-o").arg(t.path("libshared.so")).arg(&shared), "library");
+        // A patch adds no import: `keeper` has the image read both already.
+        let keeper = t.obj(
+            "keeper.c",
+            "extern __thread int counter, other;\nint bump(void);\n\
+             int keep(void) { return counter; }\nint unused(void) { return other + bump(); }\n",
+            FLAGS,
+        );
+        let flags: Vec<&str> = FLAGS.iter().copied().filter(|flag| *flag != "-fPIE").chain([model]).collect();
+        let lib = |body: &str| {
+            format!(
+                "extern __thread int counter, other;\nint bump(void);\nint keep(void);\n\
+                 int value(int x) {{ return {body}; }}\nconst char *greet(void) {{ return \"hi\"; }}\n"
+            )
+        };
+        t.obj("lib.c", &lib("x + keep()"), &flags);
+        let inputs = [main, t.path("lib.o"), keeper, t.path("libshared.so")];
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
+            command.arg(format!("-Wl,-rpath,{}", t.path("").display())).args(&inputs);
+            let cached = image == "out";
+            let out = command.env("BALD_CACHE", if cached { t.path("cache") } else { "0".into() }).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        assert_eq!(route(&relink(&t, "out")), "full");
+        assert_eq!(stdout(&t.path("out"), &[]), "hi 41\n");
+        for (body, expected) in [
+            ("x + counter + bump()", "hi 82\n"),
+            ("x + counter + other + bump() + keep()", "hi 125\n"),
+            ("x + other", "hi 3\n"),
+        ] {
+            t.obj("lib.c", &lib(body), &flags);
+            let log = relink(&t, "out");
+            assert_eq!(route(&log), "replace", "{model} {body}: {log}");
+            relink(&t, "fresh");
+            assert_eq!(stdout(&t.path("out"), &[]), expected, "{model} {body}");
+            assert_eq!(stdout(&t.path("fresh"), &[]), expected, "{model} {body}");
+        }
+    }
+}
+
+#[test]
+fn objects_built_without_function_sections_or_unwind_tables_are_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    // One `.text` whose functions call each other where the assembler put
+    // them, `.debug_frame` in place of `.eh_frame`, and name tables.
+    let flags = ["-O0", "-fPIE", "-g", "-ggnu-pubnames", "-fno-asynchronous-unwind-tables", "-fno-exceptions"];
+    let lib = |extra: &str, body: &str| {
+        format!(
+            "static int depth(int x) {{ return x <= 0 ? 0 : 1 + depth(x - 1); }}\n{extra}\n\
+             int value(int x) {{ return {body}; }}\nconst char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib("", "depth(x) + 1"), &flags);
+    let inputs = [main, t.path("lib.o")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 2\n");
+    for (extra, body) in [
+        ("int added(int x) { return depth(x) * 3; }", "added(x) + depth(x + 4) + 1"),
+        ("int added(int x) { return depth(x) * 5; }\nint more(int x) { return added(x) + 2; }", "more(x) + depth(x)"),
+        ("", "depth(x) + 7"),
+    ] {
+        t.obj("lib.c", &lib(extra, body), &flags);
+        let (image, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        // Each function's frame description is the one for where it is now.
+        let frames = Command::new("readelf").arg("--debug-dump=frames").arg(&image).output().unwrap();
+        let frames = String::from_utf8_lossy(&frames.stdout).into_owned();
+        let symbols = Command::new("nm").arg(&image).output().unwrap();
+        let value = String::from_utf8_lossy(&symbols.stdout)
+            .lines()
+            .find_map(|line| line.strip_suffix(" T value").map(str::to_owned))
+            .expect("value is defined");
+        let described = frames.lines().filter(|line| line.contains(&format!("pc={value}.."))).count();
+        assert!(described <= 1, "{frames}");
+    }
+}
+
+#[test]
+fn an_objects_initializers_keep_their_place_among_the_others() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for pie in ["-pie", "-no-pie"] {
+        let model = if pie == "-pie" { "-fPIE" } else { "-fno-pie" };
+        let flags = ["-O0", model, "-fasynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections"];
+        let mut t = TestDir::new();
+        // Each object's constructor multiplies or adds: the order shows.
+        let main = t.obj(
+            "main.c",
+            "#include <stdio.h>\nextern int state;\nint value(int);\n\
+             __attribute__((constructor)) static void first(void) { state += 1; }\n\
+             int main(int argc, char **argv) { (void)argv; printf(\"%d %d\\n\", state, value(argc)); return 0; }\n",
+            &flags,
+        );
+        let last = t.obj(
+            "last.c",
+            "extern int state;\n__attribute__((constructor)) static void third(void) { state *= 10; }\n",
+            &flags,
+        );
+        let lib = |constructors: &str, body: &str| {
+            format!("int state = 1;\n{constructors}\nint value(int x) {{ return {body}; }}\n")
+        };
+        let second = |by: i32| format!("__attribute__((constructor)) static void second(void) {{ state *= {by}; }}");
+        t.obj("lib.c", &lib(&second(3), "x + 1"), &flags);
+        let inputs = [main, t.path("lib.o"), last];
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args([pie, "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
+            let cached = image == "out";
+            let cache = if cached { t.path("cache") } else { "0".into() };
+            let out = command.args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        let check = |t: &TestDir, verdict: &str, expected: &str| {
+            let log = relink(t, "out");
+            assert_eq!(route(&log), verdict, "{pie}: {log}");
+            relink(t, "fresh");
+            assert_eq!(stdout(&t.path("out"), &[]), expected, "{pie}: {log}");
+            assert_eq!(stdout(&t.path("fresh"), &[]), expected);
+        };
+        check(&t, "full", "60 2\n");
+        // The constructor changes and its function moves: its entry in
+        // the array is still between the other two.
+        t.obj("lib.c", &lib(&second(5), "x + state"), &flags);
+        check(&t, "replace", "100 101\n");
+        t.obj("lib.c", &lib(&second(7), "x + 2"), &flags);
+        check(&t, "replace", "140 3\n");
+        // One more or one fewer takes a full link to order.
+        let two = format!("{}\n__attribute__((constructor)) static void extra(void) {{ state += 4; }}", second(7));
+        t.obj("lib.c", &lib(&two, "x + 2"), &flags);
+        check(&t, "full", "180 3\n");
+        t.obj("lib.c", &lib("", "x + 2"), &flags);
+        check(&t, "full", "20 3\n");
+    }
+}

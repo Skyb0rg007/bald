@@ -40,6 +40,35 @@ impl Old {
         if self.present.is_some() { &[] } else { &self.ranges }
     }
 }
+/// Where a changed object's one section of initializer-array `kind` goes:
+/// the place its one old contribution of that size has in the image's
+/// array, whose order is the link's. Returns the address and the section.
+fn array_slot(image: &Image<'_>, object: &Object<'_>, old: &Old, kind: u32) -> Option<(u64, usize)> {
+    use bald_elf_types::{SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY};
+    if !matches!(kind, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY) {
+        return None;
+    }
+    let mut arrays = image.elf.sections.iter().filter(|s| s.kind == kind);
+    let (array, None) = (arrays.next()?, arrays.next()) else {
+        return None;
+    };
+    let within = |&&(at, size, _): &&(u64, u64, bool)| {
+        size != 0 && at < array.addr.saturating_add(array.size) && array.addr < at.saturating_add(size)
+    };
+    let mut slots = old.replaced().iter().filter(within);
+    let (&(at, size, _), None) = (slots.next()?, slots.next()) else {
+        return None;
+    };
+    let mut own = (0..object.elf.sections.len()).filter(|&i| object.elf.sections[i].kind == kind);
+    let (section, None) = (own.next()?, own.next()) else {
+        return None;
+    };
+    let fits = object.elf.sections[section].size == size
+        && array.addr <= at
+        && at + size <= array.addr + array.size
+        && at % object.elf.sections[section].align.max(1) == 0;
+    fits.then_some((at, section))
+}
 /// The ranges a patch rewrites of `objects`; with `code`, only code.
 pub fn replaced(objects: &[(&Object<'_>, &Old)], code: bool) -> Spans {
     Spans::new(
@@ -100,6 +129,8 @@ pub enum Slot {
     Address(u64),
     Absolute(u64),
     Import(u32),
+    /// A thread-local import's offset from the thread pointer.
+    ThreadImport(u32),
 }
 pub struct Plan {
     /// A pinned name changed objects: later edits must prove storage ownership.
@@ -149,6 +180,7 @@ pub fn plan(
                     || name.starts_with(b".fini")
                     || section.kind == SHT_NOTE;
                 if (ordered || identifier)
+                    && array_slot(image, object, old, section.kind).is_none()
                     && old.replaced().iter().any(|&(at, size, _)| {
                         size != 0
                             && at < section.addr.saturating_add(section.size)
@@ -570,6 +602,12 @@ fn lay_out(
         let identifier = !name.is_empty()
             && (name[0].is_ascii_alphabetic() || name[0] == b'_')
             && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
+        // An array of initializers keeps its place among the others'.
+        if let Some((at, _)) = array_slot(image, object, old, section.kind).filter(|&(_, section)| section == i) {
+            address[i] = Some(at);
+            reused.push((at, section.size));
+            continue;
+        }
         if object.ordered(i) || identifier {
             return Err(format!(
                 "{} is ordered by its place in the image",

@@ -1,6 +1,18 @@
 //! What a re-placing patch leaves for the next one (`<cache>.elf-replace`):
 //! its segments, the tables it moved, and where each object it re-placed is.
 
+/// The debug sections whose old contributions a patch empties: the state
+/// records where each object's are.
+pub const EMPTIED: [&[u8]; 7] = [
+    b".debug_info",
+    b".debug_aranges",
+    b".debug_frame",
+    b".debug_gnu_pubnames",
+    b".debug_gnu_pubtypes",
+    b".debug_pubnames",
+    b".debug_pubtypes",
+];
+
 /// A patch segment: where it loads, where its bytes are, how much of it
 /// patches use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
