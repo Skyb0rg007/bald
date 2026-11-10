@@ -133,3 +133,58 @@ fn gnu_arm_partial_unique_keeps_one_exception_index_per_text_section() {
         covering.1
     );
 }
+
+/// Severity: wrong-output (category A: constructors of different objects
+/// run in a different order than the reference's `-r` output gives).
+/// Reference: GNU ld 2.42 (`ld -r --unique`): its relocatable script names
+/// neither `.ctors` nor `.init_array`, so under `--unique` every input's
+/// `.ctors` and `.init_array` stays a separate output section. A final GNU
+/// link then places them in input order inside `.init_array` (reversing
+/// each `.ctors` section on its own), so the program runs `ctors_a
+/// init_array_a ctors_b init_array_b`, exactly as the direct link of
+/// `a.o b.o` does.
+/// Repro: `a.c` and `b.c` each register one function in `.ctors` and one
+/// in `.init_array`. bald `ld -r --unique a.o b.o` merges the two `.ctors`
+/// into one section and the two `.init_array` into another; the final link
+/// (bald or GNU ld) reverses the merged `.ctors` as a whole and puts it
+/// first: `ctors_b ctors_a init_array_a init_array_b`. Seen in random C/C++
+/// programs on i386, x86-64 and ppc64le (a constructor from one object runs
+/// after another object's initializers).
+/// Offending function: `crates/bald-layout-default-names/src/lib.rs`
+/// `named_by_relocatable_script` (`EXACT` lists `.ctors`, `.dtors`,
+/// `.init_array`, `.fini_array`, which the GNU `-r` scripts do not name), as
+/// used by the `orphan` closure in `crates/bald-layout-bin-core/src/serial.rs`.
+#[test]
+fn gnu_partial_unique_keeps_each_objects_constructor_sections_separate() {
+    if !have(&["gcc"]) {
+        println!("skipping: gcc missing");
+        return;
+    }
+    let dir = scratch("unique-ctors");
+    for name in ["a", "b"] {
+        std::fs::write(
+            dir.join(format!("{name}.c")),
+            format!(
+                "#include <stdio.h>\n\
+                 static void i{name}(void) {{ printf(\"init_array_{name} \"); }}\n\
+                 static void c{name}(void) {{ printf(\"ctors_{name} \"); }}\n\
+                 __attribute__((section(\".init_array\"), used)) static void (*pi{name})(void) = i{name};\n\
+                 __attribute__((section(\".ctors\"), used)) static void (*pc{name})(void) = c{name};\n"
+            ),
+        )
+        .unwrap();
+        run(&dir, Path::new("gcc"), &["-O1", "-c", &format!("{name}.c"), "-o", &format!("{name}.o")]);
+    }
+    std::fs::write(dir.join("m.c"), "int main(void) { return 0; }\n").unwrap();
+    run(&dir, Path::new("gcc"), &["-O1", "-c", "m.c", "-o", "m.o"]);
+    let ld = gnu_driver(&dir);
+    run(&dir, &ld, &["-r", "--unique", "a.o", "b.o", "-o", "r.o"]);
+    let prefix = format!("-B{}/", dir.display());
+    run(&dir, Path::new("gcc"), &[&prefix, "r.o", "m.o", "-o", "a.out"]);
+    let order = run(&dir, &dir.join("a.out"), &[]);
+    assert_eq!(
+        order.trim(),
+        "ctors_a init_array_a ctors_b init_array_b",
+        "bald's -r --unique output runs the objects' constructors out of order"
+    );
+}
