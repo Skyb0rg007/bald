@@ -1,0 +1,38 @@
+{
+  "candidate": "/tmp/open53-final-debug-bald",
+  "candidate_sha256": "4f092c327449d31d9979fb85e55232e33b32a8bb1929e87970fb2805660c30c8",
+  "cases": [
+    {
+      "personality": "ld",
+      "trailing_root_slash": false,
+      "returncode": 0,
+      "stdout": "/tmp/open53-sysroot-prefix-reference/srdir/libopen53pick.a\n/tmp/open53-sysroot-prefix-reference/main.o\n",
+      "stderr": "",
+      "picked": 11
+    },
+    {
+      "personality": "ld",
+      "trailing_root_slash": true,
+      "returncode": 0,
+      "stdout": "/tmp/open53-sysroot-prefix-reference/sr/dir/libopen53pick.a\n/tmp/open53-sysroot-prefix-reference/main.o\n",
+      "stderr": "",
+      "picked": 22
+    },
+    {
+      "personality": "ld.lld",
+      "trailing_root_slash": false,
+      "returncode": 0,
+      "stdout": "/tmp/open53-sysroot-prefix-reference/srdir/libopen53pick.a(pick.o)\n/tmp/open53-sysroot-prefix-reference/main.o\n",
+      "stderr": "",
+      "picked": 11
+    },
+    {
+      "personality": "ld.lld",
+      "trailing_root_slash": true,
+      "returncode": 0,
+      "stdout": "/tmp/open53-sysroot-prefix-reference/sr/dir/libopen53pick.a(pick.o)\n/tmp/open53-sysroot-prefix-reference/main.o\n",
+      "stderr": "",
+      "picked": 22
+    }
+  ]
+}

@@ -1,9 +1,12 @@
 use bald_dynamic::SharedObject;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
-use bald_lto_abi::{LDPK_DEF, LDPK_UNDEF, LDPK_WEAKUNDEF, PluginSym};
+use bald_lto_abi::{
+    LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY,
+    LDPR_PREVAILING_DEF_IRONLY_EXP, PluginSym,
+};
 use bald_lto_comdat::Place;
-use bald_lto_resolution::{ClaimedFile, NativeSymbols};
+use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
 use bald_lto_symbols::initial_bindings::{preserve_at, preserve_definitions, preserve_with_history};
 
 fn image(versioned: bool) -> Vec<u8> {
@@ -75,23 +78,58 @@ fn needed_default_version_provider_settles_only_the_pending_plain_alias() {
 }
 
 #[test]
-fn pending_dso_keeps_matching_ir_definitions_without_premature_dynamic_export() {
+fn pending_dso_preserves_ir_visibility_without_forcing_regular_definitions() {
     let storage = LinkStorage::new();
     let versioned = image(true);
     for deferred in [false, true] {
-        for kind in [LDPK_DEF, LDPK_UNDEF] {
+        for kind in [LDPK_DEF, LDPK_WEAKDEF, LDPK_UNDEF] {
             for visibility in [0, 1, 2, 3] {
-                let library = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &versioned, deferred).unwrap();
-                let inputs = [RawInput::Dso(Box::new(library))];
-                let mut native = NativeSymbols::default();
-                let mut file = claim(kind);
-                file.symbols[0].visibility = visibility;
-                preserve_definitions(&inputs, &[file], &mut native);
-                assert_eq!(
-                    native.references.contains(b"f".as_slice()),
-                    deferred && kind == LDPK_DEF && !matches!(visibility, 1 | 2)
-                );
-                assert!(native.dynamic.is_empty(), "retention does not decide export before the library is needed");
+                for regular_reference in [false, true] {
+                    let library =
+                        SharedObject::parse(&storage, "lib.so".into(), "lib.so", &versioned, deferred).unwrap();
+                    let inputs = [RawInput::Dso(Box::new(library))];
+                    let mut native = NativeSymbols::default();
+                    if regular_reference {
+                        native.references.insert(b"f".as_slice());
+                    }
+                    let mut file = claim(kind);
+                    file.symbols[0].visibility = visibility;
+                    let claims = [file];
+                    preserve_definitions(&inputs, &claims, &mut native);
+                    let dynamic = deferred && kind != LDPK_UNDEF && !matches!(visibility, 1 | 2) && !regular_reference;
+                    assert_eq!(native.dynamic.contains(b"f".as_slice()), dynamic);
+                    assert_eq!(native.references.contains(b"f".as_slice()), regular_reference);
+                    if kind != LDPK_UNDEF {
+                        // GNU2.44's saved plugin resolutions distinguish an omittable
+                        // IR copy from a definition demanded by an actual native use.
+                        let resolutions = build_resolutions(
+                            &claims,
+                            &native,
+                            ResolutionOptions {
+                                exports_all: false,
+                                preserve_all: false,
+                                allow_multiple_definitions: false,
+                                duplicate_warnings: None,
+                                lld: false,
+                                comdats: None,
+                                demangle: false,
+                                version_script: None,
+                                dynamic_list: None,
+                            },
+                        )
+                        .unwrap();
+                        assert_eq!(
+                            resolutions.values[0].1,
+                            [if regular_reference {
+                                LDPR_PREVAILING_DEF
+                            } else if dynamic {
+                                LDPR_PREVAILING_DEF_IRONLY_EXP
+                            } else {
+                                LDPR_PREVAILING_DEF_IRONLY
+                            }]
+                        );
+                    }
+                }
             }
         }
     }
@@ -100,7 +138,8 @@ fn pending_dso_keeps_matching_ir_definitions_without_premature_dynamic_export() 
     hidden.symbols[0].visibility = 2;
     let mut native = NativeSymbols::default();
     preserve_definitions(&[RawInput::Dso(Box::new(library))], &[claim(LDPK_DEF), hidden], &mut native);
-    assert!(native.references.is_empty(), "a hidden declaration merges visibility into the default definition");
+    assert!(native.references.is_empty(), "a hidden declaration does not add a regular reference");
+    assert!(native.dynamic.is_empty(), "a hidden declaration merges visibility into the default definition");
 }
 
 #[test]

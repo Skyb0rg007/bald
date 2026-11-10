@@ -6,20 +6,37 @@ const TYPES: [u32; 8] =
 
 fn compare(bytes: &[u8], offset: u64, addend: i64, executable: bool) {
     for kind in TYPES {
-        let actual = classify_gotpcrel(kind, bytes, offset, addend, executable);
-        if actual == GotUse::RelaxMov32ToLea {
-            let off = offset as usize;
-            assert_eq!(kind, R_X86_64_GOTPCRELX);
-            assert_eq!(addend, -4);
-            assert_eq!(bytes[off - 2], 0x8b);
-            assert_eq!(bytes[off - 1] & 0xc7, 5);
-            continue;
-        }
+        let expected = if added_mov32_form(kind, bytes, offset, addend, executable) {
+            GotUse::RelaxMov32ToLea
+        } else {
+            previous_classifier(kind, bytes, offset, addend, executable)
+        };
         assert!(
-            classify_gotpcrel(kind, bytes, offset, addend, executable)
-                == previous_classifier(kind, bytes, offset, addend, executable),
+            classify_gotpcrel(kind, bytes, offset, addend, executable) == expected,
             "kind={kind} bytes={bytes:x?} offset={offset} addend={addend} executable={executable}"
         );
+    }
+}
+
+// A34-X86_64-01 deliberately adds these 32-bit loads to the frozen oracle.
+// GNU 2.44 and LLD 23 turn the REX/REX2 forms into `lea`; GNU also converts
+// the legacy GOTPCREL form in code. Decode their width separately so the
+// differential test checks both the new decisions and every unchanged one.
+fn added_mov32_form(kind: u32, bytes: &[u8], offset: u64, addend: i64, executable: bool) -> bool {
+    let Ok(off) = usize::try_from(offset) else { return false };
+    if addend != -4 || off < 2 || off > bytes.len() || bytes.len() - off < 4 {
+        return false;
+    }
+    if bytes[off - 2] != 0x8b || bytes[off - 1] & 0xc7 != 5 {
+        return false;
+    }
+    let rex = off.checked_sub(3).map(|at| bytes[at]);
+    match kind {
+        R_X86_64_GOTPCREL => executable && rex.is_none_or(|byte| !(0x48..=0x4f).contains(&byte)),
+        R_X86_64_GOTPCRELX => rex.is_none_or(|byte| !(0x40..=0x4f).contains(&byte)),
+        R_X86_64_REX_GOTPCRELX => rex.is_some_and(|byte| (0x40..=0x47).contains(&byte)),
+        R_X86_64_CODE_4_GOTPCRELX => off >= 4 && bytes[off - 4] == 0xd5 && bytes[off - 3] & 8 == 0,
+        _ => false,
     }
 }
 
@@ -40,7 +57,9 @@ fn every_rex_payload_and_modrm_preserves_classification() {
 
 #[test]
 fn boundaries_addends_and_trailing_bytes_preserve_classification() {
-    for instruction in [&[0x48, 0x8b, 5][..], &[0xd5, 8, 0x8b, 5], &[0xff, 0x15], &[0xff, 0x25]] {
+    for instruction in
+        [&[0x48, 0x8b, 5][..], &[0x44, 0x8b, 5], &[0xd5, 8, 0x8b, 5], &[0xd5, 4, 0x8b, 5], &[0xff, 0x15], &[0xff, 0x25]]
+    {
         for padding in 0..=5 {
             let mut bytes = vec![0xcc; padding];
             bytes.extend_from_slice(instruction);
@@ -67,7 +86,8 @@ fn unrepresentable_and_extreme_offsets_cannot_read_an_instruction() {
     }
 }
 
-// Frozen pre-change algorithm is the differential oracle for valid offsets.
+// Frozen pre-change algorithm remains the differential oracle outside the
+// explicitly added 32-bit forms above, including all invalid boundaries.
 fn previous_classifier(rtype: u32, sec: &[u8], r_offset: u64, addend: i64, executable: bool) -> GotUse {
     // Relaxation requires the standard -4 addend (value points at the end of
     // the 4-byte field, i.e. the next instruction).

@@ -57,3 +57,29 @@ fn a34_gnuopts_13_sysroot_prefix_is_string_concatenation() {
     let args = parsed("ld", &["--sysroot=/", "-L=d", "a.o"]);
     assert_eq!(args.common.lib_dirs[0], std::path::PathBuf::from("d"));
 }
+
+/// Actual GNU ld 2.44 and LLD 23 library selection differs for a relative
+/// equals-marker suffix: GNU searches `srdir`, whereas LLD searches `sr/dir`.
+/// Explicit separators and a sysroot ending in `/` select `sr/dir` in both.
+#[test]
+fn sysroot_library_directory_prefix_preserves_each_personality() {
+    for (mode, relative) in [("ld", "/srdir"), ("ld.lld", "/sr/dir")] {
+        for (root, marker, expected) in [
+            (Some("/sr"), "=dir", relative),
+            (Some("/sr"), "=/dir", "/sr/dir"),
+            (Some("/sr/"), "=dir", "/sr/dir"),
+            (None, "=dir", "dir"),
+            (None, "=/dir", "/dir"),
+            (Some(""), "=/dir", "/dir"),
+        ] {
+            let root_flag = root.map(|root| format!("--sysroot={root}"));
+            let directory_flag = format!("-L{marker}");
+            let mut argv = vec!["-nostdlib", directory_flag.as_str(), "a.o"];
+            if let Some(root_flag) = &root_flag {
+                argv.push(root_flag);
+            }
+            let args = parsed(mode, &argv);
+            assert_eq!(args.common.lib_dirs, [std::path::PathBuf::from(expected)], "{mode} {argv:?}");
+        }
+    }
+}

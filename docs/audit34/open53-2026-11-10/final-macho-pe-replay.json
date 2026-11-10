@@ -1,0 +1,395 @@
+{
+  "recorded_utc": "2026-11-10T01:51:03.164122+00:00",
+  "status": "passed",
+  "source_head": "13f520364b68d15f0f7ebdf998ae351fc9067535",
+  "candidate": {
+    "binary": "/tmp/open53-final-debug-bald",
+    "sha256": "4f092c327449d31d9979fb85e55232e33b32a8bb1929e87970fb2805660c30c8",
+    "hash_verified_start_and_end": true
+  },
+  "pe": {
+    "exact_reference_cases": 22,
+    "failed": 0,
+    "reference_expectations": "Unchanged LLD23 captured rows/input hashes archived in pe-wasm-reference-logs.tar.gz; 16 CRT diagnostic cases and six marked/unmarked import-thunk start cases.",
+    "result": {
+      "binary": "/tmp/open53-final-debug-bald",
+      "binary_sha256": "4f092c327449d31d9979fb85e55232e33b32a8bb1929e87970fb2805660c30c8",
+      "cases": [
+        {
+          "kind": "entry",
+          "mains": [
+            "main",
+            "wmain",
+            "WinMain"
+          ],
+          "options": [],
+          "warnings": [
+            "found main and WinMain; defaulting to /subsystem:console",
+            "found both wmain and main; using latter"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "main",
+            "wmain",
+            "WinMain"
+          ],
+          "options": [
+            "/subsystem:console"
+          ],
+          "warnings": [
+            "found both wmain and main; using latter"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "main",
+            "wmain",
+            "WinMain"
+          ],
+          "options": [
+            "/entry:mainCRTStartup"
+          ],
+          "warnings": [
+            "found main and WinMain; defaulting to /subsystem:console"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "main",
+            "wmain",
+            "WinMain"
+          ],
+          "options": [
+            "/subsystem:windows"
+          ],
+          "warnings": [],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "wmain",
+            "WinMain"
+          ],
+          "options": [],
+          "warnings": [
+            "found wmain and WinMain; defaulting to /subsystem:console"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "wmain",
+            "WinMain"
+          ],
+          "options": [
+            "/subsystem:console"
+          ],
+          "warnings": [],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "wmain",
+            "WinMain"
+          ],
+          "options": [
+            "/entry:mainCRTStartup"
+          ],
+          "warnings": [
+            "found wmain and WinMain; defaulting to /subsystem:console"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "wmain",
+            "WinMain"
+          ],
+          "options": [
+            "/subsystem:windows"
+          ],
+          "warnings": [],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "main",
+            "wWinMain"
+          ],
+          "options": [],
+          "warnings": [
+            "found main and wWinMain; defaulting to /subsystem:console"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "main",
+            "wWinMain"
+          ],
+          "options": [
+            "/subsystem:console"
+          ],
+          "warnings": [],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "main",
+            "wWinMain"
+          ],
+          "options": [
+            "/entry:mainCRTStartup"
+          ],
+          "warnings": [
+            "found main and wWinMain; defaulting to /subsystem:console"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "main",
+            "wWinMain"
+          ],
+          "options": [
+            "/subsystem:windows"
+          ],
+          "warnings": [],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "WinMain",
+            "wWinMain"
+          ],
+          "options": [],
+          "warnings": [
+            "found both wWinMain and WinMain; using latter"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "WinMain",
+            "wWinMain"
+          ],
+          "options": [
+            "/subsystem:console"
+          ],
+          "warnings": [],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "WinMain",
+            "wWinMain"
+          ],
+          "options": [
+            "/entry:mainCRTStartup"
+          ],
+          "warnings": [],
+          "passed": true
+        },
+        {
+          "kind": "entry",
+          "mains": [
+            "WinMain",
+            "wWinMain"
+          ],
+          "options": [
+            "/subsystem:windows"
+          ],
+          "warnings": [
+            "found both wWinMain and WinMain; using latter"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "CFG mixed-thunk alignment",
+          "input": "one",
+          "guard_cf": false,
+          "branch_targets": [
+            "14000100c",
+            "140001018"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "CFG mixed-thunk alignment",
+          "input": "one",
+          "guard_cf": true,
+          "branch_targets": [
+            "140001010",
+            "14000101c"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "CFG mixed-thunk alignment",
+          "input": "both",
+          "guard_cf": false,
+          "branch_targets": [
+            "14000100c",
+            "140001018"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "CFG mixed-thunk alignment",
+          "input": "both",
+          "guard_cf": true,
+          "branch_targets": [
+            "140001010",
+            "140001020"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "CFG mixed-thunk alignment",
+          "input": "none",
+          "guard_cf": false,
+          "branch_targets": [
+            "14000100c",
+            "140001018"
+          ],
+          "passed": true
+        },
+        {
+          "kind": "CFG mixed-thunk alignment",
+          "input": "none",
+          "guard_cf": true,
+          "branch_targets": [
+            "14000100c",
+            "140001018"
+          ],
+          "passed": true
+        }
+      ],
+      "passed": 22,
+      "failed": 0,
+      "boundary": "16 exact LLD23 CRT inference-warning cases; six mixed address-taken/direct import-thunk start-address cases. Original fixtures and reference rows unchanged. No instruction-performance or complete-image parity claim."
+    }
+  },
+  "macho_harnesses": [
+    {
+      "path": "target/debug/deps/deployment-1001696c71c12595",
+      "sha256": "b9f2c7183ca4e33869f6c60eb5f2f3a1a28c165eda5967ac2cc5a3d22d6ab3f7",
+      "passed": 2,
+      "failed": 0,
+      "log_sha256": "e680a891c126e84ad6b6fb0d36f40a348c6cc2569636e8d0e59f8356bd0dd45f",
+      "build_evidence": "Same executable path named in root /tmp/open53-merged-tests.log; actual file hash recorded here."
+    },
+    {
+      "path": "target/debug/deps/chains-7335866fe74e91d0",
+      "sha256": "b81c7c35acd44b22633d7ca4d4dcefd376261eb583555b404b05b6f31bb2701e",
+      "passed": 16,
+      "failed": 0,
+      "log_sha256": "ab98fde9678b1ddae25710e955a31011084a28092d61c69efdcefc1d4a8dbf9b",
+      "build_evidence": "Same executable path named in root /tmp/open53-merged-tests.log; actual file hash recorded here."
+    }
+  ],
+  "tagged_legacy_plain": {
+    "reference": "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+    "reference_sha256": "4739514e3484915747c34b35007cd990235cc6b490b2d0525a61ac402ca16af9",
+    "reference_version": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145)",
+    "input_sha256": {
+      "tagged.s": "a229d8659293862893456bcdb6344732dbfb7622dd868e8d0e56772cdff0a7a9",
+      "tagged.o": "d94bb5350807662e507566f9801d9d6b90308686efc580da06cceb852daf0d18"
+    },
+    "architecture": "arm64",
+    "deployment": "macos11",
+    "forced_chains": true,
+    "expected": "Format2; decoded absolute target equals own _main VM address with high8 tag0xab. Different layout addresses are checked independently, not byte equality.",
+    "results": {
+      "ref": {
+        "image_sha256": "60f341cc6b296ad4a272b8d9f327bc8f91ff54426f6fa37e7c5f14dcbb741153",
+        "formats": [
+          2
+        ],
+        "main": 4294968160,
+        "decoded_target": 12321848584780645216,
+        "tag": 171,
+        "passed": true
+      },
+      "candidate": {
+        "image_sha256": "443e38d21850d4ab8950309667ed18a7808a56c0a9a2a580286d475c5799732c",
+        "formats": [
+          2
+        ],
+        "main": 4294968168,
+        "decoded_target": 12321848584780645224,
+        "tag": 171,
+        "passed": true
+      }
+    }
+  },
+  "arm64e_ordinal_internal": {
+    "boundary_cases": [
+      {
+        "import_count": 65535,
+        "expected_pointer_format": 1,
+        "all_bind_ordinals_verified": true
+      },
+      {
+        "import_count": 65536,
+        "expected_pointer_format": 1,
+        "all_bind_ordinals_verified": true
+      },
+      {
+        "import_count": 65537,
+        "expected_pointer_format": 12,
+        "all_bind_ordinals_verified": true
+      }
+    ],
+    "total_decoded_bind_slots": 196608,
+    "probe_source_sha256": "64d50b617feb4b78d6371d6929bb7386171af20c188cb2985d6bffe030216600",
+    "probe_binary_sha256": "ac6280cef962e58f6e0268fc73fd3303bc1dbada7a7bab00e3fe3220503cb6ab",
+    "compiled_rlibs_sha256": {
+      "target/debug/deps/libbald_macho_chained-51cec80b536d94f3.rlib": "3e3ff52c0302813dc89c8b2a79d9c44b84562851a7ebefd5bfb8655b108f8399",
+      "target/debug/deps/libbald_macho_chain_encoding-d0ba60d1e92b5f27.rlib": "d48447764e44b604853162eca6d685591d5230efd267dcb9dcbd69ae7d282f95"
+    },
+    "method": "Standalone rustc with already-built current rlibs and target/debug/deps search path; no Cargo run. Every encoded slot checked against its input import index and bind bit.",
+    "external_reference_limit": "Clang produced valid arm64e object. LLD23 rejects -fixup_chains on arm64e: -fixup_chains is only supported on x86_64 and arm64 targets. No external arm64e boundary parity claim."
+  },
+  "archive": {
+    "path": "final-macho-pe-replay.tar.gz",
+    "sha256": "42b619cbab9217329afcf76e33d582a75b5e0adb4ee63f963159eb886bafcd71",
+    "members_sha256": {
+      "probes/pe-candidate-probes.py": "4beee61982047dc2e7daff160cc987d32af3922dc7540ec7fc33a7447d1a8b38",
+      "results/pe-results.json": "10d4396af4caa42a1c07ce3e7b16851d89bcf4dd00cbc653cbb4d878d48fe9cb",
+      "results/pe-replay.log": "3e6f657719eaffe219dd91b946626e15d1ecb45fe42ea68f1656d84cfcb628dc",
+      "results/deployment.log": "e680a891c126e84ad6b6fb0d36f40a348c6cc2569636e8d0e59f8356bd0dd45f",
+      "results/chains.log": "ab98fde9678b1ddae25710e955a31011084a28092d61c69efdcefc1d4a8dbf9b",
+      "boundaries/ordinals.rs": "64d50b617feb4b78d6371d6929bb7386171af20c188cb2985d6bffe030216600",
+      "boundaries/ordinals.log": "12561f3deb0f3aa682b45940d41269ab5f3798525b279d9567f26a32d7519c0c",
+      "boundaries/verify.py": "1b14e03b9b35409b7e054185755115afc2ed2fcd89b63d3905975baae2afbeb0",
+      "boundaries/tagged.s": "a229d8659293862893456bcdb6344732dbfb7622dd868e8d0e56772cdff0a7a9",
+      "boundaries/tagged.o": "d94bb5350807662e507566f9801d9d6b90308686efc580da06cceb852daf0d18",
+      "boundaries/tagged.ref": "60f341cc6b296ad4a272b8d9f327bc8f91ff54426f6fa37e7c5f14dcbb741153",
+      "boundaries/tagged.candidate": "443e38d21850d4ab8950309667ed18a7808a56c0a9a2a580286d475c5799732c",
+      "boundaries/tagged-results.json": "66a2279474237f23ab4e7b0a0e7808002f9efe55e635e6f48ac577fe5d08d07b",
+      "boundaries/small.s": "66028ecca2e12dd5f0ad35d7eb590f011e956896d3b82dd5e90a6170b5f8a9e3",
+      "boundaries/small.o": "885666d3e33307534697a2ea45822ec0f86583cd3b0c4c08fca37767f695ba88"
+    },
+    "all_members_reopened_and_verified": true
+  },
+  "boundary": "Functional supplementary replay only. No instruction-performance, complete-image parity, or full arm64e loader/runtime claim."
+}

@@ -54,11 +54,15 @@ fn pe_commit_may_exceed_reserve() {
 }
 
 #[test]
-fn sysroot_marker_without_a_sysroot_is_dropped() {
+fn sysroot_markers_are_dropped_or_concatenated_literally() {
     assert_eq!(expand_sysroot_path(Path::new("=dir"), None), PathBuf::from("dir"));
     assert_eq!(expand_sysroot_path(Path::new("=/usr/lib"), None), PathBuf::from("/usr/lib"));
     assert_eq!(expand_sysroot_path(Path::new("$SYSROOT/lib"), Some(Path::new("/sr"))), PathBuf::from("/sr/lib"));
-    assert_eq!(expand_sysroot_path(Path::new("=dir"), Some(Path::new("/sr"))), PathBuf::from("/sr/dir"));
+    // GNU ld concatenates the sysroot and marker suffix without inserting a separator.
+    assert_eq!(expand_sysroot_path(Path::new("=dir"), Some(Path::new("/sr"))), PathBuf::from("/srdir"));
+    assert_eq!(expand_sysroot_path(Path::new("=/dir"), Some(Path::new("/sr"))), PathBuf::from("/sr/dir"));
+    assert_eq!(expand_sysroot_path(Path::new("=dir"), Some(Path::new("/sr/"))), PathBuf::from("/sr/dir"));
+    assert_eq!(expand_sysroot_path(Path::new("$SYSROOTdir"), Some(Path::new("/sr"))), PathBuf::from("/srdir"));
 }
 
 #[test]

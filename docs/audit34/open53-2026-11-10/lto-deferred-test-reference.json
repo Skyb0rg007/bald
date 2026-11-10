@@ -1,0 +1,199 @@
+{
+  "gnu_version": "GNU ld (GNU Binutils for Debian) 2.44",
+  "compiler_version": "g++ (Debian 14.2.0-19) 14.2.0",
+  "results": [
+    {
+      "regular_native_reference": false,
+      "runtime": "prog lib\n",
+      "exported_which": false,
+      "resolutions": {
+        "ir-only.res": "1\nm.o 3\n207 9459bda5bf65b656 PREVAILING_DEF_IRONLY_EXP _Z5whichv\n210 9459bda5bf65b656 PREVAILING_DEF main\n227 9459bda5bf65b656 UNDEF _Z1gv\n"
+      }
+    },
+    {
+      "regular_native_reference": true,
+      "runtime": "prog prog\n",
+      "exported_which": true,
+      "resolutions": {
+        "with-regular.res": "1\nm.o 3\n207 9459bda5bf65b656 PREVAILING_DEF _Z5whichv\n210 9459bda5bf65b656 PREVAILING_DEF main\n227 9459bda5bf65b656 UNDEF _Z1gv\n"
+      }
+    }
+  ],
+  "commands": [
+    {
+      "args": [
+        "g++",
+        "-O1",
+        "-fPIC",
+        "-DSIDE=\"lib\"",
+        "-c",
+        "l.cpp",
+        "-o",
+        "l.o"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "g++",
+        "-O1",
+        "-flto",
+        "-DSIDE=\"prog\"",
+        "-c",
+        "m.cpp",
+        "-o",
+        "m.o"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "as",
+        "native.s",
+        "-o",
+        "native.o"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "g++",
+        "-fuse-ld=bfd",
+        "-shared",
+        "l.o",
+        "-Wl,--version-script=l.map",
+        "-Wl,-soname,libL.so",
+        "-o",
+        "libL.so"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "g++",
+        "-fuse-ld=bfd",
+        "-O1",
+        "-flto",
+        "-save-temps",
+        "m.o",
+        "-L.",
+        "-Wl,--as-needed",
+        "-lL",
+        "-Wl,-rpath,$ORIGIN",
+        "-o",
+        "ir-only"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "/tmp/open53-lto-deferred-unit-reference/ir-only"
+      ],
+      "status": 0,
+      "stdout": "prog lib\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "nm",
+        "-D",
+        "--defined-only",
+        "ir-only"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "g++",
+        "-fuse-ld=bfd",
+        "-O1",
+        "-flto",
+        "-save-temps",
+        "m.o",
+        "native.o",
+        "-L.",
+        "-Wl,--as-needed",
+        "-lL",
+        "-Wl,-rpath,$ORIGIN",
+        "-o",
+        "with-regular"
+      ],
+      "status": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "/tmp/open53-lto-deferred-unit-reference/with-regular"
+      ],
+      "status": 0,
+      "stdout": "prog prog\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "nm",
+        "-D",
+        "--defined-only",
+        "with-regular"
+      ],
+      "status": 0,
+      "stdout": "0000000000001149 T _Z5whichv\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "ld",
+        "--version"
+      ],
+      "status": 0,
+      "stdout": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty.\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "g++",
+        "--version"
+      ],
+      "status": 0,
+      "stdout": "g++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.\n\n",
+      "stderr": ""
+    }
+  ],
+  "purpose": "Correct the stale deferred_definitions unit fixture after incoming commit4e17df3913. This is a GNU protocol/runtime witness, not a production change or new bug-count claim.",
+  "production_source_unchanged_from": "13f520364b68d15f0f7ebdf998ae351fc9067535",
+  "inputs": {
+    "h.hpp": {
+      "sha256": "eaa3b4762ea9759c21e47e17448b8e3650d9313c5e3b2d1d91069585e0dbff6c",
+      "text": "inline __attribute__((noinline)) const char *which() { return SIDE; }\n"
+    },
+    "l.cpp": {
+      "sha256": "557532e57cf268b78e7b9dc278d2ce1a3e90d1498b57618cf94b321e7804f0b6",
+      "text": "#include \"h.hpp\"\nconst char *g() { return which(); }\n"
+    },
+    "m.cpp": {
+      "sha256": "0b6082fb91cc218e719048d4a08919f2601cf4819da026cd48ec5abd212369fb",
+      "text": "#include <cstdio>\n#include \"h.hpp\"\nconst char *g();\nint main() { printf(\"%s %s\\n\", which(), g()); }\n"
+    },
+    "l.map": {
+      "sha256": "2df19fd6191fd8ca6ea5d3d00c99a7fea3acf5adac11b637fa81aa50a5f35ec7",
+      "text": "L_1 { global: *; };\n"
+    },
+    "native.s": {
+      "sha256": "dbe4ca0b0ba155d0b61ed3628f3c0b7c483bbc8079c29d9439b42b43b7d5772a",
+      "text": ".data\n.quad _Z5whichv\n.section .note.GNU-stack,\"\",@progbits\n"
+    }
+  }
+}
