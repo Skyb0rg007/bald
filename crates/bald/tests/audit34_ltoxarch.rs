@@ -137,3 +137,89 @@ fn gnu_llvmgold_claims_clang_fat_lto_objects_from_their_bitcode() {
     assert!(run.status.success());
     assert_eq!(String::from_utf8_lossy(&run.stdout), "ctor fa\nctor fb\nctor main\n3\n");
 }
+
+/// The AArch64 cross GCC with its LTO back end, qemu-user and the glibc
+/// cross sysroot, or why they are missing.
+fn aarch64_gcc_lto() -> Result<(String, String, PathBuf), String> {
+    let gcc = "aarch64-linux-gnu-gcc".to_owned();
+    if !have(&gcc) {
+        return Err("aarch64-linux-gnu-gcc not found".into());
+    }
+    let out = Command::new(&gcc).arg("-print-prog-name=lto1").output().map_err(|e| e.to_string())?;
+    if !PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()).is_file() {
+        return Err("aarch64-linux-gnu-gcc has no lto1".into());
+    }
+    let qemu = ["qemu-aarch64-static", "qemu-aarch64"]
+        .into_iter()
+        .find(|qemu| Command::new(qemu).arg("--version").output().is_ok_and(|o| o.status.success()))
+        .ok_or("qemu-aarch64 not found")?;
+    let sysroot = PathBuf::from("/usr/aarch64-linux-gnu");
+    if !sysroot.join("lib/libc.so.6").is_file() {
+        return Err("no AArch64 glibc sysroot in /usr/aarch64-linux-gnu".into());
+    }
+    Ok((gcc, qemu.to_owned(), sysroot))
+}
+
+/// Severity: build break (category D: GNU ld 2.44 links it and the program
+/// runs; bald refuses).
+///
+/// Reference: GNU ld lets an initialized definition in a shared library
+/// override a COMMON symbol of a regular object, and it answers GCC's LTO
+/// plugin the same way for a COMMON that is still in IR: the resolution
+/// file reads `RESOLVED_DYN cm`, so `lto1` reaches `cm` through the GOT and
+/// the AArch64 PIE (`aarch64-linux-gnu-ld` 2.44, Ubuntu 2.44-3ubuntu1.3)
+/// imports it with `R_AARCH64_GLOB_DAT`. The program prints `547` under
+/// qemu-aarch64 with glibc 2.39 (`lib_bump` sets `cm[1] = 7`, `bump` adds
+/// 40, `cm[0]` is the library's 5).
+///
+/// Repro: `libl.so` from `int cm[64] = { 5 }; void lib_bump(void) {...}`;
+/// `c.c` with the tentative `int cm[16];` and `m.c` both compiled
+/// `aarch64-linux-gnu-gcc -O2 -fPIE -fcommon -flto`, linked
+/// `-flto m.o c.o -L. -ll`. bald (GNU personality) answers
+/// `PREVAILING_DEF_IRONLY_EXP cm` (crates/bald-lto-resolution/src/lib.rs
+/// `resolve_one`: an IR COMMON with no native rival is its own winner, and
+/// the library's initialized definition is not considered), so `lto1`
+/// addresses `cm` with `adrp`/`add`; bald then binds `cm` to the library and
+/// refuses with "R_AARCH64_ADR_PREL_PG_HI21 against `cm` cannot bind to an
+/// undefined symbol the loader may bind". (On targets where a PIE may copy
+/// the object, e.g. x86-64 and s390x, the same inconsistency happens to link.)
+#[test]
+fn gnu_gcc_lto_common_overridden_by_an_initialized_library_definition_links_on_aarch64() {
+    let (gcc, qemu, sysroot) = match aarch64_gcc_lto() {
+        Ok(tools) => tools,
+        Err(why) => {
+            eprintln!("skipping: {why}");
+            return;
+        }
+    };
+    let case = Case::new();
+    case.write("lib.c", "int cm[64] = { 5 };\nvoid lib_bump(void) { cm[1] += 7; }\n");
+    case.write("c.c", "int cm[16];\nvoid bump(void) { cm[1] += 40; }\nint sum(void) { return cm[0] * 100 + cm[1]; }\n");
+    case.write(
+        "m.c",
+        "#include <stdio.h>\nvoid bump(void); int sum(void); void lib_bump(void);\n\
+         int main(void) { lib_bump(); bump(); printf(\"%d\\n\", sum()); return 0; }\n",
+    );
+    let gcc_run = |args: &[&str]| {
+        let out = Command::new(&gcc)
+            .arg(format!("-B{}/", case.dir.display()))
+            .args(args)
+            .current_dir(&case.dir)
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    gcc_run(&["-O2", "-fPIC", "-shared", "lib.c", "-o", "libl.so"]);
+    gcc_run(&["-O2", "-fPIE", "-fcommon", "-flto", "-c", "c.c", "m.c"]);
+    gcc_run(&["-O2", "-flto", "m.o", "c.o", "-L.", "-ll", "-o", "prog"]);
+    let run = Command::new(&qemu)
+        .arg("-L")
+        .arg(&sysroot)
+        .arg("-E")
+        .arg(format!("LD_LIBRARY_PATH={}", case.dir.display()))
+        .arg(case.dir.join("prog"))
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "547\n", "{}", String::from_utf8_lossy(&run.stderr));
+}
