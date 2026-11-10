@@ -22,6 +22,10 @@ pub struct LinkOptionsInputs<'a> {
     pub excluded_lto_symbols: &'a FxHashSet<Vec<u8>>,
     pub has_lto: bool,
     pub rpath: Option<&'a str>,
+    /// A rebuild after header edits (ICF alignment, stabs, common storage),
+    /// none of which adds or shortens a merge section: the first build
+    /// validated these inputs' merge strings.
+    pub merge_strings_checked: bool,
 }
 pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
     elf.optimization.big_endian.is_some_and(|big| big != arch.big_endian())
@@ -73,13 +77,14 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         excluded_lto_symbols,
         has_lto,
         rpath,
+        merge_strings_checked,
     } = inputs;
     if !args.elf.output_kind.is_shared()
         && (!args.elf.dynamic.filter.is_empty() || !args.elf.dynamic.auxiliary.is_empty())
     {
         anyhow::bail!("-f and -F may not be used without -shared");
     }
-    if args.elf.linking.ld_lld {
+    if args.elf.linking.ld_lld && !merge_strings_checked {
         validate_merge_strings(files)?;
     }
     // LLD permits an explicit symbol prefix over object profiles, but the two

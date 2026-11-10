@@ -202,6 +202,7 @@ pub fn finish_link_expanded<'link>(
         excluded_lto_symbols: &excluded_lto_symbols,
         has_lto: lto.is_some(),
         rpath: rpath_joined.as_deref(),
+        merge_strings_checked: false,
     })?;
     let (undefined, mut force_undefined) = bald_input_script::opening::gc_roots(
         &args.elf.script.cli_script_order,
@@ -433,8 +434,7 @@ pub fn finish_link_expanded<'link>(
         } else {
             Vec::new()
         };
-        // Finished binning read the old alignments; a classification
-        // pre-pass did not.
+        // Finished binning read the old alignments; classification did not.
         let binned = matches!(pre_core, Some(bald_layout_bin_types::PreLayout::Core(_)));
         if edited || !added.is_empty() || merge_aligned || align_icf && binned {
             pre_core = None;
@@ -455,6 +455,7 @@ pub fn finish_link_expanded<'link>(
             excluded_lto_symbols: &excluded_lto_symbols,
             has_lto: lto.is_some(),
             rpath: rpath_joined.as_deref(),
+            merge_strings_checked: true,
         })?
     } else {
         opts
