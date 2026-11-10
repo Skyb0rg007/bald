@@ -46,9 +46,7 @@ pub fn scan_file(
         Arch::S390x => {
             bald_reloc_scan_s390x::scan_file_s390x(&context.inputs, context.x86.pie, file_idx, obj, placements)
         }
-        Arch::Ppc32 => {
-            bald_reloc_scan_ppc32::scan_file_ppc32(&context.inputs, context.x86.pie, file_idx, obj, placements)
-        }
+        Arch::Ppc32 => bald_reloc_scan_ppc32::scan_file_ppc32(context, file_idx, obj, placements),
         Arch::Ppc64 => scan_file_ppc64::<bald_elf_ppc64::V2>(&context.inputs, file_idx, obj, placements),
         Arch::Ppc64Be => scan_file_ppc64::<bald_elf_ppc64::V2Be>(&context.inputs, file_idx, obj, placements),
         Arch::Ppc64V1 => scan_file_ppc64::<bald_elf_ppc64::V1>(&context.inputs, file_idx, obj, placements),

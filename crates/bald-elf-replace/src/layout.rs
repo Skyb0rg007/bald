@@ -58,6 +58,7 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
         regions: Vec::new(),
         original_symbols: original_symbols(image),
         empty_abbreviations: None,
+        bounds_unused: false,
         objects: Vec::new(),
         unchanged: Vec::new(),
     }

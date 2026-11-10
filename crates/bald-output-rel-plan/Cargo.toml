@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-sh4 = { path = "../bald-elf-sh4" }
 bald-error = { path = "../bald-error" }
 bald-output-rel-policy = { path = "../bald-output-rel-policy" }
 bald-output-apply-routing = { path = "../bald-output-apply-routing" }

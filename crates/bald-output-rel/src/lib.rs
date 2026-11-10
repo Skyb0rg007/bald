@@ -768,7 +768,12 @@ pub fn write<'link>(
         )?;
     }
     if sh4 {
-        plan.out_relas.iter_mut().flatten().for_each(|r| r.r_addend = 0);
+        plan.out_relas.iter_mut().flatten().for_each(|r| {
+            // Relaxable short branches use an explicit target offset.
+            if r.rtype() != bald_elf_sh4::R_SH_IND12W {
+                r.r_addend = 0;
+            }
+        });
     }
     bald_output_rel_metadata::write(bin, &layout.sections, note_offsets, arch, options.lld, &mut output)?;
     write_payload_tables(&plan, &layout, &bin.outsecs.secs, &mut output)?;

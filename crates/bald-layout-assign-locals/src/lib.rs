@@ -187,6 +187,13 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
     ordinary_section: &mut SectionCursor<'a>,
     anchors: &FxHashSet<usize>,
 ) -> Option<(Sym, &'link [u8])> {
+    if WIDE {
+        // The merge flag below reads this slot back. Undefined and dropped
+        // symbols never write it, so on a fresh arena page that read would
+        // map the shared zero page, and the page's next write would take a
+        // copy-on-write fault and flush every CPU's TLB. Store first.
+        *value_slot = SymbolValue::ZERO;
+    }
     let placements = &context.layout.sections.placements;
     let outsecs = &context.layout.sections.outsecs;
     let merge = &context.layout.sections.merge;

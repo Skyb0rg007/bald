@@ -32,7 +32,7 @@ use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::ImportKind;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{GF_UNDEFINED_WEAK, ScanInputs, ScanResult, pic_error};
+use bald_reloc_scan::{GF_UNDEFINED_WEAK, ScanContext, ScanResult, pic_error};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, RelocScan, Site, scan_eh_frame, scan_file};
 
@@ -44,14 +44,14 @@ pub fn name(rtype: u32) -> String {
 /// Scan one file's allocated relocations. `pie` matters only to refuse
 /// absolute fields no dynamic relocation can fix up.
 pub fn scan_file_ppc32(
-    context: &ScanInputs<'_>,
-    pie: bool,
+    context: &ScanContext<'_>,
     file_idx: FileId,
     obj: &ObjectFile,
     placements: &[Placement],
 ) -> Result<ScanResult> {
-    let pic = pie || context.common.shared;
-    scan_file(&mut Ppc32 { pic }, &context.common, file_idx, obj, placements)
+    let pic = context.x86.pie || context.inputs.common.shared;
+    let dynamic_weak = context.x86.publish_weak;
+    scan_file(&mut Ppc32 { pic, dynamic_weak }, &context.inputs.common, file_idx, obj, placements)
 }
 
 /// Debug sections resolve to link-time values only; the writer refuses
@@ -59,6 +59,7 @@ pub fn scan_file_ppc32(
 /// them alone.
 struct Ppc32 {
     pic: bool,
+    dynamic_weak: bool,
 }
 
 impl RelocScan for Ppc32 {
@@ -93,6 +94,15 @@ impl RelocScan for Ppc32 {
             // no dynamic relocation may write, an import's address is its
             // canonical PLT entry or its copy, as in GNU ld and mold.
             R_PPC_ADDR32 | R_PPC_UADDR32 => {
+                if !self.pic
+                    && !self.dynamic_weak
+                    && !s.cx.common.lld
+                    && s.flags() & GF_UNDEFINED_WEAK != 0
+                    && obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_WRITE == 0
+                    && let Some(global) = s.interposable()
+                {
+                    out.import(global, ImportKind::WeakCodeZero);
+                }
                 if !self.pic && !s.cx.common.lld && protected::imported(s.flags()) {
                     let global = s.dso().expect("protected dynamic data");
                     out.loader_word(s, global);
@@ -114,6 +124,23 @@ impl RelocScan for Ppc32 {
             | R_PPC_ADDR14_BRNTAKEN
             | R_PPC_ADDR24 => {
                 if !self.pic
+                    && !s.cx.common.lld
+                    && s.flags() & GF_UNDEFINED_WEAK != 0
+                    && matches!(
+                        rtype,
+                        R_PPC_ADDR16 | R_PPC_ADDR16_LO | R_PPC_ADDR16_HI | R_PPC_ADDR16_HA | R_PPC_UADDR16
+                    )
+                {
+                    if let Some(global) = s.interposable() {
+                        if self.dynamic_weak || obj.sections[s.shndx].sh_flags & bald_elf_types::SHF_WRITE != 0 {
+                            out.loader_word(s, global);
+                        } else {
+                            // GNU binds every reference locally when an undefined
+                            // weak has an absolute reference in read-only code.
+                            out.import(global, ImportKind::WeakCodeZero);
+                        }
+                    }
+                } else if !self.pic
                     && !s.cx.common.lld
                     && protected::imported(s.flags())
                     && matches!(rtype, R_PPC_ADDR16_HA | R_PPC_ADDR16_LO)

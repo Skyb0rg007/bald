@@ -371,8 +371,6 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             }
             previous_inserted = script_segment;
             let seg = &segments[seg_idx];
-            // With equal max/common pages GNU retries a skew-free data base
-            // when the first aligned writable input would waste a page.
             if !control.ld_lld
                 && (headerless || scriptless)
                 && magic == Magic::Normal
@@ -831,12 +829,16 @@ fn relro_base(
     (now, got_plt_header, arch): (bool, u64, Arch),
     insert: Option<&bald_script_sections::Sections>,
 ) -> u64 {
+    // TLS NOBITS overlays the process image; it cannot end its RELRO run.
     let relro: Vec<&OutputSection> = sections
         .iter()
         .map(|section| &outsecs[*section])
         .take_while(|section| {
-            insert
-                .map_or_else(|| in_ld_relro(section, now), |script| insert_relro(script, section, (now, arch), outsecs))
+            section.flags & SHF_TLS != 0 && section.is_nobits()
+                || insert.map_or_else(
+                    || in_ld_relro(section, now),
+                    |script| insert_relro(script, section, (now, arch), outsecs),
+                )
         })
         .collect();
     let size = |section: &OutputSection| {
@@ -875,7 +877,8 @@ pub fn insert_data_position(
 ) -> Option<usize> {
     order.iter().position(|&id| {
         let section = &outsecs[id];
-        section.flags & bald_elf_types::SHF_ALLOC != 0 && insert_position(script, section, outsecs).0 >= data_rank()
+        section.flags & bald_elf_types::SHF_ALLOC != 0
+            && insert_position(script, section, outsecs).0 >= DATA_START_ORDER
     })
 }
 pub fn insert_data_prefix(
@@ -888,7 +891,7 @@ pub fn insert_data_prefix(
         segments.iter().any(|segment| segment.first < position && position <= segment.last)
             && order[..position].iter().any(|id| {
                 let section = &outsecs[*id];
-                section.flags & SHF_WRITE != 0 && !in_relro_for(section, true, false)
+                section.size != 0 && section.flags & SHF_WRITE != 0 && !in_relro_for(section, true, false)
             })
     })
 }
@@ -909,15 +912,13 @@ pub fn insert_position(
         })
         .unwrap_or_else(|| (default_order(&section.name, section.flags, section.sh_type), true))
 }
-fn data_rank() -> u16 {
-    DATA_START_ORDER
-}
 fn insert_relro(
     script: &bald_script_sections::Sections,
     section: &OutputSection,
     (now, arch): (bool, Arch),
     outsecs: &[OutputSection],
 ) -> bool {
+    let now = bald_layout_insert_contract::relro_now(arch, now);
     !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (now || !section.inputs.lazy_binding_slots())
         && bald_layout_insert_contract::relro_position(arch, now, insert_position(script, section, outsecs))
@@ -942,7 +943,7 @@ pub fn insert_perm(rank: u16, after: bool) -> u32 {
     if !after && rank == default_order(b".rodata", 0, 0) {
         return PF_R | PF_X;
     }
-    if rank >= data_rank() {
+    if rank >= DATA_START_ORDER {
         PF_R | PF_W
     } else if rank >= default_order(b".rodata", 0, 0) {
         PF_R

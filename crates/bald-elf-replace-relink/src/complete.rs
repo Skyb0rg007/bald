@@ -230,12 +230,15 @@ pub fn complete<'a>(
     }
 }
 /// Changes to bindings outside the rewritten objects require a full link.
+/// Returns whether no object the image holds uses one of its bound symbols,
+/// which `bounds_unused` says the last patch already found.
 pub(super) fn transitions<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
     shelf: &'s Shelf<'_, '_, '_>,
     tables: &std::cell::OnceCell<Tables<'s>>,
-) -> Result<(), String> {
+    bounds_unused: bool,
+) -> Result<bool, String> {
     let old_names = changed.iter().flat_map(|c| c.old.globals.keys().map(Vec::as_slice)).collect();
     if image.globals(&old_names).values().any(|s| s.is_some_and(|s| s.kind() == bald_elf_types::STT_GNU_IFUNC)) {
         return Err("an old indirect function needs a full link".into());
@@ -291,7 +294,14 @@ pub(super) fn transitions<'s>(
         return Err(format!("{} is bound in unchanged code", lossy(name)));
     }
     let queried: FxHashSet<Vec<u8>> = bounds.keys().cloned().collect();
-    if !queried.is_empty() {
+    // Reading every unchanged input's symbols for this took 300 ms of a Rust
+    // debug image's patch. Once a patch has, only the objects patches change
+    // can come to use a bound symbol, and each patch looks at its own.
+    let unused = !changed.iter().any(|c| {
+        (c.object.symbols.iter().enumerate())
+            .any(|(i, s)| s.shndx == u32::from(SHN_UNDEF) && queried.contains(c.object.symbol_name(i)))
+    });
+    if !queried.is_empty() && !bounds_unused {
         let tables = tables.get_or_init(|| shelf.tables());
         let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
         let used = tables.references(&queried, &skip).ok_or("an unchanged binding input is unreadable")?;
@@ -319,7 +329,7 @@ pub(super) fn transitions<'s>(
     let mut queried = undefined;
     queried.extend(visible.iter().cloned());
     if queried.is_empty() {
-        return Ok(());
+        return Ok(unused);
     }
     let dsos = shelf.dsos(&queried)?;
     for name in &visible {
@@ -336,5 +346,5 @@ pub(super) fn transitions<'s>(
             return Err(format!("{} would need a new shared-library import", lossy(&name)));
         }
     }
-    Ok(())
+    Ok(unused)
 }

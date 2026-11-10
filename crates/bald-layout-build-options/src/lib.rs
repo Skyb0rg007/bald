@@ -397,7 +397,10 @@ where
             // Under `-z text` too: the word is then refused as a text
             // relocation, as the references do, rather than settled to 0.
             notext_weak_words: pic
-                && bald_reloc_scan::notext_words(opts.target.arch, true, opts.dynamic.lld_exports, pic),
+                && bald_reloc_scan::notext_words(opts.target.arch, true, opts.dynamic.lld_exports, pic)
+                || !opts.dynamic.lld_exports
+                    && opts.target.arch == bald_elf_types::Arch::Ppc32
+                    && opts.symbols.dynamic_undefined_weak == Some(true),
         },
     };
     BuildOptions {

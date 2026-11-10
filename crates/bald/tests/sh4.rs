@@ -206,20 +206,17 @@ fn unsupported_forms_are_refused_by_name() {
     let out = t.bald(&["-m", "shlelf_linux", "ifunc.o", "-o", "ifunc"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && err.contains("ifunc"), "{err}");
-    // A relaxation-era branch relocation outside mold's set.
+    // Relaxation-support branches and markers are valid even without --relax.
     asm(
         "branch",
         "\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_SH_IND12W, other\n\tbra 0f\n\tnop\n\
          0:\trts\n\tnop\n\t.globl other\nother:\n\trts\n\tnop\n",
     );
     let out = t.bald(&["-m", "shlelf_linux", "branch.o", "-o", "branch"]);
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("R_SH_IND12W is not supported"), "{err}");
-    // `-mrelax`'s markers are named too, as readelf names them.
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     asm("code", "\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_SH_CODE, 0\n\trts\n\tnop\n");
     let out = t.bald(&["-m", "shlelf_linux", "code.o", "-o", "code"]);
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("R_SH_CODE is not supported"), "{err}");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     // A big-endian emulation is not this target.
     let out = t.bald(&["-m", "shelf_linux", "-r", "branch.o", "-o", "big.o"]);
     assert!(!out.status.success());

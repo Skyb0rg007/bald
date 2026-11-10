@@ -394,3 +394,62 @@ fn lld_nobits_to_loaded_keeps_rw_load_and_matches_header_prediction() {
         }
     }
 }
+
+#[test]
+fn insert_reflow_keeps_headers_for_page_aligned_code_and_low_nobits() {
+    for lld in [false, true] {
+        for rosegment in [false, true] {
+            for nobits in [false, true] {
+                let script = bald_script_parse::parse_linking_for(
+                    "SECTIONS { .w : { LONG(7) } } INSERT AFTER .data;",
+                    None,
+                    false,
+                    lld,
+                )
+                .unwrap()
+                .sections
+                .unwrap();
+                let mut outputs = [output(b".text", 0x500000, 6), output(b".bss", 0x300000, 3)];
+                if nobits {
+                    outputs[1].sh_type = 8;
+                } else {
+                    outputs[1].addr = 0x600000;
+                    outputs[1].lma = Lma::new(0x600000);
+                }
+                let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+                let headers = 288;
+                let laid = layout(
+                    &mut outputs,
+                    &order,
+                    headers,
+                    0x400000,
+                    SegmentPolicy {
+                        anchors: &[],
+                        header_reserve: (0, 0),
+                        physical: &[],
+                        headerless: false,
+                        page: 4096,
+                        rules: SegmentRules {
+                            separate_code: rosegment,
+                            lld: LldSegments::when(lld, rosegment, None),
+                            paging: Paging::Demand,
+                        },
+                        load_headers: true,
+                        script: &script,
+                        regions: &[],
+                        assigned_regions: &[],
+                        relro_padding: None,
+                    },
+                )
+                .unwrap();
+                let mapped = laid
+                    .segments
+                    .iter()
+                    .find(|s| s.offset == 0 && s.filesz >= headers)
+                    .unwrap_or_else(|| panic!("headers unmapped: lld={lld} rosegment={rosegment} nobits={nobits}"));
+                assert!(mapped.memsz >= headers);
+                assert_eq!(mapped.vaddr, if nobits { 0x2ff000 } else { 0x4ff000 });
+            }
+        }
+    }
+}

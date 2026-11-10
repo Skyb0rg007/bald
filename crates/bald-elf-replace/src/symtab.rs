@@ -19,11 +19,15 @@ pub fn rewrite(
     let table = image.symtab.ok_or("the image has no symbol table")?;
     let section = image.elf.sections[table];
     let old = image.elf.symbols(table).ok_or("the image's symbols are malformed")?;
-    let mut strtab = image
+    let strings = image
         .elf
         .bytes(usize::try_from(section.link).map_err(|_| "bad .strtab")?)
-        .ok_or("the image's .strtab is malformed")?
-        .to_vec();
+        .ok_or("the image's .strtab is malformed")?;
+    // Sized once, with room for the changed objects' names: a debug image's
+    // tables are hundreds of megabytes, and growing them copied them again.
+    let added: usize = (objects.iter()).map(|(object, _)| object.elf.data.len() / 8).sum();
+    let mut strtab = Vec::with_capacity(strings.len() + added + (64 << 10));
+    strtab.extend_from_slice(strings);
     let first_global = usize::try_from(section.info).map_err(|_| "bad .symtab")?;
     let replaced_spans = replaced(objects, false);
     let in_old = |address: u64| replaced_spans.contains(address);
@@ -69,8 +73,8 @@ pub fn rewrite(
             }
     };
     let section_of = headers::section_of(image, state);
-    let mut locals: Vec<Symbol> = Vec::new();
-    let mut globals: Vec<Symbol> = Vec::new();
+    let mut locals: Vec<Symbol> = Vec::with_capacity(old.len());
+    let mut globals: Vec<Symbol> = Vec::with_capacity(old.len());
     for (i, symbol) in old.iter().enumerate().skip(1) {
         if replaced(symbol) {
             continue;
@@ -170,7 +174,8 @@ pub fn rewrite(
         }
     }
     let first = u32::try_from(locals.len() + 1).map_err(|_| "too many symbols")?;
-    let mut symtab = Symbol::default().encode().to_vec();
+    let mut symtab = Vec::with_capacity((1 + locals.len() + globals.len()) * Symbol::default().encode().len());
+    symtab.extend_from_slice(&Symbol::default().encode());
     for symbol in locals.iter().chain(&globals) {
         symtab.extend_from_slice(&symbol.encode());
     }

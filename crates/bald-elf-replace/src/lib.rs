@@ -33,13 +33,13 @@ fn cursor(area: Area) -> Cursor {
     Cursor { next: area.vaddr + area.used, end: area.end() }
 }
 pub fn patch(
-    data: &[u8],
+    image: &Image<'_>,
     state: Option<State>,
     changed: &[Changed<'_>],
     options: &Options<'_>,
     generation: [u8; 16],
 ) -> Result<Patched, String> {
-    let image = Image::parse(data)?;
+    let data = image.elf.data;
     if image.elf.header.machine != EM_X86_64 {
         return Err("only x86-64 images are re-placed".into());
     }
@@ -63,7 +63,7 @@ pub fn patch(
     if first && image.spare_segments().len() < 3 {
         return Err("the image has no spare program headers".into());
     }
-    let mut state = state.unwrap_or_else(|| layout::first(&image, generation, data.len() as u64));
+    let mut state = state.unwrap_or_else(|| layout::first(image, generation, data.len() as u64));
     let mut areas = Areas { code: cursor(state.code), rodata: cursor(state.rodata), data: cursor(state.data) };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     let dead_reloc = options.dead_reloc;
@@ -74,15 +74,15 @@ pub fn patch(
         lld: options.lld,
         unused: options.unused.clone(),
     };
-    let plan = bald_elf_replace_plan::plan(&image, &objects, &mut areas, &options)?;
+    let plan = bald_elf_replace_plan::plan(image, &objects, &mut areas, &options)?;
     let mut writes = Writes::default();
-    let applied = apply::apply(&image, &state, &objects, &plan, &areas, &options, &mut writes)?;
+    let applied = apply::apply(image, &state, &objects, &plan, &areas, &options, &mut writes)?;
     state.code.used = areas.code.next - state.code.vaddr;
     state.rodata.used = areas.rodata.next - state.rodata.vaddr;
     state.data.used = areas.data.next - state.data.vaddr;
-    let tables = tables::rewrite(&image, &mut state, first, &objects, &plan, &applied, &mut writes)?;
+    let tables = tables::rewrite(image, &mut state, first, &objects, &plan, &applied, &mut writes)?;
     let debug = bald_elf_replace_debug::rewrite::rewrite(
-        &image,
+        image,
         &mut state,
         &objects,
         &plan,
@@ -90,8 +90,8 @@ pub fn patch(
         options.lld,
         dead_reloc,
     )?;
-    let symbols = symtab::rewrite(&image, &state, &objects, &plan, &tables)?;
-    let headers = headers::rewrite(&image, &mut state, first, &tables, symbols, &mut writes)?;
+    let symbols = symtab::rewrite(image, &state, &objects, &plan, &tables)?;
+    let headers = headers::rewrite(image, &mut state, first, &tables, symbols, &mut writes)?;
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
         state.objects.retain(|object| object.key != changed.key);
         state.objects.push(apply::record(changed, &plan, k, debug));

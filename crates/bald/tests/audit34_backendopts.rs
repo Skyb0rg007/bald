@@ -451,9 +451,10 @@ fn a34_backendopts_03_sh4_mrelax_objects_link_and_run() {
     let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
     std::fs::write(case.path("a.o"), bytes).unwrap();
     let mut failures = Vec::new();
-    for flags in [&[][..], &["--relax"][..]] {
+    case.link(&["-r", "a.o", "-o", "partial.o"]);
+    for (flags, object) in [(&[][..], "a.o"), (&["--relax"][..], "a.o"), (&[][..], "partial.o")] {
         let mut args = flags.to_vec();
-        args.extend(["a.o", "-o", "a.out"]);
+        args.extend([object, "-o", "a.out"]);
         let out =
             Command::new(case.path("ld")).args(&args).current_dir(&case.dir).env("BALD_CACHE", "0").output().unwrap();
         if !out.status.success() {

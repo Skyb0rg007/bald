@@ -258,12 +258,17 @@ pub fn run(
     }
     let parsed = bald_elf_replace_image::Image::parse(image)?;
     let named = changed.len();
-    let (changed, mut unused) = complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables)?;
-    bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
-    complete::transitions(&parsed, &changed, &shelf, &tables)?;
-    unused.retain(|name| !attempt.required.contains(name));
+    // Before the unchanged inputs are read: a full link is the answer.
     if let Some(policy) = &attempt.exports {
         policy.unchanged(&parsed, &changed)?;
+    }
+    let (changed, mut unused) = complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables)?;
+    bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
+    let bounds_unused =
+        complete::transitions(&parsed, &changed, &shelf, &tables, state.as_ref().is_some_and(|s| s.bounds_unused))?;
+    unused.retain(|name| !attempt.required.contains(name));
+    if let Some(policy) = attempt.exports.as_ref().filter(|_| changed.len() > named) {
+        policy.unchanged(&parsed, &changed[named..])?;
     }
     timer.phase("replace-scan");
     if attempt.stats {
@@ -281,7 +286,7 @@ pub fn run(
     }
     let options =
         Options { gc: attempt.gc, relax: attempt.relax, lld: attempt.lld, dead_reloc: &attempt.dead_reloc, unused };
-    let mut patched = bald_elf_replace::patch(image, state.clone(), &changed, &options, loaded.generation)?;
+    let mut patched = bald_elf_replace::patch(&parsed, state.clone(), &changed, &options, loaded.generation)?;
     if !attempt.lld {
         let ctf_inputs: Vec<_> = changed.iter().map(|input| (input.key.as_str(), input.object.elf.data)).collect();
         bald_elf_ctf::relink::replace(context, &parsed.elf, &ctf_inputs, &mut patched)
@@ -334,6 +339,7 @@ pub fn run(
     timer.phase("replace-write");
     commit(cache, &attempt.changes, &dirty);
     let mut state = patched.state;
+    state.bounds_unused = bounds_unused;
     remember(&mut state, verified);
     save_state(cache_path, &state);
     bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);

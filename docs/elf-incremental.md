@@ -20,6 +20,12 @@ image. After a re-placing patch only the re-placing patch applies until the
 next full link: the in-place patch's records describe the image as the full
 link wrote it.
 
+A link that exports by policy (`--export-dynamic`, a dynamic list,
+`--export-dynamic-symbol`) is re-placed while the policy exports nothing new:
+names the image already defines stay exported or not, as they were. A changed
+or pulled-in object that defines a global the image lacks, which the policy
+would export, links in full.
+
 Re-placement requires a complete global symbol table: links using
 `--retain-symbols-file` fall back to a full link when in-place patching fails.
 GC images containing link-order sections or allocated identifier-named tables
@@ -49,8 +55,12 @@ never touched, so every address they use stays valid.
 
 The full link also leaves room in the file after each debug section: half
 its size plus 64 KiB, as a hole. A patch appends to a debug section there
-while it fits, rather than moving it. A reused output's room is punched out
-rather than written with zeros.
+while it fits, rather than moving it. A full link that reuses its output
+clears only what the file system says the room holds (what a patch appended,
+or pages an earlier link prepared): a hole reads as the zeros wanted, and
+punching the room out again flushed and unmapped every prepared page of it
+on one thread. The build ID digests whole chunks of room as zeros without
+reading them.
 
 ## The rule that keeps it local
 
@@ -141,7 +151,22 @@ rather than written with zeros.
   has, does not describe them.
 * **Section headers** are rewritten at the end of the file, with entries for
   the patch segments' contents.
-* **The build ID** is recomputed over the finished file.
+* **The build ID** is brought up to date from the chunk digests a full link
+  leaves in `<cache>.build-id` (128 bytes per MiB of output): only the chunks
+  a patch wrote are digested again, and the room a first patch adds counts as
+  the zeros it is. The in-place patch does the same. Without a record that
+  finishes to the ID the image carries, the whole file is digested and the
+  record made.
+
+## What a patch reads
+
+A patch reads the image's symbol table and the changed objects. It reads the
+unchanged inputs' symbol tables only to answer a question about them: whether
+anything still uses a name that goes, what provides a name that comes, and,
+once after each full link, whether any object uses one of the image's bound
+symbols (`_end`, `_edata` and the like), whose values a patch does not move.
+The state remembers that answer; later patches check only the objects they
+change.
 
 The state a patch leaves (`<cache>.elf-replace`) names the re-placed objects'
 current placements and the moved tables' locations. It names its cache

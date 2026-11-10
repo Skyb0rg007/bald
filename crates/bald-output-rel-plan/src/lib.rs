@@ -3,8 +3,8 @@ use bald_elf_abi::labels::assembler_local;
 use bald_elf_abi::{Rela, Sym};
 use bald_elf_ppc32::R_PPC_PLTREL24;
 use bald_elf_types::{
-    EM_LOONGARCH, EM_PPC, EM_RISCV, R_X86_64_NONE, SHF_ALLOC, SHF_GROUP, SHN_ABS, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX,
-    SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_OBJECT, STT_SECTION,
+    EM_LOONGARCH, EM_PPC, EM_RISCV, EM_SH, R_X86_64_NONE, SHF_ALLOC, SHF_GROUP, SHN_ABS, SHN_LORESERVE, SHN_UNDEF,
+    SHN_XINDEX, SHT_GROUP, STB_GLOBAL, STB_WEAK, STT_FILE, STT_OBJECT, STT_SECTION,
 };
 use bald_error::implementation::integer_context as integer;
 use bald_input_storage::LinkStorage;
@@ -743,7 +743,12 @@ pub fn plan<'link>(
                 if deletions.section(input_id).is_some_and(|ranges| ranges.erased(rela.r_offset)) {
                     continue;
                 }
-                if rela.rtype() != R_X86_64_NONE && rela.r_offset >= input_size {
+                // SH relaxation markers describe boundaries, including the
+                // end of a section; they do not name a field to write there.
+                let end_marker = obj.e_machine == EM_SH
+                    && bald_elf_sh4::relaxation_marker(rela.rtype())
+                    && rela.r_offset == input_size;
+                if rela.rtype() != R_X86_64_NONE && rela.r_offset >= input_size && !end_marker {
                     bail!(
                         "{}: relocation offset {:#x} is outside section {} of size {:#x}",
                         obj.name,

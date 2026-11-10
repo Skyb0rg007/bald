@@ -422,6 +422,10 @@ fn widen_in<'link, const BE: bool, const DEDUP: bool>(
                             let at = r_offset as usize;
                             let word = target.get(at..at.saturating_add(4));
                             word.map_or(0, |b| i64::from(get32::<BE>(b) as i32))
+                        } else if rtype == bald_elf_sh4::R_SH_IND12W {
+                            // Unlike SH's word relocations, a relaxable branch
+                            // carries its target offset in the RELA addend.
+                            u32_at::<BE>(e, 8)? as i32 as i64
                         } else {
                             0
                         }

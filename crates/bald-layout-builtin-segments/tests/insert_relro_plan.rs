@@ -97,6 +97,16 @@ fn gnu_insert_relro_matches_target_default_script_boundaries() {
         (Arch::Arm, true, ".data", false, true),
         (Arch::X86_64, false, ".got", true, true),
         (Arch::X86_64, true, ".data", false, true),
+        (Arch::Ppc64, false, ".got", true, true),
+        (Arch::Ppc64, true, ".got", true, true),
+        (Arch::Ppc64, true, ".data", false, false),
+        (Arch::Ppc64V1, true, ".data", false, false),
+        (Arch::Sh4, false, ".dynamic", true, true),
+        (Arch::Sh4, true, ".dynamic", true, true),
+        (Arch::Sh4, true, ".got", false, false),
+        (Arch::M68k, false, ".got", false, true),
+        (Arch::M68k, false, ".got", true, false),
+        (Arch::M68k, true, ".got", true, true),
     ] {
         let script = Sections::from_parsed(
             vec![Command::Output(Box::new(bald_script_sections::OutputSection {
@@ -115,4 +125,26 @@ fn gnu_insert_relro_matches_target_default_script_boundaries() {
             "{arch:?} now={now} {anchor} after={after}"
         );
     }
+}
+
+#[test]
+fn eager_flags_keep_ppc64_and_sh4_lazy_slots_outside_insert_relro() {
+    let mut outputs = [output(b".text", None), output(b".w", NonZeroU32::new(1))];
+    outputs[1].inputs.set_lazy_binding_slots(true);
+    let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+    let script = Sections::from_parsed(
+        vec![Command::Output(Box::new(bald_script_sections::OutputSection {
+            name: ".w".into(),
+            ..Default::default()
+        }))],
+        vec![],
+        vec![Insert { start: 0, end: 1, section: ".data.rel.ro".into(), after: true }],
+        vec![],
+        vec![],
+        vec![],
+    );
+    for arch in [Arch::Ppc64, Arch::Ppc64V1, Arch::Sh4] {
+        assert!(!has_relro(&outputs, &order, true, (false, Some(&script), arch)), "{arch:?}");
+    }
+    assert!(has_relro(&outputs, &order, true, (false, Some(&script), Arch::X86_64)));
 }

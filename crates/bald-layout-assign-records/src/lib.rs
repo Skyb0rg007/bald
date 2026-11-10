@@ -3,8 +3,6 @@
 //! assignments, defined at the copies a large COPY table placed, sized 0
 //! for `--defsym` aliases and localized by a version script.
 
-pub mod order;
-
 use bald_elf_abi::Sym;
 use bald_elf_types::{SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_TLS};
 use bald_got_types::GotTarget;
@@ -628,5 +626,17 @@ pub fn claim_veneers<'link>(
     if !indices.is_empty() {
         let kept: Vec<u32> = indices.iter().zip(&keep).filter_map(|(&index, &keep)| keep.then_some(index)).collect();
         *indices = storage.retain(kept).as_slice();
+    }
+}
+
+pub fn ordered_records<'a, T: Copy + Send + Sync>(
+    records: &'a [Option<T>],
+    indices: &[usize],
+) -> std::borrow::Cow<'a, [Option<T>]> {
+    use rayon::prelude::*;
+    if indices.is_empty() {
+        std::borrow::Cow::Borrowed(records)
+    } else {
+        std::borrow::Cow::Owned(indices.par_iter().with_min_len(4096).map(|&i| records[i]).collect())
     }
 }

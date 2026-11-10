@@ -1,3 +1,4 @@
+mod order;
 mod registers;
 use anyhow::{Context as _, Result};
 use bald_args_diagnostics::Diagnostics;
@@ -657,7 +658,7 @@ pub fn assign_addresses<'link>(
                     let visibility = |symbol, local| symtab_visibility(symbol, $lld, local);
                     match &global_records {
                         GlobalRecords::General(records) => compact_global_records(
-                            &order::records(records, &global_order),
+                            &bald_layout_assign_records::ordered_records(records, &global_order),
                             prep.record_origins,
                             |record| local_record(&record.symbol, record.name),
                             |record, is_local| {
@@ -679,7 +680,7 @@ pub fn assign_addresses<'link>(
                             },
                         ),
                         GlobalRecords::Fast(records) => compact_global_records(
-                            &order::records(records, &global_order),
+                            &bald_layout_assign_records::ordered_records(records, &global_order),
                             false,
                             |record| local_record(&record.symbol, record.name),
                             |r, local| (symtab_record(visibility(r.symbol, local), r.name, local, false), None),

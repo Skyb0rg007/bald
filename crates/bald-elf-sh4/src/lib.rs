@@ -4,11 +4,22 @@
 //! addend in the relocated word and leave `r_addend` zero, and GNU ld and
 //! mold both read it from there. Dynamic relocations follow the ordinary
 //! RELA convention. Only the types listed in [`addend_in_place`] carry such an
-//! addend; for every other type the addend is zero, whatever `r_addend` says.
+//! addend. Relaxable `R_SH_IND12W` branches use the explicit RELA addend;
+//! the other relaxation-support instructions keep their displacement in place.
 
 pub const R_SH_NONE: u32 = 0;
 pub const R_SH_DIR32: u32 = 1;
 pub const R_SH_REL32: u32 = 2;
+pub const R_SH_DIR8WPN: u32 = 3;
+pub const R_SH_IND12W: u32 = 4;
+pub const R_SH_DIR8WPL: u32 = 5;
+pub const R_SH_DIR8WPZ: u32 = 6;
+
+/// Assembler bookkeeping for optional relaxation; with unchanged code these
+/// relocations have no effect (including SWITCH table adjustment markers).
+pub const fn relaxation_marker(rtype: u32) -> bool {
+    matches!(rtype, 22..=32)
+}
 pub const R_SH_TLS_GD_32: u32 = 144;
 pub const R_SH_TLS_LD_32: u32 = 145;
 pub const R_SH_TLS_LDO_32: u32 = 146;

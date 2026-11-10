@@ -1028,6 +1028,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-cache-io",
  "bald-output-digest",
+ "bald-rayon",
  "tempfile",
 ]
 
@@ -11084,6 +11085,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-byteorder",
  "bald-elf-partial-align",
+ "bald-elf-sh4",
  "bald-elf-types",
  "bald-error",
  "bald-input-cache-state",
@@ -11191,6 +11193,7 @@ dependencies = [
  "bald-elf-partial-align",
  "bald-elf-partial-reuse",
  "bald-elf-ppc32",
+ "bald-elf-sh4",
  "bald-elf-types",
  "bald-error",
  "bald-icf-relocations",

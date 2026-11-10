@@ -85,7 +85,8 @@ pub fn default_anchor(arch: Arch, name: &[u8]) -> bool {
         b".ARM.extab" | b".ARM.exidx" | b".gnu.sgstubs" => arch.is_arm(),
         b".ARM.attributes" | b".note.gnu.arm.ident" => arch.is_arm() || arch.is_aarch64(),
         b".fixup" | b".got1" | b".got2" => arch == Arch::Ppc32,
-        b".toc" | b".toc1" | b".tocbss" | b".opd" | b".branch_lt" => ppc && arch != Arch::Ppc32,
+        b".branch_lt" => ppc,
+        b".toc" | b".toc1" | b".tocbss" | b".opd" => ppc && arch != Arch::Ppc32,
         b".iplt" => {
             ppc || arch.is_arm() || arch.is_sh4() || arch.is_loongarch() || matches!(arch, Arch::Sparc64 | Arch::M68k)
         }
@@ -231,18 +232,31 @@ pub fn default_order(name: &[u8], flags: u64, sh_type: u32) -> u16 {
     bald_gnu_default_order::default_order(name, flags, sh_type)
 }
 
+/// Whether eager binding moves this target's default RELRO cutoff.
+#[inline]
+pub fn relro_now(arch: Arch, now: bool) -> bool {
+    now && !arch.is_ppc64() && !arch.is_sh4()
+}
+
 /// GNU's RELRO cutoff among default INSERT statements. SPARC ends before
 /// .got when lazy and after .got when eager, ahead of its writable PLT/data.
 #[inline]
 pub fn relro_position(arch: Arch, now: bool, (rank, after): (u16, bool)) -> bool {
+    let now = relro_now(arch, now);
     if arch == Arch::Sparc64 {
         return rank >= DATA_START_ORDER && (rank < GOT_ORDER || rank == GOT_ORDER && (now || !after));
     }
-    let limit = if now { DATA_ORDER } else { GOT_ORDER };
+    let limit = if arch.is_sh4() {
+        default_order(b".dynamic", 0, 0)
+    } else if now {
+        DATA_ORDER
+    } else {
+        GOT_ORDER
+    };
     rank >= DATA_START_ORDER
         && (rank < limit
-            || rank == limit && (!now && !arch.is_arm() || !after)
-            || !now && !after && rank == default_order(b".got.plt", 0, 0))
+            || rank == limit && (!now && !matches!(arch, Arch::Arm | Arch::ArmBe | Arch::M68k) || !after)
+            || !now && !arch.is_ppc64() && !arch.is_sh4() && !after && rank == default_order(b".got.plt", 0, 0))
 }
 
 pub fn duplicate_unwind(name: &[u8]) -> bool {

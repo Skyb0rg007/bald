@@ -351,7 +351,7 @@ pub(super) fn assign(
             let unused_phdrs =
                 if reserve_headers { (headers - ehdr_size(input.arch)) / phdr_size(input.arch) - phnum } else { 0 };
             return Ok(AssignedAddresses {
-                headers_addr: (base != input.base).then_some(base),
+                headers_addr: laid.segments.iter().find(|s| s.offset == 0 && s.filesz >= headers).map(|s| s.vaddr),
                 adjusted_phnum: Some(phnum + unused_phdrs),
                 unused_phdrs,
                 segments: laid.segments,
