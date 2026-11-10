@@ -40,7 +40,21 @@ Tests: `crates/bald/tests/audit34_insertrun.rs` (all run the program).
 | A34-INSERTRUN-06 | ld.lld mode `--eh-frame-hdr`: when `.eh_frame` holds no FDE (only crtend's terminator, as in ARM C programs unwinding through `.ARM.exidx`) bald writes no `.eh_frame_hdr`, so `INSERT AFTER/BEFORE .eh_frame_hdr` is refused ("not found"); LLD 23 always emits the 12-byte header, links, and the program exits 7 (GNU omits it too; GNU mode is right) | D (valid link refused) | ld.lld-mode `.eh_frame_hdr` creation; `crates/bald-layout-insert-contract/src/lib.rs` `lld_synthetic` | `a34_insertrun_06_lld_insert_after_eh_frame_hdr_without_fdes_links` | failing |
 | A34-INSERTRUN-07 | GNU mode ARM `-static` (lazy script): `SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got;` ends up inside PT_GNU_RELRO (bald's static ARM RELRO covers `.got` and what follows it), so storing into `.w` segfaults; GNU ld 2.44's ARM script ends RELRO before `.got`, the glibc program prints `13` under qemu-arm (dynamic links and `-z now` agree with GNU). The test checks the RELRO page range on an assembler-only program | A (crash) | GNU-mode ARM static RELRO end (`crates/bald-layout-builtin-segments`, INSERT RELRO end in `crates/bald-layout-assign-addresses/src/insert.rs`) | `a34_insertrun_07_gnu_arm_static_insert_after_got_stays_writable` | failing |
 
+About 3,000 random cases (six targets, both personalities) were run, plus
+a C++ matrix on x86-64 (exceptions thrown and caught in an `INSERT`ed code
+section placed at 15 anchors, with `.gcc_except_table` moved by a second
+fragment, PIE/non-PIE/static/static-PIE): bald matched both references
+there except for A34-INSERTRUN-01's `INSERT BEFORE .interp`.
+
 Not counted:
+- GNU-mode "INSERT addresses and program headers do not settle" for TLS
+  fragments with data commands and inner `ALIGN` (`INSERT BEFORE .tbss` /
+  `AFTER .tdata`, PIE and non-PIE, `-z now`, `-z separate-code`, all six
+  targets): further cases of the A34-SCRIPTRUN-04/-05 settle loop.
+- ld.lld-mode `-static` crashes with an explicit `-z separate-code` or
+  `-z noseparate-code` and over-aligned TLS sections: A34-SCRIPTRUN-02.
+- GNU ld 2.44's own output crashes when C++ code is `INSERT`ed AFTER
+  `.init_array` or BEFORE `.data` (bald's and LLD's run).
 - Probable repro of A34-SCRIPTRUN-06 (ld.lld-mode static INSERT reflow
   leaves TLS NOBITS addresses stale): `SECTIONS { .i3 : { . += 16;
   KEEP(*(.tb3)) } .i4 : { . = ALIGN(64); KEEP(*(.tb4)) } } INSERT AFTER
