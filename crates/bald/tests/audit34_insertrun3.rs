@@ -288,31 +288,36 @@ fn a34_insertrun3_03_gnu_ppc32_insert_at_branch_lt_links() {
 
 /// Severity: crash (category A: the program faults before `main`).
 ///
-/// Reference rule: in LLD `--section-start=NAME=ADDR` overrides the address
-/// expression of a script description of NAME and moves only that section;
-/// the ELF and program headers stay at the image base in the first PT_LOAD
-/// (with PT_PHDR), where `__ehdr_start` and static glibc's `_dl_aux_init`
-/// (and ld.so, through PT_PHDR) find them. LLD 23.1.1 links `SECTIONS {
-/// .ro1 0x7000000 : { *(.ro1) } } INSERT AFTER .text;` (or `.ro1 ALIGN(16)
-/// :`) with `--section-start=.ro1=0x7000000`, `-static` or `-pie`, and the
-/// program below, which reads the ELF magic through `__ehdr_start`, exits 0.
+/// Reference rule: an `INSERT` script keeps LLD's default layout, which
+/// allocates the ELF and program headers at the image base in the first
+/// PT_LOAD (with PT_PHDR), where `__ehdr_start` and static glibc's
+/// `_dl_aux_init` (and ld.so, through PT_PHDR) find them; an address
+/// expression on an inserted description (`.pl ALIGN(64) :`, `.ro1
+/// 0x7000000 :`) moves only that section, and `--section-start=NAME=ADDR`
+/// overrides it. LLD 23.1.1 links each case below and the program, which
+/// reads the ELF magic through `__ehdr_start`, exits 0.
 ///
-/// Repro: bald as `ld.lld` starts the image at 0x7000000 with `.ro1` and
-/// leaves the headers out of every PT_LOAD (first PT_LOAD at file offset
-/// 0x1000, no PT_PHDR); `__ehdr_start` stays 0x200000 (unmapped), so the
-/// program segfaults. glibc programs crash in `_dl_aux_init` (static) or in
-/// ld.so (`-pie`, non-PIE `-z now`): seen with `.pl1 ALIGN(4096) : { ... }
-/// INSERT AFTER .data` + `--section-start=.pl1=0x6100000`. Without the
-/// address expression, or without `--section-start`, bald keeps the headers
-/// mapped. GNU mode is right.
+/// Repro: bald as `ld.lld`: (1) `-static`, `SECTIONS { .pl ALIGN(64) : {
+/// *(.pl) } } INSERT AFTER .data;` (also `ALIGN(8)`, `.pl . :`, `.pl
+/// 0x5000000 :`, `INSERT BEFORE .bss`; x86-64 and AArch64): the headers'
+/// own read-only PT_LOAD and PT_PHDR disappear (first PT_LOAD at file offset
+/// 0x1000), `__ehdr_start` (0x200000) is unmapped and the program
+/// segfaults; `.pl : ALIGN(64)` (no address expression) keeps them.
+/// (2) `.ro1 0x7000000 :` / `.ro1 ALIGN(16) :` `INSERT AFTER .text` with
+/// `--section-start=.ro1=0x7000000`, `-static` and `-pie`: the image starts
+/// at 0x7000000 with `.ro1` and the headers are in no PT_LOAD. glibc C
+/// programs whose first section is read-only survive (1) but crash in (2) in
+/// `_dl_aux_init` (static) or in ld.so (`-pie`, non-PIE): seen as `.pl1
+/// ALIGN(4096) : { ... } INSERT AFTER .data` with
+/// `--section-start=.pl1=0x6100000`, and `.pl0 ALIGN(64)` fragments with
+/// `-Tdata=0x2000000`. GNU mode is right.
 ///
-/// Offender: ld.lld-mode INSERT address replay with a `--section-start`
-/// override of an addressed inserted description
-/// (`crates/bald-layout-assign-addresses/src/insert.rs` `assign` /
-/// `crates/bald-layout-builtin-segments/src/lib.rs` `layout_reusing`, the
-/// first placed section taking the image start).
+/// Offender: ld.lld-mode INSERT address replay of addressed inserted
+/// descriptions (`crates/bald-layout-assign-addresses/src/insert.rs` `assign`,
+/// `split_addresses`; `crates/bald-layout-builtin-segments/src/lib.rs`
+/// `layout_reusing`, header placement once a placed address exists).
 #[test]
-fn a34_insertrun3_04_lld_insert_address_with_section_start_keeps_headers_mapped() {
+fn a34_insertrun3_04_lld_addressed_insert_section_keeps_headers_mapped() {
     if !have(&["llvm-mc"]) {
         return;
     }
@@ -322,19 +327,27 @@ fn a34_insertrun3_04_lld_insert_address_with_section_start_keeps_headers_mapped(
         "x86_64-linux-gnu",
         "e",
         ".globl _start\n.text\n_start:\n movl __ehdr_start(%rip), %edi\n movl ro1(%rip), %eax\n addl %eax, %edi\n\
-         subl $0x464c4586, %edi\n movl $60, %eax\n syscall\n.section .ro1,\"a\"\n.globl ro1\nro1: .long 7\n",
+         subl $0x464c4586, %edi\n movl $60, %eax\n syscall\n.section .ro1,\"a\"\n.globl ro1\nro1: .long 7\n\
+         .data\n.long 3\n.section .pl,\"aw\"\n.long 4\n",
     );
+    std::fs::write(dir.join("pl.ld"), "SECTIONS { .pl ALIGN(64) : { *(.pl) } } INSERT AFTER .data;\n").unwrap();
     std::fs::write(dir.join("abs.ld"), "SECTIONS { .ro1 0x7000000 : { *(.ro1) } } INSERT AFTER .text;\n").unwrap();
     std::fs::write(dir.join("align.ld"), "SECTIONS { .ro1 ALIGN(16) : { *(.ro1) } } INSERT AFTER .text;\n").unwrap();
+    let o = obj.to_str().unwrap();
+    let start = "--section-start=.ro1=0x7000000";
+    let cases: [&[&str]; 5] = [
+        &["-static", o, "-T", "pl.ld"],
+        &["-static", o, "-T", "abs.ld", start],
+        &["-pie", o, "-T", "abs.ld", start],
+        &["-static", o, "-T", "align.ld", start],
+        &["-pie", o, "-T", "align.ld", start],
+    ];
     let mut failures = Vec::new();
-    for script in ["abs.ld", "align.ld"] {
-        for mode in ["-static", "-pie"] {
-            let args = [mode, obj.to_str().unwrap(), "-T", script, "--section-start=.ro1=0x7000000"];
-            let image = link(&dir, "ld.lld", "e.out", &args).unwrap();
-            let code = Command::new(&image).output().unwrap().status.code();
-            if code != Some(0) {
-                failures.push(format!("{args:?}: exit {code:?} (LLD 23 exits 0)"));
-            }
+    for args in cases {
+        let image = link(&dir, "ld.lld", "e.out", args).unwrap();
+        let code = Command::new(&image).output().unwrap().status.code();
+        if code != Some(0) {
+            failures.push(format!("{args:?}: exit {code:?} (LLD 23 exits 0)"));
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
