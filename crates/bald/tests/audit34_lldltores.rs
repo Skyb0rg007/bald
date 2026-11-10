@@ -340,3 +340,54 @@ fn lld_member_extracted_after_lto_keeps_its_weak_definition_of_an_internalized_i
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Severity: runtime. Input: compiler-generated (round-18 LLDLTORES
+/// generator, x86_64 seed 131341: an `-flto` object defining a `--wrap`
+/// wrapper that nothing calls, linked against an `--as-needed` library that
+/// defines the wrapped function; reduced to C).
+///
+/// `i1.o` (bitcode) defines `__wrap_s0`, which calls `__real_s0`; nothing
+/// calls `s0` or `__wrap_s0`, `libd.so` defines `s0` and has a constructor
+/// printing `libd loaded`. LLD 23 decides `--as-needed` for bitcode
+/// references by what the LTO output still references: LTO drops the unused
+/// `__wrap_s0`, so `i1.o m.o --as-needed libd.so --wrap=s0` records no
+/// `DT_NEEDED libd.so` and prints only `main` (LLD 18 agrees, full and
+/// thin LTO). With a native `i1.o` the wrapper's reference is real and all
+/// linkers load the library; without `--wrap` an unused IR call to a
+/// library function does not keep it, in bald as well.
+///
+/// bald keeps `libd.so` for the bitcode `__real_s0` reference: the program
+/// prints `libd loaded` before `main` (the library's constructors run and
+/// weak references to its symbols would bind). Likely: the `--wrap` rename
+/// of IR references (crates/bald-lto-wrap) turns `__real_s0` into a demand
+/// on `s0` that the ld.lld `--as-needed` selection
+/// (crates/bald-layout-dyn-select) counts before LTO, unlike other IR
+/// references.
+#[test]
+fn lld_unused_bitcode_real_reference_does_not_keep_an_as_needed_library() {
+    if !tools(&["clang"]) {
+        return;
+    }
+    let dir = scratch("wrap-as-needed");
+    shared(
+        &dir,
+        "d",
+        "#include <stdio.h>\n__attribute__((constructor)) static void c(void) { puts(\"libd loaded\"); }\n\
+         long s0(void) { return 7000; }\n",
+    );
+    compile(&dir, "m", "#include <stdio.h>\nint main(void) { puts(\"main\"); return 0; }\n", &[]);
+    let reference = reference_lld_path(Flavor::LdLld);
+    let bald = bald_lld(&dir);
+    for lto in ["-flto", "-flto=thin"] {
+        compile(&dir, "i1", "long __real_s0(void);\nlong __wrap_s0(void) { return __real_s0() + 1; }\n", &[lto]);
+        let args = ["-no-pie", "i1.o", "m.o", "-Wl,--as-needed", "libd.so", "-Wl,--wrap=s0"];
+        let expected = link_and_run(&dir, &reference, &args, "ref").expect("LLD 23 links");
+        assert_eq!(expected, "main\n", "LLD 23 ({lto})");
+        assert_eq!(
+            link_and_run(&dir, &bald, &args, "bald"),
+            Ok(expected),
+            "libd.so must stay out for the dropped bitcode __real_s0 reference ({lto})"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
