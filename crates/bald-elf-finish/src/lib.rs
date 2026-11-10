@@ -419,7 +419,7 @@ pub fn finish_link_expanded<'link>(
     let align_icf = args.elf.linking.ld_lld && post_resolution::icf_needs_alignment(&files, &icf_folds);
     let opts = if common_storage || edit_stabs || align_icf {
         drop(opts);
-        post_resolution::align_icf_members(&mut files, &icf_folds, align_icf);
+        let merge_aligned = post_resolution::align_icf_members(&mut files, &icf_folds, align_icf);
         let edited = edit_stabs && bald_elf_section_edits::stabs::discard(&mut files, &discarded, &resolution)?;
         let added = if common_storage {
             bald_layout_common_storage::materialize_all(
@@ -433,7 +433,10 @@ pub fn finish_link_expanded<'link>(
         } else {
             Vec::new()
         };
-        if edited || !added.is_empty() || align_icf {
+        // Finished binning read the old alignments; a classification
+        // pre-pass did not.
+        let binned = matches!(pre_core, Some(bald_layout_bin_types::PreLayout::Core(_)));
+        if edited || !added.is_empty() || merge_aligned || align_icf && binned {
             pre_core = None;
         }
         for owner in added {
