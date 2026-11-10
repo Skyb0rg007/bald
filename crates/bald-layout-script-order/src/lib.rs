@@ -329,7 +329,7 @@ pub fn order_keys(
 /// INSERT moves its own commands, in turn, as GNU ld applies them.
 pub fn insert_order(
     sc: &Sections,
-    arch: Arch,
+    (arch, separate_code): (Arch, bool),
     outsecs: &[OutputSection],
     order: &mut Vec<OutputSectionId>,
 ) -> anyhow::Result<()> {
@@ -364,7 +364,15 @@ pub fn insert_order(
         if !sc.lld
             && anchor == b".got.plt"
             && sc.z.now
-            && (!sc.z.norelro || !(arch.is_aarch64() || arch.is_riscv() || arch.is_loongarch()))
+            // Targets with a separate `.got.plt` keep it in GNU ld 2.44's
+            // `-z now` scripts only when neither RELRO nor separate code
+            // selects the `.got.plt`-less variant.
+            && (!sc.z.norelro
+                || separate_code
+                || !(arch.is_aarch64()
+                    || arch.is_riscv()
+                    || arch.is_loongarch()
+                    || matches!(arch, Arch::X86_64 | Arch::X86)))
             && !sc.commands().iter().enumerate().any(|(index, command)| {
                 !commands.contains(&index)
                     && matches!(command, Command::Output(output) if output.name.as_bytes() == anchor)
