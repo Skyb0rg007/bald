@@ -1,7 +1,6 @@
 //! Script openings commonly observe one name; avoid hashing that singleton.
 use super::{Facts, Key};
 use rustc_hash::FxHashMap;
-
 #[derive(Default)]
 pub(super) enum FactTable {
     #[default]
@@ -57,11 +56,9 @@ impl FactTable {
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn singleton_promotes_without_losing_read_history_or_key_namespace() {
         let mut facts = FactTable::default();

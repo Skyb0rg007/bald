@@ -552,6 +552,13 @@ pub fn run<'link: 'options, 'options>(
             claimed.iter().flat_map(|file| &file.symbols).map(|s| s.name.as_slice()).chain(reads),
         );
     }
+    if let Some(selection) = &selection
+        && !selection.script_definitions.is_empty()
+    {
+        ir.get_or_insert_with(Default::default)
+            .definitions
+            .extend(selection.script_definitions.iter().cloned().map(|name| (name, 0)));
+    }
     if options.symbols.extraction.ld_lld {
         for name in options.symbols.wrap {
             if claimed

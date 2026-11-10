@@ -561,6 +561,9 @@ impl State {
             .any(|p| p.external.is_some() && !p.expression)
             .then(|| std::mem::take(&mut self.undefined))
     }
+    pub fn is_ready(&self, name: &[u8]) -> bool {
+        self.names.get(name).is_some_and(|key| self.active.contains_key(key))
+    }
     pub fn provided(&self) -> Option<Vec<(Vec<u8>, usize)>> {
         let mut accepted = FxHashMap::default();
         for provider in self.providers.iter().filter(|p| p.accepted) {

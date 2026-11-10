@@ -95,6 +95,7 @@ pub fn select_archive_ir<'link>(
         catalog: None,
         script_positions: None,
         script_provided: selection.script_provided,
+        script_definitions: selection.script_definitions,
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };

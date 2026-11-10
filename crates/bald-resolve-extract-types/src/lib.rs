@@ -304,6 +304,8 @@ pub struct Selection {
     pub script_undefined: Option<Vec<bald_script_name::Name>>,
     /// Accepted GNU openings, published only by the original IR selection.
     pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
+    /// Opening-time ready GNU defaults remain settled through plugin rescans.
+    pub script_definitions: Vec<Vec<u8>>,
     pub live: Vec<bool>,
     pub order: Vec<usize>,
     pub load_order: Option<Vec<u32>>,
@@ -319,6 +321,7 @@ impl Selection {
             load_at: Vec::new(),
             script_undefined: None,
             script_provided: None,
+            script_definitions: Vec::new(),
         }
     }
 }

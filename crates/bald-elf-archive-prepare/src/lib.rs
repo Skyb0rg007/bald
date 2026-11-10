@@ -332,30 +332,38 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     // Eager objects are already parsed. Their edge scan shares the extraction
     // window, whose serial reachability drain would otherwise leave workers
     // idle. Both population adapters expose only their eager object variant.
-    let bald_resolve_extract_types::Selection { live, order, load_order, load_at, script_undefined, script_provided } =
-        if let Some(retained) = retained {
-            replayed = true;
-            why_records = retained.why;
-            bald_resolve_extract_types::Selection {
-                live: retained.live,
-                order: retained.order,
-                load_order: retained.load_order,
-                load_at: retained.load_at,
-                script_undefined: retained.script_undefined,
-                script_provided: retained.script_provided,
-            }
-        } else if let Some(pipeline) = gc_pipeline.as_ref() {
-            rayon::join(select, || {
-                population.units().par_iter().enumerate().for_each(|(idx, unit)| {
-                    if let Some(object) = P::eager_object(unit) {
-                        pipeline.fill(storage, cache, idx, object);
-                    }
-                })
+    let bald_resolve_extract_types::Selection {
+        live,
+        order,
+        load_order,
+        load_at,
+        script_undefined,
+        script_provided,
+        ..
+    } = if let Some(retained) = retained {
+        replayed = true;
+        why_records = retained.why;
+        bald_resolve_extract_types::Selection {
+            live: retained.live,
+            order: retained.order,
+            load_order: retained.load_order,
+            load_at: retained.load_at,
+            script_undefined: retained.script_undefined,
+            script_provided: retained.script_provided,
+            script_definitions: Vec::new(),
+        }
+    } else if let Some(pipeline) = gc_pipeline.as_ref() {
+        rayon::join(select, || {
+            population.units().par_iter().enumerate().for_each(|(idx, unit)| {
+                if let Some(object) = P::eager_object(unit) {
+                    pipeline.fill(storage, cache, idx, object);
+                }
             })
-            .0?
-        } else {
-            select()?
-        };
+        })
+        .0?
+    } else {
+        select()?
+    };
     if let Some(closure) = closure {
         closure.finish(
             &live,

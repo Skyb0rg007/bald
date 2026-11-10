@@ -280,6 +280,7 @@ pub struct ArchiveSelection {
     pub script_positions: Option<Vec<usize>>,
     /// Opening-time GNU script definitions preempt later claimed IR.
     pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
+    pub script_definitions: Vec<Vec<u8>>,
 }
 /// Preserve first-read DSO demand before reconsidering dropped libraries on the plugin rescan.
 pub fn retain_shared(

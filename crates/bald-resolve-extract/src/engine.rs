@@ -689,6 +689,7 @@ where
             return Ok(Selection {
                 script_undefined: chosen.map_walk.finish_script(lazy),
                 script_provided: chosen.map_walk.script_provided(),
+                script_definitions: chosen.map_walk.script_definitions(),
                 live: worklist.live,
                 load_order,
                 order: worklist.order,

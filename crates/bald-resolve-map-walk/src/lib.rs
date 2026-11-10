@@ -81,6 +81,17 @@ impl MapWalk {
     pub fn script_provided(&self) -> Option<Vec<(Vec<u8>, usize)>> {
         self.script.as_ref().and_then(|script| script.provided())
     }
+    pub fn script_definitions(&self) -> Vec<Vec<u8>> {
+        self.script.as_ref().map_or_else(Vec::new, |script| {
+            script
+                .provided()
+                .into_iter()
+                .flatten()
+                .filter(|(name, _)| script.is_ready(name))
+                .map(|(name, _)| name)
+                .collect()
+        })
+    }
     /// Find every name that can ask whether the archive map skipped its
     /// provider. Include unselected members: extraction can reveal a COMMON
     /// after the map has already passed that name's strong definition.

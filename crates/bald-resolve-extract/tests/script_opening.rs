@@ -476,3 +476,57 @@ fn extern_replay_keeps_an_original_ir_definition_settled_after_codegen() {
         }
     }
 }
+
+#[test]
+fn only_opening_time_ready_provides_publish_a_settled_rescan_binding() {
+    use bald_resolve_extract_types::expressions::Provide;
+    let storage = LinkStorage::new();
+    let symbols = [vec![LazySym::StrongUndef(b"xa")], vec![LazySym::StrongDef(b"t0")], vec![LazySym::StrongDef(b"xa")]];
+    let images: Vec<_> = symbols.iter().map(|symbols| script_opening_fixture::image(symbols)).collect();
+    let units: Vec<_> = symbols
+        .iter()
+        .zip(&images)
+        .enumerate()
+        .map(|(index, (symbols, data))| LtoUnit {
+            has_object_only: false,
+            grouped: false.into(),
+            name: "input",
+            archive_name_len: 0,
+            archive_offset: None,
+            rank: 0,
+            data,
+            syms: Some(symbols),
+            meta: &[],
+            lazy: index == 2,
+        })
+        .collect();
+    for at in [1, 2] {
+        let native = materialize_raw(&storage, units.iter().map(RawInput::Lto).collect(), false).unwrap();
+        let definitions = [(b"xa".to_vec(), at, true)];
+        let plan = Plan {
+            provides: vec![Provide {
+                name: "xa".into(),
+                position: at,
+                unconditional: false,
+                reads: vec![Read { name: "t0".into(), position: at, scan_position: at, guard: None }],
+            }],
+            ..Default::default()
+        };
+        let selection = select_live_pipelined(
+            &storage,
+            &native,
+            Roots { definitions: &definitions, expressions: Some(&plan), ..Default::default() },
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(selection.script_provided, Some(vec![(b"xa".to_vec(), at)]));
+        assert_eq!(
+            selection.script_definitions,
+            if at == 2 { vec![b"xa".to_vec()] } else { Vec::new() },
+            "a later RHS leaves an accepted PROVIDE unready; its archive must remain eligible during rescan"
+        );
+        assert_eq!(selection.live, [true, true, at == 1]);
+    }
+}
