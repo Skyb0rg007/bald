@@ -104,3 +104,20 @@ pub fn append_loader_strings(
     let auxiliaries = strings.auxiliary.iter().map(|text| append(dynstr, text.as_bytes())).collect();
     Ok(LoaderMetadata { needed, soname, runpath, audit, depaudit, filters, auxiliaries })
 }
+/// A hidden, named dynamic symbol supplies the load bias to relocation
+/// fields that cannot use RELATIVE. Keep it after the ordinary symbols so
+/// their indices and the GNU hash's export range remain unchanged.
+pub fn allocate_load_bias(metadata: &mut bald_layout_types::DynamicMetadata) -> anyhow::Result<()> {
+    const NAME: &[u8] = b".bald.load_bias";
+    crate::base::validate_dynstr_growth(metadata.dynstr.len(), [NAME.len()], "load-bias symbol")?;
+    let name = crate::base::append_string(&mut metadata.dynstr, NAME);
+    let index = bald_input_types::DynamicSymbolId::from_usize_unchecked(metadata.dynsym_len());
+    metadata.unaligned_base = Some((index, name));
+    if !metadata.dynsym_hashes.is_empty() {
+        metadata.dynsym_hashes.push((bald_elf_hash::elf_hash(NAME), bald_elf_hash::gnu_hash(NAME)).into());
+    }
+    if !metadata.versym.is_empty() {
+        metadata.versym.resize(index.index() + 1, 1);
+    }
+    Ok(())
+}

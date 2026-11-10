@@ -438,30 +438,34 @@ pub fn build_dynamic_shape(
         opts.output.arch,
         opts.output.lld && opts.output.android_packed_relocs,
     );
-    let mut dyn_info = dynamic.into_metadata().map(|metadata| {
-        if opts.output.arch.is_arm() && !opts.output.lld {
-            got.prepend(metadata.plt_syms.len() as u64 * got.word);
-        }
-        configure_dynamic_sections(
-            metadata,
-            outsecs,
-            access.get(),
-            &mut got,
-            &iplt,
-            DynamicSectionPlan {
-                files,
-                script: opts.script,
-                global_flags: &global_flags,
-                counts,
-                ifunc: ifunc_routing,
-                relr_ok: relr.enabled,
-                relr_hint: relr.size_hint,
-                has_dsos: !dsos.is_empty(),
-                interp_inputs: opts.output.shared && bald_layout_dyn_init::interpreter_has_inputs(outsecs, placements),
-            },
-            opts.output,
-        )
-    });
+    let mut dyn_info = dynamic
+        .into_metadata()
+        .map(|metadata| {
+            if opts.output.arch.is_arm() && !opts.output.lld {
+                got.prepend(metadata.plt_syms.len() as u64 * got.word);
+            }
+            configure_dynamic_sections(
+                metadata,
+                outsecs,
+                access.get(),
+                &mut got,
+                &iplt,
+                DynamicSectionPlan {
+                    files,
+                    script: opts.script,
+                    global_flags: &global_flags,
+                    counts,
+                    ifunc: ifunc_routing,
+                    relr_ok: relr.enabled,
+                    relr_hint: relr.size_hint,
+                    has_dsos: !dsos.is_empty(),
+                    interp_inputs: opts.output.shared
+                        && bald_layout_dyn_init::interpreter_has_inputs(outsecs, placements),
+                },
+                opts.output,
+            )
+        })
+        .transpose()?;
     if opts.output.memtag.is_some()
         && opts.output.arch.is_aarch64()
         && let Some(info) = dyn_info.as_mut()

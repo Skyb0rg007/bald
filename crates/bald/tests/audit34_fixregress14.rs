@@ -108,40 +108,53 @@ fn a34_fixregress14_01_lto_equal_weak_defaults_keep_lld_s_winner_beside_a_native
                     &[mode],
                 )
             });
-            for (order, defaults) in [("d1-d2", [&d1, &d2]), ("d2-d1", [&d2, &d1])] {
-                let inputs = [&runtime, &main, &native, defaults[0], defaults[1], &kernel32];
-                let mut codes = Vec::new();
-                let msvc = target.ends_with("msvc");
-                let reference = reference_lld_path(if msvc { Flavor::LldLink } else { Flavor::LdLld });
-                let ours = bin.join(if msvc { "lld-link" } else { "ld.lld" });
-                for (who, program) in [("lld", reference), ("bald", ours)] {
-                    let image = t.path(&format!("{target}-{label}-{order}-{who}.exe"));
-                    let mut command = Command::new(program);
-                    command.current_dir(t.path("")).env("BALD_CACHE", "0");
-                    if msvc {
-                        command
-                            .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
-                            .arg(format!("/out:{}", image.display()));
-                    } else {
-                        command
-                            .args(["-m", "i386pep", "--entry=mainCRTStartup", "--subsystem=console", "-o"])
-                            .arg(&image);
+            for (order, defaults, expected) in [("d1-d2", [&d1, &d2], 42), ("d2-d1", [&d2, &d1], 41)] {
+                for with_native in [true, false] {
+                    let mut inputs = vec![&runtime, &main];
+                    if with_native {
+                        inputs.push(&native);
                     }
-                    let out = command.args(inputs).output().unwrap();
-                    assert!(
-                        out.status.success(),
-                        "{target} {mode} {order} {who}: {}",
-                        String::from_utf8_lossy(&out.stderr)
+                    inputs.extend([defaults[0], defaults[1], &kernel32]);
+                    let mut codes = Vec::new();
+                    let msvc = target.ends_with("msvc");
+                    let reference = reference_lld_path(if msvc { Flavor::LldLink } else { Flavor::LdLld });
+                    let ours = bin.join(if msvc { "lld-link" } else { "ld.lld" });
+                    for (who, program) in [("lld", reference), ("bald", ours)] {
+                        let image = t.path(&format!("{target}-{label}-{order}-{with_native}-{who}.exe"));
+                        let mut command = Command::new(program);
+                        command.current_dir(t.path("")).env("BALD_CACHE", "0");
+                        if msvc {
+                            command
+                                .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
+                                .arg(format!("/out:{}", image.display()));
+                        } else {
+                            command
+                                .args(["-m", "i386pep", "--entry=mainCRTStartup", "--subsystem=console", "-o"])
+                                .arg(&image);
+                        }
+                        let out = command.args(&inputs).output().unwrap();
+                        assert!(
+                            out.status.success(),
+                            "{target} {mode} {order} {who}: {}",
+                            String::from_utf8_lossy(&out.stderr)
+                        );
+                        codes.push(wine_exit(&image));
+                        ran += 1;
+                    }
+                    assert_eq!(
+                        codes[0], expected,
+                        "reference PE must execute: {target} {mode} {order} native={with_native}"
                     );
-                    codes.push(wine_exit(&image));
-                    ran += 1;
-                }
-                if codes[0] != codes[1] {
-                    wrong.push(format!("{target} {mode} {order}: LLD 23 exits {}, bald exits {}", codes[0], codes[1]));
+                    if codes[0] != codes[1] {
+                        wrong.push(format!(
+                            "{target} {mode} {order} native={with_native}: LLD 23 exits {}, bald exits {}",
+                            codes[0], codes[1]
+                        ));
+                    }
                 }
             }
         }
     }
-    assert_eq!(ran, 16);
+    assert_eq!(ran, 32);
     assert!(wrong.is_empty(), "a different weak default prevails:\n{}", wrong.join("\n"));
 }

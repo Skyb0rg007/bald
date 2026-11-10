@@ -205,8 +205,9 @@ fn lld_lto_two_weak_defaults_next_to_a_native_inline_copy_link() {
             String::from_utf8_lossy(&bald.stderr)
         );
         if let Some(mut want) = pe_command(&expected) {
-            let want = want.output().unwrap().status.code();
-            let got = pe_command(&actual).unwrap().output().unwrap().status.code();
+            let want = want.output().unwrap().status.code().expect("reference PE program must run");
+            assert_eq!(want, 42, "reference PE must execute the later weak definition");
+            let got = pe_command(&actual).unwrap().output().unwrap().status.code().expect("bald PE program must run");
             assert_eq!(got, want, "{mode}: the same weak default prevails");
         }
     }

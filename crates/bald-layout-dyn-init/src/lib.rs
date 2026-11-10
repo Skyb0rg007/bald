@@ -1,7 +1,6 @@
 //! The lifecycle and flag entries of `.dynamic`: DT_INIT, DT_FINI and
 //! their arrays, and DT_FLAGS/DT_FLAGS_1.
 
-pub mod symbols;
 pub mod table;
 
 use bald_elf_types::{

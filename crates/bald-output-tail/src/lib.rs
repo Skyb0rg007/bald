@@ -19,7 +19,6 @@ use bald_output_digest::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 pub struct TailLayout<'a> {
     pub arch: Arch,
     pub dynamic_tables: Option<(OutputSectionId, OutputSectionId)>,
-    pub dynamic_first_global: u32,
     pub plt_relocations: Option<(OutputSectionId, OutputSectionId)>,
     pub outsecs: &'a [OutputSection],
     pub order: &'a [OutputSectionId],
@@ -609,7 +608,7 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
                     });
                     strings.map_or((0, 0, osec.entsize), |index| (numbering.output(index), 0, 12))
                 }
-                SHT_DYNSYM => (dynstr_shndx, layout.dynamic_first_global, sym_size(layout.arch)),
+                SHT_DYNSYM => (dynstr_shndx, 1, sym_size(layout.arch)),
                 // A 32-bit image's dynamic relocations are REL: eight
                 // bytes, addend in the content.
                 // The PLT's relocations name the GOT they patch, as ld's

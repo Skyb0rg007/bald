@@ -18,7 +18,7 @@ pub fn pe_command(image: &Path) -> Option<Command> {
             return None;
         }
         let mut command = Command::new("wine");
-        command.arg(image).env("WINEDEBUG", "-all");
+        command.arg(image).env("WINEDEBUG", "-all").env_remove("TMPDIR");
         Some(command)
     }
 }

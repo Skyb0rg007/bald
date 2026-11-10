@@ -129,11 +129,11 @@ _start:
 /// record.
 #[test]
 fn lld_i386_shared_notext_indntpoff_of_own_thread_local_gets_relative_text_relocation() {
-    let loader = std::env::var_os("BALD_TEST_I386_LOADER")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/lib/ld-linux.so.2"));
-    if !have("llvm-mc") || !loader.is_file() {
-        println!("skipping: llvm-mc or the i386 glibc loader is not available");
+    let loader = std::env::var_os("BALD_A34_I386_LOADER")
+        .or_else(|| std::env::var_os("BALD_TEST_I386_LOADER"))
+        .map_or_else(|| PathBuf::from("/lib/ld-linux.so.2"), PathBuf::from);
+    if !have("llvm-mc") || !have("readelf") || !loader.exists() {
+        println!("skipping: llvm-mc, readelf or the i386 glibc loader is not available");
         return;
     }
     let dir = scratch("i386-indntpoff");
@@ -164,15 +164,21 @@ fn lld_i386_shared_notext_indntpoff_of_own_thread_local_gets_relative_text_reloc
                 .arg("libt.so"),
             "link the i386 test program",
         );
-        let image = sub.join("main");
-        let mut command = if let Some(emulator) = std::env::var_os("BALD_TEST_I386_EMULATOR") {
-            let mut command = Command::new(emulator);
-            command.arg(&image);
+        let records = run(Command::new("readelf").arg("-rW").arg(sub.join("libt.so")), "readelf relocations");
+        let records = String::from_utf8_lossy(&records.stdout);
+        assert_eq!(records.matches("R_386_RELATIVE").count(), 2, "{name}: {records}");
+        assert_eq!(records.matches("R_386_TLS_TPOFF").count(), 2, "{name}: {records}");
+        let executable = sub.join("main");
+        let mut execute = if let Some(runner) =
+            std::env::var_os("BALD_A34_I386_RUNNER").or_else(|| std::env::var_os("BALD_TEST_I386_EMULATOR"))
+        {
+            let mut command = Command::new(runner);
+            command.arg(&executable);
             command
         } else {
-            Command::new(&image)
+            Command::new(&executable)
         };
-        let status = command.status().unwrap();
+        let status = execute.status().unwrap();
         if status.code() != Some(0) {
             let relocs = Command::new("readelf").args(["-rW"]).arg(sub.join("libt.so")).output();
             let relocs = relocs.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
@@ -267,11 +273,24 @@ fn gnu_mode_shared_library_has_no_nameless_global_dynamic_symbol() {
             Command::new(&gnu).current_dir(&dir).arg("-shared").args(flags).arg("-o").arg(&image).arg(&obj),
             &format!("{name}: bald as ld -shared"),
         );
+        // Repairing the symbol's metadata must retain every loader fixup.
+        let records = run(Command::new("readelf").arg("-rW").arg(&image), "readelf relocations");
+        let records = String::from_utf8_lossy(&records.stdout);
+        let (kind, count) = match name {
+            "ppc64le-halves" => ("R_PPC64_ADDR16_", 4),
+            "ppc64le-misaligned" => ("R_PPC64_UADDR64", 1),
+            "sparc64-misaligned" => ("R_SPARC_UA64", 1),
+            "ppc32-misaligned" => ("R_PPC_UADDR32", 1),
+            _ => unreachable!(),
+        };
+        assert_eq!(records.matches(kind).count(), count, "{name}: {records}");
         let nameless = nameless_global_dynamic_symbols(&image);
         if !nameless.is_empty() {
             failures.push(format!("{name}: nameless global dynamic symbols:\n{}", nameless.join("\n")));
         }
-        // The consumer that rejects it, where installed (GNU binutils 2.44).
+        // Also check the reported consumer where installed. Debian GNU 2.44
+        // accepts the old nameless hidden anchor; the table contract above
+        // does not depend on that distribution-specific refusal.
         if have(consumer) {
             let out = Command::new(consumer)
                 .current_dir(&dir)

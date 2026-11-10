@@ -336,9 +336,6 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                         .filter(|_| layout.target.lld)
                         .map(|dynamic| (dynamic.layout.dynsym_sec, dynamic.layout.dynstr_sec)),
                     arch: layout.target.arch,
-                    dynamic_first_global: 1 + u32::from(
-                        layout.dynamic.info.as_ref().is_some_and(|dynamic| dynamic.metadata.unaligned_base.is_some()),
-                    ),
                     outsecs: &layout.sections.outsecs,
                     order: &layout.sections.order,
                     emit_relocs: &layout.relocations.emit_relocs,

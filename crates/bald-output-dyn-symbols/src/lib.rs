@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Sym, Sym32};
 use bald_elf_types::{
     Arch, SHF_ALLOC, SHF_TLS, SHN_ABS, SHN_UNDEF, STB_GLOBAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE,
-    STT_OBJECT, STT_SECTION, STT_TLS, plain_binding,
+    STT_OBJECT, STT_TLS, plain_binding,
 };
 use bald_error::InternalErrorExt as _;
 use bald_input_cache_state as cache;
@@ -58,7 +58,7 @@ pub struct DynamicSymbols<'a> {
     pub dynstr: &'a [u8],
     pub dynsyms: &'a [GlobalId],
     pub sparc_registers: &'a [(DynamicSymbolId, Sym)],
-    pub unaligned_base: Option<DynamicSymbolId>,
+    pub unaligned_base: Option<(DynamicSymbolId, DynStringOffset)>,
     pub dynsym_name_offs: &'a [DynStringOffset],
     pub dynsym_undef_overrides: &'a FxHashMap<GlobalId, (u16, u64)>,
     pub copies: &'a [CopyRelocation],
@@ -143,11 +143,10 @@ pub fn write_symbols<'link>(
     // Copy aliases sit among the hashed exports, at the indices layout
     // gave them, in ascending order.
     let aliases = dynamic.copy_aliases;
-    let first_global = 1 + usize::from(dynamic.unaligned_base.is_some());
-    let ordinary = first_global + dynamic.dynsyms.len() + aliases.len();
+    let ordinary = 1 + dynamic.dynsyms.len() + aliases.len();
     let total = ordinary
         .max(dynamic.sparc_registers.last().map_or(0, |(index, _)| index.index() + 1))
-        .max(dynamic.unaligned_base.map_or(0, |index| index.index() + 1));
+        .max(dynamic.unaligned_base.map_or(0, |(index, _)| index.index() + 1));
     if dynamic.dynsym_name_offs.len() != dynamic.dynsyms.len()
         || aliases.windows(2).any(|pair| pair[0].index.index() >= pair[1].index.index())
         || aliases.first().is_some_and(|alias| alias.index.index() == 0)
@@ -554,13 +553,13 @@ pub fn write_symbols<'link>(
     // .dynsym: null entry, then imports. Canonical-PLT functions are UNDEF
     // with st_value = their PLT entry; COPY symbols are defined at the copy.
     let mut dynsyms: Vec<Sym> = vec![bytemuck::Zeroable::zeroed(); total];
-    let runs: Vec<Vec<(InputSymbolId, DynamicSymbolId)>> = dynsyms[first_global..ordinary]
+    let runs: Vec<Vec<(InputSymbolId, DynamicSymbolId)>> = dynsyms[1..ordinary]
         .par_chunks_mut(RUN)
         .enumerate()
         .map(|(run, chunk)| -> Result<_> {
-            let start = first_global + run * RUN;
+            let start = 1 + run * RUN;
             let mut alias = aliases.partition_point(|alias| alias.index.index() < start);
-            let mut global = start - first_global - alias;
+            let mut global = start - 1 - alias;
             let mut slots = Vec::new();
             for (index, slot) in (start..).zip(chunk) {
                 if let Some(next) = aliases.get(alias).filter(|next| next.index.index() == index) {
@@ -581,16 +580,16 @@ pub fn write_symbols<'link>(
     for &(index, symbol) in dynamic.sparc_registers {
         dynsyms[index.index()] = symbol;
     }
-    if let Some(index) = dynamic.unaligned_base {
-        // The .dynsym section symbol is local and precedes every global.
-        // Its address plus section-relative addends supplies the load bias
-        // without a nameless global that GNU consumers reject.
+    if let Some((index, name)) = dynamic.unaligned_base {
+        // A hidden defined symbol with value zero supplies the load bias to
+        // bytewise absolute relocations without exporting a user-visible name.
+        validate_name_offset(name, dynamic.dynstr.len())?;
         dynsyms[index.index()] = Sym {
-            st_name: 0,
-            st_info: STT_SECTION,
-            st_other: 0,
-            st_shndx: sec_shndx[dynamic.dynsym_sec.index()],
-            st_value: layout.outsecs[dynamic.dynsym_sec].addr,
+            st_name: name.get(),
+            st_info: STB_GLOBAL << 4,
+            st_other: 2,
+            st_shndx: by_addr.first().map_or(1, |entry| entry.2),
+            st_value: 0,
             st_size: 0,
         };
     }
@@ -681,13 +680,13 @@ fn validate_output_ranges(
     if dynamic.dynsyms.len() != dynamic.dynsym_name_offs.len() {
         return Err(bald_error::internal("internal error: dynamic symbols and name offsets differ in length"));
     }
-    let symbol_count = (1 + usize::from(dynamic.unaligned_base.is_some()))
+    let symbol_count = 1usize
         .checked_add(dynamic.dynsyms.len())
         .and_then(|count| count.checked_add(dynamic.copy_aliases.len()))
         .context("dynamic-symbol count overflows")?;
     let symbol_count = symbol_count
         .max(dynamic.sparc_registers.last().map_or(0, |(index, _)| index.index() + 1))
-        .max(dynamic.unaligned_base.map_or(0, |index| index.index() + 1));
+        .max(dynamic.unaligned_base.map_or(0, |(index, _)| index.index() + 1));
     if symbol_count > u32::MAX as usize {
         bail!("too many dynamic symbols");
     }

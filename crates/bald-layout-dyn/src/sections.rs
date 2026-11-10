@@ -58,9 +58,9 @@ pub(super) fn configure_dynamic_sections(
     iplt: &IpltTable,
     plan: DynamicSectionPlan<'_>,
     opts: DynamicOutputOptions<'_>,
-) -> DynInfo {
+) -> anyhow::Result<DynInfo> {
     if plan.counts.unaligned_relative != 0 {
-        bald_layout_dyn_init::symbols::prefix_load_bias(&mut metadata);
+        bald_layout_dyn_strings::strings::allocate_load_bias(&mut metadata)?;
     }
     let nsym = metadata.dynsym_len() as u64;
     let word = opts.arch.word_size();
@@ -193,7 +193,7 @@ pub(super) fn configure_dynamic_sections(
                     + if opts.mark_plt && opts.arch == bald_elf_types::Arch::X86_64 { 3 } else { 0 }
             }),
     );
-    DynInfo {
+    Ok(DynInfo {
         metadata,
         layout: DynamicLayout {
             tlsdesc,
@@ -235,7 +235,7 @@ pub(super) fn configure_dynamic_sections(
             memtag_globals: None,
             auth_relr: None,
         },
-    }
+    })
 }
 fn configure_symbol_tables(
     metadata: &DynamicMetadata,

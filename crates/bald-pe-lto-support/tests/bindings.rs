@@ -29,7 +29,7 @@ fn equal_ir_weak_defaults_keep_the_last_input_position_before_module_order() {
         .collect();
     // Metadata enumeration may differ from input order, as with extracted
     // archive members. LLD replaces each earlier IR weak definition.
-    for (positions, winner) in [([8, 2, 2], 0), ([2, 8, 8], 2), ([8, 8, 2], 1)] {
+    for (positions, winner) in [([8, 2, 2], 0), ([2, 8, 8], 2), ([8, 8, 2], 1), ([2, 2, 2], 2)] {
         let chosen = bindings(modules.iter().map(Ok), &positions, std::iter::empty()).unwrap();
         assert_eq!(chosen.weak_winners.get(b"hook".as_slice()), Some(&winner));
         assert!(!chosen.weak_winners.contains_key(b"inline".as_slice()));

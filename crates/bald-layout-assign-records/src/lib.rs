@@ -375,10 +375,7 @@ fn version_names_for<'link, T>(
         // Fill bounded chunks without a preliminary symbol/version walk.
         // Skewed version lengths cannot inflate an upper-bound reservation.
         let mut remaining = arena.alloc(4096);
-        for &global in &metadata.dynsyms {
-            let Some(&version) = metadata.versym.get(metadata.dynsym_map.index(global).index()) else {
-                continue;
-            };
+        for (global, &version) in metadata.dynsyms.iter().zip(metadata.versym.iter().skip(1)) {
             let version = version & 0x7fff;
             let Some(Some(version)) = versions.get(usize::from(version)) else {
                 continue;
