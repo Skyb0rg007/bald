@@ -85,3 +85,21 @@ fn source_command_indices_do_not_alias_assignment_identities() {
     facts[1].kind = FactKind::Default { command: 2, phase: DefaultPhase::Before };
     assert!(!default_provided(Some(&facts), assignment));
 }
+
+#[test]
+fn retained_dso_definitions_are_visible_before_and_after_their_input() {
+    let assignment = AssignId::from_u32(9);
+    for boundary in [0, 4, 8] {
+        let facts = vec![Defined {
+            kind: FactKind::Defined,
+            boundary,
+            assignment: Some(assignment),
+            name: b"provider".to_vec(),
+            value: false,
+        }];
+        let completed = with_dso_definitions(Some(&facts), &[(b"provider".to_vec(), 4)]).unwrap();
+        assert!(completed[0].value);
+        assert!(!input_provided(Some(&completed), assignment));
+        assert!(with_dso_definitions(Some(&facts), &[(b"unrelated".to_vec(), 4)]).is_none());
+    }
+}

@@ -364,8 +364,8 @@ pub fn needs_definitions(sections: &bald_script_sections::Sections) -> bool {
     sections.effective_assignments().any(|assignment| assignment.expr.any(&|expr| matches!(expr, Expr::Defined(_))))
 }
 
-/// Supplement non-DSO observations using sorted retained provider positions.
-/// Clone only when a preceding retained DSO makes a previously false fact true.
+/// Retained DSO definitions are visible to DEFINED regardless of input order.
+/// Clone only when a retained provider makes a previously false fact true.
 #[cold]
 pub fn with_dso_definitions(facts: Option<&Vec<Defined>>, definitions: &[(Vec<u8>, usize)]) -> Option<Vec<Defined>> {
     if definitions.is_empty() {
@@ -385,10 +385,7 @@ pub fn with_dso_definitions(facts: Option<&Vec<Defined>>, definitions: &[(Vec<u8
         }) {
             continue;
         }
-        if definitions
-            .binary_search_by(|(name, _)| name.cmp(&fact.name))
-            .is_ok_and(|at| definitions[at].1 < fact.boundary)
-        {
+        if definitions.binary_search_by(|(name, _)| name.cmp(&fact.name)).is_ok() {
             completed.get_or_insert_with(|| facts.clone())[index].value = true;
         }
     }
