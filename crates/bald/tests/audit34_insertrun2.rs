@@ -221,20 +221,22 @@ fn llvm_mc(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
 ///
 /// Reference rule: GNU ld 2.44's lazy-binding sparc64 scripts (`elf64_sparc`,
 /// non-PIE, PIE, static and shared) end the RELRO region
-/// (`. = DATA_SEGMENT_RELRO_END (0, .);`) *before* `.got`, so a section
-/// `INSERT`ed after `.got` stays writable: for `SECTIONS { .w : {
-/// KEEP(*(.wtab)) } } INSERT AFTER .got;` GNU's PT_GNU_RELRO ends at `.got`
-/// and glibc 2.39 programs (static, PIE, non-PIE) that store into `.w` print
-/// `5 13` under qemu-sparc64.
+/// (`. = DATA_SEGMENT_RELRO_END (0, .);`) *before* `.got`, and its `-z now`
+/// scripts end it after `.got` but before `.plt`, `.iplt` and `.data`, so a
+/// section `INSERT`ed after `.got` (lazy) or before `.data` (`-z now`) stays
+/// writable: for `SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got;`
+/// GNU's PT_GNU_RELRO ends at `.got` (at `.w` with `-z now` and
+/// `INSERT BEFORE .data`) and glibc 2.39 programs (static, PIE, non-PIE) that
+/// store into `.w` print `5 13` under qemu-sparc64.
 ///
-/// Repro: bald as `ld` (no `-z now`) ends PT_GNU_RELRO after `.got` and the
-/// inserted `.w` (here `.w` at 0x103fe0, RELRO 0x103fd0..0x104000), so the
+/// Repro: bald as `ld` ends PT_GNU_RELRO after `.got` and the inserted `.w`
+/// in both cases (here `.w` at 0x103fe0, RELRO 0x103fd0..0x104000), so the
 /// loader's `mprotect` of the RELRO pages makes `.w` read-only and the store
 /// segfaults (all three glibc output kinds). This is the sparc64 case of
 /// A34-INSERTRUN-07, whose repair (`insert_relro` in
 /// `crates/bald-layout-builtin-segments/src/lib.rs`, `!arch.is_arm()`) covers
-/// only ARM's script; sparc64's scripts have the same RELRO end before
-/// `.got`. The test checks the loader-visible range on an assembler-only
+/// only ARM's script; sparc64's lazy scripts have the same RELRO end before
+/// `.got`, and its `-z now` RELRO end is not directly before `.data`. The test checks the loader-visible range on an assembler-only
 /// program: `.w` must not lie in [align_down(p_vaddr), align_down(p_vaddr +
 /// p_memsz)) for sparc64's 8 KiB pages.
 ///
@@ -257,9 +259,17 @@ fn a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable() {
          .data\n.xword 5\n",
     );
     std::fs::write(dir.join("w.ld"), "SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT AFTER .got;\n").unwrap();
+    std::fs::write(dir.join("now.ld"), "SECTIONS { .w : { KEEP(*(.wtab)) } } INSERT BEFORE .data;\n").unwrap();
     let o = obj.to_str().unwrap();
-    for mode in [&["-static"][..], &[][..]] {
-        let args: Vec<&str> = mode.iter().copied().chain([o, "-T", "w.ld"]).collect();
+    let cases: [&[&str]; 4] = [
+        &["-static", "-T", "w.ld"],
+        &["-T", "w.ld"],
+        &["-static", "-z", "now", "-T", "now.ld"],
+        &["-z", "now", "-T", "now.ld"],
+    ];
+    let mut bad = Vec::new();
+    for mode in cases {
+        let args: Vec<&str> = [o].into_iter().chain(mode.iter().copied()).collect();
         let image = link(&dir, "ld", &args).unwrap();
         let readelf = |flag: &str| {
             let out = Command::new("readelf").arg(flag).arg(&image).output().unwrap();
@@ -285,9 +295,11 @@ fn a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable() {
             })
             .expect(".w");
         let (lo, hi) = (start & !0x1fff, end & !0x1fff);
-        assert!(
-            !(lo..hi).contains(&w),
-            "{mode:?}: .w at {w:#x} is inside the protected RELRO pages [{lo:#x}, {hi:#x}) (PT_GNU_RELRO {start:#x}..{end:#x})"
-        );
+        if (lo..hi).contains(&w) {
+            bad.push(format!(
+                "{mode:?}: .w at {w:#x} is inside the protected RELRO pages [{lo:#x}, {hi:#x}) (PT_GNU_RELRO {start:#x}..{end:#x})"
+            ));
+        }
     }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
