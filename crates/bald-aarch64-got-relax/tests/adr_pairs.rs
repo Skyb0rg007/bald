@@ -15,9 +15,9 @@ fn adr_rewrite_requires_matching_relocations_and_registers() {
     let pair = [rela(0, R_AARCH64_ADR_PREL_PG_HI21), rela(4, R_AARCH64_ADD_ABS_LO12_NC)];
     let code: Vec<_> = [0x9000_0003u32, 0x9100_0063].into_iter().flat_map(u32::to_le_bytes).collect();
     for index in 0..2 {
-        assert_eq!(adr_pair(&Relocations::Full(&pair), index, &code, false), Some((index == 0, 3)));
+        assert_eq!(adr_pair::<false>(&Relocations::Full(&pair), index, &code), Some((index == 0, 3)));
         for cut in 0..8 {
-            assert_eq!(adr_pair(&Relocations::Full(&pair), index, &code[..cut], false), None);
+            assert_eq!(adr_pair::<false>(&Relocations::Full(&pair), index, &code[..cut]), None);
         }
     }
     for broken in [
@@ -26,12 +26,12 @@ fn adr_rewrite_requires_matching_relocations_and_registers() {
         [pair[0], Rela { r_offset: 8, ..pair[1] }],
         [Rela { r_offset: u64::MAX, ..pair[0] }, pair[1]],
     ] {
-        assert_eq!(adr_pair(&Relocations::Full(&broken), 0, &code, false), None);
-        assert_eq!(adr_pair(&Relocations::Full(&broken), 1, &code, false), None);
+        assert_eq!(adr_pair::<false>(&Relocations::Full(&broken), 0, &code), None);
+        assert_eq!(adr_pair::<false>(&Relocations::Full(&broken), 1, &code), None);
     }
     for second in [0x9100_0062u32, 0x9100_0043, 0xd100_0063, 0x9140_0063] {
         let code: Vec<_> = [0x9000_0003u32, second].into_iter().flat_map(u32::to_le_bytes).collect();
-        assert_eq!(adr_pair(&Relocations::Full(&pair), 0, &code, false), None);
+        assert_eq!(adr_pair::<false>(&Relocations::Full(&pair), 0, &code), None);
     }
 }
 
@@ -44,6 +44,6 @@ fn absolute_got_targets_relax_only_in_position_dependent_outputs() {
     for index in 0..2 {
         assert!(relaxed(&Relocations::Full(&pair), index, &code, &absolute, None, false));
         assert!(!relaxed(&Relocations::Full(&pair), index, &code, &absolute, None, true));
-        assert_eq!(adr_pair(&Relocations::Full(&pair), index, &code, true), Some((index == 0, 3)));
+        assert_eq!(adr_pair::<true>(&Relocations::Full(&pair), index, &code), Some((index == 0, 3)));
     }
 }

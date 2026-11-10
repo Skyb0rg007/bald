@@ -62,12 +62,14 @@ fn in_relaxable_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> b
 /// ADRP/LDR GOT form. Inspect original bytes so both halves make the same
 /// decision even after the first instruction has been rewritten.
 /// Returns whether this is the first half and the pair's register.
-pub fn adr_pair(relas: &Relocations<'_>, index: usize, section: &[u8], got: bool) -> Option<(bool, u32)> {
+/// Specialize the GOT instruction proof without branching on it per pair.
+#[inline]
+pub fn adr_pair<const GOT: bool>(relas: &Relocations<'_>, index: usize, section: &[u8]) -> Option<(bool, u32)> {
     use bald_elf_types::{R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC};
     let current = relas.get(index)?.rtype();
-    let high = if got { R_AARCH64_ADR_GOT_PAGE } else { R_AARCH64_ADR_PREL_PG_HI21 };
-    let low = if got { R_AARCH64_LD64_GOT_LO12_NC } else { R_AARCH64_ADD_ABS_LO12_NC };
-    let first = current == high || !got && current == R_AARCH64_ADR_PREL_PG_HI21_NC;
+    let high = if GOT { R_AARCH64_ADR_GOT_PAGE } else { R_AARCH64_ADR_PREL_PG_HI21 };
+    let low = if GOT { R_AARCH64_LD64_GOT_LO12_NC } else { R_AARCH64_ADD_ABS_LO12_NC };
+    let first = current == high || !GOT && current == R_AARCH64_ADR_PREL_PG_HI21_NC;
     let start = if first {
         index
     } else if current == low {
@@ -77,7 +79,7 @@ pub fn adr_pair(relas: &Relocations<'_>, index: usize, section: &[u8], got: bool
     };
     let page = relas.get(start)?;
     let add = relas.get(start + 1)?;
-    if !(page.rtype() == high || !got && page.rtype() == R_AARCH64_ADR_PREL_PG_HI21_NC)
+    if !(page.rtype() == high || !GOT && page.rtype() == R_AARCH64_ADR_PREL_PG_HI21_NC)
         || add.rtype() != low
         || add.r_offset.checked_sub(page.r_offset) != Some(4)
         || page.sym() != add.sym()
@@ -91,7 +93,7 @@ pub fn adr_pair(relas: &Relocations<'_>, index: usize, section: &[u8], got: bool
     let page = u32::from_le_bytes(bytes[..4].try_into().ok()?);
     let add = u32::from_le_bytes(bytes[4..].try_into().ok()?);
     let register = page & 31;
-    let valid = if got {
+    let valid = if GOT {
         got_load(page, add)
     } else {
         page & 0x9f00_0000 == 0x9000_0000
@@ -210,24 +212,71 @@ mod tests {
 mod adr_tests {
     use super::adr_pair;
     use bald_elf_abi::Rela;
-    use bald_elf_types::{R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_PREL_PG_HI21};
-    use bald_reloc_records::Relocations;
+    use bald_elf_types::{
+        R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_GOT_PAGE, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC,
+        R_AARCH64_LD64_GOT_LO12_NC,
+    };
+    use bald_reloc_records::{CompactRela, Relocations};
+
+    fn records(high: u32, low: u32) -> [Rela; 2] {
+        [
+            Rela { r_offset: 0, r_info: (7 << 32) | u64::from(high), r_addend: 0 },
+            Rela { r_offset: 4, r_info: (7 << 32) | u64::from(low), r_addend: 0 },
+        ]
+    }
+
+    fn bytes(high: u32, low: u32) -> [u8; 8] {
+        let mut bytes = [0u8; 8];
+        bytes[..4].copy_from_slice(&high.to_le_bytes());
+        bytes[4..].copy_from_slice(&low.to_le_bytes());
+        bytes
+    }
+
+    fn check<const GOT: bool>(records: &[Rela; 2], bytes: &[u8], expected: Option<u32>) {
+        let compact = records.map(|row| CompactRela::encode(row).unwrap());
+        for relas in [Relocations::Full(records), Relocations::Compact(&compact)] {
+            for index in 0..2 {
+                assert_eq!(adr_pair::<GOT>(&relas, index, bytes), expected.map(|register| (index == 0, register)));
+            }
+            assert_eq!(adr_pair::<GOT>(&relas, 2, bytes), None);
+        }
+    }
+
     #[test]
-    fn adjacent_pair_proofs_agree_for_both_halves_and_reject_bad_registers() {
-        let records = [
-            Rela { r_offset: 0, r_info: (7 << 32) | u64::from(R_AARCH64_ADR_PREL_PG_HI21), r_addend: 0 },
-            Rela { r_offset: 4, r_info: (7 << 32) | u64::from(R_AARCH64_ADD_ABS_LO12_NC), r_addend: 0 },
-        ];
-        let relas = Relocations::Full(&records);
-        let pair = |lo: u32| {
-            let mut bytes = [0u8; 8];
-            bytes[..4].copy_from_slice(&0x9000_0003u32.to_le_bytes());
-            bytes[4..].copy_from_slice(&lo.to_le_bytes());
-            bytes
-        };
-        let bytes = pair(0x9100_0063);
-        assert_eq!(adr_pair(&relas, 0, &bytes, false), Some((true, 3)));
-        assert_eq!(adr_pair(&relas, 1, &bytes, false), Some((false, 3)));
-        assert_eq!(adr_pair(&relas, 0, &pair(0x9100_0043), false), None);
+    fn adjacent_pair_proofs_agree_for_both_halves_and_both_record_formats() {
+        for high in [R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC] {
+            let pair = records(high, R_AARCH64_ADD_ABS_LO12_NC);
+            check::<false>(&pair, &bytes(0x9000_0003, 0x9100_0063), Some(3));
+            check::<false>(&pair, &bytes(0x9000_0003, 0x9100_0043), None);
+            check::<false>(&pair, &bytes(0x9000_0003, 0x9100_0064), None);
+            check::<false>(&pair, &bytes(0x9000_001f, 0x9100_03ff), None);
+            check::<false>(&pair, &bytes(0xd503_201f, 0x9100_0063), None);
+        }
+        let pair = records(R_AARCH64_ADR_GOT_PAGE, R_AARCH64_LD64_GOT_LO12_NC);
+        check::<true>(&pair, &bytes(0x9000_0003, 0xf940_0063), Some(3));
+        check::<true>(&pair, &bytes(0x9000_001f, 0xf940_03ff), None);
+        check::<true>(&pair, &bytes(0x9000_0003, 0x9100_0063), None);
+    }
+
+    #[test]
+    fn pair_proof_keeps_addend_identity_adjacency_and_original_instruction_checks() {
+        let pair = records(R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADD_ABS_LO12_NC);
+        let code = bytes(0x9000_0003, 0x9100_0063);
+        for (index, field) in [(0, 0), (1, 0), (1, 1), (1, 2)] {
+            let mut broken = pair;
+            match field {
+                0 => broken[index].r_addend = 1,
+                1 => broken[index].r_info += 1 << 32,
+                _ => broken[index].r_offset += 4,
+            }
+            check::<false>(&broken, &code, None);
+        }
+        check::<false>(&pair, &code[..7], None);
+        let mut wrapped = pair;
+        wrapped[0].r_offset = u64::MAX;
+        wrapped[1].r_offset = 3;
+        for index in 0..2 {
+            assert_eq!(adr_pair::<false>(&Relocations::Full(&wrapped), index, &code), None);
+        }
     }
 }

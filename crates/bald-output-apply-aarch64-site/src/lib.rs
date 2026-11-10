@@ -26,13 +26,15 @@ use bald_reloc::got_target;
 /// of a general-dynamic sequence it rewrote, which then needs no
 /// `__tls_get_addr`). Inlining retains the compile-time removal of this
 /// entire path from the other instantiations of the outer loop.
+/// `original` is the caller's immutable input section, shared by both pair
+/// proofs even after the first half rewrites `dst`.
 #[inline(always)]
 pub fn apply_site<const BE: bool>(
     dst: &mut [u8],
     site: Site<'_, '_>,
     err: &dyn Fn(&str) -> Error,
     routes: impl bald_veneer_routes::calls::Lookup,
-    (relas, index): (&bald_reloc_records::Relocations<'_>, usize),
+    (relas, index, original): (&bald_reloc_records::Relocations<'_>, usize, &[u8]),
 ) -> Result<bool> {
     if (580..=598).contains(&site.rela.rtype()) {
         if site.rela.rtype() == bald_aarch64_pauth::R_AARCH64_AUTH_ABS64 {
@@ -267,9 +269,12 @@ pub fn apply_site<const BE: bool>(
         && !(symbol == 0 && bald_output_apply_routing::undefined_weak(obj, resolution, job, sym_idx).is_some())
     {
         let got = matches!(rtype, R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC);
-        if let Some((first, register)) =
-            bald_aarch64_got_relax::adr_pair(relas, index, obj.section_bytes(job.section.section().index())?, got)
-        {
+        let pair = if got {
+            bald_aarch64_got_relax::adr_pair::<true>(relas, index, original)
+        } else {
+            bald_aarch64_got_relax::adr_pair::<false>(relas, index, original)
+        };
+        if let Some((first, register)) = pair {
             let adr_place = place.wrapping_add(if first { 4 } else { 0 });
             let distance = symbol.wrapping_sub(adr_place);
             if (-(1 << 20)..(1 << 20)).contains(&distance) {
