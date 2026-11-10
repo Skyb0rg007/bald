@@ -95,16 +95,20 @@ const DLOPEN_MAIN: &str = "#include <stdio.h>\n#include <dlfcn.h>\n\
 /// crt files: "PHDR segment not covered by LOAD segment"). Without the
 /// symbol assignment the section is placed after the headers. Any `ALIGN`
 /// in another `INSERT`ed body (which turns on the INSERT address reflow)
-/// has the same effect on a NOBITS section inserted there, and the
-/// harness saw it on all six targets.
+/// has the same effect: `SECTIONS { .a : { LONG(1) } } INSERT BEFORE
+/// .interp; SECTIONS { .b : { . = ALIGN(16); LONG(2) } } INSERT AFTER
+/// .text;` is refused for GNU-mode `-static-pie`, and in ld.lld mode (LLD 23
+/// runs both) the `-no-pie` program segfaults and the `-pie` one stops in
+/// ld.so (`rtld_setup_main_map` assertion): `.a` is at the image base, file
+/// offset 0x1000, no PT_PHDR. The harness saw these on all six targets.
 /// Offender: GNU-mode INSERT address replay for a group inserted before the
-/// first built-in statement (`crates/bald-script-inserts/src/lib.rs`
+/// first built-in statement, both personalities (`crates/bald-script-inserts/src/lib.rs`
 /// `dot_owns_address` counts any assignment, not only `.` assignments, as
 /// fixing the next description's address; the reflow in
 /// `crates/bald-layout-assign-addresses/src/insert.rs` then starts that
 /// description at 0 instead of past `SIZEOF_HEADERS`).
 #[test]
-fn a34_insertrun_01_gnu_insert_before_first_builtin_section_stays_past_headers() {
+fn a34_insertrun_01_insert_before_first_builtin_section_stays_past_headers() {
     if !have("gcc") {
         return;
     }
@@ -133,6 +137,24 @@ fn a34_insertrun_01_gnu_insert_before_first_builtin_section_stays_past_headers()
                    int main(void) { printf(\"%d\\n\", tab_start[0]); return 0; }\n";
     gcc_link(&dir, program, &["-static-pie", "-Wl,-T,exe.ld"], "prog").unwrap();
     assert_eq!(run(&dir, "prog", &[]), (Some(0), "42\n".to_owned()));
+
+    // The same placement through the reflow alone (an inner `ALIGN` in
+    // another inserted body, no symbol assignment), in both personalities.
+    std::fs::write(
+        dir.join("reflow.ld"),
+        "SECTIONS { .a : { LONG(1) } } INSERT BEFORE .interp;\n\
+         SECTIONS { .b : { . = ALIGN(16); LONG(2) } } INSERT AFTER .text;\n",
+    )
+    .unwrap();
+    let trivial = "int main(void) { return 3; }\n";
+    for (args, out) in [
+        (&["-static-pie", "-Wl,-T,reflow.ld"][..], "gnu-static-pie"),
+        (&["-no-pie", "-fuse-ld=lld", "-Wl,-T,reflow.ld"][..], "lld-no-pie"),
+        (&["-pie", "-fuse-ld=lld", "-Wl,-T,reflow.ld"][..], "lld-pie"),
+    ] {
+        gcc_link(&dir, trivial, args, out).unwrap();
+        assert_eq!(run(&dir, out, &[]).0, Some(3), "{out}");
+    }
 }
 
 /// Severity: crash (category A: SIGSEGV writing a writable section).
