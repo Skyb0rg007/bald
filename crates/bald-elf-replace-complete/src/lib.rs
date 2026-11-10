@@ -236,7 +236,7 @@ pub fn complete<'a>(
 /// Returns whether no object the image holds uses one of its bound symbols,
 /// which `bounds_unused` says the last patch already found (`None` on the
 /// first patch of an image).
-pub(super) fn transitions<'s>(
+pub fn transitions<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
     shelf: &'s Shelf<'_, '_, '_>,

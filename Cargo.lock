@@ -2785,6 +2785,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-complete"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace",
+ "bald-elf-replace-image",
+ "bald-elf-replace-imports",
+ "bald-elf-replace-inputs",
+ "bald-elf-replace-object",
+ "bald-elf-replace-old",
+ "bald-elf-replace-plan",
+ "bald-elf-replace-state",
+ "bald-elf-types",
+ "bald-input-cache-format",
+ "bald-input-fingerprint",
+ "bald-rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-debug"
 version = "1.0.0"
 dependencies = [
@@ -2983,6 +3002,7 @@ dependencies = [
  "bald-elf-ctf",
  "bald-elf-replace",
  "bald-elf-replace-churn",
+ "bald-elf-replace-complete",
  "bald-elf-replace-demand",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",

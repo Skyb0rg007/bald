@@ -1,7 +1,7 @@
 //! The re-placing ELF patch in a relink (`docs/elf-incremental.md`): which
 //! objects changed, where they are in the image now, and the commit.
 mod capacity;
-mod complete;
+use bald_elf_replace_complete as complete;
 mod ctf;
 mod exports;
 pub mod verified;
