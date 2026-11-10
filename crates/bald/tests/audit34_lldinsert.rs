@@ -226,3 +226,63 @@ fn a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls() {
         "LLD 23 prints `5 6 3`; PT_TLS p_vaddr {vaddr:#x}, p_align {align:#x}"
     );
 }
+
+/// Severity: valid link refused (category D).
+///
+/// Reference rule: LLD applies `INSERT` commands one after another in
+/// script order (`LinkerScript::processInsertCommands`): each moves its
+/// descriptions next to wherever the anchor stands at that point, so two
+/// fragments may name each other's sections. LLD 23.1.1 links
+/// `SECTIONS { .data : { *(.data) } } INSERT BEFORE .bss; SECTIONS { .bss :
+/// { *(.bss) } } INSERT AFTER .data;` (also `.data` AFTER `.bss` with `.bss`
+/// BEFORE `.data`, or `.a` AFTER `.data` with `.data` AFTER `.a`) and the
+/// program below exits 42 (`-static`, `-pie`).
+///
+/// Repro: bald as `ld.lld` refuses every such pair: "error[malformed-input]:
+/// cyclic INSERT section anchors" (x86-64, RISC-V, i386, s390x; static, PIE,
+/// shared). Seen first as random fragments moving `.tdata` before `.tbss`
+/// and `.tbss` before `.tdata`.
+///
+/// Offender: `crates/bald-layout-insert-contract/src/lib.rs` `group_order`,
+/// whose anchor-cycle check also runs in the ld.lld personality, where the
+/// order it computes is not used (document order is).
+#[test]
+fn a34_lldinsert_03_lld_insert_fragments_naming_each_other_link() {
+    if !have(&["as"]) {
+        return;
+    }
+    let dir = scratch("03");
+    let obj = assemble(
+        &dir,
+        "c",
+        ".globl _start\n.text\n_start:\n movl dv(%rip), %edi\n addl bv(%rip), %edi\n addl av(%rip), %edi\n\
+         movl $60, %eax\n syscall\n.data\ndv: .long 30\n.section .a,\"aw\"\nav: .long 12\n.bss\nbv: .long 0\n",
+    );
+    let scripts = [
+        "SECTIONS { .data : { *(.data) } } INSERT BEFORE .bss;\nSECTIONS { .bss : { *(.bss) } } INSERT AFTER .data;\n",
+        "SECTIONS { .a : { *(.a) } } INSERT AFTER .data;\nSECTIONS { .data : { *(.data) } } INSERT AFTER .a;\n",
+    ];
+    let o = obj.to_str().unwrap();
+    let mut failures = Vec::new();
+    for (i, script) in scripts.iter().enumerate() {
+        let name = format!("s{i}.ld");
+        std::fs::write(dir.join(&name), script).unwrap();
+        for kind in ["-static", "-pie"] {
+            let exe = dir.join(format!("c{i}{kind}.out"));
+            let result = Command::new(bald_bin(&dir).join("ld.lld"))
+                .current_dir(&dir)
+                .env("BALD_CACHE", "0")
+                .args([kind, o, "-T", &name, "-o"])
+                .arg(&exe)
+                .output()
+                .unwrap();
+            if !result.status.success() {
+                failures
+                    .push(format!("{kind} {script:?}: refused: {}", String::from_utf8_lossy(&result.stderr).trim()));
+            } else if exit_code(&exe) != Some(42) {
+                failures.push(format!("{kind} {script:?}: exit {:?} (LLD 23 exits 42)", exit_code(&exe)));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "LLD 23 links and runs each: {failures:#?}");
+}
