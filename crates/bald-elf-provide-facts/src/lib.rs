@@ -16,6 +16,9 @@ pub fn record(
     extraction: &[(Vec<u8>, usize, bool)],
     ir_references: &FxHashSet<bald_script_expr::AssignId>,
 ) {
+    // This function appends unsorted events; preserve the original sorted
+    // prefix produced by defined::record for assignment-specific queries.
+    let observed = prepared.early_defined.as_ref().map_or(0, |facts| facts.len());
     if positions.is_empty()
         && args.elf.script.cli_script_order.as_ref().is_none_or(|order| order.gnu_defaults.is_empty())
     {
@@ -131,14 +134,19 @@ pub fn record(
     if !operands.is_empty() {
         for assignment in script.effective_assignments().filter(|assignment| assignment.provide) {
             if let Some(operands) = operands.get_mut(&assignment.id) {
-                *operands = positional::arithmetic_reads(&assignment.expr);
+                *operands = positional::guarded_arithmetic_reads(&assignment.expr);
             }
         }
     }
-    let queries: FxHashSet<&[u8]> = candidates()
+    let mut queries: FxHashSet<&[u8]> = candidates()
         .map(|position| position.name.as_slice())
-        .chain(operands.values().flatten().flatten().copied())
+        .chain(operands.values().flatten().flatten().map(|(name, _)| *name))
         .collect();
+    for guard in operands.values().flatten().flatten().filter_map(|(_, guard)| guard.as_deref()) {
+        let mut names = Vec::new();
+        guard.symbol_refs(&mut names);
+        queries.extend(names);
+    }
     let renames = bald_resolve_types::wrap_rename::build_wrap_rename_mode(
         storage,
         &args.elf.dynamic.wrap,
@@ -192,11 +200,28 @@ pub fn record(
             });
             // Activation fixes the eventual value; only already-available RHS
             // definitions also clear demand before a following --as-needed DSO.
-            if operands
-                .get(&position.assignment)
-                .and_then(Option::as_deref)
-                .is_some_and(|reads| reads.iter().all(|name| definitions.get(*name).is_some_and(|&at| at < boundary)))
-            {
+            if operands.get(&position.assignment).and_then(Option::as_deref).is_some_and(|reads| {
+                let available = |name: &[u8]| definitions.get(name).is_some_and(|&at| at < boundary);
+                positional::arithmetic_ready_with(reads, &available, &|name| {
+                    let recorded = prepared.early_defined.as_ref().and_then(|facts| {
+                        bald_script_early::observed_defined(&facts[..observed], position.assignment, name)
+                    });
+                    if available(name) || recorded == Some(true) {
+                        Some(true)
+                    } else {
+                        let mut possible = false;
+                        for (dso, &at) in prepared.dsos.iter().zip(&prepared.dso_indices) {
+                            if at < boundary && dso.definition(name).is_some() {
+                                if !dso.as_needed {
+                                    return Some(true);
+                                }
+                                possible = true;
+                            }
+                        }
+                        if possible { None } else { Some(false) }
+                    }
+                })
+            }) {
                 prepared.early_defined.as_mut().unwrap().push(Defined {
                     kind: FactKind::Assignment,
                     boundary,

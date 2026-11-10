@@ -55,8 +55,17 @@ pub fn ir_references(provides: &[PositionalProvide], symbols: &[(Vec<u8>, usize,
 /// Arithmetic and DEFINED tests settle without section placement. Guarded
 /// value reads need only the branch whose name is not protected by DEFINED.
 pub fn arithmetic_reads(expression: &bald_script_expr::Expr) -> Option<Vec<&[u8]>> {
+    if !arithmetic(expression) {
+        return None;
+    }
+    let mut names = Vec::new();
+    expression.value_refs(&mut names);
+    Some(names)
+}
+
+fn arithmetic(expression: &bald_script_expr::Expr) -> bool {
     use bald_script_expr::Expr;
-    if expression.any(&|node| {
+    !expression.any(&|node| {
         !matches!(
             node,
             Expr::Num(_)
@@ -75,12 +84,51 @@ pub fn arithmetic_reads(expression: &bald_script_expr::Expr) -> Option<Vec<&[u8]
                 | Expr::CommandLine(_)
                 | Expr::Align(Some(_), _)
         )
-    }) {
+    })
+}
+
+/// Preserve DEFINED-only branch predicates until the input boundary's known
+/// definitions can choose which value operands are actually read.
+pub fn guarded_arithmetic_reads(
+    expression: &bald_script_expr::Expr,
+) -> Option<Vec<(&[u8], Option<Box<bald_script_expr::Expr>>)>> {
+    if !arithmetic(expression) {
         return None;
     }
-    let mut names = Vec::new();
-    expression.value_refs(&mut names);
-    Some(names)
+    let mut reads = Vec::new();
+    expression.conditional_refs(None, &mut reads);
+    Some(reads)
+}
+
+/// Every evaluated value read must already have a definition; predicate-only
+/// tests and branches they exclude do not require the untaken operand.
+pub fn arithmetic_ready(
+    reads: &[(&[u8], Option<Box<bald_script_expr::Expr>>)],
+    defined: &dyn Fn(&[u8]) -> bool,
+) -> bool {
+    arithmetic_ready_with(reads, defined, &|name| Some(defined(name)))
+}
+
+/// Predicate presence can be known without the operand's value being ready.
+/// An incomplete DSO-retention fact must not select the wrong branch.
+pub fn arithmetic_ready_with(
+    reads: &[(&[u8], Option<Box<bald_script_expr::Expr>>)],
+    available: &dyn Fn(&[u8]) -> bool,
+    defined: &dyn Fn(&[u8]) -> Option<bool>,
+) -> bool {
+    reads.iter().all(|(name, guard)| {
+        let excluded = guard.as_ref().is_some_and(|guard| {
+            let certain = std::cell::Cell::new(true);
+            let enabled = guard.predicate_value(&|name| {
+                defined(name).unwrap_or_else(|| {
+                    certain.set(false);
+                    false
+                })
+            });
+            certain.get() && !enabled
+        });
+        excluded || available(name)
+    })
 }
 
 /// Dynamic selection uses arrival ranks; readiness facts name between-input

@@ -281,3 +281,81 @@ fn gnu_defined_conditional_provide_with_an_undefined_untaken_branch_leaves_an_as
     assert_eq!(outputs[0], "t3@main\nlibs1.so needed: false", "GNU ld 2.44 folds the PROVIDE and drops libs1.so");
     assert_eq!(outputs[1], outputs[0], "the untaken DEFINED() branch must not keep the --as-needed libs1.so");
 }
+
+/// Readiness observes DEFINED at the PROVIDE's opening boundary. A prior
+/// script or kept DSO can select a value that a later input has not defined
+/// yet; a DSO arriving after the PROVIDE cannot affect that opening decision.
+#[test]
+fn gnu_positional_provide_predicates_keep_script_and_dso_chronology() {
+    if !tools(&["gcc", "readelf"]) {
+        return;
+    }
+    let Some(reference) = reference_gnu_ld() else {
+        eprintln!("skipping: GNU ld 2.44 is not available");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for (name, source) in [
+        (
+            "main.c",
+            "#include <stdio.h>\nextern int hook(void),trigger(void); int main(void){printf(\"value %d\\n\",hook());return trigger();}\n",
+        ),
+        ("trigger.c", "int trigger(void){return 0;}\n"),
+        (
+            "hook.c",
+            "#include <stdio.h>\nint hook(void){return 99;} __attribute__((constructor)) static void init(void){puts(\"hook ctor\");}\n",
+        ),
+        ("late.c", "int late(void){return 7;}\n"),
+        ("dso.ld", "PROVIDE(hook = DEFINED(trigger) ? late : 7);\n"),
+        ("script.ld", "PROVIDE(hook = DEFINED(gate) ? late : 7);\n"),
+        ("prior.ld", "gate = 1;\n"),
+    ] {
+        std::fs::write(dir.join(name), source).unwrap();
+    }
+    run_ok(Command::new("gcc").current_dir(dir).args(["-O1", "-c", "main.c", "late.c"]), "compile inputs");
+    for name in ["trigger", "hook"] {
+        run_ok(
+            Command::new("gcc").current_dir(dir).args([
+                "-fPIC",
+                "-shared",
+                &format!("{name}.c"),
+                "-o",
+                &format!("lib{name}.so"),
+                &format!("-Wl,-soname,lib{name}.so"),
+            ]),
+            "compile DSO",
+        );
+    }
+    let reference = linker_dir(dir, "reference", &reference);
+    let bald = linker_dir(dir, "bald", &bald_executable());
+    for (label, inputs, retained) in [
+        ("prior-dso", vec!["-Wl,--no-as-needed", "-ltrigger", "-Wl,--as-needed", "dso.ld", "-lhook", "late.o"], true),
+        ("later-dso", vec!["-Wl,--as-needed", "dso.ld", "-lhook", "late.o", "-Wl,--no-as-needed", "-ltrigger"], false),
+        (
+            "prior-script",
+            vec!["-Wl,--no-as-needed", "-ltrigger", "prior.ld", "-Wl,--as-needed", "script.ld", "-lhook", "late.o"],
+            true,
+        ),
+    ] {
+        for (side, linker) in [("GNU", &reference), ("bald", &bald)] {
+            let exe = dir.join(format!("{label}-{side}.out"));
+            run_ok(
+                Command::new("gcc")
+                    .current_dir(dir)
+                    .arg(format!("-B{}", linker.display()))
+                    .args(["-no-pie", "main.o", "-L."])
+                    .args(&inputs)
+                    .arg(format!("-Wl,-rpath,{}", dir.display()))
+                    .arg("-o")
+                    .arg(&exe),
+                &format!("{label} {side} link"),
+            );
+            let output = run_ok(&mut Command::new(&exe), "run");
+            let want = if retained { "hook ctor\nvalue 7\n" } else { "value 7\n" };
+            assert_eq!(String::from_utf8_lossy(&output.stdout), want, "{label} {side}");
+            let dynamic = run_ok(Command::new("readelf").arg("-dW").arg(&exe), "dynamic tags");
+            assert_eq!(String::from_utf8_lossy(&dynamic.stdout).contains("[libhook.so]"), retained, "{label} {side}");
+        }
+    }
+}
