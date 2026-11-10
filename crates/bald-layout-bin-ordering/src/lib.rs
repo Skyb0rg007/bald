@@ -441,14 +441,45 @@ pub fn apply_link_order(
             .par_iter()
             .map(|section| placements[section.file().index()][section.section().index()].out_sec.output_section())
             .collect();
-        let mut by_out: FxHashMap<OutputSectionId, Vec<InputSectionId>> = FxHashMap::default();
-        for (&section, output_section) in link_order_inputs.iter().zip(outputs) {
-            if let Some(output_section) = output_section {
-                by_out.entry(output_section).or_default().push(section);
-            }
-        }
-        let mut outs: Vec<OutputSectionId> = by_out.keys().copied().collect();
+        let mut outs: Vec<OutputSectionId> = (outputs.par_iter())
+            .fold(Vec::new, |mut outs, output| {
+                if let Some(output) = *output
+                    && !outs.contains(&output)
+                {
+                    outs.push(output);
+                }
+                outs
+            })
+            .reduce(Vec::new, |mut outs, more| {
+                more.into_iter().for_each(|output| {
+                    if !outs.contains(&output) {
+                        outs.push(output)
+                    }
+                });
+                outs
+            });
         outs.sort_unstable();
+        // Few outputs (XRay's two, each with hundreds of thousands of
+        // inputs) group in parallel, keeping input order.
+        let mut by_out: FxHashMap<OutputSectionId, Vec<InputSectionId>> = if outs.len() <= 8 {
+            (outs.iter())
+                .map(|&out| {
+                    let inputs = (link_order_inputs.par_iter().zip(&outputs))
+                        .filter(|(_, output)| **output == Some(out))
+                        .map(|(&section, _)| section)
+                        .collect();
+                    (out, inputs)
+                })
+                .collect()
+        } else {
+            let mut by_out: FxHashMap<OutputSectionId, Vec<InputSectionId>> = FxHashMap::default();
+            for (&section, output) in link_order_inputs.iter().zip(&outputs) {
+                if let Some(output) = *output {
+                    by_out.entry(output).or_default().push(section);
+                }
+            }
+            by_out
+        };
         let mut slot = vec![u32::MAX; outsecs.len()];
         for (i, out) in outs.iter().enumerate() {
             slot[out.index()] = i as u32;

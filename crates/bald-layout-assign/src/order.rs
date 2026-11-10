@@ -17,17 +17,48 @@ pub fn indices(resolution: &Resolution<'_>) -> Vec<usize> {
         ordered.extend(tail);
         return ordered;
     }
-    let mut seen = vec![false; resolution.globals.len()];
-    let mut ordered = Vec::with_capacity(seen.len());
-    for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
-        if !std::mem::replace(&mut seen[id.index()], true) {
-            ordered.push(id.index());
-        }
+    // First mention in input order, found in parallel: every global keeps
+    // the smallest flattened position that names it, and each position that
+    // won is emitted in file order.
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let first: Vec<AtomicU64> = (0..resolution.globals.len()).into_par_iter().map(|_| AtomicU64::new(u64::MAX)).collect();
+    let mut bases = Vec::with_capacity(resolution.file_globals.len());
+    let mut at = 0u64;
+    for ids in &resolution.file_globals {
+        bases.push(at);
+        at += ids.len() as u64;
     }
-    ordered.extend((0..seen.len()).filter(|&i| !seen[i]));
+    resolution.file_globals.par_iter().zip(bases.par_iter()).for_each(|(ids, &base)| {
+        for (offset, id) in ids.iter().enumerate() {
+            let position = base + offset as u64;
+            let slot = &first[id.index()];
+            // Popular globals settle early; a plain load keeps their lines shared.
+            if slot.load(Ordering::Relaxed) > position {
+                slot.fetch_min(position, Ordering::Relaxed);
+            }
+        }
+    });
+    let mut ordered: Vec<usize> = resolution
+        .file_globals
+        .par_iter()
+        .zip(bases.par_iter())
+        .flat_map_iter(|(ids, &base)| {
+            let first = &first;
+            ids.iter().enumerate().filter_map(move |(offset, id)| {
+                (first[id.index()].load(Ordering::Relaxed) == base + offset as u64).then_some(id.index())
+            })
+        })
+        .collect();
+    ordered.extend((0..first.len()).filter(|&i| first[i].load(Ordering::Relaxed) == u64::MAX));
     ordered
 }
 
-pub fn records<'a, T: Copy>(records: &'a [Option<T>], indices: &[usize]) -> Cow<'a, [Option<T>]> {
-    if indices.is_empty() { Cow::Borrowed(records) } else { Cow::Owned(indices.iter().map(|&i| records[i]).collect()) }
+pub fn records<'a, T: Copy + Send + Sync>(records: &'a [Option<T>], indices: &[usize]) -> Cow<'a, [Option<T>]> {
+    use rayon::prelude::*;
+    if indices.is_empty() {
+        Cow::Borrowed(records)
+    } else {
+        Cow::Owned(indices.par_iter().with_min_len(4096).map(|&i| records[i]).collect())
+    }
 }
