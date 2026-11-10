@@ -1,6 +1,5 @@
-//! Settle each claimed IR symbol against the rest of the link and answer the
-//! plugin's resolution query. Strong beats common, then weak; equal weak
-//! definitions preserve command-line order, including each IR input's position.
+//! Settle each claimed IR symbol against the rest of the link and answer the plugin's resolution query. Strong beats
+//! common, then weak; equal weak definitions preserve command-line order, including each IR input's position.
 
 use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -183,9 +182,8 @@ impl<'a> NativeSymbols<'a> {
                 LazySym::StrongDef(name)
             };
             self.record_binding(summary, object.name, position, true, self.lld && symbol.binding() == STB_GNU_UNIQUE);
-            // A default version defines the plain name too, even when that
-            // name is localized by an export policy. Decide preemption before
-            // the plugin can internalize a losing weak IR definition.
+            // A default version defines the plain name too, even when that name is localized by an export policy.
+            // Decide preemption before the plugin can internalize a losing weak IR definition.
             if object.versioned_globals
                 && !symbol.is_undef()
                 && let Some(at) = name.windows(2).position(|pair| pair == b"@@")
@@ -319,6 +317,13 @@ fn settle(
             }
             let current = &claimed[current_claim].symbols[current_index];
             let current_rank = ir_rank(current).unwrap_or(0);
+            // GNU's COMMON probe only shows a member to the plugin: any loaded IR definition prevails.
+            if file.probed != claimed[current_claim].probed {
+                if !file.probed {
+                    best.insert(name, (claim, index));
+                }
+                continue;
+            }
             if rank > current_rank || rank == RANK_COMMON && current_rank == RANK_COMMON && symbol.size > current.size {
                 best.insert(name, (claim, index));
             } else if rank == RANK_STRONG && current_rank == RANK_STRONG && !options.allow_multiple_definitions {
@@ -388,9 +393,8 @@ fn settle(
                     options.lld,
                 );
             }
-            // Equal ranks go to the earlier input, as in GNU ld and lld;
-            // equal commons go to the IR so that its size takes part in the
-            // merge.
+            // Equal ranks go to the earlier input, as in GNU ld and lld; equal commons go to the IR so that its size
+            // takes part in the merge.
             if definition.unique && rank == RANK_COMMON {
                 return true;
             }
@@ -601,12 +605,9 @@ fn resolve_one(
             Some(Winner::Native) => LDPR_PREEMPTED_REG,
             Some(Winner::Dynamic) => LDPR_RESOLVED_DYN,
             Some(Winner::Ir(winning_claim, winning_index)) if (winning_claim, winning_index) == (claim, index) => {
-                // Native references, a losing native copy (which must not
-                // outlive an internalized winner) and partial links need the
-                // original symbol. Dynamic roots apply only to symbols the
-                // output can export.
-                // LLD lets a matching version-script global override
-                // --exclude-libs. GNU keeps the archive localized.
+                // Native references, a losing native copy (which must not outlive an internalized winner) and partial
+                // links need the original symbol. Dynamic roots apply only to symbols the output can export. LLD lets a
+                // matching version-script global override --exclude-libs. GNU keeps the archive localized.
                 let explicit_export = excluded
                     && !name.contains(&b'@')
                     && options.version_script.is_some_and(|script| script.overrides_archive_exclusion(name));
@@ -645,9 +646,8 @@ fn resolve_one(
     }
 }
 
-/// The names claimed IR references strongly, once each, and those of them
-/// no claimed file defines. References codegen adds later, such as library
-/// calls, are not among them.
+/// The names claimed IR references strongly, once each, and those of them no claimed file defines. References codegen
+/// adds later, such as library calls, are not among them.
 pub type References<'a> = (Vec<&'a [u8]>, Vec<&'a [u8]>, Option<Box<IrFacts>>);
 pub fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>], lld: bool) -> References<'a> {
     let mut original = lld.then(Box::<IrFacts>::default);

@@ -1,0 +1,67 @@
+//! A34-GCCLTORES-01: GNU ld only lets the plugin see an IR archive member it
+//! claims while checking a COMMON upgrade; a loaded IR definition prevails
+//! over the probed member's definitions.
+use bald_input_types::LazySym;
+use bald_lto_abi::{
+    LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF, LDPR_PREEMPTED_IR, LDPR_PREVAILING_DEF, LDPR_PREVAILING_DEF_IRONLY, PluginSym,
+};
+use bald_lto_comdat::Place;
+use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
+
+fn options() -> ResolutionOptions<'static> {
+    ResolutionOptions {
+        exports_all: false,
+        preserve_all: false,
+        allow_multiple_definitions: false,
+        duplicate_warnings: None,
+        lld: false,
+        comdats: None,
+        demangle: false,
+        version_script: None,
+        dynamic_list: None,
+    }
+}
+
+fn symbol(name: &str, kind: u8) -> PluginSym {
+    PluginSym { name: name.as_bytes().to_vec(), kind, visibility: 0, size: 8, has_comdat: false }
+}
+
+/// `m.o` (weak `s1`), native `n1.o` (COMMON `s0`), then the probed archive
+/// member `ai.o` (COMMON `s0`, strong `s1`).
+fn claimed() -> [ClaimedFile<'static>; 2] {
+    [
+        ClaimedFile {
+            handle: 0,
+            probed: false,
+            plugin: 0,
+            name: "m.o",
+            position: Place::at(0),
+            symbols: vec![symbol("s1", LDPK_WEAKDEF)],
+            excluded: false,
+        },
+        ClaimedFile {
+            handle: 1,
+            probed: true,
+            plugin: 0,
+            name: "libA.a(ai.o)",
+            position: Place::at(2),
+            symbols: vec![symbol("s0", LDPK_COMMON), symbol("s1", LDPK_DEF)],
+            excluded: false,
+        },
+    ]
+}
+
+#[test]
+fn a_probed_members_strong_definition_does_not_displace_a_loaded_weak_ir_one() {
+    let mut native = NativeSymbols::default();
+    native.record(LazySym::Common(b"s0"), "n1.o", Place::at(1), true);
+    let result = build_resolutions(&claimed(), &native, options()).unwrap();
+    // GNU ld 2.44: PREVAILING_DEF_IRONLY s1 (m.o); RESOLVED_EXEC s0, PREEMPTED_IR s1 (ai.o).
+    assert_eq!(result.values[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
+    assert_eq!(result.values[1].1[1], LDPR_PREEMPTED_IR);
+    // A later native weak definition (an extracted `an.o`) still loses to m.o's earlier one.
+    native.record(LazySym::Def(b"s1"), "libA.a(an.o)", Place::at(3), true);
+    let result = build_resolutions(&claimed(), &native, options()).unwrap();
+    assert!(matches!(result.values[0].1[0], LDPR_PREVAILING_DEF | LDPR_PREVAILING_DEF_IRONLY), "{:?}", result.values);
+    assert_eq!(result.values[1].1[1], LDPR_PREEMPTED_IR);
+}
