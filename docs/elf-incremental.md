@@ -21,10 +21,14 @@ next full link: the in-place patch's records describe the image as the full
 link wrote it.
 
 A link that exports by policy (`--export-dynamic`, a dynamic list,
-`--export-dynamic-symbol`) is re-placed while the policy exports nothing new:
-names the image already defines stay exported or not, as they were. A changed
-or pulled-in object that defines a global the image lacks, which the policy
-would export, links in full.
+`--export-dynamic-symbol`) is re-placed too. Names the image already defines
+stay exported or not, as they were. A global the image lacks, which a changed
+or pulled-in object defines and the policy exports, is added to what the
+image exports, and an exported name that goes is removed (see the dynamic
+symbol tables below). Three cases link in full: a version script or
+`--exclude-libs`, which may hide what the policy exports; an image whose
+`.dynsym` has a SysV `.hash` table or no `.gnu.hash`; and an export that goes
+while a shared library of the link still uses it.
 
 Re-placement requires a complete global symbol table: links using
 `--retain-symbols-file` fall back to a full link when in-place patching fails.
@@ -43,7 +47,7 @@ into `PT_LOAD` segments above the image's highest address:
 | Segment | Holds |
 | --- | --- |
 | code (`R E`) | Re-placed code, and jumps (thunks) for moved functions |
-| read-only (`R`) | Constants, exception tables, the moved `.eh_frame`, `.eh_frame_hdr` and `.rela.dyn` |
+| read-only (`R`) | Constants, exception tables, the moved `.eh_frame`, `.eh_frame_hdr` and `.rela.dyn`, room for the dynamic symbol tables |
 | writable (`RW`) | Data, `.data.rel.ro`, GOT slots a patch adds |
 
 Each segment has a fixed file and address capacity, gaps included. Its file
@@ -145,6 +149,17 @@ reading them.
   segment: the changed objects' old entries are dropped and their new ones
   added. `RELATIVE` entries come first, as `DT_RELACOUNT` requires.
   `DT_RELA`, `DT_RELASZ` and `DT_RELACOUNT` are updated in place.
+* **Dynamic symbol tables**, when the patch changes what the image exports.
+  `.dynsym`, `.dynstr`, `.gnu.hash` and `.gnu.version` are rebuilt in room
+  the first patch leaves for them in the read-only segment (twice their size
+  and 64 KiB each), and `DT_SYMTAB`, `DT_STRTAB`, `DT_STRSZ`, `DT_GNU_HASH`
+  and `DT_VERSYM` name them there. Imports keep their indices. The exported
+  entries are put in hash-bucket order again, with the bucket count and
+  filter size the full link chose, and the dynamic relocations that name one
+  (a copy relocation's, say) follow it. `.dynstr` keeps the names it has, which
+  version and library records index too, and the new ones are appended. A
+  new name gets the base version. With `--gc-sections`, a definition the
+  patch exports is kept as a full link keeps it.
 * **Unwind data.** `.eh_frame` moves to the read-only segment, with room to
   grow. The changed objects' old FDEs get an empty range, and their new
   CIEs and FDEs are appended. Each moved FDE's PC-relative fields are

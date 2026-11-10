@@ -2,7 +2,7 @@
 //! replaced by their current ones, locals before globals.
 
 use bald_elf_replace_elf::{STV_DEFAULT, Symbol, string};
-use bald_elf_replace_headers::{self as headers, Symbols, Tables};
+use bald_elf_replace_headers::{self as headers, Symbols};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Plan, replaced};
@@ -14,7 +14,6 @@ pub fn rewrite(
     state: &State,
     objects: &[(&Object<'_>, &Old)],
     plan: &Plan,
-    _tables: &Tables,
 ) -> Result<Symbols, String> {
     let table = image.symtab.ok_or("the image has no symbol table")?;
     let section = image.elf.sections[table];
@@ -74,6 +73,7 @@ pub fn rewrite(
     let section_of = headers::section_of(image, state);
     let mut locals: Vec<Symbol> = Vec::with_capacity(old.len());
     let mut globals: Vec<Symbol> = Vec::with_capacity(old.len());
+    let mut defined = Vec::new();
     for (i, symbol) in old.iter().enumerate().skip(1) {
         if replaced(symbol) {
             continue;
@@ -168,6 +168,7 @@ pub fn rewrite(
                 entry.other = STV_DEFAULT;
                 locals.push(entry);
             } else {
+                defined.push((name.to_vec(), entry));
                 globals.push(entry);
             }
         }
@@ -179,5 +180,5 @@ pub fn rewrite(
         symtab.extend_from_slice(&symbol.encode());
     }
     let _ = string;
-    Ok(Symbols { symtab, names_kept: strings.len() as u64, names_added: added, first_global: first })
+    Ok(Symbols { symtab, names_kept: strings.len() as u64, names_added: added, first_global: first, defined })
 }

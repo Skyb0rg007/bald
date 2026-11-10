@@ -1,0 +1,87 @@
+//! `.gnu.hash` with the bucket and filter sizes the full link chose.
+
+use bald_elf_replace_elf::{u32_at, u64_at};
+
+/// The GNU hash of a symbol name.
+pub fn of(name: &[u8]) -> u32 {
+    name.iter().fold(5381, |hash: u32, &byte| hash.wrapping_mul(33).wrapping_add(u32::from(byte)))
+}
+
+pub struct Shape {
+    pub buckets: u32,
+    /// The index of the first hashed symbol.
+    pub first: u32,
+    filter_words: u32,
+    shift: u32,
+}
+
+impl Shape {
+    pub fn read(table: &[u8]) -> Option<Self> {
+        let shape = Self {
+            buckets: u32_at(table, 0)?,
+            first: u32_at(table, 4)?,
+            filter_words: u32_at(table, 8)?,
+            shift: u32_at(table, 12)?,
+        };
+        // The loader masks with the word count less one.
+        let words = shape.filter_words as usize;
+        u64_at(table, 16 + words.checked_mul(8)?.checked_sub(8)?)?;
+        (shape.buckets != 0 && shape.filter_words.is_power_of_two() && shape.shift < 64).then_some(shape)
+    }
+
+    /// The table for symbols with `hashes`, in bucket order from `first`.
+    pub fn build(&self, hashes: &[u32]) -> Vec<u8> {
+        let mut filter = vec![0u64; self.filter_words as usize];
+        let mut buckets = vec![0u32; self.buckets as usize];
+        let mut chain = Vec::with_capacity(hashes.len());
+        for (n, &hash) in hashes.iter().enumerate() {
+            let word = (hash / 64) as usize & (filter.len() - 1);
+            filter[word] |= 1 << (hash % 64) | 1 << ((hash >> self.shift) % 64);
+            let bucket = (hash % self.buckets) as usize;
+            if buckets[bucket] == 0 {
+                buckets[bucket] = self.first + n as u32;
+            }
+            let last = hashes.get(n + 1).is_none_or(|next| (next % self.buckets) as usize != bucket);
+            chain.push(hash & !1 | u32::from(last));
+        }
+        let mut table = Vec::with_capacity(16 + filter.len() * 8 + (buckets.len() + chain.len()) * 4);
+        for word in [self.buckets, self.first, self.filter_words, self.shift] {
+            table.extend_from_slice(&word.to_le_bytes());
+        }
+        table.extend(filter.iter().flat_map(|word| word.to_le_bytes()));
+        table.extend(buckets.iter().chain(&chain).flat_map(|word| word.to_le_bytes()));
+        table
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rebuilt_table_finds_each_name_as_the_loader_does() {
+        assert_eq!(of(b"printf"), 0x156b_2bb8);
+        let names: Vec<String> = (0..40).map(|i| format!("name{i}")).collect();
+        let shape = Shape { buckets: 7, first: 3, filter_words: 2, shift: 6 };
+        let mut hashes: Vec<u32> = names.iter().map(|name| of(name.as_bytes())).collect();
+        hashes.sort_by_key(|hash| hash % 7);
+        let table = shape.build(&hashes);
+        let read = Shape::read(&table).unwrap();
+        assert_eq!((read.buckets, read.first, read.filter_words, read.shift), (7, 3, 2, 6));
+        let word = |at: usize| u32_at(&table, at).unwrap();
+        for &hash in &hashes {
+            let filter = u64_at(&table, 16 + ((hash / 64) as usize & 1) * 8).unwrap();
+            assert!(filter >> (hash % 64) & filter >> ((hash >> 6) % 64) & 1 == 1);
+            let mut at = word(32 + (hash % 7) as usize * 4);
+            assert!(at >= 3);
+            loop {
+                let chained = word(32 + 28 + (at as usize - 3) * 4);
+                if chained | 1 == hash | 1 {
+                    break;
+                }
+                assert_eq!(chained & 1, 0, "the chain ended before the name");
+                at += 1;
+            }
+        }
+    }
+}

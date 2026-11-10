@@ -1335,3 +1335,148 @@ fn hidden_references_come_and_go_without_a_full_link() {
         runs(&t, "14");
     }
 }
+
+/// A program that calls each function its arguments name, found as a
+/// plugin would find it: by name, in what the image exports.
+const LOOKUP: &str = r#"
+#include <dlfcn.h>
+#include <stdio.h>
+int value(int x);
+int main(int argc, char **argv) {
+    void *self = dlopen(NULL, RTLD_NOW);
+    fprintf(stdout, "%d", value(argc));
+    for (int i = 1; i < argc; i++) {
+        int (*found)(int) = (int (*)(int))dlsym(self, argv[i]);
+        fprintf(stdout, " %s=%d", argv[i], found ? found(i) : -1);
+    }
+    fputc('\n', stdout);
+    return 0;
+}
+"#;
+
+#[test]
+fn exported_functions_come_and_go_without_a_full_link() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for gc in [false, true] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", LOOKUP, FLAGS);
+        let lib = |extra: &[(&str, i32)]| {
+            let mut source = "int value(int x) { return x + 1; }\n".to_owned();
+            for (name, add) in extra {
+                source += &format!("int {name}(int x) {{ return x * 2 + {add}; }}\n");
+            }
+            source
+        };
+        t.obj("lib.c", &lib(&[("first", 100)]), FLAGS);
+        let inputs = [main, t.path("lib.o")];
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"]);
+            command.args(gc.then_some("-Wl,--gc-sections")).arg("-o").arg(t.path(image)).args(&inputs);
+            let cached = image == "out";
+            let out = command.env("BALD_CACHE", if cached { t.path("cache") } else { "0".into() }).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        let asked = ["first", "second", "third_function", "value", "absent"];
+        let patched = |t: &TestDir, expected: &str| {
+            let log = relink(t, "out");
+            assert_eq!(route(&log), "replace", "{log}");
+            relink(t, "fresh");
+            assert_eq!(stdout(&t.path("out"), &asked), expected, "{log}");
+            assert_eq!(stdout(&t.path("fresh"), &asked), expected);
+        };
+        assert_eq!(route(&relink(&t, "out")), "full");
+        assert_eq!(stdout(&t.path("out"), &asked), "7 first=102 second=-1 third_function=-1 value=5 absent=-1\n");
+        // Two names more: the tables that say what is exported move.
+        t.obj("lib.c", &lib(&[("first", 100), ("second", 200), ("third_function", 300)]), FLAGS);
+        patched(&t, "7 first=102 second=204 third_function=306 value=5 absent=-1\n");
+        // One fewer and one changed, in the tables where they moved.
+        t.obj("lib.c", &lib(&[("second", 201), ("third_function", 300)]), FLAGS);
+        patched(&t, "7 first=-1 second=205 third_function=306 value=5 absent=-1\n");
+        // Enough names at once to fill every chain of the hash table.
+        let names: Vec<String> = (0..300).map(|i| format!("generated_{i}")).collect();
+        let mut many: Vec<(&str, i32)> = names.iter().map(|name| (name.as_str(), 7)).collect();
+        many.push(("first", 100));
+        t.obj("lib.c", &lib(&many), FLAGS);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), "replace", "{log}");
+        let all: Vec<&str> = names.iter().map(String::as_str).chain(asked).collect();
+        let found = stdout(&t.path("out"), &all);
+        assert!(found.starts_with("307 generated_0=9 generated_1=11 "), "{found}");
+        assert!(found.ends_with(" generated_299=607 first=702 second=-1 third_function=-1 value=305 absent=-1\n"));
+        // The image is one a full link of the same inputs could follow.
+        t.obj("lib.c", &lib(&[("first", 100)]), FLAGS);
+        patched(&t, "7 first=102 second=-1 third_function=-1 value=5 absent=-1\n");
+    }
+}
+
+#[test]
+fn a_patch_changes_only_the_exports_its_link_says_it_may() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let lib = |names: &[&str]| {
+        let mut source = "int value(int x) { return x + 1; }\n".to_owned();
+        for name in names {
+            source += &format!("int {name}(int x) {{ return x * 2 + 100; }}\n");
+        }
+        source
+    };
+    let asked = ["listed", "unlisted", "used"];
+    for (policy, verdict, found) in [
+        // A dynamic list exports the name it lists and no other.
+        ("list", "replace", "5 listed=102 unlisted=-1 used=-1\n"),
+        // A version script may hide what the policy exports: a full link's.
+        ("script", "full", "5 listed=102 unlisted=104 used=-1\n"),
+    ] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", LOOKUP, FLAGS);
+        t.obj("lib.c", &lib(&[]), FLAGS);
+        let inputs = [main, t.path("lib.o")];
+        std::fs::write(t.path("list"), "{ listed; };\n").unwrap();
+        std::fs::write(t.path("script"), "{ global: *; };\n").unwrap();
+        let relink = |t: &TestDir| {
+            let mut command = driver(t, "cc");
+            command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path("out"));
+            if policy == "list" {
+                command.arg(format!("-Wl,--dynamic-list={}", t.path("list").display()));
+            } else {
+                command.arg("-rdynamic").arg(format!("-Wl,--version-script={}", t.path("script").display()));
+            }
+            let out = command.args(&inputs).env("BALD_CACHE", t.path("cache")).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        assert_eq!(route(&relink(&t)), "full");
+        t.obj("lib.c", &lib(&["listed", "unlisted"]), FLAGS);
+        let log = relink(&t);
+        assert_eq!(route(&log), verdict, "{log}");
+        assert_eq!(stdout(&t.path("out"), &asked), found, "{log}");
+    }
+    // A shared library that uses an export keeps it: without it a full
+    // link decides what becomes of the library's reference.
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", LOOKUP, FLAGS);
+    t.obj("lib.c", &lib(&["used", "unlisted"]), FLAGS);
+    let plugin = t.obj("plugin.c", "int used(int);\nint plugin(int x) { return used(x); }\n", &["-fPIC"]);
+    output_ok(driver(&t, "cc").arg("-shared").arg("-o").arg(t.path("libplugin.so")).arg(&plugin), "plugin");
+    let inputs = [main, t.path("lib.o"), t.path("libplugin.so")];
+    let relink = |t: &TestDir| {
+        let mut command = driver(t, "cc");
+        command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let out = command.arg(t.path("out")).args(&inputs).env("BALD_CACHE", t.path("cache")).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t)), "full");
+    t.obj("lib.c", &lib(&["used"]), FLAGS);
+    let log = relink(&t);
+    assert_eq!(route(&log), "replace", "{log}");
+    t.obj("lib.c", &lib(&[]), FLAGS);
+    let log = relink(&t);
+    assert_eq!(route(&log), "full", "{log}");
+    assert!(log.contains("a shared library uses used, which goes"), "{log}");
+}

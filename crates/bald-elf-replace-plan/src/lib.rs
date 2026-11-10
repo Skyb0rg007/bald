@@ -76,6 +76,10 @@ pub struct Options {
     pub pie: bool,
     pub relax: bool,
     pub lld: bool,
+    /// When the patch rebuilds the dynamic symbol table for the names the
+    /// changed objects define more or fewer: the ones it adds, which section
+    /// GC keeps as it keeps every export.
+    pub exports: Option<FxHashSet<Vec<u8>>>,
     /// Globals the changed objects may stop defining: nothing else uses them.
     pub unused: FxHashSet<Vec<u8>>,
 }
@@ -180,7 +184,7 @@ pub fn plan(
     let exports = image.exports(&names);
     // Changed exported names require a full dynamic-symbol rebuild.
     for (object, old) in objects {
-        if !old.globals.keys().any(|name| exports.contains(name)) {
+        if options.exports.is_some() || !old.globals.keys().any(|name| exports.contains(name)) {
             continue;
         }
         let new = (object.symbols.iter().enumerate()).find(|(i, symbol)| {
@@ -455,12 +459,17 @@ fn liveness(
 ) -> Result<Vec<Live>, String> {
     let mut roots: Vec<Vec<usize>> = Vec::with_capacity(objects.len());
     for (k, (object, old)) in objects.iter().enumerate() {
+        let mut exported = vec![false; object.elf.sections.len()];
+        for (name, &(section, _, _, _)) in &definitions[k].defined {
+            exported[section] |= options.exports.as_ref().is_some_and(|added| added.contains(name));
+        }
         roots.push(
             (0..object.elf.sections.len())
                 .filter(|&i| !object.ignored_by_patch(i) && !discarded[k][i] && old.present.is_none())
                 .filter(|&i| {
                     !options.gc
                         || !definitions[k].pinned_in[i].is_empty()
+                        || exported[i]
                         || object.elf.sections[i].flags & SHF_GNU_RETAIN != 0
                         || object.ordered(i)
                         || {

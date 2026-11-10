@@ -134,6 +134,7 @@ pub fn complete<'a>(
     mut changed: Vec<Changed<'a>>,
     shelf: &'a Shelf<'_, '_, '_>,
     tables: &std::cell::OnceCell<Tables<'a>>,
+    unexports: bool,
 ) -> Result<(Vec<Changed<'a>>, FxHashSet<Vec<u8>>), String> {
     // The unchanged objects' symbols, read once, when first needed.
     shelf.archive_transitions(&changed, tables)?;
@@ -148,7 +149,9 @@ pub fn complete<'a>(
         if fresh.is_empty() {
             return Ok((changed, unused));
         }
-        let exported = image.exports(&dropped.iter().map(Vec::as_slice).collect());
+        // A patch that rebuilds the dynamic symbol table drops them there.
+        let exported =
+            if unexports { FxHashSet::default() } else { image.exports(&dropped.iter().map(Vec::as_slice).collect()) };
         if let Some(name) = exported.iter().next() {
             return Err(format!("the image exports {}, which goes", lossy(name)));
         }

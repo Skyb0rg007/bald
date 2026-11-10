@@ -433,6 +433,17 @@ impl Shelf<'_, '_, '_> {
         }
         Ok(names)
     }
+    /// Fail if a shared library uses one of `names`, which the image stops
+    /// exporting: a full link fails for it.
+    pub fn none_wanted(&self, names: &[Vec<u8>]) -> Result<(), String> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        match self.dsos(&names.iter().cloned().collect())?.undefined.iter().next() {
+            Some(name) => Err(format!("a shared library uses {}, which goes", String::from_utf8_lossy(name))),
+            None => Ok(()),
+        }
+    }
     /// DSOs already mapped for this link; malformed tables force a cold link.
     pub fn dsos(&self, names: &FxHashSet<Vec<u8>>) -> Result<dso::Facts, String> {
         let mut facts = dso::Facts::default();
