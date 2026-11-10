@@ -115,3 +115,66 @@ fn an_explicit_layout_without_provides_keeps_the_empty_replay_fast_path() {
     let view = bald_args_elf::LinkArgs { common: &args.common, elf: &args.elf };
     assert!(bald_args_script::implicit_script_args(&view, &mut Vec::new()).unwrap().is_none());
 }
+
+#[test]
+fn implicit_assignments_stay_between_explicit_script_and_defsym_events() {
+    use bald_script_expr::Expr;
+    use bald_script_sections::Command;
+    for insert in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let script = directory.path().join("layout.ld");
+        std::fs::write(
+            &script,
+            if insert {
+                "SECTIONS { .extra : { *(.extra) } } INSERT AFTER .text;"
+            } else {
+                "SECTIONS { .text : { *(.text) } handler = board_handler; }"
+            },
+        )
+        .unwrap();
+        let mut inputs = vec!["before.o"];
+        if insert {
+            inputs.extend(["-T", script.to_str().unwrap(), "defaults.ld", "--defsym=handler=board_handler"]);
+        } else {
+            inputs.extend(["defaults.ld", "-T", script.to_str().unwrap()]);
+        }
+        let ControlFlow::Continue(mut args) = parse(inputs.into_iter()).unwrap() else { panic!() };
+        let mut parsed = bald_input_script::parse_for(b"handler = default_handler;", None, false).unwrap().unwrap();
+        let mut implicit = bald_input_script::directives("defaults.ld", &mut parsed).unwrap();
+        implicit.position = 1;
+        bald_args_script::apply_implicit_scripts(&mut args.common, &mut args.elf, vec![implicit]).unwrap();
+        let sections = args.elf.script.script_sections.as_ref().unwrap();
+        let handlers: Vec<_> = sections
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                Command::Assign(assign) if assign.name.as_bytes() == b"handler" => Some(&assign.expr),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(handlers, [&Expr::Sym("default_handler".into()), &Expr::Sym("board_handler".into())]);
+    }
+}
+
+#[test]
+fn insert_provide_pruning_preserves_source_event_ranges() {
+    let directory = tempfile::tempdir().unwrap();
+    let a = directory.path().join("a.ld");
+    let b = directory.path().join("b.ld");
+    let main = directory.path().join("main.ld");
+    std::fs::write(&a, "SECTIONS { PROVIDE(v = 1); } INSERT BEFORE .data;").unwrap();
+    std::fs::write(&b, "SECTIONS { PROVIDE(v = 2); } INSERT AFTER .data;").unwrap();
+    std::fs::write(&main, "SECTIONS { .text : { *(.text) } .data : { *(.data) } .bss : { *(.bss) } }").unwrap();
+    let ControlFlow::Continue(args) = parse(
+        ["before.o", "-T", a.to_str().unwrap(), "-T", b.to_str().unwrap(), "-T", main.to_str().unwrap()].into_iter(),
+    )
+    .unwrap() else {
+        panic!()
+    };
+    let view = bald_args_elf::LinkArgs { common: &args.common, elf: &args.elf };
+    let (_, replay) = bald_args_script::implicit_script_args(&view, &mut Vec::new()).unwrap().unwrap();
+    let sections = replay.script.script_sections.as_ref().unwrap();
+    let provides: Vec<_> = sections.effective_assignments().filter(|a| a.name.as_bytes() == b"v").collect();
+    assert_eq!(provides.len(), 1);
+    assert_eq!(provides[0].expr, bald_script_expr::Expr::Num(1));
+}
