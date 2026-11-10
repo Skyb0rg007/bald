@@ -1,4 +1,4 @@
-//! Replay archive discovery only when emitting distributed ThinLTO indices.
+//! Replay native/IR archive discovery using cached symbol metadata.
 use anyhow::Result;
 use bald_llvm_lto::Session;
 use bald_llvm_lto::native::NativeInput;
@@ -7,11 +7,38 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 struct Node<'a, 'link> {
     module: Option<&'a NativeInput<'link>>,
+    data: usize,
     position: (usize, usize),
     eager: bool,
     forced: bool,
     definitions: Vec<&'a [u8]>,
     references: Vec<&'a [u8]>,
+}
+
+/// Ordinary eager-prefix/archive-suffix links need no additional ordering replay.
+pub fn interleaved(state: &LoadedState<'_>) -> bool {
+    let Some(order) = &state.input_order else {
+        return false;
+    };
+    let last = state
+        .bitcode
+        .iter()
+        .map(|input| input.bytes().as_ptr() as usize)
+        .chain(state.objects.iter().map(|object| object.data.as_ptr() as usize))
+        .filter_map(|data| order.get(&data).map(|p| p.0))
+        .max();
+    let Some(last) = last else {
+        return false;
+    };
+    state
+        .bitcode_members
+        .iter()
+        .map(|(_, input)| input.bytes())
+        .chain(state.archive_members.iter().map(|member| match member {
+            bald_macho_load_types::ArchiveMember::Lazy { data, .. } => *data,
+            bald_macho_load_types::ArchiveMember::Parsed(object) => object.data,
+        }))
+        .any(|data| order.get(&(data.as_ptr() as usize)).is_some_and(|p| p.0 < last))
 }
 
 pub fn indices<'a, 'link>(
@@ -20,6 +47,7 @@ pub fn indices<'a, 'link>(
     eager: &FxHashSet<usize>,
     roots: &[&'a [u8]],
     objc: bool,
+    mut ranks: Option<&mut FxHashMap<usize, usize>>,
 ) -> Result<Vec<&'a NativeInput<'link>>> {
     let position = |data: &[u8]| {
         state
@@ -33,6 +61,7 @@ pub fn indices<'a, 'link>(
     for module in &state.bitcode {
         let mut node = Node {
             module: Some(module),
+            data: module.bytes().as_ptr() as usize,
             position: position(module.bytes()),
             eager: eager.contains(&(module.bytes().as_ptr() as usize)),
             forced: false,
@@ -56,8 +85,9 @@ pub fn indices<'a, 'link>(
         let symbols = macho_archive_symbols(object);
         nodes.push(Node {
             module: None,
+            data: object.data.as_ptr() as usize,
             position: position(object.data),
-            eager: true,
+            eager: eager.contains(&(object.data.as_ptr() as usize)) || position(object.data).0 == usize::MAX,
             forced: false,
             definitions: symbols.defined.into_iter().map(|name| name.bytes).collect(),
             references: symbols.undefined.into_iter().map(|name| name.bytes).collect(),
@@ -86,7 +116,7 @@ pub fn indices<'a, 'link>(
                 || nodes[index].forced
                 || nodes[index].definitions.iter().any(|name| pending.contains(name))
             {
-                load(index, &nodes, &providers, &mut definitions, &mut pending, &mut loaded, &mut result);
+                load(index, &nodes, &providers, &mut definitions, &mut pending, &mut loaded, &mut result, &mut ranks);
             }
         }
         begin = end;
@@ -111,6 +141,7 @@ fn load<'a, 'link>(
     pending: &mut FxHashSet<&'a [u8]>,
     loaded: &mut [bool],
     result: &mut Vec<&'a NativeInput<'link>>,
+    ranks: &mut Option<&mut FxHashMap<usize, usize>>,
 ) {
     enum Task<'a> {
         Load(usize),
@@ -139,6 +170,10 @@ fn load<'a, 'link>(
                     continue;
                 }
                 let node = &nodes[index];
+                if let Some(ranks) = ranks {
+                    let rank = ranks.len();
+                    ranks.insert(node.data, rank);
+                }
                 tasks.push(Task::Finish(index));
                 for &name in &node.definitions {
                     definitions.insert(name);
@@ -147,5 +182,62 @@ fn load<'a, 'link>(
                 tasks.extend(node.references.iter().rev().copied().map(Task::Reference));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eager_prefix_keeps_the_ordinary_lto_fast_path() {
+        let main = [1u8];
+        let member = [2u8];
+        let mut state = LoadedState::default();
+        state.bitcode.push(NativeInput::named(&main, "main.bc".to_owned()));
+        state
+            .bitcode_members
+            .push(("lib.a(member.bc)".to_owned(), NativeInput::named(&member, "member.bc".to_owned())));
+        state.input_order = Some(Box::new(FxHashMap::from_iter([
+            (main.as_ptr() as usize, (0, 0)),
+            (member.as_ptr() as usize, (1, 0)),
+        ])));
+        assert!(!interleaved(&state));
+        state.input_order.as_mut().unwrap().insert(main.as_ptr() as usize, (2, 0));
+        assert!(interleaved(&state));
+    }
+
+    #[test]
+    fn first_read_rank_precedes_a_recursively_requested_earlier_archive_member() {
+        let nodes = [
+            Node {
+                module: None,
+                data: 10,
+                position: (0, 0),
+                eager: false,
+                forced: false,
+                definitions: vec![b"use_a".as_slice(), b"pick".as_slice()],
+                references: vec![],
+            },
+            Node {
+                module: None,
+                data: 20,
+                position: (1, 0),
+                eager: true,
+                forced: false,
+                definitions: vec![b"use_b".as_slice(), b"pick".as_slice()],
+                references: vec![b"use_a".as_slice()],
+            },
+        ];
+        let providers = FxHashMap::from_iter([(b"use_a".as_slice(), 0)]);
+        let mut definitions = FxHashSet::default();
+        let mut pending = FxHashSet::default();
+        let mut loaded = vec![false; 2];
+        let mut result = Vec::new();
+        let mut ranks = FxHashMap::default();
+        load(1, &nodes, &providers, &mut definitions, &mut pending, &mut loaded, &mut result, &mut Some(&mut ranks));
+        assert_eq!(ranks[&20], 0, "the requesting input publishes its definitions before its lazy dependency");
+        assert_eq!(ranks[&10], 1);
+        assert_eq!(loaded, [true, true]);
     }
 }

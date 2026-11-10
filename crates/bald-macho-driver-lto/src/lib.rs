@@ -1,4 +1,4 @@
-mod order;
+use bald_macho_driver_archive::order;
 pub mod settings;
 #[cfg(test)]
 mod tests;
@@ -33,8 +33,14 @@ pub fn run_lto<'link>(
     Session::require_support()?;
     let settings = settings::settings(request.options)?;
     let index_only = settings.adapter.index_only;
-    let mut eager =
-        index_only.then(|| state.bitcode.iter().map(|input| input.bytes().as_ptr() as usize).collect::<FxHashSet<_>>());
+    let mut eager = (index_only || order::interleaved(state)).then(|| {
+        state
+            .bitcode
+            .iter()
+            .map(|input| input.bytes().as_ptr() as usize)
+            .chain(state.objects.iter().map(|object| object.data.as_ptr() as usize))
+            .collect::<FxHashSet<_>>()
+    });
     let mut unsupported_apple = None;
     let library = match request.options.lto_library.clone() {
         Some(library) => Some(library),
@@ -96,9 +102,12 @@ pub fn run_lto<'link>(
             }
         }
         let before_autolink = state.bitcode.len();
+        let before_native_autolink = state.objects.len();
         if autolink(state)? {
             if let Some(eager) = &mut eager {
                 eager.extend(state.bitcode[before_autolink..].iter().map(|input| input.bytes().as_ptr() as usize));
+                eager
+                    .extend(state.objects[before_native_autolink..].iter().map(|object| object.data.as_ptr() as usize));
             }
             continue;
         }
@@ -111,9 +120,16 @@ pub fn run_lto<'link>(
                 .bitcode
                 .sort_by_key(|input| order.get(&(input.bytes().as_ptr() as usize)).map(|&(position, _)| position));
         }
+        let mut read_ranks = FxHashMap::default();
+        if !index_only && let Some(eager) = &eager {
+            order::indices(state, &lto, eager, roots, request.options.objc_load, Some(&mut read_ranks))?;
+            state.bitcode.sort_by_key(|input| read_ranks.get(&(input.bytes().as_ptr() as usize)).copied());
+            state.objects.sort_by_key(|object| read_ranks.get(&(object.data.as_ptr() as usize)).copied());
+        }
         let (visible_weak, strong_references) = weak::select(
             state,
             &lto,
+            (!read_ranks.is_empty()).then_some(&read_ranks),
             request.options.exported_symbols.is_some() || request.options.reexported_symbols.is_some(),
         )?;
         native_visible.extend(visible_weak);
@@ -130,8 +146,8 @@ pub fn run_lto<'link>(
             backend: &backend,
             tuning: tuning.as_ref(),
         };
-        let bitcode = match &eager {
-            Some(eager) => order::indices(state, &lto, eager, roots, request.options.objc_load)?,
+        let bitcode = match eager.as_ref().filter(|_| index_only) {
+            Some(eager) => order::indices(state, &lto, eager, roots, request.options.objc_load, None)?,
             None => state.bitcode.iter().collect(),
         };
         let mut compilation = lto.native_link(&bitcode, options).with_adapter_options(settings.adapter.clone());

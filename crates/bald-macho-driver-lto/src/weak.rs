@@ -7,9 +7,21 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 type NameSet = FxHashSet<Vec<u8>>;
 
-pub fn select(state: &mut LoadedState<'_>, session: &Session, record_hidden: bool) -> Result<(NameSet, NameSet)> {
+pub fn select(
+    state: &mut LoadedState<'_>,
+    session: &Session,
+    ranks: Option<&FxHashMap<usize, usize>>,
+    record_hidden: bool,
+) -> Result<(NameSet, NameSet)> {
     let mut visible = FxHashSet::default();
     let order = state.input_order.as_ref();
+    let position = |data: &[u8]| {
+        ranks
+            .and_then(|ranks| ranks.get(&(data.as_ptr() as usize)))
+            .map(|&rank| (rank, 0))
+            .or_else(|| order.and_then(|order| order.get(&(data.as_ptr() as usize))).copied())
+            .unwrap_or((usize::MAX, 0))
+    };
     let mut strong = FxHashSet::default();
     let mut weak = FxHashMap::default();
     let record = !state.dylibs.is_empty();
@@ -17,8 +29,7 @@ pub fn select(state: &mut LoadedState<'_>, session: &Session, record_hidden: boo
     let mut references = FxHashMap::default();
     let mut private_defs: FxHashMap<&[u8], (u32, bool)> = FxHashMap::default();
     for input in &state.bitcode {
-        let position =
-            order.and_then(|order| order.get(&(input.bytes().as_ptr() as usize))).copied().unwrap_or((usize::MAX, 0));
+        let position = position(input.bytes());
         for (name, flags) in &input.metadata(session)?.symbols {
             let kind = flags & 0x700;
             if record_hidden && matches!(kind, 0x100 | 0x200 | 0x300) && flags & 0x3800 != 0x800 {
@@ -53,8 +64,7 @@ pub fn select(state: &mut LoadedState<'_>, session: &Session, record_hidden: boo
         references.retain(|name, _| !defined.contains(name));
     }
     for object in &mut state.objects {
-        let position =
-            order.and_then(|order| order.get(&(object.data.as_ptr() as usize))).copied().unwrap_or((usize::MAX, 0));
+        let position = position(object.data);
         let losers: Vec<_> = (0..object.symbols.len())
             .filter(|&index| {
                 let symbol = object.symbols[index];

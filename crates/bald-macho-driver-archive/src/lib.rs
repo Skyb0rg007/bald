@@ -9,6 +9,7 @@ use bald_macho_names::diagnostic_symbol;
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
+pub mod order;
 mod ordered;
 mod selection;
 pub mod visibility;
