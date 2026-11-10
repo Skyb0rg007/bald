@@ -5320,6 +5320,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-merge-core",
  "bald-layout-bin-names",
+ "bald-memory-advice",
  "bald-merge-eligibility",
  "bald-parallel-write",
  "bald-performance-policy",

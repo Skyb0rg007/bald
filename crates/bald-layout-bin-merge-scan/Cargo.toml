@@ -22,6 +22,7 @@ bald-input-cache-store = { path = "../bald-input-cache-store" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
+bald-memory-advice = { path = "../bald-memory-advice" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-performance-policy = { path = "../bald-performance-policy" }

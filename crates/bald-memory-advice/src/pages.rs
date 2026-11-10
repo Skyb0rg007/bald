@@ -29,5 +29,32 @@ pub fn input_discard_chunks(mut ranges: Vec<(usize, usize)>, page: usize) -> Vec
         .collect()
 }
 
+/// Map the pages under `bytes` into this process now, in one pass. Left to
+/// first touch, many threads reading one mapping at random queue on its
+/// page-table locks, and read a file that is not cached a page at a time.
+pub fn populate_read(bytes: &[u8]) {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: sysconf reads a scalar process property without pointers.
+        let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(0);
+        if !page.is_power_of_two() || bytes.is_empty() {
+            return;
+        }
+        let start = bytes.as_ptr() as usize & !(page - 1);
+        let len = bytes.as_ptr() as usize + bytes.len() - start;
+        // SAFETY: populating changes no mapping and no byte; a range the
+        // kernel will not populate is left as it was.
+        if unsafe { libc::madvise(start as *mut _, len, libc::MADV_POPULATE_READ) } != 0 {
+            // Kernels before 5.14 cannot: touch each page instead.
+            for at in bytes.iter().step_by(page) {
+                // SAFETY: `at` borrows a byte of the live slice.
+                std::hint::black_box(unsafe { std::ptr::read_volatile(at) });
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = bytes;
+}
+
 #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
 mod tests;

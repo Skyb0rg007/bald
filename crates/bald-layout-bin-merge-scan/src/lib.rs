@@ -232,6 +232,14 @@ fn cached_merge_scan<'link, const OFFSETS: usize>(
                 }
                 *word |= bit;
             }
+            // The scan read every string; its record reads none, which left
+            // the first touch to the writers. Those copy a mapping's strings
+            // in hash order from every worker at once and queued on its page
+            // tables: PyTorch's debug link spent 300 ms longer writing than
+            // the scan had saved, and 900 ms with its inputs not cached.
+            if section_len >= 4096 {
+                bald_memory_advice::pages::populate_read(obj.section_bytes(section.index()).ok()?);
+            }
             return Some(((frags, offsets), hashed2));
         }
         off = fbytes.1;
