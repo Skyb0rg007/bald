@@ -39,7 +39,7 @@ cache (cached `-r` vs `BALD_CACHE=0` `-r` of the edited inputs).
 
 | ID | Cat | Title | Location | Test | Status |
 |----|-----|-------|----------|------|--------|
-| A34-RRUN-01 | C | GNU-mode RISC-V `-r --gc-sections`: the local symbols of a collected input section move into a surviving same-named output section (e.g. two files' `static helper` in `.text.helper`), so the collected copy's `.debug_info`/`.debug_line` describe the surviving code; addr2line, symbolizers and gdb report the wrong source (`f1.c:3` for f0's `helper`; GNU ld 2.42/2.44 and LLD 23 give no line) | `crates/bald-output-rel-plan/src/lib.rs` `plan` (local-symbol loop: `survivors.find` without the COMDAT/linkonce `twin` guard the section-symbol path has) | `crates/bald/tests/audit34_rrun.rs::gnu_riscv_partial_gc_does_not_move_collected_locals_into_a_same_named_section` | failing |
+| A34-RRUN-01 | C | GNU-mode RISC-V `-r --gc-sections`: the local symbols of a collected input section move into a surviving same-named output section (e.g. two files' `static helper` in `.text.helper`), so the collected copy's `.debug_info`/`.debug_line` describe the surviving code; addr2line, symbolizers and gdb report the wrong source (`f1.c:3` for f0's `helper`; GNU ld 2.42/2.44 and LLD 23 give no line) | `crates/bald-output-rel-plan/src/lib.rs` `plan` (local-symbol loop: `survivors.find` without the COMDAT/linkonce `twin` guard the section-symbol path has) | `crates/bald/tests/audit34_rrun.rs::gnu_riscv_partial_gc_does_not_move_collected_locals_into_a_same_named_section` | fixed (`3c817515d0`) |
 
 Notes:
 
@@ -80,3 +80,5 @@ reports the isolated LTO session's failure); IFUNC pointer equality and
 LTO weak-definition resolution differ between linkers but not between a
 linker's direct and `-r` pipelines. CREL inputs were not testable (clang 18
 has no `--crel`).
+
+All 1 counted findings above were fixed in `3c817515d04c3bc3cbe6ef58d5ae9d281d1daada`. The [remaining Round13 report](remaining13-2026-11-10/README.md) records failing baseline reproduction, passing debug and optimized regressions, compatibility boundaries, and all 43 strict performance controls.

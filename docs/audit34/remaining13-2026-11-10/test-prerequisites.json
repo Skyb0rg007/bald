@@ -1,0 +1,133 @@
+{
+  "recorded_utc": "2026-11-10T06:52:23.608832+00:00",
+  "environment": "/tmp/remaining13-env.sh",
+  "environment_sha256": "91e7ff80bccee05a8ed6e81546393d644b4ff900026fb5d48aade61c19f5e7a2",
+  "tools": [
+    {
+      "tool": "gcc",
+      "path": "/usr/bin/gcc",
+      "rc": 0,
+      "version": "gcc (Debian 14.2.0-19) 14.2.0",
+      "pass_": true
+    },
+    {
+      "tool": "clang",
+      "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/clang",
+      "rc": 0,
+      "version": "Debian clang version 18.1.8 (18+b1)",
+      "pass_": true
+    },
+    {
+      "tool": "llvm-mc",
+      "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-mc",
+      "rc": 0,
+      "version": "Debian LLVM version 18.1.8",
+      "pass_": true
+    },
+    {
+      "tool": "yaml2obj",
+      "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/yaml2obj",
+      "rc": 0,
+      "version": "Debian LLVM version 18.1.8",
+      "pass_": true
+    },
+    {
+      "tool": "readelf",
+      "path": "/usr/bin/readelf",
+      "rc": 0,
+      "version": "GNU readelf (GNU Binutils for Debian) 2.44",
+      "pass_": true
+    },
+    {
+      "tool": "llvm-readelf",
+      "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-readelf",
+      "rc": 0,
+      "version": "Debian LLVM version 18.1.8",
+      "pass_": true
+    },
+    {
+      "tool": "llvm-nm",
+      "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-nm",
+      "rc": 0,
+      "version": "llvm-nm, compatible with GNU nm",
+      "pass_": true
+    },
+    {
+      "tool": "llvm-addr2line",
+      "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-addr2line",
+      "rc": 0,
+      "version": "llvm-addr2line",
+      "pass_": true
+    },
+    {
+      "tool": "qemu-arm-static",
+      "path": "/tmp/open53-runtime-bin/qemu-arm-static",
+      "rc": 0,
+      "version": "qemu-arm version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+      "pass_": true
+    },
+    {
+      "tool": "qemu-loongarch64-static",
+      "path": "/tmp/open53-runtime-bin/qemu-loongarch64-static",
+      "rc": 0,
+      "version": "qemu-loongarch64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+      "pass_": true
+    },
+    {
+      "tool": "qemu-aarch64-static",
+      "path": "/tmp/open53-runtime-bin/qemu-aarch64-static",
+      "rc": 0,
+      "version": "qemu-aarch64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+      "pass_": true
+    },
+    {
+      "tool": "qemu-riscv64-static",
+      "path": "/tmp/open53-runtime-bin/qemu-riscv64-static",
+      "rc": 0,
+      "version": "qemu-riscv64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+      "pass_": true
+    },
+    {
+      "tool": "qemu-ppc64-static",
+      "path": "/tmp/open53-runtime-bin/qemu-ppc64-static",
+      "rc": 0,
+      "version": "qemu-ppc64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+      "pass_": true
+    },
+    {
+      "tool": "qemu-s390x-static",
+      "path": "/tmp/open53-runtime-bin/qemu-s390x-static",
+      "rc": 0,
+      "version": "qemu-s390x version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+      "pass_": true
+    },
+    {
+      "tool": "qemu-i386-static",
+      "path": "/tmp/open53-runtime-bin/qemu-i386-static",
+      "rc": 0,
+      "version": "qemu-i386 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+      "pass_": true
+    }
+  ],
+  "environment_variables": {
+    "BALD_TEST_I386_LOADER": "/workspace/tooling/open53-i386/usr/i686-linux-gnu/lib/ld-linux.so.2",
+    "BALD_TEST_I386_EMULATOR": "/tmp/open53-runtime-bin/qemu-i386-static",
+    "BALD_TEST_SYSROOT_PREFIX": "/workspace/tooling/open53-dso-runtime",
+    "BALD_TEST_RISCV64_SYSROOT": "/workspace/tooling/open53-riscv/usr/riscv64-linux-gnu",
+    "BALD_TEST_AARCH64_SYSROOT": "/workspace/tooling/tlsdesc/usr/aarch64-linux-gnu"
+  },
+  "loader_files": [
+    {
+      "path": "/workspace/tooling/open53-i386/usr/i686-linux-gnu/lib/ld-linux.so.2",
+      "exists": true,
+      "sha256": "101222673b9a0588990c752d6e7a0e0191f079517320e01292e9aba5184f1775"
+    },
+    {
+      "path": "/workspace/tooling/open53-dso-runtime/usr/powerpc64-linux-gnu/lib/ld64.so.1",
+      "exists": true,
+      "sha256": "9254de33e51a02a209872115912f7de7afd2c789051d07065e1b5b4fbbdb38e2"
+    }
+  ],
+  "all_tools_and_loaders_available": true,
+  "boundary": "Read-only prerequisite probe only, not a claim of test execution. INSERT03/05 omit unavailable QEMU runs silently; this independent all-target preflight closes that silent-skip route. PPC64 PIE uses the recorded private loader, and i386 uses recorded private loader plus QEMU."
+}

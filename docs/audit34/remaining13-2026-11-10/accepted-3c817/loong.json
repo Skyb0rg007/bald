@@ -1,0 +1,504 @@
+{
+  "status": "diagnostic-passed",
+  "qualified_source_commit": "3c817515d04c3bc3cbe6ef58d5ae9d281d1daada",
+  "baseline_source": "02a73ac90b4502682123976b67d3f3ba7b7bc7cf",
+  "binary_sha256": {
+    "baseline": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+    "candidate": "90d10ed1f961e234f8a914ebc9770a8529ca2686d9c3e307c9447ab165d4747a"
+  },
+  "cases": {
+    "same-input-section": {
+      "instructions": {
+        "baseline": [
+          3872945,
+          3872629,
+          3872807
+        ],
+        "candidate": [
+          3883750,
+          3883884,
+          3883555
+        ]
+      },
+      "output_sha256": {
+        "baseline": [
+          "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+          "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+          "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099"
+        ],
+        "candidate": [
+          "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+          "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+          "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099"
+        ]
+      },
+      "outputs_equal": true,
+      "oracle_proofs": {
+        "baseline": [
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 0,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          },
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 0,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          },
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 0,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          }
+        ],
+        "candidate": [
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 0,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          },
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 0,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          },
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 0,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          }
+        ]
+      },
+      "oracle_correct": true,
+      "predeclared_oracle_requirements": {
+        "shape": "same-input-section",
+        "input": "/tmp/open53-loong-near-got-diagnostic/same-input-section.o",
+        "source_sha256": "a7b7ce14054d1fc758ab469a938f5b5d75e3a790b255e51ffcf358b1553ef8e7",
+        "input_sha256": "645670dd39feaecc33125bf97fca74d2f2e84416ee12bee8f05db0b5b4971ca0",
+        "argv": [
+          "--no-fork",
+          "--threads=1",
+          "-static",
+          "--no-relax",
+          "/tmp/open53-loong-near-got-diagnostic/same-input-section.o",
+          "-o",
+          "image"
+        ],
+        "reference_ld_d_count": 0,
+        "reference_got": [
+          "  [ 2] .got              PROGBITS        00000000000341a0 0041a0 002000 00  WA  0   0  8"
+        ],
+        "baseline_output": "/tmp/remaining13-baseline-loong-same-input-section",
+        "baseline_output_sha256": "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+        "required_baseline_got_size": 0,
+        "required_candidate_got_size": 0,
+        "required_reference_got_size": 8192,
+        "required_addi_pairs": 1024,
+        "required_exact_named_address_targets": 1024,
+        "reference_output": "/tmp/open53-loong-near-got-diagnostic/same-input-section-lld23",
+        "reference_output_sha256": "4ccbe45471365065e690bae99fdb471f53812996d102a1fc1286caaf222ce4b6",
+        "baseline_oracle": {
+          "path": "/tmp/remaining13-baseline-loong-same-input-section",
+          "pairs": 1024,
+          "addi_pairs": 1024,
+          "got_size": 0,
+          "targets_exact": true,
+          "target_payloads_exact": true
+        },
+        "reference_oracle": {
+          "path": "/tmp/open53-loong-near-got-diagnostic/same-input-section-lld23",
+          "pairs": 1024,
+          "addi_pairs": 1024,
+          "got_size": 8192,
+          "targets_exact": true,
+          "target_payloads_exact": true
+        },
+        "strict_candidate_baseline_bytes": true
+      },
+      "paired_median_percent": 0.27898666260430804,
+      "pass": true
+    },
+    "cross-input-section": {
+      "instructions": {
+        "baseline": [
+          3911389,
+          3911381,
+          3911383
+        ],
+        "candidate": [
+          3922414,
+          3922045,
+          3922149
+        ]
+      },
+      "output_sha256": {
+        "baseline": [
+          "ba04cd7d331143128897b507dd5e668e5ccf3f21960f748965880f6680b08136",
+          "ba04cd7d331143128897b507dd5e668e5ccf3f21960f748965880f6680b08136",
+          "ba04cd7d331143128897b507dd5e668e5ccf3f21960f748965880f6680b08136"
+        ],
+        "candidate": [
+          "ba04cd7d331143128897b507dd5e668e5ccf3f21960f748965880f6680b08136",
+          "ba04cd7d331143128897b507dd5e668e5ccf3f21960f748965880f6680b08136",
+          "ba04cd7d331143128897b507dd5e668e5ccf3f21960f748965880f6680b08136"
+        ]
+      },
+      "outputs_equal": true,
+      "oracle_proofs": {
+        "baseline": [
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 8192,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          },
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 8192,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          },
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 8192,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          }
+        ],
+        "candidate": [
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 8192,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          },
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 8192,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          },
+          {
+            "path": "/tmp/open53-loong-near-got-diagnostic/image",
+            "pairs": 1024,
+            "addi_pairs": 1024,
+            "got_size": 8192,
+            "targets_exact": true,
+            "target_payloads_exact": true
+          }
+        ]
+      },
+      "oracle_correct": true,
+      "predeclared_oracle_requirements": {
+        "shape": "cross-input-section",
+        "input": "/tmp/open53-loong-near-got-diagnostic/cross-input-section.o",
+        "source_sha256": "3fbb984440e776dc6c0115c20369553746e4718735e40bb4d300a2fc935b190a",
+        "input_sha256": "6b6e6eb8c9f134ab514559dd96e8cb7a21cbd3aa535b8d6fcbefd2513d641f36",
+        "argv": [
+          "--no-fork",
+          "--threads=1",
+          "-static",
+          "--no-relax",
+          "/tmp/open53-loong-near-got-diagnostic/cross-input-section.o",
+          "-o",
+          "image"
+        ],
+        "reference_ld_d_count": 0,
+        "reference_got": [
+          "  [ 2] .got              PROGBITS        00000000000321d8 0021d8 002000 00  WA  0   0  8"
+        ],
+        "baseline_output": "/tmp/remaining13-baseline-loong-cross-input-section",
+        "baseline_output_sha256": "ba04cd7d331143128897b507dd5e668e5ccf3f21960f748965880f6680b08136",
+        "required_baseline_got_size": 8192,
+        "required_candidate_got_size": 8192,
+        "required_reference_got_size": 8192,
+        "required_addi_pairs": 1024,
+        "required_exact_named_address_targets": 1024,
+        "reference_output": "/tmp/open53-loong-near-got-diagnostic/cross-input-section-lld23",
+        "reference_output_sha256": "c6b0a16ba51b5440a69a3c73f5606bd24030d22cfd8327e2891a07a31221afa6",
+        "baseline_oracle": {
+          "path": "/tmp/remaining13-baseline-loong-cross-input-section",
+          "pairs": 1024,
+          "addi_pairs": 1024,
+          "got_size": 8192,
+          "targets_exact": true,
+          "target_payloads_exact": true
+        },
+        "reference_oracle": {
+          "path": "/tmp/open53-loong-near-got-diagnostic/cross-input-section-lld23",
+          "pairs": 1024,
+          "addi_pairs": 1024,
+          "got_size": 8192,
+          "targets_exact": true,
+          "target_payloads_exact": true
+        },
+        "strict_candidate_baseline_bytes": true
+      },
+      "paired_median_percent": 0.2752479110329942,
+      "pass": true
+    }
+  },
+  "input_receipt": {
+    "baseline": "/tmp/open53-optimized-candidate-98aa-bald",
+    "baseline_sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+    "reference": "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld",
+    "cases": [
+      {
+        "shape": "same-input-section",
+        "input": "/tmp/open53-loong-near-got-diagnostic/same-input-section.o",
+        "source_sha256": "a7b7ce14054d1fc758ab469a938f5b5d75e3a790b255e51ffcf358b1553ef8e7",
+        "input_sha256": "645670dd39feaecc33125bf97fca74d2f2e84416ee12bee8f05db0b5b4971ca0",
+        "argv": [
+          "--no-fork",
+          "--threads=1",
+          "-static",
+          "--no-relax",
+          "/tmp/open53-loong-near-got-diagnostic/same-input-section.o",
+          "-o",
+          "image"
+        ],
+        "reference_ld_d_count": 0,
+        "reference_got": [
+          "  [ 2] .got              PROGBITS        00000000000341a0 0041a0 002000 00  WA  0   0  8"
+        ],
+        "baseline_output": "/tmp/remaining13-baseline-loong-same-input-section",
+        "baseline_output_sha256": "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+        "required_baseline_got_size": 0,
+        "required_candidate_got_size": 0,
+        "required_reference_got_size": 8192,
+        "required_addi_pairs": 1024,
+        "required_exact_named_address_targets": 1024,
+        "reference_output": "/tmp/open53-loong-near-got-diagnostic/same-input-section-lld23",
+        "reference_output_sha256": "4ccbe45471365065e690bae99fdb471f53812996d102a1fc1286caaf222ce4b6",
+        "baseline_oracle": {
+          "path": "/tmp/remaining13-baseline-loong-same-input-section",
+          "pairs": 1024,
+          "addi_pairs": 1024,
+          "got_size": 0,
+          "targets_exact": true,
+          "target_payloads_exact": true
+        },
+        "reference_oracle": {
+          "path": "/tmp/open53-loong-near-got-diagnostic/same-input-section-lld23",
+          "pairs": 1024,
+          "addi_pairs": 1024,
+          "got_size": 8192,
+          "targets_exact": true,
+          "target_payloads_exact": true
+        },
+        "strict_candidate_baseline_bytes": true
+      },
+      {
+        "shape": "cross-input-section",
+        "input": "/tmp/open53-loong-near-got-diagnostic/cross-input-section.o",
+        "source_sha256": "3fbb984440e776dc6c0115c20369553746e4718735e40bb4d300a2fc935b190a",
+        "input_sha256": "6b6e6eb8c9f134ab514559dd96e8cb7a21cbd3aa535b8d6fcbefd2513d641f36",
+        "argv": [
+          "--no-fork",
+          "--threads=1",
+          "-static",
+          "--no-relax",
+          "/tmp/open53-loong-near-got-diagnostic/cross-input-section.o",
+          "-o",
+          "image"
+        ],
+        "reference_ld_d_count": 0,
+        "reference_got": [
+          "  [ 2] .got              PROGBITS        00000000000321d8 0021d8 002000 00  WA  0   0  8"
+        ],
+        "baseline_output": "/tmp/remaining13-baseline-loong-cross-input-section",
+        "baseline_output_sha256": "ba04cd7d331143128897b507dd5e668e5ccf3f21960f748965880f6680b08136",
+        "required_baseline_got_size": 8192,
+        "required_candidate_got_size": 8192,
+        "required_reference_got_size": 8192,
+        "required_addi_pairs": 1024,
+        "required_exact_named_address_targets": 1024,
+        "reference_output": "/tmp/open53-loong-near-got-diagnostic/cross-input-section-lld23",
+        "reference_output_sha256": "c6b0a16ba51b5440a69a3c73f5606bd24030d22cfd8327e2891a07a31221afa6",
+        "baseline_oracle": {
+          "path": "/tmp/remaining13-baseline-loong-cross-input-section",
+          "pairs": 1024,
+          "addi_pairs": 1024,
+          "got_size": 8192,
+          "targets_exact": true,
+          "target_payloads_exact": true
+        },
+        "reference_oracle": {
+          "path": "/tmp/open53-loong-near-got-diagnostic/cross-input-section-lld23",
+          "pairs": 1024,
+          "addi_pairs": 1024,
+          "got_size": 8192,
+          "targets_exact": true,
+          "target_payloads_exact": true
+        },
+        "strict_candidate_baseline_bytes": true
+      }
+    ],
+    "oracle": "/workspace/bald/docs/audit34/open53-2026-11-10/loong_got_oracle.py",
+    "oracle_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+    "head": "3c817515d04c3bc3cbe6ef58d5ae9d281d1daada",
+    "production_file_sha256": {
+      "Cargo.lock": "42d43f2d6e04d1cec4d0fc167c292506936013a400179fad85793e5db03d4668",
+      "crates/bald-input-cache-io/src/namespace.rs": "40017399092958dfb246cea87f23514c3c94729d85defd0f8d49b498366aeaf2",
+      "crates/bald-layout-assign-addresses/src/insert.rs": "1e0c98922426a093f0d28a9dee26716045732dc7994d8f442c298a337c5e2c6a",
+      "crates/bald-layout-assign-sections/src/lib.rs": "189f0a8cd8c0465d74103f67a6150484aae9b152147acc3c4d14abfcab6dee62",
+      "crates/bald-layout-bin-core/src/parallel.rs": "5d10204597df225d2d458cf88a0fd38a6f17ca6d2da3d8f0ffb7a23380ee8fca",
+      "crates/bald-layout-bin-merge-dedup/src/lib.rs": "af74658c67d0a612eceea81a46d2cd99e66c80f3508c1ddf297588674382d545",
+      "crates/bald-layout-bin-merge-scan/src/lib.rs": "7cf99e1545c90d1535aeab924570f0fa9d384dbd15e0a404bff9efdd6839b9e1",
+      "crates/bald-layout-bin/src/lib.rs": "4e4de54e3c808a3cca9db05d898e553bb06b0749f999a7ca7b06c0c8642682b6",
+      "crates/bald-layout-builtin-reuse/src/lib.rs": "8daa307f9ddc8ba5389dba98aaea963ab6bc846deafbfd12d040d7ec5b9849df",
+      "crates/bald-layout-builtin-segments/src/lib.rs": "6c12465f9b4fabaee0247d988b829d572897bfc18dcaaf6f0c601b272f6babcd",
+      "crates/bald-layout-dyn-inputs/src/inputs.rs": "1c72ef1017e2c87ec2706ebdb2a54d716796180936537828a36eb975b4952d1a",
+      "crates/bald-layout-dyn-scan/src/lib.rs": "ce6b0eb260ff1633b94c8d79588b290f38b4538ed9aa6a4033ca41ef4017fb59",
+      "crates/bald-layout-ifunc-aliases/src/lib.rs": "96f4bb9a09bb8a1d2d6ef711b5d1e0a285fce58e6182faca5326b1e62b533c5e",
+      "crates/bald-layout-ifunc-aliases/src/lld.rs": "cb65b6a3d8f9a8720d19235d2fe5a4368faed1313b3873a27e304d8a02e38428",
+      "crates/bald-layout-insert-contract/src/lib.rs": "0a81faee0c77bf06dd0a0c09e5992fe69555acc0107cf4c4830cae820fb49647",
+      "crates/bald-layout-relax-loongarch64/src/lib.rs": "9e57451141d83c921aaa479390f19826da517c5963024bad30e353feb977d1f9",
+      "crates/bald-layout-script-defaults/src/lib.rs": "8cff167f728a7a0bd4ceb6df9292966765fc070312a0d7dff9124594e1c9d63a",
+      "crates/bald-layout-script-order/src/lib.rs": "cd31f456ffb9df38d33b469f4ca00c7c0d86ac274cbf4ada27687096d4fbc2e5",
+      "crates/bald-layout-script-regions/Cargo.toml": "549cdd75557bd31852b732d6a920a15953a4b17e945bd6b77c9373a372c41913",
+      "crates/bald-layout-script-regions/src/lib.rs": "b9dc91cead0c7d2bae5d940a60445e883161035554992c94b79667c290d59a50",
+      "crates/bald-layout-script-walk/src/walker.rs": "984c1e3cd2e51a7279ee7b97715cab70d4ae78246bade52fc2a67e2927698489",
+      "crates/bald-layout-unwind/src/lib.rs": "05656e9b6a23cf114880e264370d392040bbf32e956bcacdf5ece9506a6427cf",
+      "crates/bald-output-apply-loongarch64/src/lib.rs": "7cecf9d2eba9e37ead1dabe8305a1584886d0650d2b7d0b3796a0a2e66d3106d",
+      "crates/bald-output-dyn-symbols/Cargo.toml": "e66089d67a10a81d0564dda7bea00b1faf264a5619ad5f222a3b55337209da6d",
+      "crates/bald-output-dyn-symbols/src/lib.rs": "fc75d1f9a4b324d192e664a72ee81b9389bfedb264eebb988a8d27e0431374bb",
+      "crates/bald-output-rel-plan/src/lib.rs": "f411234adc5e4f65202854c98f63630d1f2721a74bbde87ed9d956436b281d17",
+      "crates/bald-ppc64-calls/src/lib.rs": "72d3b44fb6f0205018db39580932ccf6614a6b1924cfc626413bb2186cd8f37a",
+      "crates/bald-reloc-scan-loongarch64/src/lib.rs": "5079168eebc3773695c64ee5da9f1758539638ceccb5fb267adbb827ddf2651c",
+      "crates/bald-reloc-scan-loongarch64/src/tls_models.rs": "47482af50ab3ff2486db2720d6a88a12ff45388eae8a9e82b148f703fc5ac777",
+      "crates/bald-script-symbol-types/src/snapshots.rs": "3904cd5c24602527f3a4f32209a76a4a8d7bc058c45dbf07b65483c411675d53"
+    },
+    "inherited_oracle_sha256": "c5ffc0dc7499133a498ab425a83c26a33ad78d1d56adeed6d909a51bb9719adb",
+    "oracle_strengthening": "Before counters: also verify each target stays STT_OBJECT and its allocated8-byte payload equals i. Same-input candidate requires exact baseline bytes; cross-input expected reserved GOT difference requires full1024-pair/target/payload/GOT-slot checks.",
+    "reference_binary_sha256": "acf9413ba755c639cd394ba156cdaabd3a859138ce7885dfe0b9f6bf3f287278",
+    "reference_version": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145) (compatible with GNU linkers)"
+  },
+  "candidate_receipt": {
+    "baseline_source": "02a73ac90b4502682123976b67d3f3ba7b7bc7cf",
+    "build_command": [
+      "cargo",
+      "build",
+      "--profile",
+      "ci-test",
+      "-p",
+      "bald",
+      "--bin",
+      "bald"
+    ],
+    "build_environment": {
+      "CARGO_BUILD_JOBS": "4",
+      "CARGO_PROFILE_CI_TEST_DEBUG": "0",
+      "CARGO_PROFILE_CI_TEST_CODEGEN_UNITS": "16",
+      "CARGO_TARGET_DIR": "/tmp/bald-audit34-baseline-target",
+      "CARGO_INCREMENTAL": "0",
+      "RUSTFLAGS": "",
+      "CARGO_ENCODED_RUSTFLAGS": ""
+    },
+    "profile": {
+      "optimized": true,
+      "name": "ci-test",
+      "default_features": true,
+      "debug": 0,
+      "codegen_units": 16,
+      "lto": false
+    },
+    "compiler_version": "rustc 1.99.0 (b940084d7 2026-09-28)\nbinary: rustc\ncommit-hash: b940084d7eb6a299eb4bfeb8e34901bc051e7ac4\ncommit-date: 2026-09-28\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.0\nLLVM version: 23.1.1",
+    "cargo_version": "cargo 1.99.0 (5f94df478 2026-08-27)",
+    "qualified_source_commit": "3c817515d04c3bc3cbe6ef58d5ae9d281d1daada",
+    "baseline_receipt_sha256": "2f0bc928845ad3513186ac244aa7d07654bcc17faeeb27a45b5502bd9ae47680",
+    "production_scope": "Original Rust/Cargo scope plus all other package files outside standard tests/benches/examples, .cargo and root build.rs; covers native adapters, shims and included runtime data.",
+    "baseline_build_inputs_extension": {
+      "path": "/workspace/bald/docs/audit34/remaining13-2026-11-10/baseline-build-inputs-extension.json",
+      "sha256": "abdaa21b959ae49c4029bd7417741189216a21b3d29ee0e0896837c8d20bbb1a",
+      "full_baseline_production_path_count": 3853
+    },
+    "qualified_git_tree": "d24900b8ab32532dd59c52623b51417179cf471e",
+    "candidate_build_status": "ready",
+    "candidate_worktree": "/tmp/recent100-perf-build",
+    "candidate_worktree_clean": true,
+    "production_file_sha256": {
+      "Cargo.lock": "42d43f2d6e04d1cec4d0fc167c292506936013a400179fad85793e5db03d4668",
+      "crates/bald-input-cache-io/src/namespace.rs": "40017399092958dfb246cea87f23514c3c94729d85defd0f8d49b498366aeaf2",
+      "crates/bald-layout-assign-addresses/src/insert.rs": "1e0c98922426a093f0d28a9dee26716045732dc7994d8f442c298a337c5e2c6a",
+      "crates/bald-layout-assign-sections/src/lib.rs": "189f0a8cd8c0465d74103f67a6150484aae9b152147acc3c4d14abfcab6dee62",
+      "crates/bald-layout-bin-core/src/parallel.rs": "5d10204597df225d2d458cf88a0fd38a6f17ca6d2da3d8f0ffb7a23380ee8fca",
+      "crates/bald-layout-bin-merge-dedup/src/lib.rs": "af74658c67d0a612eceea81a46d2cd99e66c80f3508c1ddf297588674382d545",
+      "crates/bald-layout-bin-merge-scan/src/lib.rs": "7cf99e1545c90d1535aeab924570f0fa9d384dbd15e0a404bff9efdd6839b9e1",
+      "crates/bald-layout-bin/src/lib.rs": "4e4de54e3c808a3cca9db05d898e553bb06b0749f999a7ca7b06c0c8642682b6",
+      "crates/bald-layout-builtin-reuse/src/lib.rs": "8daa307f9ddc8ba5389dba98aaea963ab6bc846deafbfd12d040d7ec5b9849df",
+      "crates/bald-layout-builtin-segments/src/lib.rs": "6c12465f9b4fabaee0247d988b829d572897bfc18dcaaf6f0c601b272f6babcd",
+      "crates/bald-layout-dyn-inputs/src/inputs.rs": "1c72ef1017e2c87ec2706ebdb2a54d716796180936537828a36eb975b4952d1a",
+      "crates/bald-layout-dyn-scan/src/lib.rs": "ce6b0eb260ff1633b94c8d79588b290f38b4538ed9aa6a4033ca41ef4017fb59",
+      "crates/bald-layout-ifunc-aliases/src/lib.rs": "96f4bb9a09bb8a1d2d6ef711b5d1e0a285fce58e6182faca5326b1e62b533c5e",
+      "crates/bald-layout-ifunc-aliases/src/lld.rs": "cb65b6a3d8f9a8720d19235d2fe5a4368faed1313b3873a27e304d8a02e38428",
+      "crates/bald-layout-insert-contract/src/lib.rs": "0a81faee0c77bf06dd0a0c09e5992fe69555acc0107cf4c4830cae820fb49647",
+      "crates/bald-layout-relax-loongarch64/src/lib.rs": "9e57451141d83c921aaa479390f19826da517c5963024bad30e353feb977d1f9",
+      "crates/bald-layout-script-defaults/src/lib.rs": "8cff167f728a7a0bd4ceb6df9292966765fc070312a0d7dff9124594e1c9d63a",
+      "crates/bald-layout-script-order/src/lib.rs": "cd31f456ffb9df38d33b469f4ca00c7c0d86ac274cbf4ada27687096d4fbc2e5",
+      "crates/bald-layout-script-regions/Cargo.toml": "549cdd75557bd31852b732d6a920a15953a4b17e945bd6b77c9373a372c41913",
+      "crates/bald-layout-script-regions/src/lib.rs": "b9dc91cead0c7d2bae5d940a60445e883161035554992c94b79667c290d59a50",
+      "crates/bald-layout-script-walk/src/walker.rs": "984c1e3cd2e51a7279ee7b97715cab70d4ae78246bade52fc2a67e2927698489",
+      "crates/bald-layout-unwind/src/lib.rs": "05656e9b6a23cf114880e264370d392040bbf32e956bcacdf5ece9506a6427cf",
+      "crates/bald-output-apply-loongarch64/src/lib.rs": "7cecf9d2eba9e37ead1dabe8305a1584886d0650d2b7d0b3796a0a2e66d3106d",
+      "crates/bald-output-dyn-symbols/Cargo.toml": "e66089d67a10a81d0564dda7bea00b1faf264a5619ad5f222a3b55337209da6d",
+      "crates/bald-output-dyn-symbols/src/lib.rs": "fc75d1f9a4b324d192e664a72ee81b9389bfedb264eebb988a8d27e0431374bb",
+      "crates/bald-output-rel-plan/src/lib.rs": "f411234adc5e4f65202854c98f63630d1f2721a74bbde87ed9d956436b281d17",
+      "crates/bald-ppc64-calls/src/lib.rs": "72d3b44fb6f0205018db39580932ccf6614a6b1924cfc626413bb2186cd8f37a",
+      "crates/bald-reloc-scan-loongarch64/src/lib.rs": "5079168eebc3773695c64ee5da9f1758539638ceccb5fb267adbb827ddf2651c",
+      "crates/bald-reloc-scan-loongarch64/src/tls_models.rs": "47482af50ab3ff2486db2720d6a88a12ff45388eae8a9e82b148f703fc5ac777",
+      "crates/bald-script-symbol-types/src/snapshots.rs": "3904cd5c24602527f3a4f32209a76a4a8d7bc058c45dbf07b65483c411675d53"
+    },
+    "production_manifest_sha256": "4f0614370151081c7123c03de2c92c54d1937b7b7cbb53f160f42c4324519640",
+    "expected_production_path_count": 30,
+    "qualified_deleted_production_paths": [],
+    "build_log": "/tmp/remaining13-optimized-candidate-round13-build.log",
+    "recorded_utc": "2026-11-10T07:14:44.277278+00:00",
+    "measurement_status": "Immutable optimized build facts only; no performance acceptance.",
+    "candidate_binary": "/tmp/remaining13-optimized-candidate-3c817-bald",
+    "candidate_binary_sha256": "90d10ed1f961e234f8a914ebc9770a8529ca2686d9c3e307c9447ab165d4747a",
+    "candidate_binary_bytes": 99332232,
+    "candidate_binary_version": "GNU ld (bald-1.0.0; GNU Binutils compatible) 2.44",
+    "build_log_sha256": "c81bd10c306dd35bc67bb87b980cd31f644264fd1b01eccca1a67adc3c35b2a9",
+    "snapshot_matches_main_production_at_build_end": true,
+    "build_end_main_head": "3c817515d04c3bc3cbe6ef58d5ae9d281d1daada"
+  },
+  "script_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+  "pairs": 3,
+  "order": [
+    "AB",
+    "BA",
+    "AB"
+  ],
+  "strict_instruction_budget_percent": 1.0,
+  "full_source_set_and_digests_verified_at_start_and_end": true,
+  "recorded_utc": "2026-11-10T07:22:56.603955+00:00"
+}

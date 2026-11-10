@@ -1,0 +1,50 @@
+[
+  {
+    "arch": "aarch64",
+    "linker": "baseline",
+    "link": 0,
+    "irelative_count": 1,
+    "relocs": "\nRelocation section '.rela.plt' at offset 0x2e8 contains 4 entries:\n    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend\n0000000000020000  0000000100000402 R_AARCH64_JUMP_SLOT    0000000000000000 imported + 0\n0000000000020008  0000000300000402 R_AARCH64_JUMP_SLOT    00000000000003b0 g + 0\n0000000000020010  0000000600000402 R_AARCH64_JUMP_SLOT    00000000000003bc f + 0\n0000000000020018  0000000000000408 R_AARCH64_IRELATIVE               3b0\n",
+    "stderr": ""
+  },
+  {
+    "arch": "aarch64",
+    "linker": "candidate",
+    "link": 0,
+    "irelative_count": 1,
+    "relocs": "\nRelocation section '.rela.plt' at offset 0x2e8 contains 4 entries:\n    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend\n0000000000020000  0000000100000402 R_AARCH64_JUMP_SLOT    0000000000000000 imported + 0\n0000000000020008  0000000300000402 R_AARCH64_JUMP_SLOT    00000000000003b0 g + 0\n0000000000020010  0000000600000402 R_AARCH64_JUMP_SLOT    00000000000003bc f + 0\n0000000000020018  0000000000000408 R_AARCH64_IRELATIVE               3b0\n",
+    "stderr": ""
+  },
+  {
+    "arch": "aarch64",
+    "linker": "GNU",
+    "link": 1,
+    "irelative_count": 0,
+    "relocs": "",
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld: BFD (GNU Binutils for Debian) 2.44 assertion fail ../../bfd/elfnn-aarch64.c:10072\n/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld: BFD (GNU Binutils for Debian) 2.44 assertion fail ../../bfd/elfnn-aarch64.c:10072\n"
+  },
+  {
+    "arch": "riscv64",
+    "linker": "baseline",
+    "link": 0,
+    "irelative_count": 1,
+    "relocs": "\nRelocation section '.rela.plt' at offset 0x320 contains 4 entries:\n    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend\n0000000000002000  0000000100000005 R_RISCV_JUMP_SLOT      0000000000000000 imported + 0\n0000000000002008  0000000300000005 R_RISCV_JUMP_SLOT      00000000000003e0 g + 0\n0000000000002010  0000000600000005 R_RISCV_JUMP_SLOT      00000000000003ea f + 0\n0000000000002018  000000000000003a R_RISCV_IRELATIVE                 3e0\n",
+    "stderr": ""
+  },
+  {
+    "arch": "riscv64",
+    "linker": "candidate",
+    "link": 0,
+    "irelative_count": 1,
+    "relocs": "\nRelocation section '.rela.plt' at offset 0x320 contains 4 entries:\n    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend\n0000000000002000  0000000100000005 R_RISCV_JUMP_SLOT      0000000000000000 imported + 0\n0000000000002008  0000000300000005 R_RISCV_JUMP_SLOT      00000000000003e0 g + 0\n0000000000002010  0000000600000005 R_RISCV_JUMP_SLOT      00000000000003ea f + 0\n0000000000002018  000000000000003a R_RISCV_IRELATIVE                 3e0\n",
+    "stderr": ""
+  },
+  {
+    "arch": "riscv64",
+    "linker": "GNU",
+    "link": 0,
+    "irelative_count": 2,
+    "relocs": "\nRelocation section '.rela.dyn' at offset 0x2e8 contains 2 entries:\n    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend\n0000000000001fe0  000000000000003a R_RISCV_IRELATIVE                 3b0\n0000000000001fe8  000000000000003a R_RISCV_IRELATIVE                 3b0\n\nRelocation section '.rela.plt' at offset 0x318 contains 3 entries:\n    Offset             Info             Type               Symbol's Value  Symbol's Name + Addend\n0000000000002000  0000000200000005 R_RISCV_JUMP_SLOT      0000000000000000 imported + 0\n0000000000002008  0000000300000005 R_RISCV_JUMP_SLOT      00000000000003ba f + 0\n0000000000002010  0000000500000005 R_RISCV_JUMP_SLOT      00000000000003b0 g + 0\n",
+    "stderr": ""
+  }
+]

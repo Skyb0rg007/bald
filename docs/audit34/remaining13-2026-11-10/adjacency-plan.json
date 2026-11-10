@@ -1,0 +1,16 @@
+{
+  "methods": [
+    {
+      "suite": "audit34_rrun",
+      "method": "gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin"
+    },
+    {
+      "suite": "audit34_preemptrun",
+      "method": "loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy"
+    },
+    {
+      "suite": "audit34_preemptrun",
+      "method": "loongarch_tls_ie_markers_apply_per_target_across_input_files"
+    }
+  ]
+}

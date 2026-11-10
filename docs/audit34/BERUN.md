@@ -28,7 +28,7 @@ Tests: `crates/bald/tests/audit34_berun.rs`.
 
 | ID | Title | Category | Severity | Offender | Test | Status |
 |---|---|---|---|---|---|---|
-| A34-BERUN-01 | ld.lld-mode `-r` of 256 or more merge sections in which two identically filled ones have different names (GCC `-fdata-sections` per-function `.rodata.<fn>.str1.1`, here the 12,000-function ppc64 and s390x programs; target independent, reproduced on x86-64) panics `assertion left == right` in `finish_merge_dedup` (`sec_out[si] == sec_out[rep]`); LLD 23.1.1, GNU ld 2.44 and bald's GNU mode link it | B | crash (debug-build internal-invariant panic) | crates/bald-layout-bin-merge-scan/src/lib.rs whole-section dedup (`WholeKey.name` is `output_name(..)`, not the `-r` output section) | `a34_berun_01_lld_relocatable_identical_merge_strings_in_distinct_sections` | failing |
+| A34-BERUN-01 | ld.lld-mode `-r` of 256 or more merge sections in which two identically filled ones have different names (GCC `-fdata-sections` per-function `.rodata.<fn>.str1.1`, here the 12,000-function ppc64 and s390x programs; target independent, reproduced on x86-64) panics `assertion left == right` in `finish_merge_dedup` (`sec_out[si] == sec_out[rep]`); LLD 23.1.1, GNU ld 2.44 and bald's GNU mode link it | B | crash (debug-build internal-invariant panic) | crates/bald-layout-bin-merge-scan/src/lib.rs whole-section dedup (`WholeKey.name` is `output_name(..)`, not the `-r` output section) | `a34_berun_01_lld_relocatable_identical_merge_strings_in_distinct_sections` | fixed (`3c817515d0`) |
 
 Notes: A34-BERUN-01 blocked every ld.lld-mode `-r` run of the
 `-fdata-sections` programs (ppc64, s390x, aarch64_be, armeb, sh4eb; the
@@ -96,3 +96,5 @@ same results.
   clang, ARM and Thumb-2), sh4eb (GCC 13 `-mb`, plus `-g -gdwarf-5 -gz`
   gdb transcripts identical to GNU ld's); each with 3,000-5,000 functions,
   300-500-member archives and 1.1 MiB arrays.
+
+All 1 counted findings above were fixed in `3c817515d04c3bc3cbe6ef58d5ae9d281d1daada`. The [remaining Round13 report](remaining13-2026-11-10/README.md) records failing baseline reproduction, passing debug and optimized regressions, compatibility boundaries, and all 43 strict performance controls.

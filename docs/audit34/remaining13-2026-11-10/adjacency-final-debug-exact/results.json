@@ -1,0 +1,56 @@
+[
+  {
+    "id": "audit34_rrun-gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin",
+    "suite": "audit34_rrun",
+    "method": "gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.13719290000153705,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_rrun-afc1cbfc3d095e05",
+      "gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/remaining13-adjacency-final-debug-exact/audit34_rrun-gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin-gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin.log",
+    "log_sha256": "0242ef58d710eeb6f84f04d4b78cbe4fafc19096454b2e8330872f62a58cfb1a",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "audit34_preemptrun-loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy",
+    "suite": "audit34_preemptrun",
+    "method": "loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.12923249500454403,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_preemptrun-d56efd1bd351af35",
+      "loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/remaining13-adjacency-final-debug-exact/audit34_preemptrun-loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy-loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy.log",
+    "log_sha256": "982bb87974c555cf68b15ee5524828b97c6ed598b4864845122e49c705fe66dd",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "audit34_preemptrun-loongarch_tls_ie_markers_apply_per_target_across_input_files",
+    "suite": "audit34_preemptrun",
+    "method": "loongarch_tls_ie_markers_apply_per_target_across_input_files",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.23674807499628514,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_preemptrun-d56efd1bd351af35",
+      "loongarch_tls_ie_markers_apply_per_target_across_input_files",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/remaining13-adjacency-final-debug-exact/audit34_preemptrun-loongarch_tls_ie_markers_apply_per_target_across_input_files-loongarch_tls_ie_markers_apply_per_target_across_input_files.log",
+    "log_sha256": "a2ba2074e9cc60e1758cdda765c6dc5386dc9f6e6026c35a22a28b2ef2b3e8a5",
+    "explicit_skip_notices": []
+  }
+]

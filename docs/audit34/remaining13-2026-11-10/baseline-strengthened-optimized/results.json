@@ -1,0 +1,38 @@
+[
+  {
+    "id": "A34-BERUN-01",
+    "suite": "audit34_berun",
+    "method": "a34_berun_01_lld_relocatable_identical_merge_strings_in_distinct_sections",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.030581238999729976,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_berun-43f6b2d1f9dcaec5",
+      "a34_berun_01_lld_relocatable_identical_merge_strings_in_distinct_sections",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/remaining13-baseline-strengthened-optimized/A34-BERUN-01-a34_berun_01_lld_relocatable_identical_merge_strings_in_distinct_sections.log",
+    "log_sha256": "41b148d3600c86e4d8ef3cf793e10c1e72a1fbbe0ad50d78196543c407f2b505",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-PREEMPTRUN-01",
+    "suite": "audit34_preemptrun",
+    "method": "a34_preemptrun_01_loongarch_shared_desc_with_ie_reference_becomes_ie",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.03805812700011302,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_preemptrun-d56efd1bd351af35",
+      "a34_preemptrun_01_loongarch_shared_desc_with_ie_reference_becomes_ie",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/remaining13-baseline-strengthened-optimized/A34-PREEMPTRUN-01-a34_preemptrun_01_loongarch_shared_desc_with_ie_reference_becomes_ie.log",
+    "log_sha256": "239cd3372736bfab42d5bf9603ead37ce7fa4b94ee4f211880b2a55d65f64766",
+    "explicit_skip_notices": []
+  }
+]

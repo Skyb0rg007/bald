@@ -1,0 +1,21 @@
+{
+  "focused-adjacency": {
+    "total": 17,
+    "passed": 14,
+    "failed": [
+      "ifunc_binding_aliases_and_slot_order",
+      "lld_raw_symbol_insertion_order",
+      "lld_selected_archive_members_insert_undefined_names_at_load_time"
+    ]
+  },
+  "previous217": {
+    "total": 217,
+    "passed": 217,
+    "failed": []
+  },
+  "previous53-primary54": {
+    "total": 54,
+    "passed": 54,
+    "failed": []
+  }
+}

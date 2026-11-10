@@ -1,0 +1,29 @@
+{
+  "status": "passed",
+  "qualified_source_commit": "3c817515d04c3bc3cbe6ef58d5ae9d281d1daada",
+  "observed_main_head": "3c817515d04c3bc3cbe6ef58d5ae9d281d1daada",
+  "full_candidate_production_path_count": 3855,
+  "full_candidate_production_manifest_sha256": "581dfe29081d6398f3483b35fca696365e9eb6fce7a7267223889f2e7c6c84a0",
+  "production_delta_path_count": 30,
+  "binary_sha256": {
+    "baseline": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+    "candidate": "90d10ed1f961e234f8a914ebc9770a8529ca2686d9c3e307c9447ab165d4747a"
+  },
+  "helper_sha256": {
+    "capture-candidate-build.py": "16a71e8d79aa311b50cf4c83afdbf63db1c60b5375ff549d2864915c2757e915",
+    "run-loong-got.py": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+    "run-extra-archive.py": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+    "loong_got_oracle.py": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+    "lto_oracle.py": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+    "run-packet.py": "1ca1ed8b8b753919e820fdc4764adee08d55d4e9d6e6df78badf1996a7a96243",
+    "measure.py": "badcba66a7c5dc2edda4c50d8c5cb0dde8359377771b54d3b8d27c26f160dcc1",
+    "elf_oracles.py": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+    "cross_version_cache.py": "638114356b15d4fab1a4d00752baa6b0d43a8d6717f2f356e18a981e4f4a42f3",
+    "macho_oracles.py": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+    "prepare-candidate-build.py": "7447b51bfac67bcc32e2e714d6424cb45df73e13489101e4c46fe136900500e2"
+  },
+  "plan_sha256": "4b3c874b5c4e196ed54bf381cb4af108ca5b36621d654c14163651bfe4e1abae",
+  "baseline_receipt_sha256": "2f0bc928845ad3513186ac244aa7d07654bcc17faeeb27a45b5502bd9ae47680",
+  "candidate_receipt_sha256": "0518c75870fa6d6cccd2adce251cda7469fa3d94c829b8e559f13b2c3e81fbbe",
+  "recorded_utc": "2026-11-10T07:24:37.396417+00:00"
+}

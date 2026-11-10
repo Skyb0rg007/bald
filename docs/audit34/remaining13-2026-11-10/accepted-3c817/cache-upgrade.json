@@ -1,0 +1,399 @@
+{
+  "status": "passed",
+  "selected_finding": "A34-IFUNCRUN-03",
+  "baseline_source": "02a73ac90b4502682123976b67d3f3ba7b7bc7cf",
+  "baseline_binary_sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+  "input_sha256": {
+    "d.c": "a5d5fba9ff830b368a59ee90f7c9f0b33a34f6bae0b23270ce357dd72dd6d4a0",
+    "m.o": "78426a425c39bc24bdec025e7d1cee8821e923696c58baaf9882ce734dac30de",
+    "d.o": "032de521b35efe538de6884564bdb47da79a36e97751175beb26d17457312e94",
+    "m.c": "8ca390b87653bc815b1ab7a9cab4ebcd4915ea4b86baee2ba63d1bc8731791e5"
+  },
+  "script_sha256": "638114356b15d4fab1a4d00752baa6b0d43a8d6717f2f356e18a981e4f4a42f3",
+  "reference_tool": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145) (compatible with GNU linkers)",
+  "reference_binary_sha256": "acf9413ba755c639cd394ba156cdaabd3a859138ce7885dfe0b9f6bf3f287278",
+  "reference_sha256": "757c6316de1c75be0477ad24ab6e867c47463d3fe9ee6eef4fcf6211a7a51f2d",
+  "reference_exit_status": 0,
+  "reference_symbol_facts": {
+    "g_ifunc": {
+      "value": 5360,
+      "section": ".iplt",
+      "bind": 1,
+      "type": 2,
+      "visibility": 0
+    },
+    "ds": {
+      "value": 5360,
+      "section": ".iplt",
+      "bind": 1,
+      "type": 2,
+      "visibility": 0
+    },
+    "tg": {
+      "value": 13864,
+      "section": ".data",
+      "bind": 1,
+      "type": 1,
+      "visibility": 0
+    },
+    "td": {
+      "value": 13872,
+      "section": ".data",
+      "bind": 1,
+      "type": 1,
+      "visibility": 0
+    }
+  },
+  "emulator_binary_sha256": "9f97454561433373d0e0c14b6decabb0fd4c150cdd102299704498bc0fc7d7d2",
+  "phases": [
+    {
+      "phase": "candidate-fresh",
+      "binary_sha256": "90d10ed1f961e234f8a914ebc9770a8529ca2686d9c3e307c9447ab165d4747a",
+      "argv": [
+        "/tmp/remaining13-cross-version-cache-final/ld.lld",
+        "--no-fork",
+        "--threads=1",
+        "-pie",
+        "--no-dynamic-linker",
+        "m.o",
+        "d.o",
+        "--defsym",
+        "ds=g_ifunc",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "0",
+      "output_sha256": "84859b904d98d7461b50949f40fc89c56dab5afacfd8a9e8a514c87753e68b54",
+      "null_link_reported": false,
+      "exit_status": 0,
+      "symbol_facts": {
+        "g_ifunc": {
+          "value": 4592,
+          "section": ".text",
+          "bind": 1,
+          "type": 10,
+          "visibility": 0
+        },
+        "ds": {
+          "value": 4592,
+          "section": ".text",
+          "bind": 1,
+          "type": 10,
+          "visibility": 0
+        },
+        "tg": {
+          "value": 12288,
+          "section": ".data",
+          "bind": 1,
+          "type": 1,
+          "visibility": 0
+        },
+        "td": {
+          "value": 12296,
+          "section": ".data",
+          "bind": 1,
+          "type": 1,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: fast relink declined: state: the cache is disabled for this link\nbald:  startup:    0.255 ms  x8.26 cpus     733 flt  +  0.0MB (total 0.255 ms)\nbald:   expand:    0.365 ms  x1.00 cpus      30 flt  +  0.0MB (total 0.620 ms)\nbald:      lto:    0.062 ms  x1.00 cpus      11 flt  +  0.0MB (total 0.682 ms)\nbald:    parse:    0.018 ms  x0.99 cpus       0 flt  +  0.0MB (total 0.700 ms)\nbald:  extract:    0.038 ms  x1.02 cpus       7 flt  +  0.0MB (total 0.739 ms)\nbald:  resolve:    0.137 ms  x1.01 cpus      25 flt  +  0.0MB (total 0.876 ms)\nbald:       gc:    0.059 ms  x1.00 cpus       7 flt  +  0.0MB (total 0.935 ms)\nbald:   layout:    0.357 ms  x1.00 cpus      85 flt  +  0.0MB (total 1.292 ms)\nbald: compress-debug:    0.031 ms  x0.99 cpus       0 flt  +  0.0MB (total 1.323 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.253 ms  x1.00 cpus      32 flt  +  0.0MB (total 1.576 ms)\n",
+      "cache_files": {},
+      "preserved_image": "/tmp/remaining13-cross-version-cache-final/images/candidate-fresh"
+    },
+    {
+      "phase": "baseline-seeds-wrong-output",
+      "binary_sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+      "argv": [
+        "/tmp/remaining13-cross-version-cache-final/ld.lld",
+        "--no-fork",
+        "--threads=1",
+        "-pie",
+        "--no-dynamic-linker",
+        "m.o",
+        "d.o",
+        "--defsym",
+        "ds=g_ifunc",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/tmp/remaining13-cross-version-cache-final/cache",
+      "output_sha256": "f0d412c5521f99240b83c411eff17aa7d3dc7083b6f5d3ab419fd57ccf070601",
+      "null_link_reported": false,
+      "exit_status": 1,
+      "symbol_facts": {
+        "g_ifunc": {
+          "value": 4592,
+          "section": ".text",
+          "bind": 1,
+          "type": 10,
+          "visibility": 0
+        },
+        "ds": {
+          "value": 4592,
+          "section": ".text",
+          "bind": 1,
+          "type": 10,
+          "visibility": 0
+        },
+        "tg": {
+          "value": 12288,
+          "section": ".data",
+          "bind": 1,
+          "type": 1,
+          "visibility": 0
+        },
+        "td": {
+          "value": 12296,
+          "section": ".data",
+          "bind": 1,
+          "type": 1,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    0.507 ms  x5.42 cpus     767 flt  +  0.0MB (total 0.507 ms)\nbald:   expand:    0.349 ms  x1.00 cpus      22 flt  +  0.0MB (total 0.856 ms)\nbald:      lto:    0.068 ms  x1.00 cpus      11 flt  +  0.0MB (total 0.924 ms)\nbald:    parse:    0.025 ms  x1.00 cpus       3 flt  +  0.0MB (total 0.949 ms)\nbald:  extract:    0.046 ms  x0.99 cpus       9 flt  +  0.0MB (total 0.994 ms)\nbald:  resolve:    0.176 ms  x1.00 cpus      35 flt  +  0.0MB (total 1.170 ms)\nbald:       gc:    0.058 ms  x1.00 cpus       9 flt  +  0.0MB (total 1.228 ms)\nbald:   layout:    0.735 ms  x1.00 cpus     118 flt  +  0.0MB (total 1.963 ms)\nbald: compress-debug:    0.030 ms  x0.96 cpus       0 flt  +  0.0MB (total 1.993 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.488 ms  x1.00 cpus      44 flt  +  0.0MB (total 2.481 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "16de8d82be1cb8177458f3554a074076802b25db175130090086b4628dbc2631",
+          "size": 9472
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "ce60185e2bbb65fb08fa4dbf33e7957c6bd6d1e407a00a496d67f6073aede8ff",
+          "size": 2203
+        },
+        "cache.elf-reuse": {
+          "sha256": "5ece336e6c7fc3304f259feee32eb19ef56dbb09804a0eb13ade56d224db58b1",
+          "size": 650
+        }
+      },
+      "preserved_image": "/tmp/remaining13-cross-version-cache-final/images/baseline-seeds-wrong-output"
+    },
+    {
+      "phase": "baseline-null-reuses-wrong-output",
+      "binary_sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+      "argv": [
+        "/tmp/remaining13-cross-version-cache-final/ld.lld",
+        "--no-fork",
+        "--threads=1",
+        "-pie",
+        "--no-dynamic-linker",
+        "m.o",
+        "d.o",
+        "--defsym",
+        "ds=g_ifunc",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/tmp/remaining13-cross-version-cache-final/cache",
+      "output_sha256": "f0d412c5521f99240b83c411eff17aa7d3dc7083b6f5d3ab419fd57ccf070601",
+      "null_link_reported": true,
+      "exit_status": 1,
+      "symbol_facts": {
+        "g_ifunc": {
+          "value": 4592,
+          "section": ".text",
+          "bind": 1,
+          "type": 10,
+          "visibility": 0
+        },
+        "ds": {
+          "value": 4592,
+          "section": ".text",
+          "bind": 1,
+          "type": 10,
+          "visibility": 0
+        },
+        "tg": {
+          "value": 12288,
+          "section": ".data",
+          "bind": 1,
+          "type": 1,
+          "visibility": 0
+        },
+        "td": {
+          "value": 12296,
+          "section": ".data",
+          "bind": 1,
+          "type": 1,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: null-link:    0.444 ms  x5.53 cpus     764 flt  +  0.0MB (total 0.444 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "619c1e1736908b6a13510dc3def3e9d94d309db1e86e477450775300027cda1f",
+          "size": 9472
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "ce60185e2bbb65fb08fa4dbf33e7957c6bd6d1e407a00a496d67f6073aede8ff",
+          "size": 2203
+        },
+        "cache.elf-reuse": {
+          "sha256": "5ece336e6c7fc3304f259feee32eb19ef56dbb09804a0eb13ade56d224db58b1",
+          "size": 650
+        }
+      },
+      "preserved_image": "/tmp/remaining13-cross-version-cache-final/images/baseline-null-reuses-wrong-output"
+    },
+    {
+      "phase": "candidate-unforced-rebuild",
+      "binary_sha256": "90d10ed1f961e234f8a914ebc9770a8529ca2686d9c3e307c9447ab165d4747a",
+      "argv": [
+        "/tmp/remaining13-cross-version-cache-final/ld.lld",
+        "--no-fork",
+        "--threads=1",
+        "-pie",
+        "--no-dynamic-linker",
+        "m.o",
+        "d.o",
+        "--defsym",
+        "ds=g_ifunc",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/tmp/remaining13-cross-version-cache-final/cache",
+      "output_sha256": "84859b904d98d7461b50949f40fc89c56dab5afacfd8a9e8a514c87753e68b54",
+      "null_link_reported": false,
+      "exit_status": 0,
+      "symbol_facts": {
+        "g_ifunc": {
+          "value": 4592,
+          "section": ".text",
+          "bind": 1,
+          "type": 10,
+          "visibility": 0
+        },
+        "ds": {
+          "value": 4592,
+          "section": ".text",
+          "bind": 1,
+          "type": 10,
+          "visibility": 0
+        },
+        "tg": {
+          "value": 12288,
+          "section": ".data",
+          "bind": 1,
+          "type": 1,
+          "visibility": 0
+        },
+        "td": {
+          "value": 12296,
+          "section": ".data",
+          "bind": 1,
+          "type": 1,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    0.397 ms  x7.05 cpus     749 flt  +  0.0MB (total 0.397 ms)\nbald:   expand:    0.417 ms  x1.00 cpus      17 flt  +  0.0MB (total 0.814 ms)\nbald:      lto:    0.066 ms  x0.99 cpus      11 flt  +  0.0MB (total 0.881 ms)\nbald:    parse:    0.040 ms  x0.99 cpus       0 flt  +  0.0MB (total 0.921 ms)\nbald:  extract:    0.036 ms  x1.01 cpus       9 flt  +  0.0MB (total 0.957 ms)\nbald:  resolve:    0.129 ms  x1.00 cpus      29 flt  +  0.0MB (total 1.086 ms)\nbald:       gc:    0.057 ms  x1.01 cpus       7 flt  +  0.0MB (total 1.144 ms)\nbald:   layout:    0.566 ms  x1.00 cpus      95 flt  +  0.0MB (total 1.710 ms)\nbald: compress-debug:    0.027 ms  x0.99 cpus       0 flt  +  0.0MB (total 1.737 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.415 ms  x0.97 cpus      34 flt  +  0.0MB (total 2.152 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "33ca053a7124c7b73612a3e1cefdd7da108f73409fba120df95fdd0d28312d8c",
+          "size": 9472
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "47a757bf323ad4cad5099a84d2ea7725b19b22c81cf379bd51e4443fa498dbea",
+          "size": 2202
+        },
+        "cache.elf-reuse": {
+          "sha256": "1b95a289b6c54df3bf77ea04d97b7edfaf044e6bdcc5a5954bec9f2119ccc352",
+          "size": 650
+        }
+      },
+      "preserved_image": "/tmp/remaining13-cross-version-cache-final/images/candidate-unforced-rebuild"
+    },
+    {
+      "phase": "candidate-null-reuses-corrected-output",
+      "binary_sha256": "90d10ed1f961e234f8a914ebc9770a8529ca2686d9c3e307c9447ab165d4747a",
+      "argv": [
+        "/tmp/remaining13-cross-version-cache-final/ld.lld",
+        "--no-fork",
+        "--threads=1",
+        "-pie",
+        "--no-dynamic-linker",
+        "m.o",
+        "d.o",
+        "--defsym",
+        "ds=g_ifunc",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/tmp/remaining13-cross-version-cache-final/cache",
+      "output_sha256": "84859b904d98d7461b50949f40fc89c56dab5afacfd8a9e8a514c87753e68b54",
+      "null_link_reported": true,
+      "exit_status": 0,
+      "symbol_facts": {
+        "g_ifunc": {
+          "value": 4592,
+          "section": ".text",
+          "bind": 1,
+          "type": 10,
+          "visibility": 0
+        },
+        "ds": {
+          "value": 4592,
+          "section": ".text",
+          "bind": 1,
+          "type": 10,
+          "visibility": 0
+        },
+        "tg": {
+          "value": 12288,
+          "section": ".data",
+          "bind": 1,
+          "type": 1,
+          "visibility": 0
+        },
+        "td": {
+          "value": 12296,
+          "section": ".data",
+          "bind": 1,
+          "type": 1,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: null-link:    0.700 ms  x5.45 cpus     740 flt  +  0.0MB (total 0.700 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "c8704d67d51fe627ce4c0954139d772f97150c7d753c9af84c6f3b5d29049ebd",
+          "size": 9472
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "47a757bf323ad4cad5099a84d2ea7725b19b22c81cf379bd51e4443fa498dbea",
+          "size": 2202
+        },
+        "cache.elf-reuse": {
+          "sha256": "1b95a289b6c54df3bf77ea04d97b7edfaf044e6bdcc5a5954bec9f2119ccc352",
+          "size": 650
+        }
+      },
+      "preserved_image": "/tmp/remaining13-cross-version-cache-final/images/candidate-null-reuses-corrected-output"
+    }
+  ],
+  "instrumented": false,
+  "required_acceptance_exit_statuses": [
+    0,
+    1,
+    1,
+    0,
+    0
+  ],
+  "required_acceptance_null_reuse": [
+    false,
+    false,
+    true,
+    false,
+    true
+  ],
+  "old_and_new_cache_shards_preserved_per_phase": true,
+  "all_retained_cache_snapshot_sizes_and_hashes_verified_at_end": true,
+  "boundary": "Independent baseline-wrong runtime seed, same driver/link argv/output/cache namespace across upgrades. No cache deletion or forced relink occurs. Executable identity and namespace guards may both reject stale proofs; no salt-only cause claim. Functional proof only, outside43 performance controls.",
+  "recorded_utc": "2026-11-10T07:15:23.520518+00:00",
+  "qualified_source_commit": "3c817515d04c3bc3cbe6ef58d5ae9d281d1daada",
+  "candidate_binary_sha256": "90d10ed1f961e234f8a914ebc9770a8529ca2686d9c3e307c9447ab165d4747a",
+  "source_guards_verified_at_start_and_end": true
+}

@@ -39,7 +39,7 @@ Tests: `crates/bald/tests/audit34_preemptrun.rs`.
 
 | ID | Title | Category | Offender | Test | Status |
 |---|---|---|---|---|---|
-| A34-PREEMPTRUN-01 | GNU mode LoongArch64 `-shared`: a relaxable TLS-descriptor sequence (`la.tls.desc`, GCC 14 `-mtls-dialect=desc`) for a thread-local that also has an initial-exec reference keeps its `R_LARCH_TLS_DESC64`; GNU ld 2.44 rewrites it to the IE GOT load (only `R_LARCH_TLS_TPREL64`, also with `--no-relax`). glibc 2.39's loader rejects the bald library (`unexpected reloc type 0x0e`), the GNU-linked program runs | C (loader refuses the output) | `crates/bald-reloc-scan-loongarch64/src/lib.rs` `tlsdesc_form` (shared output always `Descriptor`), used by `bald-layout-relax-loongarch64` and `bald-output-apply-loongarch64` | `a34_preemptrun_01_loongarch_shared_desc_with_ie_reference_becomes_ie` | failing |
+| A34-PREEMPTRUN-01 | GNU mode LoongArch64 `-shared`: a relaxable TLS-descriptor sequence (`la.tls.desc`, GCC 14 `-mtls-dialect=desc`) for a thread-local that also has an initial-exec reference keeps its `R_LARCH_TLS_DESC64`; GNU ld 2.44 rewrites it to the IE GOT load (only `R_LARCH_TLS_TPREL64`, also with `--no-relax`). glibc 2.39's loader rejects the bald library (`unexpected reloc type 0x0e`), the GNU-linked program runs | C (loader refuses the output) | `crates/bald-reloc-scan-loongarch64/src/lib.rs` `tlsdesc_form` (shared output always `Descriptor`), used by `bald-layout-relax-loongarch64` and `bald-output-apply-loongarch64` | `a34_preemptrun_01_loongarch_shared_desc_with_ie_reference_becomes_ie` | fixed (`3c817515d0`) |
 
 Notes on -01: LLD 23 keeps the descriptor too (the ld.lld mode matches it),
 and RISC-V GNU ld 2.44 keeps it, so this is the LoongArch GNU backend rule.
@@ -93,3 +93,5 @@ references, GD/IE thread-locals and x86-64 gnu2 descriptors, `LD_PRELOAD`
 interposition, `-z interpose`, `--exclude-libs`, version scripts and
 dynamic lists with and without `-Bsymbolic*`, LLD's
 `-Bsymbolic-non-weak(-functions)` with `--export-dynamic-symbol`.
+
+All 1 counted findings above were fixed in `3c817515d04c3bc3cbe6ef58d5ae9d281d1daada`. The [remaining Round13 report](remaining13-2026-11-10/README.md) records failing baseline reproduction, passing debug and optimized regressions, compatibility boundaries, and all 43 strict performance controls.

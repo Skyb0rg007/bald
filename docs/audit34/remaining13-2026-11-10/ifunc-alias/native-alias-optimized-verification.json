@@ -1,0 +1,22 @@
+[
+  {
+    "arch": "s390",
+    "linker": "candidate",
+    "exit": 0
+  },
+  {
+    "arch": "s390",
+    "linker": "reference",
+    "exit": 0
+  },
+  {
+    "arch": "loong",
+    "linker": "candidate",
+    "exit": 0
+  },
+  {
+    "arch": "loong",
+    "linker": "reference",
+    "exit": 0
+  }
+]

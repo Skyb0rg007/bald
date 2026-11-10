@@ -1,0 +1,70 @@
+{
+  "binary": "/workspace/bald/target/debug/bald",
+  "binary_sha256": "e1e379fb352212cc54cdacde4c6ef057a16fa7f61eedfd3830458e5c4f4ce6b1",
+  "artifacts": [
+    {
+      "suite": "audit34_ifuncrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_ifuncrun-4d1254c40425e5f2",
+      "sha256": "8aa223cff1a0f179a938d4838e892686783a3ea31e389ac987546d88252e4b5f"
+    },
+    {
+      "suite": "audit34_rrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_rrun-afc1cbfc3d095e05",
+      "sha256": "e3c022fc69bab7f8d9f32a1f44853655b625181b7a7470fbbd77416f3a6a125e"
+    },
+    {
+      "suite": "audit34_insertrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_insertrun-82234cc4d4344005",
+      "sha256": "c3fc21fa52223bd370721b2c7dbcb37b22df8ab12fd39c6fabe1613b88611e50"
+    },
+    {
+      "suite": "audit34_berun",
+      "path": "/workspace/bald/target/debug/deps/audit34_berun-43f6b2d1f9dcaec5",
+      "sha256": "5572b363aa274aa5150998450b2830e05d61fc0bc7ec94c88f8762a542997951"
+    },
+    {
+      "suite": "audit34_preemptrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_preemptrun-d56efd1bd351af35",
+      "sha256": "bfd9db87c3a91c1d1d3a1142ee8be2f2cebd2fe70737e71389f051ad9a1e5187"
+    }
+  ],
+  "cases": [
+    {
+      "id": "audit34_rrun-gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin",
+      "suite": "audit34_rrun",
+      "method": "gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.12369435200525913,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_rrun-afc1cbfc3d095e05",
+        "gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/remaining13-adjacency-debug/audit34_rrun-gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin-gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin.log",
+      "log_sha256": "a4f6d48f4717f345af42e94b3de728ea0857c2040442a08f0e4d2836b990b277",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "audit34_preemptrun-loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy",
+      "suite": "audit34_preemptrun",
+      "method": "loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.12287594999361318,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_preemptrun-d56efd1bd351af35",
+        "loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/remaining13-adjacency-debug/audit34_preemptrun-loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy-loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy.log",
+      "log_sha256": "2d3cc32a17ffadd521f3ca7a4382d024dbf2fe6970c8990250d6894e839c15be",
+      "explicit_skip_notices": []
+    }
+  ],
+  "binary_and_artifact_guards": true
+}

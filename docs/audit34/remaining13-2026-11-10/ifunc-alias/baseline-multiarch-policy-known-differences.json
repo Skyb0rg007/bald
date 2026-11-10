@@ -1,0 +1,34 @@
+[
+  {
+    "arch": "s390",
+    "alias": "defsym",
+    "types": {
+      "g": "FUNC",
+      "ds": "IFUNC"
+    }
+  },
+  {
+    "arch": "s390",
+    "alias": "script",
+    "types": {
+      "g": "FUNC",
+      "ds": "IFUNC"
+    }
+  },
+  {
+    "arch": "loong",
+    "alias": "defsym",
+    "types": {
+      "g": "FUNC",
+      "ds": "IFUNC"
+    }
+  },
+  {
+    "arch": "loong",
+    "alias": "script",
+    "types": {
+      "g": "FUNC",
+      "ds": "IFUNC"
+    }
+  }
+]

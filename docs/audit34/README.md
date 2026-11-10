@@ -313,5 +313,5 @@ targets); BERUN otherwise (big-endian targets with large objects, debug info,
 LTO, repeated links); PREEMPTRUN otherwise (≈10,000 preemption configurations
 on 13 targets); IFUNCRUN otherwise (≈1,550 three-module IFUNC programs).
 
-Round 13 adds **13 distinct strict-criteria bugs** (7 A, 1 B, 2 C, 3 D).
+Round 13 adds **13 distinct strict-criteria bugs** (7 A, 1 B, 2 C, 3 D). All 13 were fixed in `3c817515d04c3bc3cbe6ef58d5ae9d281d1daada`; see the [remaining Round13 repair and performance report](remaining13-2026-11-10/README.md).
 Running total: **704 distinct bugs**.

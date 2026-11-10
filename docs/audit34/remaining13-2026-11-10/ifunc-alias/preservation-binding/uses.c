@@ -1,0 +1,1 @@
+extern int alias(void),alias2(void); void *a(void){return alias;} void *b(void){return alias2;}

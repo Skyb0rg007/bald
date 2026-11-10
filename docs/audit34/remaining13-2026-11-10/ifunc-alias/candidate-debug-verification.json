@@ -1,0 +1,760 @@
+[
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "defsym",
+    "option": "plain",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "defsym",
+    "option": "bsymbolic",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "defsym",
+    "option": "dynlist",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "defsym",
+    "option": "bsymfunc",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "defchain",
+    "option": "plain",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "defchain",
+    "option": "bsymbolic",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "defchain",
+    "option": "dynlist",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "defchain",
+    "option": "bsymfunc",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "script",
+    "option": "plain",
+    "candidate": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "script",
+    "option": "bsymbolic",
+    "candidate": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "script",
+    "option": "dynlist",
+    "candidate": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "script",
+    "option": "bsymfunc",
+    "candidate": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "scriptchain",
+    "option": "plain",
+    "candidate": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "scriptchain",
+    "option": "bsymbolic",
+    "candidate": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "scriptchain",
+    "option": "dynlist",
+    "candidate": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld",
+    "alias": "scriptchain",
+    "option": "bsymfunc",
+    "candidate": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 127,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "defsym",
+    "option": "plain",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "defsym",
+    "option": "bsymbolic",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "defsym",
+    "option": "dynlist",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "defsym",
+    "option": "bsymfunc",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "defchain",
+    "option": "plain",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "defchain",
+    "option": "bsymbolic",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "defchain",
+    "option": "dynlist",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "defchain",
+    "option": "bsymfunc",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "script",
+    "option": "plain",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "script",
+    "option": "bsymbolic",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "script",
+    "option": "dynlist",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "script",
+    "option": "bsymfunc",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "scriptchain",
+    "option": "plain",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "scriptchain",
+    "option": "bsymbolic",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "scriptchain",
+    "option": "dynlist",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386",
+    "flavor": "ld.lld",
+    "alias": "scriptchain",
+    "option": "bsymfunc",
+    "candidate": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "exit": 42,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386-native-policy",
+    "obj": "l.o",
+    "candidate": {
+      "link": 0,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    },
+    "reference": {
+      "link": 0,
+      "types": {
+        "ds": "IFUNC",
+        "g": "IFUNC"
+      }
+    }
+  },
+  {
+    "kind": "i386-native-policy",
+    "obj": "direct.o",
+    "candidate": {
+      "link": 0,
+      "types": {
+        "g": "FUNC",
+        "ds": "FUNC"
+      }
+    },
+    "reference": {
+      "link": 0,
+      "types": {
+        "g": "FUNC",
+        "ds": "FUNC"
+      }
+    }
+  },
+  {
+    "kind": "static-pie",
+    "arch": "s390",
+    "flavor": "ld",
+    "candidate": {
+      "link": 0,
+      "exit": 0
+    },
+    "reference": {
+      "link": 0,
+      "exit": 0
+    }
+  },
+  {
+    "kind": "static-pie",
+    "arch": "s390",
+    "flavor": "ld.lld",
+    "candidate": {
+      "link": 0,
+      "exit": 0
+    },
+    "reference": {
+      "link": 0,
+      "exit": 0
+    }
+  },
+  {
+    "kind": "static-pie",
+    "arch": "loong",
+    "flavor": "ld",
+    "candidate": {
+      "link": 0,
+      "exit": 0
+    },
+    "reference": {
+      "link": 0,
+      "exit": 0
+    }
+  },
+  {
+    "kind": "static-pie",
+    "arch": "loong",
+    "flavor": "ld.lld",
+    "candidate": {
+      "link": 0,
+      "exit": 0
+    },
+    "reference": {
+      "link": 0,
+      "exit": 0
+    }
+  },
+  {
+    "kind": "rank",
+    "objects": [
+      "rank-d.o",
+      "rank-m.o"
+    ],
+    "candidate": {
+      "link": 0,
+      "exit": 0
+    },
+    "reference": {
+      "link": 0,
+      "exit": 0
+    }
+  },
+  {
+    "kind": "rank",
+    "objects": [
+      "rank-m.o",
+      "rank-d.o"
+    ],
+    "candidate": {
+      "link": 0,
+      "exit": 0
+    },
+    "reference": {
+      "link": 0,
+      "exit": 0
+    }
+  }
+]

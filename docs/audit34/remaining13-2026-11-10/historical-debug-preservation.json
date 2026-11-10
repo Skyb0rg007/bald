@@ -1,0 +1,50 @@
+{
+  "policy": "Lossless gzip archival only; original removed after full decompressed SHA-256 verification. Historical reports and optimized executables untouched.",
+  "entries": [
+    {
+      "original_path": "/tmp/open100-debug-baseline-bald",
+      "archive_path": "/tmp/open100-debug-baseline-bald.gz",
+      "uncompressed_size": 399373200,
+      "uncompressed_sha256": "566384041ce6a6febda3df2b6d0dba1121cc9a3a35ca5c41ac111288709d34fc",
+      "gzip_size": 73344990,
+      "gzip_sha256": "b7192d0f7982ad74b63b8a197bec78c2185b331187b4c4d9dcba86855608847c",
+      "original_mode": "0o700",
+      "original_mtime_ns": 1794227706049175524,
+      "original_nlink": 1,
+      "verified_decompressed_size": 399373200,
+      "verified_decompressed_sha256": "566384041ce6a6febda3df2b6d0dba1121cc9a3a35ca5c41ac111288709d34fc",
+      "removed_original_after_verification": true,
+      "recovery": "gzip -dc /tmp/open100-debug-baseline-bald.gz > /tmp/open100-debug-baseline-bald; chmod 700 /tmp/open100-debug-baseline-bald"
+    },
+    {
+      "original_path": "/tmp/recent100-baseline-debug-bald",
+      "archive_path": "/tmp/recent100-baseline-debug-bald.gz",
+      "uncompressed_size": 381498672,
+      "uncompressed_sha256": "59df47cc18e72c8607428eca15be48a6d5d12aeebf80f6979a54c58ab10ac51e",
+      "gzip_size": 68587792,
+      "gzip_sha256": "ef6e337ab4ee777c641a4484d5be02008f271af3762ba473fd74c153db1aaca4",
+      "original_mode": "0o700",
+      "original_mtime_ns": 1794245507353183921,
+      "original_nlink": 1,
+      "verified_decompressed_size": 381498672,
+      "verified_decompressed_sha256": "59df47cc18e72c8607428eca15be48a6d5d12aeebf80f6979a54c58ab10ac51e",
+      "removed_original_after_verification": true,
+      "recovery": "gzip -dc /tmp/recent100-baseline-debug-bald.gz > /tmp/recent100-baseline-debug-bald; chmod 700 /tmp/recent100-baseline-debug-bald"
+    },
+    {
+      "original_path": "/tmp/recent100-15e53a1287db-debug-bald",
+      "archive_path": "/tmp/recent100-15e53a1287db-debug-bald.gz",
+      "uncompressed_size": 384147168,
+      "uncompressed_sha256": "e285fa6afcea0c0d5c3ba50c021ea9bc69b5db352257133c20fb0a8db8ff72a9",
+      "gzip_size": 69151293,
+      "gzip_sha256": "e9fc50dad65c704f0686a9b10a7cbfbbb99027e82842221e54b7c80ac31d1d35",
+      "original_mode": "0o755",
+      "original_mtime_ns": 1794265133521146289,
+      "original_nlink": 1,
+      "verified_decompressed_size": 384147168,
+      "verified_decompressed_sha256": "e285fa6afcea0c0d5c3ba50c021ea9bc69b5db352257133c20fb0a8db8ff72a9",
+      "removed_original_after_verification": true,
+      "recovery": "gzip -dc /tmp/recent100-15e53a1287db-debug-bald.gz > /tmp/recent100-15e53a1287db-debug-bald; chmod 755 /tmp/recent100-15e53a1287db-debug-bald"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "scope": "Additional adjacency checks; excluded from13 selected findings. These failures predate this campaign, confirmed with unchanged optimized3044 baseline and current debug candidate using the same runtime-selectable test harness. Assertions retained.",
+  "baseline_binary_sha256": "30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707",
+  "baseline_and_candidate_results_equal": true,
+  "known_failing_methods": [
+    "ifunc_binding_aliases_and_slot_order",
+    "lld_raw_symbol_insertion_order",
+    "lld_selected_archive_members_insert_undefined_names_at_load_time"
+  ],
+  "all8_method_statuses": [
+    {
+      "method": "ifunc_binding_aliases_and_slot_order",
+      "status": "failed"
+    },
+    {
+      "method": "lld_resolvers_observe_previously_bound_symbols",
+      "status": "passed"
+    },
+    {
+      "method": "riscv_direct_ifunc_address_allocates_a_dynamic_plt",
+      "status": "passed"
+    },
+    {
+      "method": "aarch64_nonalloc_import_values_follow_output_kind",
+      "status": "passed"
+    },
+    {
+      "method": "lld_raw_symbol_insertion_order",
+      "status": "failed"
+    },
+    {
+      "method": "lld_selected_archive_members_insert_undefined_names_at_load_time",
+      "status": "failed"
+    }
+  ],
+  "supplemental_metadata_boundary": "ifunc-alias/baseline-multiarch-policy-known-differences.json records4 pre-existing s390/Loong alias metadata differences; these are not new regressions or additional repaired findings."
+}
