@@ -150,9 +150,11 @@ reading them.
   CIEs and FDEs are appended. Each moved FDE's PC-relative fields are
   adjusted. `.eh_frame_hdr`'s sorted table is rebuilt beside it, and
   `PT_GNU_EH_FRAME` points to it.
-* **Symbol tables.** `.symtab` and `.strtab` are rewritten at the end of the
-  file. Changed objects' symbols are replaced, and pinned names keep their
-  canonical address.
+* **Symbol tables.** `.symtab` is rewritten at the end of the file: changed
+  objects' symbols are replaced, and pinned names keep their canonical
+  address. `.strtab` keeps the names it has and the changed objects' are
+  appended; it moves, with room to grow, on the first patch and when that
+  room runs out.
 * **Debug sections.** The changed objects' contributions are appended to
   each debug section they add to, in the room after it, and relocated. A
   section whose room runs out moves to the end of the file, with room to
@@ -176,10 +178,11 @@ reading them.
 A patch reads the image's symbol table and the changed objects. It reads the
 unchanged inputs' symbol tables only to answer a question about them: whether
 anything still uses a name that goes, what provides a name that comes, and,
-once after each full link, whether any object uses one of the image's bound
-symbols (`_end`, `_edata` and the like), whose values a patch does not move.
-The state remembers that answer; later patches check only the objects they
-change.
+whether any object uses one of the image's bound symbols (`_end`, `_edata`
+and the like), whose values a patch does not move. The first patch answers
+that from the hashes the cache keeps of every input's global names, and reads
+the inputs only if one matches or the image exports a bound symbol; the state
+remembers the answer, and later patches check only the objects they change.
 
 The state a patch leaves (`<cache>.elf-replace`) names the re-placed objects'
 current placements and the moved tables' locations. It names its cache

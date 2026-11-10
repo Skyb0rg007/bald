@@ -158,6 +158,19 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     ) -> Self {
         Self { loaded, changes, state, keys, context, maps: OnceCell::new() }
     }
+    /// Whether an input of the cached link may name one of `names`, defined
+    /// or not, going by the hashes the cache keeps of every global name: a
+    /// yes can be a collision, a no is certain. It does not know the objects
+    /// patches have placed since.
+    pub fn may_name(&self, names: &FxHashSet<Vec<u8>>) -> bool {
+        let wanted: Vec<(u32, u64, u64)> = (names.iter())
+            .map(|n| (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n)))
+            .collect();
+        let entries: Vec<_> = self.loaded.index.values().collect();
+        entries.into_par_iter().any(|entry| {
+            entry.meta.iter().any(|m| wanted.iter().any(|&(len, h, c)| m.len == len && m.h == h && m.c == c))
+        })
+    }
     pub fn previously_named(&self, key: &str, name: &[u8]) -> bool {
         if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
             return record.undefined.iter().any(|old| old == name);

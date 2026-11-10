@@ -326,8 +326,9 @@ pub fn header(data: &[u8], frames: &Frames, frame_address: u64, address: u64) ->
         .filter(|fde| range_of(data, fde).is_some_and(|range| range != 0))
         .map(|fde| Some((initial_location(data, fde, frame_address)?, frame_address + fde.start as u64)))
         .collect::<Option<_>>()?;
-    table.sort_unstable();
-    let mut out = vec![1, 0x1b, 0x03, 0x3b];
+    rayon::slice::ParallelSliceMut::par_sort_unstable(table.as_mut_slice());
+    let mut out = Vec::with_capacity(12 + table.len() * 8);
+    out.extend_from_slice(&[1, 0x1b, 0x03, 0x3b]);
     let pointer = frame_address.wrapping_sub(address + 4) as i64;
     out.extend_from_slice(&i32::try_from(pointer).ok()?.to_le_bytes());
     out.extend_from_slice(&u32::try_from(table.len()).ok()?.to_le_bytes());

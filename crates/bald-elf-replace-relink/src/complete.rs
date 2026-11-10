@@ -231,13 +231,14 @@ pub fn complete<'a>(
 }
 /// Changes to bindings outside the rewritten objects require a full link.
 /// Returns whether no object the image holds uses one of its bound symbols,
-/// which `bounds_unused` says the last patch already found.
+/// which `bounds_unused` says the last patch already found (`None` on the
+/// first patch of an image).
 pub(super) fn transitions<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
     shelf: &'s Shelf<'_, '_, '_>,
     tables: &std::cell::OnceCell<Tables<'s>>,
-    bounds_unused: bool,
+    bounds_unused: Option<bool>,
 ) -> Result<bool, String> {
     let old_names = changed.iter().flat_map(|c| c.old.globals.keys().map(Vec::as_slice)).collect();
     if image.globals(&old_names).values().any(|s| s.is_some_and(|s| s.kind() == bald_elf_types::STT_GNU_IFUNC)) {
@@ -301,7 +302,12 @@ pub(super) fn transitions<'s>(
         (c.object.symbols.iter().enumerate())
             .any(|(i, s)| s.shndx == u32::from(SHN_UNDEF) && queried.contains(c.object.symbol_name(i)))
     });
-    if !queried.is_empty() && !bounds_unused {
+    // On the first patch every object is one the cache recorded, with the
+    // hashes of the names it uses; a shared library that used a bound symbol
+    // would have had the image export it.
+    let recorded =
+        || image.exports(&queried.iter().map(Vec::as_slice).collect()).is_empty() && !shelf.may_name(&queried);
+    if !queried.is_empty() && !bounds_unused.unwrap_or_else(recorded) {
         let tables = tables.get_or_init(|| shelf.tables());
         let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
         let used = tables.references(&queried, &skip).ok_or("an unchanged binding input is unreadable")?;

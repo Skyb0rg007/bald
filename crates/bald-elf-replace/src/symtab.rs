@@ -18,16 +18,15 @@ pub fn rewrite(
 ) -> Result<Symbols, String> {
     let table = image.symtab.ok_or("the image has no symbol table")?;
     let section = image.elf.sections[table];
-    let old = image.elf.symbols(table).ok_or("the image's symbols are malformed")?;
+    let old = image.symbols().ok_or("the image's symbols are malformed")?;
     let strings = image
         .elf
         .bytes(usize::try_from(section.link).map_err(|_| "bad .strtab")?)
         .ok_or("the image's .strtab is malformed")?;
-    // Sized once, with room for the changed objects' names: a debug image's
-    // tables are hundreds of megabytes, and growing them copied them again.
-    let added: usize = (objects.iter()).map(|(object, _)| object.elf.data.len() / 8).sum();
-    let mut strtab = Vec::with_capacity(strings.len() + added + (64 << 10));
-    strtab.extend_from_slice(strings);
+    // The image's names stay where they are, in memory and (while the
+    // table has room) in the file: a debug image has 187 MB of them, and
+    // each patch copied them twice. Only the changed objects' are added.
+    let mut added: Vec<u8> = Vec::new();
     let first_global = usize::try_from(section.info).map_err(|_| "bad .symtab")?;
     let replaced_spans = replaced(objects, false);
     let in_old = |address: u64| replaced_spans.contains(address);
@@ -46,7 +45,7 @@ pub fn rewrite(
                             && object.symbols.iter().enumerate().any(|(i, new)| {
                                 new.kind() == STT_TLS
                                     && new.in_section()
-                                    && object.symbol_name(i) == string(&strtab, symbol.name).unwrap_or_default()
+                                    && object.symbol_name(i) == string(strings, symbol.name).unwrap_or_default()
                                     && plan.objects[k]
                                         .address
                                         .get(new.shndx as usize)
@@ -61,7 +60,7 @@ pub fn rewrite(
                     })
             } else {
                 in_old(symbol.value) && {
-                    let name = string(&strtab, symbol.name).unwrap_or_default();
+                    let name = string(strings, symbol.name).unwrap_or_default();
                     if symbol.binding() == STB_LOCAL {
                         // Full links localize hidden globals. Retire their old
                         // entries too, rather than append a second definition.
@@ -121,9 +120,9 @@ pub fn rewrite(
                 };
                 pinned.address
             };
-            let offset = u32::try_from(strtab.len()).map_err(|_| ".strtab is too large")?;
-            strtab.extend_from_slice(name);
-            strtab.push(0);
+            let offset = u32::try_from(strings.len() + added.len()).map_err(|_| ".strtab is too large")?;
+            added.extend_from_slice(name);
+            added.push(0);
             let tls = symbol.kind() == STT_TLS;
             let (value, shndx) = if tls {
                 let template = image.tls.ok_or("missing TLS template")?;
@@ -147,9 +146,9 @@ pub fn rewrite(
             // A moved pinned function's body is named too, as a local:
             // what runs there is the function, not its thunk.
             if !tls && !local && value != base + symbol.value {
-                let body = u32::try_from(strtab.len()).map_err(|_| ".strtab is too large")?;
-                strtab.extend_from_slice(name);
-                strtab.push(0);
+                let body = u32::try_from(strings.len() + added.len()).map_err(|_| ".strtab is too large")?;
+                added.extend_from_slice(name);
+                added.push(0);
                 locals.push(Symbol {
                     name: body,
                     info: (STB_LOCAL << 4) | symbol.kind(),
@@ -180,5 +179,5 @@ pub fn rewrite(
         symtab.extend_from_slice(&symbol.encode());
     }
     let _ = string;
-    Ok(Symbols { symtab, strtab, first_global: first })
+    Ok(Symbols { symtab, names_kept: strings.len() as u64, names_added: added, first_global: first })
 }

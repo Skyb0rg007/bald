@@ -266,7 +266,7 @@ pub fn run(
     bald_elf_replace_imports::defined(&hidden, &changed)?;
     bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
     let bounds_unused =
-        complete::transitions(&parsed, &changed, &shelf, &tables, state.as_ref().is_some_and(|s| s.bounds_unused))?;
+        complete::transitions(&parsed, &changed, &shelf, &tables, state.as_ref().map(|s| s.bounds_unused))?;
     unused.retain(|name| !attempt.required.contains(name));
     if let Some(policy) = attempt.exports.as_ref().filter(|_| changed.len() > named) {
         policy.unchanged(&parsed, &changed[named..])?;
