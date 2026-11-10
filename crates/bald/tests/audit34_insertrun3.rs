@@ -450,9 +450,11 @@ fn a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links() {
 ///
 /// Reference rule: GNU ld 2.44's lazy-binding scripts for RISC-V, s390x and
 /// LoongArch end RELRO before `.got.plt` (`.got ... . =
-/// DATA_SEGMENT_RELRO_END (...); .got.plt ... .data`), so `SECTIONS { .w : {
-/// . = ALIGN(16); KEEP(*(.wtab)) } } INSERT BEFORE .data;` puts `.w` after
-/// the RELRO end (s390x `-static`: `.w` at 0x1002000, RELRO ends 0x1002000);
+/// DATA_SEGMENT_RELRO_END (...); .got.plt ... .data`), and ppc64's (lazy and
+/// `-z now`) right after `.got`, so `SECTIONS { .w : { . = ALIGN(16);
+/// KEEP(*(.wtab)) } } INSERT BEFORE .data;` (ppc64 also `INSERT AFTER .toc`)
+/// puts `.w` after the RELRO end (s390x `-static`: `.w` at 0x1002000, RELRO
+/// ends 0x1002000; ppc64le `-static`/`-pie`: `.w` at 0x10020000/0x20000);
 /// a glibc `-static` RISC-V program that stores into `.w` prints `1 13`
 /// under qemu-riscv64.
 ///
@@ -463,15 +465,17 @@ fn a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links() {
 /// in every static glibc program) and an `ALIGN` in or on the inserted
 /// section (inner `. = ALIGN(n)`, header `ALIGN(16)`, NOBITS sections, and
 /// A34-SCRIPTRUN-05's `.alsec : { . = ALIGN(64); al_sym = .; LONG(0) }`,
-/// which on x86-64 PIE fails to settle instead); without them, in
-/// PIE/non-PIE/shared links, and on x86-64/AArch64 bald is right. The structural half needs only llvm-mc (s390x); the
+/// which on x86-64 PIE fails to settle instead). On ppc64 (ELFv2 and ELFv1)
+/// PIE, non-PIE and shared links too (`.w` 0x200e8, RELRO 0x1fff8..0x30000);
+/// on RISC-V/s390x/LoongArch only `-static`; without them, and on
+/// x86-64/AArch64, bald is right. The structural half needs only llvm-mc (s390x); the
 /// run-time half needs the Ubuntu riscv64 cross glibc and qemu-riscv64.
 ///
 /// Offender: GNU-mode INSERT reflow RELRO end
 /// (`crates/bald-layout-assign-addresses/src/insert.rs` `assign`, with
 /// `bald_layout_script_output::pass::insert_relro_region`).
 #[test]
-fn a34_insertrun3_07_gnu_static_insert_before_data_with_align_stays_writable() {
+fn a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable() {
     if !have(&["llvm-mc", "readelf"]) {
         return;
     }
@@ -487,7 +491,22 @@ fn a34_insertrun3_07_gnu_static_insert_before_data_with_align_stays_writable() {
          .section .tdata,\"awT\",@progbits\n.balign 8\n.quad 41\n.section .tbss,\"awT\",@nobits\n.balign 8\n.zero 8\n",
     );
     let image = link(&dir, "ld", "s.out", &["-static", obj.to_str().unwrap(), "-T", "w.ld"]).unwrap();
-    let mut bad: Vec<String> = protected(&image, ".w", &[0x1000]).into_iter().collect();
+    let mut bad: Vec<String> =
+        protected(&image, ".w", &[0x1000]).into_iter().map(|why| format!("s390x -static: {why}")).collect();
+    let ppc = llvm_mc(
+        &dir,
+        "powerpc64le-linux-gnu",
+        "p",
+        ".abiversion 2\n.text\n.globl _start\n_start:\n blr\n.section .data.rel.ro,\"aw\"\n.quad 1\n\
+         .section .wtab,\"aw\"\n.globl wtab\nwtab: .quad 1, 2\n.data\n.quad 5\n\
+         .section .tdata,\"awT\",@progbits\n.balign 8\n.quad 41\n.section .tbss,\"awT\",@nobits\n.balign 8\n.zero 8\n",
+    );
+    for mode in ["-static", "-pie"] {
+        let image = link(&dir, "ld", "p.out", &[mode, ppc.to_str().unwrap(), "-T", "w.ld"]).unwrap();
+        if let Some(why) = protected(&image, ".w", &[0x1000, 0x10000]) {
+            bad.push(format!("ppc64le {mode}: {why}"));
+        }
+    }
     let sysroot = Path::new("/usr/riscv64-linux-gnu/lib");
     let gcc = Path::new("/usr/lib/gcc-cross/riscv64-linux-gnu/13");
     if !sysroot.join("libc.a").exists() || !gcc.join("libgcc.a").exists() || !have(&["clang", "qemu-riscv64-static"]) {
