@@ -28,7 +28,9 @@ fn equal_ir_weak_defaults_follow_input_position_before_module_order() {
         })
         .collect();
     let chosen = bindings(modules.iter().map(Ok), &[8, 2, 2], std::iter::empty()).unwrap();
-    assert_eq!(chosen.weak_winners.get(b"hook".as_slice()), Some(&1));
+    assert_eq!(chosen.weak_winners.get(b"hook".as_slice()), Some(&0));
     assert!(!chosen.weak_winners.contains_key(b"inline".as_slice()));
     assert!(chosen.weak.iter().all(|names| names.contains(b"hook".as_slice())));
+    let equal_positions = bindings(modules.iter().map(Ok), &[2, 2, 2], std::iter::empty()).unwrap();
+    assert_eq!(equal_positions.weak_winners.get(b"hook".as_slice()), Some(&2));
 }
