@@ -40,7 +40,7 @@ def guard():
 
 guard()
 env = dict(os.environ, BALD_CACHE='0', RAYON_NUM_THREADS='1', LANG='C', LC_ALL='C', TZ='UTC', VALGRIND_LIB='/workspace/tooling/valgrind/usr/libexec/valgrind')
-driver = root / 'ld'
+driver = root / 'ld.lld'
 outputs = root / 'measured-images'
 outputs.mkdir(exist_ok=True)
 results = {}

@@ -137,7 +137,7 @@ fn reserve_import_thunks(
     thunk_symbols: &[BString],
     (thunk_size, gnu_ld): (u64, bool),
     opts: SyntheticOptions<'_>,
-    targets: &FxHashMap<Vec<u8>, bool>,
+    targets: &FxHashMap<&[u8], bool>,
 ) -> (u64, Option<OutputSectionId>, Vec<u64>) {
     let mut text_idx = sections.out_index.get(b".text".as_slice()).copied();
     if thunk_symbols.is_empty() {

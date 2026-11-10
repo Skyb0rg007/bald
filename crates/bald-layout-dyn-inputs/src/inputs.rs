@@ -6,7 +6,7 @@ use bald_layout_dyn_select::{ImportFlags, RefFlags};
 use bald_layout_import_flags::{bit, dense_imports};
 use bald_layout_placement::Placement;
 use bald_layout_script_types::OutSecs;
-use bald_layout_types::{GlobalSet, ImportKind, IpltTable};
+use bald_layout_types::{GlobalSet, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 pub struct DynamicInputs {
@@ -164,7 +164,7 @@ pub fn collect(
                         order.push(gidx);
                         RefFlags::default()
                     });
-                    set_kind(flags, kind);
+                    flags.set(bit(kind));
                 }
             }
             (ImportFlags::Sparse(flags), order)
@@ -265,6 +265,9 @@ pub fn collect(
         has_pc_relative_imports |= scan.has_pc_relative_imports;
         notoc_plt |= scan.notoc_plt;
         toc_base |= scan.toc_base;
+        if got.extend_global_addresses(&scan.got, |id| global_flags[id.index()] & bald_reloc_scan::GF_IFUNC == 0) {
+            continue;
+        }
         for key in scan.got {
             if let bald_got_types::GotEntry::Addr(target) = key
                 && (has_ifuncs || matches!(target, bald_got_types::GotTarget::Global(_)))
@@ -419,7 +422,4 @@ pub fn collect(
         notoc_plt,
         toc_base,
     })
-}
-fn set_kind(flags: &mut RefFlags, kind: ImportKind) {
-    flags.set(bit(kind));
 }

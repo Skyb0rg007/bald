@@ -1,0 +1,102 @@
+{
+  "qualified_source_commit": "5995fb96fa85100d6d76c594a82c5529d9885154",
+  "git_tree": "2d8a19667ca8ccd48b269bfef9ded1dbc45e1d29",
+  "binary": "/tmp/open53-qualified-debug-bald",
+  "binary_sha256": "4fabb69ae02f95ff28b78c353601f698a09ac2b0832b190e3abf4ffe93568ee4",
+  "build_log": "/tmp/open53-qualified-debug-build.log",
+  "build_log_sha256": "e225b090dbdff6ca044ce33ef98edeb592955db3fd86a74c343923ffdff0f41c",
+  "harnesses": [
+    {
+      "suite": "audit34_scriptrun2",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_scriptrun2",
+      "sha256": "b9b4d0b7aaff773367c119a846d66980e106d878528ba75f313168fb0039302b"
+    },
+    {
+      "suite": "audit34_dynrunarch",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_dynrunarch",
+      "sha256": "5b51fc34cf1ad57572cb7e4a19983be8db9e2780c0e0cc42c52585275bd7887b"
+    },
+    {
+      "suite": "audit34_ltorun",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_ltorun",
+      "sha256": "f9bc3ac97a1bca3efe045eebb313a68b1a953fc9e8c30a63c634a0003eec5442"
+    },
+    {
+      "suite": "audit34_optcombo",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_optcombo",
+      "sha256": "cd0d4c676333981ae6c7b071b6460220856466565352c7404c6ceba1c9dbca9a"
+    },
+    {
+      "suite": "audit34_tlsrun",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_tlsrun",
+      "sha256": "55eb88cfad09a52c034214d55dd45641c98d112bc042b705db2f182c5106ccd2"
+    },
+    {
+      "suite": "audit34_fixregress8",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_fixregress8",
+      "sha256": "c8c5160f06c2bec101cf098131d86756066c0a25e30d62657825c3d3bf8f70af"
+    },
+    {
+      "suite": "audit34_farrun",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_farrun",
+      "sha256": "430c68f92de25bedb229b48df97af7011266362eaf5386eb647b6dd6e1ff5dfb"
+    },
+    {
+      "suite": "audit34_relocrun",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_relocrun",
+      "sha256": "30bd261ece06d961f22dd5fabb24a15eccf30caae2a0def2679b837681c6a716"
+    },
+    {
+      "suite": "audit34_symrun",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_symrun",
+      "sha256": "8c1ea8a6aa0099379fe0e35ddc32e33a45c7b074931f83accd9b566c44b2f8a5"
+    },
+    {
+      "suite": "audit34_pearm64",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_pearm64",
+      "sha256": "7a3763ccfe22b2f4baa36694032df8f5767c3ffe9b945845242dd536137de9e8"
+    },
+    {
+      "suite": "audit34_loadersem",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_loadersem",
+      "sha256": "5310fed19ae551763973354af169c98a2b56f0793fe76ce869eb0aa181253c2c"
+    },
+    {
+      "suite": "audit34_defscriptt",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_defscriptt",
+      "sha256": "ae064bd310be561c98fa5de9836f794707ef5b6fe877594f7af63599854d0aec"
+    },
+    {
+      "suite": "audit34_wasmfeat",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_wasmfeat",
+      "sha256": "f5db20a6c4d14b078e5e0703136e8b3e57a362d4abdc158fa26b236d62637940"
+    },
+    {
+      "suite": "audit34_scriptrun",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_scriptrun",
+      "sha256": "bf224f6e655a8ee2484b6c89f9fe6d0bd3c0b45f5a46fc662deb1f419c49cded"
+    },
+    {
+      "suite": "audit34_machokinds",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+      "sha256": "df273bf72a9b8c5da758292b55448a867572a79201e44c38b523465834611536"
+    },
+    {
+      "suite": "audit34_fixregress7",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_fixregress7",
+      "sha256": "5928db75ae870f0cc6900b78a7bacce0c561975f4ca152de0ae7d627fa8adc36"
+    },
+    {
+      "suite": "audit34_symrun2",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_symrun2",
+      "sha256": "c32e4bcb715d18de72b27e06112f7aba07b90817102b1e750b76de5b0e54030c"
+    },
+    {
+      "suite": "audit34_perun",
+      "executable": "/tmp/open53-qualified-harness-bin/audit34_perun",
+      "sha256": "424b944cf1caa34917fb0cbebb06af338a80bbab0503bee5831fcf13243f70bf"
+    }
+  ],
+  "scope": "debug functional validation; performance uses separate optimized build",
+  "source_clean_for_build": true
+}

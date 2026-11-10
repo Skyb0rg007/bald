@@ -38,6 +38,7 @@ fn default_version_and_plain_ir_names_share_strength_in_both_orders() {
             files.swap(0, 1);
         }
         let answers = build_resolutions(&files, &NativeSymbols::default(), options()).unwrap();
+        assert_eq!(answers.plugin_definitions, [b"f@@V2".to_vec()], "preserve the winning original spelling");
         for (file, (_, answers)) in files.iter().zip(answers.values) {
             assert_eq!(
                 answers,
@@ -55,6 +56,7 @@ fn nondefault_versions_stay_independent_and_native_plain_definitions_preempt_def
     let answers = build_resolutions(&files, &native, options()).unwrap();
     assert_eq!(answers.values[0].1, [LDPR_PREVAILING_DEF_IRONLY]);
     assert_eq!(answers.values[1].1, [LDPR_PREEMPTED_REG]);
+    assert_eq!(answers.plugin_definitions, [b"f@V1".to_vec()], "native default-version winners leave no IR provenance");
 }
 
 #[test]

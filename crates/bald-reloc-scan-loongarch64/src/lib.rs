@@ -144,7 +144,8 @@ pub fn relaxable_pcala(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> bool 
 // |S-P| + |A| rather than |S+A-P|: cancellation with A could otherwise
 // turn a smaller symbol gap into a larger displacement. Page rounding at
 // any eventual section base is covered by the conservative PCALA margin.
-fn same_section_got_reaches(s: &Site<'_>) -> bool {
+#[inline(always)]
+fn same_section_got_reaches(s: Site<'_>) -> bool {
     let sym = if s.si() < s.cx.obj.first_global {
         s.si()
     } else {
@@ -155,10 +156,10 @@ fn same_section_got_reaches(s: &Site<'_>) -> bool {
         }
         origin.sym.index()
     };
-    if s.cx.obj.sym_real_section(sym).is_none_or(|section| section.index() != s.shndx) {
-        return false;
-    }
-    bounded_pcala_gap(s.cx.obj.symbols[sym].st_value, s.rela.r_offset, s.rela.r_addend)
+    let Some(target) = s.cx.obj.symbols.get(sym) else { return false };
+    target.sym_type() != STT_GNU_IFUNC
+        && s.cx.obj.sym_real_section(sym).is_some_and(|section| section.index() == s.shndx)
+        && bounded_pcala_gap(target.st_value, s.rela.r_offset, s.rela.r_addend)
 }
 fn bounded_pcala_gap(symbol: u64, place: u64, addend: i64) -> bool {
     symbol.abs_diff(place).checked_add(addend.unsigned_abs()).is_some_and(|span| span <= (1 << 31) - 0x1800)
@@ -457,9 +458,8 @@ impl RelocScan for LoongArch<'_> {
             R_LARCH_GOT_PC_HI20
                 if s.cx.common.lld
                     && s.interposable().is_none()
-                    && pcrel_linktime_const(self.files, obj, s.cx.file, s.cx.common.resolution, None, s.si())
-                    && got_load_low_index(s.relas, s.index, obj.section_bytes(s.shndx)?).is_some()
-                    && same_section_got_reaches(s) => {}
+                    && same_section_got_reaches(*s)
+                    && got_load_low_index(s.relas, s.index, obj.section_bytes(s.shndx)?).is_some() => {}
             R_LARCH_GOT64_PC_LO20
             | R_LARCH_GOT64_PC_HI12
             | R_LARCH_GOT_LO12

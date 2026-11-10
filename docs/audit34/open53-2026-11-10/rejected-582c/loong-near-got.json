@@ -1,0 +1,28 @@
+{
+  "status": "rejected",
+  "qualified_source_commit": "582c5e44a679c10817dbc919b572479a6e866747",
+  "same_input_section": {
+    "instructions": {
+      "baseline": [
+        3881762,
+        3886757,
+        3886728
+      ],
+      "candidate": [
+        3954914,
+        3954830,
+        3954734
+      ]
+    },
+    "paired_median_percent": 1.75140869367445,
+    "exact_bytes": true,
+    "oracles": true,
+    "pairs": 3
+  },
+  "cross_input_section": {
+    "status": "correctness-rejected after first candidate, before three complete pairs",
+    "failure": "GOT flags ALLOC(2); frozen oracle/reference requires ALLOC|WRITE(3). All1024instruction/target/type/payload checks executed before failing GOTflag assertion. GOTsize8192."
+  },
+  "raw_directory": "/tmp/open53-rejected-582c/loong-near-got",
+  "boundary": "No threshold, instruction budget, flags assertion or oracle check relaxed."
+}

@@ -1,0 +1,30 @@
+{
+  "status": "baseline-only harness rejection corrected before candidate Loong counters",
+  "original_runner_sha256": "690e8640392d6ceb64b1081b6e7ccce81cc60ed3839567db69cb77642a3aa9db",
+  "corrected_runner_sha256": "09d5149af64fb2e8c0f303cfe15978c4d16bfa87e97720713a60daa4a0581135",
+  "change": "Use ld.lld alias matching the actual predeclared and independently validated baseline images; previous ld alias selected GNU personality and failed first baseline oracle.",
+  "unchanged": [
+    "all input source/object hashes",
+    "all arguments after argv0",
+    "strict 1% budget",
+    "three alternating pairs",
+    "every baseline/candidate GOT-size requirement",
+    "all1024exact target,payload andinstruction checks",
+    "same-input exact bytes"
+  ],
+  "baseline_proof": [
+    {
+      "shape": "same-input-section",
+      "corrected_LLD_driver_output_identical_to_predeclared_baseline": true,
+      "output_sha256": "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099"
+    },
+    {
+      "shape": "cross-input-section",
+      "corrected_LLD_driver_output_identical_to_predeclared_baseline": true,
+      "output_sha256": "905b022f5eff77bf375e2d3871bf1c182733cae1a31527583a12e4ea346f16a0"
+    }
+  ],
+  "rejected_raw_directory": "/tmp/open53-loong-near-got-diagnostic/rejected-gnu-driver",
+  "candidate_counters_in_rejected_attempt": 0,
+  "recorded_utc": "2026-11-10T02:05:23.075880+00:00"
+}

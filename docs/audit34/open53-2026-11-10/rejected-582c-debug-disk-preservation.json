@@ -1,0 +1,11 @@
+{
+  "original": "/tmp/open53-qualified-debug-bald",
+  "compressed": "/tmp/open53-qualified-debug-bald.gz",
+  "uncompressed_bytes": 387585104,
+  "compressed_bytes": 69580206,
+  "uncompressed_sha256": "4fabb69ae02f95ff28b78c353601f698a09ac2b0832b190e3abf4ffe93568ee4",
+  "compressed_sha256": "6f387c98ad68ff7afbcb05749ae99d51228550dde46c6534d36aa83a7119d17e",
+  "lossless_verified_before_original_removed": true,
+  "root_authorized_perf_rejected_debug_compression": true,
+  "recorded_utc": "2026-11-10T02:09:27.154937+00:00"
+}

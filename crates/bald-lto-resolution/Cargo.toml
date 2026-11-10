@@ -18,5 +18,8 @@ bald-lto-abi = { path = "../bald-lto-abi" }
 bald-version-script = { path = "../bald-version-script" }
 rustc-hash.workspace = true
 
+[dev-dependencies]
+bald-input-name = { path = "../bald-input-name" }
+
 [lints]
 workspace = true

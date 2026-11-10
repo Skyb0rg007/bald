@@ -378,6 +378,27 @@ impl GotTable {
             self.size += entry.size(self.word);
         }
     }
+    /// Merge an ordinary global stream without repeating general slot classification.
+    /// A failed preflight leaves the table unchanged for the scalar fallback.
+    pub fn extend_global_addresses(&mut self, entries: &[GotEntry], allowed: impl Fn(GlobalId) -> bool) -> bool {
+        let Some(local::Addresses::Global(slots)) = self.global_addr.as_deref_mut() else { return false };
+        if !entries.iter().all(|entry| {
+            matches!(entry, GotEntry::Addr(GotTarget::Global(global)) if global.index() < slots.len() && allowed(*global))
+        }) {
+            return false;
+        }
+        self.entries.reserve(entries.len());
+        for &entry in entries {
+            let GotEntry::Addr(GotTarget::Global(global)) = entry else { unreachable!() };
+            let slot = &mut slots[global.index()];
+            if *slot == NO_ADDRESS {
+                *slot = self.size;
+                self.entries.push((entry, self.size));
+                self.size += self.word;
+            }
+        }
+        true
+    }
     /// Full scan plus an exclusively indexed address table proves there are
     /// no TLS, authenticated, or addended entries.
     /// Default and manually assembled tables retain the conservative path.
@@ -523,6 +544,16 @@ impl GotTable {
     /// global has no `Addr` slot). Built once from the entry list so the apply pass can skip the
     /// per-relocation hash lookup for the common GOTPCREL-slot case.
     pub fn global_addr_offsets(&self, num_globals: usize) -> Option<Vec<Option<GotOffset>>> {
+        if self.only_indexed_addresses()
+            && let Some(local::Addresses::Global(offsets)) = self.global_addr.as_deref()
+            && offsets.len() == num_globals
+        {
+            let mut result = Vec::with_capacity(num_globals);
+            for &offset in offsets {
+                result.push(if offset == NO_ADDRESS { None } else { Some(GotOffset::try_new(offset)?) });
+            }
+            return Some(result);
+        }
         let mut v = vec![None; num_globals];
         if self.only_indexed_addresses() && matches!(self.global_addr.as_deref(), Some(local::Addresses::Local(_))) {
             return Some(v);

@@ -519,6 +519,11 @@ impl<A: Abi> RelocScan for Ppc64<A> {
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
+        // Classic relative branches are valid in both ABIs and personalities;
+        // they need none of the extended instruction-family validation below.
+        if matches!(rtype, R_PPC64_REL24 | R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN) {
+            return Ok(Some(rtype));
+        }
         if cx.common.lld && (matches!(rtype, R_PPC64_REL24_P9NOTOC | R_PPC64_REL16DX_HA) || absolute34(rtype)) {
             return Err(bald_error::unsupported(format!(
                 "{}: {} is not supported by ld.lld",
@@ -565,6 +570,25 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         let shared = s.shared();
         let interposable = s.interposable().is_some();
         match rtype {
+            R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC => {
+                if section.relaxed_call.take(s.rela.r_offset) {
+                    // Dropped, but still the live section's reference: an
+                    // import it names stays in `.dynsym`, as on x86.
+                    note_consumed(s.cx, &s.relas.slice(s.index..s.index + 1), out);
+                    return Ok(0);
+                }
+                s.not_absolute(name)?;
+                if let Some(g) = s.interposable() {
+                    out.import(g, ImportKind::PltCall);
+                    out.notoc_plt |= matches!(rtype, R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC);
+                }
+            }
+            // A conditional branch to a function the loader binds goes
+            // through its PLT stub (`bald_ppc64_calls::Calls::local_branch`).
+            R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
+                s.not_absolute(name)?;
+                out.import_if(s.interposable(), ImportKind::PltCall);
+            }
             // GNU ld leaves writable PC-relative words to the loader in
             // PIC output, including functions and undefined weak symbols.
             // Protected definitions bind relative fields locally.
@@ -664,25 +688,6 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 {
                     out.loader_word(s, g);
                 }
-            }
-            R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC => {
-                if section.relaxed_call.take(s.rela.r_offset) {
-                    // Dropped, but still the live section's reference: an
-                    // import it names stays in `.dynsym`, as on x86.
-                    note_consumed(s.cx, &s.relas.slice(s.index..s.index + 1), out);
-                    return Ok(0);
-                }
-                s.not_absolute(name)?;
-                if let Some(g) = s.interposable() {
-                    out.import(g, ImportKind::PltCall);
-                    out.notoc_plt |= matches!(rtype, R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC);
-                }
-            }
-            // A conditional branch to a function the loader binds goes
-            // through its PLT stub (`bald_ppc64_calls::Calls::local_branch`).
-            R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
-                s.not_absolute(name)?;
-                out.import_if(s.interposable(), ImportKind::PltCall);
             }
             R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA | R_PPC64_GOT16_DS
             | R_PPC64_GOT16_LO_DS | R_PPC64_GOT_PCREL34

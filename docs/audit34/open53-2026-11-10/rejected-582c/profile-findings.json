@@ -1,0 +1,40 @@
+{
+  "boundary": "Self-instruction deltas from pair0 Callgrind profiles; qualifying budget decisions use allthree alternating pairs except cross-Loong interrupted by oracle.",
+  "profiles": {
+    "LTO512": {
+      "build_resolutions": 79081,
+      "Bump::alloc": 20052,
+      "carve_block": 13312,
+      "rust_dealloc": 12364,
+      "IrFacts_drop": 5167
+    },
+    "pe-cfg256": {
+      "guard::aligned": 76472,
+      "owned_name_hashmap_remove": 31900,
+      "owned_name_hashmap_insert": 28346,
+      "CoffObject::symbol_name": 9225,
+      "hashmap_extend": 8243
+    },
+    "elf-ppc64-calls2048": {
+      "scan_sections<Ppc64<V2>>": 49151
+    },
+    "Loong-same-input": {
+      "same_section_got_reaches": 60416,
+      "resolve_fast": 4100,
+      "scan_sections<Loong>": 3072
+    },
+    "Loong-cross-input": {
+      "baseline_instructions_first_pair": 3883960,
+      "candidate_instructions_first_pair": 4263845,
+      "DynamicInputs::collect": 91171,
+      "scan_sections<Loong>": 55350,
+      "GOT_write_addresses": 46131,
+      "same_section_got_reaches": 44032,
+      "dense_addresses": 31829,
+      "GotTable::global_addr_offsets": 21511,
+      "classified_retain": 20509
+    }
+  },
+  "command": "callgrind_annotate --inclusive=no --auto=no --threshold=100 --show-percs=no PROFILE; subtract named function baseline selfcounts from candidate selfcounts",
+  "raw_profiles": "AllsourceCGfilesincludedinraw-manifest.json andverifiedraw-traces-*.tar.gz"
+}

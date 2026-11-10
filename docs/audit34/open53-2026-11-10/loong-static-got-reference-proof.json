@@ -1,0 +1,200 @@
+{
+  "reason": "Runner used GNU basename ld against fixtures explicitly prepared in LLD personality; demonstrate both modes on the exact immutable baseline, then exact qualified candidate with intended mode. No instruction counters or acceptance criteria modified.",
+  "qualified_source": "582c5e44a679c10817dbc919b572479a6e866747",
+  "binary_sha256": "3c0bfb0d8261a0df04ca1972278c92e8ade4e53be9da2e65f9099f3770a8b288",
+  "original_runner_driver_basename": "ld",
+  "required_driver_basename": "ld.lld",
+  "cases": [
+    {
+      "arm": "baseline-gnu",
+      "shape": "same-input-section",
+      "command": [
+        "/tmp/open53-loong-personality-proof/baseline-gnu/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "--no-relax",
+        "/tmp/open53-loong-near-got-diagnostic/same-input-section.o",
+        "-o",
+        "image"
+      ],
+      "status": 0,
+      "output_sha256": "1d58a95a9354db071b53a079513e5f1391d31ebfb7b16705c84e3c5e766357b1",
+      "frozen_baseline_output_sha256": "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+      "equal_frozen_baseline": false,
+      "binary_sha256": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+      "oracle_pass": false,
+      "oracle_failure": "(0, '0x28c2018c', 'near pairs must retain PC-relative addi optimization')"
+    },
+    {
+      "arm": "baseline-gnu",
+      "shape": "cross-input-section",
+      "command": [
+        "/tmp/open53-loong-personality-proof/baseline-gnu/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "--no-relax",
+        "/tmp/open53-loong-near-got-diagnostic/cross-input-section.o",
+        "-o",
+        "image"
+      ],
+      "status": 0,
+      "output_sha256": "164a843dce7244b5c709a5df5223b6e9e5e39c07709534bdfa667b17b94a795a",
+      "frozen_baseline_output_sha256": "905b022f5eff77bf375e2d3871bf1c182733cae1a31527583a12e4ea346f16a0",
+      "equal_frozen_baseline": false,
+      "binary_sha256": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+      "oracle_pass": false,
+      "oracle_failure": "(0, '0x28c2e18c', 'near pairs must retain PC-relative addi optimization')"
+    },
+    {
+      "arm": "baseline-lld",
+      "shape": "same-input-section",
+      "command": [
+        "/tmp/open53-loong-personality-proof/baseline-lld/ld.lld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "--no-relax",
+        "/tmp/open53-loong-near-got-diagnostic/same-input-section.o",
+        "-o",
+        "image"
+      ],
+      "status": 0,
+      "output_sha256": "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+      "frozen_baseline_output_sha256": "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+      "equal_frozen_baseline": true,
+      "binary_sha256": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+      "oracle": {
+        "path": "/tmp/open53-loong-personality-proof/baseline-lld/same-input-section",
+        "pairs": 1024,
+        "addi_pairs": 1024,
+        "got_size": 0,
+        "targets_exact": true,
+        "target_payloads_exact": true
+      },
+      "oracle_pass": true
+    },
+    {
+      "arm": "baseline-lld",
+      "shape": "cross-input-section",
+      "command": [
+        "/tmp/open53-loong-personality-proof/baseline-lld/ld.lld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "--no-relax",
+        "/tmp/open53-loong-near-got-diagnostic/cross-input-section.o",
+        "-o",
+        "image"
+      ],
+      "status": 0,
+      "output_sha256": "905b022f5eff77bf375e2d3871bf1c182733cae1a31527583a12e4ea346f16a0",
+      "frozen_baseline_output_sha256": "905b022f5eff77bf375e2d3871bf1c182733cae1a31527583a12e4ea346f16a0",
+      "equal_frozen_baseline": true,
+      "binary_sha256": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+      "oracle": {
+        "path": "/tmp/open53-loong-personality-proof/baseline-lld/cross-input-section",
+        "pairs": 1024,
+        "addi_pairs": 1024,
+        "got_size": 0,
+        "targets_exact": true,
+        "target_payloads_exact": true
+      },
+      "oracle_pass": true
+    },
+    {
+      "arm": "candidate-lld",
+      "shape": "same-input-section",
+      "command": [
+        "/tmp/open53-loong-personality-proof/candidate-lld/ld.lld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "--no-relax",
+        "/tmp/open53-loong-near-got-diagnostic/same-input-section.o",
+        "-o",
+        "image"
+      ],
+      "status": 0,
+      "output_sha256": "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+      "frozen_baseline_output_sha256": "b7be281d7b4b61952a236e8c8de126771e56e3f171588f85013b155adde68099",
+      "equal_frozen_baseline": true,
+      "binary_sha256": "3c0bfb0d8261a0df04ca1972278c92e8ade4e53be9da2e65f9099f3770a8b288",
+      "oracle": {
+        "path": "/tmp/open53-loong-personality-proof/candidate-lld/same-input-section",
+        "pairs": 1024,
+        "addi_pairs": 1024,
+        "got_size": 0,
+        "targets_exact": true,
+        "target_payloads_exact": true
+      },
+      "oracle_pass": true
+    },
+    {
+      "arm": "candidate-lld",
+      "shape": "cross-input-section",
+      "command": [
+        "/tmp/open53-loong-personality-proof/candidate-lld/ld.lld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "--no-relax",
+        "/tmp/open53-loong-near-got-diagnostic/cross-input-section.o",
+        "-o",
+        "image"
+      ],
+      "status": 0,
+      "output_sha256": "2cf1d7d9cb03ebc720a550b89541b0e47abdac0d88347684f84d9f55a70a7f39",
+      "frozen_baseline_output_sha256": "905b022f5eff77bf375e2d3871bf1c182733cae1a31527583a12e4ea346f16a0",
+      "equal_frozen_baseline": false,
+      "binary_sha256": "3c0bfb0d8261a0df04ca1972278c92e8ade4e53be9da2e65f9099f3770a8b288",
+      "oracle_pass": false,
+      "oracle_failure": ""
+    }
+  ],
+  "reference_got_comparison": [
+    {
+      "arm": "rejected-582c-candidate",
+      "path": "/tmp/open53-loong-personality-proof/candidate-lld/cross-input-section",
+      "sha256": "2cf1d7d9cb03ebc720a550b89541b0e47abdac0d88347684f84d9f55a70a7f39",
+      "got_type": 1,
+      "got_flags": 2,
+      "got_size": 8192,
+      "got_alignment": 8,
+      "got_reserved_words": 0,
+      "got_reserved_values": [],
+      "named_target_slots": 1024,
+      "all_named_target_addresses_exact": true
+    },
+    {
+      "arm": "GNU2.44",
+      "path": "/tmp/open53-loong-personality-proof/cross-gnu-reference",
+      "sha256": "24ac615fcb5307c14664bca50de83100ed520dc7c9cfa5540247785ab8b4abb6",
+      "got_type": 1,
+      "got_flags": 3,
+      "got_size": 8200,
+      "got_alignment": 8,
+      "got_reserved_words": 1,
+      "got_reserved_values": [
+        0
+      ],
+      "named_target_slots": 1024,
+      "all_named_target_addresses_exact": true
+    },
+    {
+      "arm": "LLD23",
+      "path": "/tmp/open53-loong-near-got-diagnostic/cross-input-section-lld23",
+      "sha256": "c6b0a16ba51b5440a69a3c73f5606bd24030d22cfd8327e2891a07a31221afa6",
+      "got_type": 1,
+      "got_flags": 3,
+      "got_size": 8192,
+      "got_alignment": 8,
+      "got_reserved_words": 0,
+      "got_reserved_values": [],
+      "named_target_slots": 1024,
+      "all_named_target_addresses_exact": true
+    }
+  ],
+  "authorized_fix": "Retain predeclared WA GOT permission criterion and extend existing target-specific writable policy to static LoongArch, matching both GNU2.44 and LLD23. Oracle unchanged."
+}

@@ -94,3 +94,36 @@ prior campaign counts are excluded. This is selected debug regression
 qualification. Full-workspace, shipping-profile and new comparative
 performance acceptance are not claimed; performance evidence is maintained
 separately in this directory.
+
+## Final merged-source qualification
+
+The final debug build uses production source `5995fb96fa85100d6d76c594a82c5529d9885154`
+and SHA-256 `4fabb69ae02f95ff28b78c353601f698a09ac2b0832b190e3abf4ffe93568ee4`.
+All 54 primary methods pass without skips, ignored tests or blockers. The same
+18 freshly built harnesses reproduce 53 failing methods covering 52 findings
+on baseline5a, with SCRIPTRUN05 already passing. All 108 transcript hashes,
+the harness hashes and both binary hashes were reverified. The final
+[debug receipt](qualified-debug-build-receipt.json),
+[baseline results](qualified-baseline-results.json),
+[candidate results](qualified-candidate-results.json) and compressed
+[108 transcripts](qualified-primary-logs.tar.gz) preserve this evidence.
+
+The unchanged 217-method historical preservation packet also passes in full,
+including explicit LLD code separation. The rejected candidate5 packet remains
+available alongside the [qualified preservation receipt](prior-fixes-preservation/qualified5995.json).
+Clippy passes for 152 affected crates. Their broader tests pass as a conjunction:
+all initially passing targets plus a successful complete retest of the sole
+failed target after correcting its test-only duplicate-directory assumption.
+The original failed log is retained. One explicitly ignored component
+performance measurement remains ignored; it is outside the 54 primary methods.
+Crate-size (1,163 crates), path-attribute and wildcard checks pass.
+[validation.json](validation.json) records exact commands, log hashes and limits.
+
+Main was pushed at `582c5e44a679c10817dbc919b572479a6e866747`. Its production
+files match source5995 exactly; the intervening changes are test fixtures,
+documentation and an incoming audit test. The
+[production rebind receipt](qualified-production-rebind.json) verifies the
+complete production set and all 191 changed production paths. This is a
+publication snapshot; later evidence commits can advance main. Optimized
+performance qualification is recorded separately and is not claimed by this
+debug validation addendum.

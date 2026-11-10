@@ -31,7 +31,7 @@ pub fn place_with_roots<'a>(
     slotted: Option<&rustc_hash::FxHashSet<String>>,
 ) -> Result<SectionPlan<'a>> {
     let aligned = if guard_cf {
-        guard::aligned(objects, &discovered.placements, &comdat_info, &folds, roots).0
+        guard::placement(objects, &discovered.placements, &comdat_info, &folds, roots)
     } else {
         Default::default()
     };

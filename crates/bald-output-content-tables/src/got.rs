@@ -67,7 +67,6 @@ impl<'view, 'link> GotLayout<'view, 'link> {
             GotTarget::Local(file, symbol) => tags.size(self.files, resolution, InputSymbolId::new(file, symbol)),
         })
     }
-
     /// True for GLOB_DAT, or an unapplied base-relative slot not packed in RELR.
     /// The loader supplies the slot without reading its current contents.
     fn loader_fills(&self, imports: &GlobalSet, target: GotTarget) -> bool {
@@ -87,7 +86,6 @@ impl<'view, 'link> GotLayout<'view, 'link> {
         }
     }
 }
-
 pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '_>) -> Result<()> {
     let Some(got_section) = layout.got_sec else {
         return Ok(());
@@ -224,20 +222,24 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     let imports = layout.unapplied.map(|unapplied| GlobalSet::from_slice(unapplied.glob_dat, resolution.globals.len()));
     // Fixed-width ordinary slots need one range check, including local targets.
     // Reserved ABI words above remain outside the entries' contiguous span.
-    if word == 8
-        && !big
-        && layout.got.entries.len() >= 64
-        && write_addresses(&mut output[section_start..section_end], &layout.got.entries, |target| {
-            if layout.tagged_size(resolution, target).is_some()
-                || imports.as_ref().is_some_and(|imports| layout.loader_fills(imports, target))
-            {
-                Ok(0)
-            } else {
-                target_value(target)
-            }
-        })?
-    {
-        return Ok(());
+    if word == 8 && !big && layout.got.entries.len() >= 64 {
+        let slots = &mut output[section_start..section_end];
+        let written = if layout.memtag.is_none() && layout.unapplied.is_none() {
+            write_addresses(slots, &layout.got.entries, target_value)?
+        } else {
+            write_addresses(slots, &layout.got.entries, |target| {
+                if layout.tagged_size(resolution, target).is_some()
+                    || imports.as_ref().is_some_and(|imports| layout.loader_fills(imports, target))
+                {
+                    Ok(0)
+                } else {
+                    target_value(target)
+                }
+            })?
+        };
+        if written {
+            return Ok(());
+        }
     }
     for &(entry, got_offset) in &layout.got.entries {
         let write_size = match entry {
@@ -330,7 +332,6 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     )?;
     Ok(())
 }
-
 /// Ordinary contiguous address slots need one range check and fixed LE words.
 #[inline]
 fn write_addresses(
@@ -356,7 +357,6 @@ fn write_addresses(
 
 #[cfg(test)]
 mod tests;
-
 fn address_slots(output: &mut [u8], first: u64, count: usize) -> Result<&mut [u8]> {
     let start = usize::try_from(first).map_err(|e| int_context(e, "GOT entry offset exceeds usize"))?;
     let end =

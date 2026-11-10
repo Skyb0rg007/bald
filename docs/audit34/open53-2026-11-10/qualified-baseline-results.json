@@ -1,0 +1,1071 @@
+{
+  "binary": "/tmp/open53-baseline-debug-bald",
+  "binary_sha256": "216de8ba1760096528585f851d8f9bc496aaa04a7940eb661c80ca463445b841",
+  "artifacts": [
+    {
+      "suite": "audit34_scriptrun2",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_scriptrun2",
+      "sha256": "b9b4d0b7aaff773367c119a846d66980e106d878528ba75f313168fb0039302b"
+    },
+    {
+      "suite": "audit34_dynrunarch",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_dynrunarch",
+      "sha256": "5b51fc34cf1ad57572cb7e4a19983be8db9e2780c0e0cc42c52585275bd7887b"
+    },
+    {
+      "suite": "audit34_ltorun",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_ltorun",
+      "sha256": "f9bc3ac97a1bca3efe045eebb313a68b1a953fc9e8c30a63c634a0003eec5442"
+    },
+    {
+      "suite": "audit34_optcombo",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_optcombo",
+      "sha256": "cd0d4c676333981ae6c7b071b6460220856466565352c7404c6ceba1c9dbca9a"
+    },
+    {
+      "suite": "audit34_tlsrun",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_tlsrun",
+      "sha256": "55eb88cfad09a52c034214d55dd45641c98d112bc042b705db2f182c5106ccd2"
+    },
+    {
+      "suite": "audit34_fixregress8",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_fixregress8",
+      "sha256": "c8c5160f06c2bec101cf098131d86756066c0a25e30d62657825c3d3bf8f70af"
+    },
+    {
+      "suite": "audit34_farrun",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_farrun",
+      "sha256": "430c68f92de25bedb229b48df97af7011266362eaf5386eb647b6dd6e1ff5dfb"
+    },
+    {
+      "suite": "audit34_relocrun",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_relocrun",
+      "sha256": "30bd261ece06d961f22dd5fabb24a15eccf30caae2a0def2679b837681c6a716"
+    },
+    {
+      "suite": "audit34_symrun",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_symrun",
+      "sha256": "8c1ea8a6aa0099379fe0e35ddc32e33a45c7b074931f83accd9b566c44b2f8a5"
+    },
+    {
+      "suite": "audit34_pearm64",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_pearm64",
+      "sha256": "7a3763ccfe22b2f4baa36694032df8f5767c3ffe9b945845242dd536137de9e8"
+    },
+    {
+      "suite": "audit34_loadersem",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_loadersem",
+      "sha256": "5310fed19ae551763973354af169c98a2b56f0793fe76ce869eb0aa181253c2c"
+    },
+    {
+      "suite": "audit34_defscriptt",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_defscriptt",
+      "sha256": "ae064bd310be561c98fa5de9836f794707ef5b6fe877594f7af63599854d0aec"
+    },
+    {
+      "suite": "audit34_wasmfeat",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_wasmfeat",
+      "sha256": "f5db20a6c4d14b078e5e0703136e8b3e57a362d4abdc158fa26b236d62637940"
+    },
+    {
+      "suite": "audit34_scriptrun",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_scriptrun",
+      "sha256": "bf224f6e655a8ee2484b6c89f9fe6d0bd3c0b45f5a46fc662deb1f419c49cded"
+    },
+    {
+      "suite": "audit34_machokinds",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+      "sha256": "df273bf72a9b8c5da758292b55448a867572a79201e44c38b523465834611536"
+    },
+    {
+      "suite": "audit34_fixregress7",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_fixregress7",
+      "sha256": "5928db75ae870f0cc6900b78a7bacce0c561975f4ca152de0ae7d627fa8adc36"
+    },
+    {
+      "suite": "audit34_symrun2",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_symrun2",
+      "sha256": "c32e4bcb715d18de72b27e06112f7aba07b90817102b1e750b76de5b0e54030c"
+    },
+    {
+      "suite": "audit34_perun",
+      "path": "/tmp/open53-qualified-harness-bin/audit34_perun",
+      "sha256": "424b944cf1caa34917fb0cbebb06af338a80bbab0503bee5831fcf13243f70bf"
+    }
+  ],
+  "cases": [
+    {
+      "id": "A34-DEFSCRIPTT-01",
+      "suite": "audit34_defscriptt",
+      "method": "a34_defscriptt_01_builtin_bss_start_precedes_sbss_on_loongarch_and_ppc32",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.05461191899667028,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_defscriptt",
+        "a34_defscriptt_01_builtin_bss_start_precedes_sbss_on_loongarch_and_ppc32",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-DEFSCRIPTT-01-a34_defscriptt_01_builtin_bss_start_precedes_sbss_on_loongarch_and_ppc32.log",
+      "log_sha256": "603ea4cc665dff1e317bfa3a5c091ad2e2f7b4552ac83a265afaa8d286a83139",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-DEFSCRIPTT-02",
+      "suite": "audit34_defscriptt",
+      "method": "a34_defscriptt_02_insert_moves_edata_before_sdata_and_bss_start_after_sbss",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.10314903099788353,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_defscriptt",
+        "a34_defscriptt_02_insert_moves_edata_before_sdata_and_bss_start_after_sbss",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-DEFSCRIPTT-02-a34_defscriptt_02_insert_moves_edata_before_sdata_and_bss_start_after_sbss.log",
+      "log_sha256": "30d050886c12a089706710d02e0022420e1925e384b023fb6c87d929b260aa30",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-DYNRUNARCH-01",
+      "suite": "audit34_dynrunarch",
+      "method": "a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.07541186099842889,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_dynrunarch",
+        "a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-DYNRUNARCH-01-a34_dynrunarch_01_ppc64le_bsymbolic_functions_inline_plt_ifunc_call_stays_preemptible.log",
+      "log_sha256": "32a632fa94db1637844c1ef2297c75a2f713e9775ae148b484d520b5bf1cc777",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-DYNRUNARCH-02",
+      "suite": "audit34_dynrunarch",
+      "method": "a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.09642395399714587,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_dynrunarch",
+        "a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-DYNRUNARCH-02-a34_dynrunarch_02_ppc64_elfv1_bsymbolic_functions_ifunc_data_word_binds_locally.log",
+      "log_sha256": "f71188ca9743d20747a1c9352476af94135511152cc7aade82d744e9958ee342",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-DYNRUNARCH-03",
+      "suite": "audit34_dynrunarch",
+      "method": "a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.13349448700319044,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_dynrunarch",
+        "a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-DYNRUNARCH-03-a34_dynrunarch_03_loongarch_bsymbolic_functions_got_ifunc_stays_preemptible.log",
+      "log_sha256": "3baf0c2ddf563f052314ebb203a9713fa874168fa4b80a1c2edb73cb1f0b375c",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-DYNRUNARCH-04",
+      "suite": "audit34_dynrunarch",
+      "method": "a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.14452397700370057,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_dynrunarch",
+        "a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-DYNRUNARCH-04-a34_dynrunarch_04_protected_ifunc_got_slot_is_relocated.log",
+      "log_sha256": "e7ce1afba25620abc17f0370d00f7a7a2bcbe400fc189d58770e8660fa81c487",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-DYNRUNARCH-05",
+      "suite": "audit34_dynrunarch",
+      "method": "a34_dynrunarch_05_big_endian_ppc64_transcode_survives_parallel_swap",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.5929934410014539,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_dynrunarch",
+        "a34_dynrunarch_05_big_endian_ppc64_transcode_survives_parallel_swap",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-DYNRUNARCH-05-a34_dynrunarch_05_big_endian_ppc64_transcode_survives_parallel_swap.log",
+      "log_sha256": "6fa0cf2028d9b5d1c23a2ef7670ce9c4b468cd461c72f38cac1f5410045a716a",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-FARRUN-01",
+      "suite": "audit34_farrun",
+      "method": "aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.09986822000064421,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_farrun",
+        "aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-FARRUN-01-aarch64_bti_veneer_to_a_far_plt_entry_links_and_runs.log",
+      "log_sha256": "e713fdea891896473ad8d4eeb2f00309d5ead470258bc887d2edf706bdc29d57",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-FIXREGRESS7-02",
+      "suite": "audit34_fixregress7",
+      "method": "gnu_arm_thumb_function_with_an_odd_addend_is_s_plus_a_or_t",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.035128059003909584,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_fixregress7",
+        "gnu_arm_thumb_function_with_an_odd_addend_is_s_plus_a_or_t",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-FIXREGRESS7-02-gnu_arm_thumb_function_with_an_odd_addend_is_s_plus_a_or_t.log",
+      "log_sha256": "5d15c3ae874a8845f889f4d7cd74d4a6746bf842951bbc58c04fd9156fe68fc4",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-FIXREGRESS8-01",
+      "suite": "audit34_fixregress8",
+      "method": "gnu_end_after_removed_large_data_sections_of_the_default_script",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.13506609400064917,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_fixregress8",
+        "gnu_end_after_removed_large_data_sections_of_the_default_script",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-FIXREGRESS8-01-gnu_end_after_removed_large_data_sections_of_the_default_script.log",
+      "log_sha256": "f068f3b53e8607c42a58ffd4ae7e507da42307fc374dc8e409ab162e5a8dce91",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-LOADERSEM-02",
+      "suite": "audit34_loadersem",
+      "method": "a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.13984232600341784,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_loadersem",
+        "a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-LOADERSEM-02-a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak.log",
+      "log_sha256": "462c4892335ed5d0f7cbaece53ab39c84378f61963b8759029bec9c0a885c8b0",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-LTORUN-02",
+      "suite": "audit34_ltorun",
+      "method": "gnu_lto_partitions_untyped_reference_to_a_tls_variable_links",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.28885949999676086,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_ltorun",
+        "gnu_lto_partitions_untyped_reference_to_a_tls_variable_links",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-LTORUN-02-gnu_lto_partitions_untyped_reference_to_a_tls_variable_links.log",
+      "log_sha256": "3710fec765a18895c1d376e77312d2389a7dace551f4d8902eb2927afc763091",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MACHOKINDS-01",
+      "suite": "audit34_machokinds",
+      "method": "chained_fixups_default_follows_backdeployed_device_minimums",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.4652798290044302,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+        "chained_fixups_default_follows_backdeployed_device_minimums",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-MACHOKINDS-01-chained_fixups_default_follows_backdeployed_device_minimums.log",
+      "log_sha256": "ce49154d5169b2dca03a19c9134d2db90f0eec1572d771bfcdfa54fb1c637aa4",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MACHOKINDS-02",
+      "suite": "audit34_machokinds",
+      "method": "static_executable_ignores_dylib_inputs",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.136103667995485,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+        "static_executable_ignores_dylib_inputs",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-MACHOKINDS-02-static_executable_ignores_dylib_inputs.log",
+      "log_sha256": "70f594fdf67c67c7a0f449fea56fdd779908652ec303e28699e9a8f7b58dba7d",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MACHOKINDS-04",
+      "suite": "audit34_machokinds",
+      "method": "chained_pointer_format_follows_deployment_target",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.15858881599706365,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+        "chained_pointer_format_follows_deployment_target",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-MACHOKINDS-04-chained_pointer_format_follows_deployment_target.log",
+      "log_sha256": "066d6e981364fdfa13f5280e0953f5c57af1a0dfee110687415a8daaff713f21",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MACHOKINDS-05",
+      "suite": "audit34_machokinds",
+      "method": "init_routine_requires_a_dylib",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.22649430599994957,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+        "init_routine_requires_a_dylib",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-MACHOKINDS-05-init_routine_requires_a_dylib.log",
+      "log_sha256": "8242a4280b4c4f93dfcbde2092ae5da0472b6574225becfa7e28d0efc982ec55",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MACHOKINDS-06",
+      "suite": "audit34_machokinds",
+      "method": "static_executable_rejects_dyld_only_options",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.18002973399416078,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+        "static_executable_rejects_dyld_only_options",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-MACHOKINDS-06-static_executable_rejects_dyld_only_options.log",
+      "log_sha256": "623877b2b85df2083fdad7d8ed52b4042de1b358ae8a3f83ff2ced7b237bb66a",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MACHOKINDS-07",
+      "suite": "audit34_machokinds",
+      "method": "newer_dylib_deployment_target_warns",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.15468294500169577,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+        "newer_dylib_deployment_target_warns",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-MACHOKINDS-07-newer_dylib_deployment_target_warns.log",
+      "log_sha256": "fd0dc1bf285fd0c63d8ddda1c4ef0ffdb2e93cafa98e1f169b9435ea67e06213",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MACHOKINDS-08",
+      "suite": "audit34_machokinds",
+      "method": "version_min_link_infers_sdk_from_syslibroot",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.17997382400062634,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+        "version_min_link_infers_sdk_from_syslibroot",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-MACHOKINDS-08-version_min_link_infers_sdk_from_syslibroot.log",
+      "log_sha256": "1c8a88b002a9eb3f0fe134b7a2bed4457aaed3ce388e553ae1baf0bcf3c989f8",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MACHOKINDS-09",
+      "suite": "audit34_machokinds",
+      "method": "static_executable_load_commands_follow_ld64",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.18449911900097504,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+        "static_executable_load_commands_follow_ld64",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-MACHOKINDS-09-static_executable_load_commands_follow_ld64.log",
+      "log_sha256": "96be3910fb42d77707e6d5496e90deff5f3449c11e4e99d4519a609e94ec19c6",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MACHOKINDS-10",
+      "suite": "audit34_machokinds",
+      "method": "sdk_version_is_refused_for_zippered_output",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.17142546700051753,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+        "sdk_version_is_refused_for_zippered_output",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-MACHOKINDS-10-sdk_version_is_refused_for_zippered_output.log",
+      "log_sha256": "9d1690b11bc486808a6144242c292c26899a1af46302b22428ecbd08ddb743f6",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MACHOKINDS-11",
+      "suite": "audit34_machokinds",
+      "method": "source_version_command_follows_ld64_rules",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.2078797840003972,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_machokinds",
+        "source_version_command_follows_ld64_rules",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-MACHOKINDS-11-source_version_command_follows_ld64_rules.log",
+      "log_sha256": "acfcf42efd52c03cf7052000e6c14e7530af696ed96da4b58b4ae2c8c0b87e7f",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-OPTCOMBO-01",
+      "suite": "audit34_optcombo",
+      "method": "lld_symbol_ordering_warnings_classify_discarded_absolute_shared_and_undefined_names",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.09825736399943708,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_optcombo",
+        "lld_symbol_ordering_warnings_classify_discarded_absolute_shared_and_undefined_names",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-OPTCOMBO-01-lld_symbol_ordering_warnings_classify_discarded_absolute_shared_and_undefined_names.log",
+      "log_sha256": "cb17b1bb05ac3187df6d6b575d78eec9b8c84d98b47c67687605610c22e60118",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-OPTCOMBO-02",
+      "suite": "audit34_optcombo",
+      "method": "relocatable_link_honours_an_explicit_entry",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.035180788996513,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_optcombo",
+        "relocatable_link_honours_an_explicit_entry",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-OPTCOMBO-02-relocatable_link_honours_an_explicit_entry.log",
+      "log_sha256": "5ce279b8355bdffcf3b7cff354449102859466b5fb7a662e9302f1a33d693363",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-OPTCOMBO-03",
+      "suite": "audit34_optcombo",
+      "method": "lld_shared_link_warns_about_a_missing_script_entry",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.02640385199629236,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_optcombo",
+        "lld_shared_link_warns_about_a_missing_script_entry",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-OPTCOMBO-03-lld_shared_link_warns_about_a_missing_script_entry.log",
+      "log_sha256": "97b2a4e61f71cee048d3273f561ca93327f7e7a747f6191e1579d361ec0b25ed",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-OPTCOMBO-04",
+      "suite": "audit34_optcombo",
+      "method": "gnu_partial_lto_link_lets_llvm_localize_an_omittable_inline_copy",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.10282097099843668,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_optcombo",
+        "gnu_partial_lto_link_lets_llvm_localize_an_omittable_inline_copy",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-OPTCOMBO-04-gnu_partial_lto_link_lets_llvm_localize_an_omittable_inline_copy.log",
+      "log_sha256": "11745ee443f2942c624fc6eaf6e6d402ae38721a15fac14b40dcbead9c20e4c9",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-PEARM64-06",
+      "suite": "audit34_pearm64",
+      "method": "a34_pearm64_06_cfg_aligns_entry_exports_and_thunks",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.18973815399658633,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_pearm64",
+        "a34_pearm64_06_cfg_aligns_entry_exports_and_thunks",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-PEARM64-06-a34_pearm64_06_cfg_aligns_entry_exports_and_thunks.log",
+      "log_sha256": "66fe6a3284ccf0907b7f7bd5eac85f7c19b850183f9f25099e798f84b343eaab",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-PEARM64-13",
+      "suite": "audit34_pearm64",
+      "method": "a34_pearm64_13_ambiguous_mains_warn",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.12653365499863867,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_pearm64",
+        "a34_pearm64_13_ambiguous_mains_warn",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-PEARM64-13-a34_pearm64_13_ambiguous_mains_warn.log",
+      "log_sha256": "2ce73b2085954aade60abfae40b9afe45dd85306e0404392c2fac986c1b2819f",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-PERUN-01",
+      "suite": "audit34_perun",
+      "method": "gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 4.353092862002086,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_perun",
+        "gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-PERUN-01-gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping.log",
+      "log_sha256": "e5922cf9b5a0ef0f3617bc2dbad2201ff56a613ed1e1ee8c3e8ded94382373e9",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-RELOCRUN-02",
+      "suite": "audit34_relocrun",
+      "method": "gnu_ppc64_rel16dx_ha_addpcis_links_and_runs",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.08723709899641108,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_relocrun",
+        "gnu_ppc64_rel16dx_ha_addpcis_links_and_runs",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-RELOCRUN-02-gnu_ppc64_rel16dx_ha_addpcis_links_and_runs.log",
+      "log_sha256": "988fb6b7eba455d1c99414d031e031100b7fd063b620109f35e28ae84641cb6c",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-RELOCRUN-03",
+      "suite": "audit34_relocrun",
+      "method": "gnu_ppc64_d34_pli_links_and_runs",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.0998735579996719,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_relocrun",
+        "gnu_ppc64_d34_pli_links_and_runs",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-RELOCRUN-03-gnu_ppc64_d34_pli_links_and_runs.log",
+      "log_sha256": "5a89ca5bbe3e82f103fc8766278ce4520c53bd458931aaeb7accac4a39a4eac5",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-RELOCRUN-04",
+      "suite": "audit34_relocrun",
+      "method": "lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.06334842600335833,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_relocrun",
+        "lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-RELOCRUN-04-lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load.log",
+      "log_sha256": "34c90c1f984ceeb9fdc9a87749867517277621efad10cf10e3d81a5e8ef8ca46",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-RELOCRUN-05",
+      "suite": "audit34_relocrun",
+      "method": "gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.18085443600284634,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_relocrun",
+        "gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-RELOCRUN-05-gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address.log",
+      "log_sha256": "ce72cef4d52d6c842d354685949c824cb2c9b9986d7d7a2c0257bb1efbc53429",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN-01",
+      "suite": "audit34_scriptrun",
+      "method": "a34_scriptrun_01_static_rela_dyn_holding_rela_iplt_before_other_relocations_links",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.1535863939934643,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun",
+        "a34_scriptrun_01_static_rela_dyn_holding_rela_iplt_before_other_relocations_links",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN-01-a34_scriptrun_01_static_rela_dyn_holding_rela_iplt_before_other_relocations_links.log",
+      "log_sha256": "2c9b9936ff957594d7bba7ec563418ec53f3008c7df22cf310ac65de2c3427ae",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN-02",
+      "suite": "audit34_scriptrun",
+      "method": "a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.12031905599724269,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun",
+        "a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN-02-a34_scriptrun_02_lld_static_separate_code_aligns_pt_tls.log",
+      "log_sha256": "bafd662ec6d421f3ba2192e3859a9ad8d966af2deaed540a14d26148673db65a",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN-03",
+      "suite": "audit34_scriptrun",
+      "method": "a34_scriptrun_03_lld_dropped_only_if_ro_symbol_stays_weak_undefined",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.07960378399729962,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun",
+        "a34_scriptrun_03_lld_dropped_only_if_ro_symbol_stays_weak_undefined",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN-03-a34_scriptrun_03_lld_dropped_only_if_ro_symbol_stays_weak_undefined.log",
+      "log_sha256": "91d516537a01d8ca7cddae2fd17add5a7112ffadf5760574223e82c42f80e733",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN-04",
+      "suite": "audit34_scriptrun",
+      "method": "a34_scriptrun_04_riscv_gnu_insert_script_with_relaxation_settles",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.4629922539970721,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun",
+        "a34_scriptrun_04_riscv_gnu_insert_script_with_relaxation_settles",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN-04-a34_scriptrun_04_riscv_gnu_insert_script_with_relaxation_settles.log",
+      "log_sha256": "376eeb4894c4ef9b6100234d2b5720946e86e1009274dd375023608b10d7e97a",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN-05",
+      "suite": "audit34_scriptrun",
+      "method": "a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.064393900000141,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun",
+        "a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN-05-a34_scriptrun_05_gnu_pie_insert_before_data_with_inner_align_settles.log",
+      "log_sha256": "bdd9afe2087f341e6e170650f75d14be9e26d79156b7c56f0c9b4d77da2baa23",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN-06",
+      "suite": "audit34_scriptrun",
+      "method": "a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 1.5953552020000643,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun",
+        "a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN-06-a34_scriptrun_06_lld_insert_keeps_tbss_after_tdata.log",
+      "log_sha256": "4aa19f7d60ee53032ec1ef532d64193c63f3bef04f6044c17049ed4d6d34ba7b",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN-07",
+      "suite": "audit34_scriptrun",
+      "method": "a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_section",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.05929465099325171,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun",
+        "a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_section",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN-07-a34_scriptrun_07_gnu_insert_data_command_reads_forward_addr_of_removed_section.log",
+      "log_sha256": "b787dbb9a4723b9a2209f72851bfb6851c361335b6f884d3d4d9d79029ba4cbf",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN2-01",
+      "suite": "audit34_scriptrun2",
+      "method": "a34_scriptrun2_01_lld_insert_subalign_section_matches_its_load_segment",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.048439403995871544,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun2",
+        "a34_scriptrun2_01_lld_insert_subalign_section_matches_its_load_segment",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN2-01-a34_scriptrun2_01_lld_insert_subalign_section_matches_its_load_segment.log",
+      "log_sha256": "fbf79b2c05edf4258c9d3b4836461c9584230a098535ebd05f69d59b0e562cd8",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN2-02",
+      "suite": "audit34_scriptrun2",
+      "method": "a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_page",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.06310482999833766,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun2",
+        "a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_page",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN2-02-a34_scriptrun2_02_lld_separate_code_segments_sharing_a_page_share_its_file_page.log",
+      "log_sha256": "9c8fc05760749cbcc55823e16b67db682a099060cb850e453870ed858e35a8c6",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN2-03",
+      "suite": "audit34_scriptrun2",
+      "method": "a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.055683443999441806,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun2",
+        "a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN2-03-a34_scriptrun2_03_lld_ctors_in_init_array_keep_their_order.log",
+      "log_sha256": "2a4d344f2e5f989aef74f1e7d1b6fef395ad4433abbe7d0a51761517585761af",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SCRIPTRUN2-04",
+      "suite": "audit34_scriptrun2",
+      "method": "a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.048333734994230326,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_scriptrun2",
+        "a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SCRIPTRUN2-04-a34_scriptrun2_04_gnu_ppc64le_now_insert_before_data_stays_writable.log",
+      "log_sha256": "47b9182d96f5fcbcad4c0d8457a25df6dfb7fefcfd1eb03eb6a9cbbc21089f1d",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SYMRUN-01",
+      "suite": "audit34_symrun",
+      "method": "a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_relocated",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.07116048500029137,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_symrun",
+        "a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_relocated",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SYMRUN-01-a34_symrun_01_loongarch_gnu_static_pie_got_slot_of_a_defsym_absolute_is_not_relocated.log",
+      "log_sha256": "e264ef96f81b34337d95ba6c9d994ebc6fade29522bee2556ad63d5eb71cfa8e",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SYMRUN-01",
+      "suite": "audit34_symrun",
+      "method": "a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.08165927399386419,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_symrun",
+        "a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SYMRUN-01-a34_symrun_01b_ppc_gnu_pie_got_slot_of_a_defsym_absolute_is_not_relocated.log",
+      "log_sha256": "ecfcf4bec0706da5aea5dc226c71ad9dde99c4061fdb00ed620613cdbe85978e",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SYMRUN-02",
+      "suite": "audit34_symrun",
+      "method": "a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.07694302800518926,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_symrun",
+        "a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SYMRUN-02-a34_symrun_02_aarch64_gnu_data_word_naming_a_library_protected_function_links.log",
+      "log_sha256": "8c6ca4502f6258163d8fb491a07fb56a7d03acf04db3571f4ad515c1fe6b975e",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SYMRUN-03",
+      "suite": "audit34_symrun",
+      "method": "a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.0939940550015308,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_symrun",
+        "a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SYMRUN-03-a34_symrun_03_s390x_gnu_nocopyreloc_text_relocation_keeps_pc32dbl.log",
+      "log_sha256": "7ad50886a26b4e93b8cc0ecab16b37639a6caf55fc14000276b76961e4ef0719",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SYMRUN2-01",
+      "suite": "audit34_symrun2",
+      "method": "a34_symrun2_01_s390x_gnu_pie_defsym_alias_of_an_ifunc_keeps_its_address",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.12170116299967049,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_symrun2",
+        "a34_symrun2_01_s390x_gnu_pie_defsym_alias_of_an_ifunc_keeps_its_address",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SYMRUN2-01-a34_symrun2_01_s390x_gnu_pie_defsym_alias_of_an_ifunc_keeps_its_address.log",
+      "log_sha256": "cd6caea3e89ebdc44f65b466833f98ff53fb47da33c8ea881a36fe9bf114b7d0",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SYMRUN2-02",
+      "suite": "audit34_symrun2",
+      "method": "a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.050805348000722006,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_symrun2",
+        "a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SYMRUN2-02-a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs.log",
+      "log_sha256": "b36f77feef6214fe9d47a54d50db7591250d5143299b8d22ca9c9e623abe77d2",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SYMRUN2-03",
+      "suite": "audit34_symrun2",
+      "method": "a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.06868849699822022,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_symrun2",
+        "a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SYMRUN2-03-a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code.log",
+      "log_sha256": "069f5da463ccb1d9eb5764be961155f69cdce2ca7a8e4d8cf9787a42350d0fab",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-SYMRUN2-04",
+      "suite": "audit34_symrun2",
+      "method": "a34_symrun2_04_gnu_inhibit_common_allocation_input_script_links_an_executable_and_r",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.06651142899499973,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_symrun2",
+        "a34_symrun2_04_gnu_inhibit_common_allocation_input_script_links_an_executable_and_r",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-SYMRUN2-04-a34_symrun2_04_gnu_inhibit_common_allocation_input_script_links_an_executable_and_r.log",
+      "log_sha256": "7640c4d71b6080bb2989cdb072733926698485bd01d74d0f244bcd93ee0b7fb6",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-TLSRUN-01",
+      "suite": "audit34_tlsrun",
+      "method": "a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.09546076300466666,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_tlsrun",
+        "a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-TLSRUN-01-a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible.log",
+      "log_sha256": "e61e7529b7e5277cd28121ab510aa29a506794af2a3f32b91c0bde3b1e62581c",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-WASMFEAT-01",
+      "suite": "audit34_wasmfeat",
+      "method": "lld_local_export_name_is_not_exported",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.13769176400091965,
+      "command": [
+        "/tmp/open53-qualified-harness-bin/audit34_wasmfeat",
+        "lld_local_export_name_is_not_exported",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-baseline-qualified-harness-results/A34-WASMFEAT-01-lld_local_export_name_is_not_exported.log",
+      "log_sha256": "c1e909e4421a7f7b4be390bcdfb3efd9345569b5e831c5f5bfd109e826443efd",
+      "explicit_skip_notices": []
+    }
+  ],
+  "binary_and_artifact_guards": true
+}

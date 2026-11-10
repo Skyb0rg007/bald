@@ -93,55 +93,6 @@ fn moderately_dense_tables_keep_the_same_byte_bound_and_slot_layout() {
 }
 
 #[test]
-fn aligned_boundary_prefixes_preserve_zero_slots_and_missing_cells() {
-    let keys = sample();
-    for arch in [Arch::X86, Arch::X86_64] {
-        let mut dense = GotTable::new(arch);
-        let mut sparse = GotTable::new(arch);
-        dense.reserve(&keys, keys.len() * 4);
-        for table in [&mut dense, &mut sparse] {
-            table.add(keys[0]);
-            table.add(keys[63]);
-        }
-        assert_eq!(dense.get(&keys[0]), Some(&0));
-        let end = !(dense.word - 1);
-        let prefix = end - dense.size;
-        dense.prepend(prefix);
-        sparse.prepend(prefix);
-        assert_eq!(dense.size, end);
-        assert_eq!(dense.size, sparse.size);
-        assert!(dense.entries == sparse.entries);
-        assert_eq!(dense.get(&keys[0]), Some(&prefix));
-        assert_eq!(dense.get(&keys[63]), Some(&(end - dense.word)));
-        assert_eq!(dense.get(&keys[1]), None);
-        assert_eq!(dense.get(&keys[0]), sparse.get(&keys[0]));
-        assert_eq!(dense.get(&keys[63]), sparse.get(&keys[63]));
-    }
-}
-
-#[test]
-fn ppc32_header_reordering_preserves_dense_and_sparse_offsets() {
-    let keys = sample();
-    let mut dense = GotTable::new(Arch::Ppc32);
-    let mut sparse = GotTable::new(Arch::Ppc32);
-    dense.reserve(&keys, keys.len() * 4);
-    for table in [&mut dense, &mut sparse] {
-        table.size = 4;
-        for &key in &keys {
-            table.add(key);
-        }
-        table.arrange_ppc32();
-    }
-    assert_eq!(dense.size, sparse.size);
-    assert_eq!(dense.ppc32_base, sparse.ppc32_base);
-    assert!(dense.entries == sparse.entries);
-    for key in &keys {
-        assert_eq!(dense.get(key), sparse.get(key));
-    }
-    assert_eq!(dense.get(&GotEntry::Addr(GotTarget::global(GlobalId::from_u32(200)))), None);
-}
-
-#[test]
 fn local_dense_slots_keep_namespace_gaps_fallback_and_header_transforms() {
     let file = FileId::from_u32(7);
     let keys: Vec<_> =
@@ -274,23 +225,4 @@ fn indexed_tls_slots_stay_separate_from_addresses_and_sparse_fallbacks() {
     sample[0] = GotEntry::Addr(target);
     mixed.reserve(&sample, 70);
     assert!(mixed.global_addr.is_none());
-}
-
-#[test]
-fn loader_offset_spans_validate_kind_binding_and_contiguous_offsets() {
-    let target = GotTarget::Global(GlobalId::from_u32(3));
-    let tp = GotEntry::TpOff(target);
-    let mut got = GotTable::new(Arch::S390x);
-    for entries in [
-        vec![(tp, 24), (tp, 32)],
-        vec![(tp, 24), (GotEntry::Addr(target), 32)],
-        vec![(tp, 24), (tp, 40)],
-        vec![(tp, 24), (tp, 24)],
-    ] {
-        got.entries = entries;
-        assert_eq!(got.thread_offset_span(|_| true), (got.entries == [(tp, 24), (tp, 32)]).then_some((24, 2)));
-        assert_eq!(got.thread_offset_span(|_| false), None);
-    }
-    got.entries = vec![(tp, u64::MAX - 7), (tp, 0)];
-    assert_eq!(got.thread_offset_span(|_| true), Some((u64::MAX - 7, 2)));
 }

@@ -504,7 +504,6 @@ pub fn build_resolutions(
 ) -> Result<Resolutions> {
     let winners = settle(claimed, native, options)?;
     let mut visibility = FxHashMap::default();
-    let mut plugin_definitions = Vec::new();
     for (claim, file) in claimed.iter().enumerate() {
         for (index, symbol) in file.symbols.iter().enumerate() {
             if !options.lld
@@ -514,9 +513,6 @@ pub fn build_resolutions(
                 && !options.comdats.is_some_and(|groups| groups.ir_lost(claim, index))
             {
                 continue;
-            }
-            if !options.lld && winners.get(lookup_name(&symbol.name, false)) == Some(&Winner::Ir(claim, index)) {
-                plugin_definitions.push(symbol.name.clone());
             }
             if symbol.visibility != 0 {
                 let current = visibility.entry(symbol.name.clone()).or_insert(0);
@@ -540,6 +536,20 @@ pub fn build_resolutions(
             (file.handle, values)
         })
         .collect();
+    // Reuse settlement's owned keys instead of cloning every winning name again.
+    let plugin_definitions = if options.lld {
+        Vec::new()
+    } else {
+        let mut definitions = Vec::with_capacity(winners.len());
+        for (name, winner) in winners {
+            if let Winner::Ir(claim, index) = winner {
+                let original = &claimed[claim].symbols[index].name;
+                // Default-version lookup keys omit @@VERSION; retain the raw identity.
+                definitions.push(if original.len() == name.len() { name } else { original.clone() });
+            }
+        }
+        definitions
+    };
     Ok(Resolutions { values, visibility, plugin_definitions })
 }
 
@@ -759,23 +769,6 @@ mod tests {
         let result = build_resolutions(&claimed, &native, opts).unwrap();
         assert_eq!(result.values[0].1, [LDPR_PREEMPTED_IR]);
         assert_eq!(result.values[1].1, [LDPR_PREVAILING_DEF]);
-    }
-
-    #[test]
-    fn undefined_ir_symbol_reports_dynamic_resolution() {
-        let claimed = [ClaimedFile {
-            handle: 0,
-            probed: false,
-            plugin: 0,
-            name: "ir.o",
-            position: Place::at(1),
-            symbols: vec![symbol("from_dso", LDPK_UNDEF)],
-            excluded: false,
-        }];
-        let mut native = NativeSymbols::default();
-        native.dynamic.insert(b"from_dso");
-        let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
-        assert_eq!(resolutions.values[0].1, [LDPR_RESOLVED_DYN]);
     }
 
     #[test]

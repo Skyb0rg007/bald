@@ -525,6 +525,7 @@ pub fn build_dynamic_shape(
     let writable = dyn_info.is_some()
         || opts.output.arch.is_arm()
         || opts.output.arch.is_aarch64()
+        || opts.output.arch.is_loongarch()
         || opts.output.arch == bald_elf_types::Arch::Sparc64
         || opts.output.placed_sections
         || matches!(opts.script, Some(s) if !opts.output.lld || s.insert().is_none());
