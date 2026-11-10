@@ -9,8 +9,8 @@ use bald_layout_assign_finish::{FinishInputs, FinishOptions, finish};
 use bald_layout_assign_link_order::prepare;
 use bald_layout_assign_locals::{FileSymbolContext, build_file_symbols};
 use bald_layout_assign_records::{
-    alias_records, bulk_copy_records, filter_global_records, localize_export_records, order, symtab_local,
-    symtab_record, symtab_record_unless, symtab_visibility,
+    alias_records, bulk_copy_records, filter_global_records, localize_export_records, symtab_local, symtab_record,
+    symtab_record_unless, symtab_visibility,
 };
 use bald_layout_assign_relocs::{EmitRelocInputs, EmitRelocOutput, build as build_emit_relocs};
 use bald_layout_assign_sections::SectionOptions;
