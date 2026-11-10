@@ -371,3 +371,49 @@ fn a34_insertrun_05_gnu_norelro_now_keeps_got_plt_insert_anchor() {
         }
     }
 }
+
+/// Severity: valid link refused (category D).
+/// Reference: LLD 23 with `--eh-frame-hdr` creates `.eh_frame_hdr` (a
+/// 12-byte header with an empty table) whenever an `.eh_frame` output
+/// exists, even when it holds no FDE (only the zero terminator from crtend,
+/// as in ARM C programs that unwind through `.ARM.exidx`), so
+/// `SECTIONS { .xx : { LONG(1) } } INSERT AFTER .eh_frame_hdr;` links and
+/// the freestanding program below exits 7.
+/// Repro: `ld.lld --eh-frame-hdr eh.o -T eh.ld` where `eh.o`'s `.eh_frame`
+/// is a single zero word: bald as `ld.lld` writes no `.eh_frame_hdr` and
+/// fails "cannot INSERT: section .eh_frame_hdr not found" (seen first on
+/// ARM `dlopen`ed libraries and executables, `INSERT BEFORE .eh_frame_hdr`).
+/// GNU ld omits the header here too, so GNU mode is right.
+/// Offender: ld.lld-mode `.eh_frame_hdr` creation (skipped without FDEs)
+/// together with `crates/bald-layout-insert-contract/src/lib.rs`
+/// `lld_synthetic` (which does not list `.eh_frame_hdr`).
+#[test]
+fn a34_insertrun_06_lld_insert_after_eh_frame_hdr_without_fdes_links() {
+    if !have("llvm-mc") {
+        return;
+    }
+    let dir = scratch("06");
+    let obj = asm(
+        &dir,
+        "x86_64-linux-gnu",
+        "eh",
+        ".globl _start\n_start: mov $60, %eax\n mov $7, %edi\n syscall\n\
+         .section .eh_frame,\"a\",@unwind\n.long 0\n",
+    );
+    let script = dir.join("eh.ld");
+    std::fs::write(&script, "SECTIONS { .xx : { LONG(1) } } INSERT AFTER .eh_frame_hdr;\n").unwrap();
+    let bin = bald_bin(&dir);
+    let image = dir.join("eh.out");
+    let out = Command::new(bin.join("ld.lld"))
+        .env("BALD_CACHE", "0")
+        .arg("--eh-frame-hdr")
+        .arg(&obj)
+        .arg("-T")
+        .arg(&script)
+        .arg("-o")
+        .arg(&image)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(Command::new(&image).output().unwrap().status.code(), Some(7));
+}

@@ -37,8 +37,19 @@ Tests: `crates/bald/tests/audit34_insertrun.rs` (all run the program).
 | A34-INSERTRUN-03 | GNU mode: `INSERT AFTER .rela.dyn` / `.rela.plt` on ARM and `INSERT BEFORE .iplt` on LoongArch are refused ("cannot INSERT: section ... not found"); GNU ld 2.44's built-in scripts have those statements (every output kind) and link; the freestanding programs exit 7 under qemu. All other statements of the 2.44 scripts of nine targets are accepted | D (valid link refused) | `crates/bald-layout-insert-contract/src/lib.rs` `default_anchor` | `a34_insertrun_03_gnu_insert_accepts_arm_rela_and_loongarch_iplt_statements` | failing |
 | A34-INSERTRUN-04 | ld.lld mode `-no-pie`/`-pie`: `SECTIONS { .a : { . = ALIGN(16); } } INSERT BEFORE .eh_frame_hdr; SECTIONS { .nb : { KEEP(*(.mynb)) } .ro : { ... } } INSERT AFTER .tbss;` gives the NOBITS-only PT_LOAD of `.nb` file offset 0x4 at 0x203004, sharing page 0x203000 with the `.tdata` PT_LOAD (file offset 0x3000): the loader maps file page 0 over the TLS initialization image and an initialized `__thread` reads 0; LLD 23 gives `.nb` its own page and prints `41 0 1` | A (wrong value) | ld.lld-mode INSERT reflow (`crates/bald-layout-assign-addresses/src/insert.rs`), file offset of a NOBITS-only segment | `a34_insertrun_04_lld_insert_nobits_segment_after_tbss_keeps_tls_image_page` | failing |
 | A34-INSERTRUN-05 | GNU mode AArch64 / RISC-V / LoongArch `-z norelro -z now`: `INSERT BEFORE .got.plt` refused (".got.plt not found for insert"); GNU ld 2.44 picks its `.got.plt`-less `-z now` scripts on these targets only together with RELRO, links, and the program exits 7 (x86-64, i386, s390x refuse in GNU too) | D (valid link refused) | `crates/bald-layout-script-order/src/lib.rs` (`.got.plt` INSERT check uses `sc.z.now` alone) | `a34_insertrun_05_gnu_norelro_now_keeps_got_plt_insert_anchor` | failing |
+| A34-INSERTRUN-06 | ld.lld mode `--eh-frame-hdr`: when `.eh_frame` holds no FDE (only crtend's terminator, as in ARM C programs unwinding through `.ARM.exidx`) bald writes no `.eh_frame_hdr`, so `INSERT AFTER/BEFORE .eh_frame_hdr` is refused ("not found"); LLD 23 always emits the 12-byte header, links, and the program exits 7 (GNU omits it too; GNU mode is right) | D (valid link refused) | ld.lld-mode `.eh_frame_hdr` creation; `crates/bald-layout-insert-contract/src/lib.rs` `lld_synthetic` | `a34_insertrun_06_lld_insert_after_eh_frame_hdr_without_fdes_links` | failing |
 
 Not counted:
+- Probable repro of A34-SCRIPTRUN-06 (ld.lld-mode static INSERT reflow
+  leaves TLS NOBITS addresses stale): `SECTIONS { .i3 : { . += 16;
+  KEEP(*(.tb3)) } .i4 : { . = ALIGN(64); KEEP(*(.tb4)) } } INSERT AFTER
+  .tbss;` in `-static`/`-static-pie` puts `.i3` at 0x2a5020, inside
+  `.tbss` (0x2a5030..), and a TLS NOBITS variable shares `t_bss`'s offset
+  (x86-64, LoongArch; LLD 23 is right). Same personality, output kinds and
+  section kind as -06; not filed separately.
+- `INSERT BEFORE .tdata` of TLS sections: GNU ld 2.44 inserts them before
+  `DATA_SEGMENT_ALIGN`, i.e. in the text segment, with a PT_TLS spanning
+  into the data segment; already listed as not counted in SCRIPTRUN2.
 - Repro of A34-SCRIPTRUN-02 (ld.lld mode `-static` + `-z separate-code`,
   PT_TLS under-aligned): an `INSERT`ed TLS section with `ALIGN(256)` before
   `.tbss` gives PT_TLS at 0x2a5bf8 with `p_align` 0x100, the program dies.
