@@ -290,3 +290,28 @@ semantics on 10 non-x86 targets apart from the IFUNC binding rules above.
 
 Round 12 adds **17 distinct strict-criteria bugs** (12 A, 3 B, 2 D). Running
 total: **691 distinct bugs**.
+
+## Round 13 — strict correctness criteria
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-INSERTRUN-01 | A (+D) | a section INSERTed before the first built-in section lands over the ELF headers (both personalities): `dlopen` fails, PIE/non-PIE crash, static-PIE refused |
+| A34-INSERTRUN-02 | A | ld.lld-mode static INSERT before `.tdata`: writable section on the RELRO page, stores segfault |
+| A34-INSERTRUN-04 | A | ld.lld-mode INSERT reflow: NOBITS-only PT_LOAD file offset clashes, loader maps the wrong page over the TLS image (`__thread` reads 0) |
+| A34-INSERTRUN-07 | A | GNU-mode ARM static: RELRO covers `.got` and data inserted after it, stores segfault |
+| A34-IFUNCRUN-01 | A | ppc64 ELFv1 (both modes): `bl` to an address-taken IFUNC enters its `.iplt` descriptor, SIGSEGV (likely fallout of the A34-PPC64-04 repair) |
+| A34-IFUNCRUN-02 | A | ld.lld-mode i386 `-shared -Bsymbolic` + `--defsym` alias: IFUNC exported as FUNC at its PIC `.iplt`, executable crashes |
+| A34-IFUNCRUN-03 | A | ld.lld-mode s390x/LoongArch static(-PIE): `--defsym` alias of an IFUNC has a different address |
+| A34-BERUN-01 | B | ld.lld-mode `-r` with ≥256 merge sections and identical contents under different names (GCC `-fdata-sections`): internal assertion (any target) |
+| A34-RRUN-01 | C | GNU-mode RISC-V `-r --gc-sections`: locals of a collected section moved into a same-named survivor, debuggers report the wrong source line |
+| A34-PREEMPTRUN-01 | C | GNU-mode LoongArch `-shared`: TLS descriptor also reached by IE not converted as GNU does, glibc < 2.40 refuses to load the library |
+| A34-INSERTRUN-03, -05, -06 | D | valid INSERT anchors refused (ARM `.rela.*`, LoongArch `.iplt`; `.got.plt` with `-z norelro -z now`; ld.lld `.eh_frame_hdr` without FDEs) |
+
+Clean under strict criteria: FIXREGRESS10 (new fix commits, A34-FIXREGRESS9-01
+repair confirmed end to end); RRUN otherwise (≈2,700 random `-r` pipelines on 8
+targets); BERUN otherwise (big-endian targets with large objects, debug info,
+LTO, repeated links); PREEMPTRUN otherwise (≈10,000 preemption configurations
+on 13 targets); IFUNCRUN otherwise (≈1,550 three-module IFUNC programs).
+
+Round 13 adds **13 distinct strict-criteria bugs** (7 A, 1 B, 2 C, 3 D).
+Running total: **704 distinct bugs**.
