@@ -140,6 +140,15 @@ persistence controls. The repaired PE tests require real Wine exit codes.
 The retained `run-audits.sh` invokes the complete audit set and rejects skips;
 provide the actual tools and sysroots described by the tests, optionally through
 `BALD_AUDIT_ENV`. No CI workflows were dispatched.
+After recording that snapshot, concurrent main commits `6869c91c72`,
+`dca40dac27`, and `3a05be2e9e` added shared-TLS patching, broader C++ debug
+support, and initializer-array placement. They were merged at `d5ace0f106`.
+The merged binary passes the same **88 audit tests** and the now expanded
+**38-test incremental suite**: **126 integration tests, zero skips**.
+`latest-merged-candidate.json` identifies that binary and the matching logs.
+The report cutoff remains unchanged. Performance measurements below remain
+specific to source `6649d61f6f`, preceding these concurrent additions.
+
 ## Performance assessment
 
 The exact production source at `6649d61f6f` was verified across all 3,602
