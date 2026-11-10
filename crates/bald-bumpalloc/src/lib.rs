@@ -350,6 +350,23 @@ fn commit_chunk(base: usize) -> bool {
     true
 }
 
+/// A virtual reservation counts against RLIMIT_AS even with MAP_NORESERVE.
+/// Keep three quarters of a finite budget for inputs, worker stacks and libc
+/// arenas. Read the limit only during initialization, never on allocation paths.
+#[cold]
+fn initial_reservation() -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: getrlimit initializes the supplied structure and allocates nothing.
+        if unsafe { libc::getrlimit(libc::RLIMIT_AS, &mut limit) } == 0 && limit.rlim_cur != libc::RLIM_INFINITY {
+            let budget = usize::try_from(limit.rlim_cur / 4).unwrap_or(REGION).min(REGION);
+            return if budget == 0 { 0 } else { 1 << (usize::BITS - 1 - budget.leading_zeros()) };
+        }
+    }
+    REGION
+}
+
 #[cold]
 fn init_slow() -> bool {
     if STATE
@@ -361,8 +378,8 @@ fn init_slow() -> bool {
         )
         .is_ok()
     {
-        let mut size = REGION;
-        loop {
+        let mut size = initial_reservation();
+        while size >= REGION_MIN {
             let base = reserve_region(size);
             if base != 0 {
                 BASE.store(base, Ordering::Relaxed);
@@ -372,11 +389,9 @@ fn init_slow() -> bool {
                 return true;
             }
             size /= 2;
-            if size < REGION_MIN {
-                RegionState::Unavailable.publish();
-                return false;
-            }
         }
+        RegionState::Unavailable.publish();
+        return false;
     }
     // Another thread is initializing; wait for its verdict.
     loop {
@@ -549,6 +564,48 @@ unsafe impl GlobalAlloc for Bump {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn finite_address_space_leaves_room_for_worker_heaps() {
+        const CHILD: &str = "BALD_BUMPALLOC_LIMIT_TEST";
+        if let Ok(mib) = std::env::var(CHILD) {
+            let bytes: libc::rlim_t = mib.parse::<u64>().unwrap() * 1024 * 1024;
+            let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+            assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) }, 0);
+            let layout = Layout::from_size_align(4096, 16).unwrap();
+            let ptr = unsafe { Bump.alloc_zeroed(layout) };
+            assert!(!ptr.is_null());
+            let reserved = END.load(Ordering::Relaxed) - BASE.load(Ordering::Relaxed);
+            assert!(reserved >= REGION_MIN && reserved as u64 <= bytes / 4);
+            let workers: Vec<_> = (0..4)
+                .map(|_| {
+                    std::thread::spawn(|| {
+                        let heap = vec![0xa5u8; 16 * 1024 * 1024];
+                        assert_eq!(heap.last(), Some(&0xa5));
+                    })
+                })
+                .collect();
+            for worker in workers {
+                worker.join().unwrap();
+            }
+            unsafe { Bump.dealloc(ptr, layout) };
+            return;
+        }
+        for mib in [640, 768, 832, 1216, 1280, 1536] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tests::finite_address_space_leaves_room_for_worker_heaps", "--nocapture"])
+                .env(CHILD, mib.to_string())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{mib} MiB: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 
     #[test]
     fn zeroing_alignment_and_resize_across_allocation_routes() {
