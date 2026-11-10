@@ -49,12 +49,14 @@ Notes:
   `SHF_GROUP` or a `.gnu.linkonce.` name, as the section-symbol path below
   already does (`twin`); a local of a collected ordinary section then gets no
   output symbol and its debug relocations are neutralized, which is what the
-  unique-name case already produces. The branch also serves `EM_LOONGARCH`;
+  unique-name case already produces. Later fuzzing found it again through a
+  weak definition collected in favour of a strong one in another file
+  (`wk31` described as the weak copy's line); same root cause. The branch also serves `EM_LOONGARCH`;
   a LoongArch reproduction (clang 18 assembly through GNU as 2.44) did not
   show it because those objects reference the code through section
   symbols.
 
-Clean under strict criteria (no bald-only run-time divergence): about 1,500
+Clean under strict criteria (no bald-only run-time divergence): about 2,700
 random `-r` pipelines across the eight targets (C on all, C++ on x86-64,
 aarch64, riscv64, arm, ppc64le), 400 dwarfdump-verify comparisons, 40
 relink-cache edit sequences (byte-identical cached and fresh `-r` outputs),
@@ -71,7 +73,7 @@ final link accepts it); LLD 23 `-r` (and bald's ld.lld personality, which
 matches it) concatenating a GNU `-r` output whose `.eh_frame` size is 4 mod
 8 pads with four zero bytes, which every consumer reads as a terminator
 (GNU warns, LLD refuses, bald's final link drops the later FDEs and C++
-exceptions then terminate); LLD 23 `-r --discard-all` and `-r` scripts that
+exceptions then terminate; a bald GNU-mode `-r` output whose last FDE keeps its 8-byte padding, where GNU ld trims it to 4, hits the same LLD padding when LLD `-r` concatenates it with more objects, while the bald object itself runs correctly with every final linker); LLD 23 `-r --discard-all` and `-r` scripts that
 merge `.text.*` COMDAT members break C++ EH in the reference too; LLVMgold
 18 crashes on some `-r`/`-shared` bitcode links (GNU ld segfaults, bald
 reports the isolated LTO session's failure); IFUNC pointer equality and
