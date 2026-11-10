@@ -9,6 +9,9 @@ pub struct Facts {
     /// are present too, including nondefault version definitions.
     pub defined: FxHashMap<Vec<u8>, Option<Vec<u8>>>,
     pub undefined: FxHashSet<Vec<u8>>,
+    /// The libraries that define each plain name, by `DT_SONAME` (empty
+    /// for a library without one), with the symbol type there.
+    pub definers: FxHashMap<Vec<u8>, Vec<(Vec<u8>, u8)>>,
 }
 
 pub fn scan(data: &[u8], names: &FxHashSet<Vec<u8>>) -> Result<Option<Facts>, String> {
@@ -68,6 +71,8 @@ pub fn scan(data: &[u8], names: &FxHashSet<Vec<u8>>) -> Result<Option<Facts>, St
         };
         if version & 0x8000 == 0 && names.contains(name) {
             facts.defined.insert(name.to_vec(), version_name.map(<[u8]>::to_vec));
+            let library = elf.soname().unwrap_or_default().to_vec();
+            facts.definers.entry(name.to_vec()).or_default().push((library, symbol.kind()));
         }
         if let Some(version_name) = version_name {
             let mut explicit = name.to_vec();

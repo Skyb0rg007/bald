@@ -78,7 +78,12 @@ reading them.
   RIP-relative `lea` in its own section names that way links in full, as
   does a section with a `call` to its next instruction, which reads the PC
   itself. A call the assembler bound (a recursion, a call to a local
-  function of the section) moves with what it calls. Pinned data that would
+  function of the section) moves with what it calls. That holds for code a
+  compiler wrote, which the object's `.comment` says (GCC, Clang and rustc
+  sign their output; `-fno-ident` leaves it unsigned). Code without that
+  mark is taken for assembly, which may read a return address and compute
+  from it: there any such call or `lea` in a section that moves links in
+  full. Pinned data that would
   move links in full. A name
   keeps its address when it moves to another changed object, as rustc moves
   generic instantiations between codegen units.
@@ -111,8 +116,15 @@ reading them.
   the image has of it where it is; the patch adds only the sections the
   changed objects reach, and what they reach in turn. A name an archive
   member the link did not select defines selects it, laid out whole, as a
-  full link would; a weak reference selects nothing. A new import links in
-  full, as does adding zero-filled data to an unchanged object: the cache
+  full link would; a weak reference selects nothing. A name no object
+  defines that a shared library of the link does becomes a **new import**:
+  an entry in `.dynsym` with the library's default version, bound through
+  a GOT slot the patch adds. The library must be one the image loads
+  (`--as-needed` drops one nothing used), and code that reads a library's
+  variable without the GOT, which a full link answers with a copy of the
+  variable, links in full. So does an edit that drops the image's last
+  reference to an import, which a full link would remove, and adding
+  zero-filled data to an unchanged object: the cache
   records where the full link copied each input section, but not where it
   put zero-filled ones.
   Existing versioned COPY definitions resolve at their executable addresses,
@@ -163,11 +175,15 @@ reading them.
   segment: the changed objects' old entries are dropped and their new ones
   added. `RELATIVE` entries come first, as `DT_RELACOUNT` requires.
   `DT_RELA`, `DT_RELASZ` and `DT_RELACOUNT` are updated in place.
-* **Dynamic symbol tables**, when the patch changes what the image exports.
+* **Dynamic symbol tables**, when the patch changes what the image exports
+  or adds an import.
   `.dynsym`, `.dynstr`, `.gnu.hash` and `.gnu.version` are rebuilt in room
   the first patch leaves for them in the read-only segment (twice their size
   and 64 KiB each), and `DT_SYMTAB`, `DT_STRTAB`, `DT_STRSZ`, `DT_GNU_HASH`
-  and `DT_VERSYM` name them there. Imports keep their indices. The exported
+  and `DT_VERSYM` name them there. Imports keep their indices, and new
+  ones follow them. A new import's version is one `.gnu.version_r` requires
+  of its library already, or is added to it there: that table then moves
+  too, and `DT_VERNEED` and `DT_VERNEEDNUM` with it. The exported
   entries are put in hash-bucket order again, with the bucket count and
   filter size the full link chose, and the dynamic relocations that name one
   (a copy relocation's, say) follow it. `.dynstr` keeps the names it has, which

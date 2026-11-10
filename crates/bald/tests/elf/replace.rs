@@ -248,19 +248,20 @@ fn edits_a_re_placing_patch_cannot_place_link_in_full() {
     let inputs = [main, lib];
     assert_eq!(route(&link(&t, &inputs, false).1), "full");
     let debug = [FLAGS, &["-g"]].concat();
-    // Shape changes may re-place; adding or removing the last reference to
-    // an import rebuilds the dynamic symbol table with a full link.
+    // Shape changes may re-place, a new import with them; removing the last
+    // reference to an import rebuilds the dynamic symbol table with a full
+    // link.
     for (edit, flags, verdict) in [
         // A global nothing else uses goes away.
         (format!("int value(int x) {{ return x + 2; }}\n{greet}"), FLAGS, "replace"),
         (base.clone(), FLAGS, "replace"),
-        // A new import needs a full link's dynamic symbols.
+        // A new import is added to the image's dynamic symbols.
         (
             format!(
                 "#include <stdlib.h>\n{spare}int value(int x) {{ return spare(x) + (getenv(\"BALD_UNSET\") != 0); }}\n{greet}"
             ),
             FLAGS,
-            "full",
+            "replace",
         ),
         // Returning to the base removes the last reference to getenv.
         (base.clone(), FLAGS, "full"),
@@ -1250,15 +1251,18 @@ fn writable_additions_do_not_bypass_new_binding_checks() {
             FLAGS,
         );
         let greet = "const char *greet(void) { return \"hi\"; }\n";
-        let lib = t.obj("lib.c", &format!("int value(int x) {{ return x; }}\n{greet}"), FLAGS);
+        // A patch adds an import, but does not drop the image's last use
+        // of one: the binding check an edit must still meet here.
+        let uses = "#include <stdlib.h>\nint value(int x) { return x + (getenv(\"BALD_REFUSAL_UNSET\") != 0); }\n";
+        let lib = t.obj("lib.c", &format!("{uses}{greet}"), FLAGS);
         let inputs = [main, lib, util];
         assert_eq!(route(&link(&t, &inputs, false).1), "full");
         let extra = if writable { " + tally(x)" } else { "" };
-        t.obj("lib.c", &format!("#include <stdlib.h>\nint tally(int); int value(int x) {{ return x + (getenv(\"BALD_REFUSAL_UNSET\") != 0){extra}; }}\n{greet}"), FLAGS);
+        t.obj("lib.c", &format!("int tally(int); int value(int x) {{ return x{extra}; }}\n{greet}"), FLAGS);
         let (_, log) = link(&t, &inputs, false);
         assert!(
-            log.contains("getenv needs a new strong definition")
-                || log.contains("would need a new shared-library import")
+            log.contains("an import lost its last strong reference")
+                || log.contains("getenv loses its last import reference")
                 || writable && log.contains("early writable-data refusal"),
             "{log}"
         );
@@ -1638,4 +1642,107 @@ fn an_objects_initializers_keep_their_place_among_the_others() {
         t.obj("lib.c", &lib("", "x + 2"), &flags);
         check(&t, "full", "20 3\n");
     }
+}
+
+#[test]
+fn a_patch_imports_what_its_objects_newly_use() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let main = "int value(int);\nint main(int argc, char **argv) { (void)argv; return value(argc); }\n";
+    // Position-independent, so that data a library defines is read
+    // through the GOT and not copied into the image.
+    let flags = ["-O0", "-fPIC", "-fasynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections"];
+    let printing = "#include <math.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n\
+        __attribute__((weak)) int abs(int);\n__attribute__((weak)) int defined_nowhere(int);\n\
+        int value(int x) {\n    char text[64];\n    volatile double root = 16.0 * x;\n\
+        snprintf(text, sizeof text, \"%s %d\", getenv(\"BALD_TEST_UNSET\") ? \"set\" : \"unset\", x);\n\
+        puts(text);\n    fprintf(stdout, \"%d %d %d\\n\", abs ? abs(-7) : 0, defined_nowhere ? 1 : 0, (int)sqrt(root));\n\
+        return (int)strlen(text);\n}\n";
+    for needed in [true, false] {
+        let mut t = TestDir::new();
+        let inputs = [t.obj("main.c", main, &flags), t.path("lib.o")];
+        t.obj("lib.c", "int value(int x) { volatile int y = x; return y + 1; }\n", &flags);
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"]);
+            // Without it the link drops the math library, which nothing uses yet.
+            command.args(needed.then_some("-Wl,--no-as-needed")).arg("-o").arg(t.path(image)).args(&inputs).arg("-lm");
+            let cached = image == "out";
+            let out = command.env("BALD_CACHE", if cached { t.path("cache") } else { "0".into() }).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        let run = |t: &TestDir, image: &str| {
+            let out = Command::new(t.path(image)).env("LD_BIND_NOW", "1").output().unwrap();
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        assert_eq!(route(&relink(&t, "out")), "full");
+        assert_eq!(run(&t, "out"), (Some(2), String::new()));
+        // Functions, a variable, a weak reference, a library the image
+        // loads but used nothing of, and versions it did not require.
+        t.obj("lib.c", printing, &flags);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), if needed { "replace" } else { "full" }, "{log}");
+        assert_eq!(log.contains("sqrt is in a library the image does not load"), !needed, "{log}");
+        relink(&t, "fresh");
+        assert_eq!(run(&t, "out"), (Some(7), "unset 1\n7 0 4\n".to_owned()), "{log}");
+        assert_eq!(run(&t, "out"), run(&t, "fresh"));
+        if !needed {
+            continue;
+        }
+        // The loader's tables are as a full link's: every import with the
+        // version its library defines it with.
+        let listed = |image: &str| {
+            let out = Command::new("readelf").args(["--dyn-syms", "-W"]).arg(t.path(image)).output().unwrap();
+            let mut names: Vec<String> = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter(|line| line.contains(" UND ") && line.contains('@'))
+                .filter_map(|line| Some(format!("{} {}", line.split_whitespace().nth(4)?, line.split_whitespace().nth(7)?)))
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(listed("out"), listed("fresh"));
+        // One more, in the tables where the last patch left them.
+        let more = "return (int)strtol(text + 6, 0, 10) + 33 + (int)strlen(text);";
+        t.obj("lib.c", &printing.replace("return (int)strlen(text);", more), &flags);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), "replace", "{log}");
+        assert_eq!(run(&t, "out"), (Some(41), "unset 1\n7 0 4\n".to_owned()), "{log}");
+    }
+}
+
+#[test]
+fn assembly_that_may_read_where_it_runs_is_not_moved() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // `value` calls a local routine the assembler binds without a
+    // relocation. Compiled code may do that and move; assembly may be
+    // using the return address, so its section stays or the link is full.
+    let assembly = |pad: usize, add: i32| {
+        format!(
+            ".text\n.globl value\n.type value,@function\nvalue:\n  endbr64\n  call helper\n  add ${add}, %eax\n{}  ret\n\
+             .type helper,@function\nhelper:\n  mov %edi, %eax\n  ret\n.size value, .-value\n\
+             .section .note.GNU-stack,\"\",@progbits\n",
+            "  nop\n".repeat(pad)
+        )
+    };
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let greet = t.obj("greet.c", "const char *greet(void) { return \"hi\"; }\n", FLAGS);
+    let assemble = |t: &TestDir, text: &str| {
+        std::fs::write(t.path("lib.s"), text).unwrap();
+        output_ok(driver(t, "cc").arg("-c").arg(t.path("lib.s")).arg("-o").arg(t.path("lib.o")), "assemble");
+    };
+    assemble(&t, &assembly(0, 1));
+    let inputs = [main, t.path("lib.o"), greet];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 2\n");
+    // Grown past its place, `value` would have to move.
+    assemble(&t, &assembly(64, 5));
+    let (_, log) = link(&t, &inputs, false);
+    assert!(log.contains("a moved entry has an implicit code address"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "full");
 }

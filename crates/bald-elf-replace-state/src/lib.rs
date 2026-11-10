@@ -85,10 +85,11 @@ pub struct State {
     pub eh_frame: Area,
     pub eh_frame_hdr: Area,
     pub rela_dyn: Area,
-    /// Room in `rodata` for `.dynsym`, `.dynstr`, `.gnu.hash` and
-    /// `.gnu.version`, which move there (`used` is then not zero) once a
-    /// patch changes what the image exports.
-    pub dynamic: [Area; 4],
+    /// Room in `rodata` for `.dynsym`, `.dynstr`, `.gnu.hash`,
+    /// `.gnu.version` and `.gnu.version_r`, each of which moves there
+    /// (`used` is then not zero) once a patch changes it: what the image
+    /// exports and imports, and the symbol versions it requires.
+    pub dynamic: [Area; 5],
     /// Non-loaded tables moved to the end of the file.
     pub regions: Vec<Region>,
     /// The full link's `.symtab` (offset, size, first global) and `.strtab`
@@ -145,7 +146,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x0a";
+const MAGIC: &[u8; 8] = b"BALDERP\x0b";
 
 struct Writer(Vec<u8>);
 
@@ -316,7 +317,7 @@ impl State {
             eh_frame: r.area()?,
             eh_frame_hdr: r.area()?,
             rela_dyn: r.area()?,
-            dynamic: [r.area()?, r.area()?, r.area()?, r.area()?],
+            dynamic: [r.area()?, r.area()?, r.area()?, r.area()?, r.area()?],
             original_symbols: [r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u64()?],
             empty_abbreviations: Some(r.u64()?).filter(|&at| at != u64::MAX),
             bounds_unused: r.u64()? == 1,
@@ -454,7 +455,7 @@ mod tests {
                 present: Some(vec![(3, 0x9000)]),
             }],
             empty_abbreviations: Some(8),
-            dynamic: [Area { vaddr: 0x100, offset: 0x200, used: 0x10, capacity: 0x100 }; 4],
+            dynamic: [Area { vaddr: 0x100, offset: 0x200, used: 0x10, capacity: 0x100 }; 5],
             bounds_unused: true,
             shared_ownership: true,
             unchanged: vec![("lib.rlib(a.o)".into(), 9)],

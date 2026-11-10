@@ -14,9 +14,11 @@ use bald_elf_types::{DT_GNU_HASH, DT_RELA, DT_STRSZ, DT_STRTAB, DT_SYMTAB, DT_VE
 use rustc_hash::{FxHashMap, FxHashSet};
 
 mod hash;
+pub mod imports;
+use imports::NewImport;
 
 /// The moved sections, in the order of [`State::dynamic`].
-pub const NAMES: [&[u8]; 4] = [b".dynsym", b".dynstr", b".gnu.hash", b".gnu.version"];
+pub const NAMES: [&[u8]; 5] = [b".dynsym", b".dynstr", b".gnu.hash", b".gnu.version", b".gnu.version_r"];
 
 /// An index for an entry the patch removed.
 pub const GONE: u32 = u32::MAX;
@@ -42,6 +44,8 @@ pub struct Rebuilt {
     pub index: Vec<u32>,
     /// The exported names that went.
     pub removed: Vec<Vec<u8>>,
+    /// How many libraries `.gnu.version_r` names, if it was rebuilt.
+    pub versioned: Option<u32>,
 }
 
 struct Entry {
@@ -50,11 +54,13 @@ struct Entry {
     hash: u32,
 }
 
-/// Rebuild the tables if the patch changes what the image exports.
+/// Rebuild the tables if the patch changes what the image exports, or
+/// imports a name more (`imports`, numbered from [`imports::provisional`]).
 pub fn rewrite(
     image: &Image<'_>,
     state: &mut State,
     exports: &Exports<'_>,
+    imports: &[NewImport],
     writes: &mut Writes,
 ) -> Result<Option<Rebuilt>, String> {
     let Some(table) = image.dynsym else {
@@ -106,44 +112,64 @@ pub fn rewrite(
             entries.push(Entry { old: None, symbol: Symbol { name: at, ..*symbol }, hash: hash::of(name) });
         }
     }
-    if removed.is_empty() && entries.len() == kept {
+    if removed.is_empty() && entries.len() == kept && imports.is_empty() {
         return Ok(None);
     }
     let first = hashed.unwrap_or(symbols.len());
     if image.elf.find(b".hash").is_some() {
         return Err("a changed export needs the image's SysV hash table rebuilt".into());
     }
-    let table_at = image.elf.find(NAMES[2]).ok_or("a changed export needs a .gnu.hash table")?;
-    let shape = hash::Shape::read(image.elf.bytes(table_at).ok_or("the image's .gnu.hash is malformed")?)
-        .filter(|shape| shape.first as usize == first)
-        .ok_or("the image's .gnu.hash does not match its .dynsym")?;
-    entries.sort_by_key(|entry| entry.hash % shape.buckets);
+    let mut requirements =
+        imports::Requirements::read(image).ok_or("the image's version requirements cannot be extended")?;
+    let imported = imports::entries(image, names, imports, &mut requirements, &mut appended)?;
+    // The versions it requires move only when a new import adds one.
+    let (required, versioned) = if requirements.changed { requirements.encode() } else { (Vec::new(), 0) };
+    // The exports follow the imports, the new ones last among those.
+    let exported = first + imported.len();
+    let shape = match image.elf.find(NAMES[2]) {
+        Some(at) => {
+            let mut shape = hash::Shape::read(image.elf.bytes(at).ok_or("the image's .gnu.hash is malformed")?)
+                .filter(|shape| shape.first as usize == first)
+                .ok_or("the image's .gnu.hash does not match its .dynsym")?;
+            shape.first = u32::try_from(exported).map_err(|_| "too many dynamic symbols")?;
+            entries.sort_by_key(|entry| entry.hash % shape.buckets);
+            Some(shape)
+        }
+        None if entries.is_empty() => None,
+        None => return Err("a changed export needs a .gnu.hash table".into()),
+    };
     let mut index: Vec<u32> = (0..symbols.len() as u32).map(|i| if (i as usize) < first { i } else { GONE }).collect();
     for (n, entry) in entries.iter().enumerate() {
         if let Some(old) = entry.old {
-            index[old] = u32::try_from(first + n).map_err(|_| "too many dynamic symbols")?;
+            index[old] = u32::try_from(exported + n).map_err(|_| "too many dynamic symbols")?;
         }
     }
+    index.extend((first..exported).map(|at| at as u32));
     let old = image.elf.bytes(table).ok_or("the image's .dynsym is malformed")?;
     let mut dynsym = old.get(..first * SYMBOL_SIZE).ok_or("the image's .dynsym is malformed")?.to_vec();
+    dynsym.extend(imported.iter().flat_map(|(symbol, _)| symbol.encode()));
     dynsym.extend(entries.iter().flat_map(|entry| entry.symbol.encode()));
     let versions = match image.elf.find(NAMES[3]) {
         Some(at) => {
             let old = image.elf.bytes(at).filter(|old| old.len() == symbols.len() * 2);
             let old = old.ok_or("the image's .gnu.version is malformed")?;
             let mut versions = old[..first * 2].to_vec();
+            versions.extend(imported.iter().flat_map(|(_, version)| version.to_le_bytes()));
             for entry in &entries {
                 // A name the patch adds is of the base version, as the rest.
                 versions.extend_from_slice(entry.old.map_or(&[1, 0], |i| &old[i * 2..i * 2 + 2]));
             }
             versions
         }
+        None if imported.iter().any(|&(_, version)| version != 1) => {
+            return Err("a versioned import needs the image's .gnu.version".into());
+        }
         None => Vec::new(),
     };
     let hashes: Vec<u32> = entries.iter().map(|entry| entry.hash).collect();
-    let table_bytes = shape.build(&hashes);
+    let table_bytes = shape.map(|shape| shape.build(&hashes)).unwrap_or_default();
     let strings = names.len() as u64 + appended.len() as u64;
-    let sizes = [dynsym.len() as u64, strings, table_bytes.len() as u64, versions.len() as u64];
+    let sizes = [dynsym.len() as u64, strings, table_bytes.len() as u64, versions.len() as u64, required.len() as u64];
     for (n, size) in sizes.into_iter().enumerate() {
         if size > state.dynamic[n].capacity {
             return Err(format!("the moved {} is full", String::from_utf8_lossy(NAMES[n])));
@@ -161,6 +187,7 @@ pub fn rewrite(
     writes.put(state.dynamic[0].offset, dynsym);
     writes.put(state.dynamic[2].offset, table_bytes);
     writes.put(state.dynamic[3].offset, versions);
+    writes.put(state.dynamic[4].offset, required);
     let dynamic = image.dynamic.as_ref().ok_or("the image has no .dynamic")?;
     let mut set = |tag: i64, value: u64, required: bool| -> Result<(), String> {
         match dynamic.get(tag as u64) {
@@ -173,16 +200,20 @@ pub fn rewrite(
     set(DT_SYMTAB, state.dynamic[0].vaddr, true)?;
     set(DT_STRTAB, state.dynamic[1].vaddr, true)?;
     set(DT_STRSZ, strings, true)?;
-    set(DT_GNU_HASH, state.dynamic[2].vaddr, true)?;
+    set(DT_GNU_HASH, state.dynamic[2].vaddr, sizes[2] != 0)?;
     set(DT_VERSYM, state.dynamic[3].vaddr, sizes[3] != 0)?;
+    if sizes[4] != 0 {
+        set(bald_elf_types::DT_VERNEED, state.dynamic[4].vaddr, true)?;
+        set(bald_elf_types::DT_VERNEEDNUM, u64::from(versioned), true)?;
+    }
     let mut sections = Vec::with_capacity(NAMES.len());
-    for (n, size) in sizes.into_iter().enumerate() {
+    for (n, size) in sizes.into_iter().enumerate().filter(|&(n, size)| n != 4 || size != 0) {
         state.dynamic[n].used = size;
         if size != 0 {
             sections.push((NAMES[n], (state.dynamic[n].vaddr, state.dynamic[n].offset, size)));
         }
     }
-    Ok(Some(Rebuilt { sections, index, removed }))
+    Ok(Some(Rebuilt { sections, index, removed, versioned: (sizes[4] != 0).then_some(versioned) }))
 }
 
 /// `sym` as `index` renumbers it.
