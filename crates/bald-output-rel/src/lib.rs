@@ -257,6 +257,7 @@ fn layout_output(
 /// Relocatable output path, ownership capability and prepared script data.
 #[derive(Clone, Copy)]
 pub struct RelocatableOutput<'a, 'cache> {
+    pub entry: Option<(&'a [u8], &'a bald_args_diagnostics::Diagnostics)>,
     pub alignment_padding: &'a [bald_elf_partial_align::Padding],
     pub cache: bald_input_cache_state::CacheRecorder<'cache>,
     pub stats: bool,
@@ -349,7 +350,7 @@ fn write_payload_tables(
 
 fn write_elf_header(
     layout: &OutputLayout,
-    (arch, output_machine, e_flags, osabi): (Arch, u16, u32, u8),
+    (arch, output_machine, e_flags, osabi, entry): (Arch, u16, u32, u8, u64),
     out: &mut Image,
 ) -> Result<()> {
     let mut ident = [0u8; 16];
@@ -363,7 +364,7 @@ fn write_elf_header(
         e_type: ET_REL,
         e_machine: output_machine,
         e_version: 1,
-        e_entry: 0,
+        e_entry: entry,
         e_phoff: 0,
         e_shoff: layout.tables.section_headers,
         e_flags,
@@ -712,6 +713,25 @@ pub fn write<'link>(
         Vec::new()
     };
     let layout = layout_output(&bin.outsecs.secs, &mut plan, arch, output.stack_note, crel)?;
+    let entry = output.entry.map_or(0, |(name, diagnostics)| {
+        plan.syms
+            .iter()
+            .skip(plan.first_global as usize)
+            .find(|symbol| {
+                !symbol.is_undef()
+                    && plan.strtab.get(symbol.st_name as usize..).and_then(|tail| tail.split(|&byte| byte == 0).next())
+                        == Some(name)
+            })
+            .map_or_else(
+                || {
+                    bald_layout_assign_finish::missing_entry(name, true, options.lld, arch, &[], |what| {
+                        diagnostics
+                            .warn(format_args!("cannot find entry symbol {}; {what}", String::from_utf8_lossy(name)));
+                    })
+                },
+                |symbol| symbol.st_value,
+            )
+    });
     let recorder = output.compress.is_none().then_some(output.cache);
     let (data, compress, note_offsets) = (output.script_data, output.compress, output.note_offsets);
     let (mut file, mut output) = create_output(&output, layout.tables.total)?;
@@ -760,7 +780,7 @@ pub fn write<'link>(
     } else {
         osabi
     };
-    write_elf_header(&layout, (arch, output_machine, e_flags, osabi), &mut output)?;
+    write_elf_header(&layout, (arch, output_machine, e_flags, osabi, entry), &mut output)?;
     write_section_headers(files, bin, &plan, &layout, arch, options.lld, &mut output)?;
     if arch.big_endian() {
         swap_tables(bin, &plan, &layout, &mut output)?;

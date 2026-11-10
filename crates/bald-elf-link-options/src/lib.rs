@@ -504,6 +504,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         thumb_entry: args.common.thumb_entry,
         // GNU warns for requested entries and the unreplaced default ENTRY.
         entry_warning: args.common.entry_explicit
+            || args.elf.linking.ld_lld && args.common.entry_from_script
             || (!args.elf.output_kind.is_shared()
                 && (args.common.entry_from_script
                     || args.elf.script.script_sections.as_ref().is_none_or(|sc| sc.insert().is_some()))),
@@ -695,7 +696,12 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         bsymbolic: args.elf.dynamic.bsymbolic,
         excluded_lto_symbols,
         exclude_libs: &args.elf.dynamic.exclude_libs,
-        dynamic_undefined_weak: args.elf.linking.z_flags.symbols.dynamic_undefined_weak,
+        dynamic_undefined_weak: bald_elf_common_policy::dynamic_undefined_weak(
+            args.elf.linking.z_flags.symbols.dynamic_undefined_weak,
+            arch,
+            args.elf.linking.ld_lld,
+            diagnostics,
+        ),
     };
     let script = ScriptOptions {
         no_cross_refs: !args.elf.linking.no_cross_refs.is_empty(),

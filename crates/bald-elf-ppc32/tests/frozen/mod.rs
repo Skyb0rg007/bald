@@ -76,6 +76,7 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
         bald_elf_ppc32::R_PPC_REL16_LO => "R_PPC_REL16_LO",
         bald_elf_ppc32::R_PPC_REL16_HI => "R_PPC_REL16_HI",
         bald_elf_ppc32::R_PPC_REL16_HA => "R_PPC_REL16_HA",
+        246 => "R_PPC_REL16DX_HA",
         _ => return None,
     })
 }

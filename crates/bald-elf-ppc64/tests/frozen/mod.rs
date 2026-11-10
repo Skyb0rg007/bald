@@ -117,6 +117,15 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
         bald_elf_ppc64::R_PPC64_REL16_LO => "R_PPC64_REL16_LO",
         bald_elf_ppc64::R_PPC64_REL16_HI => "R_PPC64_REL16_HI",
         bald_elf_ppc64::R_PPC64_REL16_HA => "R_PPC64_REL16_HA",
+        128 => "R_PPC64_D34",
+        129 => "R_PPC64_D34_LO",
+        130 => "R_PPC64_D34_HI30",
+        131 => "R_PPC64_D34_HA30",
+        136 => "R_PPC64_ADDR16_HIGHER34",
+        137 => "R_PPC64_ADDR16_HIGHERA34",
+        138 => "R_PPC64_ADDR16_HIGHEST34",
+        139 => "R_PPC64_ADDR16_HIGHESTA34",
+        246 => "R_PPC64_REL16DX_HA",
         _ => return None,
     })
 }

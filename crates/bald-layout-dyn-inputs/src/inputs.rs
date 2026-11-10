@@ -118,7 +118,11 @@ pub fn collect(
         for &target in &scan.ifunc_targets {
             if !scan_options.prepare.lld_exports
                 && let bald_got_types::GotTarget::Global(global) = target
-                && let Definition::Section(reference) = resolution.globals[global.index()].def
+                && let Some(reference) = std::iter::successors(Some(global), |&id| {
+                    resolution.script_symbol(id).and_then(|symbol| symbol.alias)
+                })
+                .take(resolution.script_symbols.len() + 1)
+                .find_map(|id| resolution.globals[id.index()].def.section())
             {
                 let object = &files[reference.file.index()];
                 let symbol = &object.symbols[reference.sym.index()];

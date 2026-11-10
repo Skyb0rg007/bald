@@ -6,7 +6,7 @@ V8 (`new WebAssembly.Module`).
 
 | ID | Title | Severity | Location | Test | Status |
 |---|---|---|---|---|---|
-| A34-WASMFEAT-01 | `export_name` on a local (static) function is exported (and kept alive); wasm-ld ignores it | wrong-output | `crates/bald-wasm-gc-walk/src/lib.rs` (object `exports` loop) | `crates/bald/tests/audit34_wasmfeat.rs::lld_local_export_name_is_not_exported` | failing |
+| A34-WASMFEAT-01 | `export_name` on a local (static) function is exported (and kept alive); wasm-ld ignores it | wrong-output | `crates/bald-wasm-gc-walk/src/lib.rs` (object `exports` loop) | `crates/bald/tests/audit34_wasmfeat.rs::lld_local_export_name_is_not_exported` | fixed (baseline failed; candidate 82588e4b4231 regression passes) |
 | A34-WASMFEAT-02 | `target_features` section naming a feature twice is accepted; LLVM's reader (wasm-ld) rejects it | accepts-invalid | `crates/bald-wasm-parse/src/parse.rs` (`parse`, `target_features` arm) | `crates/bald-wasm-parse/tests/audit34_wasmfeat.rs::target_features_section_rejects_repeated_feature` | fixed |
 
 ## Checked and matching wasm-ld 23 (byte-identical or same up to code-only differences)

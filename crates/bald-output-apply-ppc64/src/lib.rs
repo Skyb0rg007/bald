@@ -1,4 +1,8 @@
 //! PowerPC64 relocation application for both byte orders and ELFv1/v2.
+use bald_elf_ppc64::{
+    R_PPC64_ADDR16_HIGHER34, R_PPC64_ADDR16_HIGHESTA34, R_PPC64_D34, R_PPC64_D34_HA30, R_PPC64_D34_LO,
+    R_PPC64_REL16DX_HA, field34, patch34, rel16dx_ha,
+};
 use bald_got_types::{GotEntry, GotTarget};
 use bald_output_apply_util::ppc64::put34;
 mod tls;
@@ -180,6 +184,17 @@ impl Section<'_, '_> {
             return Ok(slot as i64);
         }
         Ok((self.layout.got_addr + self.layout.got.offset_of(entry)?) as i64)
+    }
+    fn inline_plt_slot(&self, sym: usize) -> Result<i64> {
+        if let Some(global) = self.global(sym)
+            && let Some(dynamic) = self.layout.dynamic
+            && let Some(slot) = dynamic.plt_map.get(&global)
+        {
+            return Ok((dynamic.plt_got_addr
+                + (self.layout.arch.got_plt_reserved() + u64::from(slot.get())) * self.layout.arch.word_size())
+                as i64);
+        }
+        self.slot(sym, GotEntry::Addr)
     }
     fn address_slot(&self, sym: usize, addend: i64) -> Result<i64> {
         if self.layout.lld || addend == 0 {
@@ -428,6 +443,18 @@ fn apply_in<'link, A: Abi>(
             | R_PPC64_PLTCALL
             | R_PPC64_PLTCALL_NOTOC
             | R_PPC64_PCREL_OPT => {}
+            R_PPC64_REL16DX_HA => {
+                let v = s.value_of(rela, sym)?.wrapping_sub(p);
+                s.check_ha(rtype, sym, v)?;
+                patch::<A>(dst, off, 0x001f_ffc1, rel16dx_ha(v as u64));
+            }
+            R_PPC64_D34 => put34::<A>(&s, dst, off, s.value_of(rela, sym)?, rtype, sym)?,
+            R_PPC64_D34_LO..=R_PPC64_D34_HA30 => {
+                patch34::<A>(&mut dst[off..off + 8], field34(rtype, s.value_of(rela, sym)? as u64));
+            }
+            R_PPC64_ADDR16_HIGHER34..=R_PPC64_ADDR16_HIGHESTA34 => {
+                write16::<A>(dst, off, field34(rtype, s.value_of(rela, sym)? as u64) as u16);
+            }
             R_PPC64_PCREL34 => {
                 let v = s.value_of(rela, sym)?.wrapping_sub(p);
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
@@ -445,7 +472,11 @@ fn apply_in<'link, A: Abi>(
                 let v = s.value_of(rela, sym)?.wrapping_sub(p);
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
-            R_PPC64_GOT_PCREL34 | R_PPC64_PLT_PCREL34 | R_PPC64_PLT_PCREL34_NOTOC => {
+            R_PPC64_PLT_PCREL34 | R_PPC64_PLT_PCREL34_NOTOC => {
+                let v = s.inline_plt_slot(sym)?.wrapping_add(rela.r_addend).wrapping_sub(p);
+                put34::<A>(&s, dst, off, v, rtype, sym)?;
+            }
+            R_PPC64_GOT_PCREL34 => {
                 let v = s.address_slot(sym, rela.r_addend)?;
                 put34::<A>(&s, dst, off, v.wrapping_sub(p), rtype, sym)?;
             }
@@ -528,7 +559,7 @@ fn apply_in<'link, A: Abi>(
                     R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA | R_PPC64_GOT16_DS
                     | R_PPC64_GOT16_LO_DS => s.address_slot(sym, rela.r_addend)?.wrapping_sub(s.toc),
                     R_PPC64_PLT16_LO | R_PPC64_PLT16_HI | R_PPC64_PLT16_HA | R_PPC64_PLT16_LO_DS => {
-                        s.slot(sym, GotEntry::Addr)?.wrapping_add(rela.r_addend).wrapping_sub(s.toc)
+                        s.inline_plt_slot(sym)?.wrapping_add(rela.r_addend).wrapping_sub(s.toc)
                     }
                     R_PPC64_GOT_DTPREL16_DS
                     | R_PPC64_GOT_DTPREL16_LO_DS

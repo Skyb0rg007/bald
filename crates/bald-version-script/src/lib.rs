@@ -10,12 +10,22 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct DynamicList {
     lld: bool,
     needs_locale: bool,
+    explicit_input: bool,
     exact: FxHashSet<Vec<u8>>,
     globs: Vec<Pattern>,
     all_data: bool,
     cpp: Vec<Pattern>,
 }
 impl DynamicList {
+    /// User list provenance differs from the built-in all-data filter,
+    /// including when an explicit list is empty or combined with that filter.
+    pub fn set_explicit_input(&mut self, explicit: bool) {
+        self.explicit_input = explicit;
+    }
+    #[inline]
+    pub fn has_explicit_input(&self) -> bool {
+        self.explicit_input
+    }
     /// Parse `{ name; ... };` blocks, without version tags, parents or scopes.
     pub fn parse_file(text: &str) -> bald_error::Result<Vec<Pattern>> {
         Self::parse_file_for(text, false)

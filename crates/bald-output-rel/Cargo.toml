@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-layout-assign-finish = { path = "../bald-layout-assign-finish" }
 bald-section-class = { path = "../bald-section-class" }
 bald-error = { path = "../bald-error" }
 bald-output-rel-tables = { path = "../bald-output-rel-tables" }

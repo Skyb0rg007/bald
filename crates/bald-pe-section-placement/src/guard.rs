@@ -5,13 +5,14 @@ use bald_pe_write_plan::Placement;
 use bald_pe_write_types::InputSectionRef;
 use rustc_hash::FxHashMap;
 
-pub(super) fn aligned(
+pub fn aligned(
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
     roles: &[Vec<Option<Comdat<'_>>>],
     folds: &FxHashMap<InputSectionRef, InputSectionRef>,
-) -> Vec<Vec<bool>> {
-    let mut unresolved = FxHashMap::default();
+    roots: &[&[u8]],
+) -> (Vec<Vec<bool>>, FxHashMap<Vec<u8>, bool>) {
+    let mut unresolved: FxHashMap<Vec<u8>, bool> = roots.iter().map(|name| (name.to_vec(), true)).collect();
     let mut result: Vec<Vec<bool>> = objects.iter().map(|object| vec![false; object.sections.len()]).collect();
     for (oi, object) in objects.iter().enumerate() {
         let cfg = object.symbols.iter().any(|s| {
@@ -49,7 +50,10 @@ pub(super) fn aligned(
                         symbol.sym_type & 0x30 == 0x20,
                     ))
                 } else {
-                    unresolved.entry(object.symbol_name(symbol)).and_modify(|old| *old |= explicit).or_insert(explicit);
+                    unresolved
+                        .entry(object.symbol_name(symbol).to_vec())
+                        .and_modify(|old| *old |= explicit)
+                        .or_insert(explicit);
                     None
                 };
                 if let Some((target, function)) = target
@@ -98,5 +102,5 @@ pub(super) fn aligned(
             }
         }
     }
-    result
+    (result, unresolved)
 }

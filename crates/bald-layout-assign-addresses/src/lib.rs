@@ -50,6 +50,7 @@ pub struct AddressInputs<'a, 'opts, 'link> {
 pub struct AssignedAddresses {
     pub headers_addr: Option<u64>,
     pub adjusted_phnum: Option<u64>,
+    pub unused_phdrs: u64,
     pub segments: Vec<Segment>,
     pub vaddr: u64,
     pub file_data_end: u64,
@@ -315,6 +316,7 @@ pub fn assign_addresses(
     Ok(AssignedAddresses {
         headers_addr: (base != inputs_base).then_some(base),
         adjusted_phnum,
+        unused_phdrs: 0,
         segments,
         vaddr,
         file_data_end: off,

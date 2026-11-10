@@ -136,9 +136,8 @@ pub fn write_imports(
     let mut base_relocations = Vec::new();
     if let Some(text) = prepared.text_idx {
         for (index, name) in prepared.thunk_syms.iter().enumerate() {
-            let offset = u64::try_from(index)
-                .ok()
-                .and_then(|index| index.checked_mul(prepared.thunk_size))
+            let offset = prepared
+                .thunk_offset(index)
                 .and_then(|offset| prepared.thunk_base.checked_add(offset))
                 .context("PE import-thunk offset overflows u64")?;
             let text_section =

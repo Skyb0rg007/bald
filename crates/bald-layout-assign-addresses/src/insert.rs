@@ -1,5 +1,4 @@
-//! INSERT scripts change the builtin geometry, then replay until addresses,
-//! physical ranges and the program-header reservation agree.
+//! Replay INSERT geometry until addresses, ranges and header reservations agree.
 use crate::{AddressInputs, AssignedAddresses};
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
@@ -13,7 +12,6 @@ use bald_layout_script_pass::InsertSymbols;
 use bald_layout_script_state::{ScriptLayoutInputs, ScriptSymbols};
 use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
 use bald_script_symbol_types::snapshots::Region;
-
 fn split_addresses(
     segments: &mut Vec<Segment>,
     order: &[OutputSectionId],
@@ -47,7 +45,6 @@ fn split_addresses(
         }
     }
 }
-
 pub(super) fn assign(
     input: AddressInputs<'_, '_, '_>,
     outputs: &mut [OutputSection],
@@ -73,6 +70,8 @@ pub(super) fn assign(
     let mut headers = input.headers_size;
     let mut extra_headers = None;
     let mut previous = None;
+    let mut previous_headers = None;
+    let mut reserve_headers = false;
     for _ in 0..16 {
         if let Some(i) = bss {
             outputs[i].size = bss_size;
@@ -148,8 +147,6 @@ pub(super) fn assign(
                                 &segments,
                             )
                     };
-                // Replay may promote NOBITS hosts and change the LOAD count.
-                // Recover fixed extras from the original reservation.
                 let extras = initial
                     .checked_sub(
                         initial_segments.len() as u64 + u64::from(planned_relro) + u64::from(input.headers_apart),
@@ -167,7 +164,6 @@ pub(super) fn assign(
                 input.magic == bald_args_elf::Magic::OMagic,
             ),
         };
-        // Replay pads BSS at its final address, using its payload size.
         if let Some(i) = bss {
             outputs[i].size = bss_size;
         }
@@ -242,8 +238,6 @@ pub(super) fn assign(
                 relro_padding: None,
             },
         )?;
-        // Segment layout just reassigned host file offsets. Absorbed backends
-        // retain their address within the host, but need its final file offset.
         for plan in input.script_plans {
             for item in &plan.items {
                 if let bald_layout_script_types::ScriptItem::Synthetic { name } = item
@@ -308,6 +302,10 @@ pub(super) fn assign(
                 .then_some(section.addr)
             })
             .collect();
+        // A header-count cycle needs reserved PT_NULL slots: changing the
+        // table size would otherwise keep crossing the same LOAD boundary.
+        reserve_headers |= previous_headers == Some(next_headers) && next_headers != headers;
+        let next_headers = if reserve_headers { next_headers.max(headers) } else { next_headers };
         let next_geometry: Vec<_> = outputs.iter().map(|s| (s.addr, s.lma, s.size)).collect();
         if previous.as_ref() == Some(&next_geometry) && next_headers == headers && next_addresses == addresses {
             settled.check_assertions()?;
@@ -350,9 +348,12 @@ pub(super) fn assign(
             let mut off = laid.file_end;
             bald_layout_unloaded::lay_out(outputs, input.order, &mut off);
             bald_layout_bin_names::refresh_metadata_offsets(input.script_plans, outputs);
+            let unused_phdrs =
+                if reserve_headers { (headers - ehdr_size(input.arch)) / phdr_size(input.arch) - phnum } else { 0 };
             return Ok(AssignedAddresses {
                 headers_addr: (base != input.base).then_some(base),
-                adjusted_phnum: Some(phnum),
+                adjusted_phnum: Some(phnum + unused_phdrs),
+                unused_phdrs,
                 segments: laid.segments,
                 vaddr: laid.image_end,
                 file_data_end: off,
@@ -373,13 +374,11 @@ pub(super) fn assign(
         }
         previous = Some(next_geometry);
         addresses = next_addresses;
+        previous_headers = Some(headers);
         headers = next_headers;
     }
     Err(bald_error::invalid_invocation("INSERT addresses and program headers do not settle"))
 }
-
-/// Only a following default statement that consumes an INSERT cursor needs a
-/// hint. Other builtin addresses must be recomputed after their predecessor.
 fn cursor_owners(
     script: &bald_script_sections::Sections,
     outputs: &[OutputSection],
@@ -408,7 +407,6 @@ fn cursor_owners(
     }
     owned
 }
-
 // Input alignment can make a body ALIGN independent of its final address.
 pub(super) fn reflow_needed(
     script: &bald_script_sections::Sections,

@@ -310,7 +310,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             section.addr
         }
     };
-    let mut bss_start = if !lld && arch.is_riscv() {
+    let mut bss_start = if !lld && (arch.is_riscv() || arch.is_loongarch() || arch.is_sh4() || arch == Arch::Ppc32) {
         by_name
             .get(b".sbss".as_slice())
             .map(|id| outsecs[*id].addr)

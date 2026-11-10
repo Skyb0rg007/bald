@@ -557,7 +557,7 @@ pub fn run<'link: 'options, 'options>(
     if !options.symbols.extraction.ld_lld {
         bald_lto_symbols::initial_bindings::preserve_definitions(&kept, &claimed, &mut native);
     }
-    let resolutions = build_resolutions(
+    let mut resolutions = build_resolutions(
         &claimed,
         &native,
         ResolutionOptions {
@@ -572,6 +572,10 @@ pub fn run<'link: 'options, 'options>(
             dynamic_list: options.symbols.dynamic_list,
         },
     )?;
+    if !resolutions.plugin_definitions.is_empty() {
+        ir.get_or_insert_with(Default::default).plugin_definitions =
+            std::mem::take(&mut resolutions.plugin_definitions);
+    }
     if options.symbols.extraction.ld_lld {
         excluded_symbols = bald_lto_symbols::order::excluded(&claimed, &resolutions, |name| {
             options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))

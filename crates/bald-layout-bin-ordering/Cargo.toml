@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-symbol-order = { path = "../bald-symbol-order" }
+bald-dynamic = { path = "../bald-dynamic" }
 bald-script-decls = { path = "../bald-script-decls" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-layout-default-names = { path = "../bald-layout-default-names" }

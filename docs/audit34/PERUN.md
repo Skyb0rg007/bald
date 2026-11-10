@@ -5,7 +5,7 @@ Round 10 strict criteria. Every entry shows its impact under wine 9.0
 
 | ID | Title | Category | Location | Test | Status |
 |----|-------|----------|----------|------|--------|
-| A34-PERUN-01 | GNU personality, section alignment below a page: `.bss` header gets PointerToRawData 0 although bald keeps every other section's file offset equal to its RVA; the flat-mapping loader rule (wine `map_image_into_view`, ReactOS `PeFmtCreateSection`) rejects the image ("Bad EXE format"), patching the header to the RVA makes it load | C (loader refuses) | crates/bald-pe-image-layout/src/layout.rs (`file_off = 0` for raw-size-0 sections), crates/bald-pe-write-headers/src/lib.rs (encodes 0) | crates/bald/tests/audit34_perun.rs::gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping | failing |
+| A34-PERUN-01 | GNU personality, section alignment below a page: `.bss` header gets PointerToRawData 0 although bald keeps every other section's file offset equal to its RVA; the flat-mapping loader rule (wine `map_image_into_view`, ReactOS `PeFmtCreateSection`) rejects the image ("Bad EXE format"), patching the header to the RVA makes it load | C (loader refuses) | crates/bald-pe-image-layout/src/layout.rs (`file_off = 0` for raw-size-0 sections), crates/bald-pe-write-headers/src/lib.rs (encodes 0) | crates/bald/tests/audit34_perun.rs::gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping | fixed (baseline failed; candidate 82588e4b4231 regression passes) |
 
 GNU ld 2.41.90 and LLD 23 also write unloadable images for PERUN-01's
 command line (their file offsets fall behind the RVAs after `.bss`), so

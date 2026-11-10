@@ -62,7 +62,7 @@ pub struct BinInputs<'a, 'link> {
     pub output_transaction: &'a bald_output_io::OutputTransaction,
     pub diagnostics: &'a bald_args_diagnostics::Diagnostics,
     pub cache: bald_input_cache_state::CacheRecorder<'link>,
-    pub files: &'a [FileRef<'link>],
+    pub objects: (&'a [FileRef<'link>], &'a [bald_dynamic::SharedObject<'link>]),
     pub resolution: &'a Resolution<'link>,
     pub folds: &'a [bald_input_types::SectionFold],
     pub core_options: bald_layout_bin_types::options::BinOptions<'a>,
@@ -78,7 +78,7 @@ pub fn bin_sections<'link>(
         Some(inputs.diagnostics),
         inputs.storage,
         inputs.cache,
-        inputs.files,
+        inputs.objects.0,
         discarded,
         inputs.core_options,
         inputs.deletions,
@@ -93,7 +93,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         output_transaction,
         diagnostics,
         cache,
-        files,
+        objects: (files, dsos),
         resolution,
         folds,
         core_options,
@@ -197,6 +197,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         ordering::apply_symbol_order(
             diagnostics,
             files,
+            dsos,
             resolution,
             relocatable,
             ordering_scripted,
@@ -215,11 +216,11 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
     let combine_prefix =
         symbol_order_after_graph && !scripted && script_plans.is_empty() && !opts.balanced_order.enabled();
     let prefix = if combine_prefix && !relocatable {
-        ordering::symbol_order_sections(
+        bald_symbol_order::collect(
             diagnostics,
             files,
             resolution,
-            opts.lld,
+            (opts.lld, dsos, &placements),
             opts.symbol_order,
             &folded,
             opts.warn_symbol_ordering,

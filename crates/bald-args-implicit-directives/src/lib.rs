@@ -44,7 +44,7 @@ pub fn apply(
     elf.linking.force_common |= script.force_common;
     elf.linking.no_define_common |= script.inhibit_common;
     elf.script.force_group_allocation |= script.force_group_allocation;
-    if elf.linking.no_define_common && !common.shared {
+    if elf.linking.ld_lld && elf.linking.no_define_common && !common.shared {
         bail!("{}: INHIBIT_COMMON_ALLOCATION requires -shared", script.path);
     }
     if !elf.linking.ld_lld

@@ -478,7 +478,7 @@ pub fn finish_link_expanded<'link>(
                 output_transaction,
                 diagnostics,
                 cache: input_context.cache_recorder(),
-                files: &files,
+                objects: (&files, &dsos),
                 resolution: &resolution,
                 core_options: bald_layout_build_options::bin_options(&opts),
                 finish_options: bald_layout_build_options::bin_finish_options(&opts),
@@ -578,6 +578,7 @@ pub fn finish_link_expanded<'link>(
         bald_output_rel::write(
             storage,
             bald_output_rel::RelocatableOutput {
+                entry: args.common.requested_entry().map(|name| (name, diagnostics)),
                 alignment_padding: &alignment_padding,
                 script_data: &script_data,
                 output_machine: opts.target.output_machine,

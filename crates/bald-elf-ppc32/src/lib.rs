@@ -94,6 +94,7 @@ pub const R_PPC_TLSGD: u32 = 95;
 pub const R_PPC_TLSLD: u32 = 96;
 pub const R_PPC_PLTSEQ: u32 = 119;
 pub const R_PPC_PLTCALL: u32 = 120;
+pub const R_PPC_REL16DX_HA: u32 = 246;
 pub const R_PPC_IRELATIVE: u32 = 248;
 pub const R_PPC_REL16: u32 = 249;
 pub const R_PPC_REL16_LO: u32 = 250;
@@ -109,6 +110,12 @@ pub const NOP: u32 = 0x6000_0000;
 /// How far `bl` reaches: a signed 26-bit byte offset.
 pub const BRANCH_RANGE: i64 = 1 << 25;
 
+/// The split immediate of POWER9 `addpcis`, excluding opcode/register bits.
+#[inline]
+pub const fn rel16dx_ha(value: u64) -> u32 {
+    let h = ha(value) as u32;
+    (h & 0xffc1) | ((h & 0x3e) << 15)
+}
 /// The halves of a 32-bit value as `addis`/`addi` pairs take them: `ha`
 /// rounds up when the low half, added as a signed value, would borrow.
 #[inline]
@@ -220,6 +227,7 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
         | R_PPC_REL14_BRTAKEN
         | R_PPC_REL14_BRNTAKEN => (4, 0xffff_0003),
         R_PPC_ADDR30 => (4, 3),
+        R_PPC_REL16DX_HA => (4, 0xffe0_003e),
         R_PPC_ADDR32 | R_PPC_UADDR32 | R_PPC_REL32 | R_PPC_PLT32 | R_PPC_PLTREL32 | R_PPC_DTPREL32 | R_PPC_TPREL32 => {
             (4, 0)
         }
@@ -238,7 +246,7 @@ pub fn icf_field(kind: u32) -> (usize, u64) {
 
 pub fn rtype_name(rtype: u32) -> Option<&'static str> {
     #[rustfmt::skip]
-    const NAMES: bald_indexed_names::IndexedNames<75> =
+    const NAMES: bald_indexed_names::IndexedNames<76> =
         bald_indexed_names::IndexedNames::new(concat!(
             "R_PPC_NONE\0", "R_PPC_ADDR32\0", "R_PPC_ADDR24\0",
             "R_PPC_ADDR16\0", "R_PPC_ADDR16_LO\0", "R_PPC_ADDR16_HI\0",
@@ -264,7 +272,7 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
             "R_PPC_GOT_DTPREL16_LO\0", "R_PPC_GOT_DTPREL16_HI\0", "R_PPC_GOT_DTPREL16_HA\0",
             "R_PPC_TLSGD\0", "R_PPC_TLSLD\0", "R_PPC_PLTSEQ\0",
             "R_PPC_PLTCALL\0", "R_PPC_IRELATIVE\0", "R_PPC_REL16\0",
-            "R_PPC_REL16_LO\0", "R_PPC_REL16_HI\0", "R_PPC_REL16_HA\0",
+            "R_PPC_REL16_LO\0", "R_PPC_REL16_HI\0", "R_PPC_REL16_HA\0", "R_PPC_REL16DX_HA\0",
         ));
     NAMES.get(match rtype {
         R_PPC_NONE => 0,
@@ -342,6 +350,7 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
         R_PPC_REL16_LO => 72,
         R_PPC_REL16_HI => 73,
         R_PPC_REL16_HA => 74,
+        R_PPC_REL16DX_HA => 75,
         _ => return None,
     })
 }

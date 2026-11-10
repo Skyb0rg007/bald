@@ -328,10 +328,19 @@ pub fn transcode<'link>(storage: &'link LinkStorage, name: &str, data: &[u8]) ->
         return Ok(&out[..data.len()]);
     }
     let len = bald_input_ppc64_opd::prepare_for(out, data.len(), name, !storage.relocatable_output())?;
-    // Hand back the growth room prepare did not use; nothing has been
-    // allocated from this thread's arena since `out`. SAFETY: out is the
-    // complete allocation and prepare writes only its returned len-byte prefix.
-    Ok(storage.with_arena(|arena| unsafe { &*arena.shrink_last(out, len, len) }))
+    // Swapping large tables yields to Rayon: another input may allocate
+    // from this thread's arena before we resume. Reclaim only if this is
+    // still its latest allocation, checked without yielding again.
+    Ok(storage.with_arena(|arena| {
+        let capacity = out.len();
+        // SAFETY: out is the whole allocation, with no outstanding borrows.
+        match unsafe { arena.grow_last(out, capacity) } {
+            // SAFETY: the successful same-size probe establishes latest;
+            // prepare wrote only the returned len-byte prefix.
+            Ok(out) => unsafe { &*arena.shrink_last(out, len, len) },
+            Err(out) => &out[..len],
+        }
+    }))
 }
 
 /// The image an archive member's symbol summary is read from: its symbol

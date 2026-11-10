@@ -612,8 +612,8 @@ pub fn scan_pre(
         None => scan_prepare(files, dsos, resolution, opts.prepare)?,
     };
     if opts.arch.is_ppc64() {
-        let gnu_nopie = !pic && !opts.prepare.lld_exports;
-        bald_reloc_scan_ppc64::record_attributes(files, dsos, resolution, &mut gflags, gnu_nopie);
+        let gnu = !opts.prepare.lld_exports;
+        bald_reloc_scan_ppc64::record_attributes(files, dsos, resolution, &mut gflags, gnu && !pic, gnu);
     }
     if opts.arch == Arch::Ppc32 && !pic && !opts.prepare.lld_exports {
         bald_reloc_scan_ppc32::protected::mark(dsos, resolution, &mut gflags);

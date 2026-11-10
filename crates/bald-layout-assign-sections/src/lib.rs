@@ -59,6 +59,7 @@ pub struct SectionOptions<'a> {
     pub control: &'a LayoutControl,
     pub incremental: bool,
 }
+type SectionOrder = (Vec<OutputSectionId>, Vec<i64>, Option<(OutputSectionId, u64)>);
 fn order_sections(
     diagnostics: &Diagnostics,
     outsecs: &mut [OutputSection],
@@ -67,7 +68,7 @@ fn order_sections(
     opts: &SectionOptions<'_>,
     input_types: &[(OutputSectionId, u32)],
     input_writable: &[OutputSectionId],
-) -> Result<(Vec<OutputSectionId>, Vec<i64>)> {
+) -> Result<SectionOrder> {
     let SectionOptions { script, control, section_start, .. } = *opts;
     let text_start =
         script.is_none() && section_start.iter().any(|(name, _)| name == ".text" || !opts.lld && name == ".lrodata");
@@ -187,15 +188,23 @@ fn order_sections(
         bald_layout_builtin_order::sort_rosegment(outsecs, &mut order);
     }
     let tls_align = outsecs.iter().filter(|s| s.flags & SHF_TLS != 0).map(|s| s.align).max();
-    if !opts.lld
+    let lld_tls = opts.lld
+        && script.is_none_or(|script| script.insert().is_some())
+        && opts.magic == Magic::Normal
+        && control.builtin_separate_code(opts.arch, opts.execute_only) != SeparateCode::Off;
+    let mut restore_tls_align = None;
+    if (!opts.lld || lld_tls)
         && !opts.headerless
         && let Some(align) = tls_align
         && let Some(&first) = order.iter().find(|section| outsecs[**section].flags & SHF_TLS != 0)
     {
         let osec = &mut outsecs[first];
-        osec.align = osec.align.max(align);
+        // LLD keeps the section's own sh_addralign; only its TLS image start
+        // must meet the whole block's alignment in a paged code layout.
+        restore_tls_align = lld_tls.then_some((first, osec.align));
+        osec.align = osec.align.max(if lld_tls { align.min(opts.page_size) } else { align });
     }
-    Ok((order, script_anchors))
+    Ok((order, script_anchors, restore_tls_align))
 }
 fn ordered_layout(
     opts: &SectionOptions<'_>,
@@ -238,6 +247,7 @@ fn ordered_addresses(
     AssignedAddresses {
         headers_addr: ordered.headers_addr,
         adjusted_phnum: None,
+        unused_phdrs: 0,
         segments: ordered.segments,
         vaddr: ordered.vaddr,
         file_data_end: off,
@@ -419,7 +429,7 @@ pub fn prepare<'link>(
         .map_or_else(Vec::new, |sc| {
             bald_layout_script_order::inputs::readonly_writable(sc, files, &placements, &outsecs)
         });
-    let (mut order, script_anchors) =
+    let (mut order, script_anchors, restore_tls_align) =
         order_sections(diagnostics, &mut outsecs, &placements, &merge, &opts, &input_types, &input_writable)?;
     if !opts.lld && opts.magic == Magic::OMagic {
         for output in &mut outsecs {
@@ -701,6 +711,7 @@ pub fn prepare<'link>(
     let AssignedAddresses {
         headers_addr,
         adjusted_phnum,
+        unused_phdrs,
         mut segments,
         vaddr,
         file_data_end,
@@ -763,6 +774,10 @@ pub fn prepare<'link>(
             script_fills,
         )?,
     };
+    if let Some((first, alignment)) = restore_tls_align {
+        outsecs[first].align = alignment;
+    }
+    let spare_program_headers = spare_program_headers + unused_phdrs;
     let headers_size = adjusted_phnum.map_or(headers_size, |count| ehdr_size(arch) + count * phdr_size(arch));
     if builtin_execute_only {
         bald_layout_segments::execute_only(&mut segments, headers_size);

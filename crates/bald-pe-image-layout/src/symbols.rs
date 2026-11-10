@@ -484,7 +484,7 @@ pub fn import_addresses(prepared: &Prepared<'_>) -> ImportAddresses {
             .map(|(index, name)| {
                 (
                     name.clone(),
-                    prepared.outsecs[text.index()].rva + prepared.thunk_base + index as u64 * prepared.thunk_size,
+                    prepared.outsecs[text.index()].rva + prepared.thunk_base + prepared.thunk_offset(index).unwrap(),
                 )
             })
             .collect()

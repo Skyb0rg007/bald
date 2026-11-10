@@ -1,0 +1,17 @@
+[package]
+name = "bald-symbol-order"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+edition.workspace = true
+[dependencies]
+rustc-hash.workspace = true
+bald-layout-placement = { path = "../bald-layout-placement" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-dynamic = { path = "../bald-dynamic" }
+[lints]
+workspace = true

@@ -297,6 +297,9 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         // ld64 ignores -sdk_version beside -platform_version, which names
         // the SDK itself.
         "-sdk_version" => {
+            if state.macho.platform_variant.is_some() {
+                bail!("-sdk_version may not be used for zippered binaries");
+            }
             let sdk = parse_deployment_version(next(arg)?).map_err(|e| context_error(e, arg.to_owned()))?;
             state.macho.sdk_version = Some(sdk);
             if !state.macho.explicit_platform_version || state.macho.legacy_platform_version {
@@ -323,6 +326,9 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         "-no_adhoc_codesign" => state.macho.no_adhoc_codesign = Some(true),
         "-pagezero_size" => state.macho.pagezero_size = Some(hex_size(arg, next(arg)?)?),
         // A.B.C.D.E, packed 24.10.10.10.10 bits as LC_SOURCE_VERSION holds it.
+        "-add_source_version" => state.macho.source_version_command = Some(true),
+        "-no_source_version" => state.macho.source_version_command = Some(false),
+        "-version_load_command" => state.macho.version_load_command = true,
         "-source_version" => {
             let value = next(arg)?;
             let parts: Vec<&str> = value.split('.').collect();
@@ -360,7 +366,7 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         "-U" => state.macho.dynamic_lookup.push(next(arg)?.to_string()),
         "-dead_strip_dylibs" => state.macho.dead_strip_dylibs = true,
         "-bundle_loader" => state.macho.bundle_loader = Some(PathBuf::from(next(arg)?)),
-        "-no_function_starts" => state.macho.no_function_starts = true,
+        "-no_function_starts" => state.macho.no_function_starts = Some(true),
         _ => {
             if more::handle(arg, argv, &mut state)? {
                 return Ok(true);

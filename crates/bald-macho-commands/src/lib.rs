@@ -146,7 +146,7 @@ pub fn write_header_and_commands(
     let mut offset = 32;
     write_segment_commands(out, &mut offset, header, segments, out_secs, text_out)?;
     write_dyld_commands(out, &mut offset, header, linkedit);
-    write_symbol_commands(out, &mut offset, linkedit);
+    write_symbol_commands(out, &mut offset, linkedit, header.options.no_dysymtab);
     if let Some(address) = segments.init_routine {
         // dyld adds the image slide and runs this before source constructors.
         // Unlike a pointer section, this needs no writable page or rebase.
@@ -462,7 +462,7 @@ fn write_dyld_commands(out: &mut [u8], offset: &mut usize, header: &CommandHeade
     put(out, offset, bytemuck::bytes_of(&command));
 }
 
-fn write_symbol_commands(out: &mut [u8], offset: &mut usize, linkedit: &CommandLinkedit) {
+fn write_symbol_commands(out: &mut [u8], offset: &mut usize, linkedit: &CommandLinkedit, no_dysymtab: bool) {
     let symtab = SymtabCommand {
         cmd: LC_SYMTAB,
         cmdsize: SYMTAB_CMD_SIZE,
@@ -472,7 +472,9 @@ fn write_symbol_commands(out: &mut [u8], offset: &mut usize, linkedit: &CommandL
         strsize: linkedit.strsize,
     };
     put(out, offset, bytemuck::bytes_of(&symtab));
-
+    if no_dysymtab {
+        return;
+    }
     let dysymtab = DysymtabCommand {
         cmd: LC_DYSYMTAB,
         cmdsize: DYSYMTAB_CMD_SIZE,
@@ -558,7 +560,10 @@ fn write_uuid_and_build_version(out: &mut [u8], offset: &mut usize, header: &Com
         put(out, offset, &[0; 16]);
     }
 
-    for (platform, minos, sdk) in [Some(header.platform_version), header.options.platform_variant].into_iter().flatten()
+    for (platform, minos, sdk) in [Some(header.platform_version), header.options.platform_variant]
+        .into_iter()
+        .flatten()
+        .filter(|_| !header.options.no_version_command)
     {
         if let Some(command) =
             bald_macho_types::version_min_command(platform, minos).filter(|_| header.options.platform_variant.is_none())
@@ -578,9 +583,11 @@ fn write_uuid_and_build_version(out: &mut [u8], offset: &mut usize, header: &Com
             put(out, offset, bytemuck::bytes_of(&command));
         }
     }
-    put(out, offset, &LC_SOURCE_VERSION.to_le_bytes());
-    put(out, offset, &SOURCE_VERSION_CMD_SIZE.to_le_bytes());
-    put(out, offset, &header.options.source_version.to_le_bytes());
+    if !header.options.no_source_version {
+        put(out, offset, &LC_SOURCE_VERSION.to_le_bytes());
+        put(out, offset, &SOURCE_VERSION_CMD_SIZE.to_le_bytes());
+        put(out, offset, &header.options.source_version.to_le_bytes());
+    }
 }
 
 fn write_dynamic_executable_commands(

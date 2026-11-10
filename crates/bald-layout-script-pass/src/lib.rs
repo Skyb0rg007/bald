@@ -688,7 +688,19 @@ pub fn symbols(
             &mut pass,
             Some(&queries),
         );
-        let next = replay_nonallocated.then(|| snapshots(outsecs));
+        let next = replay_nonallocated.then(|| {
+            let mut next = snapshots(outsecs);
+            for (name, &(address, _)) in &pass.replayed.empty.listed {
+                next.entry(name.clone()).or_insert_with(|| {
+                    SectionSnapshot::new(
+                        address,
+                        pass.replayed.empty.load_addresses.get(name).copied().unwrap_or(address),
+                        0,
+                    )
+                });
+            }
+            next
+        });
         let repeated = previous.as_ref().is_some_and(|last| {
             last.symbols == pass.symbols
                 && last.symbol_sections == pass.symbol_sections

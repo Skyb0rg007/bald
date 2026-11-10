@@ -112,7 +112,7 @@ pub fn build_elf_args(
         version_script,
         version_exports_section,
         version_text: _,
-        dynamic_list,
+        mut dynamic_list,
         dynamic_list_symbolic,
         dynamic_data,
         dynamic_list_explicit,
@@ -220,6 +220,9 @@ pub fn build_elf_args(
     control.nmagic_relro = z.relro && magic == Magic::NMagic;
     // --section-order and -N/-n lack a safe page boundary for RELRO.
     let relro = z.relro && (control.section_order.is_empty() || z.relro_explicit) && magic == Magic::Normal;
+    if let Some(list) = &mut dynamic_list {
+        list.set_explicit_input(dynamic_list_explicit);
+    }
     ElfArgs {
         output_kind,
         layout: LayoutArgs {

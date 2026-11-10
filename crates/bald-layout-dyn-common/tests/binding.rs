@@ -118,8 +118,9 @@ fn default_export_binding_preserves_visibility_and_symbol_types() {
                         Definition::Section(InputSymbolId::from_usize_unchecked(0, 1)),
                         visibility,
                     );
-                    let protected_address = matches!(kind, STT_FUNC | STT_OBJECT | STT_GNU_IFUNC);
-                    let expected = visibility == 0 || !lld && protected_address;
+                    // GNU AArch64 keeps symbol-indexed address relocations for
+                    // all five protected types, including NOTYPE and TLS.
+                    let expected = visibility == 0 || !lld;
                     assert_eq!(
                         policy(lld, &excluded).preemptible_export(&[file], &resolution, id, true),
                         expected,

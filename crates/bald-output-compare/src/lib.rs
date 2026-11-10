@@ -50,7 +50,9 @@ impl<'link> Context<'_, 'link> {
         }
         let placement = self.layout.placements[job.section.file().index()][index];
         let output = &self.layout.outsecs[placement.out_sec.output_index()];
-        if let Some(array) = bald_layout_placement::legacy::Array::for_section(object, index, &output.name)? {
+        if let Some(array) =
+            bald_layout_placement::legacy::Array::for_section(object, index, &output.name, self.layout.lld)?
+        {
             array.reverse(destination);
         }
         if let Some((reuse, identity)) = self.reuse.zip(identity) {
@@ -83,6 +85,7 @@ impl<'link> Context<'_, 'link> {
                 index,
                 &self.layout.outsecs[self.layout.placements[job.section.file().index()][index].out_sec.output_index()]
                     .name,
+                self.layout.lld,
             )?
             .is_none()
             && destination == relaxed.as_ref()

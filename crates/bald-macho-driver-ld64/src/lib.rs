@@ -197,6 +197,10 @@ pub fn apply(
     if args.no_pie && executable && arch == Some(Arch::Arm64) {
         diagnostics.warn(format_args!("-no_pie ignored for arm64"));
     }
+    if executable && args.static_executable {
+        anyhow::ensure!(args.dyld_env.is_empty(), "-dyld_env requires a dynamic executable");
+        anyhow::ensure!(args.fixup_chains != Some(true), "-fixup_chains requires a dynamic image");
+    }
     if args.preload && args.fixup_chains == Some(true) {
         bail!("-fixup_chains is incompatible with -preload");
     }

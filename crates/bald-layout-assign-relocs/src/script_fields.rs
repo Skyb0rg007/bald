@@ -18,7 +18,7 @@ pub fn validate(
     let primary = if arch.is_aarch64() {
         R_AARCH64_ABS32
     } else if arch.is_riscv() {
-        R_RISCV_32
+        if arch.word_size() == 8 { R_RISCV_32 } else { u32::MAX }
     } else if arch == Arch::X86 && !lld {
         bald_elf_types::R_386_16
     } else {

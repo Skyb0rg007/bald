@@ -23,7 +23,7 @@ linker flags looking for crashes.
 | ID | Cat | Title | Location | Test | Status |
 |----|-----|-------|----------|------|--------|
 | A34-LTORUN-01 | B | GNU mode: non-PIE `-s`/`--strip-all` link with an undefined weak reference panics (index out of bounds) | crates/bald-layout-assign-records/src/lib.rs `apply_locality` | crates/bald/tests/audit34_ltorun.rs::gnu_strip_all_non_pie_with_an_undefined_weak_reference_links_and_runs | fixed by 6d82d4b1cb (same root cause as A34-RELOCRUN-01, found independently; count once) |
-| A34-LTORUN-02 | D | GNU mode: LLVMgold `lto-partitions=3` output with an untyped undefined `tl` in an earlier partition than the TLS definition is refused as a TLS mismatch; GNU ld 2.44 links (it skips the check while the IR definition is still in place) | crates/bald-resolve-tls/src/lib.rs `diagnose_tls_mismatches` | crates/bald/tests/audit34_ltorun.rs::gnu_lto_partitions_untyped_reference_to_a_tls_variable_links | failing |
+| A34-LTORUN-02 | D | GNU mode: LLVMgold `lto-partitions=3` output with an untyped undefined `tl` in an earlier partition than the TLS definition is refused as a TLS mismatch; GNU ld 2.44 links (it skips the check while the IR definition is still in place) | crates/bald-resolve-tls/src/lib.rs `diagnose_tls_mismatches` | crates/bald/tests/audit34_ltorun.rs::gnu_lto_partitions_untyped_reference_to_a_tls_variable_links | fixed (baseline failed; candidate 82588e4b4231 regression passes) |
 
 Clean under strict criteria (no bald-only run-time divergence): about 1,300
 random C programs and 600 random C++ programs (GNU personality against GNU

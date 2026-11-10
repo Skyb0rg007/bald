@@ -40,6 +40,7 @@ use bald_elf_ppc64::{
     R_PPC64_TPREL16_HIGHERA, R_PPC64_TPREL16_HIGHEST, R_PPC64_TPREL16_HIGHESTA, R_PPC64_TPREL16_LO,
     R_PPC64_TPREL16_LO_DS, R_PPC64_TPREL34, R_PPC64_TPREL64, STO_PPC64_LOCAL_MASK, rtype_name,
 };
+use bald_elf_ppc64::{R_PPC64_REL16DX_HA, absolute34};
 use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
 use bald_elf_types::{SHF_WRITE, STT_FUNC, STT_GNU_IFUNC};
 use bald_input_types::{FileId, FileRef, ObjectFile, SectionRelocationId};
@@ -230,35 +231,37 @@ pub fn marker_site(relas: &Relocations<'_>, at: usize) -> MarkerSite {
 /// image. REL32/REL64 can also reach an ELFv2 canonical function entry;
 /// other narrow forms cannot assume a library's function address fits.
 fn address_form(rtype: u32) -> bool {
-    matches!(
-        rtype,
-        R_PPC64_ADDR32
-            | R_PPC64_ADDR16
-            | R_PPC64_ADDR16_LO
-            | R_PPC64_ADDR16_HI
-            | R_PPC64_ADDR16_HA
-            | R_PPC64_ADDR16_HIGH
-            | R_PPC64_ADDR16_HIGHA
-            | R_PPC64_ADDR16_HIGHER
-            | R_PPC64_ADDR16_HIGHERA
-            | R_PPC64_ADDR16_HIGHEST
-            | R_PPC64_ADDR16_HIGHESTA
-            | R_PPC64_ADDR16_DS
-            | R_PPC64_ADDR16_LO_DS
-            | R_PPC64_TOC16
-            | R_PPC64_TOC16_LO
-            | R_PPC64_TOC16_HI
-            | R_PPC64_TOC16_HA
-            | R_PPC64_TOC16_DS
-            | R_PPC64_TOC16_LO_DS
-            | R_PPC64_REL32
-            | R_PPC64_REL64
-            | R_PPC64_REL16
-            | R_PPC64_REL16_LO
-            | R_PPC64_REL16_HI
-            | R_PPC64_REL16_HA
-            | R_PPC64_PCREL34
-    )
+    absolute34(rtype)
+        || matches!(
+            rtype,
+            R_PPC64_ADDR32
+                | R_PPC64_ADDR16
+                | R_PPC64_ADDR16_LO
+                | R_PPC64_ADDR16_HI
+                | R_PPC64_ADDR16_HA
+                | R_PPC64_ADDR16_HIGH
+                | R_PPC64_ADDR16_HIGHA
+                | R_PPC64_ADDR16_HIGHER
+                | R_PPC64_ADDR16_HIGHERA
+                | R_PPC64_ADDR16_HIGHEST
+                | R_PPC64_ADDR16_HIGHESTA
+                | R_PPC64_ADDR16_DS
+                | R_PPC64_ADDR16_LO_DS
+                | R_PPC64_TOC16
+                | R_PPC64_TOC16_LO
+                | R_PPC64_TOC16_HI
+                | R_PPC64_TOC16_HA
+                | R_PPC64_TOC16_DS
+                | R_PPC64_TOC16_LO_DS
+                | R_PPC64_REL32
+                | R_PPC64_REL64
+                | R_PPC64_REL16
+                | R_PPC64_REL16_LO
+                | R_PPC64_REL16_HI
+                | R_PPC64_REL16_HA
+                | R_PPC64_REL16DX_HA
+                | R_PPC64_PCREL34
+        )
 }
 
 /// The `address_form` relocations relative to the PC or to the TOC, both of
@@ -281,6 +284,7 @@ fn image_relative(rtype: u32) -> bool {
             | R_PPC64_REL16_LO
             | R_PPC64_REL16_HI
             | R_PPC64_REL16_HA
+            | R_PPC64_REL16DX_HA
             | R_PPC64_PCREL34
     )
 }
@@ -368,6 +372,7 @@ pub fn record_attributes(
     resolution: &Resolution,
     flags: &mut [u8],
     gnu_nopie: bool,
+    gnu_aliases: bool,
 ) {
     use rayon::prelude::*;
     let aliases = bald_dso_aliases::StrongAliases::default();
@@ -390,7 +395,8 @@ pub fn record_attributes(
     });
     // A GNU script's `alias = f;` enters `f` where `f` is entered.
     for symbol in &resolution.script_symbols {
-        if let Some(target) = symbol.alias
+        if gnu_aliases
+            && let Some(target) = symbol.alias
             && let Definition::Section(r) = resolution.globals[target.index()].def
         {
             flags[symbol.global.index()] |=
@@ -483,9 +489,27 @@ impl Markers<'_> {
     }
 }
 
+/// Inline PLT operands name a call slot, not a general function-address slot.
+#[inline]
+pub fn inline_plt(rtype: u32) -> bool {
+    matches!(
+        rtype,
+        R_PPC64_PLT16_LO
+            | R_PPC64_PLT16_HI
+            | R_PPC64_PLT16_HA
+            | R_PPC64_PLT16_LO_DS
+            | R_PPC64_PLT_PCREL34
+            | R_PPC64_PLT_PCREL34_NOTOC
+    )
+}
+
 impl<A: Abi> RelocScan for Ppc64<A> {
     type Class = u32;
     type Section<'a> = Markers<'a>;
+
+    fn collect_ifunc(&self, rtype: u32) -> bool {
+        !inline_plt(rtype)
+    }
 
     #[inline(always)]
     fn section<'a>(&self, _: &FileCx<'a>, _: usize, relas: &'a Relocations<'a>) -> Result<Markers<'a>> {
@@ -495,7 +519,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
     #[inline(always)]
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, _: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
-        if cx.common.lld && rtype == R_PPC64_REL24_P9NOTOC {
+        if cx.common.lld && (matches!(rtype, R_PPC64_REL24_P9NOTOC | R_PPC64_REL16DX_HA) || absolute34(rtype)) {
             return Err(bald_error::unsupported(format!(
                 "{}: {} is not supported by ld.lld",
                 cx.obj.name,
@@ -656,15 +680,8 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 s.not_absolute(name)?;
                 out.import_if(s.interposable(), ImportKind::PltCall);
             }
-            R_PPC64_GOT16
-            | R_PPC64_GOT16_LO
-            | R_PPC64_GOT16_HI
-            | R_PPC64_GOT16_HA
-            | R_PPC64_GOT16_DS
-            | R_PPC64_GOT16_LO_DS
-            | R_PPC64_GOT_PCREL34
-            | R_PPC64_PLT_PCREL34
-            | R_PPC64_PLT_PCREL34_NOTOC
+            R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA | R_PPC64_GOT16_DS
+            | R_PPC64_GOT16_LO_DS | R_PPC64_GOT_PCREL34
                 if !s.cx.common.lld && s.rela.r_addend != 0 =>
             {
                 out.got.push(GotEntry::AddrAt(
@@ -675,19 +692,21 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     out.import(global, ImportKind::Got);
                 }
             }
-            R_PPC64_GOT16
-            | R_PPC64_GOT16_LO
-            | R_PPC64_GOT16_HI
-            | R_PPC64_GOT16_HA
-            | R_PPC64_GOT16_DS
-            | R_PPC64_GOT16_LO_DS
-            | R_PPC64_GOT_PCREL34
-            | R_PPC64_PLT16_LO
-            | R_PPC64_PLT16_HI
-            | R_PPC64_PLT16_HA
-            | R_PPC64_PLT16_LO_DS
-            | R_PPC64_PLT_PCREL34
-            | R_PPC64_PLT_PCREL34_NOTOC => out.got_address(s),
+            _ if inline_plt(rtype) => {
+                if let Some(global) = s.interposable() {
+                    out.import(global, ImportKind::PltCall);
+                } else {
+                    out.got_address(s);
+                    if s.cx.common.has_ifuncs
+                        && let Some(target) =
+                            bald_reloc_scan::ifunc_target(s.cx.obj, s.cx.global_flags, s.gidx(), s.target())
+                    {
+                        out.ifunc_targets.push(target);
+                    }
+                }
+            }
+            R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA | R_PPC64_GOT16_DS
+            | R_PPC64_GOT16_LO_DS | R_PPC64_GOT_PCREL34 => out.got_address(s),
             R_PPC64_GOT_DTPREL16_DS
             | R_PPC64_GOT_DTPREL16_LO_DS
             | R_PPC64_GOT_DTPREL16_HI

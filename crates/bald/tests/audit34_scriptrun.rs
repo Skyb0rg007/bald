@@ -274,7 +274,8 @@ const RISCV_SYSROOT: &str = "/usr/riscv64-linux-gnu";
 #[test]
 fn a34_scriptrun_04_riscv_gnu_insert_script_with_relaxation_settles() {
     let cc = "riscv64-linux-gnu-gcc";
-    if !have(cc) || !have("qemu-riscv64-static") || !Path::new(RISCV_SYSROOT).exists() {
+    let sysroot = std::env::var("BALD_TEST_RISCV64_SYSROOT").unwrap_or_else(|_| RISCV_SYSROOT.into());
+    if !have(cc) || !have("qemu-riscv64-static") || !Path::new(&sysroot).exists() {
         return;
     }
     let dir = scratch("04");
@@ -301,6 +302,7 @@ SECTIONS {
     .unwrap();
     let main = r#"#include <stdio.h>
 #include <elf.h>
+#include <unistd.h>
 extern char start_rs0[], end_rs0[];
 extern char addr_rs0[]; extern char size_rs0[]; extern char mid_rs0[];
 extern unsigned char dc_start[], dc_end[];
@@ -325,19 +327,34 @@ int main(void) {
 "#;
     let a = "#include <stdint.h>\n#include <stdio.h>\n#include <unistd.h>\n#include <string.h>\nstruct ent { long v; };\nlong pv_c = 77;\nextern void logc(char c);\n__attribute__((constructor(5000))) static void ctor2_a(void) { logc('C'); }\n";
     let b = "#include <stdint.h>\n#include <stdio.h>\n#include <unistd.h>\n#include <string.h>\nstruct ent { long v; };\n__attribute__((used, aligned(32), section(\".rs0.05\"))) struct ent rs0_e0 = { 204 };\nextern void logc(char c);\n__attribute__((constructor(200))) static void ctor3_b(void) { logc('D'); }\n";
-    cc_link(
-        &dir,
-        cc,
-        &["-O1", "-fPIE"],
-        &[("main.c", main), ("a.c", a), ("b.c", b)],
-        &["-pie", "defaults.ld", "-Wl,-T,k.ld"],
-        "prog",
-    )
-    .unwrap_or_else(|err| panic!("GNU ld 2.44 links this RISC-V PIE; bald refused: {err}"));
-    let (code, out) = run_with(&dir, Some(("qemu-riscv64-static", RISCV_SYSROOT)), "prog");
-    assert_eq!(code, Some(0), "{out}");
-    for line in ["ex_plus=8 al_ok=1\n", "ctors=BDCE\n", "dtora\n"] {
-        assert!(out.contains(line), "missing {line:?} in {out}");
+    // Preserve the original layout and cover the ALIGN/page-boundary states
+    // that otherwise depend on the cross compiler and glibc version.
+    for (rodata, relro) in [(0, 0), (63, 64), (64, 64), (127, 64), (255, 0)] {
+        let mut padding = String::new();
+        if rodata != 0 {
+            padding.push_str(&format!(
+                "__attribute__((used,section(\".rodata.open53pad\"))) const char open53_ro[{rodata}] = {{1}};\n"
+            ));
+        }
+        if relro != 0 {
+            padding.push_str("extern long pv_c;\n__attribute__((used,section(\".data.rel.ro.open53pad\"))) void *const open53_relro[8] = {&pv_c,&pv_c,&pv_c,&pv_c,&pv_c,&pv_c,&pv_c,&pv_c};\n");
+        }
+        cc_link(
+            &dir,
+            cc,
+            &["-O1", "-fPIE"],
+            &[("main.c", main), ("a.c", a), ("b.c", b), ("padding.c", &padding)],
+            &["-pie", "defaults.ld", "-Wl,-T,k.ld"],
+            "prog",
+        )
+        .unwrap_or_else(|err| {
+            panic!("GNU ld links this RISC-V PIE (rodata={rodata}, relro={relro}); bald refused: {err}")
+        });
+        let (code, out) = run_with(&dir, Some(("qemu-riscv64-static", &sysroot)), "prog");
+        assert_eq!(code, Some(0), "rodata={rodata}, relro={relro}: {out}");
+        for line in ["ex_plus=8 al_ok=1\n", "ctors=BDCE\n", "dtora\n"] {
+            assert!(out.contains(line), "missing {line:?} in {out}");
+        }
     }
 }
 

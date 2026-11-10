@@ -297,6 +297,10 @@ fn a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs
     }
     let case = Case::new();
     let obj = case.asm("riscv32", "rv", RISCV32_WORDS);
+    // The shared cell must bind its direct PC-relative code target locally:
+    // both LLD 18 and 23 reject PCREL_HI20 to a preemptible target. The
+    // linker-defined pointer words remain the subject of this regression.
+    let shared_obj = case.asm("riscv32", "rv-shared", &format!("{RISCV32_WORDS}\n.hidden target\n"));
     case.write("alias.t", "alias = target;\n");
     for flavor in ["ld", "ld.lld"] {
         let image = format!("{flavor}.out");
@@ -308,7 +312,7 @@ fn a34_symrun2_02_riscv32_pic_word_naming_a_linker_defined_symbol_links_and_runs
                 "{flavor}: both words must hold their run-time addresses (GNU ld 2.44 and LLD 23: exit 0)"
             );
         }
-        case.link(flavor, &["-shared", "-o", &format!("{flavor}.so"), &obj, "alias.t"]);
+        case.link(flavor, &["-shared", "-o", &format!("{flavor}.so"), &shared_obj, "alias.t"]);
     }
 }
 

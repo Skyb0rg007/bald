@@ -36,6 +36,7 @@ pub struct Prepared<'a> {
     pub arm64: bool,
     pub i386: bool,
     pub thunk_size: u64,
+    pub thunk_offsets: Vec<u64>,
     pub outsecs: Vec<OutSec>,
     pub out_index: FxHashMap<&'a [u8], OutputSectionId>,
     pub placements: Vec<Vec<Placement>>,
@@ -96,6 +97,9 @@ impl Prepared<'_> {
                     (0..o.sections.len())
                         .any(|si| o.section_name_at(si) == b".llvm.call-graph-profile")
                 })))
+    }
+    pub fn thunk_offset(&self, index: usize) -> Option<u64> {
+        self.thunk_offsets.get(index).copied().or_else(|| (index as u64).checked_mul(self.thunk_size))
     }
     pub fn original_size(&self, out: OutputSectionId) -> u64 {
         self.original_sizes.get(out.index()).copied().unwrap_or(self.outsecs[out.index()].size)
@@ -251,7 +255,7 @@ pub fn prepare_timed<'a>(
         },
         opts.discovery,
         opts.slotted,
-        call_graph,
+        (call_graph, opts.entry),
         phase,
     )?;
     if let Some(script) = opts.script_sections {
@@ -341,7 +345,7 @@ pub fn prepare_timed<'a>(
         opts.synthetics,
         (thunk_size, opts.gnu_ld),
         &mut sections,
-        (&imports, &exports),
+        (&imports, &exports, opts.entry),
         (force_unresolved || arm64 && !symbols.absolute_names.is_empty())
             .then_some(&unresolved as &dyn Fn(&[u8]) -> bool),
     )?;
@@ -386,6 +390,7 @@ pub fn prepare_timed<'a>(
     } = exports;
     let warnings = [warnings, export_warnings].concat();
     let synthetics::SyntheticPlan {
+        thunk_offsets,
         thunk_base,
         text_idx,
         delay_layout,
@@ -410,6 +415,7 @@ pub fn prepare_timed<'a>(
         arm64,
         i386: opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386,
         thunk_size,
+        thunk_offsets,
         outsecs,
         out_index,
         placements,

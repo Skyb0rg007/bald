@@ -163,19 +163,37 @@ impl OutputMode {
 }
 /// LC_SOURCE_VERSION: cmd, cmdsize and a packed version.
 pub const SOURCE_VERSION_CMD_SIZE: u32 = 16;
-/// Whether Apple `ld` would use chained fixups for this target by
-/// default: from macOS 12 on arm64 and 13 on x86_64, iOS, tvOS and Mac
-/// Catalyst 15, watchOS 8, and on every newer platform. An older dyld
-/// cannot load them.
+/// Whether the deployment target supports chained fixups by default.
+/// Device dyld back-deploys them earlier than the corresponding simulator;
+/// macOS keeps architecture-specific defaults.
 pub fn chained_fixups_by_default(arch: Arch, (platform, minos, _): (u32, u32, u32)) -> bool {
     let major = minos >> 16;
     match platform {
         // macOS
         1 => major >= if arch == Arch::X86_64 { 13 } else { 12 },
-        // iOS, tvOS, Mac Catalyst and their simulators
-        2 | 3 | 6 | 7 | 8 => major >= 15,
-        // watchOS and its simulator
-        4 | 9 => major >= 8,
+        2 => minos >= 0x000d_0400, // iOS back-deployment to 13.4
+        3 => major >= 14,
+        4 => major >= 7,
+        6 => major >= 15,
+        7 | 8 => major >= 16,
+        9 => major >= 9,
+        _ => true,
+    }
+}
+/// Pointer offsets and the wider arm64e import ordinal arrived in 2021.
+pub fn offset_chained_pointers((platform, minos, _): (u32, u32, u32)) -> bool {
+    match platform {
+        1 => minos >= 12 << 16,
+        2 | 3 | 6 | 7 | 8 => minos >= 15 << 16,
+        4 | 9 => minos >= 8 << 16,
+        _ => true,
+    }
+}
+/// ld64 began emitting source versions for the 2012 deployment targets.
+pub fn source_version_by_default((platform, minos, _): (u32, u32, u32)) -> bool {
+    match platform {
+        1 => minos >= 0x000a_0800,
+        2 | 7 => minos >= 6 << 16,
         _ => true,
     }
 }
@@ -243,6 +261,9 @@ pub struct HeaderOptions {
     pub image_base: u64,
     /// `-source_version`, packed A.B.C.D.E as 24.10.10.10.10 bits.
     pub source_version: u64,
+    pub no_source_version: bool,
+    pub no_version_command: bool,
+    pub no_dysymtab: bool,
     /// `--incremental`: lay the image out with room for a later link to
     /// patch it in place (docs/macho-incremental.md).
     pub incremental: bool,
@@ -277,13 +298,16 @@ impl HeaderOptions {
     /// Load commands these add to the fixed set, less those they remove.
     pub fn command_count_change(&self, mode: OutputMode) -> i32 {
         i32::from(matches!(mode, OutputMode::Dylib) && self.umbrella.is_some())
-            + i32::from(self.platform_variant.is_some())
+            + i32::from(self.platform_variant.is_some() && !self.no_version_command)
             + i32::from(self.encryptable)
             + i32::try_from(self.string_commands.len()).unwrap_or(i32::MAX)
             - i32::from(self.no_data_in_code)
             - i32::from(self.no_uuid)
             - i32::from(self.no_function_starts)
             - i32::from(self.no_code_signature)
+            - i32::from(self.no_source_version)
+            - i32::from(self.no_version_command)
+            - i32::from(self.no_dysymtab)
             // Only an executable has a __PAGEZERO to drop; a bundle never had one.
             - i32::from(!mode.is_dylib_like() && self.pagezero_size == Some(0))
     }

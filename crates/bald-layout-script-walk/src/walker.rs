@@ -213,6 +213,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let stripped = inputs.stripped_output(index, output);
                 if stripped && inputs.ignored_empty_address(output, stripped) {
                     self.ignored_dot = ignored.or(Some(before));
+                    self.section_resume = self.ignored_dot;
                 }
                 if inputs.lld {
                     if !bald_layout_script_segments::lld::absent(output, script, &inputs.empty_retention)
@@ -381,16 +382,14 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     self.dot = pass::absent_overlay_member(&mut self.overlay, last, group, member);
                     return Ok(());
                 }
-                self.dot = bald_layout_script_empty::absent_dot(
+                (self.dot, self.ignored_dot) = bald_layout_script_empty::absent_dot(
                     inputs.lld,
                     has_assignments,
                     output.addr.is_some() || has_assignments && (output.align.is_some() || output.region.is_some()),
                     if default_region { body_dot } else { before },
                     body_dot,
+                    self.ignored_dot,
                 );
-                if !has_assignments && (inputs.lld || output.addr.is_some()) {
-                    self.ignored_dot.get_or_insert(before);
-                }
                 if bald_layout_script_empty::resumes_next(inputs.lld, has_assignments, output) {
                     self.section_resume.get_or_insert(before);
                 }

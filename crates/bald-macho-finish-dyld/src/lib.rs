@@ -60,6 +60,7 @@ pub struct DyldMode {
     /// `-no_pie`: the image loads where it was linked, so nothing is
     /// rebased; binds still apply.
     pub no_pie: bool,
+    pub legacy_chained: bool,
 }
 
 pub struct DyldInput<'a> {
@@ -120,7 +121,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
             },
         image: DyldImage { sections, data_segments, base, page, text_vmsize, data_fileoff, data_vmaddr, data_vmsize },
         fixups: DyldFixups { imports, local_got_rebases, tlvp_rebases, tlvp_imports, got_names, got_addr, tlvp_addr },
-        mode: DyldMode { output: output_mode, chained, arm64e, no_pie },
+        mode: DyldMode { output: output_mode, chained, arm64e, no_pie, legacy_chained },
     } = input;
     let dylib = output_mode.is_dylib_like();
 
@@ -312,6 +313,7 @@ pub fn plan(input: DyldInput<'_>) -> Result<DyldPlan<'_>> {
         page,
         dylib,
         arm64e,
+        legacy_chained,
     });
 
     Ok(DyldPlan {
@@ -388,6 +390,7 @@ struct ChainedInput<'a> {
     page: u64,
     dylib: bool,
     arm64e: bool,
+    legacy_chained: bool,
 }
 
 fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> {
@@ -404,6 +407,7 @@ fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> 
         page,
         dylib,
         arm64e,
+        legacy_chained,
     } = input;
     use bald_macho_chain_encoding::{Fixup, FixupKind, Import, ImportId, SegmentSpan};
     let mut imports = Vec::new();
@@ -461,5 +465,14 @@ fn build_chained(output: &mut [u8], input: ChainedInput<'_>) -> Result<Vec<u8>> 
         size: 0,
         file_offset: (data_segments.last()).map_or(data_fileoff, |segment| segment.fileoff + segment.filesize),
     });
-    bald_macho_chained::build(output, &spans, &mut fixups, &imports, page, arm64e).map_err(anyhow::Error::msg)
+    bald_macho_chained::build_for_target(
+        output,
+        &spans,
+        &mut fixups,
+        &imports,
+        page,
+        arm64e,
+        legacy_chained.then_some(base),
+    )
+    .map_err(anyhow::Error::msg)
 }

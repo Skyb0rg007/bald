@@ -95,7 +95,7 @@ impl Demands {
     #[inline(always)]
     pub fn import(&mut self, global: GlobalId, kind: ImportKind) {
         if self.filter.on {
-            let key = ((global.get() as u64) << 3) | kind as u64;
+            let key = ((global.get() as u64) << 4) | kind as u64;
             let slot = (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 57) as usize;
             if self.filter.seen_or_insert(slot, key) {
                 return;
@@ -124,10 +124,10 @@ impl Demands {
         let bound = site.interposable().filter(|id| {
             site.flags() & (bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_RELAXABLE)
                 != (bald_reloc_scan::GF_IFUNC | bald_reloc_scan::GF_RELAXABLE)
-                // GNU resolves exported protected ARM/s390 IFUNC addresses
+                // GNU resolves exported protected IFUNC addresses
                 // through GLOB_DAT even though calls bind to this image.
                 || !site.cx.common.lld && site.shared()
-                    && matches!(site.cx.obj.e_machine, bald_elf_types::EM_ARM | bald_elf_types::EM_S390)
+                    && matches!(site.cx.obj.e_machine, bald_elf_types::EM_ARM | bald_elf_types::EM_S390 | bald_elf_types::EM_SPARCV9 | bald_elf_types::EM_LOONGARCH)
                     && site.cx.common.resolution.globals[id.index()].visibility() == 3
         });
         self.slot(GotEntry::Addr(site.got_target()), bound, ImportKind::Got);
@@ -276,5 +276,40 @@ impl Demands {
         }
         self.import_if(interposable, ImportKind::Tls);
         form
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Demands;
+    use bald_input_types::GlobalId;
+    use bald_layout_types::ImportKind;
+
+    #[test]
+    fn import_filter_keeps_every_global_kind_pair_distinct() {
+        let kinds = [
+            ImportKind::WeakCodeZero,
+            ImportKind::Direct,
+            ImportKind::Got,
+            ImportKind::Tls,
+            ImportKind::PltCall,
+            ImportKind::AbsRef,
+            ImportKind::Size,
+            ImportKind::TextWord,
+            ImportKind::NotextDirect,
+            ImportKind::PltAddress,
+        ];
+        let mut demands = Demands::new();
+        demands.filter_imports();
+        let mut expected = Vec::new();
+        for index in 0..4 {
+            for kind in kinds {
+                let global = GlobalId::from_usize_unchecked(index);
+                expected.push((global, kind));
+                demands.import(global, kind);
+                demands.import(global, kind);
+            }
+        }
+        assert!(demands.imports == expected, "kind bits must not alias another global or kind");
     }
 }

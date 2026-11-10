@@ -1,0 +1,114 @@
+{
+  "status": "baseline fixture validated; no candidate or performance acceptance",
+  "selected_finding": "A34-DEFSCRIPTT-02",
+  "baseline_source": "5a14812f26e2a4d3d88320c5a63d2d3efbda37a4",
+  "baseline_binary_sha256": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+  "input_sha256": {
+    "probe.s": "7ed1fb351f3a694fff91952918e9dc3d14e66549ffa8fbf56540072d6fc6bb9b",
+    "insert.ld": "0cd39b20dc3e94b7a77ea0a67b3a12246c83328d96bccbbcdfee58be7aa9242e",
+    "probe.o": "9f71ba2bd827db7b7a0de11ef7d7eda4b33fcf9f6e6b8ef59c680d560878504b"
+  },
+  "script_sha256": "eac99dbbab7e3eb4f97dfe87cf3f557004088ca432f279f3a658b62859460186",
+  "reference_exit_status": 0,
+  "reference_sha256": "8d32c1a2ae865fb196004a6c08f720ed7fda37ae8deab3defbf69989174fc9c6",
+  "reference_symbol_facts": {
+    "small_data": {
+      "value": 4206604,
+      "section": ".sdata",
+      "bind": 0,
+      "type": 0,
+      "visibility": 0
+    },
+    "small_bss": {
+      "value": 4206640,
+      "section": ".sbss",
+      "bind": 0,
+      "type": 0,
+      "visibility": 0
+    },
+    "__bss_start": {
+      "value": 4206608,
+      "section": ".bss",
+      "bind": 1,
+      "type": 0,
+      "visibility": 0
+    },
+    "_edata": {
+      "value": 4206608,
+      "section": ".sdata",
+      "bind": 1,
+      "type": 0,
+      "visibility": 0
+    },
+    "_end": {
+      "value": 4206648,
+      "section": ".sbss",
+      "bind": 1,
+      "type": 0,
+      "visibility": 0
+    }
+  },
+  "reference_tool": "GNU ld (GNU Binutils for Debian) 2.44",
+  "phases": [
+    {
+      "phase": "baseline5a exposes selected DEFSCRIPTT02",
+      "binary_sha256": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+      "argv": [
+        "/tmp/open53-cache-upgrade-declaration/ld",
+        "--no-fork",
+        "--threads=1",
+        "-T",
+        "/tmp/open53-cache-upgrade-declaration/insert.ld",
+        "/tmp/open53-cache-upgrade-declaration/probe.o",
+        "-o",
+        "/tmp/open53-cache-upgrade-declaration/image",
+        "--stats"
+      ],
+      "output_sha256": "d2d569c9dfbb390536814dde23bd6f47d48c6647951c6b94e18b0f329f6a813a",
+      "null_link_reported": false,
+      "exit_status": 3,
+      "symbol_facts": {
+        "small_data": {
+          "value": 4206604,
+          "section": ".sdata",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "small_bss": {
+          "value": 4206608,
+          "section": ".sbss",
+          "bind": 0,
+          "type": 0,
+          "visibility": 0
+        },
+        "_edata": {
+          "value": 4206604,
+          "section": ".data",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "__bss_start": {
+          "value": 4206624,
+          "section": ".bss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        },
+        "_end": {
+          "value": 4206656,
+          "section": ".bss",
+          "bind": 1,
+          "type": 0,
+          "visibility": 0
+        }
+      },
+      "stats": "bald: fast relink declined: state: the cache is disabled for this link\nbald:  startup:    0.307 ms  x8.31 cpus     736 flt  +  0.0MB (total 0.307 ms)\nbald:   expand:    0.491 ms  x0.89 cpus      27 flt  +  0.0MB (total 0.798 ms)\nbald:      lto:    0.049 ms  x0.99 cpus       9 flt  +  0.0MB (total 0.847 ms)\nbald:    parse:    0.019 ms  x0.96 cpus       1 flt  +  0.0MB (total 0.866 ms)\nbald:  extract:    0.025 ms  x1.07 cpus       7 flt  +  0.0MB (total 0.891 ms)\nbald:  resolve:    0.106 ms  x1.00 cpus      25 flt  +  0.0MB (total 0.997 ms)\nbald:       gc:    0.034 ms  x1.02 cpus       6 flt  +  0.0MB (total 1.032 ms)\nbald:   layout:    0.347 ms  x1.00 cpus      91 flt  +  0.0MB (total 1.379 ms)\nbald: compress-debug:    0.064 ms  x1.00 cpus       2 flt  +  0.0MB (total 1.443 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.213 ms  x1.00 cpus      31 flt  +  0.0MB (total 1.656 ms)\n"
+    }
+  ],
+  "instrumented": false,
+  "required_candidate_exit_status": 0,
+  "required_qualification": "candidate fresh, baseline seed, baseline null reuse, candidate unforced rebuild, candidate null reuse; same argv/driver/shared cache; candidate rebuild bytes equal fresh bytes",
+  "recorded_utc": "2026-11-10T00:23:35.296866+00:00"
+}

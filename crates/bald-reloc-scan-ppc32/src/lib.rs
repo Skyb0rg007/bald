@@ -15,6 +15,7 @@ pub mod protected;
 
 use anyhow::Result;
 use bald_elf_abi::Rela;
+use bald_elf_ppc32::R_PPC_REL16DX_HA;
 use bald_elf_ppc32::{
     R_PPC_ADDR14, R_PPC_ADDR14_BRNTAKEN, R_PPC_ADDR14_BRTAKEN, R_PPC_ADDR16, R_PPC_ADDR16_HA, R_PPC_ADDR16_HI,
     R_PPC_ADDR16_LO, R_PPC_ADDR24, R_PPC_ADDR30, R_PPC_ADDR32, R_PPC_DTPMOD32, R_PPC_DTPREL16, R_PPC_DTPREL16_HA,
@@ -133,7 +134,7 @@ impl RelocScan for Ppc32 {
             }
             // ADDR30 is (S + A - P) >> 2: PC-relative, like REL32.
             R_PPC_REL14 | R_PPC_REL14_BRTAKEN | R_PPC_REL14_BRNTAKEN | R_PPC_REL16 | R_PPC_REL16_LO
-            | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL32 | R_PPC_ADDR30 => {
+            | R_PPC_REL16_HI | R_PPC_REL16_HA | R_PPC_REL16DX_HA | R_PPC_REL32 | R_PPC_ADDR30 => {
                 if rtype == R_PPC_REL32 && self.pic && !shared && !s.cx.common.lld && s.flags() & GF_UNDEFINED_WEAK != 0
                 {
                     if let Some(global) = s.interposable() {

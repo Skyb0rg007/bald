@@ -190,9 +190,18 @@ fn bindings_preserve_pending_policy_history_and_directive_validation() {
         assert!(matches!(common, std::borrow::Cow::Owned(_)));
         assert!(!elf.script.script_sections.as_ref().unwrap().lld);
     }
-    let mut args = args(false);
-    args.elf.linking.no_define_common = true;
-    assert!(apply(&args, vec![binding()]).err().unwrap().to_string().contains("requires -shared"));
+    for lld in [false, true] {
+        let mut args = args(lld);
+        args.elf.linking.no_define_common = true;
+        let result = apply(&args, vec![binding()]);
+        if lld {
+            assert!(result.err().unwrap().to_string().contains("requires -shared"));
+        } else {
+            let (common, elf) = result.unwrap().unwrap();
+            assert!(!common.shared);
+            assert!(elf.linking.no_define_common);
+        }
+    }
 }
 
 #[test]

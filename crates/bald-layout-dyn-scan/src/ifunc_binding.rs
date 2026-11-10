@@ -29,8 +29,7 @@ pub fn local_ifuncs(
         for &(id, kind) in &demand.imports {
             if matches!(kind, ImportKind::PltCall)
                 && !files.first().is_some_and(|file| {
-                    file.e_machine == bald_elf_types::EM_ARM
-                        || file.e_machine == bald_elf_types::EM_PPC64 && file.e_flags & 3 == 2
+                    file.e_machine == bald_elf_types::EM_ARM || file.e_machine == bald_elf_types::EM_PPC64
                 })
             {
                 local.remove(&id);

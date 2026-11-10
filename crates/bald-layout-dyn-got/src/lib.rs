@@ -272,3 +272,47 @@ pub fn count_got_relative_relocations(
         })
         .count() as u64
 }
+
+/// GNU backend rules for fixed SHN_ABS assignments' address slots. Run only
+/// after final preemption; the same flags feed counts, RELR and record writing.
+pub fn keep_fixed_absolute_got(resolution: &Resolution<'_>, flags: &mut [u8], arch: Arch, lld: bool, relr: bool) {
+    if resolution.absolute_assigned.is_empty()
+        || lld
+        || !(arch.is_loongarch() || arch.is_ppc64() || arch == Arch::Ppc32 || arch.is_aarch64() && relr)
+    {
+        return;
+    }
+    for &id in &resolution.absolute_assigned {
+        // SHN_ABS provenance alone does not make ABSOLUTE(section_address)
+        // invariant. Numeric CLI definitions are Absolute; script values need
+        // the independent shifted-layout proof in fixed_assigned.
+        if matches!(resolution.globals[id.index()].def, bald_resolve_types::Definition::Absolute { .. })
+            || matches!(resolution.globals[id.index()].def, bald_resolve_types::Definition::LinkerDefined)
+                && resolution.fixed_assigned.binary_search(&id).is_ok()
+        {
+            flags[id.index()] &= !GF_BASE_REL;
+        }
+    }
+}
+
+/// Addresses used by static words, independently of canonical dynsym values.
+/// GNU i386's non-PIE PC32 references also bind pointer words to their PLT.
+pub fn address_plts(
+    (arch, fixed): (Arch, bool),
+    metadata: Option<&bald_layout_types::DynamicMetadata>,
+    imports: &bald_layout_dyn_select::ImportFlags,
+) -> rustc_hash::FxHashMap<GlobalId, bald_layout_types::PltSlotId> {
+    let mut addresses = bald_reloc::canonical_plts(arch, metadata);
+    if arch == Arch::X86
+        && fixed
+        && let Some(info) = metadata.filter(|info| !info.lld && !info.shared)
+    {
+        for (&global, &slot) in &info.plt_map {
+            if imports.contains_key(&global) && imports[&global].0 & bald_layout_dyn_select::RefFlags::PLT_ADDRESS != 0
+            {
+                addresses.insert(global, slot);
+            }
+        }
+    }
+    addresses
+}

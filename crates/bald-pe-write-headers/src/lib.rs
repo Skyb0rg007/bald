@@ -292,7 +292,14 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
             virtual_size: u32_field(os.size, "section virtual size")?,
             rva: u32_field(os.rva, "section RVA")?,
             raw_size: if os.raw_size() != 0 { u32_field(aligned_size, "section raw size")? } else { 0 },
-            file_offset: if os.raw_size() != 0 { u32_field(os.file_off, "section file offset")? } else { 0 },
+            file_offset: if os.raw_size() != 0
+                || opts.optional.section_alignment < 0x1000
+                    && opts.optional.section_alignment >= opts.optional.file_alignment
+            {
+                u32_field(os.file_off, "section file offset")?
+            } else {
+                0
+            },
         });
     }
     let encoded_size_code = u32_field(size_code, "code size")?;

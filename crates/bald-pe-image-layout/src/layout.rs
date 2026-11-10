@@ -194,7 +194,12 @@ fn place_sections_impl<const EXPLICIT: bool>(
                 file_end = file_end.max(end);
             }
         } else {
-            section.file_off = 0;
+            // Flat-mapped images require this equality even for virtual-only BSS.
+            section.file_off = if prepared.sect_align < 0x1000 && prepared.sect_align >= prepared.file_align {
+                section.rva
+            } else {
+                0
+            };
         }
         checked_pe_size(section.rva, "section RVA")?;
         checked_pe_size(section.size, "section size")?;

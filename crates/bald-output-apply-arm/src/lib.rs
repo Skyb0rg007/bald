@@ -169,28 +169,33 @@ pub fn apply<const BE: bool>(dst: &mut [u8], mut input: ApplyInput, err: &dyn Fn
             .map(|thunk| thunk as i64 + entry)
             .ok_or_else(|| err("is out of range or changes instruction set, and has no thunk"))
     };
+    // GNU treats T as instruction-set metadata, outside S + A. Adding
+    // an odd addend to the tagged pointer instead would carry into S.
+    let pointer = || {
+        if !input.lld && input.thumb_target { (s & !1).wrapping_add(a) | 1 } else { s.wrapping_add(a) }
+    };
     match rtype {
         R_ARM_NONE | R_ARM_V4BX => {}
-        R_ARM_ABS32 | R_ARM_TARGET1 => put(dst, if input.symbolic { a } else { s + a }),
-        R_ARM_REL32 => put(dst, s + a - p),
+        R_ARM_ABS32 | R_ARM_TARGET1 => put(dst, if input.symbolic { a } else { pointer() }),
+        R_ARM_REL32 => put(dst, pointer() - p),
         R_ARM_PREL31 => {
-            let v = i64::from((s + a - p) as i32);
+            let v = i64::from((pointer() - p) as i32);
             if !fits(v, 31) {
                 return Err(err("is out of range"));
             }
             put(dst, v);
         }
         R_ARM_BASE_PREL => put(dst, input.got + a - p),
-        R_ARM_GOTOFF32 => put(dst, s + a - input.got),
+        R_ARM_GOTOFF32 => put(dst, pointer() - input.got),
         R_ARM_GOT_PREL | R_ARM_TARGET2 => put(dst, slot()? + a - p),
         R_ARM_GOT_BREL => put(dst, slot()? - input.got + a),
-        R_ARM_MOVW_ABS_NC | R_ARM_THM_MOVW_ABS_NC => put(dst, s + a),
-        R_ARM_MOVT_ABS | R_ARM_THM_MOVT_ABS => put(dst, (s + a) >> 16),
-        R_ARM_MOVW_PREL_NC | R_ARM_THM_MOVW_PREL_NC => put(dst, s + a - p),
-        R_ARM_MOVT_PREL | R_ARM_THM_MOVT_PREL => put(dst, (s + a - p) >> 16),
+        R_ARM_MOVW_ABS_NC | R_ARM_THM_MOVW_ABS_NC => put(dst, pointer()),
+        R_ARM_MOVT_ABS | R_ARM_THM_MOVT_ABS => put(dst, pointer() >> 16),
+        R_ARM_MOVW_PREL_NC | R_ARM_THM_MOVW_PREL_NC => put(dst, pointer() - p),
+        R_ARM_MOVT_PREL | R_ARM_THM_MOVT_PREL => put(dst, (pointer() - p) >> 16),
         // Thumb-1 execute-only code builds an address a byte at a time.
         R_ARM_THM_ALU_ABS_G0_NC..=R_ARM_THM_ALU_ABS_G3_NC => {
-            put(dst, (s + a) >> (8 * (rtype - R_ARM_THM_ALU_ABS_G0_NC)))
+            put(dst, pointer() >> (8 * (rtype - R_ARM_THM_ALU_ABS_G0_NC)))
         }
         // Signed or unsigned, as GNU ld checks them.
         R_ARM_ABS16 | R_ARM_ABS8 => {

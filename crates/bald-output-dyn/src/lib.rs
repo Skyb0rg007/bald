@@ -38,6 +38,7 @@ pub struct DynamicLayout<'a, 'link> {
     pub values: &'a [&'link [SymbolValue]],
     pub tls_vaddr: u64,
     pub pie: bool,
+    pub lld: bool,
     pub shared: bool,
     pub gnu_unique: bool,
     pub android_relr_tags: bool,

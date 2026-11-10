@@ -600,6 +600,7 @@ pub struct RelrLayout<'view, 'link> {
     pub glob_dat: &'view [GlobalId],
     pub pie: bool,
     pub unaligned_words: bool,
+    pub lld: bool,
     pub arch: Arch,
     /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
     pub word: u64,
@@ -692,6 +693,7 @@ pub fn relr_words(
             global_flags: &layout.relocations.global_flags,
             glob_dat: &dynamic.metadata.glob_dat,
             pie: layout.image.pie,
+            lld: layout.target.lld,
             unaligned_words: unaligned_dynamic_word(layout.target.arch, layout.target.lld, 1),
             arch: layout.target.arch,
             word,
@@ -741,7 +743,7 @@ fn relr_input_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: b
                 let natural = obj.sections[shndx].sh_addralign;
                 let pack = (if CAPPED { relr_input_alignment(osec, natural) } else { natural }) >= 2;
                 let legacy = if matches!(osec.name.as_ref(), b".init_array" | b".fini_array") {
-                    bald_layout_placement::legacy::Array::for_section(obj, shndx, &osec.name)?
+                    bald_layout_placement::legacy::Array::for_section(obj, shndx, &osec.name, layout.lld)?
                 } else {
                     None
                 };
@@ -827,7 +829,7 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: 
             rela.r_offset
         };
         let offset = if matches!(output.name.as_ref(), b".init_array" | b".fini_array") {
-            bald_layout_placement::legacy::offset(obj, shndx, &output.name, offset)?
+            bald_layout_placement::legacy::offset(obj, shndx, &output.name, offset, layout.lld)?
         } else {
             offset
         };

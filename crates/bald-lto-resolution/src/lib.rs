@@ -492,6 +492,7 @@ pub struct Resolutions {
     /// The LDPR_* answer for every claimed symbol, by plugin handle.
     pub values: Vec<(usize, Vec<c_int>)>,
     pub visibility: FxHashMap<Vec<u8>, u8>,
+    pub plugin_definitions: Vec<Vec<u8>>,
 }
 
 /// Answer the plugin's resolution query for every claimed symbol.
@@ -502,6 +503,7 @@ pub fn build_resolutions(
 ) -> Result<Resolutions> {
     let winners = settle(claimed, native, options)?;
     let mut visibility = FxHashMap::default();
+    let mut plugin_definitions = Vec::new();
     for (claim, file) in claimed.iter().enumerate() {
         for (index, symbol) in file.symbols.iter().enumerate() {
             if !options.lld
@@ -511,6 +513,9 @@ pub fn build_resolutions(
                 && !options.comdats.is_some_and(|groups| groups.ir_lost(claim, index))
             {
                 continue;
+            }
+            if !options.lld && winners.get(lookup_name(&symbol.name, false)) == Some(&Winner::Ir(claim, index)) {
+                plugin_definitions.push(symbol.name.clone());
             }
             if symbol.visibility != 0 {
                 let current = visibility.entry(symbol.name.clone()).or_insert(0);
@@ -534,7 +539,7 @@ pub fn build_resolutions(
             (file.handle, values)
         })
         .collect();
-    Ok(Resolutions { values, visibility })
+    Ok(Resolutions { values, visibility, plugin_definitions })
 }
 
 /// `at` is the symbol's (claim, index), and whether its file is excluded.
@@ -586,7 +591,7 @@ fn resolve_one(
                 let exportable = (!excluded || explicit_export)
                     && !matches!(visibility.get(name).copied().unwrap_or(symbol.visibility), 1 | 2)
                     && options.version_script.is_none_or(|script| script.classify(name).is_some());
-                if options.preserve_all
+                if options.preserve_all && options.lld
                     || native.references.contains(lookup)
                     || native.definitions.contains_key(lookup)
                     // LLD treats an explicit export as visible to regular
@@ -597,11 +602,14 @@ fn resolve_one(
                             || options.dynamic_list.is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
                 {
                     LDPR_PREVAILING_DEF
-                } else if exportable
-                    && (native.dynamic.contains(name)
-                        || options.exports_all
-                        || (!options.lld
-                            && options.dynamic_list.is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
+                } else if !options.lld && options.preserve_all
+                    || exportable
+                        && (native.dynamic.contains(name)
+                            || options.exports_all
+                            || (!options.lld
+                                && options
+                                    .dynamic_list
+                                    .is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON))))
                 {
                     LDPR_PREVAILING_DEF_IRONLY_EXP
                 } else {

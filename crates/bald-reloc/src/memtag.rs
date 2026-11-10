@@ -49,7 +49,13 @@ pub fn patch(output: &mut [u8], files: &[FileRef<'_>], resolution: &Resolution<'
                 .relocations
                 .deletions
                 .remap(InputSectionId::new(FileId::from_usize_unchecked(fi), site.section()), relocation.r_offset);
-            let offset = bald_layout_placement::legacy::offset(file, site.section().index(), &section.name, offset)?;
+            let offset = bald_layout_placement::legacy::offset(
+                file,
+                site.section().index(),
+                &section.name,
+                offset,
+                layout.target.lld,
+            )?;
             write(output, section.offset.get() + placed.offset + offset, relocation.r_addend, size)?;
         }
     }

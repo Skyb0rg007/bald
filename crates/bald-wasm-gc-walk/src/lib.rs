@@ -25,8 +25,12 @@ fn push_relocs(queue: &mut Vec<(usize, usize)>, object: &Object<'_>, oi: usize, 
 }
 
 /// Queue an object's constructors and mark its retained segments live.
-fn local_no_strip(s: &Symbol<'_>) -> bool {
-    s.kind != 3 && s.local() && s.flags & 0x80 != 0
+fn local_no_strip(object: &Object<'_>, s: &Symbol<'_>) -> bool {
+    s.kind != 3
+        && s.local()
+        && s.flags & 0x80 != 0
+        // A local export_name never roots its function, including Clang's NO_STRIP.
+        && !(s.kind == 0 && object.exports.iter().any(|&(_, index)| index == s.index))
 }
 
 fn root_file(queue: &mut Vec<(usize, usize)>, live_data: &mut Reachable, object: &Object<'_>, oi: usize) {
@@ -38,7 +42,7 @@ fn root_file(queue: &mut Vec<(usize, usize)>, live_data: &mut Reachable, object:
     // Deliberately honor local NO_STRIP in a live file, unlike wasm-ld, which
     // roots only global symbols. It never makes the file live by itself.
     for (si, s) in object.symbols.iter().enumerate() {
-        if local_no_strip(s) && !object.discarded(s) {
+        if local_no_strip(object, s) && !object.discarded(s) {
             queue.push((oi, si));
         }
     }
@@ -128,7 +132,7 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         let mut export_symbols = Vec::new();
         if !o.exports.is_empty() {
             export_symbols.resize(o.imports.len() + o.functions.len(), ExportSymbol::Empty);
-            for (si, symbol) in o.symbols.iter().enumerate().filter(|(_, s)| s.kind == 0) {
+            for (si, symbol) in o.symbols.iter().enumerate().filter(|(_, s)| s.kind == 0 && !s.local()) {
                 if let Some(slot) = export_symbols.get_mut(symbol.index as usize) {
                     match slot {
                         ExportSymbol::Empty => *slot = ExportSymbol::First(si),
@@ -245,7 +249,9 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         // one of its definitions is live, as in wasm-ld.
         let defer = opts.gc && o.lazy;
         if defer
-            && (!o.constructors.is_empty() || o.data.iter().any(|d| d.retain) || o.symbols.iter().any(local_no_strip))
+            && (!o.constructors.is_empty()
+                || o.data.iter().any(|d| d.retain)
+                || o.symbols.iter().any(|s| local_no_strip(o, s)))
         {
             pending.push(i);
         }

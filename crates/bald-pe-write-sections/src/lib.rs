@@ -14,7 +14,7 @@ pub fn plan_with_security_timed<'a>(
     icf: IcfOptions<'_>,
     discovery: bald_pe_section_discovery::DiscoveryOptions,
     slotted: Option<&rustc_hash::FxHashSet<String>>,
-    call_graph: CallGraphOptions<'_>,
+    (call_graph, entry): (CallGraphOptions<'_>, &str),
     phase: &mut dyn FnMut(&str),
 ) -> Result<SectionPlan<'a>> {
     let total_sections: usize = objects.iter().map(|object| object.sections.len()).sum();
@@ -97,12 +97,29 @@ pub fn plan_with_security_timed<'a>(
         call_graph,
         phase,
     )?;
-    let mut plan = bald_pe_section_placement::place(
+    let mut roots = Vec::new();
+    if discovery.guard_cf {
+        roots.extend(icf.exports.iter().filter(|r| !r.forwarder).map(|r| r.target.as_slice()));
+        roots.push(entry.as_bytes());
+        if icf.export_all {
+            for object in objects {
+                roots.extend(
+                    object
+                        .symbols
+                        .iter()
+                        .filter(|s| s.storage_class == 2 && s.section_number > 0)
+                        .map(|s| object.symbol_name(s))
+                        .filter(|name| icf.filter.allows(&object.name, name)),
+                );
+            }
+        }
+    }
+    let mut plan = bald_pe_section_placement::place_with_roots(
         objects,
         discovered,
         comdat_info,
         folds,
-        discovery.guard_cf,
+        (discovery.guard_cf, &roots),
         match (discovery.lld_link, discovery.mingw_names) {
             (_, true) => DefaultMerges::MinGw,
             (true, false) => DefaultMerges::Msvc,

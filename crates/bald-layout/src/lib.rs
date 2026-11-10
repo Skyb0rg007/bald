@@ -669,7 +669,7 @@ fn prepare_base<'link>(
         output_transaction,
         diagnostics,
         cache,
-        files,
+        objects: (files, dsos),
         resolution,
         core_options: bin_core,
         finish_options: bin_finish,

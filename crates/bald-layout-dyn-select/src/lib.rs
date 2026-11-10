@@ -10,6 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct RefFlags(pub u16);
 impl RefFlags {
     pub const WEAK_CODE_ZERO: u16 = 256;
+    pub const PLT_ADDRESS: u16 = 512;
     pub const DIRECT: u16 = 1;
     pub const GOT: u16 = 2;
     pub const TLS: u16 = 4;

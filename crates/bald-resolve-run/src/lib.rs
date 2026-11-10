@@ -19,6 +19,7 @@ pub struct ResolveInputs<'a, 'link> {
     /// Plain-name version bindings, for folding `foo` into `foo@V`.
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub storage: &'link LinkStorage,
+    pub plugin_definitions: &'a [Vec<u8>],
     pub lazy_definitions: &'a [&'a [u8]],
     pub lazy_default_versions: &'a [&'a [u8]],
     pub files: &'a [FileRef<'link>],
@@ -301,6 +302,7 @@ pub fn resolve_finish<'link>(
 ) -> Result<Resolution<'link>> {
     let ResolveInputs {
         storage,
+        plugin_definitions,
         files,
         discarded,
         dsos,
@@ -577,7 +579,7 @@ pub fn resolve_finish<'link>(
             &globals,
             &file_globals,
             &tls_candidates,
-            symbols.ld_lld,
+            (symbols.ld_lld, plugin_definitions),
             diagnostics,
             &mut errors,
         );

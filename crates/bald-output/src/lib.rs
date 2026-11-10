@@ -259,6 +259,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 values: &layout.symbols.values,
                 tls_vaddr: layout.synthetic.tls.map(|tls| tls.vaddr).unwrap_or(0),
                 pie: layout.image.pie,
+                lld: layout.target.lld,
                 shared: layout.dynamic.shared,
                 gnu_unique: layout.dynamic.gnu_unique,
                 android_relr_tags: layout.dynamic.android_relr_tags,

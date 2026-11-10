@@ -140,6 +140,30 @@ pub fn relaxable_pcala(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> bool 
     relaxable_pair(relas, i, bytes, R_LARCH_PCALA_LO12, is_addi_d)
 }
 
+// A same-input-section displacement only shrinks during relaxation. Bound
+// |S-P| + |A| rather than |S+A-P|: cancellation with A could otherwise
+// turn a smaller symbol gap into a larger displacement. Page rounding at
+// any eventual section base is covered by the conservative PCALA margin.
+fn same_section_got_reaches(s: &Site<'_>) -> bool {
+    let sym = if s.si() < s.cx.obj.first_global {
+        s.si()
+    } else {
+        let Some(global) = s.gidx() else { return false };
+        let Definition::Section(origin) = s.cx.common.resolution.globals[global.index()].def else { return false };
+        if origin.file != s.cx.file {
+            return false;
+        }
+        origin.sym.index()
+    };
+    if s.cx.obj.sym_real_section(sym).is_none_or(|section| section.index() != s.shndx) {
+        return false;
+    }
+    bounded_pcala_gap(s.cx.obj.symbols[sym].st_value, s.rela.r_offset, s.rela.r_addend)
+}
+fn bounded_pcala_gap(symbol: u64, place: u64, addend: i64) -> bool {
+    symbol.abs_diff(place).checked_add(addend.unsigned_abs()).is_some_and(|span| span <= (1 << 31) - 0x1800)
+}
+
 /// Is a symbol's address fixed relative to the code that names it — defined
 /// in this output, in a section, not interposable and not an IFUNC? That is
 /// what lets a GOT load become an address computation. Absolute and
@@ -434,7 +458,8 @@ impl RelocScan for LoongArch<'_> {
                 if s.cx.common.lld
                     && s.interposable().is_none()
                     && pcrel_linktime_const(self.files, obj, s.cx.file, s.cx.common.resolution, None, s.si())
-                    && got_load_low_index(s.relas, s.index, obj.section_bytes(s.shndx)?).is_some() => {}
+                    && got_load_low_index(s.relas, s.index, obj.section_bytes(s.shndx)?).is_some()
+                    && same_section_got_reaches(s) => {}
             R_LARCH_GOT_PCADD_HI20
             | R_LARCH_GOT_PC_HI20
             | R_LARCH_GOT_HI20
@@ -610,4 +635,19 @@ pub fn tls_ie_high_index(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> Opt
     }
     let high = i.checked_sub(if relas.get(i.checked_sub(1)?)?.rtype() == R_LARCH_RELAX { 2 } else { 1 })?;
     (tls_ie_low_index(relas, high, bytes) == Some(i)).then_some(high)
+}
+
+#[cfg(test)]
+mod got_reach_tests {
+    use super::bounded_pcala_gap;
+    #[test]
+    fn input_gap_proof_preserves_margin_and_rejects_cancellation_or_overflow() {
+        assert!(bounded_pcala_gap(0x2000, 0x1000, -16));
+        assert!(bounded_pcala_gap(0x1000, 0x2000, 16));
+        assert!(bounded_pcala_gap((1 << 31) - 0x1800, 0, 0));
+        assert!(!bounded_pcala_gap((1 << 31) - 0x17ff, 0, 0));
+        assert!(!bounded_pcala_gap(1 << 32, 0, -(1 << 32)));
+        assert!(!bounded_pcala_gap(u64::MAX, 0, 1));
+        assert!(!bounded_pcala_gap(0, 0, i64::MIN));
+    }
 }

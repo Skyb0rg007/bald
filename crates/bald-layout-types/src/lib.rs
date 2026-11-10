@@ -212,8 +212,7 @@ const _: [(); std::mem::size_of::<Option<PltSections>>()] = [(); std::mem::size_
 pub enum ImportKind {
     /// A GNU PIE code reference requires a link-time zero for an undefined weak.
     WeakCodeZero,
-    /// Direct code/data reference in an executable: canonical PLT (functions)
-    /// or COPY relocation (data).
+    /// Executable direct reference: canonical PLT for functions, COPY for data.
     Direct,
     /// GOT-mediated reference (GOTPCREL): GLOB_DAT slot.
     Got,
@@ -222,8 +221,7 @@ pub enum ImportKind {
     Tls,
     /// Call via PLT32 in a shared library: PLT entry + JUMP_SLOT.
     PltCall,
-    /// Absolute 64-bit reference to an import in a shared library: a symbolic
-    /// R_X86_64_64 dynamic relocation (no PLT/GOT).
+    /// Absolute imported pointer: a symbolic loader record without a PLT/GOT.
     AbsRef,
     /// A SIZE relocation the loader fills: a symbolic record of its own
     /// type, which needs neither a copy nor a canonical PLT entry.
@@ -236,6 +234,8 @@ pub enum ImportKind {
     /// notext`: Direct, except that a word naming a library's protected
     /// symbol stays a symbolic text relocation (AbsRef alone).
     NotextDirect,
+    /// GNU i386 PC32 uses a local PLT address without publishing it in dynsym.
+    PltAddress,
 }
 
 /// Precomputed loader hashes for one non-null dynamic symbol.

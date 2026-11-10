@@ -286,7 +286,7 @@ pub fn build_dynamic_shape(
             DynamicMetadataState::Enabled(metadata)
         }
     };
-    let address_plts = bald_reloc::canonical_plts(opts.output.arch, dynamic.metadata());
+    let address_plts = bald_layout_dyn_got::address_plts((opts.output.arch, !pic), dynamic.metadata(), &import_flags);
     let base_relative_dynamic = dynamic.metadata().map(|info| BaseRelativeDynamic {
         preemptible: &info.preemptible,
         shared: info.shared,
@@ -300,6 +300,13 @@ pub fn build_dynamic_shape(
         copies: &info.copies,
     });
     finalize_global_flags(files, access.get(), base_relative_dynamic, dynamic.preemptible(), &mut global_flags);
+    bald_layout_dyn_got::keep_fixed_absolute_got(
+        access.get(),
+        &mut global_flags,
+        opts.output.arch,
+        opts.output.lld,
+        relr.enabled,
+    );
     if opts.output.lld
         && opts.output.pie
         && !opts.output.shared

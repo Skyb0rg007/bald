@@ -180,6 +180,8 @@ pub struct DynamicLayout<'a> {
     pub preemptible: &'a GlobalSet,
     pub plt_map: &'a FxHashMap<GlobalId, PltSlotId>,
     pub plt_sec: Option<OutputSectionId>,
+    /// Actual generated loader slot table, independent of script section names.
+    pub plt_got_addr: u64,
     pub plt_header_size: u64,
     pub plt_entry_size: u64,
     /// A loader will run: a library, or an executable with an interpreter.
@@ -336,6 +338,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
                 preemptible: &dynamic.metadata.preemptible,
                 plt_map: &dynamic.metadata.plt_map,
                 plt_sec: dynamic.layout.plt.entries().map(|plt| plt.code),
+                plt_got_addr: dynamic.layout.plt.entries().map_or(0, |plt| layout.sections.outsecs[plt.got].addr),
                 plt_header_size: dynamic.layout.plt.entries().map_or(0, |plt| plt.header_size | u64::from(plt.thumb)),
                 plt_entry_size: dynamic.layout.plt.entries().map_or(0, |plt| plt.entry_size),
                 loader: dynamic.metadata.shared || dynamic.layout.interp_sec.is_some(),

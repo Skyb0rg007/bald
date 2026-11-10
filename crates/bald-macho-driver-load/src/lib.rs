@@ -31,7 +31,7 @@ pub fn load<'link>(
     let paths = resolve_input_paths(input_context, &request)?;
     let target = macho_target_cputype(request.options.arch.as_deref(), &paths);
     let target_cputype = target.0;
-    let loaded = load_resolved_inputs(input_context, &paths, target, request.options.objc_load, diagnostics)?;
+    let mut loaded = load_resolved_inputs(input_context, &paths, target, request.options.objc_load, diagnostics)?;
     let mut duplicate_archives = Vec::new();
     if request.options.warn_duplicate_libraries {
         let mut seen = FxHashSet::default();
@@ -45,6 +45,9 @@ pub fn load<'link>(
                 duplicate_archives.push(path.clone());
             }
         }
+    }
+    if static_output(&request) {
+        loaded.retain(|input| keep_static_input(input, diagnostics));
     }
     let preceding = dylibs_preceding_members(&loaded);
     let mut state = partition_loaded_inputs(loaded);
@@ -659,6 +662,9 @@ fn add_autolinked_libraries<'link>(
             // -force_load_swift_libs: lld loads `-lswift*` archives whole.
             let whole = !framework && request.options.force_load_swift_libs && name.starts_with("swift");
             let loaded = load_resolved_input(input_context, &path, whole, false, target, false, diagnostics)?;
+            if static_output(request) && !keep_static_input(&loaded, diagnostics) {
+                continue;
+            }
             if matches!(&loaded, LoadedInput::Dylib(..)) {
                 dylib_options.insert(path, (!framework, name.to_owned()));
             }
@@ -745,5 +751,17 @@ pub fn attach_signature_reuse(context: &InputContext<'_>, objects: &mut [macho_i
     let reuse = bald_macho_sign_reuse::Reuse::open(context.cache_read()).map(std::sync::Arc::new);
     for object in objects {
         object.signature_reuse = reuse.clone();
+    }
+}
+
+fn static_output(request: &LoadRequest<'_, '_>) -> bool {
+    request.options.static_executable && !request.shared && !request.options.bundle && !request.relocatable
+}
+fn keep_static_input(input: &LoadedInput<'_>, diagnostics: &bald_args_diagnostics::Diagnostics) -> bool {
+    if let LoadedInput::Dylib(path, _, _, _) = input {
+        diagnostics.warn(format_args!("ignoring unexpected dylib {} in static executable", path.display()));
+        false
+    } else {
+        true
     }
 }

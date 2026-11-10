@@ -264,9 +264,12 @@ pub fn replay(
         || !inputs.injected_tails.is_empty()
             && output.addr < *dot
             && !(output.is_nobits() && output.flags & bald_elf_types::SHF_TLS != 0)
+        || !inputs.injected_tails.is_empty()
+            && inputs.lld
+            && output.is_nobits()
+            && output.flags & bald_elf_types::SHF_TLS != 0
         || output.script_index().is_some_and(|command| {
-            script.commands()[command].output().is_some_and(|o| o.subalign.is_some())
-                || script.command_owns_address(command)
+            script.command_owns_address(command)
                 || bald_script_inserts::dot_owns_address(script, command)
                 || !inputs.injected_tails.is_empty() && bald_script_inserts::relative_address(script, command)
         })

@@ -191,7 +191,7 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                 // record whose instruction is gone is dropped.
                 let sec_dels = deletions.section(InputSectionId::from_usize_unchecked(fi, shndx));
                 let legacy =
-                    bald_layout_placement::legacy::Array::for_section(obj, shndx, &outsecs[output_section].name)?;
+                    bald_layout_placement::legacy::Array::for_section(obj, shndx, &outsecs[output_section].name, lld)?;
                 let relas = obj.relas_for(shndx)?;
                 let mut relative_fields = None;
                 let mut ppc64_tls = ppc64_tls::Records::default();

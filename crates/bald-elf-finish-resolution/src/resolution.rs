@@ -177,6 +177,7 @@ pub fn run<'link>(
             mid,
             bald_resolve_run::ResolveInputs {
                 storage: input_context.storage(),
+                plugin_definitions: resolve.lto_ir.map_or(&[], |ir| ir.plugin_definitions.as_slice()),
                 lazy_definitions: resolve.lazy_definitions,
                 lazy_default_versions: resolve.lazy_default_versions,
                 files,
@@ -249,6 +250,9 @@ pub fn run<'link>(
             bald_script_rejected::install_potential(rejected, &mut result);
         } else {
             bald_script_rejected::install(rejected, &mut result);
+            if resolve.symbols.ld_lld {
+                bald_script_rejected::restore_late(&mut result, dsos, resolve.shared && !resolve.relocatable);
+            }
         }
         Ok(result)
     };

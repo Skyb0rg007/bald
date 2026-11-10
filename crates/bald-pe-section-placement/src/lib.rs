@@ -6,8 +6,9 @@ use bald_pe_section_plan::{DefaultMerges, Discovered, SectionPlan};
 use bald_pe_write_plan::{OutSec, Placement, TraditionalImportPlan};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 use rustc_hash::FxHashMap;
-mod guard;
+pub mod guard;
 mod merge;
+pub mod output_order;
 pub fn place<'a>(
     objects: &'a [CoffObject<'a>],
     discovered: Discovered<'a>,
@@ -17,8 +18,20 @@ pub fn place<'a>(
     default_merges: DefaultMerges,
     slotted: Option<&rustc_hash::FxHashSet<String>>,
 ) -> Result<SectionPlan<'a>> {
+    place_with_roots(objects, discovered, comdat_info, folds, (guard_cf, &[]), default_merges, slotted)
+}
+/// Place executable chunks with the additional entry and export CFG roots.
+pub fn place_with_roots<'a>(
+    objects: &'a [CoffObject<'a>],
+    discovered: Discovered<'a>,
+    comdat_info: Vec<Vec<Option<bald_pe_comdat::Comdat<'a>>>>,
+    folds: FxHashMap<InputSectionRef, InputSectionRef>,
+    (guard_cf, roots): (bool, &[&[u8]]),
+    default_merges: DefaultMerges,
+    slotted: Option<&rustc_hash::FxHashSet<String>>,
+) -> Result<SectionPlan<'a>> {
     let aligned = if guard_cf {
-        guard::aligned(objects, &discovered.placements, &comdat_info, &folds)
+        guard::aligned(objects, &discovered.placements, &comdat_info, &folds, roots).0
     } else {
         Default::default()
     };

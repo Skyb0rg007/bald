@@ -266,6 +266,9 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                             output: config.mode,
                             chained: config.chained,
                             arm64e: config.arm64e,
+                            legacy_chained: !bald_macho_core::offset_chained_pointers(
+                                context.policies.emit.commands.platform_version,
+                            ),
                             no_pie: context.policies.emit.commands.header.no_pie,
                         },
                     })

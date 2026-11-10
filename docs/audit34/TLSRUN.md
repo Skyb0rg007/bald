@@ -50,7 +50,7 @@ Tests: `crates/bald/tests/audit34_tlsrun.rs`.
 
 | ID | Title | Category | Offender | Test | Status |
 |---|---|---|---|---|---|
-| A34-TLSRUN-01 | GNU mode LoongArch64 `-shared -Bsymbolic-functions` binds exported thread-locals locally (symbol-less `TLS_DTPMOD64`/`TPREL64`): an executable's interposing definition is ignored by the library (`lt=6/100/100` instead of `6/6/6`). GNU ld 2.44 and LLD 23 keep them symbolic; only GNU ld 2.42 bound them locally | A (wrong thread-local bound) | `crates/bald-layout-dyn-common/src/binding.rs` `preemptible_export_general` (`local_tls` includes `EM_LOONGARCH`) | `a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible` | failing |
+| A34-TLSRUN-01 | GNU mode LoongArch64 `-shared -Bsymbolic-functions` binds exported thread-locals locally (symbol-less `TLS_DTPMOD64`/`TPREL64`): an executable's interposing definition is ignored by the library (`lt=6/100/100` instead of `6/6/6`). GNU ld 2.44 and LLD 23 keep them symbolic; only GNU ld 2.42 bound them locally | A (wrong thread-local bound) | `crates/bald-layout-dyn-common/src/binding.rs` `preemptible_export_general` (`local_tls` includes `EM_LOONGARCH`) | `a34_tlsrun_01_loongarch_gnu_bsymbolic_functions_keeps_exported_tls_preemptible` | fixed (baseline failed; candidate 82588e4b4231 regression passes) |
 
 Notes on A34-TLSRUN-01: `crates/bald/tests/elf_dynamic_round2.rs`
 `gnu_symbolic_tls_binding_follows_backend` asserts the GNU ld 2.42

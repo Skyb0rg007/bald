@@ -269,7 +269,8 @@ fn lld_loongarch_got_load_of_a_far_symbol_stays_a_got_load() {
 /// PLT entry as GNU ld does (or making the entry canonical as LLD does).
 #[test]
 fn gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address() {
-    if !have("llvm-mc") || !Path::new("/lib/ld-linux.so.2").exists() {
+    let loader = std::env::var("BALD_TEST_I386_LOADER").unwrap_or_else(|_| "/lib/ld-linux.so.2".into());
+    if !have("llvm-mc") || !Path::new(&loader).exists() {
         return;
     }
     let dir = scratch("i386-fnptr");
@@ -292,8 +293,15 @@ fn gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address() 
     let out = link(&dir, "ld", &["-m", "elf_i386", "-shared", "-soname", "libf.so"], &[&lib], &so);
     assert_linked(&out, "ld -shared");
     let exe = dir.join("a.out");
-    let out = link(&dir, "ld", &["-m", "elf_i386", "-dynamic-linker", "/lib/ld-linux.so.2"], &[&main, &so], &exe);
+    let out = link(&dir, "ld", &["-m", "elf_i386", "-dynamic-linker", &loader], &[&main, &so], &exe);
     assert_linked(&out, "ld (i386 executable)");
-    let run = Command::new(&exe).env("LD_LIBRARY_PATH", &dir).output().unwrap();
+    let mut command = if let Some(emulator) = std::env::var_os("BALD_TEST_I386_EMULATOR") {
+        let mut command = Command::new(emulator);
+        command.arg(&exe);
+        command
+    } else {
+        Command::new(&exe)
+    };
+    let run = command.env("LD_LIBRARY_PATH", &dir).output().unwrap();
     assert_eq!(run.status.code(), Some(42), "the data word and the PC-relative address of f must agree");
 }

@@ -42,8 +42,13 @@ pub fn write(
             let output = &layout.outsecs[placement.out_sec.output_index()];
             let input_offset =
                 layout.deletions.remap(InputSectionId::new(file_id, site.section()), relocation.r_offset);
-            let input_offset =
-                bald_layout_placement::legacy::offset(object, site.section().index(), &output.name, input_offset)?;
+            let input_offset = bald_layout_placement::legacy::offset(
+                object,
+                site.section().index(),
+                &output.name,
+                input_offset,
+                layout.lld,
+            )?;
             let address = output.addr + placement.offset + input_offset;
             for value in [address, R_X86_64_IRELATIVE as u64, layout.ifuncs.1[slot.index()]] {
                 out[offset..offset + 8].copy_from_slice(&value.to_le_bytes());

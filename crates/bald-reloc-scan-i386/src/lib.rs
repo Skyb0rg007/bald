@@ -258,7 +258,10 @@ impl RelocScan for I386<'_, '_> {
                             out.has_pc_relative_imports = true;
                             out.loader_word(s, g);
                         }
-                        Pc32::Plt => out.call(s),
+                        Pc32::Plt => {
+                            out.call(s);
+                            out.import(g, ImportKind::PltAddress);
+                        }
                         Pc32::Address => out.address_import(g),
                     }
                 } else if s.cx.common.lld

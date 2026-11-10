@@ -10,7 +10,7 @@ use bald_layout_bin_script::splitmix64;
 use bald_layout_merge_types::{LinkOrderTarget, OutputSection, OutputSectionId};
 use bald_layout_placement::{Deletions, Placement};
 use bald_layout_script_types::{OutSecs, ScriptItem, ScriptSecPlan};
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 pub fn sort_init_priority(
@@ -180,6 +180,7 @@ pub fn apply_section_ordering(
 pub fn apply_symbol_order(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     files: &[FileRef],
+    dsos: &[bald_dynamic::SharedObject],
     resolution: &Resolution,
     relocatable: bool,
     scripted: bool,
@@ -194,7 +195,15 @@ pub fn apply_symbol_order(
     incremental: bool,
 ) -> Result<()> {
     if !symbol_order.is_empty() && !relocatable && (!scripted || !plans.is_empty()) {
-        let wanted = symbol_order_sections(diagnostics, files, resolution, lld, symbol_order, folded, warn_missing);
+        let wanted = bald_symbol_order::collect(
+            diagnostics,
+            files,
+            resolution,
+            (lld, dsos, placements),
+            symbol_order,
+            folded,
+            warn_missing,
+        );
         place_ranked(&wanted, plans, files, deletions, &mut placements[..], &mut outsecs.secs, incremental)?;
         if lld && !scripted {
             bald_layout_bin_order::place_arrays(&wanted, files, deletions, placements, &mut outsecs.secs, incremental);
@@ -203,60 +212,6 @@ pub fn apply_symbol_order(
     Ok(())
 }
 
-pub fn symbol_order_sections(
-    diagnostics: &bald_args_diagnostics::Diagnostics,
-    files: &[FileRef],
-    resolution: &Resolution,
-    lld: bool,
-    symbol_order: &[Vec<u8>],
-    folded: &FxHashMap<InputSectionId, InputSectionId>,
-    warn_missing: bool,
-) -> Vec<InputSectionId> {
-    let mut rank: FxHashMap<&[u8], usize> = FxHashMap::default();
-    for (at, name) in symbol_order.iter().enumerate().rev() {
-        if rank.insert(name, at).is_some() && lld {
-            diagnostics.warn(format_args!("duplicate ordered symbol: {}", String::from_utf8_lossy(name)));
-        }
-    }
-    let mut ranked: Vec<(usize, InputSectionId)> = Vec::with_capacity(symbol_order.len());
-    let mut found = vec![false; symbol_order.len()];
-    for (at, name) in symbol_order.iter().enumerate() {
-        if lld && resolution.lookup(name).is_some_and(|g| matches!(g.def, Definition::Common { .. })) {
-            found[at] = true;
-        }
-        if let Some(g) = resolution.lookup(name)
-            && let Definition::Section(r) = g.def
-            && let Some(shndx) = files[r.file.index()].sym_real_section(r.sym.index())
-        {
-            ranked.push((at, InputSectionId::new(r.file, shndx)));
-            found[at] = true;
-        }
-    }
-    for (fi, obj) in files.iter().enumerate() {
-        for (si, sym) in obj.symbols[..obj.first_global].iter().enumerate().skip(1) {
-            if sym.st_name != 0
-                && let Some(&at) = rank.get(obj.sym_name(sym))
-                && let Some(shndx) = obj.sym_real_section(si)
-            {
-                ranked.push((at, InputSectionId::from_usize_unchecked(fi, shndx.index())));
-                found[at] = true;
-            }
-        }
-    }
-    for (_, section) in &mut ranked {
-        *section = folded.get(section).copied().unwrap_or(*section);
-    }
-    ranked.sort_by_key(|&(at, _)| at);
-    let mut seen = FxHashSet::default();
-    let wanted = (ranked.into_iter()).filter_map(|(_, section)| seen.insert(section).then_some(section)).collect();
-    if warn_missing {
-        for (name, _) in symbol_order.iter().zip(&found).filter(|(_, found)| !**found) {
-            diagnostics
-                .warn(format_args!("symbol ordering file: no section defines `{}`", String::from_utf8_lossy(name)));
-        }
-    }
-    wanted
-}
 #[expect(
     clippy::too_many_arguments,
     reason = "call-graph ordering keeps phase state and independent policies explicit"

@@ -156,20 +156,19 @@ impl<'a> BindingPolicy<'a> {
         // ARM binds IFUNCs like functions; other GNU backends have special lookup rules.
         // GNU leaves exported TLS and IFUNC lookup to the loader, including with a dynamic list; DT_SYMBOLIC supplies full symbolic binding.
         if !arm_ifunc && !self.lld && sym_type.is_some_and(|kind| matches!(kind, STT_TLS | STT_GNU_IFUNC)) {
+            let explicit_list = self.dynamic_list.is_some_and(DynamicList::has_explicit_input);
             let local_tls = sym_type == Some(STT_TLS)
                 && files.first().is_some_and(|file| {
-                    matches!(
-                        file.e_machine,
-                        bald_elf_types::EM_PPC
-                            | bald_elf_types::EM_PPC64
-                            | bald_elf_types::EM_LOONGARCH
-                            | bald_elf_types::EM_68K
-                    )
+                    matches!(file.e_machine, bald_elf_types::EM_PPC | bald_elf_types::EM_PPC64 | bald_elf_types::EM_68K)
+                        || file.e_machine == bald_elf_types::EM_LOONGARCH && explicit_list
                 });
             if !local_tls
                 && (sym_type != Some(STT_GNU_IFUNC)
                     || has_plt && !files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_ARM)
-                    || files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_S390))
+                    || files.first().is_some_and(|file| {
+                        file.e_machine == bald_elf_types::EM_S390
+                            || file.e_machine == bald_elf_types::EM_LOONGARCH && !explicit_list
+                    }))
             {
                 return true;
             }

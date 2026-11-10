@@ -238,3 +238,22 @@ pub fn dynamic_list(args: &bald_args_elf::ElfArgs, has_dsos: bool) -> Option<&ba
             || args.layout.dynamic_linker.is_empty()
     })
 }
+
+/// AArch64 GNU ld ignores the x86 dynamic-undefined-weak policy switches.
+pub fn dynamic_undefined_weak(
+    requested: Option<bool>,
+    arch: bald_elf_types::Arch,
+    lld: bool,
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> Option<bool> {
+    if !lld
+        && arch.is_aarch64()
+        && let Some(dynamic) = requested
+    {
+        let keyword = if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" };
+        diagnostics.warn(format_args!("-z {keyword} ignored"));
+        None
+    } else {
+        requested
+    }
+}

@@ -140,3 +140,48 @@ fn gnu_end_after_removed_large_data_sections_of_the_default_script() {
          minimal script), and the program walking `__bss_start`..`_end` must run as GNU ld's does"
     );
 }
+
+/// A run of removed descriptions has separate sizing and live counters.
+/// Named body assignments instantiate the new address; default-script dot
+/// markers do not. A following top-level assignment commits the sizing dot
+/// for the next real output. Compare the whole sequence with GNU directly.
+#[test]
+fn gnu_consecutive_removed_outputs_keep_live_and_sizing_counters_distinct() {
+    if !have("as") || !have("ld") || !have("nm") {
+        eprintln!("skipping: as, ld or nm unavailable");
+        return;
+    }
+    let dir = scratch("removed-counter-runs");
+    std::fs::write(dir.join("input.s"), ".data\n.quad 1\n.bss\n.zero 12\n").unwrap();
+    run_ok(&dir, "as", &["input.s", "-o", "input.o"]);
+    for (body_index, body) in
+        ["*(.b)", "*(.b) . = ALIGN(. != 0 ? 8 : 1);", "*(.b) y = 1;", "*(.b) PROVIDE(y = 1);", "*(.b) y = .;"]
+            .into_iter()
+            .enumerate()
+    {
+        for assignment in [false, true] {
+            let observed = if assignment { "seen = .;" } else { "" };
+            let script = format!(
+                "SECTIONS {{ . = 0x4000; .data : {{ *(.data) }} .bss : {{ *(.bss) }} \
+                 .a 0x9000 : {{ *(.a) }} .b 0xa000 : {{ {body} }} \
+                 {observed} .probe : {{ LONG(1) }} tail = .; }}"
+            );
+            std::fs::write(dir.join("script.ld"), script).unwrap();
+            run_ok(&dir, "ld", &["-e", "0", "-T", "script.ld", "input.o", "-o", "reference"]);
+            let output = Command::new(bald_executable())
+                .current_dir(&dir)
+                .env("BALD_CACHE", "0")
+                .args(["-e", "0", "-T", "script.ld", "input.o", "-o", "candidate"])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            for name in ["seen", "tail"] {
+                assert_eq!(
+                    symbol(&dir, "candidate", name),
+                    symbol(&dir, "reference", name),
+                    "body {body_index}, intervening assignment {assignment}, symbol {name}"
+                );
+            }
+        }
+    }
+}

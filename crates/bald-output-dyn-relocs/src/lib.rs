@@ -463,7 +463,7 @@ fn pie_file_relocations<C: Capture, const TAGGED: bool>(
         let r_offset = layout
             .deletions
             .remap(InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()), relocation.r_offset);
-        let r_offset = legacy::offset(object, section_index, name, r_offset)?;
+        let r_offset = legacy::offset(object, section_index, name, r_offset, layout.lld)?;
         let address = output_section.addr + placement.offset + r_offset;
         let target = InputSymbolId::new(FileId::from_usize_unchecked(file_index), SymbolId::from_u32(relocation.sym()));
         if bald_reloc::base_relative_site(
@@ -756,7 +756,7 @@ fn non_pie_file_symbolic(
                     InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()),
                     relocation.r_offset,
                 );
-                legacy::offset(object, section_index, &output_section.name, offset)?
+                legacy::offset(object, section_index, &output_section.name, offset, layout.lld)?
             } else {
                 relocation.r_offset
             };
@@ -792,7 +792,7 @@ fn non_pie_file_symbolic(
         let r_offset = layout
             .deletions
             .remap(InputSectionId::new(FileId::from_usize_unchecked(file_index), site.section()), relocation.r_offset);
-        let r_offset = legacy::offset(object, section_index, name, r_offset)?;
+        let r_offset = legacy::offset(object, section_index, name, r_offset, layout.lld)?;
         symbolic.push((
             output_section.addr + placement.offset + r_offset,
             global_index.get(),
@@ -866,6 +866,7 @@ fn write_auth_data<'link>(
     ifuncs: bool,
 ) -> Result<()> {
     bald_pauth_data::View {
+        lld: layout.lld,
         ifuncs: (layout.iplt, layout.iplt_resolvers),
         binding: bald_pauth_data::Binding {
             files,

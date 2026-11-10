@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }
+rustc-hash.workspace = true
 bald-reloc-scan = { path = "../bald-reloc-scan" }
 anyhow.workspace = true
 bald-input-types = { path = "../bald-input-types" }

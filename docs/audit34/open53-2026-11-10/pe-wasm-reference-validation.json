@@ -1,0 +1,744 @@
+{
+  "status": "passed",
+  "recorded_utc": "2026-11-10T01:26:50.727924+00:00",
+  "candidate": {
+    "binary": "/tmp/open53-candidate5-debug-bald",
+    "sha256": "82588e4b42314588bdf3d3fa262d39b73a25d3169efa674ad220fdcef61a8a8b",
+    "binary_hash_matches_probe_start_directory_and_end_result": true
+  },
+  "reference": {
+    "binary": "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+    "sha256": "4739514e3484915747c34b35007cd990235cc6b490b2d0525a61ac402ca16af9",
+    "version": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145)",
+    "mode": "Candidate replay against unchanged previously captured LLD23 fixture expectations; fixtures/reference results included in archive."
+  },
+  "campaign": {
+    "distinct_agents": 10,
+    "accounting": "Root-provided Open53 campaign total. This supplementary replay was executed by one assigned worker."
+  },
+  "supplementary_checks": {
+    "binary": "/tmp/open53-candidate5-debug-bald",
+    "binary_sha256": "82588e4b42314588bdf3d3fa262d39b73a25d3169efa674ad220fdcef61a8a8b",
+    "cases": [
+      {
+        "kind": "entry",
+        "mains": [
+          "main",
+          "wmain",
+          "WinMain"
+        ],
+        "options": [],
+        "warnings": [
+          "found main and WinMain; defaulting to /subsystem:console",
+          "found both wmain and main; using latter"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "main",
+          "wmain",
+          "WinMain"
+        ],
+        "options": [
+          "/subsystem:console"
+        ],
+        "warnings": [
+          "found both wmain and main; using latter"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "main",
+          "wmain",
+          "WinMain"
+        ],
+        "options": [
+          "/entry:mainCRTStartup"
+        ],
+        "warnings": [
+          "found main and WinMain; defaulting to /subsystem:console"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "main",
+          "wmain",
+          "WinMain"
+        ],
+        "options": [
+          "/subsystem:windows"
+        ],
+        "warnings": [],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "wmain",
+          "WinMain"
+        ],
+        "options": [],
+        "warnings": [
+          "found wmain and WinMain; defaulting to /subsystem:console"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "wmain",
+          "WinMain"
+        ],
+        "options": [
+          "/subsystem:console"
+        ],
+        "warnings": [],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "wmain",
+          "WinMain"
+        ],
+        "options": [
+          "/entry:mainCRTStartup"
+        ],
+        "warnings": [
+          "found wmain and WinMain; defaulting to /subsystem:console"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "wmain",
+          "WinMain"
+        ],
+        "options": [
+          "/subsystem:windows"
+        ],
+        "warnings": [],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "main",
+          "wWinMain"
+        ],
+        "options": [],
+        "warnings": [
+          "found main and wWinMain; defaulting to /subsystem:console"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "main",
+          "wWinMain"
+        ],
+        "options": [
+          "/subsystem:console"
+        ],
+        "warnings": [],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "main",
+          "wWinMain"
+        ],
+        "options": [
+          "/entry:mainCRTStartup"
+        ],
+        "warnings": [
+          "found main and wWinMain; defaulting to /subsystem:console"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "main",
+          "wWinMain"
+        ],
+        "options": [
+          "/subsystem:windows"
+        ],
+        "warnings": [],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "WinMain",
+          "wWinMain"
+        ],
+        "options": [],
+        "warnings": [
+          "found both wWinMain and WinMain; using latter"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "WinMain",
+          "wWinMain"
+        ],
+        "options": [
+          "/subsystem:console"
+        ],
+        "warnings": [],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "WinMain",
+          "wWinMain"
+        ],
+        "options": [
+          "/entry:mainCRTStartup"
+        ],
+        "warnings": [],
+        "passed": true
+      },
+      {
+        "kind": "entry",
+        "mains": [
+          "WinMain",
+          "wWinMain"
+        ],
+        "options": [
+          "/subsystem:windows"
+        ],
+        "warnings": [
+          "found both wWinMain and WinMain; using latter"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "CFG mixed-thunk alignment",
+        "input": "one",
+        "guard_cf": false,
+        "branch_targets": [
+          "14000100c",
+          "140001018"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "CFG mixed-thunk alignment",
+        "input": "one",
+        "guard_cf": true,
+        "branch_targets": [
+          "140001010",
+          "14000101c"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "CFG mixed-thunk alignment",
+        "input": "both",
+        "guard_cf": false,
+        "branch_targets": [
+          "14000100c",
+          "140001018"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "CFG mixed-thunk alignment",
+        "input": "both",
+        "guard_cf": true,
+        "branch_targets": [
+          "140001010",
+          "140001020"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "CFG mixed-thunk alignment",
+        "input": "none",
+        "guard_cf": false,
+        "branch_targets": [
+          "14000100c",
+          "140001018"
+        ],
+        "passed": true
+      },
+      {
+        "kind": "CFG mixed-thunk alignment",
+        "input": "none",
+        "guard_cf": true,
+        "branch_targets": [
+          "14000100c",
+          "140001018"
+        ],
+        "passed": true
+      }
+    ],
+    "passed": 22,
+    "failed": 0,
+    "boundary": "16 exact LLD23 CRT inference-warning cases; six mixed address-taken/direct import-thunk start-address cases. Original fixtures and reference rows unchanged. No instruction-performance or complete-image parity claim."
+  },
+  "primary_four_results": [
+    {
+      "id": "A34-PEARM64-06",
+      "suite": "audit34_pearm64",
+      "method": "a34_pearm64_06_cfg_aligns_entry_exports_and_thunks",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.16188627300289227,
+      "command": [
+        "/tmp/open53-candidate5-harness-bin/audit34_pearm64",
+        "a34_pearm64_06_cfg_aligns_entry_exports_and_thunks",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-candidate5-results/A34-PEARM64-06-a34_pearm64_06_cfg_aligns_entry_exports_and_thunks.log",
+      "log_sha256": "7ee7fd1636dc809f47386717cbb9d477a382821a13b3b747031e31a898fbb456",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-PEARM64-13",
+      "suite": "audit34_pearm64",
+      "method": "a34_pearm64_13_ambiguous_mains_warn",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.09962305099907098,
+      "command": [
+        "/tmp/open53-candidate5-harness-bin/audit34_pearm64",
+        "a34_pearm64_13_ambiguous_mains_warn",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-candidate5-results/A34-PEARM64-13-a34_pearm64_13_ambiguous_mains_warn.log",
+      "log_sha256": "69af46f43ec145a3529aa706787f32a7b588297f2f99a32f374a24de3ea768e7",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-PERUN-01",
+      "suite": "audit34_perun",
+      "method": "gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 4.174604335996264,
+      "command": [
+        "/tmp/open53-candidate5-harness-bin/audit34_perun",
+        "gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-candidate5-results/A34-PERUN-01-gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping.log",
+      "log_sha256": "9c6ee76eb17e03f77b994d172dd08c9525f93fd93ec41ffa48427d67d44bdb92",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-WASMFEAT-01",
+      "suite": "audit34_wasmfeat",
+      "method": "lld_local_export_name_is_not_exported",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.15266087900090497,
+      "command": [
+        "/tmp/open53-candidate5-harness-bin/audit34_wasmfeat",
+        "lld_local_export_name_is_not_exported",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/open53-candidate5-results/A34-WASMFEAT-01-lld_local_export_name_is_not_exported.log",
+      "log_sha256": "15c81305b4a8b332f3da4185886670a621187d0766e39e22d0a4131183ecf228",
+      "explicit_skip_notices": []
+    }
+  ],
+  "root_primary_packet": {
+    "path": "/tmp/open53-candidate5-results/summary.json",
+    "sha256": "e6212b4192db83ee6f12b8260700cc850aec2bb4683d75406589b8fcd0d6127b",
+    "methods_passed": 54,
+    "methods_total": 54,
+    "binary_and_artifact_guards": true,
+    "boundary": "Root-owned primary run; 54 methods are not 54 distinct selected bugs."
+  },
+  "governance": {
+    "first_party_crates": 1162,
+    "crate_size": "passed",
+    "path_attributes": "passed",
+    "wildcard_imports": "passed",
+    "owned_rustfmt_files": 15,
+    "owned_rustfmt": "passed",
+    "owned_crate_src_lines": {
+      "bald-pe-directory-merge": 385,
+      "bald-pe-driver-entry": 200,
+      "bald-pe-driver-load": 982,
+      "bald-pe-image-layout": 908,
+      "bald-pe-section-placement": 677,
+      "bald-pe-write-headers": 771,
+      "bald-pe-write-image": 223,
+      "bald-pe-write-prepare": 934,
+      "bald-pe-write-sections": 136,
+      "bald-wasm-gc-walk": 546
+    },
+    "scope": "Checks observe current working-tree sources. Root owns central Cargo tests/Clippy and final source qualification."
+  },
+  "owned_source_sha256": {
+    "crates/bald-pe-driver-entry/src/lib.rs": "785023d386609821b0a741e76842a153b8d109b40b164abe38e4c5bb40e8f5c3",
+    "crates/bald-pe-driver-load/src/lib.rs": "65663592b046f12fd06126f0fecea946fbc3028e5c447310f640e00c70841c69",
+    "crates/bald-pe-image-layout/src/layout.rs": "dfa81888a7e49b5dbdf39aaa522defef5934aa3a93b3133416ab86cc8d1a9b9a",
+    "crates/bald-pe-write-headers/src/lib.rs": "8f04e6c8ee8f07a2eaea787cbc15874389e51cb3be2d6c71df543f35fc64f791",
+    "crates/bald-wasm-gc-walk/src/lib.rs": "fbc4826f55414256b5199f90c1ff0af53d28cdb9ecc48fd7fe35668bb91b71e1",
+    "crates/bald-pe-section-placement/src/lib.rs": "9ae05450488dd4ee081ac654fbe28c0eb9305522e2a0159c5e702f0de5eb79e8",
+    "crates/bald-pe-section-placement/src/guard.rs": "1f7ae4d5b60b38482021a1f1de6807c7767a8be8b79ae05a0ebb3321ada1ca3c",
+    "crates/bald-pe-section-placement/src/output_order.rs": "7ab6466c853ddde242f503235bbad5e8d0802d5cd9c544aae3478236354038e0",
+    "crates/bald-pe-write-sections/src/lib.rs": "7972c383f1ac3596e7e781bcccd7c84d06009093348a27e087823ee9b51a6492",
+    "crates/bald-pe-write-prepare/Cargo.toml": "6852ba89c8b1061d713cde2f1b6486cc7fbab4dde27a3b9479b59d79f85a023c",
+    "crates/bald-pe-write-prepare/src/lib.rs": "89e4273492411d95ef2e876e7cd1b674db7e1b755208f7a65a9a7c018de7c839",
+    "crates/bald-pe-write-prepare/src/synthetics.rs": "99e51105bafcc6db539b4de7d19e93630305510202e1c47ece95cabc88c4841f",
+    "crates/bald-pe-image-layout/src/symbols.rs": "d38d75210394b1e86a21fdf348ae7e80c6e5ae5519c20ea1f441529d1fd626e2",
+    "crates/bald-pe-write-image/src/lib.rs": "8ec743978262fb2155ef27a349ea338571f27044c0f2aa3fda9940c142c306e6",
+    "crates/bald-pe-directory-merge/tests/equivalence.rs": "29b45cbee7bc58ed457642e76c4e03fd80b6f86d1eedd695b1b7d181a9ec0564",
+    "crates/bald-pe-directory-merge/benches/merge.rs": "dfd56a9c0fb16de0d7ab766c52749ba939dbd34b9cb292f171574880216fdb64"
+  },
+  "workspace_head_at_evidence": "5a14812f26e2a4d3d88320c5a63d2d3efbda37a4",
+  "boundary": "Supplementary functional evidence bound to immutable candidate5 binary and recorded PE/Wasm source digests. No frozen production-commit or instruction-performance acceptance is inferred. Existing assertions and the original pe-cfg256 byte-equality oracle remain unchanged; CFG aligns containing chunks, not every interior function label. These checks do not enlarge selected bug counts.",
+  "archive": {
+    "path": "pe-wasm-reference-logs.tar.gz",
+    "sha256": "50049c80d12a318bc85788c3d87fce1d2ef19ad77ba9614ff64986a8b30c822f",
+    "files": [
+      {
+        "path": "evidence-writer.py",
+        "bytes": 6110,
+        "sha256": "3d2032bad165202765bab59116c0c7471b568efd7314df570b5396311219cf01"
+      },
+      {
+        "path": "fixtures/WinMain-wWinMain.obj",
+        "bytes": 419,
+        "sha256": "7656c97f53e7bbc309cca80b49c21d0304e907c15603b31636294a8ec987aec2"
+      },
+      {
+        "path": "fixtures/WinMain-wWinMain.s",
+        "bytes": 248,
+        "sha256": "740802dfb125ef98b7e8b43fb5adcc0874fc7e6fe4182f45450176106dc84ad5"
+      },
+      {
+        "path": "fixtures/both.obj",
+        "bytes": 440,
+        "sha256": "a10c03cd8d8cf169526c12e04a5dffb39d990432b058630ee6210b0598767bab"
+      },
+      {
+        "path": "fixtures/both.s",
+        "bytes": 169,
+        "sha256": "eac96dd4e1f28817140d35a6014e185b829cc68a3f1d2f664b6d8369cc7f4000"
+      },
+      {
+        "path": "fixtures/bothFalse.exe",
+        "bytes": 2048,
+        "sha256": "eebcbaa29318e1e4b3bcb79451a0a0f669d05876e07dd749403687e263124976"
+      },
+      {
+        "path": "fixtures/bothTrue.exe",
+        "bytes": 2048,
+        "sha256": "810a4df5235c30b6932a3b6ef587e91a0641b13a64c30e3b948d21bd232d0a92"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/0.exe",
+        "bytes": 1024,
+        "sha256": "1b9cb7100085cee52c6c8be89e201cabae3827aa8234c38e1324c44597a6ced4"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/1.exe",
+        "bytes": 1024,
+        "sha256": "1b9cb7100085cee52c6c8be89e201cabae3827aa8234c38e1324c44597a6ced4"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/10.exe",
+        "bytes": 1024,
+        "sha256": "ca0c4a144404cb369116215bf35b50c0c41f776541b862079a564b0c99d1e013"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/11.exe",
+        "bytes": 1024,
+        "sha256": "c51283e0a0fe2b0c7a07f37982d0e4930f095e888b3525ac8b16349f8f7b8cf1"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/12.exe",
+        "bytes": 1024,
+        "sha256": "93b2bbffd8435564fffc8a391a49a942478653f4aab261f3a3007774b46ee8e6"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/13.exe",
+        "bytes": 1024,
+        "sha256": "ca0c4a144404cb369116215bf35b50c0c41f776541b862079a564b0c99d1e013"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/14.exe",
+        "bytes": 1024,
+        "sha256": "b2083dfeeb8344652f70f4c9b84a03401f300541cda416b43fd48d1e8971894d"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/15.exe",
+        "bytes": 1024,
+        "sha256": "93b2bbffd8435564fffc8a391a49a942478653f4aab261f3a3007774b46ee8e6"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/2.exe",
+        "bytes": 1024,
+        "sha256": "1b9cb7100085cee52c6c8be89e201cabae3827aa8234c38e1324c44597a6ced4"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/3.exe",
+        "bytes": 1024,
+        "sha256": "0539352848b4598211e20a15070319669edc629af3dbd97db8766851a60f1532"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/4.exe",
+        "bytes": 1024,
+        "sha256": "20af285cb763de6d98d870618f2803c370073959d43baf0d9abe628d1b4f449f"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/5.exe",
+        "bytes": 1024,
+        "sha256": "20af285cb763de6d98d870618f2803c370073959d43baf0d9abe628d1b4f449f"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/6.exe",
+        "bytes": 1024,
+        "sha256": "ca0c4a144404cb369116215bf35b50c0c41f776541b862079a564b0c99d1e013"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/7.exe",
+        "bytes": 1024,
+        "sha256": "93b2bbffd8435564fffc8a391a49a942478653f4aab261f3a3007774b46ee8e6"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/8.exe",
+        "bytes": 1024,
+        "sha256": "ca0c4a144404cb369116215bf35b50c0c41f776541b862079a564b0c99d1e013"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/9.exe",
+        "bytes": 1024,
+        "sha256": "ca0c4a144404cb369116215bf35b50c0c41f776541b862079a564b0c99d1e013"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/bothFalse.exe",
+        "bytes": 2048,
+        "sha256": "a15423a0a6ef67af6aa44fd5178743a49ace263498c0db96e4e72fe669ec71fd"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/bothTrue.exe",
+        "bytes": 2048,
+        "sha256": "58b062ec9a155dd56995ee996eff1a588f7f5466d82545bdc561879c91f4d4e5"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/noneFalse.exe",
+        "bytes": 2048,
+        "sha256": "a15423a0a6ef67af6aa44fd5178743a49ace263498c0db96e4e72fe669ec71fd"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/noneTrue.exe",
+        "bytes": 2048,
+        "sha256": "a2a6edc0dd5e63fac0bef60974aa9151909734a5ffcb23addf657e904508893e"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/oneFalse.exe",
+        "bytes": 2048,
+        "sha256": "a15423a0a6ef67af6aa44fd5178743a49ace263498c0db96e4e72fe669ec71fd"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/oneTrue.exe",
+        "bytes": 2048,
+        "sha256": "b5f413e7df48c022bb0c91d8cabf7b6fbfcde9939f01fc9507488cbb35811162"
+      },
+      {
+        "path": "fixtures/candidate-82588e4b4231/results.json",
+        "bytes": 5399,
+        "sha256": "33eef8510988a478fe03c40b805cb820ce82176e4fe5ee571812a075e09279fa"
+      },
+      {
+        "path": "fixtures/cfg-thunk-results.json",
+        "bytes": 3715,
+        "sha256": "2315f35887b4176314a454305507e0bf87e8c33501fa15a89fd0737f64b6bbd4"
+      },
+      {
+        "path": "fixtures/d.def",
+        "bytes": 32,
+        "sha256": "734dd093d6e1fb7af693419a4de329fc36e10554b39888b0965986ce7b5efb45"
+      },
+      {
+        "path": "fixtures/d.lib",
+        "bytes": 1400,
+        "sha256": "77902b9f1c7239f9967489fe96da436750db30331b42331359dda6dab91d9a54"
+      },
+      {
+        "path": "fixtures/entry-results.json",
+        "bytes": 2961,
+        "sha256": "9c4231fceae2a5a83499abb7fce5622f0af1cf453894ad1ac90ad3e2fb3e6f9e"
+      },
+      {
+        "path": "fixtures/main-wWinMain.obj",
+        "bytes": 419,
+        "sha256": "7dd3dd1d49aed3074cca3972944c5bfddafd3c57565a6be7932ce172dd379475"
+      },
+      {
+        "path": "fixtures/main-wWinMain.s",
+        "bytes": 242,
+        "sha256": "3869c6627920b5e5e328dfbd9d1d04805d54d6f988432c202765ea9530b8e6c2"
+      },
+      {
+        "path": "fixtures/main-wmain-WinMain.obj",
+        "bytes": 441,
+        "sha256": "3fcb7b9500e695defe77bf30672798b3eccd6485b37279b9c0c8db5724705307"
+      },
+      {
+        "path": "fixtures/main-wmain-WinMain.s",
+        "bytes": 264,
+        "sha256": "c47202ea24cf6ae0b8309a259d61a6f2145df120826c9894795e4419bfe76b35"
+      },
+      {
+        "path": "fixtures/none.obj",
+        "bytes": 432,
+        "sha256": "fa18c94d841004beceee032c71ba32fb49c70e22d41d8beea809f30fc49d533b"
+      },
+      {
+        "path": "fixtures/none.s",
+        "bytes": 144,
+        "sha256": "1c6ea20eada68bbd509e375302fc548b0a0e278019903b8a29b1591547bcd843"
+      },
+      {
+        "path": "fixtures/noneFalse.exe",
+        "bytes": 2048,
+        "sha256": "eebcbaa29318e1e4b3bcb79451a0a0f669d05876e07dd749403687e263124976"
+      },
+      {
+        "path": "fixtures/noneTrue.exe",
+        "bytes": 2048,
+        "sha256": "74028a497184c389f8a98900779ad5fc54a82441d3383441b5543c93e9ae67ec"
+      },
+      {
+        "path": "fixtures/one.obj",
+        "bytes": 436,
+        "sha256": "84b01aebd14c8ce848442734d3f1e9b51993a729c991c2eff3be271df9864882"
+      },
+      {
+        "path": "fixtures/one.s",
+        "bytes": 156,
+        "sha256": "ce883ef5f944067fed29d6b1c3eb87ed6914447e85f9cfc4676a8d573214ccf3"
+      },
+      {
+        "path": "fixtures/oneFalse.exe",
+        "bytes": 2048,
+        "sha256": "eebcbaa29318e1e4b3bcb79451a0a0f669d05876e07dd749403687e263124976"
+      },
+      {
+        "path": "fixtures/oneTrue.exe",
+        "bytes": 2048,
+        "sha256": "adc3d3edde9f1e56f04fa21170604fbcebd05f448af8b39cb22085cfbe34deb5"
+      },
+      {
+        "path": "fixtures/original-pe-cfg256-reference.json",
+        "bytes": 2549,
+        "sha256": "a4e2e394cb1d7f57aaa53a97ad3a235639caf5d4dadda0bc810f4be171140e1a"
+      },
+      {
+        "path": "fixtures/original-pe-cfg256.dll",
+        "bytes": 7680,
+        "sha256": "ad61fb25489c672f63a33b1141ecdb62e8dc784c22415f6920742fcfd54c6dd5"
+      },
+      {
+        "path": "fixtures/original-pe-cfg256.lib",
+        "bytes": 40816,
+        "sha256": "9ff9e4d8df692d164a6628b711854bb2cd2b0df6fae68ab5abb81fea201f4140"
+      },
+      {
+        "path": "fixtures/original-pe-functions256.dll",
+        "bytes": 6656,
+        "sha256": "3783c1a9d65129b65b455d4631ad4b43c85561b4091448db953320897fb22947"
+      },
+      {
+        "path": "fixtures/original-pe-functions256.lib",
+        "bytes": 42406,
+        "sha256": "83ffed9f7c9cb57b2c05203f8066279ad10bab6c7ced778c80ae1b791f5714fe"
+      },
+      {
+        "path": "fixtures/probe.exe",
+        "bytes": 1024,
+        "sha256": "cbd6eb9c162f92c14d584c865a7efd9442415f0be8ac483422ae8f8b544bab71"
+      },
+      {
+        "path": "fixtures/wmain-WinMain.obj",
+        "bytes": 419,
+        "sha256": "23f42198c4c6bb79afd7d08290c08c81304067853cc46679783c148fe2d810f3"
+      },
+      {
+        "path": "fixtures/wmain-WinMain.s",
+        "bytes": 242,
+        "sha256": "796a28f3c391b94ffb229cacec7d0c5072f9165d7fe2174deb8d849d35f1e9cf"
+      },
+      {
+        "path": "governance/crate-size.log",
+        "bytes": 41,
+        "sha256": "eeb731d2adb2981cf7315468efb79577a2b2e6bbdc58cb70e5f07edbae2e61d4"
+      },
+      {
+        "path": "governance/format.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "governance/path-attributes.log",
+        "bytes": 20,
+        "sha256": "8708b1f2d21d80cf2435bed54e523b54a0412ca5acc1d2f6860fb7b4468e104b"
+      },
+      {
+        "path": "governance/wildcards.log",
+        "bytes": 21,
+        "sha256": "9282024d548a4f52a9aaa10d96e4a55e3834aa5b0aa7e7dbbe14fb06b2aa642d"
+      },
+      {
+        "path": "owned-files.json",
+        "bytes": 990,
+        "sha256": "76de88adb42100a7517704e5441a831aadcca8398958a1bfc8d868d2e9077fd4"
+      },
+      {
+        "path": "primary/A34-PEARM64-06-a34_pearm64_06_cfg_aligns_entry_exports_and_thunks.log",
+        "bytes": 254,
+        "sha256": "7ee7fd1636dc809f47386717cbb9d477a382821a13b3b747031e31a898fbb456"
+      },
+      {
+        "path": "primary/A34-PEARM64-13-a34_pearm64_13_ambiguous_mains_warn.log",
+        "bytes": 224,
+        "sha256": "69af46f43ec145a3529aa706787f32a7b588297f2f99a32f374a24de3ea768e7"
+      },
+      {
+        "path": "primary/A34-PERUN-01-gnu_pe_sub_page_alignment_bss_header_keeps_flat_mapping.log",
+        "bytes": 264,
+        "sha256": "9c6ee76eb17e03f77b994d172dd08c9525f93fd93ec41ffa48427d67d44bdb92"
+      },
+      {
+        "path": "primary/A34-WASMFEAT-01-lld_local_export_name_is_not_exported.log",
+        "bytes": 228,
+        "sha256": "15c81305b4a8b332f3da4185886670a621187d0766e39e22d0a4131183ecf228"
+      },
+      {
+        "path": "runner.py",
+        "bytes": 2155,
+        "sha256": "4beee61982047dc2e7daff160cc987d32af3922dc7540ec7fc33a7447d1a8b38"
+      }
+    ]
+  }
+}

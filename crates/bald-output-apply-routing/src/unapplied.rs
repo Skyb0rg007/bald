@@ -48,7 +48,7 @@ fn clear<const SPARC: bool, const M68K: bool>(
         let offset = deleted.map_or(rela.r_offset, |deleted| deleted.remap(rela.r_offset));
         let address = output.addr
             + placement.offset
-            + bald_layout_placement::legacy::offset(obj, section.index(), &output.name, offset)?;
+            + bald_layout_placement::legacy::offset(obj, section.index(), &output.name, offset, layout.lld)?;
         let target = bald_input_types::InputSymbolId::new(file, bald_input_types::SymbolId::from_u32(rela.sym()));
         let recorded = if unapplied.apply_relative {
             !bald_reloc::base_relative_target_cached(obj, resolution, layout.global_flags, target)

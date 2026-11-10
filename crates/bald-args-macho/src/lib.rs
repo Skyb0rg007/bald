@@ -124,8 +124,8 @@ pub struct MachoArgs {
     pub umbrella: Option<String>,
     /// `-no_uuid`: leave out LC_UUID.
     pub no_uuid: bool,
-    /// `-no_function_starts`: leave out LC_FUNCTION_STARTS.
-    pub no_function_starts: bool,
+    /// Explicit LC_FUNCTION_STARTS policy; None uses the output-kind default.
+    pub no_function_starts: Option<bool>,
     pub keep_icf_stabs: bool,
     pub encryptable: Option<bool>,
     /// `-U`: names left for dyld to find by flat lookup if nothing defines
@@ -155,6 +155,8 @@ pub struct MachoArgs {
     pub pagezero_size: Option<u64>,
     /// `-source_version`, packed as LC_SOURCE_VERSION holds it.
     pub source_version: u64,
+    pub source_version_command: Option<bool>,
+    pub version_load_command: bool,
     /// Set by `-arch`, `-platform_version` or `-macos_version_min`: the
     /// command line is ld64's, so an unknown single-dash option is an error
     /// rather than a GNU option with a joined value.
@@ -163,8 +165,8 @@ pub struct MachoArgs {
     pub no_pie: bool,
     /// `-data_const` / `-no_data_const`, when given.
     pub data_const: Option<bool>,
-    /// `-no_data_in_code_info`: no LC_DATA_IN_CODE.
-    pub no_data_in_code: bool,
+    /// Explicit LC_DATA_IN_CODE policy; None uses the output-kind default.
+    pub no_data_in_code: Option<bool>,
     /// `-Z`: no default library or framework search directories.
     pub no_default_search: bool,
     /// `-dyld_env NAME=VALUE`: LC_DYLD_ENVIRONMENT, executables only.
@@ -292,7 +294,7 @@ impl Default for MachoArgs {
             stack_size: None,
             umbrella: None,
             no_uuid: false,
-            no_function_starts: false,
+            no_function_starts: None,
             keep_icf_stabs: false,
             encryptable: None,
             dynamic_lookup: Vec::new(),
@@ -308,10 +310,12 @@ impl Default for MachoArgs {
             no_compact_unwind: false,
             pagezero_size: None,
             source_version: 0,
+            source_version_command: None,
+            version_load_command: false,
             ld64_syntax: false,
             no_pie: false,
             data_const: None,
-            no_data_in_code: false,
+            no_data_in_code: None,
             no_default_search: false,
             dyld_env: Vec::new(),
             section_renames: Vec::new(),
@@ -559,6 +563,13 @@ impl MachoArgs {
         if self.syslibroot.last().is_some_and(|root| root == std::path::Path::new("/")) {
             self.syslibroot.clear();
         }
+        if self.legacy_platform_version
+            && self.sdk_version.is_none()
+            && self.platform_version.0 != 6
+            && let Some(version) = self.syslibroot.first().and_then(|root| sdk_from_root(root))
+        {
+            self.platform_version.2 = version;
+        }
     }
     pub fn export_patterns(&self) -> impl Iterator<Item = &BytePattern> {
         self.exported_symbols.iter().flatten().chain(self.reexported_symbols.iter().flatten())
@@ -608,8 +619,22 @@ impl MachoArgs {
         } else {
             anyhow::bail!("zippered outputs are supported only for macos and mac-catalyst");
         }
+        if self.platform_variant.is_some() && self.sdk_version.is_some() {
+            anyhow::bail!("-sdk_version may not be used for zippered binaries");
+        }
         self.explicit_platform_version = true;
         self.legacy_platform_version = false;
         Ok(())
     }
+}
+
+fn sdk_from_root(root: &std::path::Path) -> Option<u32> {
+    let name = root.file_name()?.to_str()?;
+    let end = name.rfind(|c: char| c.is_ascii_digit())? + 1;
+    let start = name[..end].rfind(|c: char| !c.is_ascii_digit() && c != '.').map_or(0, |at| at + 1);
+    let mut parts = name[start..end].split('.');
+    let major = parts.next()?.parse::<u32>().ok().filter(|&n| n <= 0xffff)?;
+    let minor = parts.next().unwrap_or("0").parse::<u32>().ok().filter(|&n| n <= 0xff)?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok().filter(|&n| n <= 0xff)?;
+    parts.next().is_none().then_some((major << 16) | (minor << 8) | patch)
 }

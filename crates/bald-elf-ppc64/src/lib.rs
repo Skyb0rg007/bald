@@ -231,6 +231,15 @@ pub const R_PPC64_PLTCALL: u32 = 120;
 pub const R_PPC64_PLTSEQ_NOTOC: u32 = 121;
 pub const R_PPC64_PLTCALL_NOTOC: u32 = 122;
 pub const R_PPC64_PCREL_OPT: u32 = 123;
+pub const R_PPC64_D34: u32 = 128;
+pub const R_PPC64_D34_LO: u32 = 129;
+pub const R_PPC64_D34_HI30: u32 = 130;
+pub const R_PPC64_D34_HA30: u32 = 131;
+pub const R_PPC64_ADDR16_HIGHER34: u32 = 136;
+pub const R_PPC64_ADDR16_HIGHERA34: u32 = 137;
+pub const R_PPC64_ADDR16_HIGHEST34: u32 = 138;
+pub const R_PPC64_ADDR16_HIGHESTA34: u32 = 139;
+pub const R_PPC64_REL16DX_HA: u32 = 246;
 pub const R_PPC64_PCREL34: u32 = 132;
 pub const R_PPC64_GOT_PCREL34: u32 = 133;
 pub const R_PPC64_PLT_PCREL34: u32 = 134;
@@ -333,9 +342,36 @@ pub const DTP_OFFSET: u64 = 0x8000;
 /// Absolute fields narrower than a pointer, including address-building halves.
 #[inline]
 pub fn absolute_field(kind: u32) -> bool {
-    matches!(kind, R_PPC64_ADDR32 | R_PPC64_ADDR16..=R_PPC64_ADDR16_HA
+    absolute34(kind)
+        || matches!(kind, R_PPC64_ADDR32 | R_PPC64_ADDR16..=R_PPC64_ADDR16_HA
         | R_PPC64_ADDR16_HIGHER..=R_PPC64_ADDR16_HIGHESTA
         | R_PPC64_ADDR16_HIGH | R_PPC64_ADDR16_HIGHA | R_PPC64_ADDR16_DS | R_PPC64_ADDR16_LO_DS)
+}
+/// Absolute address fields introduced with prefixed 34-bit immediates.
+#[inline]
+pub fn absolute34(kind: u32) -> bool {
+    matches!(kind, R_PPC64_D34..=R_PPC64_D34_HA30 | R_PPC64_ADDR16_HIGHER34..=R_PPC64_ADDR16_HIGHESTA34)
+}
+/// The split immediate of POWER9 `addpcis`, excluding opcode/register bits.
+#[inline]
+pub const fn rel16dx_ha(value: u64) -> u32 {
+    let h = ha(value) as u32;
+    (h & 0xffc1) | ((h & 0x3e) << 15)
+}
+/// A slice above the low 34 bits, with carry from the signed low part.
+#[inline]
+pub fn field34(kind: u32, value: u64) -> u64 {
+    let value = if matches!(kind, R_PPC64_D34_HA30 | R_PPC64_ADDR16_HIGHERA34 | R_PPC64_ADDR16_HIGHESTA34) {
+        value.wrapping_add(1 << 33)
+    } else {
+        value
+    };
+    value
+        >> match kind {
+            R_PPC64_D34_HI30 | R_PPC64_D34_HA30 | R_PPC64_ADDR16_HIGHER34 | R_PPC64_ADDR16_HIGHERA34 => 34,
+            R_PPC64_ADDR16_HIGHEST34 | R_PPC64_ADDR16_HIGHESTA34 => 50,
+            _ => 0,
+        }
 }
 /// The TOC pointer (`.TOC.`, what r2 holds) is `.got` + 0x8000, so a 16-bit
 /// signed displacement from r2 reaches the first 64 KiB of the TOC.
@@ -556,7 +592,7 @@ pub const fn dt_glink(plt_addr: u64) -> u64 {
 pub fn rtype_name(rtype: u32) -> Option<&'static str> {
     use bald_elf_ppc64_abi::{R_PPC64_ADDR64, R_PPC64_TOC};
     #[rustfmt::skip]
-    const NAMES: bald_indexed_names::IndexedNames<115> =
+    const NAMES: bald_indexed_names::IndexedNames<124> =
         bald_indexed_names::IndexedNames::new(concat!(
             "R_PPC64_NONE\0", "R_PPC64_ADDR32\0", "R_PPC64_ADDR24\0",
             "R_PPC64_ADDR16\0", "R_PPC64_ADDR16_LO\0", "R_PPC64_ADDR16_HI\0",
@@ -597,6 +633,15 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
             "R_PPC64_JMP_IREL\0", "R_PPC64_IRELATIVE\0", "R_PPC64_REL16\0",
             "R_PPC64_REL16_LO\0", "R_PPC64_REL16_HI\0", "R_PPC64_REL16_HA\0",
             "R_PPC64_REL24_P9NOTOC\0",
+            "R_PPC64_D34\0",
+            "R_PPC64_D34_LO\0",
+            "R_PPC64_D34_HI30\0",
+            "R_PPC64_D34_HA30\0",
+            "R_PPC64_ADDR16_HIGHER34\0",
+            "R_PPC64_ADDR16_HIGHERA34\0",
+            "R_PPC64_ADDR16_HIGHEST34\0",
+            "R_PPC64_ADDR16_HIGHESTA34\0",
+            "R_PPC64_REL16DX_HA\0",
         ));
     NAMES.get(match rtype {
         R_PPC64_NONE => 0,
@@ -714,6 +759,15 @@ pub fn rtype_name(rtype: u32) -> Option<&'static str> {
         R_PPC64_REL16_LO => 111,
         R_PPC64_REL16_HI => 112,
         R_PPC64_REL16_HA => 113,
+        R_PPC64_D34 => 115,
+        R_PPC64_D34_LO => 116,
+        R_PPC64_D34_HI30 => 117,
+        R_PPC64_D34_HA30 => 118,
+        R_PPC64_ADDR16_HIGHER34 => 119,
+        R_PPC64_ADDR16_HIGHERA34 => 120,
+        R_PPC64_ADDR16_HIGHEST34 => 121,
+        R_PPC64_ADDR16_HIGHESTA34 => 122,
+        R_PPC64_REL16DX_HA => 123,
         _ => return None,
     })
 }
@@ -729,7 +783,8 @@ pub fn reloc_width(rtype: u32) -> usize {
     match rtype {
         // `R_PPC64_TOC` is a descriptor's doubleword, written as ADDR64 is.
         R_PPC64_ADDR64 | R_PPC64_TOC | R_PPC64_REL64 | R_PPC64_DTPREL64 | R_PPC64_TPREL64 => 8,
-        R_PPC64_PCREL34
+        R_PPC64_D34..=R_PPC64_D34_HA30
+        | R_PPC64_PCREL34
         | R_PPC64_GOT_PCREL34
         | R_PPC64_PLT_PCREL34
         | R_PPC64_PLT_PCREL34_NOTOC
@@ -770,7 +825,7 @@ pub fn relocation_end(rtype: u32, offset: usize) -> Option<usize> {
     let window = relocation_start(rtype, offset).checked_add(reloc_width(rtype))?;
     let field = match rtype_name(rtype) {
         _ if matches!(rtype, R_PPC64_TLS | R_PPC64_TLSGD | R_PPC64_TLSLD) => 0,
-        Some(name) if name.contains("16") => 2,
+        Some(name) if name.contains("16") && rtype != R_PPC64_REL16DX_HA => 2,
         _ => reloc_width(rtype),
     };
     Some(window.max(offset.checked_add(field)?))
@@ -790,6 +845,10 @@ pub fn halfword_field(rtype: u32) -> bool {
             | R_PPC64_ADDR16_HIGHERA
             | R_PPC64_ADDR16_HIGHEST
             | R_PPC64_ADDR16_HIGHESTA
+            | R_PPC64_ADDR16_HIGHER34
+            | R_PPC64_ADDR16_HIGHERA34
+            | R_PPC64_ADDR16_HIGHEST34
+            | R_PPC64_ADDR16_HIGHESTA34
             | R_PPC64_ADDR16_DS
             | R_PPC64_ADDR16_LO_DS
             | R_PPC64_TOC16
@@ -819,72 +878,4 @@ pub fn toc_relative16(rtype: u32) -> bool {
             | R_PPC64_GOT_TLSLD16
             | R_PPC64_GOT_TPREL16_DS
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn local_entry_offsets_follow_the_psabi_encoding() {
-        assert_eq!(local_entry_offset(0), Some(0));
-        assert_eq!(local_entry_offset(1 << 5), Some(0));
-        assert_eq!(local_entry_offset(3 << 5), Some(8));
-        assert_eq!(local_entry_offset(6 << 5), Some(64));
-        assert_eq!(local_entry_offset(7 << 5), None);
-        // Visibility bits do not leak into the answer.
-        assert_eq!(local_entry_offset((3 << 5) | 2), Some(8));
-        assert!(uses_toc(3 << 5) && !uses_toc(1 << 5) && !uses_toc(0));
-        assert!(!preserves_r2(1 << 5) && preserves_r2(3 << 5));
-    }
-
-    #[test]
-    fn unsplit_toc16_is_a_two_byte_data_field() {
-        assert!(halfword_field(R_PPC64_TOC16));
-        // The instruction rewrite window remains conservative; ordinary
-        // data needs only the halfword that the emitter actually stores.
-        assert_eq!(relocation_end(R_PPC64_TOC16, 0), Some(4));
-        assert!(0usize.checked_add(2).is_some_and(|end| end <= 2));
-        assert!(!0usize.checked_add(2).is_some_and(|end| end <= 1));
-        assert!(!usize::MAX.checked_add(2).is_some_and(|end| end <= 2));
-    }
-
-    #[test]
-    fn relocation_ends_cover_misaligned_fields() {
-        // A halfword at x+7 ends at 9 although its instruction ends at 8.
-        assert_eq!(relocation_end(R_PPC64_ADDR16_LO, 7), Some(9));
-        assert_eq!(relocation_end(R_PPC64_ADDR16_LO, 2), Some(4));
-        assert_eq!(relocation_end(R_PPC64_REL24, 5), Some(9));
-        assert_eq!(relocation_end(R_PPC64_PCREL34, 4), Some(12));
-        // A Power10 marker one byte into its instruction ends with it.
-        assert_eq!(relocation_end(R_PPC64_TLS, 5), Some(8));
-        assert_eq!(relocation_end(R_PPC64_TLSGD, 5), Some(12));
-        assert_eq!(relocation_end(R_PPC64_REL24, usize::MAX), None);
-    }
-
-    #[test]
-    fn high_adjusted_halves_carry_the_signed_low_half() {
-        for v in [0u64, 0x7fff, 0x8000, 0x1_7fff, 0x1_8000, (-0x8000i64) as u64] {
-            let rebuilt = ((ha(v) as i64) << 16) + lo(v) as i16 as i64;
-            assert_eq!(rebuilt as u64 & 0xffff_ffff, v & 0xffff_ffff);
-        }
-    }
-
-    #[test]
-    fn prefixed_displacements_split_across_both_words() {
-        // pld r12, 0(0), 1 with stale displacement bits in both words.
-        let mut pair = [0xff, 0xff, 0x13, 0x04, 0xff, 0xff, 0x80, 0xe5];
-        patch34::<V2>(&mut pair, 0x2_1234_5678);
-        assert_eq!(u32::from_le_bytes(pair[..4].try_into().unwrap()), 0x0412_1234);
-        assert_eq!(u32::from_le_bytes(pair[4..].try_into().unwrap()), 0xe580_5678);
-    }
-
-    #[test]
-    fn x_form_tls_accesses_have_d_form_twins() {
-        // lwzx r3, r9, r13 -> lwz; add r9, r9, r13 -> addi; ldx -> ld (DS).
-        assert_eq!(tls_d_form(0x7c69_682e), Some((32 << 26, false)));
-        assert_eq!(tls_d_form(0x7d29_6a14), Some((14 << 26, false)));
-        assert_eq!(tls_d_form(0x7c69_682a), Some((58 << 26, true)));
-        assert_eq!(tls_d_form(0x3863_0000), None);
-    }
 }

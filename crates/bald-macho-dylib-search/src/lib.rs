@@ -146,6 +146,18 @@ pub fn binary_dependencies(
     platform: u32,
     flat: bool,
 ) -> anyhow::Result<Vec<String>> {
+    binary_dependencies_with_minimum(data, name, cpu, subtype, platform, flat).map(|(dependencies, _)| dependencies)
+}
+
+/// The matching platform's deployment minimum, gathered during validation.
+pub fn binary_dependencies_with_minimum(
+    data: &[u8],
+    name: &str,
+    cpu: i32,
+    subtype: Option<i32>,
+    platform: u32,
+    flat: bool,
+) -> anyhow::Result<(Vec<String>, u32)> {
     use bald_macho_read::{command_iter, read_at};
     use bald_macho_types::{LC_BUILD_VERSION, LC_LOAD_DYLIB, MachHeader64};
     let data =
@@ -160,6 +172,7 @@ pub fn binary_dependencies(
     };
     let mut has_platform = false;
     let mut compatible = false;
+    let mut minimum = 0;
     let mut dependencies = Vec::new();
     for (_, command, bytes) in command_iter(data, &header)? {
         let found = match command.cmd {
@@ -173,6 +186,10 @@ pub fn binary_dependencies(
         if let Some(found) = found {
             has_platform = true;
             compatible |= family(found) == family(platform);
+            if family(found) == family(platform) {
+                let at = if command.cmd == LC_BUILD_VERSION { 12 } else { 8 };
+                minimum = minimum.max(read_at::<u32>(bytes, at, "dylib minimum OS")?);
+            }
         }
         if flat && command.cmd == LC_LOAD_DYLIB {
             let offset = read_at::<u32>(bytes, 8, "dependency name")? as usize;
@@ -189,5 +206,5 @@ pub fn binary_dependencies(
         !has_platform || compatible || platform == 0,
         "{name}: dylib platform differs from target platform {platform}"
     );
-    Ok(dependencies)
+    Ok((dependencies, minimum))
 }

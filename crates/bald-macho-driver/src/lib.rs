@@ -133,6 +133,9 @@ fn link_inner(
     } = request;
     bald_macho_driver_ld64::validate_namespace(macho_args, shared)?;
     let rpaths = &bald_macho_driver_ld64::rpaths(diagnostics, macho_args, rpaths)[..];
+    let static_output = static_executable && !shared && !macho_args.bundle;
+    anyhow::ensure!(!static_output || rpaths.is_empty(), "-rpath requires a dynamic final linked image");
+    anyhow::ensure!(init.is_none() || (shared && !macho_args.bundle), "-init can only be used with -dynamiclib");
     // LLD's LTO options are checked whether or not an input is bitcode.
     let lto = bald_macho_driver_lto::settings::settings(macho_args)?.adapter;
     let (index_only, emit_llvm) = (lto.index_only, lto.emit_llvm);
@@ -666,18 +669,24 @@ fn link_inner(
             // Only a dylib carries LC_SUB_FRAMEWORK; see `bald_macho_driver_ld64::apply`.
             umbrella: (macho_args.umbrella.clone()).filter(|_| shared && !macho_args.bundle),
             no_uuid: macho_args.no_uuid,
-            no_function_starts: macho_args.no_function_starts,
+            no_function_starts: macho_args.no_function_starts.unwrap_or(static_output),
             no_code_signature: macho_args.no_adhoc_codesign.unwrap_or(
-                target_cputype != bald_macho_types::CPU_TYPE_ARM64
+                static_output
+                    || target_cputype != bald_macho_types::CPU_TYPE_ARM64
                     || !matches!(macho_args.platform_version.0, 1 | 7 | 8 | 9 | 12),
             ),
             pagezero_size,
             image_base: ld64.image_base,
             source_version: macho_args.source_version,
+            no_source_version: !macho_args
+                .source_version_command
+                .unwrap_or_else(|| bald_macho_core::source_version_by_default(macho_args.platform_version)),
+            no_version_command: static_output && !macho_args.version_load_command,
+            no_dysymtab: static_output,
             incremental,
             no_pie: ld64.no_pie,
             init_offsets: macho_args.init_offsets,
-            no_data_in_code: macho_args.no_data_in_code,
+            no_data_in_code: macho_args.no_data_in_code.unwrap_or(static_output),
             string_commands: ld64.string_commands,
             segment_protections: macho_args.segprot.clone(),
             data_const: macho_args.data_const,

@@ -18,6 +18,8 @@ struct Mismatch {
     definition_is_tls: bool,
     reference: Option<(usize, bool)>,
     common: Option<usize>,
+    plugin_defined: bool,
+    ignored_plugin_reference: bool,
 }
 
 /// Append one diagnostic per global in `candidates` whose definition's TLS
@@ -27,7 +29,7 @@ pub fn diagnose_tls_mismatches(
     globals: &[Global<'_>],
     file_globals: &[&mut [GlobalId]],
     candidates: &[GlobalId],
-    lld: bool,
+    (lld, plugin_definitions): (bool, &[Vec<u8>]),
     diagnostics: &bald_args_diagnostics::Diagnostics,
     errors: &mut Vec<String>,
 ) {
@@ -64,11 +66,28 @@ pub fn diagnose_tls_mismatches(
             | Definition::DiscardedCommon { .. } => continue,
         };
         if tls_mismatch(global.tls, definition_is_tls) {
-            pending.insert(id.get(), Mismatch { definition_is_tls, reference: None, common: None });
+            pending.insert(
+                id.get(),
+                Mismatch {
+                    definition_is_tls,
+                    reference: None,
+                    common: None,
+                    plugin_defined: false,
+                    ignored_plugin_reference: false,
+                },
+            );
         }
     }
     if pending.is_empty() {
         return;
+    }
+    if !lld && !plugin_definitions.is_empty() {
+        let queried: FxHashMap<&[u8], u32> = pending.keys().map(|&id| (globals[id as usize].name, id)).collect();
+        for name in plugin_definitions {
+            if let Some(&id) = queried.get(name.as_slice()) {
+                pending.get_mut(&id).unwrap().plugin_defined = true;
+            }
+        }
     }
     // Error path only: find the first conflicting reference or definition (and a COMMON
     // definition's file) in command-line order.
@@ -79,6 +98,15 @@ pub fn diagnose_tls_mismatches(
                 continue;
             };
             if lld && symbol.sym_type() == STT_NOTYPE {
+                continue;
+            }
+            if !lld
+                && mismatch.definition_is_tls
+                && mismatch.plugin_defined
+                && symbol.is_undef()
+                && symbol.sym_type() == STT_NOTYPE
+            {
+                mismatch.ignored_plugin_reference = true;
                 continue;
             }
             let is_tls = symbol.sym_type() == STT_TLS
@@ -101,6 +129,9 @@ pub fn diagnose_tls_mismatches(
     for id in ids {
         let mismatch = &pending[&id];
         let global = &globals[id as usize];
+        if mismatch.ignored_plugin_reference && mismatch.reference.is_none() {
+            continue;
+        }
         let dynamic_reference = (lld && mismatch.reference.is_none())
             .then(|| {
                 dsos.iter().find(|dso| {

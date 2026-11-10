@@ -78,7 +78,13 @@ pub fn report(
             // move, as the writer moves their records.
             let offset = output_section.addr
                 + placement.offset
-                + bald_layout_placement::legacy::offset(object, section, &output_section.name, relocation.r_offset)?;
+                + bald_layout_placement::legacy::offset(
+                    object,
+                    section,
+                    &output_section.name,
+                    relocation.r_offset,
+                    layout.target.lld,
+                )?;
             let info = r_relative(arch);
             let addend = if arch.uses_rela() { format!(", addend: {value:#x}") } else { String::new() };
             lines.push(format!(

@@ -24,6 +24,7 @@ fn fixture(count: usize, shape: &str) -> Prepared<'static> {
         arm64: Default::default(),
         i386: Default::default(),
         thunk_size: Default::default(),
+        thunk_offsets: Default::default(),
         outsecs: Default::default(),
         out_index: Default::default(),
         placements: Default::default(),

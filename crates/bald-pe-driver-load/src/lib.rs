@@ -857,6 +857,14 @@ pub fn load<'link>(
             import.direct_dll = direct_dll_paths.contains(&import.library);
         }
     }
+    if msvc_entries && !dll && !wdm {
+        let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix);
+        warnings.extend(bald_pe_driver_entry::inference_warnings(
+            mains,
+            settings.subsystem(pe_args.subsystem.as_deref()).and_then(subsystem_id),
+            defaulted_entry,
+        ));
+    }
     let subsystem = if pe_args.lld_mingw && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {
         Some(if dll { SUBSYSTEM_GUI } else { SUBSYSTEM_CONSOLE })
     } else if pe_args.lld_link && settings.subsystem(pe_args.subsystem.as_deref()).is_none() {

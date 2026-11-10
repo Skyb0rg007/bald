@@ -331,6 +331,9 @@ fn gnu_symbolic_tls_binding_follows_backend() {
         ] {
             success(&link(&t, false, "tls.so", &["-shared", &flag], &[&t.path("tls.o")]));
             let relocs = readelf_stdout(&["-rW"], &t.path("tls.so"));
+            // GNU 2.44 keeps LoongArch TLS symbolic for the functions/data
+            // flags; retain bald's documented policy for an explicit list.
+            let local = local && !(target == "loongarch64-linux-gnu" && !flag.starts_with("--dynamic-list="));
             assert_eq!(relocs.contains("tlsvar"), !local, "{target} {flag}: {relocs}");
         }
     }

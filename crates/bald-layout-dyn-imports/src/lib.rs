@@ -175,6 +175,15 @@ pub fn classify(
                     | Definition::DiscardedCommon { .. } => return Ok(Outcome::Skip),
                 },
             };
+            let aarch64_data_function = !policy.lld
+                && !policy.shared
+                && !policy.pie
+                && policy.arch.is_aarch64()
+                && is_import
+                && symbol_type == STT_FUNC
+                && flags.abs_ref()
+                && !flags.direct()
+                && flags.0 & RefFlags::TEXT_WORD == 0;
             if canonical_function_word && is_import && symbol_type == STT_FUNC && flags.abs_ref() {
                 flags.set(RefFlags::DIRECT);
             }
@@ -246,7 +255,10 @@ pub fn classify(
                         dsos,
                         resolution,
                         effective,
-                        (global_index, flags),
+                        (
+                            global_index,
+                            if aarch64_data_function { RefFlags(flags.0 & !RefFlags::DIRECT) } else { flags },
+                        ),
                         policy,
                         &weak_aliases,
                     )?,
@@ -474,7 +486,15 @@ fn canonical_unless_protected<'link>(
         return Ok(Slot::Plt { canonical: false });
     }
     let backend = protected::gnu(policy.arch);
-    if !policy.lld && backend.function_address == protected::FunctionAddress::Accept {
+    if !policy.lld
+        && (backend.function_address == protected::FunctionAddress::Accept
+            || !policy.shared
+                && !policy.pie
+                && policy.arch.is_aarch64()
+                && flags.abs_ref()
+                && !flags.direct()
+                && flags.0 & RefFlags::TEXT_WORD == 0)
+    {
         return Ok(Slot::Plt { canonical: true });
     }
     if backend.function_address == protected::FunctionAddress::Warn {

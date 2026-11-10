@@ -122,14 +122,14 @@ fn script_symbols_observed(
             && (sym_type != STT_NOTYPE
                 || section != ScriptSection::Evaluated
                 || choices.is_some()
-                || matches!(expr, Expr::Sym(target) if !ld_lld && target != name))
+                || matches!(expr, Expr::Sym(target) if target != name))
         {
-            // GNU ld copies the rest of a bare symbol's st_other too
-            // (ppc64's local entry); ld.lld does not.
+            // Both modes retain a bare alias's definition identity, including
+            // ppc64 ELFv1's descriptor; metadata inheritance stays mode-specific.
             let mut value = expr;
             let alias = loop {
                 match value {
-                    Expr::Sym(target) if !ld_lld && target != name => break resolution.lookup_idx(target),
+                    Expr::Sym(target) if target != name => break resolution.lookup_idx(target),
                     Expr::Cond(c, a, b) if !ld_lld => {
                         let assignments = alias_values
                             .get_or_init(|| condition::Assignments::new(&assigned, files, resolution, false));

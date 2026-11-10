@@ -505,10 +505,7 @@ pub fn apply_section<'link>(
             R_LARCH_PCALA64_HI12 => patch32(dst, off, |w| k12(w, highest12(sa, p.wrapping_sub(12)) as u64)),
             // A GOT load of a link-time-constant address, too far for
             // `pcaddi`: the load becomes an `addi.d` of the address itself.
-            R_LARCH_GOT_PC_HI20 if rebase_got && (lld_got_low.is_some() || pcala_reaches(sa, p)) => {
-                if !pcala_reaches(sa, p) {
-                    return Err(err("is out of range"));
-                }
+            R_LARCH_GOT_PC_HI20 if rebase_got && pcala_reaches(sa, p) => {
                 let r = rd(read32(dst, off));
                 patch32(dst, off, |w| j20(w, hi20(sa, p) as u64));
                 write32(dst, off + 4, k12(ADDI_D | (r << 5) | r, sa));

@@ -13,6 +13,7 @@ pub fn bit(kind: ImportKind) -> u16 {
         ImportKind::Got => RefFlags::GOT,
         ImportKind::Tls => RefFlags::TLS,
         ImportKind::PltCall => RefFlags::PLT_CALL,
+        ImportKind::PltAddress => RefFlags::PLT_ADDRESS,
         ImportKind::AbsRef => RefFlags::ABS_REF,
         ImportKind::Size => RefFlags::SIZE,
         ImportKind::TextWord => RefFlags::TEXT_WORD,

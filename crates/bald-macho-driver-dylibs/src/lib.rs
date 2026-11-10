@@ -234,7 +234,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                     .map_err(bald_error::Error::into_anyhow);
             }
             let name = path.display().to_string();
-            let dependencies = bald_macho_dylib_search::binary_dependencies(
+            let (dependencies, minimum) = bald_macho_dylib_search::binary_dependencies_with_minimum(
                 data,
                 &name,
                 target_cputype,
@@ -245,6 +245,14 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
             let mut dylib = bald_macho_dylib::parse_dylib_bytes(&name, data, target_cputype, target_subtype)
                 .map_err(bald_error::Error::into_anyhow)?;
             dylib.reexported.extend(dependencies);
+            if minimum > min_os {
+                let version = |v: u32| format!("{}.{}.{}", v >> 16, v >> 8 & 255, v & 255);
+                dylib.warnings.push(format!(
+                    "{name} has version {}, which is newer than target minimum of {}",
+                    version(minimum),
+                    version(min_os),
+                ));
+            }
             Ok(dylib)
         };
         let mut dylib = parse_bytes(path, data, false)?;

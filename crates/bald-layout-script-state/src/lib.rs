@@ -600,7 +600,7 @@ impl Replayed {
                 let contents = (id, offset, offset + size);
                 combined.bases.linker_contents.push(contents);
             }
-            if offset == 0 {
+            if offset == 0 || size == 0 {
                 continue;
             }
             let name = &outsecs[within].name;
@@ -710,7 +710,14 @@ impl PassInputs<'_> {
             && output.size == 0
             && self.stripped_output(section, output)
             && bald_layout_script_types::output_description(self.layout.sections, output)
-                .is_some_and(|description| description.addr.is_some())
+                .is_some_and(|description| description.addr.is_some() && !self.body_symbols(description))
+    }
+    fn body_symbols(&self, output: &bald_script_sections::OutputSection) -> bool {
+        output
+            .body
+            .iter()
+            .filter_map(bald_script_sections::SecCommand::assign)
+            .any(|assignment| !assignment.is_dot() && !self.unused_provide(assignment))
     }
     pub fn definition_facts(&self, id: Option<AssignId>) -> Option<(AssignId, &[bald_script_early::Defined])> {
         self.layout.early_defined.zip(id).map(|(facts, id)| (id, facts.as_slice()))
@@ -816,9 +823,8 @@ impl PassInputs<'_> {
         !self.lld
             && stripped
             && output.size == 0
-            && output.flags & bald_elf_types::SHF_ALLOC != 0
             && bald_layout_script_types::output_description(self.layout.sections, output)
-                .is_some_and(|description| description.addr.is_some())
+                .is_some_and(|description| description.addr.is_some() && !self.body_symbols(description))
     }
     pub fn retained_empty_output(&self, output: &OutputSection) -> bool {
         output.size == 0

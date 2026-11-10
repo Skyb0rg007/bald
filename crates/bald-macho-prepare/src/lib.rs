@@ -114,7 +114,7 @@ pub fn prepare<'link>(
         dylibs.len(),
     )?;
     let arch = validate_architecture(objects.iter().map(|object| (object.name.as_str(), object.cputype)))?;
-    let mode = OutputMode::resolve(opts.kind, !dylibs.is_empty());
+    let mode = OutputMode::resolve(opts.kind, !dylibs.is_empty() && !opts.static_executable);
     // As Apple ld: without libSystem an executable is static, which macOS
     // runs only when that is what was asked for.
     if matches!(mode, OutputMode::StaticExecutable) && !opts.static_executable {

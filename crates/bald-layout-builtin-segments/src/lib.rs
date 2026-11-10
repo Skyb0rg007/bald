@@ -175,6 +175,8 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         relro_start,
         relro_end,
     } = inputs;
+    // GNU's PPC64 script ends RELRO at .got even with immediate binding.
+    let now = now && !(gnu_insert.is_some() && arch.is_ppc64());
     let got_plt_header = if !control.ld_lld
         && !now
         && relro_enabled

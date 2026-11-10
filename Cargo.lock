@@ -5097,6 +5097,7 @@ dependencies = [
  "bald-balanced-order",
  "bald-balanced-order-types",
  "bald-call-graph-types",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-gc-edges",
  "bald-gnu-properties",
@@ -5133,6 +5134,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-linker-made",
  "bald-script-sections",
+ "bald-symbol-order",
 ]
 
 [[package]]
@@ -5384,6 +5386,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-call-graph-sort",
  "bald-call-graph-types",
+ "bald-dynamic",
  "bald-elf-types",
  "bald-error",
  "bald-input-types",
@@ -5402,6 +5405,7 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-decls",
  "bald-script-sections",
+ "bald-symbol-order",
  "bald-symbol-pattern",
  "rustc-hash",
 ]
@@ -5779,6 +5783,7 @@ dependencies = [
  "bald-elf-types",
  "bald-got-types",
  "bald-input-types",
+ "bald-layout-dyn-select",
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-layout-types",
@@ -5786,6 +5791,7 @@ dependencies = [
  "bald-reloc-scan",
  "bald-resolve-types",
  "bald-x86-retpoline",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -11069,6 +11075,7 @@ name = "bald-output-rel"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-diagnostics",
  "bald-arithmetic",
  "bald-elf-abi",
  "bald-elf-byteorder",
@@ -11078,6 +11085,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-storage",
  "bald-input-types",
+ "bald-layout-assign-finish",
  "bald-layout-bin-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
@@ -14117,6 +14125,7 @@ dependencies = [
  "bald-pe-section-discovery",
  "bald-pe-section-gc",
  "bald-pe-section-icf",
+ "bald-pe-section-placement",
  "bald-pe-section-plan",
  "bald-pe-weak",
  "bald-pe-write-exports",
@@ -14624,6 +14633,7 @@ dependencies = [
  "bald-elf-m68k",
  "bald-elf-ppc32",
  "bald-elf-ppc64",
+ "bald-elf-s390x",
  "bald-elf-sh4",
  "bald-elf-sparc64",
  "bald-elf-types",
@@ -16364,6 +16374,18 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-symbol-order"
+version = "1.0.0"
+dependencies = [
+ "bald-args-diagnostics",
+ "bald-dynamic",
+ "bald-input-types",
+ "bald-layout-placement",
  "bald-resolve-types",
  "rustc-hash",
 ]

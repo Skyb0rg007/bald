@@ -50,6 +50,34 @@ pub fn build(
     // DYLD_CHAINED_PTR_64_OFFSET.
     arm64e: bool,
 ) -> DiagnosticResult<Vec<u8>> {
+    build_impl::<false>(image, segments, fixups, imports, page_size, arm64e, 0)
+}
+
+/// Encode chains for a deployment target. Older formats hold absolute
+/// unauthenticated targets; authenticated arm64e targets remain offsets.
+pub fn build_for_target(
+    image: &mut [u8],
+    segments: &[SegmentSpan],
+    fixups: &mut [Fixup],
+    imports: &[Import],
+    page_size: u64,
+    arm64e: bool,
+    absolute_base: Option<u64>,
+) -> DiagnosticResult<Vec<u8>> {
+    match absolute_base {
+        Some(base) => build_impl::<true>(image, segments, fixups, imports, page_size, arm64e, base),
+        None => build(image, segments, fixups, imports, page_size, arm64e),
+    }
+}
+fn build_impl<const ABSOLUTE: bool>(
+    image: &mut [u8],
+    segments: &[SegmentSpan],
+    fixups: &mut [Fixup],
+    imports: &[Import],
+    page_size: u64,
+    arm64e: bool,
+    image_base: u64,
+) -> DiagnosticResult<Vec<u8>> {
     if page_size == 0 {
         return Err(invariant("chained-fixup page size must be nonzero"));
     }
@@ -139,6 +167,13 @@ pub fn build(
     // `next` counts strides of 4 bytes in the plain 64-bit chains and 8 on
     // arm64e, where it is also a bit narrower to make room for the auth flag.
     // `pack` shifts it into place unmasked, so an overflow must fail here.
+    let absolute = ABSOLUTE && (!arm64e || import_records.len() <= u16::MAX as usize);
+    let pointer_format = match (arm64e, absolute) {
+        (true, true) => 1u16, // DYLD_CHAINED_PTR_ARM64E
+        (true, false) => DYLD_CHAINED_PTR_ARM64E_USERLAND,
+        (false, true) => 2u16, // DYLD_CHAINED_PTR_64
+        (false, false) => DYLD_CHAINED_PTR_64_OFFSET,
+    };
     let stride = if arm64e { 8 } else { 4 };
     let next_limit = if arm64e { 0x7FF } else { 0xFFF };
     let mut seg_pages: Vec<Option<Vec<u16>>> = vec![None; segments.len()];
@@ -220,7 +255,16 @@ pub fn build(
                 }
                 let f = &fixups[k];
                 let prepared = match f.kind {
-                    FixupKind::Rebase { target } => PreparedFixupKind::Rebase { target },
+                    FixupKind::Rebase { target } => {
+                        let target = if absolute && (!arm64e || f.auth.is_none()) {
+                            target
+                                .checked_add(image_base)
+                                .ok_or_else(|| unsupported("absolute chained rebase target overflows u64"))?
+                        } else {
+                            target
+                        };
+                        PreparedFixupKind::Rebase { target }
+                    }
                     FixupKind::Bind { addend, .. } => {
                         let record =
                             bind_records[k].ok_or_else(|| invariant("missing prepared chained-import record"))?;
@@ -369,9 +413,7 @@ pub fn build(
                     u32::try_from(size).map_err(|_| unsupported("chained segment-info size exceeds u32"))?;
                 seg_infos.extend_from_slice(&encoded_size.to_le_bytes());
                 seg_infos.extend_from_slice(&encoded_page_size.to_le_bytes());
-                seg_infos.extend_from_slice(
-                    &if arm64e { DYLD_CHAINED_PTR_ARM64E_USERLAND } else { DYLD_CHAINED_PTR_64_OFFSET }.to_le_bytes(),
-                );
+                seg_infos.extend_from_slice(&pointer_format.to_le_bytes());
                 seg_infos.extend_from_slice(&segments[si].offset.to_le_bytes());
                 seg_infos.extend_from_slice(&0u32.to_le_bytes()); // max_valid_pointer
                 seg_infos.extend_from_slice(&page_count.to_le_bytes());

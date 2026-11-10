@@ -1,4 +1,4 @@
-//! Legacy pointer lists reverse each contribution when folded into init/fini arrays.
+//! GNU legacy pointer lists reverse each contribution in init/fini arrays; LLD retains input order.
 
 use anyhow::{Result, ensure};
 use bald_input_types::ObjectFile;
@@ -10,11 +10,11 @@ pub struct Array {
 
 impl Array {
     /// A legacy list converted to the modern init/fini array ABI.
-    /// Partial links keep the legacy names and therefore keep their bytes.
-    pub fn for_section(obj: &ObjectFile<'_>, index: usize, output: &[u8]) -> Result<Option<Self>> {
+    /// Partial links keep legacy names; LLD keeps their bytes even when renamed.
+    pub fn for_section(obj: &ObjectFile<'_>, index: usize, output: &[u8], lld: bool) -> Result<Option<Self>> {
         let prefix: &[u8] = match output {
-            b".init_array" => b".ctors",
-            b".fini_array" => b".dtors",
+            b".init_array" if !lld => b".ctors",
+            b".fini_array" if !lld => b".dtors",
             _ => return Ok(None),
         };
         let section = &obj.sections[index];
@@ -50,8 +50,8 @@ impl Array {
     }
 }
 
-pub fn offset(obj: &ObjectFile<'_>, index: usize, output: &[u8], offset: u64) -> Result<u64> {
-    Ok(Array::for_section(obj, index, output)?.map_or(offset, |array| array.offset(offset)))
+pub fn offset(obj: &ObjectFile<'_>, index: usize, output: &[u8], offset: u64, lld: bool) -> Result<u64> {
+    Ok(Array::for_section(obj, index, output, lld)?.map_or(offset, |array| array.offset(offset)))
 }
 
 #[cfg(test)]

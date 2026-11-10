@@ -23,6 +23,7 @@ use bald_elf_ppc32::{
     R_PPC_REL16_LO, R_PPC_REL24, R_PPC_REL32, R_PPC_TLS, R_PPC_TLSGD, R_PPC_TLSLD, R_PPC_TPREL16, R_PPC_TPREL16_HA,
     R_PPC_TPREL16_HI, R_PPC_TPREL16_LO, R_PPC_TPREL32, R_PPC_UADDR16, R_PPC_UADDR32, ha, hi, lo,
 };
+use bald_elf_ppc32::{R_PPC_REL16DX_HA, rel16dx_ha};
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, STT_TLS};
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, ObjectFile, SymbolId};
@@ -265,6 +266,10 @@ pub fn apply_section<'link>(
         match rtype {
             R_PPC_ADDR32 | R_PPC_UADDR32 => write32_be(dst, off, (s + a) as u32),
             R_PPC_REL32 => write32_be(dst, off, (s + a - p) as u32),
+            R_PPC_REL16DX_HA => {
+                let field = rel16dx_ha(s.wrapping_add(a).wrapping_sub(p) as u64);
+                patch(dst, off, 0x001f_ffc1, field);
+            }
             R_PPC_PLTREL32 => {
                 let callee = calls.callee(file.index(), obj, rela, sym, s as u64);
                 write32_be(dst, off, (callee.unwrap_or(0) as i64 + a - p) as u32);
