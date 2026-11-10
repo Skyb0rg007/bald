@@ -1712,3 +1712,37 @@ fn a_patch_imports_what_its_objects_newly_use() {
         assert_eq!(run(&t, "out"), (Some(41), "unset 1\n7 0 4\n".to_owned()), "{log}");
     }
 }
+
+#[test]
+fn assembly_that_may_read_where_it_runs_is_not_moved() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // `value` calls a local routine the assembler binds without a
+    // relocation. Compiled code may do that and move; assembly may be
+    // using the return address, so its section stays or the link is full.
+    let assembly = |pad: usize, add: i32| {
+        format!(
+            ".text\n.globl value\n.type value,@function\nvalue:\n  endbr64\n  call helper\n  add ${add}, %eax\n{}  ret\n\
+             .type helper,@function\nhelper:\n  mov %edi, %eax\n  ret\n.size value, .-value\n\
+             .section .note.GNU-stack,\"\",@progbits\n",
+            "  nop\n".repeat(pad)
+        )
+    };
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let greet = t.obj("greet.c", "const char *greet(void) { return \"hi\"; }\n", FLAGS);
+    let assemble = |t: &TestDir, text: &str| {
+        std::fs::write(t.path("lib.s"), text).unwrap();
+        output_ok(driver(t, "cc").arg("-c").arg(t.path("lib.s")).arg("-o").arg(t.path("lib.o")), "assemble");
+    };
+    assemble(&t, &assembly(0, 1));
+    let inputs = [main, t.path("lib.o"), greet];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 2\n");
+    // Grown past its place, `value` would have to move.
+    assemble(&t, &assembly(64, 5));
+    let (_, log) = link(&t, &inputs, false);
+    assert!(log.contains("a moved entry has an implicit code address"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "full");
+}

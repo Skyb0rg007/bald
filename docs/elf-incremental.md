@@ -78,7 +78,12 @@ reading them.
   RIP-relative `lea` in its own section names that way links in full, as
   does a section with a `call` to its next instruction, which reads the PC
   itself. A call the assembler bound (a recursion, a call to a local
-  function of the section) moves with what it calls. Pinned data that would
+  function of the section) moves with what it calls. That holds for code a
+  compiler wrote, which the object's `.comment` says (GCC, Clang and rustc
+  sign their output; `-fno-ident` leaves it unsigned). Code without that
+  mark is taken for assembly, which may read a return address and compute
+  from it: there any such call or `lea` in a section that moves links in
+  full. Pinned data that would
   move links in full. A name
   keeps its address when it moves to another changed object, as rustc moves
   generic instantiations between codegen units.
