@@ -239,8 +239,14 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
             }
             if active[index] && !provide.unconditional {
                 for read in &provide.reads {
-                    if read_enabled(read, &defs) && !current.reads.contains(read) {
-                        current.reads.push(read.clone());
+                    if read_enabled(read, &defs) {
+                        // GNU opens later PROVIDEs after this expression introduced its operands.
+                        if !plan.lld {
+                            refs.entry(read.name.as_bytes().to_vec()).or_insert(read.position);
+                        }
+                        if !current.reads.contains(read) {
+                            current.reads.push(read.clone());
+                        }
                     }
                 }
             }

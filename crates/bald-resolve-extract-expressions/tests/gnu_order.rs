@@ -44,3 +44,31 @@ fn later_eager_definition_cannot_undo_a_gnu_provide_opening_or_its_archive_read(
         assert!(earlier.reads.is_empty(), "an already-defined name still blocks the PROVIDE");
     }
 }
+
+#[test]
+fn gnu_provide_rhs_demands_later_defaults_before_the_next_archive_scan() {
+    let root = Input { symbols: vec![LazySym::StrongUndef(b"handler")], lazy: false };
+    let generic = Input { symbols: vec![LazySym::StrongDef(b"generic")], lazy: true };
+    let fallback = Input { symbols: vec![LazySym::StrongDef(b"fallback")], lazy: true };
+    let provide = |name: &str, target: &str, position| Provide {
+        name: name.into(),
+        position,
+        unconditional: false,
+        reads: vec![Read { guard: None, name: target.into(), position, scan_position: position }],
+    };
+    let plan = Plan {
+        provides: vec![provide("handler", "fallback", 1), provide("fallback", "generic", 1)],
+        ..Default::default()
+    };
+    let mut calls = 0;
+    let expanded = expand(&[&root, &generic, &fallback], &[], &plan, |plan| {
+        calls += 1;
+        let read = |name: &[u8]| plan.reads.iter().any(|read| read.name.as_bytes() == name);
+        if calls == 2 {
+            assert!(read(b"generic"), "activate the later PROVIDE before selecting the archive's fallback");
+        }
+        Ok(vec![true, read(b"generic"), read(b"fallback") && !read(b"generic")])
+    })
+    .unwrap();
+    assert!(expanded.reads.iter().any(|read| read.name.as_bytes() == b"generic"));
+}

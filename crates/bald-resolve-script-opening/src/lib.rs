@@ -403,6 +403,21 @@ impl State {
                 || fact.member_definition.is_some_and(|read| read < at)
                 || self.active.get(&provider.key).is_some_and(|&p| p < provider.position);
             provider.accepted |= provider.provide && (strong || weak) && !defined;
+            let mut ready = true;
+            if provider.accepted || !provider.provide && (strong || weak) {
+                for operand in &provider.operands {
+                    let known = operand.ready(&self.names, |key| {
+                        let fact = self.facts.get(&key).unwrap();
+                        fact.definition.is_some_and(|p| p < provider.position)
+                            || fact.member_definition.is_some_and(|read| read < at)
+                            || self.active.get(&key).is_some_and(|&p| p <= provider.position)
+                    });
+                    ready &= known;
+                    if provider.accepted && !known {
+                        earlier(&mut self.facts.get_mut(&operand.key).unwrap().external_reference, provider.position);
+                    }
+                }
+            }
             if let Some(name) = &provider.external {
                 if if provider.expression { defined || weak && !strong } else { strong || weak || defined } {
                     if let Some(cause) = provider.cause {
@@ -418,15 +433,7 @@ impl State {
                     self.undefined.push(name.clone());
                 }
             } else if !provider.provide && !strong && !weak
-                || (!provider.provide || (strong || weak) && !defined)
-                    && provider.operands.iter().all(|operand| {
-                        operand.ready(&self.names, |key| {
-                            let fact = self.facts.get(&key).unwrap();
-                            fact.definition.is_some_and(|p| p < provider.position)
-                                || fact.member_definition.is_some_and(|read| read < at)
-                                || self.active.get(&key).is_some_and(|&p| p <= provider.position)
-                        })
-                    })
+                || (!provider.provide || (strong || weak) && !defined) && ready
             {
                 self.active.entry(provider.key).or_insert(provider.position);
             } else if provider.provide && provider.group && (strong || weak) && !defined {
@@ -531,6 +538,12 @@ impl State {
                     self.active.entry(key).or_insert(self.end);
                 }
             }
+        }
+        // An accepted default owns expression-only demand even while its RHS waits.
+        if entry.expression
+            && self.defaults.get(&Key::Table(entry.entry.key())).is_some_and(|&index| self.providers[index].accepted)
+        {
+            return false;
         }
         if self.active.is_empty() && self.suppressed.is_empty() {
             return true;
