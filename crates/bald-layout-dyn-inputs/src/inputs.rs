@@ -207,8 +207,17 @@ pub fn collect(
     if let Some(ranks) = &symbol_order {
         bald_layout_import_flags::order::iplt(&mut iplt, ranks);
     }
+    if scan_options.prepare.lld_exports {
+        bald_layout_ifunc_aliases::lld::unify(resolution, &mut iplt);
+    }
     if !iplt.canonical.is_empty() {
-        bald_layout_ifunc_aliases::canonicalize(files, resolution, &mut iplt, &mut global_flags);
+        bald_layout_ifunc_aliases::canonicalize(
+            files,
+            resolution,
+            &mut iplt,
+            &mut global_flags,
+            scan_options.prepare.lld_exports,
+        );
     }
     if separate_direct {
         bald_layout_ifunc_aliases::retain_direct(&mut iplt, direct_ifuncs);

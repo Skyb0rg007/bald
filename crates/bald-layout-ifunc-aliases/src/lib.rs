@@ -1,11 +1,18 @@
 //! Preserve canonical IFUNC addresses through linker-defined aliases.
 pub mod exported;
 pub mod got;
+pub mod lld;
 use bald_input_types::{FileRef, GlobalId, InputSymbolId};
 use bald_layout_types::{IpltSlotId, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::{FxHashMap, FxHashSet};
-pub fn canonicalize(files: &[FileRef<'_>], resolution: &Resolution<'_>, iplt: &mut IpltTable, global_flags: &mut [u8]) {
+pub fn canonicalize(
+    files: &[FileRef<'_>],
+    resolution: &Resolution<'_>,
+    iplt: &mut IpltTable,
+    global_flags: &mut [u8],
+    lld: bool,
+) {
     // LLD evaluates aliases after canonicalizing directly referenced IFUNCs.
     // Reuse the original slot: an alias must never acquire a second address.
     if !iplt.canonical.is_empty() {
@@ -17,13 +24,14 @@ pub fn canonicalize(files: &[FileRef<'_>], resolution: &Resolution<'_>, iplt: &m
             {
                 global_flags[id.index()] &= !bald_reloc_scan::GF_IFUNC;
                 canonical_globals += 1;
-                aliased_canonical |= !owns_definition(files, resolution, id, origin);
+                aliased_canonical |= !lld && !owns_definition(files, resolution, id, origin);
             }
         }
         // Ordinary canonical definitions already own their slot. Only a second
         // spelling of a definition needs an origin index. If a directly used
         // spelling is itself an alias, retain the full slot-unification walk.
-        let mut definitions = aliased_canonical.then(|| definition_slots(resolution, iplt, canonical_globals));
+        let mut definitions =
+            aliased_canonical.then(|| definition_slots(files, resolution, iplt, canonical_globals, lld));
         for (index, global) in resolution.globals.iter().enumerate() {
             let Definition::Section(origin) = global.def else { continue };
             let id = GlobalId::from_usize_unchecked(index);
@@ -34,7 +42,8 @@ pub fn canonicalize(files: &[FileRef<'_>], resolution: &Resolution<'_>, iplt: &m
             {
                 continue;
             }
-            let definitions = definitions.get_or_insert_with(|| definition_slots(resolution, iplt, canonical_globals));
+            let definitions =
+                definitions.get_or_insert_with(|| definition_slots(files, resolution, iplt, canonical_globals, lld));
             if let Some(&slot) = definitions.get(&origin) {
                 let target = bald_got_types::GotTarget::global(id);
                 iplt.canonical.insert(target);
@@ -94,14 +103,17 @@ fn owns_definition(files: &[FileRef<'_>], resolution: &Resolution<'_>, id: Globa
 }
 
 fn definition_slots(
+    files: &[FileRef<'_>],
     resolution: &Resolution<'_>,
     iplt: &IpltTable,
     capacity: usize,
+    lld: bool,
 ) -> FxHashMap<InputSymbolId, IpltSlotId> {
     let mut definitions = FxHashMap::with_capacity_and_hasher(capacity, Default::default());
     for &target in &iplt.canonical {
         if let bald_got_types::GotTarget::Global(id) = target
             && let Definition::Section(origin) = resolution.globals[id.index()].def
+            && (!lld || owns_definition(files, resolution, id, origin))
         {
             definitions.insert(origin, iplt.slots[&target]);
         }

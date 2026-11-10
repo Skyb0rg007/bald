@@ -54,8 +54,8 @@ fn giant_eager_strings_upgrade_small_archive_scans() {
         // This estimate enables archive pipelining, but not second hashes.
         let pipeline = MergePipeline::new(2, DebugOutput::Keep, 8 << 20);
         pipeline.fill(&storage, cache, 0, files[0]);
-        let scans =
-            scan_merge_sections_dispatch_pipelined(&storage, cache, &files, &inputs, &[0, 1], &pipeline).unwrap();
+        let scans = scan_merge_sections_dispatch_pipelined(&storage, cache, &files, &inputs, false, &[0, 1], &pipeline)
+            .unwrap();
         let ScannedSectionsAny::Large(scans) = scans else {
             panic!("an extracted archive member must retain the large shard regime");
         };
@@ -107,9 +107,10 @@ fn scratch_scans_pick_the_pipelined_shard_regime() {
         let pipeline = MergePipeline::new(1, DebugOutput::Keep, 8 << 20);
         pipeline.fill(&storage, cache, 0, files[0]);
         let large = |scans: ScannedSectionsAny<'_>| matches!(scans, ScannedSectionsAny::Large(_));
-        let pipelined =
-            large(scan_merge_sections_dispatch_pipelined(&storage, cache, &files, &inputs, &[0], &pipeline).unwrap());
-        let scratch = large(scan_merge_sections_dispatch(&storage, cache, &files, &inputs).unwrap());
+        let pipelined = large(
+            scan_merge_sections_dispatch_pipelined(&storage, cache, &files, &inputs, false, &[0], &pipeline).unwrap(),
+        );
+        let scratch = large(scan_merge_sections_dispatch(&storage, cache, &files, &inputs, false).unwrap());
         assert_eq!(pipelined, extracted, "only an extracted member keeps a small input in the large regime");
         assert_eq!(scratch, pipelined, "scratch and pipelined scans must agree (extracted: {extracted})");
     }

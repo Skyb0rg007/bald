@@ -331,6 +331,16 @@ mod tests;
 /// Initial statement cursor with the output format's header reservation.
 pub fn starting_dot(inputs: &bald_layout_script_state::PassInputs<'_>) -> anyhow::Result<u64> {
     use anyhow::Context;
+    let sections = inputs.layout.sections;
+    if !inputs.relocatable && sections.insert().is_some() && sections.regions().is_empty() {
+        // INSERT augments the built-in script, whose initial cursor already
+        // passed the ELF headers before the first output statement.
+        return inputs
+            .layout
+            .base
+            .checked_add(if inputs.layout.headerless { 0 } else { inputs.headers_size })
+            .context("INSERT default address overflows");
+    }
     inputs
         .layout
         .sections

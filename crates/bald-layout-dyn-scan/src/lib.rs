@@ -6,10 +6,8 @@ use bald_elf_types::{Arch, SHT_NOBITS, STT_OBJECT};
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{DsoId, FileId, FileRef, GlobalId, InputSymbolId};
-use bald_layout_dyn_common::{
-    export_versions::{exported_spelling, lookup_export},
-    split_symver,
-};
+use bald_layout_dyn_common::export_versions::{exported_spelling, lookup_export};
+use bald_layout_dyn_common::split_symver;
 use bald_layout_placement::Placement;
 use bald_layout_types::GlobalSet;
 use bald_reloc_scan::{
@@ -697,6 +695,8 @@ pub fn scan_pre(
         bald_reloc_scan_aarch64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
     } else if !lld && opts.arch == Arch::X86_64 && opts.prepare.shared {
         bald_reloc_scan_x86_64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
+    } else if !lld && opts.arch.is_loongarch() && opts.prepare.shared {
+        bald_reloc_scan_loongarch64::tls_models::merge(&scan_context, placements, &mut per_file_got)?;
     }
     if has_ifuncs && opts.prepare.shared && !lld {
         let local = ifunc_binding::local_ifuncs(files, resolution, opts.prepare, &preemptible, &per_file_got);

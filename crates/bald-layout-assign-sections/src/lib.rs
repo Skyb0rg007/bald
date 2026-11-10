@@ -468,7 +468,7 @@ pub fn prepare<'link>(
     let relro_phdr = !opts.headerless
         && relro_enabled
         && (replacing_script.is_some()
-            || bald_layout_builtin_segments::has_relro(&outsecs, &order, opts.now, (opts.lld, opts.script)));
+            || bald_layout_builtin_segments::has_relro(&outsecs, &order, opts.now, (opts.lld, opts.script, arch)));
     let interp_phdr = bald_layout_script_types::interpreter_section(
         &outsecs,
         &by_name,

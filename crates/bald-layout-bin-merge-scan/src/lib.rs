@@ -539,6 +539,7 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
     cache_session: CacheRead<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
+    relocatable: bool,
     hash2: bool,
 ) -> Result<ScannedSections<'link, OFFSETS>> {
     struct WholeKey<'link> {
@@ -609,7 +610,9 @@ fn scan_merge_sections<'link, const SHARDS: usize, const OFFSETS: usize>(
                 h.write(data);
                 Ok(WholeKey {
                     h: h.finish(),
-                    name: output_name(obj.section_name(shdr)),
+                    // Partial links retain distinct input section names. Scan
+                    // reuse must not alias fragment maps across those outputs.
+                    name: if relocatable { obj.section_name(shdr) } else { output_name(obj.section_name(shdr)) },
                     strings: shdr.sh_flags & SHF_STRINGS,
                     entsize: shdr.sh_entsize,
                     align: obj.section_geometry(section.section().index()).1,
@@ -697,6 +700,7 @@ fn scan_merge_sections_large_pipelined<'link>(
     cache_session: CacheRead<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
+    relocatable: bool,
     loaded_indices: &[usize],
     pipeline: &MergePipeline<'link>,
 ) -> Result<ScannedSections<'link, LARGE_MERGE_OFFSETS>> {
@@ -710,6 +714,7 @@ fn scan_merge_sections_large_pipelined<'link>(
             cache_session,
             files,
             merge_inputs,
+            relocatable,
             pipeline.hash2,
         );
     }
@@ -759,6 +764,7 @@ pub fn scan_merge_sections_dispatch<'link>(
     cache_session: CacheRead<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
+    relocatable: bool,
 ) -> Result<ScannedSectionsAny<'link>> {
     validate_merge_id_capacity(merge_inputs.len())?;
     let policy = bald_performance_policy::merge::PRODUCTION;
@@ -772,6 +778,7 @@ pub fn scan_merge_sections_dispatch<'link>(
             cache_session,
             files,
             merge_inputs,
+            relocatable,
             policy.second_hash_for_merge(bytes),
         )
         .map(ScannedSectionsAny::Large)
@@ -781,6 +788,7 @@ pub fn scan_merge_sections_dispatch<'link>(
             cache_session,
             files,
             merge_inputs,
+            relocatable,
             false,
         )
         .map(ScannedSectionsAny::Small)
@@ -792,6 +800,7 @@ pub fn scan_merge_sections_dispatch_pipelined<'link>(
     cache_session: CacheRead<'link>,
     files: &[FileRef<'link>],
     merge_inputs: &[InputSectionId],
+    relocatable: bool,
     loaded_indices: &[usize],
     pipeline: &MergePipeline<'link>,
 ) -> Result<ScannedSectionsAny<'link>> {
@@ -800,15 +809,23 @@ pub fn scan_merge_sections_dispatch_pipelined<'link>(
     // then describe discarded speculative work; take the ordinary route,
     // which picks the regime as a link without pipelining does.
     if !has_extracted_member(files, merge_inputs) {
-        return scan_merge_sections_dispatch(storage, cache_session, files, merge_inputs);
+        return scan_merge_sections_dispatch(storage, cache_session, files, merge_inputs, relocatable);
     }
     // Pipeline availability follows the current archive population. Its filled
     // slots do not: retained selection bypasses speculative parsing, and an
     // ordered replay can discard a member that was already scanned. Keep the
     // shard regime independent of either history so merge order and suffix
     // folding match a scratch link without rescanning populated slots.
-    scan_merge_sections_large_pipelined(storage, cache_session, files, merge_inputs, loaded_indices, pipeline)
-        .map(ScannedSectionsAny::Large)
+    scan_merge_sections_large_pipelined(
+        storage,
+        cache_session,
+        files,
+        merge_inputs,
+        relocatable,
+        loaded_indices,
+        pipeline,
+    )
+    .map(ScannedSectionsAny::Large)
 }
 
 #[inline]

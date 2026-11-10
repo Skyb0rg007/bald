@@ -40,7 +40,7 @@ pub fn attach_eh_frame(
     osec.size = eh.size;
     osec.set_generated_alignment(payload_alignment);
     let hdr = hdr && (lld || osec.name.as_ref() == b".eh_frame");
-    if !hdr || (eh.frags.is_empty() && eh.generated.is_none() && !empty_header) {
+    if !hdr || (!lld && eh.frags.is_empty() && eh.generated.is_none() && !empty_header) {
         return (Some(sec), None);
     }
     let table = outsecs.get_default_sec(b".eh_frame_hdr", SHF_ALLOC, SHT_PROGBITS);

@@ -99,6 +99,16 @@ fn a34_berun_01_lld_relocatable_identical_merge_strings_in_distinct_sections() {
     }
     let obj = case.asm("x86_64-linux-gnu", "strings", &src);
     case.link("ld.lld", &["-r", "-o", "partial.o", &obj]);
+    // Equal bytes in different output sections are not aliases. A release
+    // build used to leave all but the first section empty; a later link of
+    // identical strings can conceal that corruption.
+    let partial = std::fs::read(case.path("partial.o")).unwrap();
+    let view = bald_elf64_view::Elf64View::parse(&partial).unwrap();
+    for i in 0..300 {
+        let name = format!(".rodata.f{i}.str1.1");
+        let section = view.sections().find(|section| view.section_name_eq(*section, name.as_bytes())).unwrap();
+        assert_eq!(&partial[section.file_range(partial.len()).unwrap()], b"same\n\0", "{name}");
+    }
     case.link("ld.lld", &["-o", "prog", "partial.o"]);
     let out = Command::new(case.path("prog")).output().unwrap();
     assert!(out.status.success(), "{out:?}");

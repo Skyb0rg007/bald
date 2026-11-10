@@ -93,8 +93,10 @@ impl: .quad .Limpl, .TOC.@tocbase, 0
 .type f,@gnu_indirect_function
 .set f, res
 .section .toc,\"aw\",@progbits
+.ifndef DYNAMIC
 .Lrs: .quad __rela_iplt_start
 .Lre: .quad __rela_iplt_end
+.endif
 .text
 .Lres: addis 3,2,impl@toc@ha
  addi 3,3,impl@toc@l
@@ -102,6 +104,7 @@ impl: .quad .Limpl, .TOC.@tocbase, 0
 .Limpl: li 3,42
  blr
 .Lstart:
+.ifndef DYNAMIC
  ld 30,.Lrs@toc(2)
  ld 29,.Lre@toc(2)
 1: cmpld 30,29
@@ -125,6 +128,7 @@ impl: .quad .Limpl, .TOC.@tocbase, 0
 4: addi 30,30,24
  b 1b
 2:
+.endif
 .ifdef TAKE
  addis 31,2,f@toc@ha
  addi 31,31,f@toc@l
@@ -180,6 +184,35 @@ fn a34_ifuncrun_01_ppc64_elfv1_call_of_address_taken_ifunc_enters_its_stub() {
             failures.push(format!("{flavor}: `bl f` after `addis/addi f@toc` exits {status} (-1: signal), want 42"));
         }
     }
+    // Fixed ELFv1 images retain GF_IFUNC separately from their canonical
+    // descriptor. PIE still clears it, so exercise the generated descriptor
+    // namespace through a real loader as well as the static-startup control.
+    let loader = bald_test_support_base::cross::sysroot_path("/usr/powerpc64-linux-gnu").join("lib/ld64.so.1");
+    if loader.exists() {
+        let dynamic_plain =
+            case.asm("powerpc64-linux-gnu", "dynamic-plain", &format!(".set DYNAMIC, 1\n{PPC64_V1_IFUNC_CALL}"));
+        let dynamic_taken = case.asm(
+            "powerpc64-linux-gnu",
+            "dynamic-taken",
+            &format!(".set DYNAMIC, 1\n.set TAKE, 1\n{PPC64_V1_IFUNC_CALL}"),
+        );
+        for flavor in ["ld", "ld.lld"] {
+            for (name, object) in [("plain", &dynamic_plain), ("taken", &dynamic_taken)] {
+                let image = format!("pie-{name}-{flavor}");
+                case.link(flavor, &["-pie", "--dynamic-linker=/lib64/ld64.so.1", "-o", &image, object]);
+                let out = Command::new("qemu-ppc64-static").arg(&loader).arg(case.path(&image)).output().unwrap();
+                let status = out.status.code().unwrap_or(-1);
+                if status != 42 {
+                    failures.push(format!(
+                        "{flavor}: PIE {name} exits {status}, want 42: {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    ));
+                }
+            }
+        }
+    } else {
+        eprintln!("skipping: ELFv1 PIE IFUNC coverage: {} not found", loader.display());
+    }
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
@@ -226,7 +259,11 @@ void _start(void) { int r = g(); __asm__ volatile("int $0x80" :: "a"(1), "b"(r))
 /// for the alias in `-shared` output.
 #[test]
 fn a34_ifuncrun_02_i386_lld_shared_defsym_alias_keeps_exported_ifunc_callable() {
-    if !have("clang") || !std::path::Path::new("/lib/ld-linux.so.2").exists() {
+    let loader = std::env::var_os("BALD_TEST_I386_LOADER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/lib/ld-linux.so.2"));
+    let emulator = std::env::var_os("BALD_TEST_I386_EMULATOR");
+    if !have("clang") || !loader.is_file() {
         eprintln!("skipping: clang or the i386 glibc loader not found");
         return;
     }
@@ -251,8 +288,16 @@ fn a34_ifuncrun_02_i386_lld_shared_defsym_alias_keeps_exported_ifunc_callable() 
         args.extend_from_slice(opts);
         case.link("ld.lld", &args);
         let exe = format!("main-{tag}");
-        case.link("ld.lld", &["--dynamic-linker=/lib/ld-linux.so.2", "-o", &exe, "m.o", &lib, "-rpath", &rpath]);
-        let status = Command::new(case.path(&exe)).output().unwrap().status.code().unwrap_or(-1);
+        let interpreter = format!("--dynamic-linker={}", loader.display());
+        case.link("ld.lld", &[&interpreter, "-o", &exe, "m.o", &lib, "-rpath", &rpath]);
+        let mut run = if let Some(emulator) = &emulator {
+            let mut command = Command::new(emulator);
+            command.arg(case.path(&exe));
+            command
+        } else {
+            Command::new(case.path(&exe))
+        };
+        let status = run.output().unwrap().status.code().unwrap_or(-1);
         if status != 42 {
             failures.push(format!("{tag}: exits {status} (-1: signal), want 42"));
         }

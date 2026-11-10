@@ -591,8 +591,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         if inputs.lld && is_tbss(&self.outsecs[section]) {
             self.dot = self.dot.max(self.loads.tls_bss_end);
         }
-        let output = &self.outsecs[section];
-        self.dot = insert_dot(inputs, &self.loads, output, vma_region, self.dot)?;
+        self.dot = insert_dot(inputs, &self.loads, (self.outsecs, section), vma_region, self.dot)?;
         let unaligned = self.dot;
         self.dot = align_up(self.dot, align);
         self.outsecs[section].addr = self.dot;

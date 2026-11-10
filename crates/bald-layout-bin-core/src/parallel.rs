@@ -185,10 +185,11 @@ pub(super) fn bin<'link>(
                     cache.read(),
                     files,
                     &merge_inputs,
+                    opts.mode.relocatable(),
                     loaded_indices,
                     scans,
                 ),
-                _ => scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs),
+                _ => scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs, opts.mode.relocatable()),
             });
             folded?;
             Some(record_and_dedup(storage, cache, files, &merge_inputs, r?, opts.naming())?)

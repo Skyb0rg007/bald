@@ -226,6 +226,12 @@ pub fn plan<'link>(
                     if options.lld || !matches!(obj.e_machine, EM_RISCV | EM_LOONGARCH) {
                         continue;
                     }
+                    // Only elected duplicates have a surviving twin. GC of
+                    // an ordinary section must not borrow a same-name target.
+                    let section = &obj.sections[input_section.index()];
+                    if section.sh_flags & SHF_GROUP == 0 && !obj.section_name(section).starts_with(b".gnu.linkonce.") {
+                        continue;
+                    }
                     let Some((section, offset)) = survivors.find(files, placements, fi, input_section) else {
                         continue;
                     };

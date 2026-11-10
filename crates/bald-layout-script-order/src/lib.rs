@@ -364,6 +364,7 @@ pub fn insert_order(
         if !sc.lld
             && anchor == b".got.plt"
             && sc.z.now
+            && (!sc.z.norelro || !(arch.is_aarch64() || arch.is_riscv() || arch.is_loongarch()))
             && !sc.commands().iter().enumerate().any(|(index, command)| {
                 !commands.contains(&index)
                     && matches!(command, Command::Output(output) if output.name.as_bytes() == anchor)

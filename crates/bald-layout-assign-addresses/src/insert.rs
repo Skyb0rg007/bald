@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
 use bald_arithmetic::align_up_pow2 as align_up;
 use bald_layout_assign_state::PreparedScript;
-use bald_layout_builtin_segments::BuiltinLayout;
+use bald_layout_builtin_segments::{BuiltinLayout, has_insert_relro, has_relro};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{LldSegments, Paging, Placement, Segment, SegmentRules, ehdr_size, phdr_size};
 use bald_layout_script_output::data_writes;
@@ -137,9 +137,9 @@ pub(super) fn assign(
                 let initial = (input.headers_size - ehdr_size(input.arch)) / phdr_size(input.arch);
                 let planned_relro = input.relro_enabled
                     && if script.lld {
-                        bald_layout_builtin_segments::has_relro(outputs, input.order, input.now, (true, Some(script)))
+                        has_relro(outputs, input.order, input.now, (true, Some(script), input.arch))
                     } else {
-                        bald_layout_builtin_segments::has_insert_relro(script, outputs, input.order, input.now)
+                        has_insert_relro(script, outputs, input.order, (input.now, input.arch))
                             && !bald_layout_builtin_segments::insert_data_prefix(
                                 script,
                                 outputs,

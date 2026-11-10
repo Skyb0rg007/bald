@@ -47,7 +47,7 @@ impl<'link> Prescanned<'link> {
             return Ok(self.dedup);
         }
         drop(self);
-        let scanned = scan_merge_sections_dispatch(storage, cache.read(), files, inputs)?;
+        let scanned = scan_merge_sections_dispatch(storage, cache.read(), files, inputs, naming.relocatable)?;
         record_and_dedup(storage, CacheHandles::new(None).recorder(), files, inputs, scanned, naming)
     }
 }
@@ -108,7 +108,8 @@ fn prescan_merge_inputs<'link>(
     pre: &PreClass,
     merge_inputs: Vec<InputSectionId>,
 ) -> Result<Prescanned<'link>> {
-    let scanned = scan_merge_sections_dispatch(storage, cache_session.read(), files, &merge_inputs)?;
+    let scanned =
+        scan_merge_sections_dispatch(storage, cache_session.read(), files, &merge_inputs, pre.naming.relocatable)?;
     let dedup = record_and_dedup(storage, cache_session, files, &merge_inputs, scanned, pre.naming)?;
     Ok(Prescanned { merge_inputs, dedup })
 }
@@ -140,6 +141,7 @@ fn prescan_merge_pipelined_inputs<'link>(
         cache_session.read(),
         files,
         &merge_inputs,
+        pre.naming.relocatable,
         loaded_indices,
         pipeline,
     )?;

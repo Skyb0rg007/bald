@@ -111,3 +111,32 @@ fn gnu_riscv_partial_gc_does_not_move_collected_locals_into_a_same_named_section
         line.trim()
     );
 }
+
+/// An elected duplicate, unlike a collected ordinary section, has a real
+/// matching twin. Its local debug reference must still reach that copy.
+#[test]
+fn gnu_riscv_partial_comdat_keeps_debug_reference_to_matching_local_twin() {
+    if !have(&["clang", "llvm-readelf"]) {
+        return;
+    }
+    let dir = scratch("comdat-locals");
+    let member = ".section .text.foo,\"axG\",@progbits,foo,comdat\n\
+                  .global foo\n.type foo,@function\nfoo:\n\
+                  .local inner\ninner:\nret\n";
+    std::fs::write(dir.join("a.s"), member).unwrap();
+    std::fs::write(dir.join("b.s"), format!("{member}.section .debug_proof,\"\",@progbits\n.quad inner\n")).unwrap();
+    for name in ["a", "b"] {
+        run(
+            &dir,
+            Path::new("clang"),
+            &["--target=riscv64-linux-gnu", "-c", &format!("{name}.s"), "-o", &format!("{name}.o")],
+        );
+    }
+    let ld = driver(&dir, "ld");
+    run(&dir, &ld, &["-m", "elf64lriscv", "-r", "a.o", "b.o", "-o", "r.o"]);
+    let relocs = run(&dir, Path::new("llvm-readelf"), &["--relocations", "r.o"]);
+    assert!(
+        relocs.lines().any(|line| line.contains("R_RISCV_64") && line.contains("inner + 0")),
+        "the duplicate's debug reference lost its matching local twin:\n{relocs}"
+    );
+}

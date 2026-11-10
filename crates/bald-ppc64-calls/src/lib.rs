@@ -167,14 +167,19 @@ impl<'a, 'link> Calls<'a, 'link> {
     }
 
     // Canonicalization clears GF_IFUNC for pointer relocations. Calls still
-    // need the TOC/notoc twin of the proven address stub, never the resolver's
-    // original local-entry offset.
+    // need the TOC/notoc twin of the proven address stub, or the ELFv1 stub
+    // for its descriptor slot, never the resolver's original local entry.
     fn address_stub(&self, value: u64) -> bool {
-        self.v1.is_none()
-            && self.iplt.is_some_and(|(base, count)| {
+        self.iplt.is_some_and(|(base, count)| match self.v1 {
+            Some((_, igot)) => {
+                let offset = value.wrapping_sub(igot);
+                offset.is_multiple_of(V1_DESCRIPTOR) && offset / V1_DESCRIPTOR < count
+            }
+            None => {
                 let offset = value.wrapping_sub(base);
                 offset.is_multiple_of(16) && offset / 16 < count
-            })
+            }
+        })
     }
 
     /// Plan the call `rela` makes to `sym`, whose value plus addend is

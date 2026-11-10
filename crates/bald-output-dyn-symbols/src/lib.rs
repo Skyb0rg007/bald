@@ -154,6 +154,10 @@ pub fn write_symbols<'link>(
     {
         return Err(bald_error::internal("internal error: dynamic-symbol alias index is out of order"));
     }
+    let inspect_ifunc_aliases = layout.lld
+        && layout.pic
+        && !dynamic.iplt.slots.is_empty()
+        && (!resolution.defsym_aliases.is_empty() || !resolution.script_symbols.is_empty());
     // One entry, and the input symbol that defines it when an object does.
     let entry = |gidx: GlobalId, name_off: DynStringOffset| -> Result<(Sym, Option<InputSymbolId>)> {
         validate_name_offset(name_off, dynamic.dynstr.len())?;
@@ -161,11 +165,39 @@ pub fn write_symbols<'link>(
             .globals
             .get(gidx.index())
             .internal_context("internal error: dynamic symbol references missing global")?;
+        // LLD copies an alias's export metadata after choosing the native
+        // target's canonical address. An alias-only demand cannot change it.
+        let alias_owner = (inspect_ifunc_aliases
+            && match g.def {
+                Definition::Section(origin) => {
+                    files[origin.file.index()].symbols[origin.sym.index()].sym_type() == STT_GNU_IFUNC
+                }
+                Definition::LinkerDefined => {
+                    resolution.script_symbol(gidx).is_some_and(|symbol| symbol.sym_type == STT_GNU_IFUNC)
+                }
+                Definition::Common { .. }
+                | Definition::DiscardedCommon { .. }
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::Dynamic { .. } => false,
+            })
+        .then(|| bald_layout_ifunc_aliases::lld::native_owner(files, resolution, gidx))
+        .flatten();
+        let alias_resolver = alias_owner.map(|owner| {
+            !dynamic.iplt.slots.contains_key(&GotTarget::global(owner))
+                || exports_ifunc_resolver(
+                    &layout,
+                    resolution.globals[owner.index()].visibility(),
+                    dynamic.iplt.canonical.contains(&GotTarget::global(owner)),
+                )
+        });
         let script_resolver = ((layout.pic || !layout.lld)
-            && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
+            && (alias_owner.is_some()
+                || matches!(layout.arch, Arch::X86 | Arch::X86_64)
                 || !layout.lld && (layout.arch.is_aarch64() || layout.arch.is_riscv()))
             && matches!(g.def, Definition::LinkerDefined)
-            && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
+            && alias_resolver.unwrap_or_else(|| !dynamic.iplt.canonical.contains(&GotTarget::global(gidx))))
         .then(|| {
             dynamic
                 .iplt
@@ -260,18 +292,13 @@ pub fn write_symbols<'link>(
                 // slot. Export its resolver too, so aliases and other modules
                 // obtain the same function address.
                 let pic_ifunc = resolver.is_some()
-                    && (layout.arch == Arch::X86_64 && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx))
-                        || !layout.lld && layout.shared && g.visibility() == 3
-                        || layout.arch == Arch::Ppc64V1
-                        || (!layout.lld || !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
-                            && (layout.pic
-                                || (layout.arch.is_aarch64() || layout.arch.is_riscv())
-                                    && !dynamic.iplt.canonical.contains(&GotTarget::global(gidx)))
-                            && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
-                                || layout.arch.is_arm()
-                                || layout.arch.is_ppc64()
-                                || layout.arch.is_aarch64()
-                                || layout.arch.is_riscv()));
+                    && alias_resolver.unwrap_or_else(|| {
+                        exports_ifunc_resolver(
+                            &layout,
+                            g.visibility(),
+                            dynamic.iplt.canonical.contains(&GotTarget::global(gidx)),
+                        )
+                    });
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {
                     resolver
                 } else if sym.sym_type() == STT_TLS && sym.is_abs() {
@@ -713,6 +740,19 @@ fn validate_payload_range(
         return Err(bald_error::internal(format!("internal error: {name} extends past the output image")));
     }
     Ok(start..end)
+}
+
+fn exports_ifunc_resolver(layout: &SymbolLayout<'_, '_>, visibility: u8, canonical: bool) -> bool {
+    layout.arch == Arch::X86_64 && !canonical
+        || !layout.lld && layout.shared && visibility == 3
+        || layout.arch == Arch::Ppc64V1
+        || (!layout.lld || !canonical)
+            && (layout.pic || (layout.arch.is_aarch64() || layout.arch.is_riscv()) && !canonical)
+            && (matches!(layout.arch, Arch::X86 | Arch::X86_64)
+                || layout.arch.is_arm()
+                || layout.arch.is_ppc64()
+                || layout.arch.is_aarch64()
+                || layout.arch.is_riscv())
 }
 
 fn validate_name_offset(offset: DynStringOffset, dynstr_len: usize) -> Result<()> {

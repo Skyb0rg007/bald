@@ -455,7 +455,13 @@ pub fn apply_section<'link>(
             }
             continue;
         }
-        let desc = || tlsdesc_form(layout.shared, interposable(sym));
+        let desc = || {
+            let global =
+                (sym >= obj.first_global).then(|| resolution.file_globals[file.index()][sym - obj.first_global]);
+            let target =
+                bald_reloc_scan::target_of(global, InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)));
+            tlsdesc_form(layout.shared, interposable(sym), &layout.got, target)
+        };
         match rtype {
             R_LARCH_32 => {
                 let sa = sa.wrapping_sub(tls::tls_base(layout, unallocated, symbol_flags[sym]));

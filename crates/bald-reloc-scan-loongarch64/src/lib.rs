@@ -3,6 +3,8 @@
 //! every type bald does not carry out. Also the symbol and instruction
 //! predicates the relaxation planner and the relocation writer must agree on.
 
+pub mod tls_models;
+
 use anyhow::{Result, bail};
 use bald_elf_abi::Rela;
 use bald_elf_loongarch::{
@@ -26,7 +28,7 @@ use bald_elf_loongarch::{
     R_LARCH_TLS_LE64_LO20, is_addi_d, is_ld_d, rd, rj,
 };
 use bald_elf_types::{SHN_ABS, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, STT_GNU_IFUNC};
-use bald_got_types::GotEntry;
+use bald_got_types::{GotEntry, GotTable, GotTarget};
 use bald_input_types::{FileId, FileRef, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_layout_types::{GlobalSet, ImportKind};
@@ -216,7 +218,8 @@ pub fn pcrel_linktime_const(
 pub const REBASE_GOT_TO_ADDI: u8 = 0xf0;
 
 /// What a TLS descriptor sequence becomes. A shared library keeps the
-/// descriptor the loader resolves; an executable knows the thread pointer
+/// descriptor the loader resolves, unless GNU merged it with an IE access
+/// to the same target; an executable knows the thread pointer
 /// offset at startup (initial-exec, through a GOT slot) for an imported or
 /// preemptible variable, and at link time (local-exec) otherwise.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -226,9 +229,13 @@ pub enum TlsDescForm {
     LocalExec,
 }
 
-pub fn tlsdesc_form(shared: bool, interposable: bool) -> TlsDescForm {
+pub fn tlsdesc_form(shared: bool, interposable: bool, got: &GotTable, target: GotTarget) -> TlsDescForm {
     if shared {
-        TlsDescForm::Descriptor
+        if got.get(&GotEntry::TlsDesc(target)).is_none() && got.get(&GotEntry::TpOff(target)).is_some() {
+            TlsDescForm::InitialExec
+        } else {
+            TlsDescForm::Descriptor
+        }
     } else if interposable {
         TlsDescForm::InitialExec
     } else {
@@ -288,22 +295,21 @@ pub fn scan_file_loongarch64(
     // dynamic relocations: R_LARCH_32 on LA32, whose allocated sections have
     // no 64-bit field for R_LARCH_64 to fill.
     let word = if obj.elf32 { R_LARCH_32 } else { R_LARCH_64 };
-    scan_file(
-        &mut LoongArch {
-            files: context.files,
-            tls_ie,
-            word,
-            short_symbol: Cell::new(u32::MAX),
-            short_needed: Cell::new(false),
-        },
-        &context.common,
-        file_idx,
-        obj,
-        placements,
-    )
+    let mut arch = LoongArch {
+        files: context.files,
+        tls_ie,
+        tls_models: 0,
+        word,
+        short_symbol: Cell::new(u32::MAX),
+        short_needed: Cell::new(false),
+    };
+    let mut result = scan_file(&mut arch, &context.common, file_idx, obj, placements)?;
+    result.i386_tls_models = arch.tls_models;
+    Ok(result)
 }
 
 struct LoongArch<'a> {
+    tls_models: u8,
     tls_ie: Option<(&'a rustc_hash::FxHashSet<bald_got_types::GotTarget>, u64)>,
     /// For a rare look at a definition's symbol type.
     files: &'a [FileRef<'a>],
@@ -495,6 +501,9 @@ impl RelocScan for LoongArch<'_> {
             | R_LARCH_TLS_IE_LO12
             | R_LARCH_TLS_IE64_LO20
             | R_LARCH_TLS_IE64_HI12 => {
+                if tls_models::marked_ie(s.relas, s.index) {
+                    self.tls_models |= 1;
+                }
                 let bounded = self.tls_ie.is_some_and(|(targets, limit)| {
                     targets.contains(&s.got_target())
                         && u64::try_from(s.rela.r_addend)
@@ -544,7 +553,10 @@ impl RelocScan for LoongArch<'_> {
             | R_LARCH_TLS_DESC_PCADD_HI20
             | R_LARCH_TLS_DESC_PC_LO12
             | R_LARCH_TLS_DESC64_PC_LO20
-            | R_LARCH_TLS_DESC64_PC_HI12 => out.tls_descriptor(s),
+            | R_LARCH_TLS_DESC64_PC_HI12 => {
+                self.tls_models |= 2;
+                out.tls_descriptor(s);
+            }
             // lld's one-instruction `pcaddi` form (GNU ld 2.44 cannot link it).
             R_LARCH_TLS_DESC_PCREL20_S2 if s.cx.common.lld => out.tls_descriptor(s),
             // A module's own thread-local's offset in its TLS block, written

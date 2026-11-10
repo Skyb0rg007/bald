@@ -13,7 +13,7 @@ pub fn bind(path: &Path, arguments: ArgumentIdentity) -> Option<ArgumentIdentity
     let mut namespace = 0xCBF2_9CE4_8422_2325;
     // Output proofs from before the audit repairs describe different linker
     // semantics. Pure input tables remain reusable after a guarded full link.
-    hash_bytes(&mut namespace, b"bald-cache-namespace-v2\0");
+    hash_bytes(&mut namespace, b"bald-cache-namespace-v3\0");
     #[cfg(unix)]
     {
         let (metadata, identity) = crate::stat_path(parent)?;

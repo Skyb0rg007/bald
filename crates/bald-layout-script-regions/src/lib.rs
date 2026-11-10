@@ -278,7 +278,7 @@ pub fn replay(
 pub fn insert_dot(
     inputs: &bald_layout_script_state::PassInputs<'_>,
     loads: &LoadTracking,
-    output: &bald_layout_merge_types::OutputSection,
+    (outputs, section): (&[bald_layout_merge_types::OutputSection], usize),
     region: Option<usize>,
     dot: u64,
 ) -> Result<u64> {
@@ -286,6 +286,7 @@ pub fn insert_dot(
     if !inputs.lld || script.insert().is_none() {
         return Ok(dot);
     }
+    let output = &outputs[section];
     let description = bald_layout_script_types::output_description(script, output);
     if description.is_some_and(|output| output.has_fixed_addr()) {
         return Ok(dot);
@@ -298,8 +299,17 @@ pub fn insert_dot(
             script.regions().iter().position(|region| region.name.as_bytes() == script.region_of(name.as_bytes()))
         })
         .is_some_and(|index| loads.previous.is_some_and(|(_, previous)| previous == Some(index)));
-    if previous.is_some_and(|(perm, reset)| perm != output.perm() || !same_load && (at || reset))
-        && !dot.is_multiple_of(inputs.layout.page)
+    let relro = inputs.layout.segments.lld.and_then(|segments| segments.relro);
+    if previous.is_some_and(|(previous, reset)| {
+        let previous = &outputs[previous as usize];
+        previous.perm() != output.perm()
+            || !same_load && (at || reset)
+            || !(output.is_nobits() && output.flags & bald_elf_types::SHF_TLS != 0)
+                && relro.is_some_and(|now| {
+                    bald_layout_builtin_segments::in_relro_for(previous, now, true)
+                        != bald_layout_builtin_segments::in_relro_for(output, now, true)
+                })
+    }) && !dot.is_multiple_of(inputs.layout.page)
     {
         return dot
             .checked_add(inputs.layout.page)

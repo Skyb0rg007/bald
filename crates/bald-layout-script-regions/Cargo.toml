@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-builtin-segments = { path = "../bald-layout-builtin-segments" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-script-inserts = { path = "../bald-script-inserts" }

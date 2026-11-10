@@ -68,6 +68,9 @@ pub fn default_anchor(arch: Arch, name: &[u8]) -> bool {
     if matches!(name, b".relr.dyn" | b".relr.auth.dyn") {
         return true;
     }
+    if arch.is_arm() && matches!(name, b".rela.dyn" | b".rela.plt") {
+        return true;
+    }
     if let Some(rel) = name.strip_prefix(if arch.uses_rela() { b".rela.".as_slice() } else { b".rel.".as_slice() }) {
         return matches!(rel, b"dyn" | b"plt");
     }
@@ -83,7 +86,9 @@ pub fn default_anchor(arch: Arch, name: &[u8]) -> bool {
         b".ARM.attributes" | b".note.gnu.arm.ident" => arch.is_arm() || arch.is_aarch64(),
         b".fixup" | b".got1" | b".got2" => arch == Arch::Ppc32,
         b".toc" | b".toc1" | b".tocbss" | b".opd" | b".branch_lt" => ppc && arch != Arch::Ppc32,
-        b".iplt" => ppc || arch.is_arm() || arch.is_sh4() || matches!(arch, Arch::Sparc64 | Arch::M68k),
+        b".iplt" => {
+            ppc || arch.is_arm() || arch.is_sh4() || arch.is_loongarch() || matches!(arch, Arch::Sparc64 | Arch::M68k)
+        }
         b".stack" => arch.is_sh4(),
         _ => false,
     }

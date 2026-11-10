@@ -1,3 +1,4 @@
+use bald_elf_types::Arch;
 use bald_layout_builtin_segments::has_relro;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_script_decls::Insert;
@@ -29,7 +30,7 @@ fn output(name: &[u8], command: Option<NonZeroU32>) -> OutputSection {
 fn header_plan_uses_the_same_insert_relro_context_as_address_assignment() {
     let outputs = [output(b".text", None), output(b".init_array", NonZeroU32::new(1))];
     let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
-    assert!(has_relro(&outputs, &order, false, (false, None)));
+    assert!(has_relro(&outputs, &order, false, (false, None, Arch::X86_64)));
     for (anchor, after, expected) in [(".text", true, false), (".got", false, true)] {
         let script = Sections::from_parsed(
             vec![Command::Output(Box::new(bald_script_sections::OutputSection {
@@ -42,9 +43,9 @@ fn header_plan_uses_the_same_insert_relro_context_as_address_assignment() {
             vec![],
             vec![],
         );
-        assert_eq!(has_relro(&outputs, &order, false, (false, Some(&script))), expected);
+        assert_eq!(has_relro(&outputs, &order, false, (false, Some(&script), Arch::X86_64)), expected);
         // LLD's section-name policy is independent of GNU virtual descriptions.
-        assert!(has_relro(&outputs, &order, false, (true, Some(&script))));
+        assert!(has_relro(&outputs, &order, false, (true, Some(&script), Arch::X86_64)));
     }
 }
 
@@ -67,10 +68,10 @@ fn tls_nobits_does_not_create_insert_relro_but_tls_data_does() {
             vec![],
         );
         for now in [false, true] {
-            assert!(!has_relro(&outputs, &order, now, (false, Some(&script))));
+            assert!(!has_relro(&outputs, &order, now, (false, Some(&script), Arch::X86_64)));
             outputs[1].name = b".tdata".as_slice().into();
             outputs[1].sh_type = 1;
-            assert!(has_relro(&outputs, &order, now, (false, Some(&script))));
+            assert!(has_relro(&outputs, &order, now, (false, Some(&script), Arch::X86_64)));
             outputs[1].name = b".tbss".as_slice().into();
             outputs[1].sh_type = bald_elf_types::SHT_NOBITS;
         }

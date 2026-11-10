@@ -29,6 +29,7 @@ impl Case {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
+        std::os::unix::fs::symlink(bald_executable(), dir.join("ld.lld")).unwrap();
         Self { _tmp: tmp, dir }
     }
 
@@ -42,7 +43,11 @@ impl Case {
     }
 
     fn link(&self, args: &[&str]) {
-        let out = Command::new(self.dir.join("ld"))
+        self.link_as("ld", args);
+    }
+
+    fn link_as(&self, linker: &str, args: &[&str]) {
+        let out = Command::new(self.dir.join(linker))
             .args(args)
             .current_dir(&self.dir)
             .env("BALD_CACHE", "0")
@@ -175,14 +180,127 @@ fn a34_preemptrun_01_loongarch_shared_desc_with_ie_reference_becomes_ie() {
     if !have("yaml2obj") || !have("llvm-readelf") {
         return;
     }
+    let mut no_markers = String::new();
+    let mut lines = LOONGARCH_DESC_AND_IE.lines().peekable();
+    while let Some(line) = lines.next() {
+        if lines.peek().is_some_and(|next| next.ends_with("R_LARCH_RELAX")) {
+            lines.next();
+        } else {
+            no_markers.push_str(line);
+            no_markers.push('\n');
+        }
+    }
+    let no_ie_markers = without_markers(LOONGARCH_DESC_AND_IE, &["0x28", "0x2C"]);
+    let no_desc_markers = without_markers(LOONGARCH_DESC_AND_IE, &["0x8", "0xC", "0x10", "0x14"]);
+    for (source, merged) in [
+        (LOONGARCH_DESC_AND_IE, true),
+        (no_markers.as_str(), false),
+        (no_ie_markers.as_str(), false),
+        (no_desc_markers.as_str(), true),
+    ] {
+        for no_relax in [false, true] {
+            let case = Case::new();
+            let obj = case.yaml("t", source);
+            let mut args = vec!["-shared", "-o", "x.so", &obj];
+            if no_relax {
+                args.push("--no-relax");
+            }
+            case.link(&args);
+            let relocs = case.dynamic_relocations("x.so");
+            assert!(relocs.contains("R_LARCH_TLS_TPREL64"), "the IE slot is missing:\n{relocs}");
+            assert!(
+                relocs.contains("R_LARCH_TLS_DESC64") != merged,
+                "GNU ld 2.44 merges only when the IE anchor carries RELAX, even with --no-relax:\n{relocs}"
+            );
+        }
+    }
+}
+
+fn without_markers(source: &str, offsets: &[&str]) -> String {
+    offsets.iter().fold(source.to_owned(), |source, offset| {
+        source.replace(&format!("      - Offset:          {offset}\n        Type:            R_LARCH_RELAX\n"), "")
+    })
+}
+
+#[test]
+fn loongarch_mixed_tls_models_keep_lld_and_descriptor_only_policy() {
+    if !have("yaml2obj") || !have("llvm-readelf") {
+        return;
+    }
     let case = Case::new();
-    let obj = case.yaml("t", LOONGARCH_DESC_AND_IE);
-    case.link(&["-shared", "-o", "x.so", &obj]);
-    let relocs = case.dynamic_relocations("x.so");
-    assert!(relocs.contains("R_LARCH_TLS_TPREL64"), "the IE slot is missing:\n{relocs}");
-    assert!(
-        !relocs.contains("R_LARCH_TLS_DESC64"),
-        "GNU ld 2.44 turns the descriptor into the IE load (only R_LARCH_TLS_TPREL64 t); \
-         bald keeps R_LARCH_TLS_DESC64, which glibc 2.39 refuses to load:\n{relocs}"
+    let obj = case.yaml("mixed", LOONGARCH_DESC_AND_IE);
+    case.link_as("ld.lld", &["-shared", "-o", "lld.so", &obj]);
+    let relocs = case.dynamic_relocations("lld.so");
+    assert!(relocs.contains("R_LARCH_TLS_DESC64") && relocs.contains("R_LARCH_TLS_TPREL64"), "{relocs}");
+
+    let (before_ie, rest) = LOONGARCH_DESC_AND_IE.split_once("      - Offset:          0x28\n").unwrap();
+    let (_, symbols) = rest.split_once("Symbols:").unwrap();
+    let obj = case.yaml("desc", &format!("{before_ie}Symbols:{symbols}"));
+    case.link(&["-shared", "-o", "desc.so", &obj]);
+    let relocs = case.dynamic_relocations("desc.so");
+    assert!(relocs.contains("R_LARCH_TLS_DESC64") && !relocs.contains("R_LARCH_TLS_TPREL64"), "{relocs}");
+
+    let weak = LOONGARCH_DESC_AND_IE.replace(
+        "  - Name:            t\n    Type:            STT_TLS\n    Section:         .tdata\n    Binding:         STB_GLOBAL",
+        "  - Name:            t\n    Type:            STT_TLS\n    Binding:         STB_WEAK",
     );
+    let obj = case.yaml("weak", &weak);
+    case.link(&["-shared", "-o", "weak.so", &obj]);
+    let relocs = case.dynamic_relocations("weak.so");
+    assert!(relocs.contains("R_LARCH_TLS_TPREL64") && !relocs.contains("R_LARCH_TLS_DESC64"), "{relocs}");
+}
+
+#[test]
+fn loongarch_tls_ie_markers_apply_per_target_across_input_files() {
+    if !have("yaml2obj") || !have("llvm-readelf") {
+        return;
+    }
+    let no_ie = without_markers(LOONGARCH_DESC_AND_IE, &["0x28", "0x2C"]);
+    let renamed = no_ie
+        .replace(".text", ".text.second")
+        .replace(".tdata", ".tdata.second")
+        .replace("get_desc", "get_desc2")
+        .replace("get_ie", "get_ie2")
+        .replace(" t\n", " t2\n");
+    let (sections, symbols) = LOONGARCH_DESC_AND_IE.split_once("Symbols:\n").unwrap();
+    let (second_sections, second_symbols) = renamed.split_once("Symbols:\n").unwrap();
+    let (_, second_sections) = second_sections.split_once("Sections:\n").unwrap();
+    let together =
+        format!("{sections}{second_sections}Symbols:\n{}{second_symbols}", symbols.trim_end_matches("...\n"));
+    for same_file in [true, false] {
+        let case = Case::new();
+        let mut objects = if same_file {
+            vec![case.yaml("together", &together)]
+        } else {
+            vec![case.yaml("first", LOONGARCH_DESC_AND_IE), case.yaml("second", &renamed)]
+        };
+        for reverse in [false, true] {
+            if reverse {
+                objects.reverse();
+            }
+            let mut args = vec!["-shared", "-o", "x.so"];
+            args.extend(objects.iter().map(String::as_str));
+            case.link(&args);
+            let relocs = case.dynamic_relocations("x.so");
+            let descriptors: Vec<_> = relocs.lines().filter(|line| line.contains("R_LARCH_TLS_DESC64")).collect();
+            assert_eq!(descriptors.len(), 1, "{relocs}");
+            assert!(descriptors[0].contains(" t2 +"), "unmarked IE target must keep its descriptor:\n{relocs}");
+            assert_eq!(relocs.matches("R_LARCH_TLS_TPREL64").count(), 2, "{relocs}");
+        }
+    }
+    let (before_ie, rest) = LOONGARCH_DESC_AND_IE.split_once("      - Offset:          0x28\n").unwrap();
+    let (_, symbols) = rest.split_once("Symbols:").unwrap();
+    let desc_only = format!("{before_ie}Symbols:{symbols}").replace("get_ie", "unused_ie");
+    let (before_relocations, _) = LOONGARCH_DESC_AND_IE.split_once("    Relocations:\n").unwrap();
+    let ie_only = format!("{before_relocations}    Relocations:\n      - Offset:          0x28\n{rest}")
+        .replace("get_desc", "unused_desc")
+        .replace("    Type:            STT_TLS\n    Section:         .tdata\n", "    Type:            STT_TLS\n");
+    let case = Case::new();
+    let desc = case.yaml("desc", &desc_only);
+    let ie = case.yaml("ie", &ie_only);
+    for objects in [[desc.as_str(), ie.as_str()], [ie.as_str(), desc.as_str()]] {
+        case.link(&["-shared", "-o", "split.so", objects[0], objects[1]]);
+        let relocs = case.dynamic_relocations("split.so");
+        assert!(relocs.contains("R_LARCH_TLS_TPREL64") && !relocs.contains("R_LARCH_TLS_DESC64"), "{relocs}");
+    }
 }

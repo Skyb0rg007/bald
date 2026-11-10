@@ -136,6 +136,14 @@ impl Section<'_, '_, '_> {
         })
     }
 
+    fn descriptor_form(&self, sym: usize) -> TlsDescForm {
+        let target = bald_reloc_scan::target_of(
+            self.global_id(sym),
+            InputSymbolId::new(self.file, SymbolId::from_usize_unchecked(sym)),
+        );
+        tlsdesc_form(self.inputs.shared, self.interposable(sym), self.inputs.got, target)
+    }
+
     /// The symbol's address, when it is one relaxation may measure a
     /// distance to: placed in this output (a canonical PLT entry or copy
     /// counts, in an executable), not absolute — shrinking text moves code
@@ -302,7 +310,7 @@ fn plan_section(
                     }
                 }
             }
-            R_LARCH_TLS_DESC_PC_HI20 => match tlsdesc_form(inputs.shared, cx.interposable(sym)) {
+            R_LARCH_TLS_DESC_PC_HI20 => match cx.descriptor_form(sym) {
                 TlsDescForm::Descriptor => {
                     let target = bald_reloc_scan::target_of(
                         cx.global_id(sym),
@@ -317,13 +325,11 @@ fn plan_section(
                 }
                 TlsDescForm::InitialExec | TlsDescForm::LocalExec => remove(4, &mut deleted),
             },
-            R_LARCH_TLS_DESC_PC_LO12
-                if tlsdesc_form(inputs.shared, cx.interposable(sym)) != TlsDescForm::Descriptor =>
-            {
+            R_LARCH_TLS_DESC_PC_LO12 if cx.descriptor_form(sym) != TlsDescForm::Descriptor => {
                 remove(4, &mut deleted);
             }
             R_LARCH_TLS_DESC_LD
-                if tlsdesc_form(inputs.shared, cx.interposable(sym)) == TlsDescForm::LocalExec
+                if cx.descriptor_form(sym) == TlsDescForm::LocalExec
                     && cx.tp_offset(sym, addend).is_some_and(|v| (0..0x1000).contains(&v)) =>
             {
                 remove(4, &mut deleted);
