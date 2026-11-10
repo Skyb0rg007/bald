@@ -185,6 +185,14 @@ pub fn prepare<'a>(
     }
     let gnu = lto.gnu_ld();
     for (&slot, object) in object_slots.iter().zip(&mut objects) {
+        if lto.has_ir() {
+            // Byte-equal input reuse clones parsed metadata. Recompute the
+            // slot's provenance so a native copy cannot inherit an LTO flag.
+            let generated = lto.is_generated(datas[slot]);
+            if object.lto_generated != generated {
+                Arc::make_mut(object).lto_generated = generated;
+            }
+        }
         let length = cache.archive_origins.get(&paths[slot]).copied().unwrap_or(0);
         if object.origin.archive_name_len() != length || object.origin.rank() != slot as u32 {
             Arc::make_mut(object).origin = object.origin.with_archive_name_len(length).with_rank(slot as u32);

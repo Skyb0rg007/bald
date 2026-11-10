@@ -335,11 +335,18 @@ fn add_all_symbols(
     let imported: rustc_hash::FxHashSet<Vec<u8>> =
         objects.iter().flat_map(defined).filter_map(|name| name.strip_prefix(b"__imp_").map(<[u8]>::to_vec)).collect();
     for (object_index, object) in objects.iter().enumerate() {
-        for symbol in &object.symbols {
-            if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL {
+        for (index, symbol) in object.symbols.iter().enumerate() {
+            let definition = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
+                *symbol
+            } else if filter.lld
+                && let Some(target) = object.lto_weak_definition(index)
+            {
+                target
+            } else {
                 continue;
-            }
+            };
             let symbol_name = object.symbol_name(symbol);
+            let symbol = &definition;
             // GNU uses the symbol type; LLD uses the section permissions.
             let data = if symbol.section_number > 0 {
                 let input = symbol.section_number as usize - 1;

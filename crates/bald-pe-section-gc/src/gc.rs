@@ -322,10 +322,10 @@ pub fn retain_reachable_reusing<'a>(
     }
     if options.export_all && !options.filter.is_empty() {
         for object in objects {
-            for symbol in &object.symbols {
+            for (index, symbol) in object.symbols.iter().enumerate() {
                 let name = object.symbol_name(symbol);
-                if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
-                    && symbol.section_number > 0
+                if (symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0
+                    || options.filter.lld && object.lto_weak_definition(index).is_some())
                     && options.filter.allows(&object.name, name)
                     && let Some(target) = bindings.resolve(name)
                 {

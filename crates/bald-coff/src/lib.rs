@@ -22,6 +22,9 @@ pub struct CoffObject<'a> {
     pub selected_comdats: Vec<Option<bool>>,
     /// /FUNCTIONPADMIN bytes before a hot-patchable code section.
     pub hotpatch_padding: u32,
+    /// LLVM codegen definitions participate in LLD's auto-export policy even
+    /// when COFF represents a source weak definition as a fallback alias.
+    pub lto_generated: bool,
     pub symbols: Vec<Symbol>,
     // Retain auxiliary records as zero-copy input views.
     symbol_records: &'a [u8],
@@ -302,6 +305,7 @@ impl<'a> CoffObject<'a> {
             symbols,
             selected_comdats: Vec::new(),
             hotpatch_padding: 0,
+            lto_generated: false,
             symbol_records,
             symbol_size,
             defined_external_count,
@@ -366,6 +370,16 @@ impl<'a> CoffObject<'a> {
         }
         let start = index.checked_add(1)?.checked_mul(self.symbol_size)?;
         self.symbol_records.get(start..start.checked_add(self.symbol_size)?)
+    }
+    /// Concrete codegen fallback used to classify an LTO weak auto-export.
+    /// This does not promote the alias or change its native resolution rules.
+    pub fn lto_weak_definition(&self, index: usize) -> Option<Symbol> {
+        if !self.lto_generated || self.symbols.get(index)?.storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+            return None;
+        }
+        let (target, _) = self.weak_external(SymbolId::from_usize_unchecked(index))?;
+        let target = self.symbols[target.index()];
+        (target.section_number > 0).then_some(target)
     }
     pub fn defined_external_count(&self) -> usize {
         self.defined_external_count
