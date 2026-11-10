@@ -379,3 +379,47 @@ fn a34_insertrun3_05_gnu_m68k_insert_after_got_stays_writable() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// Severity: valid link refused (category D).
+///
+/// Reference rule: LLD 23 with `--eh-frame-hdr` creates its `.eh_frame_hdr`
+/// synthetic section before it processes `INSERT` commands, whether or not
+/// any input has an `.eh_frame` (it is dropped later if empty), so `SECTIONS
+/// { .xx : { LONG(1) } } INSERT AFTER .eh_frame_hdr;` (or BEFORE) links for
+/// an assembler program without any unwind section and the program below
+/// exits 7 (x86-64, i386, AArch64, RISC-V, s390x, ARM, LoongArch, ppc64le,
+/// ppc32; static, non-PIE, PIE, shared). Without `--eh-frame-hdr` LLD
+/// refuses ("unable to insert .xx after .eh_frame_hdr").
+///
+/// Repro: bald as `ld.lld --eh-frame-hdr` refuses ("cannot INSERT: section
+/// .eh_frame_hdr not found"). A34-INSERTRUN-06's repair makes bald write the
+/// header when an `.eh_frame` exists without FDEs (its listed case); with no
+/// `.eh_frame` input at all the anchor is still missing.
+///
+/// Offender: ld.lld-mode `.eh_frame_hdr` creation (only with an `.eh_frame`
+/// output) and `crates/bald-layout-insert-contract/src/lib.rs`
+/// `lld_synthetic`.
+#[test]
+fn a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links() {
+    if !have(&["llvm-mc"]) {
+        return;
+    }
+    let dir = scratch("06");
+    let obj = llvm_mc(&dir, "x86_64-linux-gnu", "x", ".globl _start\n_start: mov $60, %eax\n mov $7, %edi\n syscall\n");
+    let mut failures = Vec::new();
+    for side in ["AFTER", "BEFORE"] {
+        let script = format!("{side}.ld");
+        std::fs::write(dir.join(&script), format!("SECTIONS {{ .xx : {{ LONG(1) }} }} INSERT {side} .eh_frame_hdr;\n"))
+            .unwrap();
+        match link(&dir, "ld.lld", "x.out", &["--eh-frame-hdr", obj.to_str().unwrap(), "-T", &script]) {
+            Ok(image) => {
+                let code = Command::new(&image).output().unwrap().status.code();
+                if code != Some(7) {
+                    failures.push(format!("{side}: exit {code:?}, not 7"));
+                }
+            }
+            Err(e) => failures.push(format!("{side}: {e}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
