@@ -290,11 +290,13 @@ fn layout_retained(
     } else {
         first.map_or(base, |o| o.lma.get())
     };
+    // INSERT augments the built-in image: unlike a full LLD script it
+    // cannot discard the headers when its first section starts on a page.
     let mut headers_in_first = !policy.headerless
         && policy.rules.paging == Paging::Demand
         && first.is_some_and(|o| {
             header_address & (page - 1) >= headers_size
-                || (policy.rules.lld.is_none()
+                || ((policy.rules.lld.is_none() || policy.script.insert().is_some())
                     && policy.load_headers
                     && header_address >= headers_size
                     && o.lma.get() >= headers_size
@@ -408,7 +410,8 @@ fn layout_retained(
             vaddr,
             paddr: o.lma.get() - (o.addr - vaddr),
             offset: segment_offset,
-            filesz: 0,
+            // A NOBITS-only first LOAD still carries the file-backed headers.
+            filesz: if headers_in_first && segments.is_empty() { headers_size } else { 0 },
             memsz: 0,
             // Under -N/-n the widest section's, as GNU ld and lld say (the
             // offset stays congruent modulo the page, so the image loads).

@@ -432,6 +432,10 @@ fn a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links() {
         let script = format!("{side}.ld");
         std::fs::write(dir.join(&script), format!("SECTIONS {{ .xx : {{ LONG(1) }} }} INSERT {side} .eh_frame_hdr;\n"))
             .unwrap();
+        assert!(
+            link(&dir, "ld.lld", "disabled.out", &["--no-eh-frame-hdr", obj.to_str().unwrap(), "-T", &script]).is_err(),
+            "{side}: disabled header must not create an INSERT anchor"
+        );
         match link(&dir, "ld.lld", "x.out", &["--eh-frame-hdr", obj.to_str().unwrap(), "-T", &script]) {
             Ok(image) => {
                 let code = Command::new(&image).output().unwrap().status.code();
@@ -507,9 +511,13 @@ fn a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable()
             bad.push(format!("ppc64le {mode}: {why}"));
         }
     }
-    let sysroot = Path::new("/usr/riscv64-linux-gnu/lib");
-    let gcc = Path::new("/usr/lib/gcc-cross/riscv64-linux-gnu/13");
-    if !sysroot.join("libc.a").exists() || !gcc.join("libgcc.a").exists() || !have(&["clang", "qemu-riscv64-static"]) {
+    let sysroot = std::env::var_os("BALD_A34_RISCV_SYSROOT")
+        .map_or_else(|| PathBuf::from("/usr/riscv64-linux-gnu"), PathBuf::from);
+    let libraries = sysroot.join("lib");
+    let gcc = std::env::var_os("BALD_A34_RISCV_GCC")
+        .map_or_else(|| PathBuf::from("/usr/lib/gcc-cross/riscv64-linux-gnu/13"), PathBuf::from);
+    if !libraries.join("libc.a").exists() || !gcc.join("libgcc.a").exists() || !have(&["clang", "qemu-riscv64-static"])
+    {
         eprintln!("skipping the run-time half: riscv64 cross glibc, clang or qemu-riscv64-static missing");
     } else {
         std::fs::write(
@@ -520,11 +528,13 @@ fn a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable()
         .unwrap();
         let cc = Command::new("clang")
             .current_dir(&dir)
-            .args(["--target=riscv64-linux-gnu", "--sysroot=/usr/riscv64-linux-gnu", "-O1", "-fno-pic", "-c", "w.c"])
+            .arg("--target=riscv64-linux-gnu")
+            .arg(format!("--sysroot={}", sysroot.display()))
+            .args(["-O1", "-fno-pic", "-c", "w.c"])
             .output()
             .unwrap();
         assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
-        let (s, g) = (sysroot.to_str().unwrap(), gcc.to_str().unwrap());
+        let (s, g) = (libraries.to_str().unwrap(), gcc.to_str().unwrap());
         let args = [
             "-static".to_owned(),
             format!("{s}/crt1.o"),

@@ -85,7 +85,8 @@ pub fn default_anchor(arch: Arch, name: &[u8]) -> bool {
         b".ARM.extab" | b".ARM.exidx" | b".gnu.sgstubs" => arch.is_arm(),
         b".ARM.attributes" | b".note.gnu.arm.ident" => arch.is_arm() || arch.is_aarch64(),
         b".fixup" | b".got1" | b".got2" => arch == Arch::Ppc32,
-        b".toc" | b".toc1" | b".tocbss" | b".opd" | b".branch_lt" => ppc && arch != Arch::Ppc32,
+        b".branch_lt" => ppc,
+        b".toc" | b".toc1" | b".tocbss" | b".opd" => ppc && arch != Arch::Ppc32,
         b".iplt" => {
             ppc || arch.is_arm() || arch.is_sh4() || arch.is_loongarch() || matches!(arch, Arch::Sparc64 | Arch::M68k)
         }

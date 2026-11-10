@@ -918,6 +918,17 @@ fn prepare_tail<'link>(
         resolution,
         eh_count,
     );
+    // LLD creates the synthetic before INSERT resolution, even without frames.
+    // Retain only its empty position: no search table or program header exists.
+    if options.assign.sections.lld
+        && options.eh_frame_hdr
+        && shape.eh_hdr_sec.is_none()
+        && options.assign.sections.script.is_some_and(|script| {
+            script.insert_groups().any(|(insert, _)| insert.section.as_bytes() == b".eh_frame_hdr")
+        })
+    {
+        bin.outsecs.get_default_sec(b".eh_frame_hdr", SHF_ALLOC, bald_elf_types::SHT_PROGBITS);
+    }
     bald_eh_dynamic::trim(&mut shape, &mut bin.outsecs, &eh, files, &bin.placements, diagnostics)?;
     bald_plt_unwind::sframe(options.scan.arch, &mut bin.metadata, &mut bin.outsecs.secs, shape.dyn_info.as_ref());
     bald_layout_bin::hosted::place_after(&mut bin);
