@@ -453,23 +453,21 @@ pub fn build_jobs<'link>(
                 );
             }
         }
-        if record && !file_jobs.is_empty() {
-            cache::record_jobs(cache_session, obj.cache_record, file_jobs, file_dels);
-        }
-        if record && !layout.icf_folded.is_empty() {
-            record_folded_comdats(cache_session, file_idx, obj, layout.icf_folded);
-        }
+        let folded = if record { folded_comdats(file_idx, obj, layout.icf_folded) } else { Vec::new() };
         // SAFETY: slots 0..n were each initialized exactly once above;
         // slots n.. are never exposed.
         let out = unsafe { assume_init_prefix(out, n) };
-        Ok((out, &counts[..]))
+        Ok(((out, &counts[..]), (obj.cache_record, file_jobs, file_dels, folded)))
     };
     let staged: Result<Vec<_>> = if rayon::current_num_threads() == 1 {
         files.iter().enumerate().map(stage).collect()
     } else {
         files.par_iter().enumerate().map(stage).collect()
     };
-    let per_file = staged?;
+    let (per_file, placements): (Vec<_>, Vec<_>) = staged?.into_iter().unzip();
+    if record {
+        cache::record_placements(cache_session, placements);
+    }
     let validated = ValidatedJobInputs;
     // Stage 2: totals per output section, group order, and each file's start
     // slot within each group.
@@ -777,6 +775,20 @@ fn validate_job_inputs(files: &[FileRef<'_>], layout: JobLayout<'_, '_>) -> Resu
     Ok(ValidatedJobInputs)
 }
 
+fn folded_comdats(
+    file_index: usize,
+    object: FileRef<'_>,
+    folded: &bald_folded_sections::FoldedSections,
+) -> Vec<SectionId> {
+    if folded.is_empty() {
+        return Vec::new();
+    }
+    (object.comdat_groups.iter())
+        .flat_map(|group| group.members.iter().copied())
+        .filter(|section| folded.contains(&InputSectionId::from_usize_unchecked(file_index, section.index())))
+        .collect()
+}
+
 /// Folded COMDATs still feed ICF, unlike discarded duplicate COMDAT copies.
 /// Keep ordinary folded sections on their existing ICF drift proof path.
 pub fn record_folded_comdats(
@@ -785,12 +797,7 @@ pub fn record_folded_comdats(
     object: FileRef<'_>,
     folded: &bald_folded_sections::FoldedSections,
 ) {
-    let sections: Vec<_> = object
-        .comdat_groups
-        .iter()
-        .flat_map(|group| group.members.iter().copied())
-        .filter(|section| folded.contains(&InputSectionId::from_usize_unchecked(file_index, section.index())))
-        .collect();
+    let sections = folded_comdats(file_index, object, folded);
     if !sections.is_empty() {
         cache.record_opaque(object.cache_record, sections);
     }
