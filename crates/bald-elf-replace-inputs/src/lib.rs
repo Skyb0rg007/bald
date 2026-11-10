@@ -163,13 +163,17 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     /// yes can be a collision, a no is certain. It does not know the objects
     /// patches have placed since.
     pub fn may_name(&self, names: &FxHashSet<Vec<u8>>) -> bool {
-        let wanted: Vec<(u32, u64, u64)> = (names.iter())
+        let wanted: FxHashSet<(u32, u64, u64)> = (names.iter())
             .map(|n| (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n)))
             .collect();
         let entries: Vec<_> = self.loaded.index.values().collect();
-        entries.into_par_iter().any(|entry| {
-            entry.meta.iter().any(|m| wanted.iter().any(|&(len, h, c)| m.len == len && m.h == h && m.c == c))
-        })
+        entries.into_par_iter().any(|entry| entry.meta.iter().any(|m| wanted.contains(&(m.len, m.h, m.c))))
+    }
+    /// A cached name or a reference introduced by an earlier patch may bind.
+    pub fn may_reference(&self, names: &FxHashSet<Vec<u8>>) -> bool {
+        self.state.is_some_and(|state| {
+            state.objects.iter().any(|object| object.undefined.iter().any(|name| names.contains(name)))
+        }) || self.may_name(names)
     }
     pub fn previously_named(&self, key: &str, name: &[u8]) -> bool {
         if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {

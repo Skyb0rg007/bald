@@ -86,6 +86,8 @@ pub struct State {
     /// (`_end`, `_edata` and the like), as of the patch that left this
     /// state: the next one need not read every input's symbols to tell.
     pub bounds_unused: bool,
+    /// A prior patch let a pinned definition cross object ownership.
+    pub shared_ownership: bool,
     pub objects: Vec<Object>,
     /// Archive members a patch found to hold the bytes the image has, by
     /// key, with a hash of those bytes: rustc rewrites an rlib whole.
@@ -127,7 +129,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x08";
+const MAGIC: &[u8; 8] = b"BALDERP\x09";
 
 struct Writer(Vec<u8>);
 
@@ -183,6 +185,7 @@ impl State {
         }
         w.u64(self.empty_abbreviations.unwrap_or(u64::MAX));
         w.u64(u64::from(self.bounds_unused));
+        w.u64(u64::from(self.shared_ownership));
         w.u64(self.regions.len() as u64);
         for region in &self.regions {
             w.bytes(&region.name);
@@ -263,6 +266,7 @@ impl State {
             original_symbols: [r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u64()?],
             empty_abbreviations: Some(r.u64()?).filter(|&at| at != u64::MAX),
             bounds_unused: r.u64()? == 1,
+            shared_ownership: r.u64()? == 1,
             ..State::default()
         };
         for _ in 0..r.count()? {
@@ -356,6 +360,7 @@ mod tests {
             }],
             empty_abbreviations: Some(8),
             bounds_unused: true,
+            shared_ownership: true,
             unchanged: vec![("lib.rlib(a.o)".into(), 9)],
             ..State::default()
         };

@@ -98,6 +98,8 @@ pub enum Slot {
     Import(u32),
 }
 pub struct Plan {
+    /// A pinned name changed objects: later edits must prove storage ownership.
+    pub shared_ownership: bool,
     pub objects: Vec<Laid>,
     /// `jmp rel32`s at pinned addresses whose functions moved: (at, to).
     pub thunks: Vec<(u64, u64)>,
@@ -241,6 +243,7 @@ pub fn plan(
         }
     }
     let mut plan = Plan {
+        shared_ownership: false,
         objects: Vec::new(),
         thunks: Vec::new(),
         stubs: Vec::new(),
@@ -270,6 +273,11 @@ pub fn plan(
         plan.objects.push(laid);
     }
     resolve::resolve(image, objects, &image_globals, &imports, areas, options, &mut plan)?;
+    plan.shared_ownership = plan
+        .defined
+        .iter()
+        .enumerate()
+        .any(|(k, names)| names.keys().any(|name| owner.get(name.as_slice()).is_some_and(|&before| before != k)));
     // What the new layout no longer uses of the old one.
     for (_, old) in objects {
         for &(start, size, executable) in old.replaced() {

@@ -103,6 +103,9 @@ pub fn from_cache(
         present.insert(input.index(), address);
         old.ranges.push((address, size, section.flags & SHF_EXECINSTR != 0));
     }
+    if unchanged.is_none() && image.owns_indirect_resolver(&old.ranges) {
+        return Err("an old indirect function needs a full link".into());
+    }
     // The full link's symbol table, which the slots index.
     let [symtab_at, symtab_size, _, strtab_at, strtab_size] = match state {
         Some(state) => state.original_symbols,

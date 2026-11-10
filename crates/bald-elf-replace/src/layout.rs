@@ -59,6 +59,7 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
         original_symbols: original_symbols(image),
         empty_abbreviations: None,
         bounds_unused: false,
+        shared_ownership: false,
         objects: Vec::new(),
         unchanged: Vec::new(),
     }

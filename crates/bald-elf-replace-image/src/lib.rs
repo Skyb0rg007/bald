@@ -34,6 +34,7 @@ pub struct Image<'a> {
     /// 780,000 symbols took 30 ms each time.
     named: OnceLock<Option<Named<'a>>>,
     relocations: OnceLock<Vec<Rela>>,
+    indirect: OnceLock<Vec<u64>>,
     copied: OnceLock<Result<Vec<copied::Definition<'a>>, String>>,
 }
 
@@ -124,6 +125,7 @@ impl<'a> Image<'a> {
             symbols: OnceLock::new(),
             named: OnceLock::new(),
             relocations: OnceLock::new(),
+            indirect: OnceLock::new(),
             copied: OnceLock::new(),
         })
     }
@@ -392,14 +394,38 @@ impl<'a> Image<'a> {
     pub fn dynamic_relocations(&self) -> &[Rela] {
         self.relocations.get_or_init(|| {
             let dynsym = self.dynsym.map(|i| i as u32);
-            (0..self.elf.sections.len())
-                .filter(|&i| {
-                    let s = self.elf.sections[i];
-                    s.kind == SHT_RELA && s.flags & bald_elf_types::SHF_ALLOC != 0 && Some(s.link) == dynsym
-                })
-                .filter_map(|i| self.elf.relas(i))
-                .flatten()
-                .collect()
+            let mut indirect = Vec::new();
+            let mut records = Vec::new();
+            for (i, section) in self.elf.sections.iter().enumerate() {
+                if section.kind != SHT_RELA || section.flags & bald_elf_types::SHF_ALLOC == 0 {
+                    continue;
+                }
+                for rela in self.elf.relas(i).unwrap_or_default() {
+                    if rela.kind == bald_elf_types::R_X86_64_IRELATIVE {
+                        indirect.push(rela.addend as u64);
+                    }
+                    if Some(section.link) == dynsym {
+                        records.push(rela);
+                    }
+                }
+            }
+            indirect.sort_unstable();
+            let _ = self.indirect.set(indirect);
+            records
+        })
+    }
+
+    /// Canonical IFUNC symbols become FUNC/PLT addresses. The loader's
+    /// resolver addends retain the ownership of their actual executable code.
+    pub fn owns_indirect_resolver(&self, ranges: &[(u64, u64, bool)]) -> bool {
+        self.dynamic_relocations();
+        let addresses = self.indirect.get().map_or(&[][..], Vec::as_slice);
+        ranges.iter().any(|&(start, size, executable)| {
+            if !executable || size == 0 {
+                return false;
+            }
+            let after = addresses.partition_point(|&address| address < start);
+            addresses.get(after).is_some_and(|&address| address < start.saturating_add(size))
         })
     }
 

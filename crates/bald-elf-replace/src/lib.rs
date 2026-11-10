@@ -32,6 +32,37 @@ pub struct Patched {
 fn cursor(area: Area) -> Cursor {
     Cursor { next: area.vaddr + area.used, end: area.end() }
 }
+/// Donated slots can overlap the donor's or receiver's section records.
+/// Only that rare history needs an unchanged-owner range proof; ordinary
+/// patches neither collect nor sort the prior objects' storage.
+fn ownership(state: &State, changed: &[Changed<'_>]) -> Result<(), String> {
+    if !state.shared_ownership {
+        return Ok(());
+    }
+    let keys: rustc_hash::FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
+    let mut kept: Vec<(u64, u64)> = state
+        .objects
+        .iter()
+        .filter(|object| !keys.contains(object.key.as_str()))
+        .flat_map(|object| object.ranges.iter())
+        .filter(|&&(_, size, _)| size != 0)
+        .map(|&(start, size, _)| (start, start.saturating_add(size)))
+        .collect();
+    kept.sort_unstable();
+    let mut end = 0;
+    for range in &mut kept {
+        end = end.max(range.1);
+        range.1 = end;
+    }
+    for range in changed.iter().flat_map(|c| c.old.replaced()).filter(|&&(_, size, _)| size != 0) {
+        let &(start, size, _) = range;
+        let after = kept.partition_point(|&(at, _)| at < start.saturating_add(size));
+        if after != 0 && kept[after - 1].1 > start {
+            return Err("a changed range overlaps storage owned by another object after a donation".into());
+        }
+    }
+    Ok(())
+}
 pub fn patch(
     image: &Image<'_>,
     state: Option<State>,
@@ -64,6 +95,7 @@ pub fn patch(
         return Err("the image has no spare program headers".into());
     }
     let mut state = state.unwrap_or_else(|| layout::first(image, generation, data.len() as u64));
+    ownership(&state, changed)?;
     let mut areas = Areas { code: cursor(state.code), rodata: cursor(state.rodata), data: cursor(state.data) };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     let dead_reloc = options.dead_reloc;
@@ -75,6 +107,7 @@ pub fn patch(
         unused: options.unused.clone(),
     };
     let plan = bald_elf_replace_plan::plan(image, &objects, &mut areas, &options)?;
+    state.shared_ownership |= plan.shared_ownership;
     let mut writes = Writes::default();
     let applied = apply::apply(image, &state, &objects, &plan, &areas, &options, &mut writes)?;
     state.code.used = areas.code.next - state.code.vaddr;

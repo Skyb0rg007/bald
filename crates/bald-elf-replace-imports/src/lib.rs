@@ -5,6 +5,24 @@ use bald_elf_replace_inputs::{Shelf, Tables};
 use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
+/// Undefined weak names resolved to zero may have no output symbol at all.
+/// Only genuinely new definitions need this unchanged-input proof.
+pub fn added<'s>(
+    names: &FxHashSet<Vec<u8>>,
+    changed: &[Changed<'_>],
+    shelf: &'s Shelf<'_, '_, '_>,
+    tables: &OnceCell<Tables<'s>>,
+) -> Result<(), String> {
+    if names.is_empty() || !shelf.may_reference(names) {
+        return Ok(());
+    }
+    let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+    let used = tables.get_or_init(|| shelf.tables()).references(names, &skip).ok_or("cannot prove new bindings")?;
+    if let Some(name) = used.iter().next() {
+        return Err(format!("{} was unresolved in unchanged code", String::from_utf8_lossy(name)));
+    }
+    Ok(())
+}
 pub fn prove<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
@@ -158,7 +176,8 @@ impl Visibility {
             }
         }
         // A name the image does not hold at that visibility was undefined.
-        if !wanted.is_empty() || !shelf.dsos(&freed)?.undefined.is_empty() {
+        let dsos = shelf.dsos(&freed)?;
+        if !wanted.is_empty() || !dsos.undefined.is_empty() || !dsos.defined.is_empty() {
             return Err(refused());
         }
         Ok(pending)
