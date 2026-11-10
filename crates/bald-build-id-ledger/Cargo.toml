@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-output-digest = { path = "../bald-output-digest" }
+rayon.workspace = true
 
 [lints]
 workspace = true

@@ -6,7 +6,10 @@
 //! The record proves nothing by itself. It is used only when its digests
 //! finish to the build ID the image carried before the patch, which the
 //! relink proof has already tied to the cached link.
-use bald_output_digest::{DIGEST_CHUNK, DIGEST_LEN, DigestPartial, digest_finish, digest_partials, digest_updating};
+use bald_output_digest::{
+    DIGEST_CHUNK, DIGEST_LEN, DigestPartial, digest_chunk_partial, digest_finish, digest_partials, digest_zero_chunk,
+};
+use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -51,9 +54,11 @@ fn load(cache: &Path) -> Option<(usize, Vec<DigestPartial>)> {
 }
 
 /// The build ID of `image`, a patched output whose descriptor is zeroed.
-/// Before the patch it was `old_len` bytes carrying `old_id`, and the patch
-/// changed its length and the bytes in `dirty` at most. `None` when no
-/// record describes that output: the caller digests the image whole.
+/// Before the patch it was `old_len` bytes carrying `old_id`. The patch
+/// rewrote the bytes in `dirty` at most, and where it lengthened the file
+/// the bytes it did not write are the zeros the file system supplies.
+/// `None` when no record describes the old output: the caller digests the
+/// image whole.
 pub fn update(
     cache: &Path,
     image: &[u8],
@@ -68,15 +73,32 @@ pub fn update(
     if digest_finish(&partials, len)[..old_id.len()] != *old_id {
         return None;
     }
-    let rewritten: Vec<Range<usize>> = dirty.iter().cloned().chain([descriptor]).collect();
-    let digest = digest_updating(&mut partials, len, image.len(), &rewritten, |buffer, at| {
-        let from = usize::try_from(at).ok();
-        from.and_then(|from| image.get(from..from.checked_add(buffer.len())?))
-            .map(|bytes| buffer.copy_from_slice(bytes))
-            .is_some()
-    })?;
+    let count = image.len().div_ceil(DIGEST_CHUNK);
+    // The chunks a change of length leaves whole and in place.
+    let kept = if len == image.len() { count } else { len.min(image.len()) / DIGEST_CHUNK };
+    let mut written = vec![false; count];
+    for range in dirty.iter().chain([&descriptor]).filter(|range| range.start < range.end) {
+        let chunks = range.start / DIGEST_CHUNK..range.end.div_ceil(DIGEST_CHUNK).min(count);
+        written[chunks].fill(true);
+    }
+    let fresh: Vec<(usize, DigestPartial)> = (0..count)
+        .into_par_iter()
+        .filter(|&k| written[k] || k >= kept)
+        .map(|k| {
+            let start = k * DIGEST_CHUNK;
+            let end = image.len().min(start + DIGEST_CHUNK);
+            // The room a re-placing patch adds is a hole: hash its zeros
+            // rather than fault them in through the mapping.
+            let hole = !written[k] && start >= len && end - start == DIGEST_CHUNK;
+            (k, if hole { digest_zero_chunk(k) } else { digest_chunk_partial(k, &image[start..end]) })
+        })
+        .collect();
+    partials.resize(count, DigestPartial::default());
+    for (k, partial) in fresh {
+        partials[k] = partial;
+    }
     save(cache, image.len(), &partials);
-    Some(digest[..old_id.len()].to_vec())
+    Some(digest_finish(&partials, image.len())[..old_id.len()].to_vec())
 }
 
 /// Whether a build ID of `len` bytes is this digest's, not a SHA-256.
@@ -123,10 +145,13 @@ mod tests {
         for (len, dirty) in [
             (old.len(), vec![3 * DIGEST_CHUNK - 9..3 * DIGEST_CHUNK + 17, 5..6]),
             (2 * DIGEST_CHUNK + 100, vec![]),
-            (7 * DIGEST_CHUNK + 5, vec![DIGEST_CHUNK + 1..DIGEST_CHUNK + 2, 0..3]),
+            (
+                9 * DIGEST_CHUNK + 5,
+                vec![DIGEST_CHUNK + 1..DIGEST_CHUNK + 2, 6 * DIGEST_CHUNK - 3..6 * DIGEST_CHUNK + 3],
+            ),
         ] {
             let mut new = old.clone();
-            new.resize(len, 0x5a);
+            new.resize(len, 0);
             for range in &dirty {
                 new[range.clone()].fill(0xc3);
             }

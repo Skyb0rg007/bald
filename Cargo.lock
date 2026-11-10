@@ -1028,6 +1028,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-cache-io",
  "bald-output-digest",
+ "bald-rayon",
  "tempfile",
 ]
 
