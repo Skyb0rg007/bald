@@ -347,3 +347,35 @@ Process notes from this round:
 
 Round 14 adds **14 distinct strict-criteria bugs** (11 A, 1 C, 2 D). Running total:
 **718 distinct bugs**.
+
+## Round 15 — strict correctness criteria
+
+| ID | Cat | What goes wrong |
+|---|---|---|
+| A34-INSERTRUN3-04 | A | ld.lld-mode INSERT reflow drops the ELF/program headers from every PT_LOAD: `__ehdr_start` unmapped, static (5 targets) and `-T*`/`--section-start` PIEs segfault |
+| A34-INSERTRUN3-07 | A | GNU-mode INSERT BEFORE `.data` with ALIGN + `.tbss`: RELRO stretched over the inserted section (RISC-V/s390x/LoongArch static, ppc64 all), stores segfault |
+| A34-INSERTRUN3-01, -02 | A | GNU-mode SuperH (`.got`) and ppc64 (`.plt`, `.tocbss`) INSERTs land inside RELRO — per-back-end RELRO ends not followed |
+| A34-BACKENDOPTS-01 | A | GNU-mode non-PIE ARM/s390x/SPARC64/ppc32: data word naming an undefined weak (also PLT-called) keeps a dynamic record; with a preloaded definition, data and code disagree. A34-WEAKRUN-01 is the same bug |
+| A34-BACKENDOPTS-02 | A | GNU-mode ppc32 `-z dynamic-undefined-weak`: absolute code references get no dynamic record, preloaded definition never seen |
+| A34-EHRUN-01 | B | GNU-mode static INSERT of an empty `.eh_frame_hdr`: "planned and emitted real program-header counts differ" |
+| A34-BACKENDOPTS-03 | D | SH-4 `-mrelax` objects refused |
+| A34-INSERTRUN3-03, -06, -08 | D | ppc32 `.branch_lt` anchor; ld.lld `.eh_frame_hdr` anchor with no `.eh_frame`; INSERT + `-Tbss` below the image base |
+
+Re-verification of claimed repairs (FIXREGRESS12.md): of 712 IDs whose ledgers
+claim a repair, 710 pass with every required tool present (checked under strace,
+no skips). A34-SCRIPTRUN-05 was never repaired; A34-RAWFMT-06's repair has been
+undone (value-only). A34-FIXREGRESS11-01 remains open on several back ends.
+
+Clean under strict criteria: GNU-mode full `-T` scripts (≈8,000 comparisons:
+firmware, kernel/U-Boot/Zephyr, self-relocating PIE, edited default scripts) —
+GNUSCRIPTRUN.md; weak-symbol semantics on 11 targets apart from the bug above;
+exceptions/unwinding after GC/ICF/-r/scripts/thunks/LTO/DSOs on 6 targets apart
+from EHRUN-01.
+
+Incident: at 09:48 UTC an agent's `cp` followed a scratch symlink and overwrote the
+pinned reference LLD (the 1.99.0 toolchain's `rust-lld`) with bald. The toolchain
+was reinstalled at 10:32 UTC with the user's permission; comparisons in that
+window were redone against the intact LLD 23.1.1 or did not use LLD.
+
+Round 15 adds **11 distinct strict-criteria bugs** (6 A, 1 B, 4 D). Running
+total: **729 distinct bugs**.
