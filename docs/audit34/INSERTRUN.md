@@ -1,0 +1,65 @@
+# Audit 34 (round 13) — `INSERT` fragments against the built-in layout, run (INSERTRUN)
+
+Round 13 strict criteria: only run-time divergences (A), linker crashes
+(B), output a real consumer rejects or misreads (C) and refused valid links
+(D) are filed.
+
+Method: a generator writes one to three `INSERT` fragments of one to four
+output sections each and a C program that uses every section: functions
+in an inserted code section called directly and through pointers;
+read-only tables and writable tables of function pointers walked between
+`start = .`/`end = .` script symbols (plain, `PROVIDE`, `HIDDEN`,
+`PROVIDE_HIDDEN`); init-array-like pointer tables sorted by
+`SORT_BY_INIT_PRIORITY`/`SORT_BY_NAME` and called in order; NOBITS
+buffers checked for zero and written; TLS data and TLS NOBITS in their own
+fragments next to `.tdata`/`.tbss`; data commands storing `SIZEOF` and
+symbol differences; `ALIGN(n)` on the section, inner `. = ALIGN(n)`,
+`. += n`, `BYTE` before an alignment; top-level assignments in or before a
+fragment. The anchors are every output statement of GNU ld 2.44's
+built-in script for the target and mode (`.interp` ... `.bss`, `.toc`,
+`.opd`, `.sdata`, `.ARM.exidx`, `.iplt`, ...), BEFORE or AFTER; modes
+PIE, non-PIE, static, static-PIE and a `dlopen`ed shared library, with
+random `--gc-sections`, `-z separate-code`/`noseparate-code`,
+`-z relro`/`norelro`, `-z now`. Targets: x86-64 (native), AArch64,
+RISC-V 64, ARM, ppc64le, LoongArch 64 (qemu-user, Ubuntu glibc 2.39 cross
+sysroots, GCC 13 cross libgcc). Every case was linked by GNU ld 2.44,
+LLD 23.1.1 and bald as `ld` and `ld.lld` and run; the program's output
+was compared with the output the C semantics require, and a bald
+personality was flagged only when its own reference printed that output
+and bald did not (or bald refused a link its reference accepted).
+
+Tests: `crates/bald/tests/audit34_insertrun.rs` (all run the program).
+
+| ID | Title | Category | Offender | Test | Status |
+|---|---|---|---|---|---|
+| A34-INSERTRUN-01 | GNU mode: a section `INSERT`ed BEFORE the first built-in statement after a symbol assignment (`SECTIONS { tab_start = .; .tab : { ... } } INSERT BEFORE .hash;`, or with any `ALIGN` in another inserted body) is placed at address 0 over the headers: in a shared library `tab_start` is 0 and `dlopen` fails "undefined symbol"; `-static-pie` (`INSERT BEFORE .interp`) is refused ("hidden symbol `__ehdr_start` isn't defined"), `-pie` with crt files only "PHDR segment not covered"; GNU ld 2.44 places it after the headers and the programs print 42 | A + D | `crates/bald-script-inserts/src/lib.rs` `dot_owns_address` (any assignment counts) and the INSERT reflow in `crates/bald-layout-assign-addresses/src/insert.rs` | `a34_insertrun_01_gnu_insert_before_first_builtin_section_stays_past_headers` | failing |
+| A34-INSERTRUN-02 | ld.lld mode `-static`/`-static-pie`: `SECTIONS { .wb : { KEEP(*(.wbuf)) } .mytls : { . = ALIGN(16); KEEP(*(.mytd)) } } INSERT BEFORE .tdata;` puts the writable NOBITS `.wb` on the page where PT_GNU_RELRO starts; glibc's RELRO `mprotect` (start rounded down) makes its tail read-only and filling it segfaults; LLD 23 gives `.wb` its own page and prints `1 7 3` (x86-64, AArch64, ARM, LoongArch) | A (crash) | ld.lld-mode INSERT reflow via `has_body_alignment` (`crates/bald-layout-assign-addresses/src/insert.rs` `reflow_needed`/`assign`) | `a34_insertrun_02_lld_static_insert_before_tdata_keeps_writable_section_off_relro_page` | failing |
+| A34-INSERTRUN-03 | GNU mode: `INSERT AFTER .rela.dyn` / `.rela.plt` on ARM and `INSERT BEFORE .iplt` on LoongArch are refused ("cannot INSERT: section ... not found"); GNU ld 2.44's built-in scripts have those statements (every output kind) and link; the freestanding programs exit 7 under qemu. All other statements of the 2.44 scripts of nine targets are accepted | D (valid link refused) | `crates/bald-layout-insert-contract/src/lib.rs` `default_anchor` | `a34_insertrun_03_gnu_insert_accepts_arm_rela_and_loongarch_iplt_statements` | failing |
+
+Not counted:
+- Further repros of A34-SCRIPTRUN2-01 (`SUBALIGN` in an `INSERT`ed
+  section: section address and PT_LOAD disagree): also in **GNU mode**
+  (`.ins0 : SUBALIGN(16) { ... } INSERT BEFORE .interp`, x86-64 PIE,
+  program reads an empty table), and with `SUBALIGN` on inserted TLS
+  sections (AArch64 PIE: PT_TLS spans a 0x1f000 gap, TLS values wrong).
+  Same code path (`reflow_needed`'s SUBALIGN arm, mode-independent); the
+  generator dropped `SUBALIGN` after this.
+- `-z now`/`relro` programs whose script places a writable section in the
+  text segment (`INSERT AFTER .gnu.hash` / `AFTER .rodata`) and writes into
+  sections inserted before `.init_array`/`.dynamic`: GNU ld 2.44 then makes
+  one RWX PT_LOAD and emits no PT_GNU_RELRO, so its program runs, while
+  bald keeps a RELRO segment over those sections and the program faults.
+  Without the text-segment writable section GNU's RELRO covers them too
+  and GNU's program faults the same way (AArch64, RISC-V, ppc64le; GNU's
+  RELRO loss is incidental).
+- TLS data inserted after `.tbss`, or non-TLS sections between TLS
+  sections (GNU refuses "TLS sections are not adjacent"): LLD 23 and bald
+  each give wrong TLS values on some targets but not others (LLD's x86-64
+  output reads `.data` bytes as TLS NOBITS; bald's ARM PT_TLS file size
+  covers the non-TLS section); GNU ld 2.44 is right for one inner
+  `. = ALIGN(64)` layout only by padding luck. Degenerate scripts; the
+  generator keeps TLS in its own fragments after this.
+- Reference outputs that fail on their own: GNU ld 2.44 x86-64 shared
+  libraries with a writable section inserted before `.hash` crash at
+  `dlopen`; LLD 23 `-static` programs with a writable PROGBITS section
+  inserted before `.tdata` crash.

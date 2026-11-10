@@ -1,0 +1,260 @@
+#![cfg(target_os = "linux")]
+//! Round-34 audit (round 13, strict criteria) of `INSERT` fragments given
+//! alongside the built-in layout (INSERTRUN): random fragments of one to four
+//! output sections (code, read-only tables, writable tables of function
+//! pointers, TLS, NOBITS, init-array-like tables bounded by script symbols,
+//! data commands reading `SIZEOF`) inserted BEFORE/AFTER every output
+//! statement of the GNU ld 2.44 built-in scripts, with `ALIGN`, `. +=`,
+//! `KEEP` + `--gc-sections`, `-z separate-code`/`noseparate-code`,
+//! `-z relro`/`norelro`/`now`, PIE / non-PIE / static / static-PIE / a
+//! `dlopen`ed shared library, both personalities, on x86-64, AArch64,
+//! RISC-V 64, ARM, ppc64le and LoongArch 64. Each bald personality is
+//! compared with its own reference (GNU ld 2.44, LLD 23.1.1) by running the
+//! program; every test below runs the program it links.
+
+use bald_test_support_base::bald_executable;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bald-audit34-insertrun-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A directory holding `ld` (GNU personality) and `ld.lld` symlinks to
+/// bald, for `gcc -B<dir>` (and `-fuse-ld=lld`).
+fn bald_bin(dir: &Path) -> PathBuf {
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["ld", "ld.lld"] {
+        let link = bin.join(name);
+        if !link.exists() {
+            std::os::unix::fs::symlink(bald_executable(), &link).unwrap();
+        }
+    }
+    bin
+}
+
+fn have(tool: &str) -> bool {
+    Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
+}
+
+/// Compiles and links `source` with gcc through bald (`-B` to the bald
+/// symlinks; `-fuse-ld=lld` in `args` selects the ld.lld personality).
+fn gcc_link(dir: &Path, source: &str, args: &[&str], out: &str) -> Result<(), String> {
+    let bin = bald_bin(dir);
+    let src = dir.join(format!("{out}.c"));
+    std::fs::write(&src, source).unwrap();
+    let result = Command::new("gcc")
+        .current_dir(dir)
+        .env("BALD_CACHE", "0")
+        .arg("-w")
+        .arg("-O1")
+        .arg(format!("-B{}", bin.display()))
+        .arg(&src)
+        .args(args)
+        .arg("-o")
+        .arg(dir.join(out))
+        .output()
+        .unwrap();
+    if result.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&result.stderr).into_owned()) }
+}
+
+fn run(dir: &Path, exe: &str, args: &[&str]) -> (Option<i32>, String) {
+    let result = Command::new(dir.join(exe)).args(args).current_dir(dir).output().unwrap();
+    (result.status.code(), String::from_utf8_lossy(&result.stdout).into_owned())
+}
+
+const DLOPEN_MAIN: &str = "#include <stdio.h>\n#include <dlfcn.h>\n\
+    int main(int argc, char **argv) {\n\
+      void *h = dlopen(argv[1], RTLD_NOW);\n\
+      if (!h) { printf(\"dlopen failed: %s\\n\", dlerror()); return 1; }\n\
+      int (*peek)(void) = (int (*)(void))dlsym(h, \"peek\");\n\
+      printf(\"%d\\n\", peek());\n\
+      return 0;\n\
+    }\n";
+
+/// Severity: wrong-output (category A: `dlopen` fails) and valid link
+/// refused (category D).
+/// Reference: GNU ld 2.44 (and 2.42) place a section `INSERT`ed BEFORE the
+/// first statement of the built-in script after `. = SEGMENT_START(...) +
+/// SIZEOF_HEADERS`, i.e. after the ELF and program headers; a symbol
+/// assignment ahead of it (`tab_start = .;`) takes that address. For the
+/// shared library below GNU puts `.tab` at 0x270 and the program prints
+/// `42`; the static-PIE program links and prints `42` as well.
+/// Repro: `SECTIONS { tab_start = .; .tab : { KEEP(*(.tab)) } } INSERT
+/// BEFORE .hash;` for `gcc -shared -nostartfiles -Wl,--build-id=none
+/// -Wl,--hash-style=both` (no notes, so `.hash` is the first statement):
+/// bald as `ld` gives `.tab` address 0 (file offset 0x1000, the headers
+/// unmapped) and `tab_start = 0`; glibc ignores a defined dynamic symbol
+/// whose value is 0, so `dlopen` fails with "undefined symbol: tab_start".
+/// The same fragment `INSERT BEFORE .interp` in a `-static-pie` link is
+/// refused (`hidden symbol __ehdr_start isn't defined`; `-pie` with only
+/// crt files: "PHDR segment not covered by LOAD segment"). Without the
+/// symbol assignment the section is placed after the headers. Any `ALIGN`
+/// in another `INSERT`ed body (which turns on the INSERT address reflow)
+/// has the same effect on a NOBITS section inserted there, and the
+/// harness saw it on all six targets.
+/// Offender: GNU-mode INSERT address replay for a group inserted before the
+/// first built-in statement (`crates/bald-script-inserts/src/lib.rs`
+/// `dot_owns_address` counts any assignment, not only `.` assignments, as
+/// fixing the next description's address; the reflow in
+/// `crates/bald-layout-assign-addresses/src/insert.rs` then starts that
+/// description at 0 instead of past `SIZEOF_HEADERS`).
+#[test]
+fn a34_insertrun_01_gnu_insert_before_first_builtin_section_stays_past_headers() {
+    if !have("gcc") {
+        return;
+    }
+    let dir = scratch("01");
+    std::fs::write(dir.join("lib.ld"), "SECTIONS { tab_start = .; .tab : { KEEP(*(.tab)) } } INSERT BEFORE .hash;\n")
+        .unwrap();
+    let library = "extern const char tab_start[];\n\
+                   __attribute__((section(\".tab\"), used)) const char tab[4] = { 42, 1, 2, 3 };\n\
+                   int peek(void) { return tab_start[0]; }\n";
+    gcc_link(
+        &dir,
+        library,
+        &["-shared", "-fPIC", "-nostartfiles", "-Wl,--build-id=none", "-Wl,--hash-style=both", "-Wl,-T,lib.ld"],
+        "lib.so",
+    )
+    .unwrap();
+    gcc_link(&dir, DLOPEN_MAIN, &["-ldl"], "main").unwrap();
+    let lib = dir.join("lib.so");
+    assert_eq!(run(&dir, "main", &[lib.to_str().unwrap()]), (Some(0), "42\n".to_owned()));
+
+    std::fs::write(dir.join("exe.ld"), "SECTIONS { tab_start = .; .tab : { KEEP(*(.tab)) } } INSERT BEFORE .interp;\n")
+        .unwrap();
+    let program = "#include <stdio.h>\n\
+                   extern const char tab_start[];\n\
+                   __attribute__((section(\".tab\"), used)) const char tab[4] = { 42, 1, 2, 3 };\n\
+                   int main(void) { printf(\"%d\\n\", tab_start[0]); return 0; }\n";
+    gcc_link(&dir, program, &["-static-pie", "-Wl,-T,exe.ld"], "prog").unwrap();
+    assert_eq!(run(&dir, "prog", &[]), (Some(0), "42\n".to_owned()));
+}
+
+/// Severity: crash (category A: SIGSEGV writing a writable section).
+/// Reference: LLD 23 `-static` / `-static-pie` with
+/// `SECTIONS { .wb : { KEEP(*(.wbuf)) } .mytls : { . = ALIGN(16);
+/// KEEP(*(.mytd)) } } INSERT BEFORE .tdata;` (`.wbuf` a 4 KiB writable
+/// NOBITS buffer, `.mytd` TLS data) gives `.wb` its own PT_LOAD a page below
+/// the RELRO segment, so the program can fill the buffer and prints `1 7 3`.
+/// Repro: `gcc -static -fuse-ld=lld -Wl,-T,ins.ld`: bald as `ld.lld` puts
+/// `.wb` (0x2a5bf8..0x2a6bf8) in the same PT_LOAD and on the same page as
+/// the start of PT_GNU_RELRO (0x2a6bf8); glibc's `mprotect` of the RELRO
+/// range rounds its start down to 0x2a6000, so the last 0xbf8 bytes of the
+/// buffer become read-only and the store faults. Without the inner
+/// `. = ALIGN(16)` bald also gives `.wb` its own page and the program runs;
+/// also seen on AArch64, ARM and LoongArch (static and static-PIE,
+/// `-z noseparate-code`).
+/// Offender: ld.lld-mode INSERT address reflow entered through
+/// `has_body_alignment` (`crates/bald-layout-assign-addresses/src/insert.rs`
+/// `reflow_needed` / `assign`): the writable non-RELRO section ahead of the
+/// RELRO start is not separated onto its own page.
+#[test]
+fn a34_insertrun_02_lld_static_insert_before_tdata_keeps_writable_section_off_relro_page() {
+    if !have("gcc") {
+        return;
+    }
+    let dir = scratch("02");
+    std::fs::write(
+        dir.join("ins.ld"),
+        "SECTIONS {\n  .wb : { KEEP(*(.wbuf)) }\n  .mytls : { . = ALIGN(16); KEEP(*(.mytd)) }\n} INSERT BEFORE .tdata;\n",
+    )
+    .unwrap();
+    let program = "#include <stdio.h>\n\
+                   extern char buf[4096];\n\
+                   __asm__(\".section .wbuf,\\\"aw\\\",@nobits\\n.globl buf\\nbuf: .zero 4096\\n.text\\n\");\n\
+                   extern __thread int tv[4];\n\
+                   __asm__(\".section .mytd,\\\"awT\\\",@progbits\\n.balign 4\\n.globl tv\\ntv: .long 5,6,7,8\\n.text\\n\");\n\
+                   __thread int t0 = 3;\n\
+                   int main(void) { for (int i = 0; i < 4096; i++) buf[i] = 1;\n\
+                     printf(\"%d %d %d\\n\", buf[4095], tv[2], t0); return 0; }\n";
+    for mode in ["-static", "-static-pie"] {
+        let out = format!("prog{mode}");
+        gcc_link(&dir, program, &[mode, "-fuse-ld=lld", "-Wl,-T,ins.ld"], &out).unwrap();
+        assert_eq!(run(&dir, &out, &[]), (Some(0), "1 7 3\n".to_owned()), "{mode}");
+    }
+}
+
+/// Assemble `source` for `triple` with LLVM MC into `dir/name.o`.
+fn asm(dir: &Path, triple: &str, name: &str, source: &str) -> PathBuf {
+    let src = dir.join(format!("{name}.s"));
+    std::fs::write(&src, source).unwrap();
+    let obj = dir.join(format!("{name}.o"));
+    let out = Command::new("llvm-mc")
+        .args(["-filetype=obj", "-triple", triple])
+        .arg(&src)
+        .arg("-o")
+        .arg(&obj)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "llvm-mc: {}", String::from_utf8_lossy(&out.stderr));
+    obj
+}
+
+/// Severity: valid link refused (category D).
+/// Reference: GNU ld 2.44's built-in ARM scripts (`armelf_linux_eabi`, every
+/// output kind) contain both `.rel.dyn`/`.rel.plt` and `.rela.dyn`/
+/// `.rela.plt` output statements, and its LoongArch scripts contain `.iplt`;
+/// an `INSERT AFTER .rela.dyn` (ARM) or `INSERT BEFORE .iplt` (LoongArch)
+/// against them links, and the freestanding programs below exit with 7
+/// under qemu.
+/// Repro: `ld a.o -T i.ld` with `SECTIONS { .xx : { LONG(1) } } INSERT
+/// AFTER .rela.dyn;` (ARM; also `.rela.plt`) or `... INSERT BEFORE .iplt;`
+/// (LoongArch): bald as `ld` fails "cannot INSERT: section .rela.dyn not
+/// found" / "... .iplt not found" (checked against every output statement
+/// of the GNU 2.44 nopie/pie/shared/static scripts of x86-64, i386, AArch64,
+/// RISC-V, ARM, ppc64/ppc64le, s390x and LoongArch: only these three are
+/// refused).
+/// Offender: `crates/bald-layout-insert-contract/src/lib.rs` `default_anchor`
+/// (ARM accepts only the `.rel.*` pair; `.iplt` omits LoongArch).
+#[test]
+fn a34_insertrun_03_gnu_insert_accepts_arm_rela_and_loongarch_iplt_statements() {
+    if !have("llvm-mc") {
+        return;
+    }
+    let dir = scratch("03");
+    for (triple, qemu, source, anchor) in [
+        (
+            "armv7a-linux-gnueabihf",
+            "qemu-arm-static",
+            ".globl _start\n_start: mov r0, #7\n mov r7, #1\n svc #0\n",
+            "AFTER .rela.dyn",
+        ),
+        (
+            "armv7a-linux-gnueabihf",
+            "qemu-arm-static",
+            ".globl _start\n_start: mov r0, #7\n mov r7, #1\n svc #0\n",
+            "AFTER .rela.plt",
+        ),
+        (
+            "loongarch64",
+            "qemu-loongarch64-static",
+            ".globl _start\n_start: li.w $a0, 7\n li.w $a7, 93\n syscall 0\n",
+            "BEFORE .iplt",
+        ),
+    ] {
+        let tag = anchor.replace([' ', '.'], "_");
+        let obj = asm(&dir, triple, &format!("{triple}{tag}"), source);
+        let script = dir.join(format!("{triple}{tag}.ld"));
+        std::fs::write(&script, format!("SECTIONS {{ .xx : {{ LONG(1) }} }} INSERT {anchor};\n")).unwrap();
+        let image = dir.join(format!("{triple}{tag}.out"));
+        let out = Command::new(bald_executable())
+            .env("BALD_CACHE", "0")
+            .arg(&obj)
+            .arg("-T")
+            .arg(&script)
+            .arg("-o")
+            .arg(&image)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{triple} INSERT {anchor}: {}", String::from_utf8_lossy(&out.stderr));
+        if have(qemu) {
+            let status = Command::new(qemu).arg(&image).output().unwrap().status.code();
+            assert_eq!(status, Some(7), "{triple} INSERT {anchor}");
+        }
+    }
+}
