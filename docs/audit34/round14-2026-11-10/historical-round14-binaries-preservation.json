@@ -1,0 +1,60 @@
+{
+  "status": "preserved",
+  "boundary": "Only superseded owned round14 executables are losslessly archived after complete receipt/hash verification; originalpaths recover by gzip. Current7fb baseline,80b Loong negative control,open53marker baseline,and allpublished-source binaries remain protected.",
+  "archives": [
+    {
+      "original": "/tmp/round14-final4-debug-bald",
+      "original_bytes": 386922032,
+      "original_sha256": "c9fd8462531c6ed379640d93118a7f0301dd168f19b0b7a074ca9b894b6c02c7",
+      "archive": "/tmp/round14-final4-debug-bald.gz",
+      "archive_sha256": "9c15f7754bd5bff5f9645c33167d576ea9e2d961357fd6d46a128fb1d6e3af44",
+      "archive_bytes": 82770245,
+      "decompressed_bytes_and_sha256_verified": true
+    },
+    {
+      "original": "/tmp/round14-optimized-baseline-d112bd8-bald",
+      "original_bytes": 99527096,
+      "original_sha256": "bd1349aef7ee6df02726cc6408ea485eb1756928d22f8ff76dad8dc367272144",
+      "archive": "/tmp/round14-optimized-baseline-d112bd8-bald.gz",
+      "archive_sha256": "1dc300560d6cfdd02f30714aa8cb27948d248aa2605e62b78063862b5f3af244",
+      "archive_bytes": 34200901,
+      "decompressed_bytes_and_sha256_verified": true
+    },
+    {
+      "original": "/tmp/round14-optimized-baseline-e155fa2-bald",
+      "original_bytes": 100200048,
+      "original_sha256": "64208b01ae986ec89ba51e9217b97bc2cb43e5977b3bc5accf83ea6f856bbaea",
+      "archive": "/tmp/round14-optimized-baseline-e155fa2-bald.gz",
+      "archive_sha256": "39aeff85c3ad286fdae120eb8d251c29fe8a724629c81388f00829bd8f7b66cb",
+      "archive_bytes": 34157839,
+      "decompressed_bytes_and_sha256_verified": true
+    },
+    {
+      "original": "/tmp/round14-final-optimized-bald",
+      "original_bytes": 99626400,
+      "original_sha256": "6fe9711c9c21713d038f6220df284d5bb8e263877b46ab9234badbbacb24266c",
+      "archive": "/tmp/round14-final-optimized-bald.gz",
+      "archive_sha256": "6b8481dcee6f764dbbacf75ce49bebcd625fc948f6c545dc273ea953a8a6431d",
+      "archive_bytes": 34237855,
+      "decompressed_bytes_and_sha256_verified": true
+    },
+    {
+      "original": "/tmp/round14-final2-optimized-bald",
+      "original_bytes": 100299400,
+      "original_sha256": "24b6192bba12dcca5464bcfc524c43a50d8cd6c48906557a77aa9df9e56dc693",
+      "archive": "/tmp/round14-final2-optimized-bald.gz",
+      "archive_sha256": "1b9a443dd9701bc59b56214e103d67149dfd8c26173c83d67fb227a2779c0ee4",
+      "archive_bytes": 34197213,
+      "decompressed_bytes_and_sha256_verified": true
+    },
+    {
+      "original": "/tmp/round14-final3-optimized-bald",
+      "original_bytes": 100332280,
+      "original_sha256": "fb8e423918d5f438069ad465ad1a1c004d41e8efccb590b4733a252cefd9c361",
+      "archive": "/tmp/round14-final3-optimized-bald.gz",
+      "archive_sha256": "8f41675bca52381ccaf9deaa794b22a20f3ad5eb25468dd4586381f3bf0db2f5",
+      "archive_bytes": 34217130,
+      "decompressed_bytes_and_sha256_verified": true
+    }
+  ]
+}

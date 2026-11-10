@@ -1,0 +1,356 @@
+{
+  "purpose": "Additive preservation of upstream Round15 repairs after the third remote-main advance; original Round14 scope, preservation-plan and performance helpers remain unchanged.",
+  "upstream_base": "e155fa2f41",
+  "upstream_tip": "7fb2679b26b4f2acdfa9a5549607999526a95ba1",
+  "upstream_repair_commits": [
+    "34cff9161608a14f1c823e36b94e003402ca5eb2",
+    "521de4e24f",
+    "778703326e",
+    "7fb2679b26b4f2acdfa9a5549607999526a95ba1"
+  ],
+  "ledger": "docs/audit34/README.md#round-15--strict-correctness-criteria",
+  "round15_findings": [
+    {
+      "id": "A34-BACKENDOPTS-01",
+      "package": "bald",
+      "suite": "audit34_backendopts",
+      "method": "a34_backendopts_01_non_pie_called_weak_function_data_word_stays_zero"
+    },
+    {
+      "id": "A34-BACKENDOPTS-02",
+      "package": "bald",
+      "suite": "audit34_backendopts",
+      "method": "a34_backendopts_02_ppc32_dynamic_undefined_weak_binds_absolute_code_references"
+    },
+    {
+      "id": "A34-BACKENDOPTS-03",
+      "package": "bald",
+      "suite": "audit34_backendopts",
+      "method": "a34_backendopts_03_sh4_mrelax_objects_link_and_run"
+    },
+    {
+      "id": "A34-EHRUN-01",
+      "package": "bald",
+      "suite": "audit34_ehrun",
+      "method": "a34_ehrun_01_gnu_static_insert_of_an_empty_eh_frame_hdr_links_and_runs"
+    },
+    {
+      "id": "A34-INSERTRUN3-01",
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_01_gnu_sh4_insert_at_got_stays_writable"
+    },
+    {
+      "id": "A34-INSERTRUN3-02",
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_02_gnu_ppc64_insert_after_relro_end_stays_writable"
+    },
+    {
+      "id": "A34-INSERTRUN3-03",
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_03_gnu_ppc32_insert_at_branch_lt_links"
+    },
+    {
+      "id": "A34-INSERTRUN3-04",
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_04_lld_addressed_insert_section_keeps_headers_mapped"
+    },
+    {
+      "id": "A34-INSERTRUN3-06",
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links"
+    },
+    {
+      "id": "A34-INSERTRUN3-07",
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable"
+    },
+    {
+      "id": "A34-INSERTRUN3-08",
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_08_gnu_insert_reflow_with_tbss_below_base_links"
+    }
+  ],
+  "duplicate_and_adjacency_controls": [
+    {
+      "suite": "audit34_weakrun",
+      "method": "a34_weakrun_01_gnu_nopie_data_word_naming_an_undefined_weak_gets_no_dynamic_record",
+      "reason": "A34-WEAKRUN-01 duplicates A34-BACKENDOPTS-01, retained as an independent regression method."
+    },
+    {
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_05_gnu_m68k_insert_after_got_stays_writable",
+      "reason": "Adjacent repeat of an earlier INSERT RELRO finding; full new audit suite is retained."
+    }
+  ],
+  "counts": {
+    "distinct_round15_findings": 11,
+    "round15_primary_methods": 11,
+    "audit_suite_methods": 13,
+    "sh4_integration_methods": 8,
+    "sh4_new_unit_methods": 4,
+    "header_methods": 5,
+    "total_methods": 30,
+    "integration_harnesses": 7,
+    "unit_harnesses": 1,
+    "per_harness": {
+      "bald::audit34_backendopts": 3,
+      "bald::audit34_ehrun": 1,
+      "bald::audit34_insertrun3": 8,
+      "bald::audit34_weakrun": 1,
+      "bald::sh4": 8,
+      "bald-output-apply-sh4::lib": 4,
+      "bald::elf_phdr_order": 2,
+      "bald::elf_script_program_headers": 3
+    }
+  },
+  "methods": [
+    {
+      "package": "bald",
+      "suite": "audit34_backendopts",
+      "method": "a34_backendopts_01_non_pie_called_weak_function_data_word_stays_zero",
+      "path": "crates/bald/tests/audit34_backendopts.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_backendopts",
+      "method": "a34_backendopts_02_ppc32_dynamic_undefined_weak_binds_absolute_code_references",
+      "path": "crates/bald/tests/audit34_backendopts.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_backendopts",
+      "method": "a34_backendopts_03_sh4_mrelax_objects_link_and_run",
+      "path": "crates/bald/tests/audit34_backendopts.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_ehrun",
+      "method": "a34_ehrun_01_gnu_static_insert_of_an_empty_eh_frame_hdr_links_and_runs",
+      "path": "crates/bald/tests/audit34_ehrun.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_01_gnu_sh4_insert_at_got_stays_writable",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_02_gnu_ppc64_insert_after_relro_end_stays_writable",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_03_gnu_ppc32_insert_at_branch_lt_links",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_04_lld_addressed_insert_section_keeps_headers_mapped",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_05_gnu_m68k_insert_after_got_stays_writable",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_08_gnu_insert_reflow_with_tbss_below_base_links",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_weakrun",
+      "method": "a34_weakrun_01_gnu_nopie_data_word_naming_an_undefined_weak_gets_no_dynamic_record",
+      "path": "crates/bald/tests/audit34_weakrun.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "glibc_c_programs_run_static_dynamic_and_pie",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "shared_libraries_copy_relocations_and_unwinding",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "every_tls_model_matches_gnu_ld",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "relocatable_output_keeps_addends_in_place",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "gc_sections_icf_and_emit_relocs",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "unsupported_forms_are_refused_by_name",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "pc_relative_references_to_absolute_symbols_are_refused_in_pic_output",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald-output-apply-sh4",
+      "suite": "lib",
+      "method": "tests::branch_uses_explicit_addend_and_preserves_opcode_in_both_byte_orders",
+      "path": "crates/bald-output-apply-sh4/src/lib.rs",
+      "packet": "upstream-sh4-new-unit"
+    },
+    {
+      "package": "bald-output-apply-sh4",
+      "suite": "lib",
+      "method": "tests::literal_load_marker_retains_assembler_displacement",
+      "path": "crates/bald-output-apply-sh4/src/lib.rs",
+      "packet": "upstream-sh4-new-unit"
+    },
+    {
+      "package": "bald-output-apply-sh4",
+      "suite": "lib",
+      "method": "tests::external_literal_uses_aligned_pc_base",
+      "path": "crates/bald-output-apply-sh4/src/lib.rs",
+      "packet": "upstream-sh4-new-unit"
+    },
+    {
+      "package": "bald-output-apply-sh4",
+      "suite": "lib",
+      "method": "tests::branch_rejects_overflow_and_unaligned_targets",
+      "path": "crates/bald-output-apply-sh4/src/lib.rs",
+      "packet": "upstream-sh4-new-unit"
+    },
+    {
+      "package": "bald",
+      "suite": "elf_phdr_order",
+      "method": "program_headers_follow_the_reference_order",
+      "path": "crates/bald/tests/elf_phdr_order.rs",
+      "packet": "header-adjacency"
+    },
+    {
+      "package": "bald",
+      "suite": "elf_phdr_order",
+      "method": "program_header_and_note_headers_match_the_reference",
+      "path": "crates/bald/tests/elf_phdr_order.rs",
+      "packet": "header-adjacency"
+    },
+    {
+      "package": "bald",
+      "suite": "elf_script_program_headers",
+      "method": "script_without_room_for_headers_writes_no_null_program_header",
+      "path": "crates/bald/tests/elf/script_program_headers.rs",
+      "packet": "header-adjacency"
+    },
+    {
+      "package": "bald",
+      "suite": "elf_script_program_headers",
+      "method": "script_layouts_follow_omagic_and_nmagic_segments",
+      "path": "crates/bald/tests/elf/script_program_headers.rs",
+      "packet": "header-adjacency"
+    },
+    {
+      "package": "bald",
+      "suite": "elf_script_program_headers",
+      "method": "declared_header_segments_take_the_headers_alignment",
+      "path": "crates/bald/tests/elf/script_program_headers.rs",
+      "packet": "header-adjacency"
+    }
+  ],
+  "source_sha256": {
+    "crates/bald-output-apply-sh4/src/lib.rs": "30c2e5fbfbc268b6287431684b2a2c56b207f87ded90c29d4591fc67857e182a",
+    "crates/bald/tests/audit34_backendopts.rs": "34d615ef7b440a2303df8b51fa7889351b7f7e31c914094e3e602c329b1bcc63",
+    "crates/bald/tests/audit34_ehrun.rs": "8ece0e58a6099390710d2366abb25e41d26a8faf805347bea6ac1f38a0a917a9",
+    "crates/bald/tests/audit34_insertrun3.rs": "d37cd347eb069970ea54d847ab262888fa05e4192e6de9664154dda8feae96e8",
+    "crates/bald/tests/audit34_weakrun.rs": "700916cc7620eb850a4764a260f6734694f958824bc98f64fa934cfbfcaff03c",
+    "crates/bald/tests/elf/script_program_headers.rs": "ef64833d8dffc1671a4fe01b4a9dc8250e129599fe3594962288eb6f601d6906",
+    "crates/bald/tests/elf_phdr_order.rs": "9afb24b5a31481bfc8c43742a33a487e747e1861f9116e25fa49aff0a143f63c",
+    "crates/bald/tests/sh4.rs": "ae6ba2db75079d17143eec7ac87e51808274c313f7db4038469893d6e6b07664"
+  },
+  "validation_rules": [
+    "Run after full original13 primary and318 preservation packets; do not substitute this supplement for those packets.",
+    "Root owns all Cargo/build/harness selection; this plan was prepared read-only without any run or production change.",
+    "Require all30 exact methods, with no ignored/skipped methods or missing-tool early return accepted as coverage.",
+    "Use root bounded serial/subreaper runner with RAYON_NUM_THREADS=1 and no-fork subject execution.",
+    "Capture candidate/harness/tool/loader hashes and exact method counts for debug and optimized candidates.",
+    "Retain original preservation-plan.json and all performance helper hashes unchanged."
+  ],
+  "ppc_ifunc_interaction_review": {
+    "result": "No actionable source conflict found by read-only review.",
+    "upstream_domain": "GNU position-dependent undefined-weak code/word references; direct_zero is gated !shared and GF_UNDEFINED_WEAK.",
+    "protected_ifunc_domain": "GNU shared PPC32 defined protected IFUNC resolver-body identities; tags require shared mode and regular IFUNC exports.",
+    "separation": [
+      "New PPC scanner branches require !pic and GF_UNDEFINED_WEAK; protected IFUNC shared inputs have pic=true and a defined IFUNC.",
+      "The per-GOT resolver predicate requires resolver_words membership and GF_IFUNC (or native local IFUNC type), excluding ordinary undefined weak names.",
+      "IREL counting and writing skip identical glob_dat imports; RELATIVE/RELR collection uses the shared resolver predicate.",
+      "PPC32 ordinary GOT slots remain in short-offset range; empty resolver_words keeps the new count/writer traversal disabled on ordinary PPC links.",
+      "Updated ScanContext dispatch computes pic identically as pie||shared."
+    ],
+    "remaining_verification": "Run this supplement and repeat full protected-IFUNC runtime/metadata packet on merged debug and optimized snapshots."
+  }
+}

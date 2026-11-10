@@ -1,0 +1,167 @@
+{
+  "status": "passed",
+  "profile": "debug",
+  "binary": "/tmp/round14-final5-debug-bald",
+  "binary_sha256": "8c23d014e84b2833433838fcaedfbd0f85a0d714b85be45a2b7894e82fe2fa97",
+  "jobs": [
+    {
+      "label": "primary",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/run-packet.py",
+        "--binary",
+        "/tmp/round14-final5-debug-bald",
+        "--map",
+        "/tmp/round14-final5-artifacts.json",
+        "--out",
+        "/tmp/round14-qualified-final5-debug/primary"
+      ],
+      "returncode": 0,
+      "log_sha256": "f6d4981ed4fd37f8e88421099446e41422c2117ad0223574a7f344d44e344a26"
+    },
+    {
+      "label": "preservation",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/run-packet.py",
+        "--binary",
+        "/tmp/round14-final5-debug-bald",
+        "--map",
+        "/tmp/round14-final5-artifacts.json",
+        "--plan",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/preservation-plan.json",
+        "--out",
+        "/tmp/round14-qualified-final5-debug/preservation"
+      ],
+      "returncode": 0,
+      "log_sha256": "bab2733f1406f1036c65ca7019da6a909da7adc4e4636a34d2d2928a9bbed86b"
+    },
+    {
+      "label": "arm",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/tls-arm-binding/run-serial-proof.py",
+        "--candidate",
+        "/tmp/round14-final5-debug-bald",
+        "--expected-sha256",
+        "8c23d014e84b2833433838fcaedfbd0f85a0d714b85be45a2b7894e82fe2fa97",
+        "--label",
+        "qualified-final5-debug",
+        "--profile",
+        "debug",
+        "--scratch",
+        "/tmp/round14-qualified-final5-debug/arm"
+      ],
+      "returncode": 0,
+      "log_sha256": "caf6597562a918a69009fc5425aee3e56b0944d8055e4bd695ace1f00a84b308"
+    },
+    {
+      "label": "loong",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/run-loong-final-proof.py",
+        "debug",
+        "/tmp/round14-final5-debug-bald",
+        "8c23d014e84b2833433838fcaedfbd0f85a0d714b85be45a2b7894e82fe2fa97",
+        "--tag",
+        "final5"
+      ],
+      "returncode": 0,
+      "log_sha256": "9d014569fc768e17c85a821f18eb43a6ba36ec2f9bf426d5be995b3644b3aa0f"
+    },
+    {
+      "label": "ifunc",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/ifunc-binding/final-packet.py",
+        "/tmp/round14-final5-debug-bald",
+        "/tmp/round14-qualified-final5-debug/ifunc"
+      ],
+      "returncode": 0,
+      "log_sha256": "7815053276fe7e82c2be0899519e63ff9e219fdc72c396806f131f409f222543"
+    },
+    {
+      "label": "sparc",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/sparc-relro/verify.py",
+        "/tmp/round14-final5-debug-bald",
+        "/tmp/round14-qualified-final5-debug/sparc"
+      ],
+      "returncode": 0,
+      "log_sha256": "4f6ff5af900e59abe3478684db3878e0085ae2a9152fcb9c3a68aa5f16f29053"
+    },
+    {
+      "label": "bss",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/weak-bss-reference/verify-combinations.py",
+        "/tmp/round14-final5-debug-bald",
+        "/tmp/round14-qualified-final5-debug/bss"
+      ],
+      "returncode": 0,
+      "log_sha256": "addea6d3125da0e9db610da36f331c71b7efc6f8049c7f7c1290498ab3bae8f7"
+    }
+  ],
+  "tag": "final5",
+  "primary_passed": 13,
+  "preservation_passed": 315,
+  "preservation_known_failures": [
+    "ifunc_binding_aliases_and_slot_order",
+    "lld_raw_symbol_insertion_order",
+    "lld_selected_archive_members_insert_undefined_names_at_load_time"
+  ],
+  "no_skips": true,
+  "binary_sha256_before_after_identical": true,
+  "upstream_merge_regressions_passed": 22,
+  "upstream_merge_results_directory": "/tmp/round14-qualified-final5-debug/upstream-merge-qualified",
+  "upstream_merge_results_sha256": "57c65eba61c1ded7251c43f95125d4fd0dba6f19c1bad2ee9dfaac3545804d99",
+  "latest_upstream_followup_passed": 5,
+  "latest_upstream_followup_results_directory": "/tmp/round14-qualified-final5-debug/latest-upstream-followup",
+  "latest_upstream_followup_results_sha256": "bbe8db110a416485cedc058dbcd30604909d2582722f0a6843b1ad311b0f39d7",
+  "upstream_optional_sdk_blocked_methods": 8,
+  "upstream_optional_blocker": "GNU reference static SH4 glibc program also hangs under QEMU; authenticated SDK/probe receipt retained. Optional broad suites are outside the original13; all11 upstream primary cases are executed.",
+  "snapshot_qualification_driver_sha256": "4467c395521c5af338ef2de82bfe675dd5f105fec2b6f4db25cb31d2be43be21"
+}

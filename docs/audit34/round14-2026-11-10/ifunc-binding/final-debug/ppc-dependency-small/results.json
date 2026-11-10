@@ -1,0 +1,62 @@
+{
+  "candidate": "/tmp/round14-final-debug-bald",
+  "candidate_sha256": "b561dcfe1b27484c36e4d146be7033c7b29f29cefd071b61eb237a63a0fb8692",
+  "rows": [
+    {
+      "policy": "plain",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "relocations": "\nRelocation section '.rela.dyn' at offset 0x1a4 contains 4 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n0001ffe8  00000016 R_PPC_RELATIVE                    27c\n0001fff0  00000314 R_PPC_GLOB_DAT         00000000   seed + 0\n0001ffec  00000514 R_PPC_GLOB_DAT         000001e0   g + 0\n00020004  00000501 R_PPC_ADDR32           000001e0   g + 0\n\nRelocation section '.rela.plt' at offset 0x1d4 contains 1 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n00020000  00000215 R_PPC_JMP_SLOT         00000000   other + 0\n"
+    },
+    {
+      "policy": "plain",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "relocations": "\nRelocation section '.rela.dyn' at offset 0x1d0 contains 5 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n00010410  00000016 R_PPC_RELATIVE                    320\n0001040c  00000114 R_PPC_GLOB_DAT         00000000   seed + 0\n00020010  00000501 R_PPC_ADDR32           00000284   g + 0\n00020014  000000f8 R_PPC_IRELATIVE                   284\n00010414  000000f8 R_PPC_IRELATIVE                   284\n\nRelocation section '.rela.plt' at offset 0x20c contains 1 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n0002000c  00000215 R_PPC_JMP_SLOT         00000000   other + 0\n"
+    },
+    {
+      "policy": "full",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "relocations": "\nRelocation section '.rela.dyn' at offset 0x1a4 contains 4 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n0001ffe8  00000016 R_PPC_RELATIVE                    27c\n0001fff0  00000314 R_PPC_GLOB_DAT         00000000   seed + 0\n0001ffec  000000f8 R_PPC_IRELATIVE                   1e0\n00020004  000000f8 R_PPC_IRELATIVE                   1e0\n\nRelocation section '.rela.plt' at offset 0x1d4 contains 1 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n00020000  00000215 R_PPC_JMP_SLOT         00000000   other + 0\n"
+    },
+    {
+      "policy": "full",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "relocations": "\nRelocation section '.rela.dyn' at offset 0x1cc contains 5 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n00010420  00000016 R_PPC_RELATIVE                    320\n0001041c  00000114 R_PPC_GLOB_DAT         00000000   seed + 0\n00020010  000000f8 R_PPC_IRELATIVE                   284\n00020014  000000f8 R_PPC_IRELATIVE                   284\n00010424  000000f8 R_PPC_IRELATIVE                   284\n\nRelocation section '.rela.plt' at offset 0x208 contains 1 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n0002000c  00000215 R_PPC_JMP_SLOT         00000000   other + 0\n"
+    },
+    {
+      "policy": "functions",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "relocations": "\nRelocation section '.rela.dyn' at offset 0x1a8 contains 4 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n0001ffe8  00000016 R_PPC_RELATIVE                    28c\n0001fff0  00000314 R_PPC_GLOB_DAT         00000000   seed + 0\n0001ffec  000000f8 R_PPC_IRELATIVE                   1f0\n00020004  000000f8 R_PPC_IRELATIVE                   1f0\n\nRelocation section '.rela.plt' at offset 0x1d8 contains 1 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n00020000  00000215 R_PPC_JMP_SLOT         00000000   other + 0\n"
+    },
+    {
+      "policy": "functions",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "relocations": "\nRelocation section '.rela.dyn' at offset 0x1d4 contains 5 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n00010410  00000016 R_PPC_RELATIVE                    320\n0001040c  00000114 R_PPC_GLOB_DAT         00000000   seed + 0\n00020010  000000f8 R_PPC_IRELATIVE                   284\n00020014  000000f8 R_PPC_IRELATIVE                   284\n00010414  000000f8 R_PPC_IRELATIVE                   284\n\nRelocation section '.rela.plt' at offset 0x210 contains 1 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n0002000c  00000215 R_PPC_JMP_SLOT         00000000   other + 0\n"
+    },
+    {
+      "policy": "list",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "relocations": "\nRelocation section '.rela.dyn' at offset 0x1a4 contains 4 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n0001ffe8  00000016 R_PPC_RELATIVE                    27c\n0001fff0  00000314 R_PPC_GLOB_DAT         00000000   seed + 0\n0001ffec  000000f8 R_PPC_IRELATIVE                   1e0\n00020004  000000f8 R_PPC_IRELATIVE                   1e0\n\nRelocation section '.rela.plt' at offset 0x1d4 contains 1 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n00020000  00000215 R_PPC_JMP_SLOT         00000000   other + 0\n"
+    },
+    {
+      "policy": "list",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "relocations": "\nRelocation section '.rela.dyn' at offset 0x1cc contains 5 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n00010410  00000016 R_PPC_RELATIVE                    320\n0001040c  00000114 R_PPC_GLOB_DAT         00000000   seed + 0\n00020010  000000f8 R_PPC_IRELATIVE                   284\n00020014  000000f8 R_PPC_IRELATIVE                   284\n00010414  000000f8 R_PPC_IRELATIVE                   284\n\nRelocation section '.rela.plt' at offset 0x208 contains 1 entries:\n Offset     Info    Type                Sym. Value  Symbol's Name + Addend\n0002000c  00000215 R_PPC_JMP_SLOT         00000000   other + 0\n"
+    }
+  ]
+}

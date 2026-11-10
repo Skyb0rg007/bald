@@ -1,0 +1,25 @@
+{
+  "rows": [
+    {
+      "linker": "baldGNU",
+      "link_exit": 1,
+      "stderr": "bald: error[malformed-input]: a.o: sh_link of section `__patchable_function_entries` points to discarded section `.exit.text`\n"
+    },
+    {
+      "linker": "baldLLD",
+      "link_exit": 1,
+      "stderr": "bald: error[malformed-input]: a.o: sh_link of section `__patchable_function_entries` points to discarded section `.exit.text`\n"
+    },
+    {
+      "linker": "GNU2.44",
+      "link_exit": 0,
+      "stderr": ""
+    },
+    {
+      "linker": "LLD23",
+      "link_exit": 1,
+      "stderr": "rust-lld: error: a.o:(__patchable_function_entries): sh_link points to discarded section a.o:(.exit.text)\n"
+    }
+  ],
+  "boundary": "LLD rejects placed SHF_LINK_ORDER metadata before target is discarded. GNU reference links this adjacency; Bald GNU rejection is pre-existing and not changed by ARM-exidx-only fix."
+}

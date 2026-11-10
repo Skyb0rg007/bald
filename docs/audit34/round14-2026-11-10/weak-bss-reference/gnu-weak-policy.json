@@ -1,0 +1,622 @@
+[
+  {
+    "arch": "x86_64",
+    "mode": "-shared",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/usr/bin/ld",
+    "command": [
+      "/usr/bin/ld",
+      "-shared",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/x86_64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/x86_64-shareddynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": ""
+  },
+  {
+    "arch": "x86_64",
+    "mode": "-shared",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/usr/bin/ld",
+    "command": [
+      "/usr/bin/ld",
+      "-shared",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/x86_64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/x86_64-sharednodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": ""
+  },
+  {
+    "arch": "x86_64",
+    "mode": "-pie",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/usr/bin/ld",
+    "command": [
+      "/usr/bin/ld",
+      "-pie",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/x86_64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/x86_64-piedynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/usr/bin/ld: warning: cannot find entry symbol _start; defaulting to 0000000000001000\n"
+  },
+  {
+    "arch": "x86_64",
+    "mode": "-pie",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/usr/bin/ld",
+    "command": [
+      "/usr/bin/ld",
+      "-pie",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/x86_64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/x86_64-pienodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/usr/bin/ld: warning: cannot find entry symbol _start; defaulting to 0000000000001000\n"
+  },
+  {
+    "arch": "i386",
+    "mode": "-shared",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/usr/bin/ld",
+    "command": [
+      "/usr/bin/ld",
+      "-m",
+      "elf_i386",
+      "-shared",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/i386.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/i386-shareddynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": ""
+  },
+  {
+    "arch": "i386",
+    "mode": "-shared",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/usr/bin/ld",
+    "command": [
+      "/usr/bin/ld",
+      "-m",
+      "elf_i386",
+      "-shared",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/i386.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/i386-sharednodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": ""
+  },
+  {
+    "arch": "i386",
+    "mode": "-pie",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/usr/bin/ld",
+    "command": [
+      "/usr/bin/ld",
+      "-m",
+      "elf_i386",
+      "-pie",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/i386.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/i386-piedynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/usr/bin/ld: warning: cannot find entry symbol _start; defaulting to 00001000\n"
+  },
+  {
+    "arch": "i386",
+    "mode": "-pie",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/usr/bin/ld",
+    "command": [
+      "/usr/bin/ld",
+      "-m",
+      "elf_i386",
+      "-pie",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/i386.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/i386-pienodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/usr/bin/ld: warning: cannot find entry symbol _start; defaulting to 00001000\n"
+  },
+  {
+    "arch": "aarch64",
+    "mode": "-shared",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/aarch64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/aarch64-shareddynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd: warning: -z dynamic-undefined-weak ignored\n"
+  },
+  {
+    "arch": "aarch64",
+    "mode": "-shared",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/aarch64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/aarch64-sharednodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd: warning: -z nodynamic-undefined-weak ignored\n"
+  },
+  {
+    "arch": "aarch64",
+    "mode": "-pie",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/aarch64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/aarch64-piedynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd: warning: -z dynamic-undefined-weak ignored\n/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 0000000000000270\n"
+  },
+  {
+    "arch": "aarch64",
+    "mode": "-pie",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/aarch64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/aarch64-pienodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd: warning: -z nodynamic-undefined-weak ignored\n/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 0000000000000270\n"
+  },
+  {
+    "arch": "arm",
+    "mode": "-shared",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd",
+    "command": [
+      "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd",
+      "-shared",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/arm.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/arm-shareddynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd: warning: -z dynamic-undefined-weak ignored\n"
+  },
+  {
+    "arch": "arm",
+    "mode": "-shared",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd",
+    "command": [
+      "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd",
+      "-shared",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/arm.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/arm-sharednodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd: warning: -z nodynamic-undefined-weak ignored\n"
+  },
+  {
+    "arch": "arm",
+    "mode": "-pie",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd",
+    "command": [
+      "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd",
+      "-pie",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/arm.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/arm-piedynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd: warning: -z dynamic-undefined-weak ignored\n/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd: warning: cannot find entry symbol _start; defaulting to 00000180\n"
+  },
+  {
+    "arch": "arm",
+    "mode": "-pie",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd",
+    "command": [
+      "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd",
+      "-pie",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/arm.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/arm-pienodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd: warning: -z nodynamic-undefined-weak ignored\n/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd: warning: cannot find entry symbol _start; defaulting to 00000180\n"
+  },
+  {
+    "arch": "ppc32",
+    "mode": "-shared",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/ppc32.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/ppc32-shareddynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": ""
+  },
+  {
+    "arch": "ppc32",
+    "mode": "-shared",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/ppc32.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/ppc32-sharednodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": ""
+  },
+  {
+    "arch": "ppc32",
+    "mode": "-pie",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/ppc32.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/ppc32-piedynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 00000184\n"
+  },
+  {
+    "arch": "ppc32",
+    "mode": "-pie",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/ppc32.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/ppc32-pienodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 00000154\n"
+  },
+  {
+    "arch": "ppc64",
+    "mode": "-shared",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/ppc64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/ppc64-shareddynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": ""
+  },
+  {
+    "arch": "ppc64",
+    "mode": "-shared",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/ppc64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/ppc64-sharednodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": ""
+  },
+  {
+    "arch": "ppc64",
+    "mode": "-pie",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/ppc64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/ppc64-piedynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 0000000000000268\n"
+  },
+  {
+    "arch": "ppc64",
+    "mode": "-pie",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/ppc64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/ppc64-pienodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 0000000000000220\n"
+  },
+  {
+    "arch": "sparc64",
+    "mode": "-shared",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/sparc64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/sparc64-shareddynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd: warning: -z dynamic-undefined-weak ignored\n"
+  },
+  {
+    "arch": "sparc64",
+    "mode": "-shared",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/sparc64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/sparc64-sharednodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd: warning: -z nodynamic-undefined-weak ignored\n"
+  },
+  {
+    "arch": "sparc64",
+    "mode": "-pie",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/sparc64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/sparc64-piedynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd: warning: -z dynamic-undefined-weak ignored\n/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 0000000000000254\n"
+  },
+  {
+    "arch": "sparc64",
+    "mode": "-pie",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/sparc64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/sparc64-pienodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd: warning: -z nodynamic-undefined-weak ignored\n/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 0000000000000254\n"
+  },
+  {
+    "arch": "riscv64",
+    "mode": "-shared",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/riscv64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/riscv64-shareddynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd: warning: -z dynamic-undefined-weak ignored\n"
+  },
+  {
+    "arch": "riscv64",
+    "mode": "-shared",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/riscv64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/riscv64-sharednodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd: warning: -z nodynamic-undefined-weak ignored\n"
+  },
+  {
+    "arch": "riscv64",
+    "mode": "-pie",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/riscv64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/riscv64-piedynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd: warning: -z dynamic-undefined-weak ignored\n/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 0000000000000298\n"
+  },
+  {
+    "arch": "riscv64",
+    "mode": "-pie",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/riscv64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/riscv64-pienodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd: warning: -z nodynamic-undefined-weak ignored\n/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 0000000000000298\n"
+  },
+  {
+    "arch": "loongarch64",
+    "mode": "-shared",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/loongarch64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/loongarch64-shareddynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd: warning: -z dynamic-undefined-weak ignored\n"
+  },
+  {
+    "arch": "loongarch64",
+    "mode": "-shared",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd",
+      "-shared",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/loongarch64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/loongarch64-sharednodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd: warning: -z nodynamic-undefined-weak ignored\n"
+  },
+  {
+    "arch": "loongarch64",
+    "mode": "-pie",
+    "keyword": "dynamic-undefined-weak",
+    "linker": "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "dynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/loongarch64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/loongarch64-piedynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd: warning: -z dynamic-undefined-weak ignored\n/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 0000000000000260\n"
+  },
+  {
+    "arch": "loongarch64",
+    "mode": "-pie",
+    "keyword": "nodynamic-undefined-weak",
+    "linker": "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd",
+    "command": [
+      "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd",
+      "-pie",
+      "-z",
+      "nodynamic-undefined-weak",
+      "/tmp/r14-weak-bss/policy/loongarch64.o",
+      "-o",
+      "/tmp/r14-weak-bss/policy/loongarch64-pienodynamic-undefined-weak"
+    ],
+    "returncode": 0,
+    "stderr": "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd: warning: -z nodynamic-undefined-weak ignored\n/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd: warning: cannot find entry symbol _start; defaulting to 0000000000000260\n"
+  }
+]

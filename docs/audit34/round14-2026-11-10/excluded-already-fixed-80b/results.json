@@ -1,0 +1,20 @@
+[
+  {
+    "id": "A34-FIXREGRESS11-03",
+    "suite": "audit34_fixregress11",
+    "method": "a34_fixregress11_03_lld_ifunc_alias_beside_other_assignments_shares_its_address",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.1330199670046568,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_fixregress11-c1105fc51c936d67",
+      "a34_fixregress11_03_lld_ifunc_alias_beside_other_assignments_shares_its_address",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-excluded-80b/A34-FIXREGRESS11-03-a34_fixregress11_03_lld_ifunc_alias_beside_other_assignments_shares_its_address.log",
+    "log_sha256": "2392e243f0cb0d0938f717adf51323108cd9c9c04a380fdb4dfafc7e011d3275",
+    "explicit_skip_notices": []
+  }
+]

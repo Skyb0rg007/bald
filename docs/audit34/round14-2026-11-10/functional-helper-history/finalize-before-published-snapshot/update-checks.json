@@ -1,0 +1,15 @@
+{
+  "status": "prepared-not-executed",
+  "helper_sha256": "8a3b75d807001c476a8ac34a63c7dcb354905b0e4ff23b30cf210506368782af",
+  "default_tag": "final5",
+  "frozen_published_checkpoint": "eb667045e93d67c5d86cb79a679f0593355e519a",
+  "fixed_baseline": "7fb2679b26b4f2acdfa9a5549607999526a95ba1",
+  "required_positive_followups": 5,
+  "followup_plan_methodset_checked": true,
+  "all_required_skip_guards_retained": true,
+  "known3_failures_and_optional8_classification_unchanged": true,
+  "exclusive_batch_repair_credit_claimed": false,
+  "production_or_frozen_performance_changes": false,
+  "syntax_checked": true,
+  "finalizer_executed": false
+}

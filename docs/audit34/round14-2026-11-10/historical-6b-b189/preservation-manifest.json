@@ -1,0 +1,178 @@
+{
+  "status": "passed",
+  "purpose": "Preserve prepublication6b/b189 optimized-build receipts, input bindings, fullbaseline reference and all26frozenhelpers before final5 candidate preparation at published eb667. No new accepted performance run is claimed after c147. The SAME7fbbaseline/extension/plan remain byteunchanged.",
+  "members": {
+    "README.md": {
+      "sha256": "37921305d91eb357fc5b42961d5079cb862262434387d608776fc7e48ef845f5",
+      "bytes": 5249
+    },
+    "archive-performance-attempt.py": {
+      "sha256": "2697d9741dc66605366333c09869e8f9678c6b4cd6c97316421e7582c174b996",
+      "bytes": 5828
+    },
+    "baseline-build-inputs-extension.json": {
+      "sha256": "5434c3b732f2a6eff4d5e0d6c7ec21b947c274b9aa0b0e29d8c92e29c6c753ec",
+      "bytes": 446381
+    },
+    "baseline-build-receipt.json": {
+      "sha256": "014b25f1f35b09ac542075b45b0daf5ee6bf3d1676c8e81cf7c6a30ee5b477cf",
+      "bytes": 448211
+    },
+    "baseline-d112-supplemental-preflight.py": {
+      "sha256": "da7467ed7efa15e9cbd2a4a9e8c10d42220169e0114ef1a9c69d6cdb59680df9",
+      "bytes": 4259
+    },
+    "baseline-e155-supplemental-preflight.py": {
+      "sha256": "3ae56ff77c39e23bc01ec8617de2c63806157fca0daa91ca1132721eecd6ec06",
+      "bytes": 4259
+    },
+    "baseline-supplemental-preflight.py": {
+      "sha256": "bed80c90387250f16e7dd5490fed7e9dc140e3b30c3da6e1f862faccc124ff2c",
+      "bytes": 4251
+    },
+    "baseline-tagged-supplemental-preflight.py": {
+      "sha256": "e958f38e7021274cf410cca359c8e50a2782f5f51cff29fa721cd9318f6758ec",
+      "bytes": 4481
+    },
+    "bounded-run.py": {
+      "sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "bytes": 954
+    },
+    "cache-upgrade-fixture.json": {
+      "sha256": "3b63b77d43728a47968e668118b8441c03696eb213b5699de12742b9a8ad3685",
+      "bytes": 3050
+    },
+    "candidate-build-receipt.json": {
+      "sha256": "9b66d1655c10e4c00785a6097cb2d02beda8184977d71cb71e2d195accc2ff92",
+      "bytes": 7871
+    },
+    "capture-candidate-build.py": {
+      "sha256": "16a71e8d79aa311b50cf4c83afdbf63db1c60b5375ff549d2864915c2757e915",
+      "bytes": 2404
+    },
+    "capture-d112-baseline.py": {
+      "sha256": "619291d3e553822f7604bf4d1c91aa5be9ee3bd34c7003bb2ce4575ad8b3b0ff",
+      "bytes": 7358
+    },
+    "capture-e155-baseline.py": {
+      "sha256": "4c7ee6269e11fb9819ed96848a118be2f72ac49f87fc4c5cb4b1370839dfa1ac",
+      "bytes": 7458
+    },
+    "capture-upstream-baseline.py": {
+      "sha256": "fe42ff82c3b0ec55b265cb5c1d4660d263543452e0859441c2fbb9055fa46373",
+      "bytes": 8362
+    },
+    "coff-input-timestamps.json": {
+      "sha256": "bc4d8aeb170d00c05858ed4be9cd78e704c4ae6bf5c9baf44f61243ad61042a2",
+      "bytes": 79
+    },
+    "cross_version_cache.py": {
+      "sha256": "b0ab35c6422e5b65594278f132d91f48737919a3ee732f7582119a723bd987a6",
+      "bytes": 8634
+    },
+    "elf_oracles.py": {
+      "sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "bytes": 4998
+    },
+    "finalize-d112-preflight.py": {
+      "sha256": "5ab2c8bc620edd6815d8ee4e561dbcd9dca17ad0f71e64e7a23792e80f7833a5",
+      "bytes": 3250
+    },
+    "finalize-e155-preflight.py": {
+      "sha256": "68ed83bbfd77b1264fd581e02e619f78c018ac142fd2e74fc2e375e5d60fc35e",
+      "bytes": 3250
+    },
+    "finalize-upstream-preflight.py": {
+      "sha256": "602f5f9755c3f50ca4793f15de58f9c2f3546290c8e153f8ea8ef54337d25743",
+      "bytes": 3509
+    },
+    "future-e155-migration/migrate-icf-proof.py": {
+      "sha256": "2460232f372444fcf581426ed300ad0e29ad795de3e7106d2e153eb62af19483",
+      "bytes": 10259
+    },
+    "historical-6b08cd17658c-build-receipt.json": {
+      "sha256": "f57c54d27819eaa1e6781b39ca13be08a38d48052d5583872b27b1e37e2e9d76",
+      "bytes": 7854
+    },
+    "loong-input-receipt.json": {
+      "sha256": "cb1402c77ace8831db4deb6dab1a80ec9c5e5fb2ee27a27cb43046a27348f8db",
+      "bytes": 10254
+    },
+    "loong_got_oracle.py": {
+      "sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "bytes": 2248
+    },
+    "lto_oracle.py": {
+      "sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "bytes": 2041
+    },
+    "macho_oracles.py": {
+      "sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "bytes": 3003
+    },
+    "measure.py": {
+      "sha256": "b75ef220cb9c21072384afa34c1897bc92898976427de3f2ba5712ef02efdf8a",
+      "bytes": 37380
+    },
+    "open53-cpp-archive-diagnostic-input-receipt.json": {
+      "sha256": "6ebd78c9560f5a95dcab991b2307b2b002cc3797be25d2211f805f08e6df2d08",
+      "bytes": 18407
+    },
+    "open53-longname-archive-diagnostic-input-receipt.json": {
+      "sha256": "56cc3229ce72f5d6614d7c69a9d53e07a793f26be102c3da8ac6e8748ce5c7b3",
+      "bytes": 18292
+    },
+    "open53-lto512-diagnostic-input-receipt.json": {
+      "sha256": "ca2cd9fdd152a1cf723a12e87caf55a91ba4671b867ed6294c8a556527be666f",
+      "bytes": 9184
+    },
+    "performance-plan.json": {
+      "sha256": "6ca5777da67dae9103a0554880333ed472c3e9af6ef563916b50de4a8edce13f",
+      "bytes": 203325
+    },
+    "prepare-candidate-build.py": {
+      "sha256": "0ca09e060e7b4d5548f60c0edb2141790b5020ae19e621bf020e740eddfc7811",
+      "bytes": 5913
+    },
+    "run-extra-archive.py": {
+      "sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "bytes": 5191
+    },
+    "run-loong-got.py": {
+      "sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "bytes": 5670
+    },
+    "run-packet.py": {
+      "sha256": "1ca1ed8b8b753919e820fdc4764adee08d55d4e9d6e6df78badf1996a7a96243",
+      "bytes": 2535
+    },
+    "run-performance-qualification.py": {
+      "sha256": "c0982ff4d69de7a740a996aed1cf50dad2a260098f4a8e406f8ee73642f09930",
+      "bytes": 17431
+    },
+    "verify-publication.py": {
+      "sha256": "d40e2e27792eced7deb69c43bcb42facaee2fa20ac23e8c06cdbb921266a2dae",
+      "bytes": 3351
+    }
+  },
+  "build_receipts": {
+    "candidate-build-receipt.json": {
+      "source": "b189e95732e42eba0413a76a92f6f79b5b16bd30",
+      "status": "ready",
+      "binary": "/tmp/round14-final4-selected-optimized-bald",
+      "binary_sha256": "0bc9530e0b129fb5df63fd70937a55b18387efb396ac23fbc996430ba1dd1014"
+    },
+    "historical-6b08cd17658c-build-receipt.json": {
+      "source": "6b08cd17658cf7a0e123b70edb8e258640e2a783",
+      "status": "ready",
+      "binary": "/tmp/round14-final4-optimized-bald",
+      "binary_sha256": "0bc9530e0b129fb5df63fd70937a55b18387efb396ac23fbc996430ba1dd1014"
+    }
+  },
+  "baseline_source": "7fb2679b26b4f2acdfa9a5549607999526a95ba1",
+  "baseline_binary": "/tmp/round14-optimized-baseline-7fb2679-bald",
+  "baseline_binary_sha256": "504cb2c0e2574402f83e699f32d761b14a012da45362b61863fa0ba9a8e34ce2",
+  "all_plan_helpers_snapshotted": true,
+  "no_canonical_performance_file_existed": true,
+  "original_metadata_files_retained": true
+}

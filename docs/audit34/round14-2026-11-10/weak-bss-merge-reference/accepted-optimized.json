@@ -1,0 +1,198 @@
+{
+  "status": "passed",
+  "qualified_source_commit": "6b08cd17658cf7a0e123b70edb8e258640e2a783",
+  "binary": "/tmp/round14-final4-optimized-bald",
+  "binary_sha256": "0bc9530e0b129fb5df63fd70937a55b18387efb396ac23fbc996430ba1dd1014",
+  "cases": 24,
+  "links": 48,
+  "all_relative_coordinates_match_actual_GNU": true,
+  "helpers_sha256": {
+    "verify.py": "8b9cc653188dc57c4adafc985508e209d590481d04237c36bd0ab59bc91342ef",
+    "bounded-run.py": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c"
+  },
+  "raw_record": "candidate-merged-optimized-raw.json",
+  "raw_sha256": "0a7b3e5137e2967a69601e1a5d9c20d0a1b059533e42d490091dbe464ef30e24",
+  "command": [
+    "python3",
+    "docs/audit34/round14-2026-11-10/bounded-run.py",
+    "python3",
+    "docs/audit34/round14-2026-11-10/weak-bss-merge-reference/verify.py",
+    "/tmp/round14-final4-optimized-bald",
+    "/tmp/round14-final4-data1-optimized"
+  ],
+  "resource_bounds": {
+    "RAYON_NUM_THREADS": "1",
+    "candidate_no_fork": true,
+    "candidate_threads": 1
+  },
+  "cases_summary": [
+    {
+      "data1": false,
+      "sdata": false,
+      "anchor": ".data",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": false,
+      "anchor": ".data",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": false,
+      "anchor": ".data1",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": false,
+      "anchor": ".data1",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": false,
+      "anchor": ".rodata",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": false,
+      "anchor": ".rodata",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": true,
+      "anchor": ".data",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": true,
+      "anchor": ".data",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": true,
+      "anchor": ".data1",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": true,
+      "anchor": ".data1",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": true,
+      "anchor": ".rodata",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": false,
+      "sdata": true,
+      "anchor": ".rodata",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": false,
+      "anchor": ".data",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": false,
+      "anchor": ".data",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": false,
+      "anchor": ".data1",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": false,
+      "anchor": ".data1",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": false,
+      "anchor": ".rodata",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": false,
+      "anchor": ".rodata",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": true,
+      "anchor": ".data",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": true,
+      "anchor": ".data",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": true,
+      "anchor": ".data1",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": true,
+      "anchor": ".data1",
+      "side": "AFTER",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": true,
+      "anchor": ".rodata",
+      "side": "BEFORE",
+      "pass": true
+    },
+    {
+      "data1": true,
+      "sdata": true,
+      "anchor": ".rodata",
+      "side": "AFTER",
+      "pass": true
+    }
+  ]
+}

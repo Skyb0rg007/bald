@@ -1,0 +1,92 @@
+[
+  {
+    "id": "audit34_relroall-a34_relroall_01_gnu_x86_norelro_now_noseparate_code_insert_at_got_plt_links",
+    "suite": "audit34_relroall",
+    "method": "a34_relroall_01_gnu_x86_norelro_now_noseparate_code_insert_at_got_plt_links",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.0596239250007784,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_relroall-3cc202a7aad6cd6b",
+      "a34_relroall_01_gnu_x86_norelro_now_noseparate_code_insert_at_got_plt_links",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-qualified-final5-optimized/latest-upstream-followup/audit34_relroall-a34_relroall_01_gnu_x86_norelro_now_noseparate_code_insert_at_got_plt_links-a34_relroall_01_gnu_x86_norelro_now_noseparate_code_insert_at_got_plt_links.log",
+    "log_sha256": "d68d81f84f43af426d1836493292431c24b7de8ffa37942f60ddb319a0fc4c3b",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "audit34_lldinsert-a34_lldinsert_01_etext_ends_last_readonly_load_after_insert",
+    "suite": "audit34_lldinsert",
+    "method": "a34_lldinsert_01_etext_ends_last_readonly_load_after_insert",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.011722535011358559,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_lldinsert-c9d4dd98d3cb7ca8",
+      "a34_lldinsert_01_etext_ends_last_readonly_load_after_insert",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-qualified-final5-optimized/latest-upstream-followup/audit34_lldinsert-a34_lldinsert_01_etext_ends_last_readonly_load_after_insert-a34_lldinsert_01_etext_ends_last_readonly_load_after_insert.log",
+    "log_sha256": "f7bcb9771d94e52e0613184b34b8e8cc7dd7148d3b44c400cb1b831001e2dd6c",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "audit34_lldinsert-a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls",
+    "suite": "audit34_lldinsert",
+    "method": "a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.2755222420091741,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_lldinsert-c9d4dd98d3cb7ca8",
+      "a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-qualified-final5-optimized/latest-upstream-followup/audit34_lldinsert-a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls-a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls.log",
+    "log_sha256": "bc9eeb51342f317d08afd3e25c4438efa16921572a89d2184513a5ff18bb7800",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "audit34_lldinsert-a34_lldinsert_03_lld_insert_fragments_naming_each_other_link",
+    "suite": "audit34_lldinsert",
+    "method": "a34_lldinsert_03_lld_insert_fragments_naming_each_other_link",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.018873686000006273,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_lldinsert-c9d4dd98d3cb7ca8",
+      "a34_lldinsert_03_lld_insert_fragments_naming_each_other_link",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-qualified-final5-optimized/latest-upstream-followup/audit34_lldinsert-a34_lldinsert_03_lld_insert_fragments_naming_each_other_link-a34_lldinsert_03_lld_insert_fragments_naming_each_other_link.log",
+    "log_sha256": "4ec622bda3731b9a8b50aa1dd36cba7b0d1228133e5c417e30231d6dcda6353e",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "audit34_relroall-a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable",
+    "suite": "audit34_relroall",
+    "method": "a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.16729531199962366,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_relroall-3cc202a7aad6cd6b",
+      "a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-qualified-final5-optimized/latest-upstream-followup/audit34_relroall-a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable-a34_relroall_02_gnu_arm_script_got_plt_statement_keeps_lazy_slots_writable.log",
+    "log_sha256": "e78e0505132c8bf1466d677ae44b36b9d422574c1a3c6d83ce6244bec416bf8f",
+    "explicit_skip_notices": []
+  }
+]

@@ -1,0 +1,155 @@
+[
+  {
+    "linker": "bald-LLD",
+    "command": [
+      "/tmp/r14-relocation-records-probes/merge/ld.lld",
+      "--emit-relocs",
+      "-o",
+      "/tmp/r14-relocation-records-probes/merge/bald-LLD",
+      "merge.o"
+    ],
+    "link_exit": 0,
+    "runtime_exit": 0,
+    "stdout": "world\nrld\n",
+    "relocations": [
+      {
+        "place": 2101251,
+        "symbol_index": 0,
+        "computed": -2101241,
+        "field": 4103,
+        "correct": false
+      },
+      {
+        "place": 2101258,
+        "symbol_index": 0,
+        "computed": -2101256,
+        "field": 4088,
+        "correct": false
+      },
+      {
+        "place": 2101282,
+        "symbol_index": 4,
+        "computed": 8162,
+        "field": 8162,
+        "correct": true
+      },
+      {
+        "place": 2109440,
+        "symbol_index": 0,
+        "computed": 0,
+        "field": 2105344,
+        "correct": false
+      },
+      {
+        "place": 2109448,
+        "symbol_index": 0,
+        "computed": 16,
+        "field": 2105360,
+        "correct": false
+      }
+    ],
+    "all_records_correct": false
+  },
+  {
+    "linker": "GNU2.44",
+    "command": [
+      "/usr/bin/ld",
+      "--emit-relocs",
+      "-o",
+      "/tmp/r14-relocation-records-probes/merge/GNU2.44",
+      "merge.o"
+    ],
+    "link_exit": 0,
+    "runtime_exit": 0,
+    "stdout": "world\nrld\n",
+    "relocations": [
+      {
+        "place": 4198403,
+        "symbol_index": 4,
+        "computed": 4095,
+        "field": 4095,
+        "correct": true
+      },
+      {
+        "place": 4198410,
+        "symbol_index": 5,
+        "computed": 4095,
+        "field": 4095,
+        "correct": true
+      },
+      {
+        "place": 4198434,
+        "symbol_index": 7,
+        "computed": 8183,
+        "field": 8183,
+        "correct": true
+      },
+      {
+        "place": 4206613,
+        "symbol_index": 2,
+        "computed": 4202496,
+        "field": 4202496,
+        "correct": true
+      },
+      {
+        "place": 4206621,
+        "symbol_index": 4,
+        "computed": 4202504,
+        "field": 4202504,
+        "correct": true
+      }
+    ],
+    "all_records_correct": true
+  },
+  {
+    "linker": "LLD23",
+    "command": [
+      "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/ld.lld",
+      "--emit-relocs",
+      "-o",
+      "/tmp/r14-relocation-records-probes/merge/LLD23",
+      "merge.o"
+    ],
+    "link_exit": 0,
+    "runtime_exit": 0,
+    "stdout": "world\nrld\n",
+    "relocations": [
+      {
+        "place": 2101619,
+        "symbol_index": 1,
+        "computed": -4127,
+        "field": -4127,
+        "correct": true
+      },
+      {
+        "place": 2101626,
+        "symbol_index": 2,
+        "computed": -4121,
+        "field": -4121,
+        "correct": true
+      },
+      {
+        "place": 2101650,
+        "symbol_index": 8,
+        "computed": 4130,
+        "field": 4130,
+        "correct": true
+      },
+      {
+        "place": 2105776,
+        "symbol_index": 5,
+        "computed": 2097503,
+        "field": 2097503,
+        "correct": true
+      },
+      {
+        "place": 2105784,
+        "symbol_index": 1,
+        "computed": 2097498,
+        "field": 2097498,
+        "correct": true
+      }
+    ],
+    "all_records_correct": true
+  }
+]

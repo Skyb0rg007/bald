@@ -1,0 +1,236 @@
+[
+  {
+    "id": "A34-INSERTRUN2-01",
+    "suite": "audit34_insertrun2",
+    "method": "a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.012303618001169525,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_insertrun2-ca79a11b8e6cf57e",
+      "a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-INSERTRUN2-01-a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input.log",
+    "log_sha256": "25d1dd42c69cf927c109720171e9a3256a2d5924c2d4836d9a110524a1a4441e",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-INSERTRUN2-02",
+    "suite": "audit34_insertrun2",
+    "method": "a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.016652525999234058,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_insertrun2-ca79a11b8e6cf57e",
+      "a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-INSERTRUN2-02-a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections.log",
+    "log_sha256": "7ba2688cfc6b396b392d0e8daba0ee3a39a4d69fdb8fdbaa2ca11c08268852c3",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-INSERTRUN2-03",
+    "suite": "audit34_insertrun2",
+    "method": "a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.015721343996119685,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_insertrun2-ca79a11b8e6cf57e",
+      "a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-INSERTRUN2-03-a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links.log",
+    "log_sha256": "b163a8c9f0c0995c9dc6bf1f3cbfcf18582436a410d897b525a4ed615a867c4c",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-INSERTRUN2-04",
+    "suite": "audit34_insertrun2",
+    "method": "a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.08315661198867019,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_insertrun2-ca79a11b8e6cf57e",
+      "a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-INSERTRUN2-04-a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable.log",
+    "log_sha256": "b2bc8ab6ff655e1a1b8b4324919bb83d6d1c639c80f4372a0282822513ad7b26",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-LLDSCRIPTRUN-01",
+    "suite": "audit34_lldscriptrun",
+    "method": "a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.06027935199381318,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_lldscriptrun-78e761990838fc70",
+      "a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-LLDSCRIPTRUN-01-a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz.log",
+    "log_sha256": "5d3384535429767ca2bd33ab3f18766ad7faf9060ba2e205cf646288a730dab3",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-LLDSCRIPTRUN-02",
+    "suite": "audit34_lldscriptrun",
+    "method": "a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.05169838000438176,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_lldscriptrun-78e761990838fc70",
+      "a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-LLDSCRIPTRUN-02-a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page.log",
+    "log_sha256": "d616db9aea7a5468507c13c2c3600b50b99980327b9f69387cbd89994587e324",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-LLDSCRIPTRUN-03",
+    "suite": "audit34_lldscriptrun",
+    "method": "a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.04255781599204056,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_lldscriptrun-78e761990838fc70",
+      "a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-LLDSCRIPTRUN-03-a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped.log",
+    "log_sha256": "c773d81fc5e61cc601d81b7cdb72674afae6938f0667963504183b97dda38d9e",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-TLSRULES-01",
+    "suite": "audit34_tlsrules",
+    "method": "a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.08429081900976598,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_tlsrules-8cba9dd619cc1145",
+      "a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-TLSRULES-01-a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally.log",
+    "log_sha256": "6a2fe8dbfa76188ff06a08d450034b4d4243630b18ee5bf25b47a5e599a0bf7c",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-TLSRULES-02",
+    "suite": "audit34_tlsrules",
+    "method": "a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.10207892599282786,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_tlsrules-8cba9dd619cc1145",
+      "a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-TLSRULES-02-a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address.log",
+    "log_sha256": "d1f36110f7567304dd7346e531a02686522d6355d754f762ab31b7bda3231342",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-IFUNCRUN2-01",
+    "suite": "audit34_ifuncrun2",
+    "method": "a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.1427320529910503,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_ifuncrun2-934f1fde790880d1",
+      "a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-IFUNCRUN2-01-a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export.log",
+    "log_sha256": "de8a2efbd0d273c3fd0bb3700cf111adc7ca3cd7d135e9fd68f87e3b80a7858c",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-MERGERUN-01",
+    "suite": "audit34_mergerun",
+    "method": "a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.0489926560112508,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_mergerun-ccac0529a0ccc8a3",
+      "a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-MERGERUN-01-a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section.log",
+    "log_sha256": "3715541dca222f3940de138242d8c0dd430f4fdd1560eca7b1db6efd090399ea",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-FIXREGRESS11-02",
+    "suite": "audit34_fixregress11",
+    "method": "a34_fixregress11_02_insert_before_bss_stays_below_bss_start",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.3797740640002303,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_fixregress11-1d4f4d31c7d279ae",
+      "a34_fixregress11_02_insert_before_bss_stays_below_bss_start",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-FIXREGRESS11-02-a34_fixregress11_02_insert_before_bss_stays_below_bss_start.log",
+    "log_sha256": "ee876495816e38d4e3e1bf1f9796985a50d88b6539cbcf2121e1d06a8cfdc4d6",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "A34-FIXREGRESS11-01",
+    "suite": "audit34_fixregress11",
+    "method": "a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.125896401994396,
+    "command": [
+      "/workspace/bald/target/debug/deps/audit34_fixregress11-1d4f4d31c7d279ae",
+      "a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-d112-selected-baseline/A34-FIXREGRESS11-01-a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak.log",
+    "log_sha256": "64effc41bbc705c5da458d04b1e82de31d2b6759890d8d55293db675e6cd6acd",
+    "explicit_skip_notices": []
+  }
+]

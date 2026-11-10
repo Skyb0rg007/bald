@@ -1,0 +1,45 @@
+{
+  "run-final-qualification.py": {
+    "sha256": "81bc3e592bd82390b5d1da13c79f916b672ab55c850aeccc5f17f71a9cbd6bef",
+    "bytes": 3419
+  },
+  "run-loong-final-proof.py": {
+    "sha256": "739a060e943f87f5a25dbb3b3cd6efd3883bb21d45fc8499fb765467ac3a0e36",
+    "bytes": 2974
+  },
+  "note": "Original helpers copied byte-for-byte before optional --tag support. No proof outputs, old receipts, baseline exceptions, or frozen performance helpers changed.",
+  "updated": {
+    "run-final-qualification.py": {
+      "sha256": "f9dd6da2ca91433b872ff44ff6ed19f7d5b7b5f9fa4cacbf86e2e9923c3fb522",
+      "bytes": 4049
+    },
+    "run-loong-final-proof.py": {
+      "sha256": "694b108e3ac7ee4a59a8783e24d0b854c1d4755bef05823bf8a783d4a567803b",
+      "bytes": 3260
+    }
+  },
+  "checks": {
+    "syntax_compiles": true,
+    "all_previous_assertion_AST_nodes_preserved": true,
+    "runtime_jobs_executed": false
+  },
+  "tagged_outputs": {
+    "tag": "final2",
+    "arm_labels": [
+      "qualified-final2-debug",
+      "qualified-final2-optimized"
+    ],
+    "loong_weak": [
+      "loong-weak-final2-debug.json",
+      "loong-weak-final2-optimized.json"
+    ],
+    "loong_marker": [
+      "loong-marker-preservation-final2-debug.json",
+      "loong-marker-preservation-final2-optimized.json"
+    ],
+    "loong_summary": [
+      "loong-final2-debug-summary.json",
+      "loong-final2-optimized-summary.json"
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "status": "passed",
+  "reaped_orphaned_exited_children": 28171,
+  "init_pid": 1,
+  "init_name": "tail",
+  "method": "Owner-authorized ptrace executes wait4(-1,NULL,WNOHANG,NULL) at the existing syscall instruction; no instruction bytes modified. Saved full registers restored and trace detached in finally.",
+  "elapsed_seconds": 1.2460063900070963,
+  "production_changes": false,
+  "live_processes_killed": false,
+  "future_policy": "Use explicit no-fork/single-worker proof invocations and subreap task-owned orphan children."
+}

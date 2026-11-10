@@ -348,6 +348,8 @@ Process notes from this round:
 Round 14 adds **14 distinct strict-criteria bugs** (11 A, 1 C, 2 D). Running total:
 **718 distinct bugs**.
 
+The 13 still-open Round14 findings selected from `80b8138805` are now fixed in `eb667045e93d67c5d86cb79a679f0593355e519a`; see the [repair and performance report](round14-2026-11-10/README.md). FIXREGRESS11-03 was already passing on the original 80b813 and e155 upstream baselines and is excluded from that repair count.
+
 ## Round 15 — strict correctness criteria
 
 | ID | Cat | What goes wrong |

@@ -1,0 +1,85 @@
+{
+  "selected_finding": "A34-FIXREGRESS11-02",
+  "baseline_source": "d112bd8fe0ac1c24765e2ac2f36ed283ac519b80",
+  "baseline_binary_sha256": "bd1349aef7ee6df02726cc6408ea485eb1756928d22f8ff76dad8dc367272144",
+  "input_sha256": {
+    "start.o": "b6657a71471659cb00133c73ec19906dae8170ca7396551c5ea59e53357e94c0",
+    "start.s": "a0fd587d8f2ffbef9f36996b4aaf28ff6551038e184693da2bf8a07006cef24c",
+    "keep.ld": "5fb609610f23d27112b6c33e2d4c324e07e1d0b5594bd1891d65e96f80b1e64d"
+  },
+  "script_sha256": "b0ab35c6422e5b65594278f132d91f48737919a3ee732f7582119a723bd987a6",
+  "reference_tool": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty.",
+  "reference_binary_sha256": "d2766988b6a1b1d1518cdc09242e726d1f24e151e16410ada3092b11ffd9081b",
+  "reference_sha256": "ca2725fbd2eb5466df38eb56a26384a87f57c5095947ff6b4fba7ad5b5ddfadc",
+  "reference_exit_status": 0,
+  "reference_symbol_facts": {
+    "keep": {
+      "value": 4202496,
+      "section": ".keep",
+      "bind": 0,
+      "type": 0,
+      "visibility": 0
+    },
+    "zero": {
+      "value": 4202500,
+      "section": ".bss",
+      "bind": 0,
+      "type": 0,
+      "visibility": 0
+    },
+    "__bss_start": {
+      "value": 4202500,
+      "section": ".bss",
+      "bind": 1,
+      "type": 0,
+      "visibility": 0
+    },
+    "_edata": {
+      "value": 4202496,
+      "section": ".keep",
+      "bind": 1,
+      "type": 0,
+      "visibility": 0
+    },
+    "_end": {
+      "value": 4202504,
+      "section": ".bss",
+      "bind": 1,
+      "type": 0,
+      "visibility": 0
+    }
+  },
+  "required_acceptance_exit_statuses": [
+    0,
+    1,
+    1,
+    0,
+    0
+  ],
+  "required_acceptance_null_reuse": [
+    false,
+    false,
+    true,
+    false,
+    true
+  ],
+  "status": "Frozen native cache fixture: fresh d112 cold/seed/nullreuse1/1/1; GNUreference0; no candidate acceptance/counters",
+  "fixture_source_files": {
+    "cache-fixture-start.s": "a0fd587d8f2ffbef9f36996b4aaf28ff6551038e184693da2bf8a07006cef24c",
+    "cache-fixture-keep.ld": "5fb609610f23d27112b6c33e2d4c324e07e1d0b5594bd1891d65e96f80b1e64d"
+  },
+  "preflight_report": "/tmp/round14-cache-fixture-preflight-d112/report.json",
+  "execution": "native x86-64 freestanding",
+  "input_boundary": "Exact X86_64_CLEAR_BSS assembly and INSERT script from audit34_fixregress11 primary; private scratch basenames, no assertion or instruction edits.",
+  "cache_boundary": "Independent baseline-wrong runtime seed, same driver/link argv/output/cache namespace across upgrades. No cache deletion or forced relink occurs. Executable identity and namespace guards may both reject stale proofs; no salt-only cause claim. Functional proof only, outside43 performance controls.",
+  "baseline_cold_seed_null_exit_statuses": [
+    1,
+    1,
+    1
+  ],
+  "baseline_null_reuse": [
+    false,
+    false,
+    true
+  ]
+}

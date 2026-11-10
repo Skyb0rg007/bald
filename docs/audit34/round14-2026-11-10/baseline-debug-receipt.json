@@ -1,0 +1,56 @@
+{
+  "source": "80b81388053ac3400d449b1bb4c4852a826bd4fb",
+  "binary_sha256": "6e4e462fedbe818ffdc98f79c3eeb88b8648f7ecf54681852fafb8b843cc4331",
+  "binary_size": 387228112,
+  "preserved_archive": "/tmp/round14-baseline-debug-80b813-bald.gz",
+  "archive_sha256": "48be5b80cb48b1d59da9cd85fec805ba3d474cf20f692830c73ebe03f8d82000",
+  "all13_failed_without_skips": true,
+  "artifacts": [
+    {
+      "suite": "audit34_insertrun2",
+      "executable": "/workspace/bald/target/debug/deps/audit34_insertrun2-f33854df06c86638",
+      "sha256": "7c8af57f287e4a76e035f624c4ec3534f92901137bb831722f76c0a32a3db8f1"
+    },
+    {
+      "suite": "audit34_scriptrun",
+      "executable": "/workspace/bald/target/debug/deps/audit34_scriptrun-1653fa25eb15a012",
+      "sha256": "7a9f36aebf7a7596d671ea44d5328116de908a90da94acca7c2acad67c9a2ef9"
+    },
+    {
+      "suite": "audit34_lldscriptrun",
+      "executable": "/workspace/bald/target/debug/deps/audit34_lldscriptrun-f5ff106048452f4f",
+      "sha256": "0ee17009fa86013061b24cbb90358311f6ca995ce5bd666db1acbd4ebb2624a2"
+    },
+    {
+      "suite": "audit34_ifuncrun",
+      "executable": "/workspace/bald/target/debug/deps/audit34_ifuncrun-7fdab61b286877e3",
+      "sha256": "b21a20d8a696fa57b3aa678abad3f64f142637c8d64f8198a5f1949f1d5b177c"
+    },
+    {
+      "suite": "audit34_berun",
+      "executable": "/workspace/bald/target/debug/deps/audit34_berun-e634ae40f49c8e87",
+      "sha256": "45aaaf1b8114bda6817585107be09874353012fa995c4040637a57380b04dcc7"
+    },
+    {
+      "suite": "audit34_tlsrules",
+      "executable": "/workspace/bald/target/debug/deps/audit34_tlsrules-03544e8e214b966f",
+      "sha256": "d58d3a9463dbdc0f147715fce57413015c01f21d75df04d37ac1b95e46790328"
+    },
+    {
+      "suite": "audit34_ifuncrun2",
+      "executable": "/workspace/bald/target/debug/deps/audit34_ifuncrun2-42cbeb8e0b691c11",
+      "sha256": "176f604394abe4b4c53acd67d9973b10a3a1d41a321212d3361c704a9b9a6eb3"
+    },
+    {
+      "suite": "audit34_mergerun",
+      "executable": "/workspace/bald/target/debug/deps/audit34_mergerun-6f0ba99fecb29ff5",
+      "sha256": "d1d3e5b659e5915279a7709e77c694f34d98d3ba209eb3cbe9040b807bfdf063"
+    },
+    {
+      "suite": "audit34_fixregress11",
+      "executable": "/workspace/bald/target/debug/deps/audit34_fixregress11-488bf6daa9d189d2",
+      "sha256": "72e9b212d91eca4d62232865eb5246fb22257ae4d756bd5a59c38e6b463fd392"
+    }
+  ],
+  "test_portability": "FIXREGRESS11-01 uses configuredprivateRISCsysroot; originalruntimeassertionunchanged"
+}

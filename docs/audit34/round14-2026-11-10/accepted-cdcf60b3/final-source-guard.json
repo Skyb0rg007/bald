@@ -1,0 +1,32 @@
+{
+  "status": "passed",
+  "qualified_source_commit": "cdcf60b3f962ae0b2a7c62034f3d115f1f1e0845",
+  "full_baseline_production_paths": 3855,
+  "production_delta_paths": 41,
+  "full_candidate_production_paths": 3855,
+  "binary_sha256": {
+    "baseline": "bd1349aef7ee6df02726cc6408ea485eb1756928d22f8ff76dad8dc367272144",
+    "candidate": "6fe9711c9c21713d038f6220df284d5bb8e263877b46ab9234badbbacb24266c"
+  },
+  "helper_sha256": {
+    "prepare-candidate-build.py": "0ca09e060e7b4d5548f60c0edb2141790b5020ae19e621bf020e740eddfc7811",
+    "capture-candidate-build.py": "16a71e8d79aa311b50cf4c83afdbf63db1c60b5375ff549d2864915c2757e915",
+    "measure.py": "ab55fb96c8777a9e7fd531e27b8a8d8e8c45bda8221a156cae62448638493b89",
+    "run-extra-archive.py": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+    "run-loong-got.py": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+    "elf_oracles.py": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+    "macho_oracles.py": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+    "loong_got_oracle.py": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+    "lto_oracle.py": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+    "run-packet.py": "1ca1ed8b8b753919e820fdc4764adee08d55d4e9d6e6df78badf1996a7a96243",
+    "verify-publication.py": "d40e2e27792eced7deb69c43bcb42facaee2fa20ac23e8c06cdbb921266a2dae",
+    "baseline-supplemental-preflight.py": "bed80c90387250f16e7dd5490fed7e9dc140e3b30c3da6e1f862faccc124ff2c",
+    "cross_version_cache.py": "b0ab35c6422e5b65594278f132d91f48737919a3ee732f7582119a723bd987a6",
+    "bounded-run.py": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+    "capture-d112-baseline.py": "619291d3e553822f7604bf4d1c91aa5be9ee3bd34c7003bb2ce4575ad8b3b0ff",
+    "baseline-d112-supplemental-preflight.py": "da7467ed7efa15e9cbd2a4a9e8c10d42220169e0114ef1a9c69d6cdb59680df9",
+    "finalize-d112-preflight.py": "5ab2c8bc620edd6815d8ee4e561dbcd9dca17ad0f71e64e7a23792e80f7833a5",
+    "run-performance-qualification.py": "6a60102ad578a35977cec27cea068bc85f52de99dde7da1c0fbd35d2f2d6ca98",
+    "archive-performance-attempt.py": "2697d9741dc66605366333c09869e8f9678c6b4cd6c97316421e7582c174b996"
+  }
+}

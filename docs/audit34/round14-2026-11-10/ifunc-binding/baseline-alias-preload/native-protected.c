@@ -1,0 +1,1 @@
+static int impl(void){return 7;} static void *res(void){return (void*)impl;} __attribute__((visibility("protected"))) int g(void)__attribute__((ifunc("res"))); extern int alias(void)__attribute__((alias("g"),visibility("protected"))); void *lib_word=(void*)g;void *alias_word=(void*)alias;void *lib_addr(void){return(void*)g;}void *alias_addr(void){return(void*)alias;}

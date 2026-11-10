@@ -1,0 +1,6 @@
+{
+  "status": "prepared-history",
+  "previous_helper_sha256": "d87a247045bb0a7d3d82b97dd35d4c4ed7b27fb5fde363d400057bf112403e4a",
+  "finalizer_executed": false,
+  "purpose": "Preserve final4 draft before optional accepted retry-root overrides."
+}

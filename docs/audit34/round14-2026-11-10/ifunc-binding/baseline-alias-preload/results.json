@@ -1,0 +1,224 @@
+[
+  {
+    "alias": "native-default",
+    "options": [],
+    "implementation": "GNU",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 11,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-default",
+    "options": [],
+    "implementation": "candidate",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 11,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-default",
+    "options": [
+      "-Bsymbolic"
+    ],
+    "implementation": "GNU",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-default",
+    "options": [
+      "-Bsymbolic"
+    ],
+    "implementation": "candidate",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-default",
+    "options": [
+      "-Bsymbolic-functions"
+    ],
+    "implementation": "GNU",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 9,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-default",
+    "options": [
+      "-Bsymbolic-functions"
+    ],
+    "implementation": "candidate",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-protected",
+    "options": [],
+    "implementation": "GNU",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-protected",
+    "options": [],
+    "implementation": "candidate",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-protected",
+    "options": [
+      "-Bsymbolic"
+    ],
+    "implementation": "GNU",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-protected",
+    "options": [
+      "-Bsymbolic"
+    ],
+    "implementation": "candidate",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-protected",
+    "options": [
+      "-Bsymbolic-functions"
+    ],
+    "implementation": "GNU",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "native-protected",
+    "options": [
+      "-Bsymbolic-functions"
+    ],
+    "implementation": "candidate",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "defsym",
+    "options": [],
+    "implementation": "GNU",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "defsym",
+    "options": [],
+    "implementation": "candidate",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "defsym",
+    "options": [
+      "-Bsymbolic"
+    ],
+    "implementation": "GNU",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "defsym",
+    "options": [
+      "-Bsymbolic"
+    ],
+    "implementation": "candidate",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "defsym",
+    "options": [
+      "-Bsymbolic-functions"
+    ],
+    "implementation": "GNU",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  },
+  {
+    "alias": "defsym",
+    "options": [
+      "-Bsymbolic-functions"
+    ],
+    "implementation": "candidate",
+    "exit": 0,
+    "stderr": "",
+    "preload_g_exit": 0,
+    "preload_g_stderr": "",
+    "preload_alias_exit": 0,
+    "preload_alias_stderr": ""
+  }
+]

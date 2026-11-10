@@ -1,0 +1,328 @@
+{
+  "candidate": "/tmp/round14-final-debug-bald",
+  "candidate_sha256": "b561dcfe1b27484c36e4d146be7033c7b29f29cefd071b61eb237a63a0fb8692",
+  "loader": "/workspace/tooling/round14-ppc32-runtime/usr/powerpc-linux-gnu/lib/ld.so.1",
+  "loader_sha256": "468ef6f2bacb4ecd4dacc56c0e387bc4035e6f6788d7251910caa079c3d5704e",
+  "rows": [
+    {
+      "model": "-fpic",
+      "visibility": "default",
+      "policy": "plain",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 28,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "default",
+      "policy": "plain",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 28,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "default",
+      "policy": "full",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "default",
+      "policy": "full",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "default",
+      "policy": "functions",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "default",
+      "policy": "functions",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "default",
+      "policy": "list",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "default",
+      "policy": "list",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "protected",
+      "policy": "plain",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "protected",
+      "policy": "plain",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "protected",
+      "policy": "full",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "protected",
+      "policy": "full",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "protected",
+      "policy": "functions",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "protected",
+      "policy": "functions",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "protected",
+      "policy": "list",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fpic",
+      "visibility": "protected",
+      "policy": "list",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "default",
+      "policy": "plain",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 28,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "default",
+      "policy": "plain",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 28,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "default",
+      "policy": "full",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "default",
+      "policy": "full",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "default",
+      "policy": "functions",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "default",
+      "policy": "functions",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "default",
+      "policy": "list",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "default",
+      "policy": "list",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "protected",
+      "policy": "plain",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "protected",
+      "policy": "plain",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "protected",
+      "policy": "full",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "protected",
+      "policy": "full",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "protected",
+      "policy": "functions",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "protected",
+      "policy": "functions",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "protected",
+      "policy": "list",
+      "implementation": "GNU",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    },
+    {
+      "model": "-fPIC",
+      "visibility": "protected",
+      "policy": "list",
+      "implementation": "candidate",
+      "exit": 0,
+      "stderr": "",
+      "preload_exit": 7,
+      "preload_stderr": ""
+    }
+  ]
+}

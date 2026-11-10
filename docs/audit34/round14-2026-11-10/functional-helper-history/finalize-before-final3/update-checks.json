@@ -1,0 +1,21 @@
+{
+  "status": "prepared-not-executed",
+  "helper": "finalize-report.py",
+  "sha256": "60378338971f230740a0ebb8cbdda4ffda28867c9abce831451b8626278bef86",
+  "default_tag": "final3",
+  "latest_baseline": "7fb2679b26b4f2acdfa9a5549607999526a95ba1",
+  "historical_all13_failed_baselines": [
+    "80b813",
+    "e155"
+  ],
+  "latest_baseline_passed_subset_recorded_separately": true,
+  "upstream_required_methods_per_profile": 22,
+  "all11_primary_mapping_checked_against_original_plan": true,
+  "required_plus8_optional_exactly_partitions_original30": true,
+  "optional_sh4_glibc_environment_blocked": 8,
+  "gnu_static_smoke_timeout_and_authenticated_sdk_receipt_required": true,
+  "known3_preservation_failures_and_all_required_skip_guards_unchanged": true,
+  "focused_packages": "dynamic>=194; actualrootreported209; zero failed/ignored required",
+  "syntax_checked": true,
+  "finalizer_executed": false
+}

@@ -1,0 +1,46 @@
+{
+  "status": "environment-recovered-pending-ppc-range-fix-and-final-qualification",
+  "baseline_main": "80b81388053ac3400d449b1bb4c4852a826bd4fb",
+  "task": "Fix all 13 confirmed remaining Round14 audit findings, preserve performance, use at least ten agents, commit and push main after qualification.",
+  "agents_used": 10,
+  "current_round_committed_or_pushed": false,
+  "workspace_changes": "Production fixes and stronger regression tests are in the shared working tree. Preserve /workspace when restarting; do not reset or reclone it.",
+  "scope": "scope.json; FIXREGRESS11-03 already passed baseline and is excluded from the 13.",
+  "baseline_optimized": {
+    "binary": "/tmp/round14-optimized-baseline-80b813-bald",
+    "sha256": "d7034526e135d58d9058fa4f697dc29d225e0d522a80c246e4bd7ca91b4f0bd6",
+    "production_paths": 3855,
+    "fresh_actual_build": true,
+    "receipt": "baseline-build-receipt.json"
+  },
+  "latest_interim_debug": {
+    "binary": "/tmp/round14-candidate6-debug-bald",
+    "sha256": "db2c80c4b5f05f9ec7f3d1aa8e09586a2f421cad46174a90a7d63ce73299a8e3",
+    "all_13_primary_methods_pass": true,
+    "not_final_qualified": true,
+    "reason": "Additional real PPC32 -fpic secure-PLT coverage exposes GOT16 range overflow when the new protected-IFUNC route reuses a distant IGOT slot. Baseline and GNU link these cases. Fix this new regression before qualifying or pushing."
+  },
+  "pending_ppc_fix": [
+    "Keep ordinary GOT slots for tagged PPC32 IFUNC targets; SPARC may retain the IGOT fallback.",
+    "Revert the interim PPC32 address-slot fallback in bald-output-apply-ppc32.",
+    "Reuse existing ELFv1 per-ordinary-GOT local IRELATIVE counting and emission for tagged PPC32 slots, excluding those entries from RELATIVE counts/emission.",
+    "Inspect bald_reloc::ppc64_ifunc_got_count and write_ifunc_records before editing; source ownership was proposed by r14_ifunc_binding but no final PPC range fix was applied.",
+    "Preserve local binding under Bsymbolic-functions and native/script alias identity. Do not reintroduce the rejected preemption prototype.",
+    "Repeat large and small PPC PIC models, SPARC GOTDATA, native/script aliases, preload and resolver-dependency runtime checks."
+  ],
+  "bss_status": "Corrected original and new regressions. C5 passed 36/36 actual-GNU combinations of present/absent .bss, BEFORE/AFTER and output modes. Replay evidence is in weak-bss-reference/.",
+  "other_runtime_evidence": "ARM GD/IE, Loong weak/marker preservation, SPARC RELRO and IFUNC runtime proof bundles are in this directory. Some are interim-candidate receipts; rerun against the final candidate.",
+  "preservation_plan": "preservation-plan.json: 318 methods across 56 suites, plus six primary suites (60 total unique integration suites). Three old ifunc_order cosmetic/count assertions fail on baseline; retain and document them.",
+  "invalid_resource_runs": [
+    "/tmp/round14-preservation-candidate6-debug completed with many EAGAIN-caused failures/skips; none of those failures is accepted as a code result.",
+    "/tmp/round14-focused-packages.log aborted in Rust lld thread creation due to EAGAIN; rerun bounded and serially.",
+    "All helpers and root parallel work were stopped. Exec-server still rejects even login:false diagnostic shells with Resource temporarily unavailable."
+  ],
+  "resume_environment": "source /tmp/round14-env.sh; use RAYON_NUM_THREADS=1 and RUST_TEST_THREADS=1; every proof linker invocation should explicitly use --no-fork --threads=1. Run the large packets serially, not concurrently with builds and proof helpers.",
+  "performance": "All 43 frozen controls passed unmeasured baseline preflight. No candidate performance counters have run. After final debug/optimized functional qualification, commit frozen source, build isolated ci-test/default-features Rust1.99 debug0/codegen16/LTOoff/incremental0 candidate, capture exact build receipt, then run all43 strict byte-equality/oracle/3-pair <1% controls.",
+  "cache_upgrade": "FIXREGRESS11-02 fixture prepared: baseline cold/seed/null reuse exits1, GNU reference0. Final acceptance must show [0,1,1,0,0] and null reuse [false,false,true,false,true]. Namespace bumped v3 to v4; builtin-layout proof v17 to v18.",
+  "resource_preservation": "Historical debug executables and interim candidates were archived losslessly with decompressed SHA256/size verification. Receipts and recovery paths are in this directory; do not delete historical evidence.",
+  "publication": "After all checks pass, push main normally (no force), update the six Round14 ledgers and summary, preserve raw evidence in verified archive shards, then publish a full production-equivalence guard. Do not dispatch CI.",
+  "environment_capacity_recovered": true,
+  "recovery_receipt": "process-capacity-recovery.json"
+}

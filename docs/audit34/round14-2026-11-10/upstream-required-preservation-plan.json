@@ -1,0 +1,220 @@
+{
+  "purpose": "Required upstream merge regression checks; all11 Round15 findings, four new SH4 instruction units, five headers, and two adjacent/duplicate controls. Original30-method attempt remains preserved. Eight broader existing SH4 glibc suites are separately classified: even a valid GNU-linked SDK smoke program hangs in this QEMU environment; no test assertion was changed.",
+  "source_plan_sha256": "de364393f64ad2f7ba791503039a2c6a044e72f141610b0c6ff48ad9442e8293",
+  "methods": [
+    {
+      "package": "bald",
+      "suite": "audit34_backendopts",
+      "method": "a34_backendopts_01_non_pie_called_weak_function_data_word_stays_zero",
+      "path": "crates/bald/tests/audit34_backendopts.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_backendopts",
+      "method": "a34_backendopts_02_ppc32_dynamic_undefined_weak_binds_absolute_code_references",
+      "path": "crates/bald/tests/audit34_backendopts.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_backendopts",
+      "method": "a34_backendopts_03_sh4_mrelax_objects_link_and_run",
+      "path": "crates/bald/tests/audit34_backendopts.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_ehrun",
+      "method": "a34_ehrun_01_gnu_static_insert_of_an_empty_eh_frame_hdr_links_and_runs",
+      "path": "crates/bald/tests/audit34_ehrun.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_01_gnu_sh4_insert_at_got_stays_writable",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_02_gnu_ppc64_insert_after_relro_end_stays_writable",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_03_gnu_ppc32_insert_at_branch_lt_links",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_04_lld_addressed_insert_section_keeps_headers_mapped",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_05_gnu_m68k_insert_after_got_stays_writable",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_06_lld_insert_at_eh_frame_hdr_without_eh_frame_links",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_07_gnu_insert_before_data_with_align_and_tbss_stays_writable",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_insertrun3",
+      "method": "a34_insertrun3_08_gnu_insert_reflow_with_tbss_below_base_links",
+      "path": "crates/bald/tests/audit34_insertrun3.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald",
+      "suite": "audit34_weakrun",
+      "method": "a34_weakrun_01_gnu_nopie_data_word_naming_an_undefined_weak_gets_no_dynamic_record",
+      "path": "crates/bald/tests/audit34_weakrun.rs",
+      "packet": "upstream-round15-audit-suite"
+    },
+    {
+      "package": "bald-output-apply-sh4",
+      "suite": "lib",
+      "method": "tests::branch_uses_explicit_addend_and_preserves_opcode_in_both_byte_orders",
+      "path": "crates/bald-output-apply-sh4/src/lib.rs",
+      "packet": "upstream-sh4-new-unit"
+    },
+    {
+      "package": "bald-output-apply-sh4",
+      "suite": "lib",
+      "method": "tests::literal_load_marker_retains_assembler_displacement",
+      "path": "crates/bald-output-apply-sh4/src/lib.rs",
+      "packet": "upstream-sh4-new-unit"
+    },
+    {
+      "package": "bald-output-apply-sh4",
+      "suite": "lib",
+      "method": "tests::external_literal_uses_aligned_pc_base",
+      "path": "crates/bald-output-apply-sh4/src/lib.rs",
+      "packet": "upstream-sh4-new-unit"
+    },
+    {
+      "package": "bald-output-apply-sh4",
+      "suite": "lib",
+      "method": "tests::branch_rejects_overflow_and_unaligned_targets",
+      "path": "crates/bald-output-apply-sh4/src/lib.rs",
+      "packet": "upstream-sh4-new-unit"
+    },
+    {
+      "package": "bald",
+      "suite": "elf_phdr_order",
+      "method": "program_headers_follow_the_reference_order",
+      "path": "crates/bald/tests/elf_phdr_order.rs",
+      "packet": "header-adjacency"
+    },
+    {
+      "package": "bald",
+      "suite": "elf_phdr_order",
+      "method": "program_header_and_note_headers_match_the_reference",
+      "path": "crates/bald/tests/elf_phdr_order.rs",
+      "packet": "header-adjacency"
+    },
+    {
+      "package": "bald",
+      "suite": "elf_script_program_headers",
+      "method": "script_without_room_for_headers_writes_no_null_program_header",
+      "path": "crates/bald/tests/elf/script_program_headers.rs",
+      "packet": "header-adjacency"
+    },
+    {
+      "package": "bald",
+      "suite": "elf_script_program_headers",
+      "method": "script_layouts_follow_omagic_and_nmagic_segments",
+      "path": "crates/bald/tests/elf/script_program_headers.rs",
+      "packet": "header-adjacency"
+    },
+    {
+      "package": "bald",
+      "suite": "elf_script_program_headers",
+      "method": "declared_header_segments_take_the_headers_alignment",
+      "path": "crates/bald/tests/elf/script_program_headers.rs",
+      "packet": "header-adjacency"
+    }
+  ],
+  "optional_environment_blocked_methods": [
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "glibc_c_programs_run_static_dynamic_and_pie",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "shared_libraries_copy_relocations_and_unwinding",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "every_tls_model_matches_gnu_ld",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "relocatable_output_keeps_addends_in_place",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "gc_sections_icf_and_emit_relocs",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "unsupported_forms_are_refused_by_name",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "pc_relative_references_to_absolute_symbols_are_refused_in_pic_output",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    },
+    {
+      "package": "bald",
+      "suite": "sh4",
+      "method": "pc_relative_references_to_preemptible_symbols_are_refused_in_shared_libraries",
+      "path": "crates/bald/tests/sh4.rs",
+      "packet": "upstream-sh4-full-integration"
+    }
+  ],
+  "required_count": 22,
+  "optional_environment_blocked_count": 8
+}

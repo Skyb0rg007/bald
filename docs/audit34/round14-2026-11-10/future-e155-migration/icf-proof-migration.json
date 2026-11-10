@@ -1,0 +1,17 @@
+{
+  "upstream_commit": "a7f3ff84fddb75d6a95da7995807e82e3f8eecb5",
+  "reason": "ICF store and reuse statistics deliberately removed upstream. Preserve exact forced-output-deleted workload; prove actual fresh folding on every image plus zero reported reuse.",
+  "control": "elf-icf-proof-reuse",
+  "positive_oracle": "All512 original pointer-table fixups equal the16 distinctglobalFUNC .text canonical symbol values f(i%16), bounded insidefiledata byELFwordsize. Folded f16alias may be omitted fromsymtab; its actualtable fixupmust equal f0, whilef1 differs.",
+  "zero_reuse": "No positive reused-candidate count; missing upstream report means total0, recorded explicitly.",
+  "unchanged": [
+    "43workload names",
+    "all input hashes",
+    "all CLI argv/cwd/driver/output paths",
+    "AB/BA/AB3pairs",
+    "strict<1% everymedian",
+    "byteequality",
+    "all other independent oracles"
+  ],
+  "historical_records": "historical-d112-cdcf/preservation-manifest.json"
+}

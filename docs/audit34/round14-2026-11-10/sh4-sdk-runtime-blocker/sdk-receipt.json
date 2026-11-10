@@ -1,0 +1,283 @@
+{
+  "status": "BLOCKED: compiler/sysrootauthenticatedandrelocated; validGNUglibc probesfailunderinstalledQEMU10, noSH4glibc runtime acceptance claimed",
+  "root": "/workspace/tooling/open53-dso-runtime",
+  "release_url": "https://deb.debian.org/debian/dists/bookworm/Release",
+  "release_sha256": "abcf5882746e0f68171f41adbb4ac01b74b49d62d203379befb9265804311a4f",
+  "package_index_url": "https://deb.debian.org/debian/dists/bookworm/main/binary-amd64/Packages.xz",
+  "package_index_sha256": "9e0b5aabb2465b3d2e7a7fe27f9913846277833f7a2826e7767acccff5b588c5",
+  "package_index_release_checksum_verified": true,
+  "signature_verification": "passed using system Debian archive keyring and user-owned SHA-checked gpgv",
+  "packages": [
+    {
+      "package": "libc6-dev-sh4-cross",
+      "version": "2.36-8cross1",
+      "url": "https://deb.debian.org/debian/pool/main/c/cross-toolchain-base-ports/libc6-dev-sh4-cross_2.36-8cross1_all.deb",
+      "sha256": "8a85dc3152c6cc02c0837e37c425a5ca5281c31ec994007118c6250562303556",
+      "bytes": 1337816,
+      "expected_sha256": "8a85dc3152c6cc02c0837e37c425a5ca5281c31ec994007118c6250562303556",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "libc6-sh4-cross",
+      "version": "2.36-8cross1",
+      "url": "https://deb.debian.org/debian/pool/main/c/cross-toolchain-base-ports/libc6-sh4-cross_2.36-8cross1_all.deb",
+      "sha256": "3ba9af2950256fd8f0cd1738f2d6c942b38ebc3c015c5d0c737b7b553ee1dab2",
+      "bytes": 1074584,
+      "expected_sha256": "3ba9af2950256fd8f0cd1738f2d6c942b38ebc3c015c5d0c737b7b553ee1dab2",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "linux-libc-dev-sh4-cross",
+      "version": "6.1.4-1cross1",
+      "url": "https://deb.debian.org/debian/pool/main/c/cross-toolchain-base-ports/linux-libc-dev-sh4-cross_6.1.4-1cross1_all.deb",
+      "sha256": "2eba5e30031e73ecff9ff0358cc13fcd3750b75eb0eb31fe0d6b35f2fc7eec97",
+      "bytes": 1798040,
+      "expected_sha256": "2eba5e30031e73ecff9ff0358cc13fcd3750b75eb0eb31fe0d6b35f2fc7eec97",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "cpp-12-sh4-linux-gnu",
+      "version": "12.2.0-13cross1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-12-cross-ports/cpp-12-sh4-linux-gnu_12.2.0-13cross1_amd64.deb",
+      "sha256": "4844653130b9f31b21c6619c5b35bf9948805b55bde353258a290156d171cdcc",
+      "bytes": 7814116,
+      "expected_sha256": "4844653130b9f31b21c6619c5b35bf9948805b55bde353258a290156d171cdcc",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "gcc-12-cross-base-ports",
+      "version": "12.2.0-13cross1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-12-cross-ports/gcc-12-cross-base-ports_12.2.0-13cross1_all.deb",
+      "sha256": "c264867591f21c2552a882f67926313461d3ec43e48252e1aa4800bf2eba50f6",
+      "bytes": 33216,
+      "expected_sha256": "c264867591f21c2552a882f67926313461d3ec43e48252e1aa4800bf2eba50f6",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "gcc-12-sh4-linux-gnu",
+      "version": "12.2.0-13cross1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-12-cross-ports/gcc-12-sh4-linux-gnu_12.2.0-13cross1_amd64.deb",
+      "sha256": "4e6d2a8b8972ed1222c75309edcb2ec9e7d2998084b95c95b397895a221ed39d",
+      "bytes": 15275208,
+      "expected_sha256": "4e6d2a8b8972ed1222c75309edcb2ec9e7d2998084b95c95b397895a221ed39d",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "gcc-12-sh4-linux-gnu-base",
+      "version": "12.2.0-13cross1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-12-cross-ports/gcc-12-sh4-linux-gnu-base_12.2.0-13cross1_amd64.deb",
+      "sha256": "d8d534ea80ccfba85ac9c7ec2de1d2e7b5377d21e753d9de8d38bd186f675e17",
+      "bytes": 37660,
+      "expected_sha256": "d8d534ea80ccfba85ac9c7ec2de1d2e7b5377d21e753d9de8d38bd186f675e17",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "libatomic1-sh4-cross",
+      "version": "12.2.0-13cross1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-12-cross-ports/libatomic1-sh4-cross_12.2.0-13cross1_all.deb",
+      "sha256": "c4fb3f594b81117d0643d6eda48f6dfa927548d27532234cfaca7cc66f5bb70e",
+      "bytes": 6052,
+      "expected_sha256": "c4fb3f594b81117d0643d6eda48f6dfa927548d27532234cfaca7cc66f5bb70e",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "libgcc-12-dev-sh4-cross",
+      "version": "12.2.0-13cross1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-12-cross-ports/libgcc-12-dev-sh4-cross_12.2.0-13cross1_all.deb",
+      "sha256": "7769ec192190924eb048ab31c41f7d80d578fb006d8c46e65f0b6da660a82816",
+      "bytes": 246480,
+      "expected_sha256": "7769ec192190924eb048ab31c41f7d80d578fb006d8c46e65f0b6da660a82816",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "libgcc-s1-sh4-cross",
+      "version": "12.2.0-13cross1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-12-cross-ports/libgcc-s1-sh4-cross_12.2.0-13cross1_all.deb",
+      "sha256": "901a39ebacdfe15cbbf74f1af2a0bfa23e6bd2a990601d0a367573512e80d0bc",
+      "bytes": 31804,
+      "expected_sha256": "901a39ebacdfe15cbbf74f1af2a0bfa23e6bd2a990601d0a367573512e80d0bc",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "libgomp1-sh4-cross",
+      "version": "12.2.0-13cross1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-12-cross-ports/libgomp1-sh4-cross_12.2.0-13cross1_all.deb",
+      "sha256": "e2a721e50dc5720ff0e10fc541c423708325451a72c432e0905f0f3b04906f14",
+      "bytes": 107172,
+      "expected_sha256": "e2a721e50dc5720ff0e10fc541c423708325451a72c432e0905f0f3b04906f14",
+      "verified_before_extraction": true
+    },
+    {
+      "package": "libitm1-sh4-cross",
+      "version": "12.2.0-13cross1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gcc-12-cross-ports/libitm1-sh4-cross_12.2.0-13cross1_all.deb",
+      "sha256": "956f2f18befb1cd9ff9ff43c9fd3d5f4512148e159d720487e21bbf791eae87d",
+      "bytes": 26400,
+      "expected_sha256": "956f2f18befb1cd9ff9ff43c9fd3d5f4512148e159d720487e21bbf791eae87d",
+      "verified_before_extraction": true
+    }
+  ],
+  "recorded_utc": "2026-11-10T11:46:43.556847+00:00",
+  "release_signature_check": {
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "gpgv: Signature made Sat Jul 11 10:17:09 2026 UTC\ngpgv:                using RSA key 4CB50190207B4758A3F73A796ED0E7B82643E131\ngpgv: Good signature from \"Debian Archive Automatic Signing Key (12/bookworm) <ftpmaster@debian.org>\"\ngpgv: Signature made Sat Jul 11 10:17:10 2026 UTC\ngpgv:                using RSA key B8E5F13176D2A7A75220028078DBA3BC47EF2265\ngpgv: Good signature from \"Debian Archive Automatic Signing Key (13/trixie) <ftpmaster@debian.org>\"\ngpgv: Signature made Sat Jul 11 10:19:03 2026 UTC\ngpgv:                using EDDSA key 4D64FEC119C2029067D6E791F8D2585B8783D481\ngpgv: Good signature from \"Debian Stable Release Key (12/bookworm) <debian-release@lists.debian.org>\"\n",
+    "verifier_package": {
+      "package": "gpgv",
+      "version": "2.2.40-1.1+deb12u2",
+      "url": "https://deb.debian.org/debian/pool/main/g/gnupg2/gpgv_2.2.40-1.1+deb12u2_amd64.deb",
+      "sha256": "2966dc0a0b89caa65c3b4a386fa4ed0b6ca2239cd51ec40e6920507aedcdb14a"
+    }
+  },
+  "after_free_bytes": 257794048,
+  "wrapper": "/workspace/tooling/round14-sh4-wrappers/sh4-linux-gnu-gcc",
+  "wrapper_sha256": "77a125d4f2b34d8dc4fd8d4afbc324787737ae8c7713cb409cd1bbc2ffeffc9b",
+  "target_tool_symlinks": {
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/bin/as": "/workspace/tooling/round14-cross/usr/bin/sh4-linux-gnu-as",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/bin/ld": "/workspace/tooling/round14-cross/usr/bin/sh4-linux-gnu-ld",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/bin/ar": "/workspace/tooling/round14-cross/usr/bin/sh4-linux-gnu-ar",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/bin/nm": "/workspace/tooling/round14-cross/usr/bin/sh4-linux-gnu-nm",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/bin/ranlib": "/workspace/tooling/round14-cross/usr/bin/sh4-linux-gnu-ranlib",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/bin/strip": "/workspace/tooling/round14-cross/usr/bin/sh4-linux-gnu-strip",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/bin/readelf": "/workspace/tooling/round14-cross/usr/bin/sh4-linux-gnu-readelf",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/bin/objcopy": "/workspace/tooling/round14-cross/usr/bin/sh4-linux-gnu-objcopy",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/bin/objdump": "/workspace/tooling/round14-cross/usr/bin/sh4-linux-gnu-objdump"
+  },
+  "environment_exports": {
+    "PATH_prefix": "/workspace/tooling/round14-sh4-wrappers:/workspace/tooling/round14-cross/usr/bin:/workspace/tooling/open53-dso-runtime/usr/bin",
+    "BALD_TEST_SYSROOT_PREFIX": "/workspace/tooling/open53-dso-runtime"
+  },
+  "boundary": "User-ownedSDK/absolute target-specific wrapper only; packaged GCC binary retained, existing host/other-target libraries untouched. Wrapper adds SDKsysroot before userargs, so harness -B scratch/bdir preserves linker choice. No sudo/admin/source/performancehelper changes.",
+  "runtime_probe": "/tmp/round14-sh4-sdk-smoke/timeout-results.json",
+  "runtime_probe_rows": [
+    {
+      "mode": "static",
+      "exit": 124,
+      "stdout": "",
+      "stderr": "",
+      "compile_argv": [
+        "sh4-linux-gnu-gcc",
+        "-static",
+        "hello.c",
+        "-o",
+        "static"
+      ],
+      "command": [
+        "timeout",
+        "--kill-after=1s",
+        "3s",
+        "qemu-sh4-static",
+        "-strace",
+        "-L",
+        "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu",
+        "/tmp/round14-sh4-sdk-smoke/static"
+      ]
+    },
+    {
+      "mode": "dynamic",
+      "exit": -11,
+      "stdout": "",
+      "stderr": "--- SIGSEGV {si_signo=SIGSEGV, si_code=1, si_addr=0x00000a70} ---\nqemu: uncaught target signal 11 (Segmentation fault) - core dumped\n",
+      "compile_argv": [
+        "sh4-linux-gnu-gcc",
+        "-no-pie",
+        "hello.c",
+        "-o",
+        "dynamic"
+      ],
+      "command": [
+        "timeout",
+        "--kill-after=1s",
+        "3s",
+        "qemu-sh4-static",
+        "-strace",
+        "-L",
+        "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu",
+        "/tmp/round14-sh4-sdk-smoke/dynamic"
+      ]
+    },
+    {
+      "mode": "pie",
+      "exit": -11,
+      "stdout": "",
+      "stderr": "--- SIGSEGV {si_signo=SIGSEGV, si_code=1, si_addr=0x00000a70} ---\nqemu: uncaught target signal 11 (Segmentation fault) - core dumped\n",
+      "compile_argv": [
+        "sh4-linux-gnu-gcc",
+        "-fPIE",
+        "-pie",
+        "hello.c",
+        "-o",
+        "pie"
+      ],
+      "command": [
+        "timeout",
+        "--kill-after=1s",
+        "3s",
+        "qemu-sh4-static",
+        "-strace",
+        "-L",
+        "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu",
+        "/tmp/round14-sh4-sdk-smoke/pie"
+      ]
+    }
+  ],
+  "additional_cpu_probe_rows": [
+    {
+      "mode": "static",
+      "cpu": "sh7785",
+      "command": [
+        "timeout",
+        "--kill-after=1s",
+        "2s",
+        "qemu-sh4-static",
+        "-cpu",
+        "sh7785",
+        "-strace",
+        "-L",
+        "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu",
+        "/tmp/round14-sh4-sdk-smoke/static"
+      ],
+      "exit": 124,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "mode": "dynamic",
+      "cpu": "sh7785",
+      "command": [
+        "timeout",
+        "--kill-after=1s",
+        "2s",
+        "qemu-sh4-static",
+        "-cpu",
+        "sh7785",
+        "-strace",
+        "-L",
+        "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu",
+        "/tmp/round14-sh4-sdk-smoke/dynamic"
+      ],
+      "exit": -11,
+      "stdout": "",
+      "stderr": "--- SIGSEGV {si_signo=SIGSEGV, si_code=1, si_addr=0x00000a70} ---\nqemu: uncaught target signal 11 (Segmentation fault) - core dumped\n"
+    }
+  ],
+  "elf_headers": {
+    "/tmp/round14-sh4-sdk-smoke/static": "ELF Header:\n  Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 \n  Class:                             ELF32\n  Data:                              2's complement, little endian\n  Version:                           1 (current)\n  OS/ABI:                            UNIX - System V\n  ABI Version:                       0\n  Type:                              EXEC (Executable file)\n  Machine:                           Renesas / SuperH SH\n  Version:                           0x1\n  Entry point address:               0x400314\n  Start of program headers:          52 (bytes into file)\n  Start of section headers:          515704 (bytes into file)\n  Flags:                             0x17, sh2a-or-sh4\n  Size of this header:               52 (bytes)\n  Size of program headers:           32 (bytes)\n  Number of program headers:         7\n  Size of section headers:           40 (bytes)\n  Number of section headers:         26\n  Section header string table index: 25\n",
+    "/tmp/round14-sh4-sdk-smoke/dynamic": "ELF Header:\n  Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 \n  Class:                             ELF32\n  Data:                              2's complement, little endian\n  Version:                           1 (current)\n  OS/ABI:                            UNIX - System V\n  ABI Version:                       0\n  Type:                              EXEC (Executable file)\n  Machine:                           Renesas / SuperH SH\n  Version:                           0x1\n  Entry point address:               0x4003d8\n  Start of program headers:          52 (bytes into file)\n  Start of section headers:          67244 (bytes into file)\n  Flags:                             0x2, sh2\n  Size of this header:               52 (bytes)\n  Size of program headers:           32 (bytes)\n  Number of program headers:         9\n  Size of section headers:           40 (bytes)\n  Number of section headers:         27\n  Section header string table index: 26\n",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/lib/ld-linux.so.2": "ELF Header:\n  Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00 \n  Class:                             ELF32\n  Data:                              2's complement, little endian\n  Version:                           1 (current)\n  OS/ABI:                            UNIX - System V\n  ABI Version:                       0\n  Type:                              DYN (Shared object file)\n  Machine:                           Renesas / SuperH SH\n  Version:                           0x1\n  Entry point address:               0x13458\n  Start of program headers:          52 (bytes into file)\n  Start of section headers:          199264 (bytes into file)\n  Flags:                             0x18, sh2a-or-sh3e\n  Size of this header:               52 (bytes)\n  Size of program headers:           32 (bytes)\n  Number of program headers:         7\n  Size of section headers:           40 (bytes)\n  Number of section headers:         22\n  Section header string table index: 21\n"
+  },
+  "probe_artifact_sha256": {
+    "/tmp/round14-sh4-sdk-smoke/hello.c": "260d99dfe4d222aa9fb114c438c53e56ce1262e5013e5337793f3d910fd9985c",
+    "/tmp/round14-sh4-sdk-smoke/static": "1e8538884e992f2e466a55e70ae2e99d079cb57e814e4fb3a42806b17d69c408",
+    "/tmp/round14-sh4-sdk-smoke/dynamic": "adbaf6d08d9c52a0527f8092f06006aa20774decf89536f581a829832a5cf0d7",
+    "/tmp/round14-sh4-sdk-smoke/pie": "5336a71e08e30f4f094c92965c577f41e64050dc02b878f9069362e18b6b67e4",
+    "/workspace/tooling/open53-dso-runtime/usr/bin/sh4-linux-gnu-gcc-12": "29194d97e2dd91bbc3864d1677af83e816bd0f60fcea84cb56a2387c3cdcccf1",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/lib/ld-linux.so.2": "b3f9a498a0066074385c706a77224ea802107f9aad6ef5c9a8c3b208c111fec3",
+    "/workspace/tooling/open53-dso-runtime/usr/sh4-linux-gnu/lib/libc.a": "5ecac55d36d648ca6aa95ab3e3aa01827c3037d5cc536bd6b309e78632644774"
+  },
+  "qemu_path": "/workspace/tooling/tlsdesc/usr/bin/qemu-sh4",
+  "qemu_sha256": "ecdb22e998401e4ea3e3890ea6ff475ea18bd8691346888ff3b980c62a43c1ec",
+  "qemu_version": "qemu-sh4 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+  "install_boundary": "SDK only, no sudo/admin, no production/frozenhelper/plan changes; compiler wrapper available only through explicitPATHexport.",
+  "initial_static_probe": "Observed still running at39seconds; terminated ownedprobe rather than treating as pass; bounded authoritativeprobes follow."
+}

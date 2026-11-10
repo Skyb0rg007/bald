@@ -1,0 +1,38 @@
+[
+  {
+    "id": "elf_cross_relocation_contracts-m68k_runtime_weak_plt_literals_reach_the_entry",
+    "suite": "elf_cross_relocation_contracts",
+    "method": "m68k_runtime_weak_plt_literals_reach_the_entry",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.1348895609989995,
+    "command": [
+      "/workspace/bald/target/debug/deps/elf_cross_relocation_contracts-ea876eea5a747582",
+      "m68k_runtime_weak_plt_literals_reach_the_entry",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-cross-tools-candidate2/elf_cross_relocation_contracts-m68k_runtime_weak_plt_literals_reach_the_entry-m68k_runtime_weak_plt_literals_reach_the_entry.log",
+    "log_sha256": "efa39aaa39edee1323d3c484a4812167cea12b895f7ae401020c5162ccbc5f58",
+    "explicit_skip_notices": []
+  },
+  {
+    "id": "elf_cross_relocation_contracts-sh4_runtime_weak_plt_literals_reach_the_entry",
+    "suite": "elf_cross_relocation_contracts",
+    "method": "sh4_runtime_weak_plt_literals_reach_the_entry",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.14069686199945863,
+    "command": [
+      "/workspace/bald/target/debug/deps/elf_cross_relocation_contracts-ea876eea5a747582",
+      "sh4_runtime_weak_plt_literals_reach_the_entry",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/tmp/round14-cross-tools-candidate2/elf_cross_relocation_contracts-sh4_runtime_weak_plt_literals_reach_the_entry-sh4_runtime_weak_plt_literals_reach_the_entry.log",
+    "log_sha256": "836ca9bf414f35ee178dd41ca99f10700a2571a673ab6b905e06f3bbce896262",
+    "explicit_skip_notices": []
+  }
+]

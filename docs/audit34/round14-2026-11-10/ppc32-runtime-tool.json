@@ -1,0 +1,9 @@
+{
+  "package": "libc6-powerpc-cross",
+  "version": "2.41-11cross1",
+  "url": "https://deb.debian.org/debian/pool/main/c/cross-toolchain-base-ports/libc6-powerpc-cross_2.41-11cross1_all.deb",
+  "sha256": "0987ed28453dcc8ef241adb8a28f77109515143bfae8feecb2d7f7e312f43220",
+  "user_owned_extraction": "/workspace/tooling/round14-ppc32-runtime",
+  "loader": "/workspace/tooling/round14-ppc32-runtime/usr/powerpc-linux-gnu/lib/ld.so.1",
+  "system_files_changed": false
+}

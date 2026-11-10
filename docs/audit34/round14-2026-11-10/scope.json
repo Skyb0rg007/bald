@@ -1,0 +1,134 @@
+{
+  "source": "80b81388053ac3400d449b1bb4c4852a826bd4fb",
+  "count": 13,
+  "findings": [
+    {
+      "id": "A34-INSERTRUN2-01",
+      "suite": "audit34_insertrun2",
+      "methods": [
+        "a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-INSERTRUN2-01-a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input.log"
+    },
+    {
+      "id": "A34-INSERTRUN2-02",
+      "suite": "audit34_insertrun2",
+      "methods": [
+        "a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-INSERTRUN2-02-a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections.log"
+    },
+    {
+      "id": "A34-INSERTRUN2-03",
+      "suite": "audit34_insertrun2",
+      "methods": [
+        "a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-INSERTRUN2-03-a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links.log"
+    },
+    {
+      "id": "A34-INSERTRUN2-04",
+      "suite": "audit34_insertrun2",
+      "methods": [
+        "a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-INSERTRUN2-04-a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable.log"
+    },
+    {
+      "id": "A34-LLDSCRIPTRUN-01",
+      "suite": "audit34_lldscriptrun",
+      "methods": [
+        "a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-LLDSCRIPTRUN-01-a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz.log"
+    },
+    {
+      "id": "A34-LLDSCRIPTRUN-02",
+      "suite": "audit34_lldscriptrun",
+      "methods": [
+        "a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-LLDSCRIPTRUN-02-a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page.log"
+    },
+    {
+      "id": "A34-LLDSCRIPTRUN-03",
+      "suite": "audit34_lldscriptrun",
+      "methods": [
+        "a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-LLDSCRIPTRUN-03-a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped.log"
+    },
+    {
+      "id": "A34-TLSRULES-01",
+      "suite": "audit34_tlsrules",
+      "methods": [
+        "a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-TLSRULES-01-a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally.log"
+    },
+    {
+      "id": "A34-TLSRULES-02",
+      "suite": "audit34_tlsrules",
+      "methods": [
+        "a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-TLSRULES-02-a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address.log"
+    },
+    {
+      "id": "A34-IFUNCRUN2-01",
+      "suite": "audit34_ifuncrun2",
+      "methods": [
+        "a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-IFUNCRUN2-01-a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export.log"
+    },
+    {
+      "id": "A34-MERGERUN-01",
+      "suite": "audit34_mergerun",
+      "methods": [
+        "a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-MERGERUN-01-a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section.log"
+    },
+    {
+      "id": "A34-FIXREGRESS11-02",
+      "suite": "audit34_fixregress11",
+      "methods": [
+        "a34_fixregress11_02_insert_before_bss_stays_below_bss_start"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-open-reproduction-80b813/A34-FIXREGRESS11-02-a34_fixregress11_02_insert_before_bss_stays_below_bss_start.log"
+    },
+    {
+      "id": "A34-FIXREGRESS11-01",
+      "suite": "audit34_fixregress11",
+      "methods": [
+        "a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak"
+      ],
+      "status": "confirmed-open",
+      "evidence": "/tmp/latest-main-fixregress11-01-runtime/results.json",
+      "test_prerequisite": "Original test hardcodes /usr/riscv64-linux-gnu; runtime reproduced using identical fixture and installed private sysroot."
+    }
+  ],
+  "reported_round14": 14,
+  "already_fixed_excluded": "A34-FIXREGRESS11-03",
+  "previously_fixed_claims_rechecked_passing": [
+    "A34-SCRIPTRUN-05",
+    "A34-IFUNCRUN-01",
+    "A34-BERUN-01"
+  ],
+  "binary": "/workspace/bald/target/debug/bald",
+  "binary_sha256": "6e4e462fedbe818ffdc98f79c3eeb88b8648f7ecf54681852fafb8b843cc4331",
+  "boundary": "Confirmed currently open strict audit findings after reconciliation; not a complete workspace bug census."
+}

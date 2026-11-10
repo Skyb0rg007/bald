@@ -1,0 +1,21 @@
+{
+  "protected_immutable": "/tmp/round14-final-debug-bald",
+  "protected_sha256": "b561dcfe1b27484c36e4d146be7033c7b29f29cefd071b61eb237a63a0fb8692",
+  "duplicates": [
+    {
+      "path": "/workspace/bald/target/debug/bald",
+      "size": 388445648,
+      "sha256": "b561dcfe1b27484c36e4d146be7033c7b29f29cefd071b61eb237a63a0fb8692",
+      "inode": 837459,
+      "links": 2
+    },
+    {
+      "path": "/workspace/bald/target/debug/deps/bald-57627140e7ac790b",
+      "size": 388445648,
+      "sha256": "b561dcfe1b27484c36e4d146be7033c7b29f29cefd071b61eb237a63a0fb8692",
+      "inode": 837459,
+      "links": 2
+    }
+  ],
+  "reason": "Only byte-identical generated target binary copies removed before rebuilding merged final2; protected qualified executable retained."
+}

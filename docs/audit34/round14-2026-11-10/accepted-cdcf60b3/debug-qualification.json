@@ -1,0 +1,133 @@
+{
+  "status": "passed",
+  "profile": "debug",
+  "binary": "/tmp/round14-final-debug-bald",
+  "binary_sha256": "b561dcfe1b27484c36e4d146be7033c7b29f29cefd071b61eb237a63a0fb8692",
+  "jobs": [
+    {
+      "label": "primary",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/run-packet.py",
+        "--binary",
+        "/tmp/round14-final-debug-bald",
+        "--map",
+        "/tmp/round14-final-debug-artifacts.json",
+        "--out",
+        "/tmp/round14-qualified-debug/primary"
+      ],
+      "returncode": 0,
+      "log_sha256": "f6d4981ed4fd37f8e88421099446e41422c2117ad0223574a7f344d44e344a26"
+    },
+    {
+      "label": "preservation",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/run-packet.py",
+        "--binary",
+        "/tmp/round14-final-debug-bald",
+        "--map",
+        "/tmp/round14-final-debug-artifacts.json",
+        "--plan",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/preservation-plan.json",
+        "--out",
+        "/tmp/round14-qualified-debug/preservation"
+      ],
+      "returncode": 0,
+      "log_sha256": "bab2733f1406f1036c65ca7019da6a909da7adc4e4636a34d2d2928a9bbed86b"
+    },
+    {
+      "label": "arm",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/tls-arm-binding/run-serial-proof.py",
+        "--candidate",
+        "/tmp/round14-final-debug-bald",
+        "--expected-sha256",
+        "b561dcfe1b27484c36e4d146be7033c7b29f29cefd071b61eb237a63a0fb8692",
+        "--label",
+        "qualified-debug",
+        "--profile",
+        "debug",
+        "--scratch",
+        "/tmp/round14-qualified-debug/arm"
+      ],
+      "returncode": 0,
+      "log_sha256": "efb5a09853dd9ee5a8b23acda98863d958aaee741f55c06bd0acedf2c4718ce4"
+    },
+    {
+      "label": "loong",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/run-loong-final-proof.py",
+        "debug",
+        "/tmp/round14-final-debug-bald",
+        "b561dcfe1b27484c36e4d146be7033c7b29f29cefd071b61eb237a63a0fb8692"
+      ],
+      "returncode": 0,
+      "log_sha256": "51a93fa0996df3ec020bdc2f9ed65ba56aa73e8fc20835fbab45f8b21233fc7b"
+    },
+    {
+      "label": "ifunc",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/ifunc-binding/final-packet.py",
+        "/tmp/round14-final-debug-bald",
+        "/tmp/round14-qualified-debug/ifunc"
+      ],
+      "returncode": 1,
+      "log_sha256": "9d5ea519be270573aa0134f9a8cdbdc476c38a7002180a6c57f3705d30be5ba6"
+    }
+  ],
+  "primary_passed": 13,
+  "preservation_passed": 315,
+  "preservation_known_failures": [
+    "ifunc_binding_aliases_and_slot_order",
+    "lld_raw_symbol_insertion_order",
+    "lld_selected_archive_members_insert_undefined_names_at_load_time"
+  ],
+  "no_skips": true,
+  "binary_sha256_before_after_identical": true,
+  "ifunc_checker_correction": {
+    "initial_job_failed": true,
+    "reason": "Two default-visibility neighboring SPARC preload differences were independently reproduced on both unchanged baselines; all three exact neighboring differences are now pinned to the replay evidence. No linked image or production source changed.",
+    "original_record_sha256": "8cc9c49c6b508360f91d1370bd50bd54ddd757ac1cba2ca5305ab85db94e4d8a",
+    "checker_sha256": "c99d36bf32344b50953d11db109b7869103019d2951e6ef32ac861e213cadcf2",
+    "correction_receipt_sha256": "c9a13caddc30f0add903c3372389c2cf74ab45d84688b05b74644fb2372baa4b",
+    "accepted_summary_sha256": "008ddda6729eea335ba48404411af2a99e4aca78ba17c7ab349c87bce55a60cb"
+  },
+  "supplemental_completed_jobs": {
+    "sparc": "ff8ae551c3ff1e9998577c99729f14083310fc3a104f3ef48dbfcf4b11d8bbac",
+    "bss": "51d31e02629ae4cda1f6de7715f61e14a1cfa6265c9a5603974f8147fdeb2c45"
+  }
+}

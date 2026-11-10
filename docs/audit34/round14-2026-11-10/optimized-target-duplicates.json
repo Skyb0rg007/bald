@@ -1,0 +1,135 @@
+{
+  "duplicates": [
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/bald",
+      "size": 100200048,
+      "sha256": "64208b01ae986ec89ba51e9217b97bc2cb43e5977b3bc5accf83ea6f856bbaea",
+      "protected": [
+        "/tmp/round14-optimized-baseline-e155fa2-bald"
+      ],
+      "inode": 958881,
+      "links": 2
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-3b38d288a7636a9e",
+      "size": 99332232,
+      "sha256": "90d10ed1f961e234f8a914ebc9770a8529ca2686d9c3e307c9447ab165d4747a",
+      "protected": [
+        "/tmp/remaining13-optimized-candidate-3c817-bald"
+      ],
+      "inode": 958286,
+      "links": 1
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-405493acc1440e50",
+      "size": 97197152,
+      "sha256": "9c8b4949deceb0507b9becb2faaf445483c6bf3f7527dee5c22316c4b4930b30",
+      "protected": [
+        "/tmp/open66-candidate-final-bald"
+      ],
+      "inode": 939725,
+      "links": 1
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-6c67d6a8d9ea66d1",
+      "size": 100200048,
+      "sha256": "64208b01ae986ec89ba51e9217b97bc2cb43e5977b3bc5accf83ea6f856bbaea",
+      "protected": [
+        "/tmp/round14-optimized-baseline-e155fa2-bald"
+      ],
+      "inode": 958881,
+      "links": 2
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-94309ad6645f557c",
+      "size": 98121728,
+      "sha256": "5ab72aca72452b2f8e65d5a58668da00f4b56d7fb9b3864723adc0dd0d2a411b",
+      "protected": [
+        "/tmp/recent100-optimized-candidate-f1e59-bald"
+      ],
+      "inode": 953306,
+      "links": 1
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-c27bc408c4324af9",
+      "size": 97132144,
+      "sha256": "1963948a2e4082c1e38328b97dadb00181ba0ae90a4da7c0b3a7d7bc6814a926",
+      "protected": [
+        "/tmp/open100-candidate-first-bald"
+      ],
+      "inode": 942360,
+      "links": 1
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-d4a3200fced48f69",
+      "size": 99626400,
+      "sha256": "6fe9711c9c21713d038f6220df284d5bb8e263877b46ab9234badbbacb24266c",
+      "protected": [
+        "/tmp/round14-final-optimized-bald"
+      ],
+      "inode": 957741,
+      "links": 1
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-eb26ebf73065cf77",
+      "size": 99102912,
+      "sha256": "0980654e26e6936fddc89513826c619f62c0e62ddf97295404427a516f925343",
+      "protected": [
+        "/tmp/open53-optimized-baseline-5a148-bald"
+      ],
+      "inode": 958447,
+      "links": 1
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-64370d51c501c150",
+      "size": 97569128,
+      "sha256": "fe99a54f923554f4a85df2e4a36d66fa8eb08301663a296cf69816fd8966c245",
+      "protected": [
+        "/tmp/recent100-optimized-baseline-bald"
+      ],
+      "inode": 941975,
+      "links": 1
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-beef1cd8ab4c5e63",
+      "size": 98352736,
+      "sha256": "22dcc179757322cdb555d2b3a32dcd65840c1c0982696b1ba6a5070b59804f16",
+      "protected": [
+        "/tmp/recent100-optimized-integration-15e53-bald"
+      ],
+      "inode": 952526,
+      "links": 1
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-e6fa0fb7c49d2743",
+      "size": 96979560,
+      "sha256": "3d61d22b93abdcfbf0d0d944d15bb9175a99cf34168321f5172cb1804e58f718",
+      "protected": [
+        "/tmp/open100-baseline-bald"
+      ],
+      "inode": 930888,
+      "links": 1
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-1085dc6c92b36fb7",
+      "size": 97265264,
+      "sha256": "461937fa474be82d2cbacedac81a42d370f38bfb13909d01603fd671be07d6a6",
+      "protected": [
+        "/tmp/repairs66-candidate-b788-bald"
+      ],
+      "inode": 945779,
+      "links": 1
+    },
+    {
+      "path": "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-8d71b82049615a38",
+      "size": 99527096,
+      "sha256": "bd1349aef7ee6df02726cc6408ea485eb1756928d22f8ff76dad8dc367272144",
+      "protected": [
+        "/tmp/round14-optimized-baseline-d112bd8-bald"
+      ],
+      "inode": 958030,
+      "links": 1
+    }
+  ],
+  "reason": "Only generated target CLI copies with an independently retained byte-identical immutable executable are removed. No library, source, baseline, qualified executable or trace is deleted."
+}

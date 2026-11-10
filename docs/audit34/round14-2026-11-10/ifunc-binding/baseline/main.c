@@ -1,0 +1,1 @@
+extern int g(void);extern void *lib_word;extern void *lib_addr(void);int run(void){void *volatile x=(void*)g;return (x!=lib_word)|((x!=lib_addr())<<1)|((g()!=7)<<2)|((((int(*)(void))lib_word)()!=7)<<3)|((((int(*)(void))lib_addr())()!=7)<<4);}

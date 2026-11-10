@@ -1,0 +1,8 @@
+{
+  "protected": "/tmp/round14-final5-optimized-bald",
+  "sha256": "0eff363c94f86d319578b0c4a660762c94b2d9f0a12657f149bd471a9cd63055",
+  "unlinked_verified_generated_cli_duplicates": [
+    "/tmp/bald-audit34-baseline-target/ci-test/bald",
+    "/tmp/bald-audit34-baseline-target/ci-test/deps/bald-79d417d095ed958c"
+  ]
+}

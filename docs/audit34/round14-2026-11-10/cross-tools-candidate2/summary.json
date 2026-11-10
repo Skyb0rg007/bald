@@ -1,0 +1,345 @@
+{
+  "binary": "/tmp/round14-candidate2-debug-bald",
+  "binary_sha256": "c21bc4fd68fa534cb08c3849507491658930d359e58c3ab85cf7deea76e7c1c6",
+  "artifacts": [
+    {
+      "suite": "elf_whole_merge_alias",
+      "path": "/workspace/bald/target/debug/deps/elf_whole_merge_alias-d16eaee0407e6353",
+      "sha256": "2e871007dd6fab03953da34c13a07e3ae9a71f22cc2261d487f9bfca9d848f86"
+    },
+    {
+      "suite": "elf_link_order_and_markers",
+      "path": "/workspace/bald/target/debug/deps/elf_link_order_and_markers-2b81a8c0a29ee25d",
+      "sha256": "db815b01e8f138ffbb131b6031b70d3ec75aa0c38a472e354cbb9cdd85508b8e"
+    },
+    {
+      "suite": "audit34_symrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_symrun-c86742f69fbfbfb9",
+      "sha256": "3e5fb2a247f35c2438436ab8466aef10a2698158bd03c735e8691672d0e1e5ad"
+    },
+    {
+      "suite": "audit34_fixregress7",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress7-a2f46f10843180d2",
+      "sha256": "54b0c05e9f96e69f41aaca57354341e969bedaa226dc0c540c40e7da93399fe7"
+    },
+    {
+      "suite": "audit34_tlsrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_tlsrun-b61cd3cf9f3beaa2",
+      "sha256": "b28740f9cb001928cb2d1eb02cdfcf1e7c23f2252224d97a8b5363d44e359e91"
+    },
+    {
+      "suite": "audit34_script3",
+      "path": "/workspace/bald/target/debug/deps/audit34_script3-9994ff1a3aded186",
+      "sha256": "4dab467b6f1d5555900bb2b24683da11804b1d09a7bb920d21e05ac2be6e52b3"
+    },
+    {
+      "suite": "audit34_fixregress11",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress11-488bf6daa9d189d2",
+      "sha256": "72e9b212d91eca4d62232865eb5246fb22257ae4d756bd5a59c38e6b463fd392"
+    },
+    {
+      "suite": "audit34_reloc",
+      "path": "/workspace/bald/target/debug/deps/audit34_reloc-42ddc7d7a9ab20b4",
+      "sha256": "524659fdb066ef6eb48f82e338b75a6a79f30ff57dfcda21e4ad9c2e09936bd2"
+    },
+    {
+      "suite": "audit34_dsoin",
+      "path": "/workspace/bald/target/debug/deps/audit34_dsoin-3e16f99feb1c01b9",
+      "sha256": "78d773c7b777075322d040d870c419efcd2dbc40bcd61c0d855651856e2f1637"
+    },
+    {
+      "suite": "audit34_mergerun",
+      "path": "/workspace/bald/target/debug/deps/audit34_mergerun-6f0ba99fecb29ff5",
+      "sha256": "d1d3e5b659e5915279a7709e77c694f34d98d3ba209eb3cbe9040b807bfdf063"
+    },
+    {
+      "suite": "audit34_lldscriptrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_lldscriptrun-f5ff106048452f4f",
+      "sha256": "11bdc83d33302d1ade6c5a06627ec61cadb7c242f13d946efb9505abe732b17f"
+    },
+    {
+      "suite": "audit34_ifuncrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_ifuncrun-7fdab61b286877e3",
+      "sha256": "b21a20d8a696fa57b3aa678abad3f64f142637c8d64f8198a5f1949f1d5b177c"
+    },
+    {
+      "suite": "elf_partial_cfi_ranges",
+      "path": "/workspace/bald/target/debug/deps/elf_partial_cfi_ranges-10e8ec275bd11cb2",
+      "sha256": "ce506ae2fb5b6396a0974fb5cf9833b8a789c9c5d6ffc1da5b9e96a91d90b648"
+    },
+    {
+      "suite": "audit34_tlslayout",
+      "path": "/workspace/bald/target/debug/deps/audit34_tlslayout-11ba121823cc956d",
+      "sha256": "8402d3daf9008ce8cc5da449243683fd1701ce4970cc84e741ea10c45cc2ddb1"
+    },
+    {
+      "suite": "audit3_scripts",
+      "path": "/workspace/bald/target/debug/deps/audit3_scripts-4bdc4d35457f339d",
+      "sha256": "fb19fccf3bc9ba4e160821b55edf76542b8b166a34c9bb0c5f53c53868e92ffe"
+    },
+    {
+      "suite": "audit34_scriptrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_scriptrun-1653fa25eb15a012",
+      "sha256": "7a9f36aebf7a7596d671ea44d5328116de908a90da94acca7c2acad67c9a2ef9"
+    },
+    {
+      "suite": "audit34_rrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_rrun-268f58fc8af5ce5b",
+      "sha256": "67b30705d1707dface2c110f03c6a10cc2cdc26ef76364cef7659adca67afc38"
+    },
+    {
+      "suite": "audit34_fixregress4",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress4-d5c166528a213ee0",
+      "sha256": "7c2e6dd1ce8a0ec08886614bb99f845d321f6301ecb7eabbbf0126ea7f2309ee"
+    },
+    {
+      "suite": "audit34_farrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_farrun-83b2d4c9b88022d9",
+      "sha256": "2aef882f7de84047e4372ab7f2d3fc961b07003a439183cb8633f49a2948bb4e"
+    },
+    {
+      "suite": "audit34_perun",
+      "path": "/workspace/bald/target/debug/deps/audit34_perun-d4bcfda9fec22053",
+      "sha256": "2e49a686d67d170def6b9c462349789db166c6038151ecf6e4ee9221a61043fd"
+    },
+    {
+      "suite": "audit34_ccflags",
+      "path": "/workspace/bald/target/debug/deps/audit34_ccflags-d816476b00485ca1",
+      "sha256": "d07dcad92a74cf6e72184919969d3e20d5791f249561d036f4b8b11643c877bf"
+    },
+    {
+      "suite": "audit34_ltorun",
+      "path": "/workspace/bald/target/debug/deps/audit34_ltorun-d0ba7ceb8c8b9d22",
+      "sha256": "3dc53c945ba7962a1dc32821780f6425715c9cc3cf64522bc358224b86d76c99"
+    },
+    {
+      "suite": "audit34_insertrun2",
+      "path": "/workspace/bald/target/debug/deps/audit34_insertrun2-f33854df06c86638",
+      "sha256": "3b7c648bd060806e241bd6ed1c95eb2421482c8dff60346f6a0b22fa6b149b79"
+    },
+    {
+      "suite": "ifunc_order",
+      "path": "/workspace/bald/target/debug/deps/ifunc_order-b4f41194568b9e61",
+      "sha256": "6bd022050083a1ced05b0402fd6984034bf302ebfa1aefc4cd1e2775d68d8e5d"
+    },
+    {
+      "suite": "elf_merge_boundaries",
+      "path": "/workspace/bald/target/debug/deps/elf_merge_boundaries-987bd604493a338c",
+      "sha256": "53ab3eb58d4327de716ffed2ec01cb216a208c9fab0e83f6cdc3817c2c6becaf"
+    },
+    {
+      "suite": "audit34_symrun2",
+      "path": "/workspace/bald/target/debug/deps/audit34_symrun2-c3e7a1c2210a3670",
+      "sha256": "db19dad0b48a53e85677d4a11b8aa6e81d4ae8c83429a6f6e8b6c008fec1288d"
+    },
+    {
+      "suite": "audit34_fixregress8",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress8-67da144160b85e2c",
+      "sha256": "609e5b7f4208c58f0480928b8bca0722d8fc8032a9894e61632c3f54826dce42"
+    },
+    {
+      "suite": "audit34_versions",
+      "path": "/workspace/bald/target/debug/deps/audit34_versions-6f500ad4e25198f5",
+      "sha256": "cda4b429eb20931b382dcc9aba3d6249a69c87dab0f0cdbfa3aa512d27ec67ba"
+    },
+    {
+      "suite": "audit34_scriptdyn",
+      "path": "/workspace/bald/target/debug/deps/audit34_scriptdyn-3fcd72dde0dcf176",
+      "sha256": "690a5da74f51112f7927bfc64e4f7622358548477b664099f6c7f5a2096d455b"
+    },
+    {
+      "suite": "audit34_fixregress2",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress2-362e8d6914503a56",
+      "sha256": "b014cb9f8824bb65c0e05045df16aa6844527d9e867fecd397c596c09377376c"
+    },
+    {
+      "suite": "audit34_relocpack",
+      "path": "/workspace/bald/target/debug/deps/audit34_relocpack-741bb69108c5a7a4",
+      "sha256": "aa113826b1f25570a34119d1b62ef44d94d92147339695628cb0fc00c1acacdf"
+    },
+    {
+      "suite": "audit34_optcombo",
+      "path": "/workspace/bald/target/debug/deps/audit34_optcombo-4ad08e855ef32e39",
+      "sha256": "7706106474c4f8b4e0cb1985eddd2828c9699537793b8d7dd7fc6149e0cccc50"
+    },
+    {
+      "suite": "audit34_dynrunarch",
+      "path": "/workspace/bald/target/debug/deps/audit34_dynrunarch-76e73f70b25baff0",
+      "sha256": "95a38d4c39debe0ca47549b3eb17b3c76ff79b99da35c53a987cea652c477042"
+    },
+    {
+      "suite": "audit34_loadersem",
+      "path": "/workspace/bald/target/debug/deps/audit34_loadersem-b682b250a4cdaacf",
+      "sha256": "90004c68a2fc1542f2641f1c502485dd0a14778b9d910ed9a55f0a8fdd7c2ec7"
+    },
+    {
+      "suite": "audit34_archdyn",
+      "path": "/workspace/bald/target/debug/deps/audit34_archdyn-84aa8577cadd2c4a",
+      "sha256": "095bf103a2853f1ec2f66ff69b8abc097104698279f9974b9347bde4eb35b007"
+    },
+    {
+      "suite": "audit34_ifuncrun2",
+      "path": "/workspace/bald/target/debug/deps/audit34_ifuncrun2-42cbeb8e0b691c11",
+      "sha256": "176f604394abe4b4c53acd67d9973b10a3a1d41a321212d3361c704a9b9a6eb3"
+    },
+    {
+      "suite": "elf_partial_local_signatures",
+      "path": "/workspace/bald/target/debug/deps/elf_partial_local_signatures-0e539c96bc3898ef",
+      "sha256": "499afe571c35acda894195da741fe56d713ad248ee364aa2ae1c625a164799ab"
+    },
+    {
+      "suite": "audit34_tlsrules",
+      "path": "/workspace/bald/target/debug/deps/audit34_tlsrules-03544e8e214b966f",
+      "sha256": "d58d3a9463dbdc0f147715fce57413015c01f21d75df04d37ac1b95e46790328"
+    },
+    {
+      "suite": "audit34_scriptrun2",
+      "path": "/workspace/bald/target/debug/deps/audit34_scriptrun2-20d35975069b59c3",
+      "sha256": "2e5095ae71c2a0e4d2cf9007c81fb001f6a0d9f939e4ff5239364f50e4cebdf7"
+    },
+    {
+      "suite": "elf_cross_relocation_contracts",
+      "path": "/workspace/bald/target/debug/deps/elf_cross_relocation_contracts-ea876eea5a747582",
+      "sha256": "0477379061632b5031e4d0703282ca7f0989c73f253da9dbe575111361a7762f"
+    },
+    {
+      "suite": "audit34_fixregress6",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress6-eb9f9c6cbbef2c1e",
+      "sha256": "d97fc3e8ae712a1621a3b30a71af25054a15ed8f952a356fc1721dd298625fea"
+    },
+    {
+      "suite": "audit34_script",
+      "path": "/workspace/bald/target/debug/deps/audit34_script-e804ec840b97c1e8",
+      "sha256": "79e685e03cbdd53bad1062ae3c0785a5b2eea490e1f010c9bd69f4cbad91f829"
+    },
+    {
+      "suite": "audit34_preemptrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_preemptrun-7788379317eb5f5c",
+      "sha256": "002887afb18caf2dc45fa3ccab98cbea662024250fb4850ec52df0f08735cfe4"
+    },
+    {
+      "suite": "audit34_fixregress",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress-36a60764924bb46d",
+      "sha256": "95135af93dae301fce96c93d01871833d0d79b834ae5a80602dccea86a96c079"
+    },
+    {
+      "suite": "audit34_defscriptt",
+      "path": "/workspace/bald/target/debug/deps/audit34_defscriptt-3f88e6f7b4b51e81",
+      "sha256": "817dd32f27d648346a1eeeff914bce997cb14fd6748a70f833f2fa9b71d11440"
+    },
+    {
+      "suite": "audit34_machokinds",
+      "path": "/workspace/bald/target/debug/deps/audit34_machokinds-3921b490528e070f",
+      "sha256": "73163c0c82225e941c93bb4e4928cd23b99d9974c2167074a07997eeb7424a6f"
+    },
+    {
+      "suite": "audit34_layout",
+      "path": "/workspace/bald/target/debug/deps/audit34_layout-9369a72a9fe165d5",
+      "sha256": "a5e280713ffcf7a77bf8999f7cdecdd8920f687c97080193f0a14285a0056409"
+    },
+    {
+      "suite": "output_order_policy",
+      "path": "/workspace/bald/target/debug/deps/output_order_policy-40a1ef871008e07c",
+      "sha256": "9df66095674d15ff8cb7d1db77819e9734a0fcbd9625b9b292986e77cd02741a"
+    },
+    {
+      "suite": "audit34_gnudefault",
+      "path": "/workspace/bald/target/debug/deps/audit34_gnudefault-4cda5b25ef41d43f",
+      "sha256": "957aeeeb172b466b95f225972eac8530af63db15b0c615fa53d91ea88dad3008"
+    },
+    {
+      "suite": "elf_merge_gc_prescan",
+      "path": "/workspace/bald/target/debug/deps/elf_merge_gc_prescan-b449b0ccc77b7adb",
+      "sha256": "cae0c009996d3b5938970a7b4524b60f348f10bba9ed1976fe37d2afda5861e9"
+    },
+    {
+      "suite": "audit34_symval",
+      "path": "/workspace/bald/target/debug/deps/audit34_symval-d62f332f2e0d4268",
+      "sha256": "f47b7bd3a995fdf062a94230f4c6fcaf6a7768aa505ae10144722f02e11e3ac6"
+    },
+    {
+      "suite": "audit34_wasmfeat",
+      "path": "/workspace/bald/target/debug/deps/audit34_wasmfeat-47ccfb01819fcce8",
+      "sha256": "abfe9fe66f5b184c50e0f3270136753827bb50ffbf7f9575e2d58b8f1d10a80a"
+    },
+    {
+      "suite": "audit34_scriptlayout",
+      "path": "/workspace/bald/target/debug/deps/audit34_scriptlayout-7c30cd6b9cd33a0a",
+      "sha256": "7b90a5a3413383180444bbe5ea67205bb82e9cc2f8cbf00ed2e2e039092af192"
+    },
+    {
+      "suite": "audit34_fixregress3",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress3-4e30bd0346c87f6e",
+      "sha256": "47889386305cb9269a9039347326f89eeb6c9ec8429d2f936522630056741997"
+    },
+    {
+      "suite": "audit34_relocrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_relocrun-739fe35e126fab54",
+      "sha256": "8384733bda168145ce090fae0f39653d0087d218fbd7808c11bcb10118b19b8b"
+    },
+    {
+      "suite": "audit34_elfdyn",
+      "path": "/workspace/bald/target/debug/deps/audit34_elfdyn-84eca74cca6e47a4",
+      "sha256": "fecb47a6a0b14a120adc80ef49a71bd5a06a79b57f3b1e14268275f1b710160d"
+    },
+    {
+      "suite": "audit34_berun",
+      "path": "/workspace/bald/target/debug/deps/audit34_berun-e634ae40f49c8e87",
+      "sha256": "45aaaf1b8114bda6817585107be09874353012fa995c4040637a57380b04dcc7"
+    },
+    {
+      "suite": "audit34_pearm64",
+      "path": "/workspace/bald/target/debug/deps/audit34_pearm64-deaede18673b1e3b",
+      "sha256": "e232ebaec9e8e6464811b2f50f4e4eca2dd89af0fccdb63df94f25132095d1ef"
+    },
+    {
+      "suite": "audit34_insertrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_insertrun-f89c4ee930bf1afc",
+      "sha256": "8e6545c5262f5e20280871e35ae216c5302ba197287b8c3bdbff038430d460ef"
+    },
+    {
+      "suite": "audit34_lto",
+      "path": "/workspace/bald/target/debug/deps/audit34_lto-7b4dcd5aa802d39d",
+      "sha256": "535efd9696bc50ab45a16a087d58be4534c2e93a7c6b07fb82e669335bfcdf67"
+    }
+  ],
+  "cases": [
+    {
+      "id": "elf_cross_relocation_contracts-m68k_runtime_weak_plt_literals_reach_the_entry",
+      "suite": "elf_cross_relocation_contracts",
+      "method": "m68k_runtime_weak_plt_literals_reach_the_entry",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.1348895609989995,
+      "command": [
+        "/workspace/bald/target/debug/deps/elf_cross_relocation_contracts-ea876eea5a747582",
+        "m68k_runtime_weak_plt_literals_reach_the_entry",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-cross-tools-candidate2/elf_cross_relocation_contracts-m68k_runtime_weak_plt_literals_reach_the_entry-m68k_runtime_weak_plt_literals_reach_the_entry.log",
+      "log_sha256": "efa39aaa39edee1323d3c484a4812167cea12b895f7ae401020c5162ccbc5f58",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "elf_cross_relocation_contracts-sh4_runtime_weak_plt_literals_reach_the_entry",
+      "suite": "elf_cross_relocation_contracts",
+      "method": "sh4_runtime_weak_plt_literals_reach_the_entry",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.14069686199945863,
+      "command": [
+        "/workspace/bald/target/debug/deps/elf_cross_relocation_contracts-ea876eea5a747582",
+        "sh4_runtime_weak_plt_literals_reach_the_entry",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-cross-tools-candidate2/elf_cross_relocation_contracts-sh4_runtime_weak_plt_literals_reach_the_entry-sh4_runtime_weak_plt_literals_reach_the_entry.log",
+      "log_sha256": "836ca9bf414f35ee178dd41ca99f10700a2571a673ab6b905e06f3bbce896262",
+      "explicit_skip_notices": []
+    }
+  ],
+  "binary_and_artifact_guards": true
+}

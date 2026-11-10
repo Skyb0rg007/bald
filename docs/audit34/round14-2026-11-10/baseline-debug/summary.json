@@ -1,0 +1,288 @@
+{
+  "binary": "/workspace/bald/target/debug/bald",
+  "binary_sha256": "6e4e462fedbe818ffdc98f79c3eeb88b8648f7ecf54681852fafb8b843cc4331",
+  "artifacts": [
+    {
+      "suite": "audit34_insertrun2",
+      "path": "/workspace/bald/target/debug/deps/audit34_insertrun2-f33854df06c86638",
+      "sha256": "7c8af57f287e4a76e035f624c4ec3534f92901137bb831722f76c0a32a3db8f1"
+    },
+    {
+      "suite": "audit34_scriptrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_scriptrun-1653fa25eb15a012",
+      "sha256": "7a9f36aebf7a7596d671ea44d5328116de908a90da94acca7c2acad67c9a2ef9"
+    },
+    {
+      "suite": "audit34_lldscriptrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_lldscriptrun-f5ff106048452f4f",
+      "sha256": "0ee17009fa86013061b24cbb90358311f6ca995ce5bd666db1acbd4ebb2624a2"
+    },
+    {
+      "suite": "audit34_ifuncrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_ifuncrun-7fdab61b286877e3",
+      "sha256": "b21a20d8a696fa57b3aa678abad3f64f142637c8d64f8198a5f1949f1d5b177c"
+    },
+    {
+      "suite": "audit34_berun",
+      "path": "/workspace/bald/target/debug/deps/audit34_berun-e634ae40f49c8e87",
+      "sha256": "45aaaf1b8114bda6817585107be09874353012fa995c4040637a57380b04dcc7"
+    },
+    {
+      "suite": "audit34_tlsrules",
+      "path": "/workspace/bald/target/debug/deps/audit34_tlsrules-03544e8e214b966f",
+      "sha256": "d58d3a9463dbdc0f147715fce57413015c01f21d75df04d37ac1b95e46790328"
+    },
+    {
+      "suite": "audit34_ifuncrun2",
+      "path": "/workspace/bald/target/debug/deps/audit34_ifuncrun2-42cbeb8e0b691c11",
+      "sha256": "176f604394abe4b4c53acd67d9973b10a3a1d41a321212d3361c704a9b9a6eb3"
+    },
+    {
+      "suite": "audit34_mergerun",
+      "path": "/workspace/bald/target/debug/deps/audit34_mergerun-6f0ba99fecb29ff5",
+      "sha256": "d1d3e5b659e5915279a7709e77c694f34d98d3ba209eb3cbe9040b807bfdf063"
+    },
+    {
+      "suite": "audit34_fixregress11",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress11-488bf6daa9d189d2",
+      "sha256": "72e9b212d91eca4d62232865eb5246fb22257ae4d756bd5a59c38e6b463fd392"
+    }
+  ],
+  "cases": [
+    {
+      "id": "A34-INSERTRUN2-01",
+      "suite": "audit34_insertrun2",
+      "method": "a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.03168475499842316,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_insertrun2-f33854df06c86638",
+        "a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-INSERTRUN2-01-a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input.log",
+      "log_sha256": "49d916403139675358b1a2bd731e4a56d969be494d3b1c4328373266ac8f2dd6",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-INSERTRUN2-02",
+      "suite": "audit34_insertrun2",
+      "method": "a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.020840244003920816,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_insertrun2-f33854df06c86638",
+        "a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-INSERTRUN2-02-a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections.log",
+      "log_sha256": "6bbaffe62b6816d02a242b5c4796af075562b4cd1f2c74173313e064c199d3c1",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-INSERTRUN2-03",
+      "suite": "audit34_insertrun2",
+      "method": "a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.012928822005051188,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_insertrun2-f33854df06c86638",
+        "a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-INSERTRUN2-03-a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links.log",
+      "log_sha256": "32eb17a6e1ecbf7f4b0207551ef30f259a4fc872b8317481455bb4c063b7fdaf",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-INSERTRUN2-04",
+      "suite": "audit34_insertrun2",
+      "method": "a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.11613313900306821,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_insertrun2-f33854df06c86638",
+        "a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-INSERTRUN2-04-a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable.log",
+      "log_sha256": "eb642a96e1d04e3ddfeb8c461ffcadd6574665503625a3562dc0064dda0c8c78",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-LLDSCRIPTRUN-01",
+      "suite": "audit34_lldscriptrun",
+      "method": "a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.04435072100022808,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_lldscriptrun-f5ff106048452f4f",
+        "a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-LLDSCRIPTRUN-01-a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz.log",
+      "log_sha256": "d4afe8b1d9db682ad7285d98b5716c09a491a372654e8250f4f0f5ddb5464806",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-LLDSCRIPTRUN-02",
+      "suite": "audit34_lldscriptrun",
+      "method": "a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.04531944099289831,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_lldscriptrun-f5ff106048452f4f",
+        "a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-LLDSCRIPTRUN-02-a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page.log",
+      "log_sha256": "bb4ec94e84b47e639fb2158ddcb48c4c3721a800e1ef24747f76e2d8aa5890f1",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-LLDSCRIPTRUN-03",
+      "suite": "audit34_lldscriptrun",
+      "method": "a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.04666677099885419,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_lldscriptrun-f5ff106048452f4f",
+        "a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-LLDSCRIPTRUN-03-a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped.log",
+      "log_sha256": "0c67a9581e17b738146047a9752bc2338087164e544bf53d75d1227e84d1aa62",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-TLSRULES-01",
+      "suite": "audit34_tlsrules",
+      "method": "a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.07240160000219475,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_tlsrules-03544e8e214b966f",
+        "a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-TLSRULES-01-a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally.log",
+      "log_sha256": "43b88ba659b67c139b0bd74102801767829118914f4f5e33d53b0ab704573dc5",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-TLSRULES-02",
+      "suite": "audit34_tlsrules",
+      "method": "a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.09736453500227071,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_tlsrules-03544e8e214b966f",
+        "a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-TLSRULES-02-a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address.log",
+      "log_sha256": "5582492f8618d76d20a9394310bd698f6eef05c002318b6b649e98359abb5cc4",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-IFUNCRUN2-01",
+      "suite": "audit34_ifuncrun2",
+      "method": "a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.12794092600233853,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_ifuncrun2-42cbeb8e0b691c11",
+        "a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-IFUNCRUN2-01-a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export.log",
+      "log_sha256": "0ae0a67d8a0d30b7c451bfe1091ed27bb08e944bcb6cf4029b62b797f4adf006",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MERGERUN-01",
+      "suite": "audit34_mergerun",
+      "method": "a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.035591282008681446,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_mergerun-6f0ba99fecb29ff5",
+        "a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-MERGERUN-01-a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section.log",
+      "log_sha256": "ff56313db4e836f2c6ded11494e4ba5cab08de9a650193385d4655df00c7d52e",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-FIXREGRESS11-02",
+      "suite": "audit34_fixregress11",
+      "method": "a34_fixregress11_02_insert_before_bss_stays_below_bss_start",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.1614826940058265,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_fixregress11-488bf6daa9d189d2",
+        "a34_fixregress11_02_insert_before_bss_stays_below_bss_start",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-FIXREGRESS11-02-a34_fixregress11_02_insert_before_bss_stays_below_bss_start.log",
+      "log_sha256": "3c18b8e6e6780e24dc33de1d083619e848f2726f2ddbdefca22ba05bbbc3bf53",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-FIXREGRESS11-01",
+      "suite": "audit34_fixregress11",
+      "method": "a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.13880430000426713,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_fixregress11-488bf6daa9d189d2",
+        "a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-baseline-debug/A34-FIXREGRESS11-01-a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak.log",
+      "log_sha256": "fceca54a0c4926b51a52f8ae2377e6d1f6c87b3380f2049071e51abae932301c",
+      "explicit_skip_notices": []
+    }
+  ],
+  "binary_and_artifact_guards": true
+}

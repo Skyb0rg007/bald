@@ -1,0 +1,53 @@
+{
+  "status": "passed",
+  "candidate_binary": "/tmp/round14-final-optimized-bald",
+  "candidate_sha256": "6fe9711c9c21713d038f6220df284d5bb8e263877b46ab9234badbbacb24266c",
+  "label": "qualified-optimized",
+  "profile": "optimized",
+  "rayon_num_threads": "1",
+  "candidate_extra_args": [
+    "--no-fork",
+    "--threads=1"
+  ],
+  "models": [
+    {
+      "model": "gd",
+      "command": [
+        "/workspace/.bald-tools/uv-venv/bin/python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/tls-arm-binding/proof-gd-serial.py",
+        "/tmp/round14-final-optimized-bald",
+        "/tmp/round14-qualified-optimized/arm/gd"
+      ],
+      "returncode": 0,
+      "log_sha256": "9f7f5a97c2a8ac047d8c3237ddcf063f4f3a409efa543d16e636eb7f1b3db129",
+      "helper_sha256": "86f2fb0889cca453aee94b3d3345de9e2a3552c66fb486a60b12833adfce6496",
+      "candidate_reference_pairs": 30,
+      "runtime_rows": 60,
+      "actual_links": 120,
+      "proof_sha256": "ae845178bccfdc8abb8dc8bbd59bdb5bc9a685ff94f2b4a42490a5f5c2e55b99",
+      "passed": true
+    },
+    {
+      "model": "ie",
+      "command": [
+        "/workspace/.bald-tools/uv-venv/bin/python3",
+        "/workspace/bald/docs/audit34/round14-2026-11-10/tls-arm-binding/proof-ie-serial.py",
+        "/tmp/round14-final-optimized-bald",
+        "/tmp/round14-qualified-optimized/arm/ie"
+      ],
+      "returncode": 0,
+      "log_sha256": "9f7f5a97c2a8ac047d8c3237ddcf063f4f3a409efa543d16e636eb7f1b3db129",
+      "helper_sha256": "7209187c3167c7cb5106b1ae26f8e6206ecb2ce541d872c262914b40c008d17e",
+      "candidate_reference_pairs": 30,
+      "runtime_rows": 60,
+      "actual_links": 120,
+      "proof_sha256": "5adc667cc6532985c117d10d1c83158e57bb3cb77fa1309e1832586cf1ee10e2",
+      "passed": true
+    }
+  ],
+  "candidate_reference_pairs": 60,
+  "runtime_rows": 120,
+  "actual_links": 240,
+  "all_symbolic_tls_policies_match": true,
+  "candidate_sha256_before_after_identical": true
+}

@@ -1,0 +1,1724 @@
+{
+  "source_root": "/tmp/r14-marker-proof-f02gw9wp",
+  "recorded_utc": "2026-11-10T13:06:35.721252+00:00",
+  "files": {
+    "attempt/baseline/ld": {
+      "kind": "symlink",
+      "target": "/tmp/open53-optimized-candidate-98aa-bald",
+      "sha256": "0db4239e785f7bddb2afb66011fe01af697305122e862bc827365bb19e97c897",
+      "size": 41,
+      "mode": "0o777"
+    },
+    "attempt/baseline/ld.lld": {
+      "kind": "symlink",
+      "target": "/tmp/open53-optimized-candidate-98aa-bald",
+      "sha256": "0db4239e785f7bddb2afb66011fe01af697305122e862bc827365bb19e97c897",
+      "size": 41,
+      "mode": "0o777"
+    },
+    "attempt/candidate/ld": {
+      "kind": "symlink",
+      "target": "/tmp/round14-final5-optimized-bald",
+      "sha256": "477f3c633fe2c18d377841dff6360388e2b158ac59d21ab1344f830c63324d84",
+      "size": 34,
+      "mode": "0o777"
+    },
+    "attempt/candidate/ld.lld": {
+      "kind": "symlink",
+      "target": "/tmp/round14-final5-optimized-bald",
+      "sha256": "477f3c633fe2c18d377841dff6360388e2b158ac59d21ab1344f830c63324d84",
+      "size": 34,
+      "mode": "0o777"
+    },
+    "attempt/cross-desc-first-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "5a4b6a2210555c355ad46f6f074c18b2ba78ec309d5f372138a7f4a60d4061e4",
+      "size": 66664,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "d316eefb6cb06cce09465d75d8e685f6ba93048adb5719c1b496383d3d95b38e",
+      "size": 197824,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "b4fd1d40576f2916797865f9e4517a0592bbbf9c3bbc315c3b0ce0e57acb2281",
+      "size": 66664,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "d316eefb6cb06cce09465d75d8e685f6ba93048adb5719c1b496383d3d95b38e",
+      "size": 197824,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "bb2a4ab6e5aa4c99a87e0dc952235383111ec19435b3f61f83a71b1e51c1acee",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "d92b5ded4bdb441ecdde346bc432e294126a0463e6626f88da4c6faa8dd5959d",
+      "size": 2560,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-first-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "5a4b6a2210555c355ad46f6f074c18b2ba78ec309d5f372138a7f4a60d4061e4",
+      "size": 66664,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "d316eefb6cb06cce09465d75d8e685f6ba93048adb5719c1b496383d3d95b38e",
+      "size": 197824,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "b4fd1d40576f2916797865f9e4517a0592bbbf9c3bbc315c3b0ce0e57acb2281",
+      "size": 66664,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "d316eefb6cb06cce09465d75d8e685f6ba93048adb5719c1b496383d3d95b38e",
+      "size": 197824,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "bb2a4ab6e5aa4c99a87e0dc952235383111ec19435b3f61f83a71b1e51c1acee",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "d92b5ded4bdb441ecdde346bc432e294126a0463e6626f88da4c6faa8dd5959d",
+      "size": 2560,
+      "mode": "0o700"
+    },
+    "attempt/cross-desc-undef-first-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "625f7f2db12cfcb7fb37a467e6134632466790caad7d4771be3d2f0600b74f09",
+      "size": 66664,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "8d6ef03a51f43de46cd2d9f1768c8fc810b1936b1bb0642cb9774ef1ca4302b8",
+      "size": 197824,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "fac9e46a59fdcdbef4887a4b19dd513f05a829bbc817c1d55190cdd4bd1b7b1d",
+      "size": 66664,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "8d6ef03a51f43de46cd2d9f1768c8fc810b1936b1bb0642cb9774ef1ca4302b8",
+      "size": 197824,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "f7319bbcc65bb02aed5b7fa11a82c18f4950fcb3ac251907f25fcb4f23c68fdd",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "86fb8be6d1702c4b1a3926bd0ed579961c42cea29dff88a652984f2c9c18140c",
+      "size": 2560,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-def-first-lld/start": {
+      "kind": "file",
+      "sha256": "98f889b6b1f1c1c8c1c56a4de56f30f572fbf52943e7f38106ffc811d014a371",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "625f7f2db12cfcb7fb37a467e6134632466790caad7d4771be3d2f0600b74f09",
+      "size": 66664,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "8d6ef03a51f43de46cd2d9f1768c8fc810b1936b1bb0642cb9774ef1ca4302b8",
+      "size": 197824,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "fac9e46a59fdcdbef4887a4b19dd513f05a829bbc817c1d55190cdd4bd1b7b1d",
+      "size": 66664,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "8d6ef03a51f43de46cd2d9f1768c8fc810b1936b1bb0642cb9774ef1ca4302b8",
+      "size": 197824,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "f7319bbcc65bb02aed5b7fa11a82c18f4950fcb3ac251907f25fcb4f23c68fdd",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "86fb8be6d1702c4b1a3926bd0ed579961c42cea29dff88a652984f2c9c18140c",
+      "size": 2560,
+      "mode": "0o700"
+    },
+    "attempt/cross-ie-first-lld/start": {
+      "kind": "file",
+      "sha256": "98f889b6b1f1c1c8c1c56a4de56f30f572fbf52943e7f38106ffc811d014a371",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/desc_define.o": {
+      "kind": "file",
+      "sha256": "bbe1850ec4ebdff9f210a02fd8c5c0be9a97508d2afdb5c0ee74e32ae5b25dcd",
+      "size": 1120,
+      "mode": "0o600"
+    },
+    "attempt/desc_define.s": {
+      "kind": "file",
+      "sha256": "bc0d78e0deefc4feb12ad78bbf0960ddc8c7bb42f59aa692b3a7a2f9d9fbf599",
+      "size": 243,
+      "mode": "0o600"
+    },
+    "attempt/desc_only.o": {
+      "kind": "file",
+      "sha256": "d315ba71ba9ea2f06d8ed45b02dcd21f9afa903ca14b8b31ab1d59249216ba0f",
+      "size": 928,
+      "mode": "0o600"
+    },
+    "attempt/desc_only.yaml": {
+      "kind": "file",
+      "sha256": "e8fa6bdd348b4147c3ba583a161a756b3648093f6d789f9eae3d9ee995e15bf8",
+      "size": 1974,
+      "mode": "0o600"
+    },
+    "attempt/desc_other.o": {
+      "kind": "file",
+      "sha256": "e4e3155fe231333710f9171107d49988e13641197b3cfb987bb083019b927469",
+      "size": 1120,
+      "mode": "0o600"
+    },
+    "attempt/desc_other.s": {
+      "kind": "file",
+      "sha256": "b21ca24bc1b60bcb8c91af6ef9555d8ae6d9eda06822d1a78bcf48152dc3837a",
+      "size": 247,
+      "mode": "0o600"
+    },
+    "attempt/desc_undef.o": {
+      "kind": "file",
+      "sha256": "f4974eab5bfb55979f3235a645403cb86addbea6c8049d0b3305269488f66eae",
+      "size": 1024,
+      "mode": "0o600"
+    },
+    "attempt/desc_undef.s": {
+      "kind": "file",
+      "sha256": "4bde621c1f31574758d7fbc42960bf88699a90fe139ff504ded6c0ab661b5e1f",
+      "size": 191,
+      "mode": "0o600"
+    },
+    "attempt/descriptor-only-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "067070b5231b835035a0974060fef8a41c1b55f04b296935ef9e1b2d47470924",
+      "size": 2040,
+      "mode": "0o700"
+    },
+    "attempt/descriptor-only-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "d4226747c4b85c221b4cd9d304d33e516204ca23b68c9fd8a0edb5c3e5df911a",
+      "size": 132432,
+      "mode": "0o700"
+    },
+    "attempt/descriptor-only-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "067070b5231b835035a0974060fef8a41c1b55f04b296935ef9e1b2d47470924",
+      "size": 2040,
+      "mode": "0o700"
+    },
+    "attempt/descriptor-only-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "d4226747c4b85c221b4cd9d304d33e516204ca23b68c9fd8a0edb5c3e5df911a",
+      "size": 132432,
+      "mode": "0o700"
+    },
+    "attempt/descriptor-only-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "7506661512e5ddce0a0662f93a4e3a459ebdfa81a4d9c807331b8bba1908c323",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/descriptor-only-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "ced51b9c47c514311dd0d89d5dec0177ebf02aec56930bd4826a222c5a189f4b",
+      "size": 2320,
+      "mode": "0o700"
+    },
+    "attempt/ie_define.o": {
+      "kind": "file",
+      "sha256": "145f3f74b326b48e8c54dc7a8859b397399f46c31aaa760a9b042a59ba99bb14",
+      "size": 1000,
+      "mode": "0o600"
+    },
+    "attempt/ie_define.s": {
+      "kind": "file",
+      "sha256": "a9089eebb22a926a23d068af2d5b22c12f6efbc282b554b93b5e919fa86615cd",
+      "size": 164,
+      "mode": "0o600"
+    },
+    "attempt/ie_undef.o": {
+      "kind": "file",
+      "sha256": "0df939b81a23a37e40e4fe8c7ce3d572966b28d1bd2509cb6960e1db8ac35880",
+      "size": 904,
+      "mode": "0o600"
+    },
+    "attempt/ie_undef.s": {
+      "kind": "file",
+      "sha256": "d1accc57379725eb6e7778c0aa3d9a8c78596a0aa898a47942d2ec4aa58052b6",
+      "size": 112,
+      "mode": "0o600"
+    },
+    "attempt/mixed-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "d666c522e906a422fea17ec60a3e127c39383ffe5c3e34aaa5220b8621faa718",
+      "size": 2088,
+      "mode": "0o700"
+    },
+    "attempt/mixed-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "29c8a030420bbe86e357dfdb9a70e939f58e7121a48e87ccaa68d755c3bfacde",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/mixed-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "fdd93d96aceb3dd18cfc98c62bc7a030d8211cdeb72db08952736fa810cb262e",
+      "size": 2048,
+      "mode": "0o700"
+    },
+    "attempt/mixed-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "29c8a030420bbe86e357dfdb9a70e939f58e7121a48e87ccaa68d755c3bfacde",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/mixed-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "8f92b96903843a3b5e75558ac210ce3809914a8e16cccb7205a896b832f9182e",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/mixed-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "55cab763578aa2bac622d9a62c8310e35cd1a61a94089a58deb7c251a78e218d",
+      "size": 2368,
+      "mode": "0o700"
+    },
+    "attempt/mixed-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "172d59d124d9b58a9cec7e57d643af230922c1023ea3aa8d78092eb3d1b5dfd3",
+      "size": 2096,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "702e4edbc802aff95e4acfc771c0e894eae443d5bbcb1173ff3dddafbfea681e",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "c1b768fecf2179afdb5a6554de5fc406cf6a6c2d5fad1cb3d40fa9af87e47f5c",
+      "size": 2056,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "702e4edbc802aff95e4acfc771c0e894eae443d5bbcb1173ff3dddafbfea681e",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "744245635fe7c2ba4b0c21bdd9f8acf3d2ec692a7bed788cec688650598d0708",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "9ca16a3e17d8cdeefefdde7c805a7299ccff9a28942e75567415da1bf1df3225",
+      "size": 2376,
+      "mode": "0o700"
+    },
+    "attempt/mixed-no-relax-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/mixed.o": {
+      "kind": "file",
+      "sha256": "948d6e3db9ec40dc9228550be0bbdcc333b09f4bc8a973cd798bb2af42c41359",
+      "size": 1024,
+      "mode": "0o600"
+    },
+    "attempt/mixed.yaml": {
+      "kind": "file",
+      "sha256": "4f595b3deb0bd4dd03587e1a8c77f20a86d5cd17e14694974ddd147cbb68e0f5",
+      "size": 2322,
+      "mode": "0o600"
+    },
+    "attempt/no-desc-markers-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "172d59d124d9b58a9cec7e57d643af230922c1023ea3aa8d78092eb3d1b5dfd3",
+      "size": 2096,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "702e4edbc802aff95e4acfc771c0e894eae443d5bbcb1173ff3dddafbfea681e",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "c1b768fecf2179afdb5a6554de5fc406cf6a6c2d5fad1cb3d40fa9af87e47f5c",
+      "size": 2056,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "702e4edbc802aff95e4acfc771c0e894eae443d5bbcb1173ff3dddafbfea681e",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "2b83e90c17c1c99ededfae28e9c52bb64c215c29dcbdaabc612d5a2b20cc6849",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "9ca16a3e17d8cdeefefdde7c805a7299ccff9a28942e75567415da1bf1df3225",
+      "size": 2376,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-desc-markers.o": {
+      "kind": "file",
+      "sha256": "36c3cd385b3652edad9552e8de7ec9e4dbc59c1a82ed2d6e0e2d224e34f191d5",
+      "size": 928,
+      "mode": "0o600"
+    },
+    "attempt/no-desc-markers.yaml": {
+      "kind": "file",
+      "sha256": "605ad15e4eefb6ee073b26144704a2f884a77c20d17ccba367e815af25bae207",
+      "size": 2048,
+      "mode": "0o600"
+    },
+    "attempt/no-ie-markers-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "d666c522e906a422fea17ec60a3e127c39383ffe5c3e34aaa5220b8621faa718",
+      "size": 2088,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "29c8a030420bbe86e357dfdb9a70e939f58e7121a48e87ccaa68d755c3bfacde",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "d666c522e906a422fea17ec60a3e127c39383ffe5c3e34aaa5220b8621faa718",
+      "size": 2088,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "29c8a030420bbe86e357dfdb9a70e939f58e7121a48e87ccaa68d755c3bfacde",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "d47ce1b2f0a527e1350c77129985b54e250442f54bab2928a90efd37c3dacff7",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "55cab763578aa2bac622d9a62c8310e35cd1a61a94089a58deb7c251a78e218d",
+      "size": 2368,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-ie-markers.o": {
+      "kind": "file",
+      "sha256": "0aa50f6a54075cab098fe817d024149dc7e38d3e6fe07317d6f9440b8043b2ba",
+      "size": 976,
+      "mode": "0o600"
+    },
+    "attempt/no-ie-markers.yaml": {
+      "kind": "file",
+      "sha256": "8b01afad97fa4fb590698d7859f56d5af1ca73d9abea96e85eda1d0aa784ffa5",
+      "size": 2184,
+      "mode": "0o600"
+    },
+    "attempt/no-marker-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "172d59d124d9b58a9cec7e57d643af230922c1023ea3aa8d78092eb3d1b5dfd3",
+      "size": 2096,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "702e4edbc802aff95e4acfc771c0e894eae443d5bbcb1173ff3dddafbfea681e",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "172d59d124d9b58a9cec7e57d643af230922c1023ea3aa8d78092eb3d1b5dfd3",
+      "size": 2096,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "702e4edbc802aff95e4acfc771c0e894eae443d5bbcb1173ff3dddafbfea681e",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "3a9817058894ebb95dbeca9236847314d46c56d635c32d7e2767d3a4e81daaf5",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "9ca16a3e17d8cdeefefdde7c805a7299ccff9a28942e75567415da1bf1df3225",
+      "size": 2376,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "172d59d124d9b58a9cec7e57d643af230922c1023ea3aa8d78092eb3d1b5dfd3",
+      "size": 2096,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "702e4edbc802aff95e4acfc771c0e894eae443d5bbcb1173ff3dddafbfea681e",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "172d59d124d9b58a9cec7e57d643af230922c1023ea3aa8d78092eb3d1b5dfd3",
+      "size": 2096,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "702e4edbc802aff95e4acfc771c0e894eae443d5bbcb1173ff3dddafbfea681e",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "3a9817058894ebb95dbeca9236847314d46c56d635c32d7e2767d3a4e81daaf5",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "9ca16a3e17d8cdeefefdde7c805a7299ccff9a28942e75567415da1bf1df3225",
+      "size": 2376,
+      "mode": "0o700"
+    },
+    "attempt/no-marker-no-relax-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/no-marker.o": {
+      "kind": "file",
+      "sha256": "bb7102d1bbfa6efa7da435471fb454696dcee80466a3c8bd752543ab0f9929be",
+      "size": 880,
+      "mode": "0o600"
+    },
+    "attempt/no-marker.yaml": {
+      "kind": "file",
+      "sha256": "04453bbe696502a231d5e9fe9d528e6593381471abc13dddf5669379a00bbbfb",
+      "size": 1910,
+      "mode": "0o600"
+    },
+    "attempt/per-target-reverse-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "8cc0a89075c6ef4f0fe436e86c74f2ce626b8645e61c8ae33e97a8634a0b4ea4",
+      "size": 2448,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-baseline/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "3453946d806e02850b13a44842b65d61e48a958e8ebf31e855595f46447c9043",
+      "size": 132576,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "6e47b903f46c3a166f4573c53b0140e0eef3ff57514558d8d0111f00c377c5fe",
+      "size": 2408,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-candidate/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "3453946d806e02850b13a44842b65d61e48a958e8ebf31e855595f46447c9043",
+      "size": 132576,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "99684939f81a520e54c9d6b35985cc633f2b01ebd0c54c5834051652f736e354",
+      "size": 66928,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-gnu/start": {
+      "kind": "file",
+      "sha256": "2c2a79b8add8496b38b51817387b1569daa92a2bb9fc719e8d8ff052e19928e3",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "99223333911b27c25062a66c5425b0c105833506b30246c918f786ec72f146d6",
+      "size": 2728,
+      "mode": "0o700"
+    },
+    "attempt/per-target-reverse-lld/start": {
+      "kind": "file",
+      "sha256": "54580065fe4d1575988363dbe53c5389748a27d48e45f76aa77b2ed7699c6ea4",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "73430abf0ede83c78401d77ee61334500e830a5289d5301226e0df382f32d3f0",
+      "size": 2448,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-baseline/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "08ee3e684053161e0468816fb438e7c4ab37cdae65ade3f2413471d87612b93c",
+      "size": 132576,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "ce51615c853460c8cae9f8e59d9f1e77e6d39ea9f68d60f22842dd0602fb8e0c",
+      "size": 2408,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-candidate/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "08ee3e684053161e0468816fb438e7c4ab37cdae65ade3f2413471d87612b93c",
+      "size": 132576,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "902779ae3c4915c00e87be59f6fa47432effc181d66ae60d6c82fa362ece7cef",
+      "size": 66928,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-gnu/start": {
+      "kind": "file",
+      "sha256": "2c2a79b8add8496b38b51817387b1569daa92a2bb9fc719e8d8ff052e19928e3",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "5d8d8751b13c87473d8cd32cefc257ffe81e3251fabd1d879802b738ab593b13",
+      "size": 2728,
+      "mode": "0o700"
+    },
+    "attempt/per-target-same-file-lld/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "73430abf0ede83c78401d77ee61334500e830a5289d5301226e0df382f32d3f0",
+      "size": 2448,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-baseline/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "08ee3e684053161e0468816fb438e7c4ab37cdae65ade3f2413471d87612b93c",
+      "size": 132576,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "ce51615c853460c8cae9f8e59d9f1e77e6d39ea9f68d60f22842dd0602fb8e0c",
+      "size": 2408,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-candidate/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "08ee3e684053161e0468816fb438e7c4ab37cdae65ade3f2413471d87612b93c",
+      "size": 132576,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "902779ae3c4915c00e87be59f6fa47432effc181d66ae60d6c82fa362ece7cef",
+      "size": 66928,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-gnu/start": {
+      "kind": "file",
+      "sha256": "2c2a79b8add8496b38b51817387b1569daa92a2bb9fc719e8d8ff052e19928e3",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "5d8d8751b13c87473d8cd32cefc257ffe81e3251fabd1d879802b738ab593b13",
+      "size": 2728,
+      "mode": "0o700"
+    },
+    "attempt/per-target-separate-lld/start": {
+      "kind": "file",
+      "sha256": "4317b94a87c5afa59c8c599635c992e52571d82bd2849cf59b0263a109df7b97",
+      "size": 67208,
+      "mode": "0o700"
+    },
+    "attempt/preload.o": {
+      "kind": "file",
+      "sha256": "985e834ff6e943a65b1cafcb35a93c9ae1853c87dab1e2b18abab84d5088883e",
+      "size": 784,
+      "mode": "0o600"
+    },
+    "attempt/preload.s": {
+      "kind": "file",
+      "sha256": "365fe1726db9b3c7e782323d0b25b55fde291428e565139fc4fc130fd07a68a6",
+      "size": 72,
+      "mode": "0o600"
+    },
+    "attempt/preload.so": {
+      "kind": "file",
+      "sha256": "b0b60115ae5f1c36c65531e02841dcabeddca7ca5b1ff35138b9d43931a246ea",
+      "size": 66576,
+      "mode": "0o700"
+    },
+    "attempt/second.o": {
+      "kind": "file",
+      "sha256": "ca6546be491525745aefecf62d29c78ce1163227f98dd043d279f53c815c98d0",
+      "size": 1000,
+      "mode": "0o600"
+    },
+    "attempt/second.yaml": {
+      "kind": "file",
+      "sha256": "a1a06153402b3c5c724a7346aafc785d5af0f72a9c09fdf8ec3f5dd9753ae938",
+      "size": 2242,
+      "mode": "0o600"
+    },
+    "attempt/start.o": {
+      "kind": "file",
+      "sha256": "e60a1079670d8299edd4503fb069b00b2256d77df3dea36484a4120fd8101aa3",
+      "size": 896,
+      "mode": "0o600"
+    },
+    "attempt/start.s": {
+      "kind": "file",
+      "sha256": "598d830e95fbfc702e3833ad99893bf34f0193fbba084ff7da34ff1ab4043136",
+      "size": 113,
+      "mode": "0o600"
+    },
+    "attempt/start_four.o": {
+      "kind": "file",
+      "sha256": "27bfd5bcc9510398efecb280a2a4543df7ba94051f522252ccd83c41d072c519",
+      "size": 1032,
+      "mode": "0o600"
+    },
+    "attempt/start_four.s": {
+      "kind": "file",
+      "sha256": "1d90ea759f1fcaa04f1c56d05a9922582c12e27a85a6291e8d023422f039da63",
+      "size": 177,
+      "mode": "0o600"
+    },
+    "attempt/together.o": {
+      "kind": "file",
+      "sha256": "fc9c490c77255a8e5330264c3aa43593932fd3c4c632404c3da963c3e5473c32",
+      "size": 1648,
+      "mode": "0o600"
+    },
+    "attempt/together.yaml": {
+      "kind": "file",
+      "sha256": "b6ff5141b99563e9d96c6f55f3e373a20c5b4f41a411898f37f487e6dcc97871",
+      "size": 4324,
+      "mode": "0o600"
+    },
+    "attempt/undefweak.o": {
+      "kind": "file",
+      "sha256": "27ba36701168ec575f53dce9522622db33830018d3abfe6f845831678d76bb2a",
+      "size": 1024,
+      "mode": "0o600"
+    },
+    "attempt/undefweak.yaml": {
+      "kind": "file",
+      "sha256": "6eee545f37d90bf3c1462ab20fb2d6e425dc8088d8e725a979253e47fb22bdd3",
+      "size": 2292,
+      "mode": "0o600"
+    },
+    "attempt/unrelated-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "f234396ea2a0685ff77dd0461dace4a1ce6cddd9073eb6ffb54b10d89a888125",
+      "size": 66688,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-baseline/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "898ef0ec062922e17adc86e3327f89a1e9737f8b4f6145211db65aae4f154334",
+      "size": 197856,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-baseline-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "f234396ea2a0685ff77dd0461dace4a1ce6cddd9073eb6ffb54b10d89a888125",
+      "size": 66688,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-candidate/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "898ef0ec062922e17adc86e3327f89a1e9737f8b4f6145211db65aae4f154334",
+      "size": 197856,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-candidate-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "0d15d9f89607937ea973fa576e0d8eb41963128ffaa7e101bcd32649c9558d16",
+      "size": 66864,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-gnu/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "d53a5a129e48fc2d7038a1ba60436830293dd2150eaafb6d86fdf2733b114083",
+      "size": 2640,
+      "mode": "0o700"
+    },
+    "attempt/unrelated-lld/start": {
+      "kind": "file",
+      "sha256": "cf0f023c0c574f748b47630931d1f3ddf070a14f9e3ec3af51325d621fa8eccd",
+      "size": 67128,
+      "mode": "0o700"
+    },
+    "attempt/weak-baseline/libmixed.so": {
+      "kind": "file",
+      "sha256": "0303c3a737f3df81602c7f5c2c1bc3479e209d93cbbf8bb3d2310651a5f55ea8",
+      "size": 2088,
+      "mode": "0o700"
+    },
+    "attempt/weak-baseline-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "88c01050dc5fc89f98c9b7a44d5c7d04229ab76a81c14bb822f4817018f93925",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/weak-candidate/libmixed.so": {
+      "kind": "file",
+      "sha256": "7a00e34e5747f346642190d4f97cf85950d8f722be0f5dc1e0bdfa6f57f63c6f",
+      "size": 2048,
+      "mode": "0o700"
+    },
+    "attempt/weak-candidate-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "88c01050dc5fc89f98c9b7a44d5c7d04229ab76a81c14bb822f4817018f93925",
+      "size": 132456,
+      "mode": "0o700"
+    },
+    "attempt/weak-gnu/libmixed.so": {
+      "kind": "file",
+      "sha256": "4fb4c173478742986432859174f3417e1d752a14da76e6b8521609d194470f5b",
+      "size": 66832,
+      "mode": "0o700"
+    },
+    "attempt/weak-lld/libmixed.so": {
+      "kind": "file",
+      "sha256": "4103da3654cbe6e156ab55c0b879ef0cd2ce0b8f68b9288ad4d7477aa9610f2f",
+      "size": 2368,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/cache": {
+      "kind": "file",
+      "sha256": "0eb54e15888fcbf03f51e8755cfbf0e0a9d350eb70e1275eac4f24ea3771fc9b",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/cache-snapshots/baseline-null-reuses-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "0eb54e15888fcbf03f51e8755cfbf0e0a9d350eb70e1275eac4f24ea3771fc9b",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/cache-snapshots/baseline-null-reuses-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "956554b89af08c85ea880b63cddbfe65cf5ad88247eb1d847a8aeaa78215aa69",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/cache-snapshots/baseline-seeds-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "850100dd51c438b2c39afe5a9438aacc9e2d0e860c84267a2f45eb1ee995e7b1",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/cache-snapshots/baseline-seeds-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "956554b89af08c85ea880b63cddbfe65cf5ad88247eb1d847a8aeaa78215aa69",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "956554b89af08c85ea880b63cddbfe65cf5ad88247eb1d847a8aeaa78215aa69",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/image": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/images/baseline-fresh-wrong": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/images/baseline-null-reuses-wrong-output": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/images/baseline-seeds-wrong-output": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/keep.ld": {
+      "kind": "file",
+      "sha256": "5fb609610f23d27112b6c33e2d4c324e07e1d0b5594bd1891d65e96f80b1e64d",
+      "size": 63,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/ld": {
+      "kind": "symlink",
+      "target": "/tmp/round14-optimized-baseline-80b813-bald",
+      "sha256": "4fee19c93577f6da371165dd7ef414ea6d6ea2f2a663227c9ab51127303d79d4",
+      "size": 43,
+      "mode": "0o777"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/phases.json": {
+      "kind": "file",
+      "sha256": "c4247cbb3be20737277db50c2392b913cbad17697c11a211fc3703d1fe044144",
+      "size": 6773,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/reference": {
+      "kind": "file",
+      "sha256": "ca2725fbd2eb5466df38eb56a26384a87f57c5095947ff6b4fba7ad5b5ddfadc",
+      "size": 4904,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/report.json": {
+      "kind": "file",
+      "sha256": "ee65cc1275c092e95b550c6ca12ccf69b324e166e7139920468eec1f619861e1",
+      "size": 9783,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/start.o": {
+      "kind": "file",
+      "sha256": "b6657a71471659cb00133c73ec19906dae8170ca7396551c5ea59e53357e94c0",
+      "size": 992,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight/start.s": {
+      "kind": "file",
+      "sha256": "a0fd587d8f2ffbef9f36996b4aaf28ff6551038e184693da2bf8a07006cef24c",
+      "size": 397,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/cache": {
+      "kind": "file",
+      "sha256": "97a9ac8a1d412409625473638dfd315d889ecc4166cc1b4f9052e274eaea55bc",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/cache-snapshots/baseline-null-reuses-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "97a9ac8a1d412409625473638dfd315d889ecc4166cc1b4f9052e274eaea55bc",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/cache-snapshots/baseline-null-reuses-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "e4a0e6e629f90008ae6d275b256f97179f02dcd5f89e65659be54a7347680acf",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/cache-snapshots/baseline-seeds-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "e63266d9b06d6cc8e5e1256dd627f23b1f905feb8ff844163cb2de71948b9d6b",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/cache-snapshots/baseline-seeds-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "e4a0e6e629f90008ae6d275b256f97179f02dcd5f89e65659be54a7347680acf",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "e4a0e6e629f90008ae6d275b256f97179f02dcd5f89e65659be54a7347680acf",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/image": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/images/baseline-fresh-wrong": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/images/baseline-null-reuses-wrong-output": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/images/baseline-seeds-wrong-output": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/keep.ld": {
+      "kind": "file",
+      "sha256": "5fb609610f23d27112b6c33e2d4c324e07e1d0b5594bd1891d65e96f80b1e64d",
+      "size": 63,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/ld": {
+      "kind": "symlink",
+      "target": "/tmp/round14-optimized-baseline-7fb2679-bald",
+      "sha256": "581da1ae429958203e7dde92c07f18cffeef1d74d57364926fd9fa9d4d31c608",
+      "size": 44,
+      "mode": "0o777"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/phases.json": {
+      "kind": "file",
+      "sha256": "45e9dcecf6ebd8d3ed288c23b60a38f0ebb17cbc90ae9792b5d092989d1bc01a",
+      "size": 6805,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/reference": {
+      "kind": "file",
+      "sha256": "ca2725fbd2eb5466df38eb56a26384a87f57c5095947ff6b4fba7ad5b5ddfadc",
+      "size": 4904,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/report.json": {
+      "kind": "file",
+      "sha256": "1d9361912db4dfdc2b61dd79f780904e7624bef4a801dc16419b18cc4f2fd47a",
+      "size": 9815,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/start.o": {
+      "kind": "file",
+      "sha256": "b6657a71471659cb00133c73ec19906dae8170ca7396551c5ea59e53357e94c0",
+      "size": 992,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-7fb/start.s": {
+      "kind": "file",
+      "sha256": "a0fd587d8f2ffbef9f36996b4aaf28ff6551038e184693da2bf8a07006cef24c",
+      "size": 397,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/cache": {
+      "kind": "file",
+      "sha256": "832b4e8fed01987950a9598367b753425015ab305977d36e4b1799120dcbda52",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/cache-snapshots/baseline-null-reuses-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "832b4e8fed01987950a9598367b753425015ab305977d36e4b1799120dcbda52",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/cache-snapshots/baseline-null-reuses-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "b5ea140dbb82e03d81bb387cfa825d6191eff61c912a440b37162d2e163a11af",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/cache-snapshots/baseline-seeds-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "6e1a6b8fa98e4c09c00ff1a9e7985903127a89c233df7b8e2b0e7fc3dd2ab6bc",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/cache-snapshots/baseline-seeds-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "b5ea140dbb82e03d81bb387cfa825d6191eff61c912a440b37162d2e163a11af",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "b5ea140dbb82e03d81bb387cfa825d6191eff61c912a440b37162d2e163a11af",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/image": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/images/baseline-fresh-wrong": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/images/baseline-null-reuses-wrong-output": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/images/baseline-seeds-wrong-output": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/keep.ld": {
+      "kind": "file",
+      "sha256": "5fb609610f23d27112b6c33e2d4c324e07e1d0b5594bd1891d65e96f80b1e64d",
+      "size": 63,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/ld": {
+      "kind": "symlink",
+      "target": "/tmp/round14-optimized-baseline-d112bd8-bald",
+      "sha256": "8c32316453dc2f5b5dea719c51c047e4efbdf4d14f55c344313e34f620200fc0",
+      "size": 44,
+      "mode": "0o777"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/phases.json": {
+      "kind": "file",
+      "sha256": "85303198af69e61526fb69c9c2365c0b587cbde3af53c5b7b3e54c9457a5f887",
+      "size": 6813,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/reference": {
+      "kind": "file",
+      "sha256": "ca2725fbd2eb5466df38eb56a26384a87f57c5095947ff6b4fba7ad5b5ddfadc",
+      "size": 4904,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/report.json": {
+      "kind": "file",
+      "sha256": "62d25b2356ec7f276b2bce671d7d276b7a572ce5705ddf6ef6598cab5939467b",
+      "size": 9823,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/start.o": {
+      "kind": "file",
+      "sha256": "b6657a71471659cb00133c73ec19906dae8170ca7396551c5ea59e53357e94c0",
+      "size": 992,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-d112/start.s": {
+      "kind": "file",
+      "sha256": "a0fd587d8f2ffbef9f36996b4aaf28ff6551038e184693da2bf8a07006cef24c",
+      "size": 397,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/cache": {
+      "kind": "file",
+      "sha256": "abe59919a776be18e3792cc085079adaac2168a0fe3dbb1ed9031c2d89ad678f",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/cache-snapshots/baseline-null-reuses-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "abe59919a776be18e3792cc085079adaac2168a0fe3dbb1ed9031c2d89ad678f",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/cache-snapshots/baseline-null-reuses-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "8830b963b3312a07842b106ba9a425165d7f6d145977ad69ab2f9ee3084453d9",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/cache-snapshots/baseline-seeds-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "89c2bae03d10380e6758c5b4471fcd48f41b1b45caedb7ea6814c42429e01371",
+      "size": 8952,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/cache-snapshots/baseline-seeds-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "8830b963b3312a07842b106ba9a425165d7f6d145977ad69ab2f9ee3084453d9",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "8830b963b3312a07842b106ba9a425165d7f6d145977ad69ab2f9ee3084453d9",
+      "size": 753,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/image": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/images/baseline-fresh-wrong": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/images/baseline-null-reuses-wrong-output": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/images/baseline-seeds-wrong-output": {
+      "kind": "file",
+      "sha256": "43993c27b1b0f6721e477c3925940798cb3a47fc27dd445f155d5ce9823206ac",
+      "size": 9008,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/keep.ld": {
+      "kind": "file",
+      "sha256": "5fb609610f23d27112b6c33e2d4c324e07e1d0b5594bd1891d65e96f80b1e64d",
+      "size": 63,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/ld": {
+      "kind": "symlink",
+      "target": "/tmp/round14-optimized-baseline-e155fa2-bald",
+      "sha256": "b58e7f26dedc54e89269dc1f1e3a26dca726f42f2aa06492319c2bf65bdd4de1",
+      "size": 44,
+      "mode": "0o777"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/phases.json": {
+      "kind": "file",
+      "sha256": "408565feceda3ab62a44757362515d8271e6e1bbdc1033e563b11a8d573ddc07",
+      "size": 6813,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/reference": {
+      "kind": "file",
+      "sha256": "ca2725fbd2eb5466df38eb56a26384a87f57c5095947ff6b4fba7ad5b5ddfadc",
+      "size": 4904,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/report.json": {
+      "kind": "file",
+      "sha256": "ce37a3aeca311f22ace42f6fc61126ad1be73c1b2b3c5a83f3679282c9daad33",
+      "size": 9823,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/start.o": {
+      "kind": "file",
+      "sha256": "b6657a71471659cb00133c73ec19906dae8170ca7396551c5ea59e53357e94c0",
+      "size": 992,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/round14-cache-fixture-preflight-e155/start.s": {
+      "kind": "file",
+      "sha256": "a0fd587d8f2ffbef9f36996b4aaf28ff6551038e184693da2bf8a07006cef24c",
+      "size": 397,
+      "mode": "0o600"
+    }
+  }
+}

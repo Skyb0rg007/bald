@@ -1,0 +1,6 @@
+{
+  "purpose": "Preserve never-executed final2-default finalizer before final3 documentation-only update.",
+  "helper_sha256": "1885ae17766ca946c5458424f55e914b79d2c53476714468fd19c57937d6ff4b",
+  "helper_bytes": 11867,
+  "executed": false
+}

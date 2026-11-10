@@ -1,0 +1,10 @@
+{
+  "phase": "interimcandidate2 (notaccepted; knownOVERWRITE/BSS/nativealiasregressions)",
+  "original": "/tmp/round14-candidate2-debug-bald",
+  "archive": "/tmp/round14-candidate2-debug-bald.gz",
+  "uncompressed_sha256": "c21bc4fd68fa534cb08c3849507491658930d359e58c3ab85cf7deea76e7c1c6",
+  "uncompressed_size": 387320776,
+  "archive_sha256": "d5e19f381511101377d6b2c5d9637f93490be7c8de71c8ac63bde24a3c7face0",
+  "decompressed_verified": true,
+  "recovery": "gzip -dc /tmp/round14-candidate2-debug-bald.gz > /tmp/round14-candidate2-debug-bald; chmod +x /tmp/round14-candidate2-debug-bald"
+}

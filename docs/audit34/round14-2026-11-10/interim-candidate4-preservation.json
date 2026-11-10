@@ -1,0 +1,10 @@
+{
+  "phase": "interimcandidate4 (notaccepted; SPARCGOTfallback/absentBSSbugs)",
+  "original": "/tmp/round14-candidate4-debug-bald",
+  "archive": "/tmp/round14-candidate4-debug-bald.gz",
+  "uncompressed_sha256": "ced7474b0ada707d12bf5726eae9f0f2051738788f17159324c2db0510bae717",
+  "uncompressed_size": 387303536,
+  "archive_sha256": "2209129f7c4669a0522600266ac7bf8439136b54e111deba7e9a0838199d3e75",
+  "decompressed_verified": true,
+  "recovery": "gzip -dc /tmp/round14-candidate4-debug-bald.gz > /tmp/round14-candidate4-debug-bald; chmod +x /tmp/round14-candidate4-debug-bald"
+}

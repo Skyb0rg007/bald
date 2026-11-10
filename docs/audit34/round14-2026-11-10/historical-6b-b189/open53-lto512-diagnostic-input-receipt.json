@@ -1,0 +1,163 @@
+{
+  "status": "Freshupstream uninstrumented baseline validated; no counters/candidate acceptance",
+  "purpose": "Neutral GNU LLVMgold cold link exercises prevailing-IR sparse TLS provenance facts for512 exported noinline definitions and one same-TU defined/used TLS object. This is not the failing LTO02 multipart fixture.",
+  "baseline_source": "7fb2679b26b4f2acdfa9a5549607999526a95ba1",
+  "baseline": "/tmp/round14-optimized-baseline-7fb2679-bald",
+  "baseline_sha256": "504cb2c0e2574402f83e699f32d761b14a012da45362b61863fa0ba9a8e34ce2",
+  "head": "b189e95732e42eba0413a76a92f6f79b5b16bd30",
+  "production_file_sha256": {
+    "Cargo.lock": "a8d12c7cea11669403f4c67784d9d259b8fe5f8ccfdfe59ce058ba0bf35f52d3",
+    "crates/bald-elf-common-policy/src/lib.rs": "ad4dd315cbd660d9aa01052562c3882d2486677b40c66203c8dcaa16761da592",
+    "crates/bald-elf-common-policy/src/targets.rs": "2b71f34ce413610256e21794bf9e87b2bc682cf79f4ec9af9ad28a238f9a6a75",
+    "crates/bald-elf-finish-resolution/src/post_resolution.rs": "72000200f3d952b0200441bab9772ab4e5f6879e0c3801c2e4c9fb8ca3f5e352",
+    "crates/bald-elf-finish/src/lib.rs": "ec175a6176d381fe560233063356b075fe57d5784690878859be618034134912",
+    "crates/bald-input-cache-io/src/namespace.rs": "0a5b5fa7ad2cbe217298bb57a9a178a28c6fd0ae0d8265b4f5cdbd407273b9e5",
+    "crates/bald-layout-assign-addresses/src/lib.rs": "e2373a061df9409d7e5a07b06b65a52a2c2adf77c6ff1dcc2cb1f27aa2dd59b9",
+    "crates/bald-layout-assign-addresses/src/unpaged.rs": null,
+    "crates/bald-layout-assign-records/src/lib.rs": "2d70e5820d9e524046f287819a47f0b02a1b20e96a38373abca3b28991bfa5fc",
+    "crates/bald-layout-assign-records/src/order.rs": "03b4ba76d88e8bca93137fe88ec753bf5f25a824764c18222d030ab6e70d3c00",
+    "crates/bald-layout-assign-relocs/src/lib.rs": "97035517253f81a33ae9c16fc98eb0a072ba36e16c4f042d9ab9941ada8f68c6",
+    "crates/bald-layout-assign-sections/src/lib.rs": "204a3e29a8c80091a71371289e92d40ab98be828a041388fdcb3db19776e17e4",
+    "crates/bald-layout-assign/src/lib.rs": "bae44d2500915b9d409c5a780b7f9fd8cf19cfd362635bca023dd650e556c851",
+    "crates/bald-layout-assign/src/order.rs": null,
+    "crates/bald-layout-builtin-order/src/lib.rs": "a3fc7e552dedc72b0a719e1c2d86279f04fd3867f43ae44941f5c11699fd9e5f",
+    "crates/bald-layout-builtin-reuse/src/lib.rs": "724a891c8acde0af9606bd6988a8510a1e7161e01539fde55487af036dddafb1",
+    "crates/bald-layout-builtin-reuse/src/unpaged.rs": "321a5f9da8dc2fc44d3f8a6a934851d39ad80fa526fc5799e1bf740a5fe3d1a4",
+    "crates/bald-layout-builtin-segments/src/lib.rs": "d8b2bb33b27646327e4a1a1a2011554c60d93d574764d349d32581666819b09a",
+    "crates/bald-layout-dyn-common/src/binding.rs": "d5830ef452149c716bd3edc02f022cfd5ee4dcb968c14f26e13d95dfef475a9e",
+    "crates/bald-layout-dyn-got/src/lib.rs": "3d0d50f319f6d92d3b5a318b3bd8b4042c9eab48f1ea92f5a0de4b55357e370f",
+    "crates/bald-layout-dyn-inputs/src/relocations.rs": "3e159e9d707e2f6c54baff5ecd599c62d17f8d424d040d46af7a009b06cc5370",
+    "crates/bald-layout-dyn-scan/src/lib.rs": "0071e806f90601460420dfb6eea58663c2a585dcdb3bdfd742f4a6ee1cfa04af",
+    "crates/bald-layout-dyn/src/lib.rs": "f3bc920674906ad9596a9a3a2b3fb31785a0e2599a55a3b54548a1331436bfce",
+    "crates/bald-layout-ifunc-aliases/src/exported.rs": "383f50421615c8fc8ae2c044c5963f6ae1cfd8239f902b2bf2312c07d2094562",
+    "crates/bald-layout-ifunc-aliases/src/lib.rs": "c10848163d47cdba5265977ed0e4c58f7fe09821d389f8cf44e574771b7b8ad8",
+    "crates/bald-layout-input-placement/src/lib.rs": "cfcc55c61c4a845a103c7d429d00524c75a22917d3498699f0bff7faf04fe0b1",
+    "crates/bald-layout-insert-contract/src/bounds.rs": "63012b0c610c1a8925495ccf9e0b39ffddd1919bf70e92bf13a9ad3b9848de23",
+    "crates/bald-layout-insert-contract/src/lib.rs": "8d07e992f80a96346a2664aceb2d5e3e8efc434b2c5294cd2bd05631b0fe3ae9",
+    "crates/bald-layout-relax-loongarch64/src/lib.rs": "98b8aa721ee1eac72ccb0ef08f2cc4ed4dcdbaa9097643bc76db7614171318a1",
+    "crates/bald-layout-script-order/Cargo.toml": "1e2565b252256c3affa068e2ff8381a41094c059c5cb35be7c5ec203a9c664da",
+    "crates/bald-layout-script-order/src/lib.rs": "24896b19e251e613fb547522bf3786d988dbc96acb8e7189741f5e833698644e",
+    "crates/bald-layout-script-pass/src/lib.rs": "b0f00eed4bef6ad5ecd0df9fd509566fa5e4a579916ee0cdcd4fbe10d4435e65",
+    "crates/bald-layout-script-phdr/src/lib.rs": "ad5d4aeccdc70a82b3cddd3cd6a2ecff412a39b4cefd1cdbbc47b2aac98b94a4",
+    "crates/bald-layout-script-segments/src/lld.rs": "df2e6ceb7b879dd34983176de17b91a12157b5b77790a6b37eff4a0aa763245f",
+    "crates/bald-layout-script-walk/src/walker.rs": "052493b2e52af62c5913ddbfab25359522b8dc5d7ae03df423fe2da363b3d2c6",
+    "crates/bald-output-apply-routing/src/lib.rs": "ab26ea5cc10b4dfde3b1784a697ab8f92a88574c5be8319c5ec713cede95ee8d",
+    "crates/bald-output-apply-sparc64/src/lib.rs": "1fdf13e75a29fc595337b583b77b5ad8d9238e901ea8c323939e164856089634",
+    "crates/bald-output-dyn-relocs/src/lib.rs": "587917fedcd4fa33535e3d514840247ed66c8fa5fcb545f90fca6cebdf9add9a",
+    "crates/bald-output-dyn-symbols/src/lib.rs": "7b0202c9c619e33ebb12784019f181080be686231e643aafdaaf4cc41db56d8e",
+    "crates/bald-reloc/src/lib.rs": "6eb57a9afbb5514a078007725fe47ad2d718852b6dfe2b634fa7188ca10d8917",
+    "crates/bald-script-empty-policy/src/lib.rs": "c81ee294892a2ea15042b9fec540222dd2069160e4d3e45ec7890626cc83e08a",
+    "crates/bald-script-inserts/src/lib.rs": "910293dfe0315f9864c3d3a5c28778457a966ba21c80cac73e6c53a41ed23f2a",
+    "crates/bald-script-parse-state/src/lib.rs": "e6f1898e5f504f03bd5572550e8e1c0555f764ec6b26027f2329c989119eedd6",
+    "crates/bald-script/src/lib.rs": "a18bdca731861e4b4a5a737958c340c5a45300dfe8f309fbaa07b66f9d222003"
+  },
+  "inputs_sha256": {
+    "lto.c": "bf9495892ddb9611dc3cb22d83204061175a919ba0e4871e6ea849679c5a6985",
+    "lto.o": "24cb91875bc613719e9237d225647323e8b9548cc39c42567d9b207776b49585",
+    "lto.ll": "053e6721c06420289c1d580c228cdd288a5ee7750c70a6156fee5d654cd6e69f"
+  },
+  "plugin": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/lib/LLVMgold.so",
+  "plugin_sha256": "7b7b1252ac66de06160a4a1726afe88a5bd0b1fd883003c22fc6ed2291107408",
+  "compile_arguments": [
+    "clang",
+    "-target",
+    "x86_64-linux-gnu",
+    "-O2",
+    "-flto",
+    "-fPIC",
+    "-c",
+    "/tmp/open53-lto512-diagnostic/lto.c",
+    "-o",
+    "/tmp/open53-lto512-diagnostic/lto.o"
+  ],
+  "clang_version": "Debian clang version 18.1.8 (18+b1)",
+  "arguments": [
+    "--no-fork",
+    "--threads=1",
+    "-shared",
+    "-plugin",
+    "/workspace/.bald-tools/llvm/usr/lib/llvm-18/lib/LLVMgold.so",
+    "-plugin-opt=jobs=1",
+    "-plugin-opt=O2",
+    "/tmp/open53-lto512-diagnostic/lto.o",
+    "-o",
+    "/tmp/open53-lto512-diagnostic/image.so"
+  ],
+  "environment": {
+    "BALD_CACHE": "0",
+    "RAYON_NUM_THREADS": "1",
+    "LANG": "C",
+    "LC_ALL": "C",
+    "TZ": "UTC"
+  },
+  "shape": {
+    "exported_noinline_functions": 512,
+    "TLS_definitions": 1,
+    "TLS_used_same_TU": true,
+    "bitcode_TUs": 1,
+    "plugin_jobs": 1
+  },
+  "predeclared_qualification": {
+    "pairs": 3,
+    "order": [
+      "AB",
+      "BA",
+      "AB"
+    ],
+    "strict_instruction_budget_percent": 1.0,
+    "outputs": "exact bytes across all six outputs; exported function/TLS schema plus fresh-process runtime TLS read/write also required"
+  },
+  "IR_retention_proof": {
+    "defined_function_count": 512,
+    "names_exact": true,
+    "TLS_initial_value": 7,
+    "TLS_def_and_use_in_same_module": true,
+    "noinline_attribute_definition_present": true,
+    "all512_definitions_have_noinline_attribute": true
+  },
+  "independent_GNU_validation": {
+    "tool": "GNU ld (GNU Binutils for Debian) 2.44",
+    "output_sha256": "d1c9086766f750db5e4d715dfa66c2f59a35a1abc3f0635121c8ff709a41f68f",
+    "oracle": {
+      "exported_FUNCTION_count": 512,
+      "TLS": {
+        "type": 6,
+        "bind": 1,
+        "visibility": 0,
+        "size": 4,
+        "section": ".tdata"
+      },
+      "runtime": {
+        "TLS_read_after_write": 22,
+        "called_exported_functions": 512,
+        "initial_TLS": 7,
+        "mutated_TLS": 19
+      }
+    }
+  },
+  "oracle_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+  "instrumentation_boundary": "Callgrind parent process only, matching original38. Isolated LLVMgold codegen worker is untraced; targeted build_resolutions IR-provenance collection runs in the measured parent. No full plugin-worker instruction claim.",
+  "oracle": "lto512-export-tls-runtime",
+  "inherited_receipt": {
+    "path": "docs/audit34/remaining13-2026-11-10/open53-lto512-diagnostic-input-receipt.json",
+    "sha256": "78567dc012d896654424f4910f53bf270e2ac740a1430796659417ac7b565755"
+  },
+  "baseline_output": "/tmp/round14-baseline-7fb-supplemental-preflight/open53-lto512-diagnostic",
+  "baseline_output_sha256": "b41c519f4b3fe97ac8be6b377ffc238d990bcf65dfc1ac57855911bf36ca00fd",
+  "baseline_oracle": {
+    "exported_FUNCTION_count": 512,
+    "TLS": {
+      "type": 6,
+      "bind": 1,
+      "visibility": 0,
+      "size": 4,
+      "section": ".tdata"
+    },
+    "runtime": {
+      "TLS_read_after_write": 22,
+      "called_exported_functions": 512,
+      "initial_TLS": 7,
+      "mutated_TLS": 19
+    }
+  }
+}

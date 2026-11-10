@@ -1,0 +1,543 @@
+{
+  "binary": "/tmp/round14-optimized-baseline-e155fa2-bald",
+  "binary_sha256": "64208b01ae986ec89ba51e9217b97bc2cb43e5977b3bc5accf83ea6f856bbaea",
+  "artifacts": [
+    {
+      "suite": "elf_merge_gc_prescan",
+      "path": "/workspace/bald/target/debug/deps/elf_merge_gc_prescan-b2aece310517d702",
+      "sha256": "b02d03a82c762a764fe2e962d0d4b79e80d09c6ab2f888eeac1ebc67cb20c3c3"
+    },
+    {
+      "suite": "audit34_scriptlayout",
+      "path": "/workspace/bald/target/debug/deps/audit34_scriptlayout-3db0d900c21ba712",
+      "sha256": "f8260041817f9e133331c491e0b08b5f0140bef2cda88caea1d6fd0ae4d7348a"
+    },
+    {
+      "suite": "audit34_ifuncrun2",
+      "path": "/workspace/bald/target/debug/deps/audit34_ifuncrun2-560d43abcc3e6019",
+      "sha256": "a28730bd914a09855ac244cdb1d4324a4f276b90e211862d48dd9fa4943d0634"
+    },
+    {
+      "suite": "audit34_symval",
+      "path": "/workspace/bald/target/debug/deps/audit34_symval-df3b079ecaa5180c",
+      "sha256": "249f5769a82f435d54f1b44e24681c5c01aaf06744748d649678f3ce83b8280f"
+    },
+    {
+      "suite": "audit34_relocrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_relocrun-729d9eb750b9951a",
+      "sha256": "d25dc4d9c5c2c994b05bae2fc76cd42e08b8b6ad0e9ebd224850f54d9e861c8c"
+    },
+    {
+      "suite": "audit34_pearm64",
+      "path": "/workspace/bald/target/debug/deps/audit34_pearm64-571c1dd607abb553",
+      "sha256": "50834959a01b77bb48fb6454de1510d77976b0cd7b64c10a7131caed18b3d3f1"
+    },
+    {
+      "suite": "audit34_fixregress3",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress3-5b798154375500f8",
+      "sha256": "ebaef03e0d65fc346c2731c71d997ca99c5a4c2cba9efbb53f7fb3c1b29a8147"
+    },
+    {
+      "suite": "audit34_gnudefault",
+      "path": "/workspace/bald/target/debug/deps/audit34_gnudefault-45d3229ef83cf6f9",
+      "sha256": "5bc8a7138d3852e5ee1f07bccc3ac0bc8244853a14c024f500f7b15cef12e9df"
+    },
+    {
+      "suite": "audit34_lto",
+      "path": "/workspace/bald/target/debug/deps/audit34_lto-a04ffca26d0e27a7",
+      "sha256": "2f3bd85fe49fcdac35dd7c2872760573a369c813e1f43705035db2b9926d09d7"
+    },
+    {
+      "suite": "audit34_insertrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_insertrun-13a6c391cfc14e62",
+      "sha256": "a1997e978f709fe4fd6e936464bde96cb4297b6050026355e51186bb0c28c463"
+    },
+    {
+      "suite": "audit34_berun",
+      "path": "/workspace/bald/target/debug/deps/audit34_berun-1fe6ba3d407f2fd3",
+      "sha256": "ffd14cfc963d2f4951620c18cc44b6d8c36965dae14a4320185c04535403be50"
+    },
+    {
+      "suite": "audit34_elfdyn",
+      "path": "/workspace/bald/target/debug/deps/audit34_elfdyn-e6795f231be09c07",
+      "sha256": "d7926b4697c07878e7efef7e9b0b4c8bcbbb7e2ae90191f12e0b9f198e187d81"
+    },
+    {
+      "suite": "audit34_wasmfeat",
+      "path": "/workspace/bald/target/debug/deps/audit34_wasmfeat-66237089df648610",
+      "sha256": "ee187d358f32ff1bff051264549ef301eb4fafa96fd5617b2dcd68886647fa8a"
+    },
+    {
+      "suite": "elf_whole_merge_alias",
+      "path": "/workspace/bald/target/debug/deps/elf_whole_merge_alias-4501adf2ef641bc7",
+      "sha256": "46a6f39e0deb2746f36372a8f31b4ddfc618414a10972bf87011008ebba6ae83"
+    },
+    {
+      "suite": "audit34_tlsrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_tlsrun-e959b2b715400548",
+      "sha256": "880715880c6ac0f5609e50eae29e1a761562ac3f0774490e0eff9ecd419fa190"
+    },
+    {
+      "suite": "audit34_symrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_symrun-08f9c108209bfd0a",
+      "sha256": "c6eac29b461a6c2ffb5f47426552e45668c03b74270df5ffe4b5c8dd951bf799"
+    },
+    {
+      "suite": "elf_link_order_and_markers",
+      "path": "/workspace/bald/target/debug/deps/elf_link_order_and_markers-4052fd28cdc96751",
+      "sha256": "51d27d553372474c81c3473844938a87c3dfb03783e13960a519d4ab835f2fee"
+    },
+    {
+      "suite": "audit34_mergerun",
+      "path": "/workspace/bald/target/debug/deps/audit34_mergerun-a851d6c60656169b",
+      "sha256": "5fe4e30baf0fb0ec14bbb1f2e8d04fee1797f8487bb3f2ff51f66b325f47ac8c"
+    },
+    {
+      "suite": "audit34_reloc",
+      "path": "/workspace/bald/target/debug/deps/audit34_reloc-cf03251fe6928ff6",
+      "sha256": "5eb708e7e09f7430583f716a340d4d05a496facbcd795b3c6a9935265c434f1c"
+    },
+    {
+      "suite": "audit34_script3",
+      "path": "/workspace/bald/target/debug/deps/audit34_script3-de40ef6aa2c49b7f",
+      "sha256": "b1e8ec2bf784960b37ad6944837d736fbac8b343876b751857fe9a232c05f600"
+    },
+    {
+      "suite": "audit34_lldscriptrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_lldscriptrun-ecf1a7fd3b364c2f",
+      "sha256": "74304fc286f9b2a6429fab230f07146f64add21fa41f843b22474af84e070791"
+    },
+    {
+      "suite": "audit34_fixregress7",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress7-118db0781b256018",
+      "sha256": "2c11efa93722b66500de018753fd1dc9ce812085a2603ccb169b371549069516"
+    },
+    {
+      "suite": "audit34_fixregress11",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress11-c1105fc51c936d67",
+      "sha256": "0ba7ac51df5967661f388ef638021e1d7b99836bf8ce8588506a650d37180820"
+    },
+    {
+      "suite": "elf_partial_cfi_ranges",
+      "path": "/workspace/bald/target/debug/deps/elf_partial_cfi_ranges-7205abe4b957f1c7",
+      "sha256": "ae417565ad1413a1cf11e65323e2cce98191c6cf0dff76115b59c885a1e47e9d"
+    },
+    {
+      "suite": "audit34_dsoin",
+      "path": "/workspace/bald/target/debug/deps/audit34_dsoin-d38462430cf9134f",
+      "sha256": "18d5baf9b459cccfc8e8ab4eb0b3c54bb53e600f306108bd1894370c9f4a8f97"
+    },
+    {
+      "suite": "audit34_tlslayout",
+      "path": "/workspace/bald/target/debug/deps/audit34_tlslayout-a6cc6e6143ff2933",
+      "sha256": "09b890393a813ac654851add2d21f87f15a649b0259940913e8559939814698c"
+    },
+    {
+      "suite": "audit34_rrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_rrun-0349a3038e528379",
+      "sha256": "922fa5ae4c413e948471019fdb099b61f1e2348cceee514884e4bc072532a518"
+    },
+    {
+      "suite": "audit3_scripts",
+      "path": "/workspace/bald/target/debug/deps/audit3_scripts-640fc379a94884cc",
+      "sha256": "c8a86197b73787fe87c9bd42e0589dd8dd7f9723c8cbb05b5effe557551d273a"
+    },
+    {
+      "suite": "audit34_scriptrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_scriptrun-a462f1e5d21cb363",
+      "sha256": "3739380b41dc837b1928e133bd01c5d2c46bc6a063cf96abff52bc82fa6d8258"
+    },
+    {
+      "suite": "audit34_perun",
+      "path": "/workspace/bald/target/debug/deps/audit34_perun-9528f4e5b5b343e5",
+      "sha256": "b904bdaba80a7fead6752dacb88cb5ae208c658278378115b9fd806093775157"
+    },
+    {
+      "suite": "audit34_ltorun",
+      "path": "/workspace/bald/target/debug/deps/audit34_ltorun-00b2165ed8bd4b8a",
+      "sha256": "108db2725aca3477d778fbffa41bd7636dc636c7a488b6644a7b69f2e8ebe2e2"
+    },
+    {
+      "suite": "audit34_ifuncrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_ifuncrun-a2787d5cfac3d048",
+      "sha256": "b5243a6404e0aca7952f2eb6731fb23d3968a29ac0d15cbf9218fd1aa827bfd3"
+    },
+    {
+      "suite": "audit34_insertrun2",
+      "path": "/workspace/bald/target/debug/deps/audit34_insertrun2-1117c2d8c415f22e",
+      "sha256": "c4339f140bef478dd23b8f3cfe8149565572cae64175b601b0d07e3b3a8a0348"
+    },
+    {
+      "suite": "audit34_fixregress4",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress4-e22bab4828d71b3b",
+      "sha256": "50b94546b78b410c3250fb4d212db1cec9c556d31bf5c542e373876a18c3c649"
+    },
+    {
+      "suite": "audit34_ccflags",
+      "path": "/workspace/bald/target/debug/deps/audit34_ccflags-dc338bd21f8bd08a",
+      "sha256": "ad1ed064b7ce692ce94336f06449e25b0ab1c795d6f870e9735126e0af52e306"
+    },
+    {
+      "suite": "audit34_farrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_farrun-5f2c006968240700",
+      "sha256": "df18cd6292ed808160a348199490be18b2a80177190f9743dd2a0d260d5f7813"
+    },
+    {
+      "suite": "elf_merge_boundaries",
+      "path": "/workspace/bald/target/debug/deps/elf_merge_boundaries-11fd8cd1dd54762e",
+      "sha256": "59b57fb13ca24fcc4d0cbe9f8794faccb2e0db6f4acc23122a87063f2e9b821d"
+    },
+    {
+      "suite": "audit34_symrun2",
+      "path": "/workspace/bald/target/debug/deps/audit34_symrun2-95b9ea2b9c0b2698",
+      "sha256": "1d6e61467dcb977233ea3aa1ad2111ec574437358415a75aef8a817f2cef40c4"
+    },
+    {
+      "suite": "audit34_versions",
+      "path": "/workspace/bald/target/debug/deps/audit34_versions-303bae65fb981596",
+      "sha256": "17a499f9c77aa50fce1f800f1694dc77ab1a1fb5a5de68a4ebe4788e68e6dcc6"
+    },
+    {
+      "suite": "ifunc_order",
+      "path": "/workspace/bald/target/debug/deps/ifunc_order-de1255fb3223845d",
+      "sha256": "ea5a7cb8e6bbdc0305ff6591cf312221a65a7a9270032e82bb1cd7c45119a541"
+    },
+    {
+      "suite": "audit34_scriptdyn",
+      "path": "/workspace/bald/target/debug/deps/audit34_scriptdyn-741109a5547fc2de",
+      "sha256": "23d1c034e5179d66aa108de74d6499c6c00123fde0575a261cc051fe256c63fa"
+    },
+    {
+      "suite": "audit34_relocpack",
+      "path": "/workspace/bald/target/debug/deps/audit34_relocpack-c4b11657a8ca2f23",
+      "sha256": "706b0bcf6ff25e31b1a9aa7306d58b29ce3f1e5215dd44ed5bf2d6fb6c5e09f0"
+    },
+    {
+      "suite": "audit34_optcombo",
+      "path": "/workspace/bald/target/debug/deps/audit34_optcombo-9f237c91e009b6ac",
+      "sha256": "d46787ebf60b131f4e1caff484ee68783c0b96ca4eb92513bd97b7ec4314d8ab"
+    },
+    {
+      "suite": "audit34_loadersem",
+      "path": "/workspace/bald/target/debug/deps/audit34_loadersem-eef5ab7ac7aa023a",
+      "sha256": "3b3411fc05e5429ca943237e37ab9b53e67a46e9ff48530feca2fed77aebac4b"
+    },
+    {
+      "suite": "audit34_fixregress8",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress8-427420a2b5562aa5",
+      "sha256": "382960d87e7bd042f9f6289faed9aebbff1c578559907f14c58c114b323e58e8"
+    },
+    {
+      "suite": "audit34_fixregress2",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress2-7d4633cb78d4c905",
+      "sha256": "8f276401f5d072cbad6fb6488f02539c71967f1e9a4c6aa8e3e4209e6f2c1123"
+    },
+    {
+      "suite": "audit34_dynrunarch",
+      "path": "/workspace/bald/target/debug/deps/audit34_dynrunarch-5dc809d39a62c7da",
+      "sha256": "21f1ed7cab18850094895b03e5794ed26c0fc20ed4345b82fdad5069c97c2039"
+    },
+    {
+      "suite": "elf_partial_local_signatures",
+      "path": "/workspace/bald/target/debug/deps/elf_partial_local_signatures-05382286e062166b",
+      "sha256": "f4b9c0db02662ef4fc6ecbd07793040e22f799d3381d51201ab4f014aa059f7e"
+    },
+    {
+      "suite": "audit34_tlsrules",
+      "path": "/workspace/bald/target/debug/deps/audit34_tlsrules-0a8b5d59970cd727",
+      "sha256": "51efba9fcced0fad5836970ba1334d84f4bc2e61c1ce7b5920202542a2815869"
+    },
+    {
+      "suite": "audit34_archdyn",
+      "path": "/workspace/bald/target/debug/deps/audit34_archdyn-51f60714bdb5ad55",
+      "sha256": "1f82c5d7d31eb17ae7b8412f42ace1860f116fbef7134c784dda16512684d47e"
+    },
+    {
+      "suite": "elf_cross_relocation_contracts",
+      "path": "/workspace/bald/target/debug/deps/elf_cross_relocation_contracts-2c0dc65ff57990cb",
+      "sha256": "d1adb581d0db9c5ff6d4b9f8420adf0d019819811a5131fb8cc88645e6192bb3"
+    },
+    {
+      "suite": "audit34_scriptrun2",
+      "path": "/workspace/bald/target/debug/deps/audit34_scriptrun2-eb3d1a1e370b9b84",
+      "sha256": "fec95fa885520310a0b79b435211f49ea74e9ec68d98f9ef693efdcf0ea00ef3"
+    },
+    {
+      "suite": "audit34_script",
+      "path": "/workspace/bald/target/debug/deps/audit34_script-9f763f62b378c6d4",
+      "sha256": "8acf45b4b96cd2dbc9e29e7f46f62aafecebc86b146e7a372fb61bfc004eaa5f"
+    },
+    {
+      "suite": "audit34_preemptrun",
+      "path": "/workspace/bald/target/debug/deps/audit34_preemptrun-81ad07c45c7ac424",
+      "sha256": "8a252b70744ce95719fb6d71aab69870f9ddd7bed93d74744e2279c10fbe6b83"
+    },
+    {
+      "suite": "audit34_layout",
+      "path": "/workspace/bald/target/debug/deps/audit34_layout-694e19cf4c735b09",
+      "sha256": "798eba82a4b80f1bf9e7d7bd1b89513827cafd67c04dc9eda0ef6f90773755ad"
+    },
+    {
+      "suite": "audit34_machokinds",
+      "path": "/workspace/bald/target/debug/deps/audit34_machokinds-50efa977b716c255",
+      "sha256": "c1b62ba81440c50947cd9f1d0b77d2a24bb7da8896b08935fa6c4211bbbff86b"
+    },
+    {
+      "suite": "audit34_fixregress6",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress6-1c82e174a6c9a831",
+      "sha256": "fa9bdcdb3ca599e4770017e6b2bce0efd37c6fc9e813771083afb3e377263acf"
+    },
+    {
+      "suite": "audit34_defscriptt",
+      "path": "/workspace/bald/target/debug/deps/audit34_defscriptt-8a44b6104b72a558",
+      "sha256": "e0a782dc5e74418af5006810f7e3770b0859f2b376152e67b8298ef7a7642c35"
+    },
+    {
+      "suite": "output_order_policy",
+      "path": "/workspace/bald/target/debug/deps/output_order_policy-e51bbabd146f651a",
+      "sha256": "b0ee5794eea513ddface32e9b42c968e05064ef1381d2c0657abf7b362eabe19"
+    },
+    {
+      "suite": "audit34_fixregress",
+      "path": "/workspace/bald/target/debug/deps/audit34_fixregress-7d05a42af7c3aa98",
+      "sha256": "6f70dc079b7369f0fc9963f36a84b489e2810418c2241985a52d5cc2cef5147d"
+    }
+  ],
+  "cases": [
+    {
+      "id": "A34-INSERTRUN2-01",
+      "suite": "audit34_insertrun2",
+      "method": "a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.00975966099940706,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_insertrun2-1117c2d8c415f22e",
+        "a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-INSERTRUN2-01-a34_insertrun2_01_lld_insert_header_align_below_input_alignment_keeps_symbols_on_input.log",
+      "log_sha256": "3860da96a5fe0e7447e2e02791e524a453263282f569ee1010ba68fbcb194ef6",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-INSERTRUN2-02",
+      "suite": "audit34_insertrun2",
+      "method": "a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.011804812995251268,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_insertrun2-1117c2d8c415f22e",
+        "a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-INSERTRUN2-02-a34_insertrun2_02_lld_overwrite_sections_header_align_moves_following_sections.log",
+      "log_sha256": "0a3896d505aee06fdc77b156ed30662bde95826d8d894e503802937dd68ed3f4",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-INSERTRUN2-03",
+      "suite": "audit34_insertrun2",
+      "method": "a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.02193792600883171,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_insertrun2-1117c2d8c415f22e",
+        "a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-INSERTRUN2-03-a34_insertrun2_03_lld_overwrite_sections_with_insert_fragment_links.log",
+      "log_sha256": "e024141123bc30882fc5b7b5224615b32b8aba4fc4dfa7362c924dcb7d9c0f56",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-INSERTRUN2-04",
+      "suite": "audit34_insertrun2",
+      "method": "a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.061462265002774075,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_insertrun2-1117c2d8c415f22e",
+        "a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-INSERTRUN2-04-a34_insertrun2_04_gnu_sparc64_insert_after_got_stays_writable.log",
+      "log_sha256": "64a33ea5901a2f4e04a0be44e4551eb629be4f8267775d3f0c6c9e23c8115bda",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-LLDSCRIPTRUN-01",
+      "suite": "audit34_lldscriptrun",
+      "method": "a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.05269606100046076,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_lldscriptrun-ecf1a7fd3b364c2f",
+        "a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-LLDSCRIPTRUN-01-a34_lldscriptrun_01_phdrs_empty_aligned_tdata_before_tbss_keeps_memsz_over_filesz.log",
+      "log_sha256": "3b86887e8a8d9b7aee0aa98391afd7df6adc1f8de6cae07b8520b500cb0fa5fa",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-LLDSCRIPTRUN-02",
+      "suite": "audit34_lldscriptrun",
+      "method": "a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.04745824000565335,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_lldscriptrun-ecf1a7fd3b364c2f",
+        "a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-LLDSCRIPTRUN-02-a34_lldscriptrun_02_provide_only_aligned_section_does_not_split_rodata_page.log",
+      "log_sha256": "23a62190f9b3064a1522406f06edf5c86f199c286d5af80236f3bd9d940b4c9f",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-LLDSCRIPTRUN-03",
+      "suite": "audit34_lldscriptrun",
+      "method": "a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.056473750999430194,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_lldscriptrun-ecf1a7fd3b364c2f",
+        "a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-LLDSCRIPTRUN-03-a34_lldscriptrun_03_arm_exidx_of_discarded_exit_text_is_dropped.log",
+      "log_sha256": "19d5ab8cd11e292d3808a49fe6fae5d98c5e7469e01c17865a1ea886e36829df",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-TLSRULES-01",
+      "suite": "audit34_tlsrules",
+      "method": "a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.10494959299103357,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_tlsrules-0a8b5d59970cd727",
+        "a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-TLSRULES-01-a34_tlsrules_01_arm_gnu_dynamic_list_binds_unlisted_tls_locally.log",
+      "log_sha256": "c0eb3edd85acfe0ea948173bb62f1de6f01856a3a597d743b9543ed05fb93392",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-TLSRULES-02",
+      "suite": "audit34_tlsrules",
+      "method": "a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.12485552900761832,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_tlsrules-0a8b5d59970cd727",
+        "a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-TLSRULES-02-a34_tlsrules_02_loongarch_desc_to_undefined_weak_keeps_its_got_page_address.log",
+      "log_sha256": "ffc4cb39634d025661d48a8329203e4380c0d48bea5c4a4f9530211efa6bff1a",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-IFUNCRUN2-01",
+      "suite": "audit34_ifuncrun2",
+      "method": "a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.16758896999817807,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_ifuncrun2-560d43abcc3e6019",
+        "a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-IFUNCRUN2-01-a34_ifuncrun2_01_bsymbolic_protected_ifunc_library_address_matches_its_export.log",
+      "log_sha256": "e73825255cd31a618022e526f32d5bd8d37257d9c3df736cb4c68aa09fa4965c",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-MERGERUN-01",
+      "suite": "audit34_mergerun",
+      "method": "a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.024209748997236602,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_mergerun-a851d6c60656169b",
+        "a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-MERGERUN-01-a34_mergerun_01_lld_emit_relocs_into_merge_only_section_name_the_section.log",
+      "log_sha256": "ae1a0463dfdf26d9c1f60d24e73415225fbb2d1a0a4fc6f2768d08257bc301d4",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-FIXREGRESS11-02",
+      "suite": "audit34_fixregress11",
+      "method": "a34_fixregress11_02_insert_before_bss_stays_below_bss_start",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.4623513739934424,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_fixregress11-c1105fc51c936d67",
+        "a34_fixregress11_02_insert_before_bss_stays_below_bss_start",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-FIXREGRESS11-02-a34_fixregress11_02_insert_before_bss_stays_below_bss_start.log",
+      "log_sha256": "39c27e998770836b06dd2674b98afd2599f3fd97d4af216641cf840d18e65607",
+      "explicit_skip_notices": []
+    },
+    {
+      "id": "A34-FIXREGRESS11-01",
+      "suite": "audit34_fixregress11",
+      "method": "a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak",
+      "status": "failed",
+      "rc": 101,
+      "elapsed_seconds": 0.15678004299115855,
+      "command": [
+        "/workspace/bald/target/debug/deps/audit34_fixregress11-c1105fc51c936d67",
+        "a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/tmp/round14-e155-selected-baseline/A34-FIXREGRESS11-01-a34_fixregress11_01_riscv_ignores_nodynamic_undefined_weak.log",
+      "log_sha256": "4b77b2c5f180359131d03bd6c5d7df548c3fe978a186854c1c6a4ba2490d0678",
+      "explicit_skip_notices": []
+    }
+  ],
+  "binary_and_artifact_guards": true
+}

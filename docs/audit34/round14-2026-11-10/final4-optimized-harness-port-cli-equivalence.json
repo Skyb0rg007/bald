@@ -1,0 +1,8 @@
+{
+  "original": "/tmp/round14-final4-optimized-bald",
+  "qualified": "/tmp/round14-final4-selected-optimized-bald",
+  "sha256": "0bc9530e0b129fb5df63fd70937a55b18387efb396ac23fbc996430ba1dd1014",
+  "new_source": "b189e95732e42eba0413a76a92f6f79b5b16bd30",
+  "canonical_rebuild_byte_identical": true,
+  "immutable_paths_share_verified_content": true
+}

@@ -1,0 +1,72 @@
+{
+  "actual_reference_scripts": [
+    {
+      "arch": "x86_64",
+      "linker": "/usr/bin/ld",
+      "version": "GNU ld (GNU Binutils for Debian) 2.44",
+      "snippet": "  }\n  .data1          : { *(.data1) }\n  _edata = .;\n  PROVIDE (edata = .);\n  . = ALIGN(ALIGNOF(NEXT_SECTION));\n  __bss_start = .;\n  .bss            :\n  {\n    *(.dynbss)\n    *(.bss .bss.* .gnu.linkonce.b.*)\n    *(COMMON)\n    /* Align here to ensure that in the common case of there only being one\n       type of .bss section, the section occupies space up to _end."
+    },
+    {
+      "arch": "aarch64",
+      "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/aarch64-linux-gnu-ld.bfd",
+      "version": "GNU ld (GNU Binutils for Debian) 2.44",
+      "snippet": "  }\n  .data1          : { *(.data1) }\n  _edata = .;\n  PROVIDE (edata = .);\n  . = ALIGN(ALIGNOF(NEXT_SECTION));\n  __bss_start = .;\n  __bss_start__ = .;\n  .bss            :\n  {\n    *(.dynbss)\n    *(.bss .bss.* .gnu.linkonce.b.*)\n    *(COMMON)\n    /* Align here to ensure that in the common case of there only being one"
+    },
+    {
+      "arch": "arm",
+      "linker": "/workspace/tooling/tlsdesc/usr/bin/arm-linux-gnueabihf-ld.bfd",
+      "version": "GNU ld (GNU Binutils for Debian) 2.44",
+      "snippet": "  }\n  .data1          : { *(.data1) }\n  _edata = .;\n  PROVIDE (edata = .);\n  . = ALIGN(ALIGNOF(NEXT_SECTION));\n  __bss_start = .;\n  __bss_start__ = .;\n  .bss            :\n  {\n    *(.dynbss)\n    *(.bss .bss.* .gnu.linkonce.b.*)\n    *(COMMON)\n    /* Align here to ensure that in the common case of there only being one"
+    },
+    {
+      "arch": "loongarch64",
+      "linker": "/workspace/tooling/open53-dso-runtime/usr/bin/loongarch64-linux-gnu-ld.bfd",
+      "version": "GNU ld (GNU Binutils for Debian) 2.44",
+      "snippet": "    *(.sdata .sdata.* .gnu.linkonce.s.*)\n  }\n  _edata = .;\n  PROVIDE (edata = .);\n  . = ALIGN(ALIGNOF(NEXT_SECTION));\n  __bss_start = .;\n  .sbss           :\n  {\n    *(.dynsbss)\n    *(.sbss .sbss.* .gnu.linkonce.sb.*)\n    *(.scommon)\n  }\n  .bss            :"
+    },
+    {
+      "arch": "sparc64",
+      "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/sparc64-linux-gnu-ld.bfd",
+      "version": "GNU ld (GNU Binutils for Debian) 2.44",
+      "snippet": "  }\n  .data1          : { *(.data1) }\n  _edata = .;\n  PROVIDE (edata = .);\n  . = ALIGN(ALIGNOF(NEXT_SECTION));\n  __bss_start = .;\n  .bss            :\n  {\n    *(.dynbss)\n    *(.bss .bss.* .gnu.linkonce.b.*)\n    *(COMMON)\n    /* Align here to ensure that in the common case of there only being one\n       type of .bss section, the section occupies space up to _end."
+    },
+    {
+      "arch": "powerpc64",
+      "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc64le-linux-gnu-ld.bfd",
+      "version": "GNU ld (GNU Binutils for Debian) 2.44",
+      "snippet": "  }\n  .data1          : { *(.data1) }\n  _edata = .;\n  PROVIDE (edata = .);\n  . = ALIGN(ALIGNOF(NEXT_SECTION));\n  __bss_start = .;\n  .bss            :\n  {\n    *(.dynbss)\n    *(.bss .bss.* .gnu.linkonce.b.*)\n    *(COMMON)\n    /* Align here to ensure that in the common case of there only being one\n       type of .bss section, the section occupies space up to _end."
+    },
+    {
+      "arch": "riscv64",
+      "linker": "/workspace/tooling/open53-riscv/usr/bin/riscv64-linux-gnu-ld.bfd",
+      "version": "GNU ld (GNU Binutils for Debian) 2.44",
+      "snippet": "    *(.sdata .sdata.* .gnu.linkonce.s.*)\n  }\n  _edata = .;\n  PROVIDE (edata = .);\n  . = ALIGN(ALIGNOF(NEXT_SECTION));\n  __bss_start = .;\n  .sbss           :\n  {\n    *(.dynsbss)\n    *(.sbss .sbss.* .gnu.linkonce.sb.*)\n    *(.scommon)\n  }\n  .bss            :"
+    },
+    {
+      "arch": "ppc32",
+      "linker": "/workspace/.bald-tools/cross-binutils-2.44/usr/bin/powerpc-linux-gnu-ld.bfd",
+      "arguments": [
+        "--verbose"
+      ],
+      "version": "GNU ld (GNU Binutils for Debian) 2.44",
+      "snippet": "    *(.sdata .sdata.* .gnu.linkonce.s.*)\n  }\n  _edata = .;\n  PROVIDE (edata = .);\n  . = ALIGN(ALIGNOF(NEXT_SECTION));\n  __bss_start = .;\n  .sbss           :\n  {\n    PROVIDE (__sbss_start = .); PROVIDE (___sbss_start = .);\n    *(.dynsbss)\n    *(.sbss .sbss.* .gnu.linkonce.sb.*)\n    *(.scommon)\n    PROVIDE (__sbss_end = .); PROVIDE (___sbss_end = .);"
+    },
+    {
+      "arch": "i386",
+      "linker": "/usr/bin/ld",
+      "arguments": [
+        "-m",
+        "elf_i386",
+        "--verbose"
+      ],
+      "version": "GNU ld (GNU Binutils for Debian) 2.44",
+      "snippet": "  }\n  .data1          : { *(.data1) }\n  _edata = .;\n  PROVIDE (edata = .);\n  . = ALIGN(ALIGNOF(NEXT_SECTION));\n  __bss_start = .;\n  .bss            :\n  {\n    *(.dynbss)\n    *(.bss .bss.* .gnu.linkonce.b.*)\n    *(COMMON)\n    /* Align here to ensure that in the common case of there only being one\n       type of .bss section, the section occupies space up to _end."
+    }
+  ],
+  "unavailable_private_gnu_tools": [
+    "s390x",
+    "m68k",
+    "sh4"
+  ],
+  "note": "All available references are GNU2.44 ELF; x86 is checked using native linker emulation, never MinGW."
+}
