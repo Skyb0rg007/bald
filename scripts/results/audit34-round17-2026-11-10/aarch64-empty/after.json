@@ -1,0 +1,257 @@
+{
+  "candidate": "/workspace/scratch/perf-target/ci-test/bald-elf",
+  "candidate_sha256": "2cc2e3a8bcabbdb24a30901d3a6be5bbbfa8842c7b6eede394ee15558d96a803",
+  "gnu_a64_version": "GNU ld (GNU Binutils for Debian) 2.44",
+  "reference_lld_version": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145) (compatible with GNU linkers)",
+  "expect_fixed": true,
+  "records": [
+    {
+      "case": "far-empty-label",
+      "placement": "script",
+      "linker": "GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 8589934592,
+      "runtime_exit": 0
+    },
+    {
+      "case": "far-empty-label",
+      "placement": "script",
+      "linker": "LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 8589934592,
+      "runtime_exit": 0
+    },
+    {
+      "case": "far-empty-label",
+      "placement": "script",
+      "linker": "bald-GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 8589934592,
+      "runtime_exit": 0
+    },
+    {
+      "case": "far-empty-label",
+      "placement": "script",
+      "linker": "bald-LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 8589934592,
+      "runtime_exit": 0
+    },
+    {
+      "case": "far-empty-label",
+      "placement": "section-start",
+      "linker": "GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 8589934592,
+      "runtime_exit": 0
+    },
+    {
+      "case": "far-empty-label",
+      "placement": "section-start",
+      "linker": "LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 8589934592,
+      "runtime_exit": 0
+    },
+    {
+      "case": "far-empty-label",
+      "placement": "section-start",
+      "linker": "bald-GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 8589934592,
+      "runtime_exit": 0
+    },
+    {
+      "case": "far-empty-label",
+      "placement": "section-start",
+      "linker": "bald-LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 8589934592,
+      "runtime_exit": 0
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "a",
+      "alignment": 1,
+      "requested": 536870912,
+      "linker": "GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536870912,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-alloc-GNU.out:     file format elf64-x86-64\n\nContents of section .data:\n 402000 00000020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "a",
+      "alignment": 1,
+      "requested": 536870912,
+      "linker": "LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536870912,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-alloc-LLD.out:     file format elf64-x86-64\n\nContents of section .data:\n 20001001 00000020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "a",
+      "alignment": 1,
+      "requested": 536870912,
+      "linker": "bald-GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536870912,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-alloc-bald-GNU.out:     file format elf64-x86-64\n\nContents of section .data:\n 402000 00000020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "a",
+      "alignment": 1,
+      "requested": 536870912,
+      "linker": "bald-LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536870912,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-alloc-bald-LLD.out:     file format elf64-x86-64\n\nContents of section .data:\n 20001001 00000020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "",
+      "alignment": 1,
+      "requested": 536870912,
+      "linker": "GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536870912,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-nonalloc-GNU.out:     file format elf64-x86-64\n\nContents of section .data:\n 402000 00000020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "",
+      "alignment": 1,
+      "requested": 536870912,
+      "linker": "LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 0,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-nonalloc-LLD.out:     file format elf64-x86-64\n\nContents of section .data:\n 202159 00000000 00000000                    ........        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "",
+      "alignment": 1,
+      "requested": 536870912,
+      "linker": "bald-GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536870912,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-nonalloc-bald-GNU.out:     file format elf64-x86-64\n\nContents of section .data:\n 402000 00000020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "",
+      "alignment": 1,
+      "requested": 536870912,
+      "linker": "bald-LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 0,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-nonalloc-bald-LLD.out:     file format elf64-x86-64\n\nContents of section .data:\n 202000 00000000 00000000                    ........        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "a",
+      "alignment": 4096,
+      "requested": 536870915,
+      "linker": "GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536875008,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-aligned-alloc-GNU.out:     file format elf64-x86-64\n\nContents of section .data:\n 402000 00100020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "a",
+      "alignment": 4096,
+      "requested": 536870915,
+      "linker": "LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536875008,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-aligned-alloc-LLD.out:     file format elf64-x86-64\n\nContents of section .data:\n 20002001 00100020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "a",
+      "alignment": 4096,
+      "requested": 536870915,
+      "linker": "bald-GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536875008,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-aligned-alloc-bald-GNU.out:     file format elf64-x86-64\n\nContents of section .data:\n 402000 00100020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "a",
+      "alignment": 4096,
+      "requested": 536870915,
+      "linker": "bald-LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536875008,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-aligned-alloc-bald-LLD.out:     file format elf64-x86-64\n\nContents of section .data:\n 20002001 00100020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "",
+      "alignment": 4096,
+      "requested": 536870915,
+      "linker": "GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536875008,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-aligned-nonalloc-GNU.out:     file format elf64-x86-64\n\nContents of section .data:\n 402000 00100020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "",
+      "alignment": 4096,
+      "requested": 536870915,
+      "linker": "LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 0,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-aligned-nonalloc-LLD.out:     file format elf64-x86-64\n\nContents of section .data:\n 202159 00000000 00000000                    ........        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "",
+      "alignment": 4096,
+      "requested": 536870915,
+      "linker": "bald-GNU",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 536875008,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-aligned-nonalloc-bald-GNU.out:     file format elf64-x86-64\n\nContents of section .data:\n 402000 00100020 00000000                    ... ....        \n"
+    },
+    {
+      "case": "empty-orphan",
+      "flags": "",
+      "alignment": 4096,
+      "requested": 536870915,
+      "linker": "bald-LLD",
+      "link_exit": 0,
+      "stderr": "",
+      "symbol": 0,
+      "data": "\n/workspace/scratch/round17-audit35-a64/empty-aligned-nonalloc-bald-LLD.out:     file format elf64-x86-64\n\nContents of section .data:\n 202000 00000000 00000000                    ........        \n"
+    }
+  ]
+}

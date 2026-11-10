@@ -291,7 +291,7 @@ pub fn patch(
             }
         }
     }
-    let mut added_optional = if !new_imports.is_empty() {
+    let mut added_optional = if !new_imports.is_empty() || mini.declared_imports.values().any(|&weak| weak) {
         bald_macho_incr_imports::policy::prepare(
             (request.context, &request.dylibs, &flat_providers),
             request.no_weak_imports,

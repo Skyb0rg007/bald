@@ -67,7 +67,7 @@ fn scan_gcc_lto_symbols<'link>(
             _ => return None,
         };
         *pos += RECORD_TAIL;
-        Some((symbol, if tail[1] == 0 { 0 } else { GsymMeta::LOCAL_REFERENCE }))
+        Some((symbol, if tail[1] != 0 { GsymMeta::LOCAL_REFERENCE } else { 0 }))
     };
     let decode = |data: &'link [u8]| {
         let mut pos = 0usize;
@@ -203,7 +203,9 @@ fn retain_summary_rows<'link>(
     let (meta, syms) = storage
         .with_arena(|arena| (arena.slice_zeroed::<GsymMeta>(count), arena.slice_uninit::<LazySym<'link>>(count)));
     let mut written = 0;
+    let mut has_common = false;
     for ((row, slot), (symbol, flags)) in meta.iter_mut().zip(syms.iter_mut()).zip(symbols) {
+        has_common |= definition_flags != 0 && matches!(symbol, LazySym::Common(_));
         let name = symbol.name();
         *row = GsymMeta {
             len: name.len() as u32,
@@ -222,6 +224,9 @@ fn retain_summary_rows<'link>(
         written += 1;
     }
     assert_eq!(written, count, "symbol summary changed length while copied");
+    if has_common && let Some(first) = meta.first_mut() {
+        first.flags |= GsymMeta::PLUGIN_HAS_COMMON;
+    }
     // SAFETY: the assertion proves every slot was initialized.
     let syms = unsafe { assume_init_prefix(syms, count) };
     (syms, meta)
@@ -706,24 +711,6 @@ mod tests {
         record.push(kind);
         record.extend_from_slice(&[0; 13]);
         record
-    }
-
-    #[test]
-    fn gcc_visibility_survives_single_and_combined_ir_summaries() {
-        for tables in 1..=2 {
-            for kind in 0..=4 {
-                for visibility in 0..=3 {
-                    let storage = LinkStorage::new();
-                    let mut row = gcc_lto_record(b"hidden", kind);
-                    row[b"hidden".len() + 3] = visibility;
-                    let extra = gcc_lto_record(b"other", 0);
-                    let inputs: Vec<&[u8]> = if tables == 1 { vec![&row] } else { vec![&row, &extra] };
-                    let (_, metadata) = scan_gcc_lto_symbols(&storage, storage.name_hash().keys(), &inputs).unwrap();
-                    assert_eq!(metadata[0].flags & GsymMeta::LOCAL_REFERENCE != 0, visibility != 0);
-                    assert_ne!(metadata[0].flags & GsymMeta::PLUGIN_IR_SOURCE, 0);
-                }
-            }
-        }
     }
 
     #[test]

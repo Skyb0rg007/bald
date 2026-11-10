@@ -8,6 +8,7 @@ description.workspace = true
 edition.workspace = true
 
 [dependencies]
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-script = { path = "../bald-input-script" }
 bald-elf-replace-index = { path = "../bald-elf-replace-index" }
 bald-input-types = { path = "../bald-input-types" }

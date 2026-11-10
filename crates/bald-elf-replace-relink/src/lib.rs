@@ -52,17 +52,19 @@ fn state_path(cache: &std::path::Path) -> std::path::PathBuf {
 }
 /// The state the last re-placing patch left, if it describes this cache's
 /// output.
-fn load_state(cache: CacheRead<'_>) -> Option<State> {
-    let loaded = cache.loaded()?;
-    let bytes = std::fs::read(state_path(cache.cache_path()?)).ok()?;
-    State::decode(&bytes).filter(|state| state.generation == loaded.generation && state.output_size == loaded.out_size)
+fn load_state(cache: CacheRead<'_>) -> Result<Option<State>, String> {
+    cache
+        .loaded()
+        .zip(cache.cache_path())
+        .map_or(Ok(None), |(loaded, path)| State::read_matching(&state_path(path), &loaded.generation, loaded.out_size))
 }
 /// Whether a re-placing patch changed the output since its full link: the
 /// in-place patch's records then describe another image.
 pub fn active(cache: CacheRead<'_>) -> bool {
-    let Some(loaded) = cache.loaded() else { return false };
-    let Some(path) = cache.cache_path() else { return false };
-    std::fs::read(state_path(path)).is_ok_and(|bytes| State::identifies(&bytes, &loaded.generation, loaded.out_size))
+    cache
+        .loaded()
+        .zip(cache.cache_path())
+        .is_some_and(|(loaded, path)| State::blocks_in_place(&state_path(path), &loaded.generation, loaded.out_size))
 }
 /// The relink's changed inputs, if the in-place patch declined in a way the
 /// re-placing patch may handle; else why not, when it is worth saying.
@@ -179,10 +181,7 @@ pub fn run(
     let read = cache.read();
     let loaded = read.loaded().ok_or("the cache is unreadable")?;
     let cache_path = read.cache_path().ok_or("no relink cache")?;
-    let state = load_state(read);
-    if state.is_none() && active(read) {
-        return Err("the previous re-placement state needs a full link".into());
-    }
+    let state = load_state(read)?;
     let remembered = if state.is_none() { verified::load(cache_path, loaded) } else { Vec::new() };
     if attempt.stats && !remembered.is_empty() {
         eprintln!("bald: archive member proofs: {} retained hashes", remembered.len());
@@ -262,19 +261,21 @@ pub fn run(
     let parsed = bald_elf_replace_image::Image::parse(image)?;
     let named = changed.len();
     // Before the unchanged inputs are read: a full link is the answer.
+    let grows = attempt.exports.as_ref().is_some_and(|policy| policy.grows);
+    let mut exported = rustc_hash::FxHashSet::default();
     if let Some(policy) = &attempt.exports {
-        policy.unchanged(&parsed, &changed)?;
+        exported.extend(policy.added(&parsed, &changed)?);
     }
     let hidden = visibility
         .prove(&parsed, &shelf, keys, &|name| attempt.exports.as_ref().is_some_and(|p| p.exports(name, true)))?;
-    let (changed, mut unused) = complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables)?;
+    let (changed, mut unused) = complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables, grows)?;
     bald_elf_replace_imports::defined(&hidden, &changed)?;
     bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
     let bounds_unused =
         complete::transitions(&parsed, &changed, &shelf, &tables, state.as_ref().map(|s| s.bounds_unused))?;
     unused.retain(|name| !attempt.required.contains(name));
     if let Some(policy) = attempt.exports.as_ref().filter(|_| changed.len() > named) {
-        policy.unchanged(&parsed, &changed[named..])?;
+        exported.extend(policy.added(&parsed, &changed[named..])?);
     }
     timer.phase("replace-scan");
     if attempt.stats {
@@ -290,9 +291,11 @@ pub fn run(
     if attempt.lld {
         ctf::unchanged(&parsed.elf, loaded, &changed)?;
     }
+    let (gc, exports) = (attempt.gc, grows.then_some(exported));
     let options =
-        Options { gc: attempt.gc, relax: attempt.relax, lld: attempt.lld, dead_reloc: &attempt.dead_reloc, unused };
+        Options { gc, relax: attempt.relax, lld: attempt.lld, dead_reloc: &attempt.dead_reloc, unused, exports };
     let mut patched = bald_elf_replace::patch(&parsed, state.clone(), &changed, &options, loaded.generation)?;
+    shelf.none_wanted(&patched.unexported)?;
     if !attempt.lld {
         let ctf_inputs: Vec<_> = changed.iter().map(|input| (input.key.as_str(), input.object.elf.data)).collect();
         bald_elf_ctf::relink::replace(context, &parsed.elf, &ctf_inputs, &mut patched)

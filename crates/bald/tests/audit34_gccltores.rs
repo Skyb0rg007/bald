@@ -284,8 +284,7 @@ fn gnu_gcc_lto_common_upgrade_member_references_bind_to_a_later_library() {
     case.gcc(&["-O2", "-c", "ane.c", "n1.c", "main.c"]);
     case.ar("libE.a", &["aie.o", "ane.o"]);
     let out = case.link_and_run("prog", &["i2.o", "main.o", "libE.a", "i1.o", "n1.o", "libd.so"]);
-    let values: Vec<&str> = out.lines().collect();
-    assert_eq!(values.get(..2), Some(&["33", "33"][..]), "s0 must come from libd.so (GNU ld 2.44: 33, 33, 0): {out}");
+    assert_eq!(out, "33\n33\n0\n", "late COMMON upgrades must preserve GNU's complete resolution output");
 }
 
 /// Severity: build break (category D: GNU ld 2.44 and 2.42 link it and the
@@ -369,6 +368,13 @@ fn gnu_gcc_lto_ir_strong_then_native_weak_reference_does_not_keep_an_as_needed_l
     case.gcc(&["-O2", "-flto", "-c", "i2.c", "ai.c"]);
     case.gcc(&["-O2", "-c", "n1.c", "m.c"]);
     case.ar("libA.a", &["ai.o"]);
+    case.gcc(&["-O2", "-c", "ai.c", "-o", "ai_native.o"]);
+    case.ar("libN.a", &["ai_native.o"]);
     let out = case.link_and_run("prog", &["i2.o", "n1.o", "-Wl,--as-needed", "libd.so", "m.o", "libA.a"]);
     assert_eq!(out, "5 -1\n", "libd.so must not be needed (GNU ld 2.44 and 2.42: `5 -1`)");
+    let native = case.link_and_run("native_provider", &["i2.o", "n1.o", "-Wl,--as-needed", "libd.so", "m.o", "libN.a"]);
+    let weak_first = case.link_and_run("weak_first", &["n1.o", "i2.o", "-Wl,--as-needed", "libd.so", "m.o", "libA.a"]);
+    let ir_only = case.link_and_run("ir_only", &["i2.o", "-Wl,--as-needed", "libd.so", "m.o", "libA.a"]);
+    assert_eq!(native, "5 42\n", "a native fallback preserves the original IR dependency flag");
+    assert_eq!((weak_first.as_str(), ir_only.as_str()), ("0 42\n", "0 42\n"));
 }

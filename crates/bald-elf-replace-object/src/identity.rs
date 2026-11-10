@@ -43,13 +43,13 @@ fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
             // These are original bytes: TLS calls removed by relaxation
             // still have source relocations and cannot capture a local PC.
             let source_relocations = object.relocations_of(source);
-            if bald_code_addresses::x86(
-                bytes,
-                true,
-                bald_code_addresses::relocation_sites(source_relocations.iter().map(|r| r.offset as usize)),
-            ) {
+            // The section moves whole: what it computes of its own
+            // addresses matters where it names an entry left behind.
+            let sites = bald_code_addresses::relocation_sites(source_relocations.iter().map(|r| r.offset as usize));
+            let Some(named) = bald_code_addresses::x86_64_references(bytes, sites) else {
                 return Err("a moved entry has an implicit code address".into());
-            }
+            };
+            entries.extend(named.into_iter().map(|target| (source, target as u64)));
         }
     }
     Ok(entries)

@@ -1,6 +1,18 @@
 //! What a re-placing patch leaves for the next one (`<cache>.elf-replace`):
 //! its segments, the tables it moved, and where each object it re-placed is.
 
+/// The debug sections whose old contributions a patch empties: the state
+/// records where each object's are.
+pub const EMPTIED: [&[u8]; 7] = [
+    b".debug_info",
+    b".debug_aranges",
+    b".debug_frame",
+    b".debug_gnu_pubnames",
+    b".debug_gnu_pubtypes",
+    b".debug_pubnames",
+    b".debug_pubtypes",
+];
+
 /// A patch segment: where it loads, where its bytes are, how much of it
 /// patches use.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +85,10 @@ pub struct State {
     pub eh_frame: Area,
     pub eh_frame_hdr: Area,
     pub rela_dyn: Area,
+    /// Room in `rodata` for `.dynsym`, `.dynstr`, `.gnu.hash` and
+    /// `.gnu.version`, which move there (`used` is then not zero) once a
+    /// patch changes what the image exports.
+    pub dynamic: [Area; 4],
     /// Non-loaded tables moved to the end of the file.
     pub regions: Vec<Region>,
     /// The full link's `.symtab` (offset, size, first global) and `.strtab`
@@ -86,6 +102,8 @@ pub struct State {
     /// (`_end`, `_edata` and the like), as of the patch that left this
     /// state: the next one need not read every input's symbols to tell.
     pub bounds_unused: bool,
+    /// A prior patch let a pinned definition cross object ownership.
+    pub shared_ownership: bool,
     pub objects: Vec<Object>,
     /// Archive members a patch found to hold the bytes the image has, by
     /// key, with a hash of those bytes: rustc rewrites an rlib whole.
@@ -127,7 +145,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x09";
+const MAGIC: &[u8; 8] = b"BALDERP\x0a";
 
 struct Writer(Vec<u8>);
 
@@ -171,18 +189,48 @@ impl<'a> Reader<'a> {
 }
 
 impl State {
-    /// A state of any version marks this output as already re-placed. An old
-    /// or malformed body must never make the in-place path treat it as pristine.
+    /// Recognize an output's state header without accepting its format version.
     pub fn identifies(bytes: &[u8], generation: &[u8; 16], output_size: u64) -> bool {
-        bytes.get(..7) == Some(b"BALDERP")
+        bytes.starts_with(&MAGIC[..7])
             && bytes.get(8..24) == Some(generation.as_slice())
             && bytes.get(24..32) == Some(output_size.to_le_bytes().as_slice())
+    }
+    /// A bounded header probe excludes owned or unreadable state from in-place edits.
+    pub fn blocks_in_place(path: &std::path::Path, generation: &[u8; 16], output_size: u64) -> bool {
+        use std::io::Read as _;
+        let mut header = [0; 32];
+        match std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut header)) {
+            Ok(()) => !header.starts_with(&MAGIC[..7]) || Self::identifies(&header, generation, output_size),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+    /// Ignore unrelated state; a matching old or malformed body requires a full link.
+    pub fn read_matching(
+        path: &std::path::Path,
+        generation: &[u8; 16],
+        output_size: u64,
+    ) -> Result<Option<Self>, String> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("the re-placement state is unreadable".into()),
+        };
+        if bytes.len() < 32 || !bytes.starts_with(&MAGIC[..7]) {
+            return Err("the re-placement state header is unreadable".into());
+        }
+        if !Self::identifies(&bytes, generation, output_size) {
+            return Ok(None);
+        }
+        Self::decode(&bytes)
+            .map(Some)
+            .ok_or_else(|| "the matching re-placement state has an old or unreadable format".into())
     }
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer(MAGIC.to_vec());
         w.0.extend_from_slice(&self.generation);
         w.u64(self.output_size);
-        for area in [self.code, self.rodata, self.data, self.eh_frame, self.eh_frame_hdr, self.rela_dyn] {
+        let fixed = [self.code, self.rodata, self.data, self.eh_frame, self.eh_frame_hdr, self.rela_dyn];
+        for area in fixed.into_iter().chain(self.dynamic) {
             w.area(area);
         }
         for value in self.original_symbols {
@@ -190,6 +238,7 @@ impl State {
         }
         w.u64(self.empty_abbreviations.unwrap_or(u64::MAX));
         w.u64(u64::from(self.bounds_unused));
+        w.u64(u64::from(self.shared_ownership));
         w.u64(self.regions.len() as u64);
         for region in &self.regions {
             w.bytes(&region.name);
@@ -267,9 +316,11 @@ impl State {
             eh_frame: r.area()?,
             eh_frame_hdr: r.area()?,
             rela_dyn: r.area()?,
+            dynamic: [r.area()?, r.area()?, r.area()?, r.area()?],
             original_symbols: [r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u64()?],
             empty_abbreviations: Some(r.u64()?).filter(|&at| at != u64::MAX),
             bounds_unused: r.u64()? == 1,
+            shared_ownership: r.u64()? == 1,
             ..State::default()
         };
         for _ in 0..r.count()? {
@@ -336,6 +387,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn matching_legacy_and_unreadable_states_require_a_full_link() {
+        let state = State { generation: [17; 16], output_size: 12345, ..State::default() };
+        let directory = std::env::temp_dir().join(format!(
+            "bald-replace-state-admission-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("state");
+        let load = || State::read_matching(&path, &state.generation, state.output_size);
+        let blocked = || State::blocks_in_place(&path, &state.generation, state.output_size);
+        assert_eq!(load(), Ok(None));
+        assert!(!blocked());
+        let current = state.encode();
+        std::fs::write(&path, &current).unwrap();
+        assert!(blocked());
+        assert_eq!(load(), Ok(Some(state.clone())));
+        let mut legacy = current.clone();
+        legacy[7] = 9;
+        let mut trailing = current.clone();
+        trailing.push(0);
+        for bytes in [legacy, current[..32].to_vec(), trailing] {
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(State::identifies(&bytes, &state.generation, state.output_size));
+            assert!(blocked());
+            assert!(load().is_err());
+            assert!(!State::blocks_in_place(&path, &[18; 16], state.output_size));
+            assert_eq!(State::read_matching(&path, &[18; 16], state.output_size), Ok(None));
+            assert!(!State::blocks_in_place(&path, &state.generation, state.output_size + 1));
+        }
+        for bytes in [b"short".to_vec(), vec![0; 32]] {
+            std::fs::write(&path, bytes).unwrap();
+            assert!(blocked());
+            assert!(load().is_err());
+        }
+        assert!(State::blocks_in_place(&directory, &state.generation, state.output_size));
+        assert!(State::read_matching(&directory, &state.generation, state.output_size).is_err());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn states_round_trip() {
         let state = State {
             generation: [7; 16],
@@ -362,24 +454,16 @@ mod tests {
                 present: Some(vec![(3, 0x9000)]),
             }],
             empty_abbreviations: Some(8),
+            dynamic: [Area { vaddr: 0x100, offset: 0x200, used: 0x10, capacity: 0x100 }; 4],
             bounds_unused: true,
+            shared_ownership: true,
             unchanged: vec![("lib.rlib(a.o)".into(), 9)],
             ..State::default()
         };
-        let mut bytes = state.encode();
-        assert!(State::identifies(&bytes, &state.generation, state.output_size));
-        assert!(!State::identifies(&bytes, &[1; 16], state.output_size));
-        assert!(!State::identifies(&bytes, &state.generation, state.output_size + 1));
-        for version in [3, 8] {
-            bytes[7] = version;
-            assert!(State::identifies(&bytes, &state.generation, state.output_size));
-            assert_eq!(State::decode(&bytes), None);
-        }
-        bytes[7] = 9;
-        assert!(State::identifies(&bytes[..32], &state.generation, state.output_size));
-        assert_eq!(State::decode(&bytes[..32]), None);
-        assert!(!State::identifies(&bytes[..31], &state.generation, state.output_size));
-        assert_eq!(State::decode(&bytes), Some(state));
+        let mut previous = state.encode();
+        previous[7] = 9;
+        assert!(State::decode(&previous).is_none());
+        assert_eq!(State::decode(&state.encode()), Some(state));
         assert_eq!(State::decode(b"BALDERP\x03"), None);
     }
 }

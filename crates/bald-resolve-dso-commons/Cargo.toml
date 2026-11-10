@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lto-abi = { path = "../bald-lto-abi" }
 bald-resolve-tls = { path = "../bald-resolve-tls" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 rayon.workspace = true

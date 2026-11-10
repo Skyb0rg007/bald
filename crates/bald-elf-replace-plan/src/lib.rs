@@ -40,6 +40,35 @@ impl Old {
         if self.present.is_some() { &[] } else { &self.ranges }
     }
 }
+/// Where a changed object's one section of initializer-array `kind` goes:
+/// the place its one old contribution of that size has in the image's
+/// array, whose order is the link's. Returns the address and the section.
+fn array_slot(image: &Image<'_>, object: &Object<'_>, old: &Old, kind: u32) -> Option<(u64, usize)> {
+    use bald_elf_types::{SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY};
+    if !matches!(kind, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY) {
+        return None;
+    }
+    let mut arrays = image.elf.sections.iter().filter(|s| s.kind == kind);
+    let (array, None) = (arrays.next()?, arrays.next()) else {
+        return None;
+    };
+    let within = |&&(at, size, _): &&(u64, u64, bool)| {
+        size != 0 && at < array.addr.saturating_add(array.size) && array.addr < at.saturating_add(size)
+    };
+    let mut slots = old.replaced().iter().filter(within);
+    let (&(at, size, _), None) = (slots.next()?, slots.next()) else {
+        return None;
+    };
+    let mut own = (0..object.elf.sections.len()).filter(|&i| object.elf.sections[i].kind == kind);
+    let (section, None) = (own.next()?, own.next()) else {
+        return None;
+    };
+    let fits = object.elf.sections[section].size == size
+        && array.addr <= at
+        && at + size <= array.addr + array.size
+        && at % object.elf.sections[section].align.max(1) == 0;
+    fits.then_some((at, section))
+}
 /// The ranges a patch rewrites of `objects`; with `code`, only code.
 pub fn replaced(objects: &[(&Object<'_>, &Old)], code: bool) -> Spans {
     Spans::new(
@@ -76,6 +105,10 @@ pub struct Options {
     pub pie: bool,
     pub relax: bool,
     pub lld: bool,
+    /// When the patch rebuilds the dynamic symbol table for the names the
+    /// changed objects define more or fewer: the ones it adds, which section
+    /// GC keeps as it keeps every export.
+    pub exports: Option<FxHashSet<Vec<u8>>>,
     /// Globals the changed objects may stop defining: nothing else uses them.
     pub unused: FxHashSet<Vec<u8>>,
 }
@@ -96,8 +129,12 @@ pub enum Slot {
     Address(u64),
     Absolute(u64),
     Import(u32),
+    /// A thread-local import's offset from the thread pointer.
+    ThreadImport(u32),
 }
 pub struct Plan {
+    /// A pinned name changed objects: later edits must prove storage ownership.
+    pub shared_ownership: bool,
     pub objects: Vec<Laid>,
     /// `jmp rel32`s at pinned addresses whose functions moved: (at, to).
     pub thunks: Vec<(u64, u64)>,
@@ -143,6 +180,7 @@ pub fn plan(
                     || name.starts_with(b".fini")
                     || section.kind == SHT_NOTE;
                 if (ordered || identifier)
+                    && array_slot(image, object, old, section.kind).is_none()
                     && old.replaced().iter().any(|&(at, size, _)| {
                         size != 0
                             && at < section.addr.saturating_add(section.size)
@@ -178,7 +216,7 @@ pub fn plan(
     let exports = image.exports(&names);
     // Changed exported names require a full dynamic-symbol rebuild.
     for (object, old) in objects {
-        if !old.globals.keys().any(|name| exports.contains(name)) {
+        if options.exports.is_some() || !old.globals.keys().any(|name| exports.contains(name)) {
             continue;
         }
         let new = (object.symbols.iter().enumerate()).find(|(i, symbol)| {
@@ -241,6 +279,7 @@ pub fn plan(
         }
     }
     let mut plan = Plan {
+        shared_ownership: false,
         objects: Vec::new(),
         thunks: Vec::new(),
         stubs: Vec::new(),
@@ -270,6 +309,11 @@ pub fn plan(
         plan.objects.push(laid);
     }
     resolve::resolve(image, objects, &image_globals, &imports, areas, options, &mut plan)?;
+    plan.shared_ownership = plan
+        .defined
+        .iter()
+        .enumerate()
+        .any(|(k, names)| names.keys().any(|name| owner.get(name.as_slice()).is_some_and(|&before| before != k)));
     // What the new layout no longer uses of the old one.
     for (_, old) in objects {
         for &(start, size, executable) in old.replaced() {
@@ -447,12 +491,17 @@ fn liveness(
 ) -> Result<Vec<Live>, String> {
     let mut roots: Vec<Vec<usize>> = Vec::with_capacity(objects.len());
     for (k, (object, old)) in objects.iter().enumerate() {
+        let mut exported = vec![false; object.elf.sections.len()];
+        for (name, &(section, _, _, _)) in &definitions[k].defined {
+            exported[section] |= options.exports.as_ref().is_some_and(|added| added.contains(name));
+        }
         roots.push(
             (0..object.elf.sections.len())
                 .filter(|&i| !object.ignored_by_patch(i) && !discarded[k][i] && old.present.is_none())
                 .filter(|&i| {
                     !options.gc
                         || !definitions[k].pinned_in[i].is_empty()
+                        || exported[i]
                         || object.elf.sections[i].flags & SHF_GNU_RETAIN != 0
                         || object.ordered(i)
                         || {
@@ -553,6 +602,12 @@ fn lay_out(
         let identifier = !name.is_empty()
             && (name[0].is_ascii_alphabetic() || name[0] == b'_')
             && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
+        // An array of initializers keeps its place among the others'.
+        if let Some((at, _)) = array_slot(image, object, old, section.kind).filter(|&(_, section)| section == i) {
+            address[i] = Some(at);
+            reused.push((at, section.size));
+            continue;
+        }
         if object.ordered(i) || identifier {
             return Err(format!(
                 "{} is ordered by its place in the image",

@@ -10,8 +10,16 @@ pub fn pad<'link>(storage: &'link LinkStorage, bin: &mut Bin<'link>, starts: &[(
     let mut padding = Vec::new();
     for (name, address) in starts {
         for (index, section) in bin.outsecs.secs.iter_mut().enumerate() {
-            if section.name.as_ref() != name.as_bytes() || section.size == 0 || section.backend_metadata.produced() {
+            if section.name.as_ref() != name.as_bytes() || section.backend_metadata.produced() {
                 continue;
+            }
+            if section.size == 0 {
+                // GNU drops the empty output, but its marker symbols keep
+                // the requested VMA and any input-alignment padding below.
+                if section.inputs.unique() {
+                    continue;
+                }
+                section.addr = *address;
             }
             let aligned = checked_align_up_pow2(*address, section.align.max(1))
                 .ok_or_else(|| anyhow::anyhow!("section input alignment overflows address space"))?;

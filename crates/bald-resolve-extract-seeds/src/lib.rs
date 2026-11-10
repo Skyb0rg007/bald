@@ -85,6 +85,7 @@ pub struct FileSeed<'link, 'table> {
     /// Native reference, COMMON or definition facts for `DemandScan` names.
     pub demand_hits: Vec<(usize, DemandKind)>,
 }
+
 pub fn collect_eager_seeds<'link, 'table, T, R>(
     name_hash_keys: &NameHashKeys,
     files: &[T],
@@ -292,12 +293,14 @@ where
     }
     seeds
 }
+
 /// Commons read after their name's first archive provider. GNU ld still
 /// upgrades one to a member's definition when it scans an archive whose
 /// member defines the name strongly again after the common: the same
 /// archive repeated, a later one, or its group's rescan (a group's inputs
 /// share one rank). A weak definition never replaces a common there.
-/// Otherwise the common shadows the provider. Rare, so one pass over the members decides them all.
+/// Otherwise the common shadows the provider. Rare, so one pass over the
+/// members decides them all.
 #[cold]
 fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
     name_hash_keys: &NameHashKeys,
@@ -358,13 +361,15 @@ fn settle_late_commons<'link, 'table, T: ExtractionInput<'link>>(
         }
     }
 }
+
 /// A late common (input, rank, entry, name, upgrade) and the first rescan
 /// that upgrades it, with the member it extracts.
 type LateCommon<'link, 'table> = (usize, u32, EntryRef<'table>, &'link [u8], Option<((u8, u32, usize), usize)>);
 
 /// Drop the upgrade of a late common where an object read before the rescan
 /// defines the name strongly: GNU ld then finds it defined, not common, and
-/// extracts nothing. Such an object defines the name after its first provider, so it is among the inputs' shadows.
+/// extracts nothing. Such an object defines the name after its first
+/// provider, so it is among the inputs' shadows.
 #[cold]
 fn drop_overridden_upgrades<'link, 'table, T: ExtractionInput<'link>>(
     files: &[T],
@@ -400,6 +405,7 @@ fn drop_overridden_upgrades<'link, 'table, T: ExtractionInput<'link>>(
         }
     }
 }
+
 /// Whether an object or LTO input defines `name` strongly (not as a common).
 fn defines_strongly<'link, T: ExtractionInput<'link>>(file: &T, name: &[u8]) -> bool {
     match file.extraction_view() {
@@ -418,10 +424,12 @@ fn defines_strongly<'link, T: ExtractionInput<'link>>(file: &T, name: &[u8]) -> 
         ExtractionView::Dso(_) => false,
     }
 }
+
 /// When GNU ld's scan next reads the archive member at input `member`,
 /// ranked `rank` and read until `until`, after the common at input `file`
 /// ranked `common`: in its group's next pass, or at the later rank where
-/// its archive is read (again). `None` if it never does. Earlier compares less.
+/// its archive is read (again). `None` if it never does. Earlier compares
+/// less.
 fn rescan(member: usize, (rank, until): (u32, u32), (file, common): (usize, u32)) -> Option<(u8, u32, usize)> {
     if common == 0 {
         None
@@ -433,6 +441,7 @@ fn rescan(member: usize, (rank, until): (u32, u32), (file, common): (usize, u32)
         (until > common).then_some((2, until, member))
     }
 }
+
 #[expect(
     clippy::too_many_arguments,
     reason = "object scanning keeps position, hash, rename, and reporting inputs explicit"
@@ -493,6 +502,7 @@ fn collect_object_seed<'link, 'table, const SPARC: bool, R>(
         record_object_hit::<SPARC>(lazy, file_index, symbol, name, target, want_why, seed);
     }
 }
+
 /// A default-version definition (`foo@@V`, as `.symver` leaves it) also
 /// defines plain `foo`, as in GNU ld and lld: an object defining it does not
 /// extract an archive's `foo` for its own or another input's reference.
@@ -520,11 +530,13 @@ fn define_default_versions<'table>(
         define(lazy, file_index, target, state, seed);
     }
 }
+
 /// A reference from the shared library at position `file`.
 fn dso_reference<'table>(lazy: &'table LazyTable, target: EntryRef<'table>, file: usize) -> QueueEntry<'table> {
     let entry = QueueEntry::reference_from(lazy, target, file);
     QueueEntry { blocked: lazy.order().blocks_from_dso(entry.target(), file), ..entry }
 }
+
 #[inline(always)]
 fn record_object_hit<'link, 'table, const SPARC: bool>(
     lazy: &'table LazyTable,
@@ -540,7 +552,8 @@ fn record_object_hit<'link, 'table, const SPARC: bool>(
     }
     if symbol.is_undef() {
         if symbol.binding() != STB_WEAK {
-            // Only a definition in the output satisfies a reference with a non-default visibility.
+            // Only a definition in the output satisfies a reference with a
+            // non-default visibility.
             seed.queue.push(QueueEntry {
                 local: symbol.st_other & 3 != 0,
                 ..QueueEntry::reference_from(lazy, target, file_index)
@@ -558,6 +571,7 @@ fn record_object_hit<'link, 'table, const SPARC: bool>(
         define(lazy, file_index, target, state, seed);
     }
 }
+
 fn weak_reference<'table>(lazy: &LazyTable, file: usize, target: EntryRef<'table>, seed: &mut FileSeed<'_, 'table>) {
     if seed.track_weak
         && if lazy.order().is_lld() {
@@ -569,6 +583,7 @@ fn weak_reference<'table>(lazy: &LazyTable, file: usize, target: EntryRef<'table
         seed.weak_undefined.push(target);
     }
 }
+
 /// An object's definition of a name an archive provides. One that follows
 /// the first provider acts as a later shared library's does (a shadow):
 /// GNU ld and lld still extract the member for a reference
@@ -592,6 +607,7 @@ fn define<'table>(
         seed.shadows.push(target);
     }
 }
+
 /// COMMON upgrades accept native strong definitions or GNU plugin IR definitions.
 /// An earlier archive is eligible only if GNU scans it again after this input.
 #[inline(always)]
@@ -609,6 +625,7 @@ fn common<'link, 'table>(
     }
     upgrade_common(lazy, target, None, name, want_why, seed);
 }
+
 #[inline(always)]
 fn upgrade_common<'link, 'table>(
     lazy: &'table LazyTable,
@@ -631,6 +648,7 @@ fn upgrade_common<'link, 'table>(
         seed.names.push(name);
     }
 }
+
 #[expect(
     clippy::too_many_arguments,
     reason = "summary scanning keeps independent hash, rename, and reporting inputs explicit"

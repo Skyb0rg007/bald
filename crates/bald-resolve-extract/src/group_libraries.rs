@@ -1,4 +1,3 @@
-//! Conditional DSO events are published only at the group pass that keeps them.
 use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
 use bald_resolve_extract_chosen::Chosen;
@@ -71,7 +70,6 @@ impl Libraries {
         };
         let mut changed = false;
         let last_pass = visits.iter().map(|visit| visit.group_pass().1).max().unwrap_or(0) + 1;
-        // Publish first reads across the whole group before considering its rescan.
         for pass in 0..=last_pass {
             for (input, file) in files.iter().enumerate() {
                 if self.passes[input].is_some() || !file.grouped() {

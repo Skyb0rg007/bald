@@ -130,5 +130,6 @@ fn macho_flat_namespace_patch_restores_a_strong_load_after_the_last_dead_weak_re
     if let Some(reference) = reference {
         assert_eq!(reference, fresh, "ld64.lld 23 agrees with bald's full link");
     }
+    assert!(stats.contains("patch-link") || stats.contains("patch-plain"), "safe flat edit should patch: {stats}");
     assert_eq!(patched, fresh, "patched libp load command weak={patched}, fresh weak={fresh}: {stats}");
 }

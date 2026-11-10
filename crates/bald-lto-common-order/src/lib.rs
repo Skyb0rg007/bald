@@ -1,0 +1,231 @@
+//! Sparse original GNU COMMON/weak history across plugin code generation.
+use bald_dynamic::SharedObject;
+use bald_input_types::RawInput;
+use bald_lto_abi::{CommonBinding, CommonProvider, LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
+use bald_lto_resolution::{ClaimedFile, NativeSymbols, RANK_COMMON, RANK_STRONG, Winner, lookup_name};
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Deferred DSOs preserve IR visibility; only an earlier COMMON binds their initialized data.
+#[cold]
+pub fn preserve_definitions<'link: 'names, 'names>(
+    inputs: &[RawInput<'link>],
+    positions: &[usize],
+    claimed: &[ClaimedFile<'_>],
+    native: &mut NativeSymbols<'names>,
+) {
+    let chronology = !native.common_history.is_empty();
+    let libraries: Vec<_> = inputs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, input)| match input {
+            RawInput::Dso(dso) if !dso.defs.is_empty() && (dso.as_needed || chronology) => {
+                Some((positions[index], &**dso))
+            }
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
+        })
+        .collect();
+    if libraries.is_empty() {
+        return;
+    }
+    if !libraries.iter().any(|(_, dso)| dso.as_needed) {
+        settle(&libraries, claimed, native);
+        return;
+    }
+    let mut retained = FxHashSet::default();
+    for (file, symbol) in claimed
+        .iter()
+        .flat_map(|file| file.symbols.iter().map(move |symbol| (file.position.index, symbol)))
+        .filter(|(_, symbol)| {
+            matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) && !matches!(symbol.visibility, 1 | 2)
+        })
+    {
+        if native.references.contains(symbol.name.as_slice()) {
+            continue;
+        }
+        for &(library, definitions) in &libraries {
+            if !definitions.as_needed {
+                continue;
+            }
+            if let Some((&name, definition)) = definitions.defs.get_key_value(symbol.name.as_slice()) {
+                if !native.lld
+                    && symbol.kind == LDPK_COMMON
+                    && file < library
+                    && definitions.displaces_common(definition)
+                {
+                    native.dynamic_commons.insert(name);
+                }
+                retained.insert(name);
+                break;
+            }
+        }
+    }
+    if !retained.is_empty() {
+        for symbol in claimed.iter().flat_map(|file| &file.symbols).filter(|symbol| matches!(symbol.visibility, 1 | 2))
+        {
+            retained.remove(symbol.name.as_slice());
+        }
+        native.dynamic.extend(retained);
+    }
+    settle(&libraries, claimed, native);
+}
+
+/// Prime only names already present in the retained DSO table, before the
+/// existing native-symbol pass. Ordinary IR/native links allocate no history.
+pub fn prepare(claimed: &[ClaimedFile<'_>], native: &mut NativeSymbols<'_>) {
+    if native.lld || native.dynamic.is_empty() {
+        return;
+    }
+    for symbol in claimed.iter().filter(|file| !file.probed && !file.excluded).flat_map(|file| &file.symbols) {
+        if matches!(symbol.kind, LDPK_COMMON | LDPK_WEAKDEF)
+            && symbol.visibility == 0
+            && !symbol.has_comdat
+            && let Some(&name) = native.dynamic.get(lookup_name(&symbol.name, false))
+        {
+            native.common_history.entry(name).or_default();
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Source {
+    Native(usize),
+    Ir(usize, usize),
+}
+#[derive(Clone, Copy)]
+enum Event {
+    Weak(Source),
+    Common(Source, u64),
+    Shared(usize),
+}
+#[derive(Clone, Copy)]
+enum State {
+    Empty,
+    Weak(Source),
+    Common(Source, u64),
+    Shared(usize),
+}
+
+fn settle<'link: 'names, 'names>(
+    libraries: &[(usize, &SharedObject<'link>)],
+    claimed: &[ClaimedFile<'_>],
+    native: &mut NativeSymbols<'names>,
+) {
+    let histories = std::mem::take(&mut native.common_history);
+    if histories.is_empty() {
+        return;
+    }
+    let mut ignored = FxHashSet::default();
+    let mut events: FxHashMap<_, Vec<(usize, Event)>> = histories
+        .into_iter()
+        .map(|(name, definitions)| {
+            let mut rows = Vec::with_capacity(definitions.len() + 2);
+            for definition in definitions {
+                if definition.rank == RANK_STRONG || definition.local || definition.position.extracted != 0 {
+                    ignored.insert(name);
+                }
+                let source = Source::Native(definition.file.as_ptr() as usize);
+                let event = if definition.rank == RANK_COMMON { Event::Common(source, 0) } else { Event::Weak(source) };
+                rows.push((definition.position.index, event));
+            }
+            (name, rows)
+        })
+        .collect();
+    for (claim, file) in claimed.iter().enumerate().filter(|(_, file)| !file.probed) {
+        for (index, symbol) in file.symbols.iter().enumerate() {
+            let name = lookup_name(&symbol.name, false);
+            let Some(rows) = events.get_mut(name) else { continue };
+            if file.excluded
+                || symbol.visibility != 0
+                || symbol.has_comdat
+                || file.position.extracted != 0
+                || symbol.kind == LDPK_DEF
+            {
+                ignored.insert(name);
+            }
+            let source = Source::Ir(claim, index);
+            if symbol.kind == LDPK_COMMON {
+                rows.push((file.position.index, Event::Common(source, symbol.size)));
+            } else if symbol.kind == LDPK_WEAKDEF {
+                rows.push((file.position.index, Event::Weak(source)));
+            }
+        }
+    }
+    for (name, mut rows) in events {
+        if ignored.contains(name)
+            || native.local_references.contains(name)
+            || !rows.iter().any(|(_, event)| matches!(event, Event::Common(..)))
+        {
+            continue;
+        }
+        for (library, &(position, dso)) in libraries.iter().enumerate() {
+            if !dso.as_needed && dso.definition(name).is_some() {
+                rows.push((position, Event::Shared(library)));
+            }
+        }
+        rows.sort_by_key(|&(position, _)| position);
+        let Some(state) = replay(name, &rows, libraries) else { continue };
+        let (winner, provider) = match state {
+            State::Empty => continue,
+            State::Common(source, _) => (winner(source), CommonProvider::Common),
+            State::Weak(source) => (
+                winner(source),
+                match source {
+                    Source::Ir(..) => CommonProvider::IrWeak,
+                    Source::Native(file) => CommonProvider::NativeWeak { file },
+                },
+            ),
+            State::Shared(library) => {
+                (Winner::Dynamic, CommonProvider::Dynamic { library: libraries[library].1.name.clone() })
+            }
+        };
+        native.common_winners.insert(name, winner);
+        native.common_bindings.push(CommonBinding { name: name.to_vec(), provider });
+    }
+}
+
+fn winner(source: Source) -> Winner {
+    match source {
+        Source::Native(_) => Winner::Native,
+        Source::Ir(claim, index) => Winner::Ir(claim, index),
+    }
+}
+
+fn replay(name: &[u8], rows: &[(usize, Event)], libraries: &[(usize, &SharedObject<'_>)]) -> Option<State> {
+    let mut state = State::Empty;
+    for &(_, event) in rows {
+        state = match (state, event) {
+            (State::Empty | State::Shared(_), Event::Weak(source)) => State::Weak(source),
+            (State::Weak(_), Event::Weak(_)) | (State::Common(..), Event::Weak(_)) => state,
+            (State::Common(source, size), Event::Common(next, next_size)) => {
+                let preferred =
+                    matches!(next, Source::Ir(..)) && (matches!(source, Source::Native(_)) || next_size > size);
+                State::Common(if preferred { next } else { source }, size.max(next_size))
+            }
+            (State::Empty | State::Weak(_), Event::Common(source, size)) => State::Common(source, size),
+            (State::Shared(library), Event::Common(..)) => {
+                let dso = libraries[library].1;
+                // A weak/BSS provider read before COMMON depends on native
+                // copy sites or storage enlargement. Keep the established
+                // native policy for those cases instead of guessing here.
+                if !dso.displaces_common(dso.definition(name)?) {
+                    return None;
+                }
+                state
+            }
+            (State::Empty, Event::Shared(library)) => State::Shared(library),
+            (State::Common(..), Event::Shared(library)) => {
+                let dso = libraries[library].1;
+                let symbol = dso.definition(name)?;
+                if dso.displaces_common(symbol) {
+                    State::Shared(library)
+                } else if dso.enlarges_common(symbol) {
+                    return None;
+                } else {
+                    state
+                }
+            }
+            (State::Weak(_) | State::Shared(_), Event::Shared(_)) => state,
+        };
+    }
+    Some(state)
+}

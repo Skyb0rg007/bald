@@ -7,7 +7,7 @@ use rustc_hash::FxHashMap;
 use std::cell::Cell;
 
 #[test]
-fn first_self_default_ignores_prior_pass_and_insert_source_facts() {
+fn first_layout_default_ignores_prior_pass_and_insert_source_facts() {
     let sections = Sections::default();
     let name = b"__stack_size";
     let id = AssignId::from_u32(7);
@@ -16,7 +16,12 @@ fn first_self_default_ignores_prior_pass_and_insert_source_facts() {
         Box::new(Expr::Sym("__stack_size".into())),
         Box::new(Expr::Num(0x2000)),
     );
-    for recorded in [false, true] {
+    for (recorded, assignment) in [
+        (false, name.as_slice()),
+        (true, name.as_slice()),
+        (false, b"__stack_reserve".as_slice()),
+        (true, b"__stack_reserve".as_slice()),
+    ] {
         let facts = vec![bald_script_early::Defined {
             kind: bald_script_early::FactKind::Defined,
             assignment: Some(id),
@@ -29,7 +34,7 @@ fn first_self_default_ignores_prior_pass_and_insert_source_facts() {
             let empty = FxHashMap::default();
             let mut env = LayoutEnv {
                 relocatable: false,
-                assignment: Some(name),
+                assignment: Some(assignment),
                 defined_at: Some((id, &facts)),
                 sc: &sections,
                 dot: 0,
@@ -61,6 +66,7 @@ fn first_self_default_ignores_prior_pass_and_insert_source_facts() {
             if recorded {
                 let input = FxHashMap::from_iter([(name.to_vec(), ObjSym::Abs(0x8000))]);
                 env.syms = &empty;
+                env.previous = None;
                 env.objsyms = &input;
                 assert!(env.defined(name));
                 assert_eq!(bald_script_expr::eval(&expression, &env).unwrap(), 0x8000);

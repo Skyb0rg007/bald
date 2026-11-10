@@ -79,14 +79,11 @@ pub fn seed_definitions(chosen: &mut Chosen<'_>, file_seeds: &[FileSeed<'_, '_>]
 pub fn read_definitions<'table>(
     lazy: &'table LazyTable,
     file_seeds: &[FileSeed<'_, 'table>],
-    shadows: &DsoShadows,
 ) -> Vec<ReadDefinition<'table>> {
     let mut definitions = Vec::new();
     for (input, seed) in file_seeds.iter().enumerate() {
         definitions.extend(seed.ordered_dso.iter().map(|event| event.read_at(input)));
-        // Retained DSOs precede references added by GNU's deferred COMMON rescan.
-        let retained = seed.codegen_shadows.iter().filter_map(|(entry, _)| shadows.is_active(input).then_some(entry));
-        for &entry in seed.shadows.iter().chain(retained) {
+        for &entry in &seed.shadows {
             definitions.push(ReadDefinition {
                 input,
                 symbol: 0,
@@ -110,7 +107,6 @@ pub fn read_definitions<'table>(
     definitions.sort_by_key(ReadDefinition::point);
     definitions
 }
-
 /// The references of --as-needed libraries, by library: GNU ld drops one
 /// nothing before it needs with its references, so they extract nothing
 /// until a drain shows that something does. A member extracted before the
@@ -242,6 +238,7 @@ pub fn apply_definitions(file_seeds: &[FileSeed<'_, '_>]) {
 pub fn queue_file_seeds<'link, 'table>(
     file_seeds: &[FileSeed<'link, 'table>],
     shadows: &DsoShadows,
+    commons: &bald_resolve_extract_shadows::commons::Commons,
     lazy: &LazyTable,
     want_why: bool,
     held: &[HeldReferences<'_, 'link, 'table>],
@@ -262,7 +259,10 @@ pub fn queue_file_seeds<'link, 'table>(
         for (symbol_index, entry) in file.queue.iter().enumerate() {
             // Script reads attached to this input boundary outlive a dropped DSO.
             let keep = (!held_library || entry.expression)
-                && keeps_seed(lazy, entry)
+                && (keeps_seed(lazy, entry)
+                    || entry.local
+                        && entry.entry.regular_state(lazy) == Definition::Common
+                        && commons.reopened(order, entry.entry.key(), order.read(file_index)))
                 && !shadows.hides(entry, file_index, order, !file.dso)
                 && !(file.dso
                     && !entry.expression

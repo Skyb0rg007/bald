@@ -306,8 +306,7 @@ pub struct GsymMeta {
 impl GsymMeta {
     /// The name spells a default version, `foo@@V`.
     pub const DEFAULT_VERSION: u32 = 1;
-    /// Definition without an input section.
-    /// Re-placing needs a full link for these symbol-table effects.
+    /// Replacing a definition without an input section requires a full link.
     pub const REPLACE_FULL_LINK: u32 = 256;
     #[inline]
     pub fn replace_flags(section: u32, other: u8) -> u32 {
@@ -342,8 +341,9 @@ impl GsymMeta {
     pub const NATIVE_PLUGIN_SUMMARY: u32 = 1 << 12;
     /// First global row marks a materialized native payload's original scan boundary.
     pub const NATIVE_PLUGIN_OBJECT: u32 = 1 << 13;
-    /// First archive-summary row: some name in the member's string table
-    /// holds `@`. Without it, no member definition is versioned.
+    /// First IR summary row: COMMON may require a modeled pre-codegen rescan.
+    pub const PLUGIN_HAS_COMMON: u32 = 1 << 14;
+    /// First archive-summary row: a member name holds `@`, so definitions may be versioned.
     pub const MEMBER_NAMES_HOLD_AT: u32 = 1 << 16;
 }
 /// Shared width of the name-route partitions used by resolution and COMDAT.
@@ -903,11 +903,10 @@ pub struct LtoUnit<'link> {
     pub archive_offset: Option<std::num::NonZeroU64>,
     /// The input's place in the archive scan, as `Origin::rank`.
     pub rank: u32,
+    /// Modeled native-member rescans retain their late reference boundary.
+    pub read_until: u32,
     pub data: &'link [u8],
-    /// Linker-visible IR symbol summary for archive reachability: GCC's
-    /// `.gnu.lto_.symtab`, or LLVM bitcode's IR symbol table. An unreadable
-    /// summary is `None`, which makes the early selection route fail closed
-    /// and offer every member to the plugin.
+    /// GCC or LLVM reachability summary; unreadable tables offer every member to the plugin.
     pub syms: Option<&'link [LazySym<'link>]>,
     pub meta: &'link [GsymMeta],
     /// An archive member outside --whole-archive, which — if no plugin

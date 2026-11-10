@@ -238,6 +238,24 @@ pub fn apply(
         // An executable's thread-locals are at fixed offsets from the
         // thread pointer: every access becomes local-exec, as a full link
         // relaxes it.
+        // A shared library's variable has no fixed offset: the access
+        // reads the one the loader puts in a GOT slot (initial-exec).
+        R_X86_64_GOTTPOFF if target.import.is_some() => {
+            let slot = target.got.ok_or("a thread-local import has no slot")? as i64;
+            write32(section, at, pc32(slot.wrapping_add(addend).wrapping_sub(place))?)?;
+            Ok(None)
+        }
+        R_X86_64_TLSGD if target.import.is_some() => {
+            let slot = target.got.ok_or("a thread-local import has no slot")? as i64;
+            // mov %fs:0,%rax; add x@gottpoff(%rip),%rax
+            let mut initial_exec = vec![0x64, 0x48, 0x8b, 0x04, 0x25, 0, 0, 0, 0, 0x48, 0x03, 0x05];
+            initial_exec.extend_from_slice(&pc32(slot.wrapping_add(addend).wrapping_sub(place + 8))?.to_le_bytes());
+            if section.get(at + 4..at + 8) != Some(&[0x66, 0x66, 0x48, 0xe8][..]) {
+                return Err("a thread-local access has an unknown code sequence".into());
+            }
+            rewrite(section, at, 4, &[0x66, 0x48, 0x8d, 0x3d], &initial_exec)?;
+            Ok(None)
+        }
         R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64 | R_X86_64_GOTTPOFF
         | R_X86_64_TLSGD | R_X86_64_TLSLD
             if target.import.is_some() || target.weak_undefined =>

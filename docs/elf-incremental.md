@@ -21,10 +21,14 @@ next full link: the in-place patch's records describe the image as the full
 link wrote it.
 
 A link that exports by policy (`--export-dynamic`, a dynamic list,
-`--export-dynamic-symbol`) is re-placed while the policy exports nothing new:
-names the image already defines stay exported or not, as they were. A changed
-or pulled-in object that defines a global the image lacks, which the policy
-would export, links in full.
+`--export-dynamic-symbol`) is re-placed too. Names the image already defines
+stay exported or not, as they were. A global the image lacks, which a changed
+or pulled-in object defines and the policy exports, is added to what the
+image exports, and an exported name that goes is removed (see the dynamic
+symbol tables below). Three cases link in full: a version script or
+`--exclude-libs`, which may hide what the policy exports; an image whose
+`.dynsym` has a SysV `.hash` table or no `.gnu.hash`; and an export that goes
+while a shared library of the link still uses it.
 
 Re-placement requires a complete global symbol table: links using
 `--retain-symbols-file` fall back to a full link when in-place patching fails.
@@ -43,7 +47,7 @@ into `PT_LOAD` segments above the image's highest address:
 | Segment | Holds |
 | --- | --- |
 | code (`R E`) | Re-placed code, and jumps (thunks) for moved functions |
-| read-only (`R`) | Constants, exception tables, the moved `.eh_frame`, `.eh_frame_hdr` and `.rela.dyn` |
+| read-only (`R`) | Constants, exception tables, the moved `.eh_frame`, `.eh_frame_hdr` and `.rela.dyn`, room for the dynamic symbol tables |
 | writable (`RW`) | Data, `.data.rel.ro`, GOT slots a patch adds |
 
 Each segment has a fixed file and address capacity, gaps included. Its file
@@ -69,9 +73,21 @@ reading them.
   where it was is written there again. One that no longer fits moves to the
   code segment, and its old address becomes a `jmp rel32` to the new body.
   References, the changed object's own included, keep the old address, so
-  function identity holds. Pinned data that would move links in full. A name
+  function identity holds. Code can also name an address without a
+  relocation, where the assembler knew the distance: a moved function that a
+  RIP-relative `lea` in its own section names that way links in full, as
+  does a section with a `call` to its next instruction, which reads the PC
+  itself. A call the assembler bound (a recursion, a call to a local
+  function of the section) moves with what it calls. Pinned data that would
+  move links in full. A name
   keeps its address when it moves to another changed object, as rustc moves
   generic instantiations between codegen units.
+* A section whose place in the image is its meaning does not move.
+  `.init_array`, `.fini_array` and `.preinit_array` run in link order: a
+  changed object's entries are written where its old ones are, when it has
+  one such section of the size it had. Entries more or fewer link in full,
+  as does a change to `.ctors`, `.init`, an allocated note or a section a
+  program walks by its `__start_` symbol.
 * Everything else the changed object defines may move anywhere: only that
   object refers to it, and it is relocated in full. That covers local
   functions and constants, exception tables, unwind records and debug
@@ -140,11 +156,24 @@ reading them.
   relaxes it. Otherwise it uses the import's existing GOT slot, or a slot the
   patch adds. Thread-local accesses become local-exec, as an executable's are: the
   general- and local-dynamic sequences lose their `__tls_get_addr` call,
-  and initial-exec loads become immediates.
+  and initial-exec loads become immediates. An access to a shared library's
+  variable stays or becomes initial-exec: it reads the offset the loader
+  puts in a GOT slot, the image's or one the patch adds.
 * **Dynamic relocations** of a PIE. `.rela.dyn` is rewritten in the read-only
   segment: the changed objects' old entries are dropped and their new ones
   added. `RELATIVE` entries come first, as `DT_RELACOUNT` requires.
   `DT_RELA`, `DT_RELASZ` and `DT_RELACOUNT` are updated in place.
+* **Dynamic symbol tables**, when the patch changes what the image exports.
+  `.dynsym`, `.dynstr`, `.gnu.hash` and `.gnu.version` are rebuilt in room
+  the first patch leaves for them in the read-only segment (twice their size
+  and 64 KiB each), and `DT_SYMTAB`, `DT_STRTAB`, `DT_STRSZ`, `DT_GNU_HASH`
+  and `DT_VERSYM` name them there. Imports keep their indices. The exported
+  entries are put in hash-bucket order again, with the bucket count and
+  filter size the full link chose, and the dynamic relocations that name one
+  (a copy relocation's, say) follow it. `.dynstr` keeps the names it has, which
+  version and library records index too, and the new ones are appended. A
+  new name gets the base version. With `--gc-sections`, a definition the
+  patch exports is kept as a full link keeps it.
 * **Unwind data.** `.eh_frame` moves to the read-only segment, with room to
   grow. The changed objects' old FDEs get an empty range, and their new
   CIEs and FDEs are appended. Each moved FDE's PC-relative fields are
@@ -158,9 +187,11 @@ reading them.
 * **Debug sections.** The changed objects' contributions are appended to
   each debug section they add to, in the room after it, and relocated. A
   section whose room runs out moves to the end of the file, with room to
-  grow. The objects' old compile units become empty units, and their old
-  address-range sets become empty sets, so a debugger sees one description
-  of each function. An image without a debug section a changed object adds
+  grow. The objects' old compile units become empty units, their old
+  address-range sets and name sets (`.debug_pubnames` and its kin) become
+  empty sets, and their old `.debug_frame` descriptions cover no code, so
+  a debugger sees one description of each function. Macro units
+  (`.debug_macro`) are appended; the old ones stay, which no unit names. An image without a debug section a changed object adds
   to links in full. Sections a patch adds from an unchanged object get no
   debug information: the object's compile unit, which the image already
   has, does not describe them.

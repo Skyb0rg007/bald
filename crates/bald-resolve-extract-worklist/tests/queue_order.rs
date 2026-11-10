@@ -48,7 +48,16 @@ fn serial_and_parallel_merges_preserve_order_causes_and_held_libraries() {
         for want_why in [false, true] {
             let mut queue = Vec::new();
             let mut causes = Vec::new();
-            queue_file_seeds(&seeds, &DsoShadows::default(), &lazy, want_why, &held, &mut queue, &mut causes);
+            queue_file_seeds(
+                &seeds,
+                &DsoShadows::default(),
+                &Default::default(),
+                &lazy,
+                want_why,
+                &held,
+                &mut queue,
+                &mut causes,
+            );
             assert_eq!(queue.len(), count * 2);
             assert_eq!(causes.len(), if want_why { queue.len() } else { 0 });
             for (index, entry) in queue.iter().enumerate() {
@@ -96,7 +105,7 @@ fn expression_at_a_dso_boundary_is_queued_independently_of_its_held_references()
         let held = bald_resolve_extract_worklist::hold_as_needed_libraries((&shadows, &lazy), &seeds);
         assert_eq!(held.len(), usize::from(keep_library));
         let mut queue = Vec::new();
-        queue_file_seeds(&seeds, &shadows, &lazy, false, &held, &mut queue, &mut Vec::new());
+        queue_file_seeds(&seeds, &shadows, &Default::default(), &lazy, false, &held, &mut queue, &mut Vec::new());
         assert_eq!(queue.len(), 1);
         assert!(queue[0].expression);
         assert!(!bald_resolve_extract_worklist::held::keeps(&lazy, &expression, &Default::default()));

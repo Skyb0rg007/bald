@@ -372,14 +372,16 @@ impl<'a> CoffObject<'a> {
         self.symbol_records.get(start..start.checked_add(self.symbol_size)?)
     }
     /// Concrete codegen fallback used to classify an LTO weak auto-export.
-    /// This does not promote the alias or change its native resolution rules.
+    /// An alias of another external is not a source weak definition.
     pub fn lto_weak_definition(&self, index: usize) -> Option<Symbol> {
-        if !self.lto_generated || self.symbols.get(index)?.storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+        let weak = self.symbols.get(index)?;
+        if !self.lto_generated || weak.storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
             return None;
         }
         let (target, _) = self.weak_external(SymbolId::from_usize_unchecked(index))?;
         let target = self.symbols[target.index()];
-        (target.section_number > 0).then_some(target)
+        let suffix = self.symbol_name(&target).strip_prefix(b".weak.")?.strip_prefix(self.symbol_name(weak))?;
+        (target.section_number > 0 && (suffix == b".default" || suffix.starts_with(b".default."))).then_some(target)
     }
     pub fn defined_external_count(&self) -> usize {
         self.defined_external_count

@@ -1392,6 +1392,7 @@ dependencies = [
  "anyhow",
  "bald-dynamic",
  "bald-elf-types",
+ "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-demand",
  "bald-resolve-types",
@@ -2751,6 +2752,7 @@ name = "bald-elf-replace"
 version = "1.0.0"
 dependencies = [
  "bald-elf-replace-debug",
+ "bald-elf-replace-dynsym",
  "bald-elf-replace-eh",
  "bald-elf-replace-elf",
  "bald-elf-replace-headers",
@@ -2812,6 +2814,17 @@ dependencies = [
  "bald-fast-relink-plan",
  "bald-input-fingerprint",
  "bald-input-name",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-dynsym"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-state",
+ "bald-elf-types",
  "rustc-hash",
 ]
 
@@ -2895,6 +2908,7 @@ dependencies = [
  "bald-elf-replace-state",
  "bald-elf-types",
  "bald-fast-relink-plan",
+ "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-cache-notes",
  "bald-input-load",
@@ -7261,6 +7275,7 @@ name = "bald-link-lto-plugin"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-dynamic",
  "bald-dynamic-library",
  "bald-error",
  "bald-execution",
@@ -7607,6 +7622,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-lto-common-order"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-input-types",
+ "bald-lto-abi",
+ "bald-lto-comdat",
+ "bald-lto-resolution",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-lto-extraction-history"
 version = "1.0.0"
 dependencies = [
@@ -7682,7 +7709,6 @@ name = "bald-lto-rescan"
 version = "1.0.0"
 dependencies = [
  "bald-input-name",
- "bald-input-storage",
  "bald-input-types",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-types",
@@ -7745,6 +7771,7 @@ dependencies = [
  "bald-input-types",
  "bald-lto-abi",
  "bald-lto-comdat",
+ "bald-lto-common-order",
  "bald-lto-resolution",
  "bald-lto-wrap",
  "bald-resolve-extract-types",
@@ -15045,6 +15072,7 @@ dependencies = [
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-dyn-select",
+ "bald-lto-abi",
  "bald-rayon",
  "bald-resolve-tls",
  "bald-resolve-types",
@@ -15064,6 +15092,7 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-layout-dyn-select",
+ "bald-lto-abi",
  "bald-rayon",
  "bald-resolve-dso-commons",
  "bald-resolve-types",
@@ -15240,7 +15269,6 @@ dependencies = [
  "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
- "bald-lto-abi",
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-demand-state",

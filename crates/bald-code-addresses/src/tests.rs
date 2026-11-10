@@ -1,4 +1,19 @@
-use super::{arm64, relocation_sites, x86};
+use super::{arm64, relocation_sites, x86, x86_64_references};
+
+#[test]
+fn moved_x86_64_code_names_only_what_its_leas_compute() {
+    // lea 3(%rip),%rax; ret; nop; nop; ret: the second ret, at offset 10.
+    let lea = [0x48, 0x8d, 0x05, 3, 0, 0, 0, 0xc3, 0x90, 0x90, 0xc3];
+    assert_eq!(x86_64_references(&lea, |_| false), Some(vec![10]));
+    assert_eq!(x86_64_references(&lea, relocation_sites([3].into_iter())), Some(Vec::new()));
+    // A recursion binds to the code that moves with it.
+    let recursion = [0x55, 0xe8, 0xfa, 0xff, 0xff, 0xff, 0x5d, 0xc3];
+    assert_eq!(x86_64_references(&recursion, |_| false), Some(Vec::new()));
+    // CALL next; POP: the PC itself, in any register arithmetic after.
+    let capture = [0xe8, 0, 0, 0, 0, 0x58, 0xc3];
+    assert_eq!(x86_64_references(&capture, |_| false), None);
+    assert_eq!(x86_64_references(&capture, relocation_sites([1].into_iter())), Some(Vec::new()));
+}
 
 #[test]
 fn local_calls_expose_return_addresses_beyond_an_immediate_pop() {

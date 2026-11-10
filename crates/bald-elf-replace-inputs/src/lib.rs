@@ -1,5 +1,6 @@
 //! Unchanged objects' references and definitions for names affected by a relink.
 pub mod dso;
+mod live;
 mod selection;
 use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};
@@ -160,17 +161,20 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     }
     /// Whether an input of the cached link may name one of `names`, defined
     /// or not, going by the hashes the cache keeps of every global name: a
-    /// yes can be a collision, a no is certain. Also include undefined names
-    /// recorded by subsequent patches, which can acquire a definition later.
+    /// yes can be a collision, a no is certain. It does not know the objects
+    /// patches have placed since.
     pub fn may_name(&self, names: &FxHashSet<Vec<u8>>) -> bool {
-        if self.state.is_some_and(|s| s.objects.iter().any(|o| o.undefined.iter().any(|name| names.contains(name)))) {
-            return true;
-        }
         let wanted: FxHashSet<(u32, u64, u64)> = (names.iter())
             .map(|n| (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n)))
             .collect();
         let entries: Vec<_> = self.loaded.index.values().collect();
         entries.into_par_iter().any(|entry| entry.meta.iter().any(|m| wanted.contains(&(m.len, m.h, m.c))))
+    }
+    /// A cached name or a reference introduced by an earlier patch may bind.
+    pub fn may_reference(&self, names: &FxHashSet<Vec<u8>>) -> bool {
+        self.state.is_some_and(|state| {
+            state.objects.iter().any(|object| object.undefined.iter().any(|name| names.contains(name)))
+        }) || self.may_name(names)
     }
     pub fn previously_named(&self, key: &str, name: &[u8]) -> bool {
         if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
@@ -429,6 +433,17 @@ impl Shelf<'_, '_, '_> {
             }
         }
         Ok(names)
+    }
+    /// Fail if a shared library uses one of `names`, which the image stops
+    /// exporting: a full link fails for it.
+    pub fn none_wanted(&self, names: &[Vec<u8>]) -> Result<(), String> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        match self.dsos(&names.iter().cloned().collect())?.undefined.iter().next() {
+            Some(name) => Err(format!("a shared library uses {}, which goes", String::from_utf8_lossy(name))),
+            None => Ok(()),
+        }
     }
     /// DSOs already mapped for this link; malformed tables force a cold link.
     pub fn dsos(&self, names: &FxHashSet<Vec<u8>>) -> Result<dso::Facts, String> {

@@ -79,16 +79,25 @@ fn aarch64_got_load_of_label_in_far_empty_section_keeps_its_slot() {
     let qemu = ["qemu-aarch64", "qemu-aarch64-static"].into_iter().find(|tool| have(tool));
     for personality in ["ld", "ld.lld"] {
         std::os::unix::fs::symlink(bald_executable(), dir.join(personality)).unwrap();
-        let image = format!("{personality}.out");
-        run(
-            Command::new(dir.join(personality))
-                .current_dir(dir)
-                .args(["-static", "-e", "_start", "start.o", "marker.o", "-T", "far.ld", "-o", &image]),
-            &format!("bald {personality}: GNU ld 2.44 and LLD 23 both link this"),
-        );
-        assert_eq!(symbol(dir, &image, "far"), 0x2_0000_0000, "{personality}");
-        if let Some(qemu) = qemu {
-            run(Command::new(qemu).current_dir(dir).arg(&image), &format!("{personality}: GOT load must give far"));
+        for (placement, arguments) in
+            [("script", vec!["-T", "far.ld"]), ("section-start", vec!["--section-start=.hi=0x200000000"])]
+        {
+            let image = format!("{personality}-{placement}.out");
+            run(
+                Command::new(dir.join(personality))
+                    .current_dir(dir)
+                    .args(["-static", "-e", "_start", "start.o", "marker.o"])
+                    .args(arguments)
+                    .args(["-o", &image]),
+                &format!("bald {personality}/{placement}: GNU ld 2.44 and LLD 23 both link this"),
+            );
+            assert_eq!(symbol(dir, &image, "far"), 0x2_0000_0000, "{personality}/{placement}");
+            if let Some(qemu) = qemu {
+                run(
+                    Command::new(qemu).current_dir(dir).arg(&image),
+                    &format!("{personality}/{placement}: GOT load must give far"),
+                );
+            }
         }
     }
 }
@@ -115,24 +124,28 @@ fn gnu_section_start_of_empty_orphan_keeps_its_symbol_address() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
     std::fs::write(dir.join("a.s"), ".text\n.globl _start\n_start: ret\n.data\n.quad far\n").unwrap();
-    std::fs::write(dir.join("hi.s"), ".section .hi,\"a\"\n.globl far\nfar:\n").unwrap();
-    for name in ["a", "hi"] {
-        run(Command::new("as").current_dir(dir).arg(format!("{name}.s")).arg("-o").arg(format!("{name}.o")), "as");
-    }
+    run(Command::new("as").current_dir(dir).args(["a.s", "-o", "a.o"]), "as");
     std::os::unix::fs::symlink(bald_executable(), dir.join("ld")).unwrap();
-    run(
-        Command::new(dir.join("ld")).current_dir(dir).args([
-            "-static",
-            "a.o",
-            "hi.o",
-            "--section-start=.hi=0x20000000",
-            "-o",
-            "out",
-        ]),
-        "bald ld",
-    );
-    assert_eq!(symbol(dir, "out", "far"), 0x2000_0000, "GNU ld 2.44 keeps the requested address");
-    let dump = run(Command::new("objdump").current_dir(dir).args(["-s", "-j", ".data", "out"]), "objdump");
-    let dump = String::from_utf8_lossy(&dump.stdout);
-    assert!(dump.contains("00000020 00000000"), ".quad far must hold 0x20000000:\n{dump}");
+    for (stem, flags, align, address, expected, bytes) in [
+        ("alloc", "a", 1, 0x2000_0000u64, 0x2000_0000u64, "00000020 00000000"),
+        ("nonalloc", "", 1, 0x2000_0000, 0x2000_0000, "00000020 00000000"),
+        ("aligned-alloc", "a", 4096, 0x2000_0003, 0x2000_1000, "00100020 00000000"),
+        ("aligned-nonalloc", "", 4096, 0x2000_0003, 0x2000_1000, "00100020 00000000"),
+    ] {
+        let source = format!("hi-{stem}.s");
+        let object = format!("hi-{stem}.o");
+        let image = format!("out-{stem}");
+        let placement = format!("--section-start=.hi={address:#x}");
+        std::fs::write(dir.join(&source), format!(".section .hi,\"{flags}\"\n.balign {align}\n.globl far\nfar:\n"))
+            .unwrap();
+        run(Command::new("as").current_dir(dir).arg(&source).arg("-o").arg(&object), "as");
+        run(
+            Command::new(dir.join("ld")).current_dir(dir).args(["-static", "a.o", &object, &placement, "-o", &image]),
+            "bald ld",
+        );
+        assert_eq!(symbol(dir, &image, "far"), expected, "GNU ld 2.44 keeps the requested address and input alignment");
+        let dump = run(Command::new("objdump").current_dir(dir).args(["-s", "-j", ".data", &image]), "objdump");
+        let dump = String::from_utf8_lossy(&dump.stdout);
+        assert!(dump.contains(bytes), ".quad far must hold {expected:#x}:\n{dump}");
+    }
 }

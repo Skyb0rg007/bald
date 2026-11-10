@@ -128,7 +128,8 @@ impl<'link> ExtractionInput<'link> for RawInput<'link> {
     fn read_until(&self) -> u32 {
         match self {
             RawInput::Member(unit) => unit.read_until.load(Ordering::Relaxed),
-            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Dso(_) => self.rank(),
+            RawInput::Lto(unit) => unit.read_until.max(unit.rank),
+            RawInput::Object(_) | RawInput::Dso(_) => self.rank(),
         }
     }
 

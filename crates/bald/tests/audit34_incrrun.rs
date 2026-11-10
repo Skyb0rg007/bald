@@ -74,7 +74,7 @@ fn relink_and_compare(
     edited: (&str, &str),
 ) -> (String, (String, String), (String, String)) {
     let dir = scratch(tag);
-    let cflags = ["-O1", flags.1];
+    let cflags = ["-O1", flags.1, "-ffunction-sections", "-fdata-sections"];
     let objects: Vec<PathBuf> = sources.iter().map(|(name, src)| compile(&dir, name, src, &cflags)).collect();
     let objects: Vec<&Path> = objects.iter().map(PathBuf::as_path).collect();
     let exe = dir.join("out");
@@ -129,6 +129,7 @@ fn a34_incrrun_01_newly_defined_weak_undefined_name_rebinds_unchanged_code() {
     );
     assert_eq!(cold, ("exit 0".to_string(), "hook=99 other=7\n".to_string()), "cold link");
     assert_eq!(relinked, cold, "the relinked program differs from the cold link; relink log:\n{log}");
+    assert!(log.contains("hook was unresolved in unchanged code"), "expected binding fallback:\n{log}");
 }
 
 const IFUNC_MAIN: &str =
@@ -176,6 +177,7 @@ fn a34_incrrun_02_dropping_an_exported_ifunc_keeps_its_irelative_on_freed_code()
     );
     assert_eq!(cold, ("exit 0".to_string(), "get=1\n".to_string()), "cold link");
     assert_eq!(relinked, cold, "the relinked program differs from the cold link; relink log:\n{log}");
+    assert!(log.contains("an old indirect function needs a full link"), "expected IFUNC fallback:\n{log}");
 }
 
 const ETEXT_MAIN: &str = r#"#include <stdio.h>
@@ -227,9 +229,8 @@ int gval(int x) { return gp(x); }
 /// full link has `etext` and `_etext` but not `__etext`.
 #[test]
 fn a34_incrrun_03_unchanged_reader_of_dunder_etext_sees_moved_code_outside_text() {
-    // GCC may align the grown loop to 32 bytes, making the original case
-    // decline for changed pin alignment before it can expose this bug. Keep
-    // that case and add byte growth without changing the section alignment.
+    // Retain the original loop and exercise deterministic byte growth too;
+    // both must reach the text-bound proof, not an unrelated alignment decline.
     let filler =
         ETEXT_LIB_BEFORE.replace("return x + 1;", "__asm__ volatile(\".rept 128; nop; .endr\"); return x + 2;");
     let mut wrong = Vec::new();
@@ -243,15 +244,13 @@ fn a34_incrrun_03_unchanged_reader_of_dunder_etext_sees_moved_code_outside_text(
                 "{growth} {:?}: cold link",
                 flags.0
             );
+            assert!(
+                log.contains("__etext is bound in unchanged code"),
+                "{growth} {:?}: expected text-bound fallback:\n{log}",
+                flags.0
+            );
             if relinked != cold {
                 wrong.push(format!("{growth} {:?}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}", flags.0));
-            }
-            if growth == "filler" {
-                assert!(
-                    log.contains("__etext is bound in unchanged code"),
-                    "{growth} {:?}: must reach the boundary-reference guard, not an unrelated decline:\n{log}",
-                    flags.0,
-                );
             }
         }
     }
@@ -334,13 +333,21 @@ fn a34_incrrun_04_repatching_an_object_traps_a_function_an_earlier_patch_moved_o
             let main = compile(&dir, "main", main_src, &cflags);
             let a = compile(&dir, "a", &a_steps[0], &cflags);
             let b = compile(&dir, "b", &b_steps[0], &cflags);
+            let unrelated = compile(&dir, "unrelated", "int unrelated(void){return 1;}\n", &cflags);
             let exe = dir.join("out");
-            let objects = [main.as_path(), a.as_path(), b.as_path()];
+            let objects = [main.as_path(), a.as_path(), b.as_path(), unrelated.as_path()];
             link(&dir, &[flag], &objects, &exe, true);
             compile(&dir, "a", &a_steps[1], &cflags);
             compile(&dir, "b", &b_steps[1], &cflags);
             let moved = link(&dir, &[flag], &objects, &exe, true);
             let after_move = run(&exe);
+            compile(&dir, "unrelated", "int unrelated(void){return 2;}\n", &cflags);
+            let safe = link(&dir, &[flag], &objects, &exe, true);
+            assert!(
+                safe.contains("replace-link") || safe.contains("patch-link"),
+                "unrelated edit must still patch:\n{safe}"
+            );
+            assert_eq!(run(&exe), after_move, "{case} {flag}: unrelated edit after donation");
             compile(&dir, "a", &a_steps[2], &cflags);
             let log = link(&dir, &[flag], &objects, &exe, true);
             let fresh = dir.join("cold");
@@ -348,6 +355,8 @@ fn a34_incrrun_04_repatching_an_object_traps_a_function_an_earlier_patch_moved_o
             let (relinked, cold) = (run(&exe), run(&fresh));
             let _ = std::fs::remove_dir_all(&dir);
             assert_eq!(after_move.0, "exit 0", "{case} {flag}: after the move; relink log:\n{moved}");
+            assert!(moved.contains("replace-link"), "{case} {flag}: first donation must patch:\n{moved}");
+            assert!(log.contains("after a donation"), "{case} {flag}: expected ownership fallback:\n{log}");
             assert_eq!(cold.0, "exit 0", "{case} {flag}: cold link");
             if relinked != cold {
                 wrong.push(format!("{case} {flag}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}"));
@@ -419,6 +428,10 @@ fn a34_incrrun_05_new_definition_of_a_library_defined_name_does_not_interpose() 
         let (relinked, cold) = (run(&exe), run(&fresh));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(cold, ("exit 0".to_string(), "callfoo=20 other=3\n".to_string()), "{flag}: cold link");
+        assert!(
+            log.contains("the image would export foo over a shared-library definition"),
+            "expected export fallback:\n{log}"
+        );
         if relinked != cold {
             wrong.push(format!("{flag}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}"));
         }
@@ -491,9 +504,51 @@ fn a34_incrrun_06_dropping_a_hidden_reference_does_not_export_a_library_defined_
         let (relinked, cold) = (run(&exe), run(&fresh));
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(cold, ("exit 0".to_string(), "callsf=20 other=3\n".to_string()), "{flag}: cold link");
+        assert!(
+            log.contains("a dropped undefined visibility needs a full link"),
+            "expected visibility fallback:\n{log}"
+        );
         if relinked != cold {
             wrong.push(format!("{flag}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}"));
         }
     }
     assert!(wrong.is_empty(), "the relinked program differs from the cold link:\n{}", wrong.join("\n"));
+}
+
+/// New names without unchanged readers remain safe, including a new weak
+/// binding consumed only by the changed object itself.
+#[test]
+fn safe_code_and_new_private_bindings_still_take_replacing_patches() {
+    for flags in [(&["-pie"][..], "-fPIE"), (&["-no-pie"][..], "-fno-pie")] {
+        let before = if flags.1 == "-fno-pie" {
+            "extern int hook(void) __attribute__((weak)); int value(void){return hook ? hook() : 7;}\n"
+        } else {
+            "int value(void){return 7;}\n"
+        };
+        let (log, relinked, cold) = relink_and_compare(
+            "safe-bindings",
+            flags,
+            &[
+                ("main", "#include <stdio.h>\nint value(void); int main(void){printf(\"%d\\n\",value());return 0;}\n"),
+                ("lib", before),
+            ],
+            ("lib", "int hook(void){return 9;} int unused_new(void){return 11;} int value(void){return hook();}\n"),
+        );
+        assert_eq!(cold, ("exit 0".to_string(), "9\n".to_string()));
+        assert_eq!(relinked, cold, "{log}");
+        assert!(log.contains("replace-link"), "safe edit must retain re-placement:\n{log}");
+    }
+}
+
+#[test]
+fn unchanged_ifunc_resolvers_do_not_disable_other_objects_replacing_patches() {
+    let (log, relinked, cold) = relink_and_compare(
+        "safe-ifunc-owner",
+        (&["-no-pie", "-Wl,--export-dynamic"], "-fno-pie"),
+        &[("main", IFUNC_MAIN), ("lib", IFUNC_LIB_BEFORE), ("other", "int other(void){return 1;}\n")],
+        ("other", &grown("other", 17, 8)),
+    );
+    assert_eq!(cold, ("exit 0".to_string(), "get=43\n".to_string()));
+    assert_eq!(relinked, cold, "{log}");
+    assert!(log.contains("replace-link"), "an unchanged IFUNC owner must not disable safe edits:\n{log}");
 }

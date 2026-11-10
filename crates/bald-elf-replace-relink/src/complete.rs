@@ -134,6 +134,7 @@ pub fn complete<'a>(
     mut changed: Vec<Changed<'a>>,
     shelf: &'a Shelf<'_, '_, '_>,
     tables: &std::cell::OnceCell<Tables<'a>>,
+    unexports: bool,
 ) -> Result<(Vec<Changed<'a>>, FxHashSet<Vec<u8>>), String> {
     // The unchanged objects' symbols, read once, when first needed.
     shelf.archive_transitions(&changed, tables)?;
@@ -148,7 +149,9 @@ pub fn complete<'a>(
         if fresh.is_empty() {
             return Ok((changed, unused));
         }
-        let exported = image.exports(&dropped.iter().map(Vec::as_slice).collect());
+        // A patch that rebuilds the dynamic symbol table drops them there.
+        let exported =
+            if unexports { FxHashSet::default() } else { image.exports(&dropped.iter().map(Vec::as_slice).collect()) };
         if let Some(name) = exported.iter().next() {
             return Err(format!("the image exports {}, which goes", lossy(name)));
         }
@@ -261,28 +264,11 @@ pub(super) fn transitions<'s>(
         }
     }
     bald_elf_replace_imports::prove(image, changed, shelf, tables, &undefined)?;
-    let possibly_lost: FxHashSet<Vec<u8>> = image
-        .import_names()
-        .into_iter()
-        .filter(|name| {
-            !undefined.contains(*name)
-                && changed.iter().any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
-        })
-        .map(<[u8]>::to_vec)
-        .collect();
-    if !possibly_lost.is_empty() {
-        let tables = tables.get_or_init(|| shelf.tables());
-        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
-        let used = tables.references(&possibly_lost, &skip).ok_or("cannot prove existing import references")?;
-        if let Some(name) = possibly_lost.iter().find(|name| !used.contains(*name)) {
-            return Err(format!("{} loses its last import reference", lossy(name)));
-        }
-    }
     let known =
         if new.is_empty() { FxHashMap::default() } else { image.globals(&new.iter().map(Vec::as_slice).collect()) };
     new.retain(|name| !known.contains_key(name));
     visible.retain(|name| new.contains(name));
-    bald_elf_replace_imports::new_definitions(&new, changed, shelf, tables)?;
+    bald_elf_replace_imports::added(&new, changed, shelf, tables)?;
     let bounds: FxHashSet<&[u8]> = [
         b"_edata".as_slice(),
         b"edata",
@@ -349,11 +335,14 @@ pub(super) fn transitions<'s>(
     }
     let dsos = shelf.dsos(&queried)?;
     for name in &visible {
-        if dsos.undefined.contains(name) || dsos.defined.contains_key(name) {
+        if dsos.undefined.contains(name) {
             return Err(format!("the image would export {} to a shared library", lossy(name)));
         }
     }
     for (name, version) in dsos.defined {
+        if visible.contains(&name) {
+            return Err(format!("the image would export {} over a shared-library definition", lossy(&name)));
+        }
         if let Some(import) = imports.get(&name) {
             if image.import_version(import.index)? != version.as_deref() {
                 return Err(format!("{} would bind to a different default version", lossy(&name)));

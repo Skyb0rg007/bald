@@ -22,15 +22,51 @@ pub struct Options<'a> {
     pub lld: bool,
     pub dead_reloc: &'a [(String, u64)],
     pub unused: rustc_hash::FxHashSet<Vec<u8>>,
+    /// The names the changed objects newly define that the link exports,
+    /// when the patch may change what the image exports.
+    pub exports: Option<rustc_hash::FxHashSet<Vec<u8>>>,
 }
 pub struct Patched {
     pub writes: Writes,
     pub length: u64,
     pub build_id: Option<(u64, usize)>,
     pub state: State,
+    /// The exported names the patch removed.
+    pub unexported: Vec<Vec<u8>>,
 }
 fn cursor(area: Area) -> Cursor {
     Cursor { next: area.vaddr + area.used, end: area.end() }
+}
+/// Donated slots can overlap the donor's or receiver's section records.
+/// Only that rare history needs an unchanged-owner range proof; ordinary
+/// patches neither collect nor sort the prior objects' storage.
+fn ownership(state: &State, changed: &[Changed<'_>]) -> Result<(), String> {
+    if !state.shared_ownership {
+        return Ok(());
+    }
+    let keys: rustc_hash::FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
+    let mut kept: Vec<(u64, u64)> = state
+        .objects
+        .iter()
+        .filter(|object| !keys.contains(object.key.as_str()))
+        .flat_map(|object| object.ranges.iter())
+        .filter(|&&(_, size, _)| size != 0)
+        .map(|&(start, size, _)| (start, start.saturating_add(size)))
+        .collect();
+    kept.sort_unstable();
+    let mut end = 0;
+    for range in &mut kept {
+        end = end.max(range.1);
+        range.1 = end;
+    }
+    for range in changed.iter().flat_map(|c| c.old.replaced()).filter(|&&(_, size, _)| size != 0) {
+        let &(start, size, _) = range;
+        let after = kept.partition_point(|&(at, _)| at < start.saturating_add(size));
+        if after != 0 && kept[after - 1].1 > start {
+            return Err("a changed range overlaps storage owned by another object after a donation".into());
+        }
+    }
+    Ok(())
 }
 pub fn patch(
     image: &Image<'_>,
@@ -64,10 +100,13 @@ pub fn patch(
         return Err("the image has no spare program headers".into());
     }
     let mut state = state.unwrap_or_else(|| layout::first(image, generation, data.len() as u64));
+    ownership(&state, changed)?;
     let mut areas = Areas { code: cursor(state.code), rodata: cursor(state.rodata), data: cursor(state.data) };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     let dead_reloc = options.dead_reloc;
+    let exports = options.exports.as_ref();
     let options = bald_elf_replace_plan::Options {
+        exports: exports.cloned(),
         gc: options.gc,
         pie: image.pie,
         relax: options.relax,
@@ -75,12 +114,26 @@ pub fn patch(
         unused: options.unused.clone(),
     };
     let plan = bald_elf_replace_plan::plan(image, &objects, &mut areas, &options)?;
+    state.shared_ownership |= plan.shared_ownership;
     let mut writes = Writes::default();
     let applied = apply::apply(image, &state, &objects, &plan, &areas, &options, &mut writes)?;
     state.code.used = areas.code.next - state.code.vaddr;
     state.rodata.used = areas.rodata.next - state.rodata.vaddr;
     state.data.used = areas.data.next - state.data.vaddr;
-    let tables = tables::rewrite(image, &mut state, first, &objects, &plan, &applied, &mut writes)?;
+    let symbols = symtab::rewrite(image, &state, &objects, &plan)?;
+    let retired = objects.iter().flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice)).collect();
+    let exported = bald_elf_replace_dynsym::rewrite(
+        image,
+        &mut state,
+        &bald_elf_replace_dynsym::Exports {
+            retired,
+            defined: &symbols.defined,
+            added: exports,
+            unused: &options.unused,
+        },
+        &mut writes,
+    )?;
+    let tables = tables::rewrite(image, &mut state, first, &objects, &plan, &applied, exported.as_ref(), &mut writes)?;
     let debug = bald_elf_replace_debug::rewrite::rewrite(
         image,
         &mut state,
@@ -90,13 +143,13 @@ pub fn patch(
         options.lld,
         dead_reloc,
     )?;
-    let symbols = symtab::rewrite(image, &state, &objects, &plan, &tables)?;
     let headers = headers::rewrite(image, &mut state, first, &tables, symbols, &mut writes)?;
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
         state.objects.retain(|object| object.key != changed.key);
-        state.objects.push(apply::record(changed, &plan, k, debug, if image.ibt { 9 } else { 5 }));
+        state.objects.push(apply::record(changed, &plan, k, debug));
     }
     let length = state.end().max(data.len() as u64);
     state.output_size = length;
-    Ok(Patched { writes, length, build_id: headers.build_id, state })
+    let unexported = exported.map(|e| e.removed).unwrap_or_default();
+    Ok(Patched { writes, length, build_id: headers.build_id, state, unexported })
 }

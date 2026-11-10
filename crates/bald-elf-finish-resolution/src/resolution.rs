@@ -249,6 +249,7 @@ pub fn run<'link>(
                 (resolve.symbols.ld_lld, resolve.shared),
                 gc.version_script,
                 if diag.silenced() { None } else { Some(&warning) },
+                resolve.lto_ir.map_or(&[], |ir| ir.common_bindings.as_slice()),
             )?;
         }
         bald_resolve_dso_types::apply_common_provides(&mut result, &script_symbols, resolve.symbols.ld_lld);

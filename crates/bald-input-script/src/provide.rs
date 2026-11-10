@@ -8,8 +8,8 @@ use bald_script_sections::{Command, SecCommand, Sections};
 
 #[derive(Default)]
 pub struct Capture {
-    layouts: Vec<(usize, PositionalProvide)>,
-    pending: Vec<(usize, PositionalProvide)>,
+    layouts: Vec<(usize, usize, PositionalProvide)>,
+    pending: Vec<(usize, usize, PositionalProvide)>,
     pending_base: usize,
     defaults: Vec<PositionalDefault>,
     pending_defaults: Vec<PositionalDefault>,
@@ -17,16 +17,22 @@ pub struct Capture {
 }
 
 pub(crate) fn assignments(sections: &Sections) -> impl Iterator<Item = &Assign> {
-    sections.commands().iter().flat_map(|command| {
+    located_assignments(sections).map(|(_, assign)| assign)
+}
+
+fn located_assignments(sections: &Sections) -> impl Iterator<Item = (usize, &Assign)> {
+    sections.commands().iter().enumerate().flat_map(|(at, command)| {
         let (top, body): (Option<&Assign>, &[SecCommand]) = match command {
             Command::Assign(assign) => (Some(assign), &[]),
             Command::Output(output) => (None, &output.body),
             Command::Discard(_) | Command::Assert(..) => (None, &[]),
         };
-        top.into_iter().chain(body.iter().filter_map(|command| match command {
-            SecCommand::Assign(assign) => Some(assign),
-            SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
-        }))
+        top.into_iter()
+            .chain(body.iter().filter_map(|command| match command {
+                SecCommand::Assign(assign) => Some(assign),
+                SecCommand::Input(_) | SecCommand::Data(_) | SecCommand::Fill(_) => None,
+            }))
+            .map(move |assign| (at, assign))
     })
 }
 
@@ -79,7 +85,7 @@ impl Capture {
         for (ordinal, assign) in assignments(layout).enumerate().filter(|(_, a)| a.provide) {
             let first =
                 *base.get_or_insert_with(|| if synthetic { 0 } else { previous.map_or(0, |s| assignments(s).count()) });
-            self.layouts.push((first + ordinal, fact(assign, position, ProvidePhase::AfterDefault)));
+            self.layouts.push((first + ordinal, source.position, fact(assign, position, ProvidePhase::AfterDefault)));
         }
     }
 
@@ -103,7 +109,7 @@ impl Capture {
             &mut self.pending_defaults,
         );
         self.pending.extend(pending.iter().enumerate().filter(|(_, a)| a.provide).map(|(ordinal, assign)| {
-            (first + ordinal, fact(assign, position(source, assign.id), source.opening_phase))
+            (first + ordinal, source.position, fact(assign, position(source, assign.id), source.opening_phase))
         }));
     }
 
@@ -125,9 +131,9 @@ impl Capture {
         let mut records: Vec<_> = self
             .layouts
             .into_iter()
-            .chain(self.pending.into_iter().map(|(ordinal, fact)| (self.pending_base + ordinal, fact)))
+            .chain(self.pending.into_iter().map(|(ordinal, source, fact)| (self.pending_base + ordinal, source, fact)))
             .collect();
-        records.sort_unstable_by_key(|(ordinal, _)| *ordinal);
+        records.sort_unstable_by_key(|(ordinal, _, _)| *ordinal);
         let mut records = records.into_iter().peekable();
         let sections = sections.ok_or_else(|| anyhow::anyhow!("positional providers have no script"))?;
         let order = slot.get_or_insert_default();
@@ -139,11 +145,15 @@ impl Capture {
         )));
         order.gnu_defaults.sort_by_key(|default| default.command);
         let output = &mut order.gnu_provides;
-        for assign in assignments(sections) {
-            // CLI assignments can be inserted before a captured provider.
-            // They preserve provider order but shift its final ordinal.
-            if records.peek().is_some_and(|(_, fact)| assign.provide && assign.name.as_bytes() == fact.name) {
-                let (_, mut record) = records.next().unwrap();
+        for (at, assign) in located_assignments(sections) {
+            // Replay can move providers around explicit scripts and CLI writes.
+            // Source coordinates distinguish earlier same-name declarations.
+            if records.peek().is_some_and(|&(_, source, ref fact)| {
+                assign.provide
+                    && assign.name.as_bytes() == fact.name
+                    && sections.cli_defined.positions().is_none_or(|positions| positions[at] == source)
+            }) {
+                let (_, _, mut record) = records.next().unwrap();
                 record.assignment = assign.id;
                 output.push(record);
             }

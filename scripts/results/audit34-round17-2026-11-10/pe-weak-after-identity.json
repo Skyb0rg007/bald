@@ -1,0 +1,25 @@
+{
+  "candidate_path": "/dev/shm/round17-cohort-candidate",
+  "candidate_sha256": "784dfdf360daad9a79b4b12fdc2b98f2daee8d0993f53625f8213402de77bcbb",
+  "candidate_bytes": 388967048,
+  "anchor_commit": "2fced2a5de",
+  "scope": "Frozen all-cohort candidate before temporary GCC trace diagnostics; PE source and test hashes below.",
+  "runtime_programs": 32,
+  "reference_programs": 16,
+  "candidate_programs": 16,
+  "reference_expected_exit_codes": [
+    41,
+    42
+  ],
+  "source_sha256": {
+    "crates/bald-pe-lto-support/src/symbols.rs": "36e2babbdbe76759f28f8c96781b36fd1f8f5e9f7af3c2d93b880d8697909173",
+    "crates/bald-pe-lto-support/tests/bindings.rs": "da20c878258dbb3a391ecd118cb739621565900496757a19d6256709f632514b",
+    "crates/bald-test-support-pe/src/pe.rs": "64d610879e9fb1f411ef5add3b55df8eecfc106ee143de4721d9e3cc8cbe0eda",
+    "crates/bald/tests/audit34_nonelfregress.rs": "cc6587d2c97115e7a9bf8552561e133ab45d87c7a53f0b8f14a0c560be4567f0",
+    "crates/bald/tests/audit34_fixregress14.rs": "47b187623698e42e0540a9f2be2c13640f1dcf949688b8536e566cad1e8a7992"
+  },
+  "compiler": "Debian clang18.1.8",
+  "reference": "Pinned rust-lld23.1.1",
+  "runtime": "Wine10.0 Debian10.0~repack-6, private prefix, TMPDIR removed",
+  "profile": "Unoptimized debug profile with debug info and incremental compilation disabled; debug assertions enabled"
+}

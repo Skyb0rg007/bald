@@ -16,13 +16,20 @@ pub struct Symbols {
     pub names_kept: u64,
     pub names_added: Vec<u8>,
     pub first_global: u32,
+    /// The changed objects' global definitions, as the table has them.
+    pub defined: Vec<(Vec<u8>, bald_elf_replace_elf::Symbol)>,
 }
+
+/// A moved section: its name, then its address, file offset and size.
+pub type Moved = (&'static [u8], (u64, u64, u64));
 
 /// Rebuilt loaded tables: address, file offset, size.
 pub struct Tables {
     pub eh_frame: (u64, u64, u64),
     pub eh_frame_hdr: (u64, u64, u64),
     pub rela_dyn: Option<(u64, u64, u64)>,
+    /// The dynamic symbol tables a patch that changed the exports moved.
+    pub dynamic: Vec<Moved>,
 }
 
 pub struct Headers {
@@ -114,6 +121,9 @@ pub fn rewrite(
     if let Some(rela_dyn) = tables.rela_dyn {
         set(b".rela.dyn", rela_dyn);
     }
+    for &(name, extent) in &tables.dynamic {
+        set(name, extent);
+    }
     let table = image.symtab.ok_or("the image has no symbol table")?;
     let strings = usize::try_from(sections[table].link).map_err(|_| "bad .symtab")?;
     let symtab_size = symbols.symtab.len() as u64;
@@ -128,7 +138,7 @@ pub fn rewrite(
     sections[strings].offset = names_at;
     sections[strings].size = strtab_size;
     // The patch segments' own sections.
-    let constants = state.rela_dyn.vaddr + state.rela_dyn.capacity;
+    let constants = state.dynamic[3].vaddr + state.dynamic[3].capacity;
     let extents = [
         (state.code, state.code.vaddr, SHF_ALLOC | SHF_EXECINSTR, 16),
         (state.rodata, constants, SHF_ALLOC, 16),

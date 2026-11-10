@@ -28,6 +28,7 @@ pub fn rewrite(
     objects: &[(&Object<'_>, &Old)],
     plan: &Plan,
     applied: &Applied,
+    exports: Option<&bald_elf_replace_dynsym::Rebuilt>,
     writes: &mut Writes,
 ) -> Result<Tables, String> {
     let code = replaced(objects, true);
@@ -130,7 +131,7 @@ pub fn rewrite(
         align: 4,
     };
     writes.put(segment_at(image, index), hdr.encode().to_vec());
-    let rela_dyn = rela_dyn(image, state, objects, applied, writes)?;
+    let rela_dyn = rela_dyn(image, state, objects, applied, exports.map(|e| e.index.as_slice()), writes)?;
     if first {
         let spare = image.spare_segments();
         for (n, (area, flags)) in
@@ -152,6 +153,7 @@ pub fn rewrite(
         eh_frame: extent(state.eh_frame, eh_size),
         eh_frame_hdr: extent(state.eh_frame_hdr, hdr_size),
         rela_dyn,
+        dynamic: exports.map(|e| e.sections.clone()).unwrap_or_default(),
     })
 }
 
@@ -162,6 +164,7 @@ fn rela_dyn(
     state: &mut State,
     objects: &[(&Object<'_>, &Old)],
     applied: &Applied,
+    renumbered: Option<&[u32]>,
     writes: &mut Writes,
 ) -> Result<Option<(u64, u64, u64)>, String> {
     let Some((_, current)) = image.rela_dyn() else {
@@ -174,6 +177,10 @@ fn rela_dyn(
     let old = replaced(objects, false);
     let in_old = |address: u64| old.contains(address);
     let mut records: Vec<Rela> = current.into_iter().filter(|r| !in_old(r.offset)).collect();
+    // The entries that stay name their exports where the patch put them.
+    for record in records.iter_mut().filter(|_| renumbered.is_some()) {
+        record.sym = bald_elf_replace_dynsym::renumbered(renumbered.unwrap_or_default(), record.sym)?;
+    }
     records.extend_from_slice(&applied.dynamic);
     records.sort_by_key(|r| r.kind != R_X86_64_RELATIVE);
     let relative = (records.iter()).take_while(|r| r.kind == R_X86_64_RELATIVE);

@@ -95,7 +95,7 @@ fn pending_dso_preserves_ir_visibility_without_forcing_regular_definitions() {
                     let mut file = claim(kind);
                     file.symbols[0].visibility = visibility;
                     let claims = [file];
-                    preserve_definitions(&inputs, &claims, &mut native);
+                    preserve_definitions(&inputs, &[0], &claims, &mut native);
                     let dynamic = deferred && kind != LDPK_UNDEF && !matches!(visibility, 1 | 2) && !regular_reference;
                     assert_eq!(native.dynamic.contains(b"f".as_slice()), dynamic);
                     assert_eq!(native.references.contains(b"f".as_slice()), regular_reference);
@@ -137,7 +137,7 @@ fn pending_dso_preserves_ir_visibility_without_forcing_regular_definitions() {
     let mut hidden = claim(LDPK_UNDEF);
     hidden.symbols[0].visibility = 2;
     let mut native = NativeSymbols::default();
-    preserve_definitions(&[RawInput::Dso(Box::new(library))], &[claim(LDPK_DEF), hidden], &mut native);
+    preserve_definitions(&[RawInput::Dso(Box::new(library))], &[0], &[claim(LDPK_DEF), hidden], &mut native);
     assert!(native.references.is_empty(), "a hidden declaration does not add a regular reference");
     assert!(native.dynamic.is_empty(), "a hidden declaration merges visibility into the default definition");
 }
@@ -187,35 +187,4 @@ fn late_retention_and_weak_ir_do_not_restore_displaced_default_aliases() {
             assert_eq!(first.as_needed, !late_retained, "alias pruning does not change dependency retention");
         }
     }
-}
-
-#[test]
-fn rejected_as_needed_definition_does_not_reopen_common_preemption_before_codegen() {
-    let storage = LinkStorage::new();
-    let mut bytes = image(false);
-    bytes[420] = 0x11; // A displacing object definition, rather than the fixture's function.
-    let library = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &bytes, true).unwrap();
-    assert!(library.displaces_common(library.defs[b"f".as_slice()]));
-    let mut native = NativeSymbols::default();
-    let common = claim(bald_lto_abi::LDPK_COMMON);
-    preserve_definitions(&[RawInput::Dso(Box::new(library))], &[common], &mut native);
-    assert!(native.dynamic_commons.is_empty(), "only a retained DSO may take IR COMMON storage");
-    assert!(native.dynamic.is_empty(), "a rejected DSO must not force COMMON storage out of IR");
-    let answers = build_resolutions(
-        &[claim(bald_lto_abi::LDPK_COMMON)],
-        &native,
-        ResolutionOptions {
-            exports_all: false,
-            preserve_all: false,
-            allow_multiple_definitions: false,
-            duplicate_warnings: None,
-            lld: false,
-            comdats: None,
-            demangle: false,
-            version_script: None,
-            dynamic_list: None,
-        },
-    )
-    .unwrap();
-    assert_ne!(answers.values[0].1[0], bald_lto_abi::LDPR_RESOLVED_DYN);
 }

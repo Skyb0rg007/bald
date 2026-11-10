@@ -209,6 +209,7 @@ fn common_first_reads_match_the_original_scan_with_a_singleton_dso_group() {
             );
         }
         let unit = |name, symbols, meta, lazy| LtoUnit {
+            read_until: 0,
             has_object_only: false,
             grouped: false.into(),
             archive_offset: None,

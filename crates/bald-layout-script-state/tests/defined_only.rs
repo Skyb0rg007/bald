@@ -75,6 +75,15 @@ fn dso_definition_has_presence_without_numeric_value() {
     let previous = FxHashMap::from_iter([(b"provider".to_vec(), 23)]);
     let env = LayoutEnv { syms: &previous, ..env };
     assert!(env.defined(b"provider"), "an earlier assignment has already replaced the placeholder");
+    let mut completed = facts.clone();
+    completed[0].value = true;
+    let env = LayoutEnv {
+        assignment: Some(b"have_provider"),
+        defined_at: Some((id, &completed)),
+        syms: &Default::default(),
+        ..env
+    };
+    assert!(env.defined(b"provider"), "another name still observes the retained DSO definition");
 }
 
 #[test]

@@ -5,6 +5,27 @@ use bald_elf_replace_inputs::{Shelf, Tables};
 use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
+/// Undefined weak names resolved to zero may have no output symbol at all.
+/// Only genuinely new definitions need this unchanged-input proof.
+pub fn added<'s>(
+    names: &FxHashSet<Vec<u8>>,
+    changed: &[Changed<'_>],
+    shelf: &'s Shelf<'_, '_, '_>,
+    tables: &OnceCell<Tables<'s>>,
+) -> Result<(), String> {
+    if names.is_empty() || !shelf.may_reference(names) {
+        return Ok(());
+    }
+    let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+    let used = tables
+        .get_or_init(|| shelf.tables())
+        .live_references(names, &skip, shelf)
+        .ok_or("cannot prove new bindings")?;
+    if let Some(name) = used.iter().next() {
+        return Err(format!("{} was unresolved in unchanged code", String::from_utf8_lossy(name)));
+    }
+    Ok(())
+}
 pub fn prove<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
@@ -51,30 +72,24 @@ pub fn prove<'s>(
             return Err("an import lost its last strong reference".into());
         }
     }
+    let possibly_lost: FxHashSet<Vec<u8>> = image
+        .import_names()
+        .into_iter()
+        .filter(|name| {
+            !undefined.contains(*name)
+                && changed.iter().any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
+        })
+        .map(<[u8]>::to_vec)
+        .collect();
+    if !possibly_lost.is_empty() {
+        let tables = tables.get_or_init(|| shelf.tables());
+        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+        let used = tables.references(&possibly_lost, &skip).ok_or("cannot prove existing import references")?;
+        if let Some(name) = possibly_lost.iter().find(|name| !used.contains(*name)) {
+            return Err(format!("{} loses its last import reference", String::from_utf8_lossy(name)));
+        }
+    }
     Ok(())
-}
-
-/// A zero-bound weak reference can be absent from both image symbol tables.
-/// Only newly defined names need this proof; cached name hashes avoid opening
-/// unchanged objects when no original or subsequently patched input used them.
-pub fn new_definitions<'s>(
-    names: &FxHashSet<Vec<u8>>,
-    changed: &[Changed<'_>],
-    shelf: &'s Shelf<'_, '_, '_>,
-    tables: &OnceCell<Tables<'s>>,
-) -> Result<(), String> {
-    if names.is_empty() || !shelf.may_name(names) {
-        return Ok(());
-    }
-    let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
-    let used = tables
-        .get_or_init(|| shelf.tables())
-        .references(names, &skip)
-        .ok_or("cannot prove unchanged references to new definitions")?;
-    match used.iter().next() {
-        Some(name) => Err(format!("{} was undefined in unchanged code", String::from_utf8_lossy(name))),
-        None => Ok(()),
-    }
 }
 
 /// The non-default undefined references an edit adds (by name) and drops

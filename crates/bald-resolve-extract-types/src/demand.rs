@@ -8,7 +8,7 @@ pub enum Kind {
     PluginWeakReference,
     WeakDefinition,
     StrongDefinition,
-    PluginStrongDefinition,
+    PluginDefinition,
     Common,
 }
 const _: [(); 16] = [(); std::mem::size_of::<(usize, Kind)>()];
@@ -35,7 +35,7 @@ pub fn summary_kind<const PLUGIN: bool>(
         LazySym::Common(_) => Kind::Common,
         LazySym::Def(_) => Kind::WeakDefinition,
         LazySym::StrongDef(_) if PLUGIN && (!mixed || flags & GsymMeta::PLUGIN_IR_SOURCE != 0) => {
-            Kind::PluginStrongDefinition
+            Kind::PluginDefinition
         }
         LazySym::StrongDef(_) => Kind::StrongDefinition,
     })
@@ -50,7 +50,7 @@ pub fn plugin_references(hits: &mut [(usize, Kind)]) {
             | Kind::PluginWeakReference
             | Kind::WeakDefinition
             | Kind::StrongDefinition
-            | Kind::PluginStrongDefinition
+            | Kind::PluginDefinition
             | Kind::Common => {}
         }
     }

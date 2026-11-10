@@ -17,5 +17,8 @@ bald-resolve-types = { path = "../bald-resolve-types" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 rustc-hash.workspace = true
 
+[dev-dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+
 [lints]
 workspace = true

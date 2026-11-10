@@ -1,0 +1,238 @@
+{
+  "baseline_source": "4864b8ef41",
+  "before_source": "bb60f0066a",
+  "cases": 2,
+  "commands": [
+    {
+      "command": [
+        "aarch64-linux-gnu-as",
+        "start.s",
+        "-o",
+        "start.o"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "aarch64-linux-gnu-as",
+        "local.s",
+        "-o",
+        "local.o"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "aarch64-linux-gnu-as",
+        "native.s",
+        "-o",
+        "native.o"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "aarch64-linux-gnu-ld",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "local.o",
+        "-T",
+        "high.ld",
+        "low.ld",
+        "-o",
+        "script-GNU.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "qemu-aarch64",
+        "/tmp/bald-a64-inverse-a4vvaj6k/script-GNU.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/workspace/scratch/round17-baseline-4864",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "local.o",
+        "-T",
+        "high.ld",
+        "low.ld",
+        "-o",
+        "script-4864.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "qemu-aarch64",
+        "/tmp/bald-a64-inverse-a4vvaj6k/script-4864.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/dev/shm/round17-baseline-bb60",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "local.o",
+        "-T",
+        "high.ld",
+        "low.ld",
+        "-o",
+        "script-bb60.out"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "bald: error[malformed-input]: start.o: relocation R_AARCH64_ADR_GOT_PAGE against `far` GOT page out of \u00b14GB range\n"
+    },
+    {
+      "command": [
+        "/workspace/bald/target/debug/bald",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "local.o",
+        "-T",
+        "high.ld",
+        "low.ld",
+        "-o",
+        "script-after.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "qemu-aarch64",
+        "/tmp/bald-a64-inverse-a4vvaj6k/script-after.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "aarch64-linux-gnu-ld",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "local.o",
+        "-T",
+        "high.ld",
+        "native.o",
+        "-o",
+        "native-GNU.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "qemu-aarch64",
+        "/tmp/bald-a64-inverse-a4vvaj6k/native-GNU.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/workspace/scratch/round17-baseline-4864",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "local.o",
+        "-T",
+        "high.ld",
+        "native.o",
+        "-o",
+        "native-4864.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "qemu-aarch64",
+        "/tmp/bald-a64-inverse-a4vvaj6k/native-4864.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "/dev/shm/round17-baseline-bb60",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "local.o",
+        "-T",
+        "high.ld",
+        "native.o",
+        "-o",
+        "native-bb60.out"
+      ],
+      "exit": 1,
+      "stdout": "",
+      "stderr": "bald: error[malformed-input]: start.o: relocation R_AARCH64_ADR_GOT_PAGE against `far` GOT page out of \u00b14GB range\n"
+    },
+    {
+      "command": [
+        "/workspace/bald/target/debug/bald",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "local.o",
+        "-T",
+        "high.ld",
+        "native.o",
+        "-o",
+        "native-after.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "qemu-aarch64",
+        "/tmp/bald-a64-inverse-a4vvaj6k/native-after.out"
+      ],
+      "exit": 0,
+      "stdout": "",
+      "stderr": ""
+    }
+  ]
+}

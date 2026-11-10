@@ -384,6 +384,12 @@ total: **729 distinct bugs**.
 
 ## Round 16 — strict correctness criteria
 
+Current status: all twelve findings below were repaired and verified before
+`4864b8ef41`; see the [repair report](round16-repairs.md). The later summary
+retained stale verification notes. Rechecks on `bb60f0066a` pass all 44 selected
+audit tests without skips, including the five older RELRO cases discussed below.
+
+
 | ID | Cat | What goes wrong |
 |---|---|---|
 | A34-RELROALL-02 | A | GNU-mode ARM lazy binding with a script `.got.plt` statement: PLT slots folded into `.got` inside RELRO, first lazy bind segfaults |
@@ -393,7 +399,7 @@ total: **729 distinct bugs**.
 | A34-DATARELRUN-01 | A | ld.lld-mode PIE `-z notext`: read-only pointer to a copy-relocated/canonical-PLT import gets no dynamic relocation, holds the link-time address (regression from 5859016e5e) |
 | A34-FIXREGRESS13-01 | A | x86-64 incremental re-placing relink: an edited object reading `__data_start`/`_end` etc. sees the old link's bounds |
 | A34-FIXREGRESS13-02 | A | PIE: bytes of an input section named `.eh_frame_hdr` zeroed by the header writer (both modes) |
-| A34-LTOXARCH-01 | A | GNU mode + LLVMgold: clang fat LTO objects linked from machine code instead of bitcode, constructor order differs (repair a2ed5ef53f landed, unverified) |
+| A34-LTOXARCH-01 | A | GNU mode + LLVMgold: clang fat LTO objects linked from machine code instead of bitcode, constructor order differs (repaired in a2ed5ef53f; genuine fat-object test verified) |
 | A34-RELROALL-01 | D | GNU-mode x86 `-z norelro -z now -z noseparate-code`: INSERT at `.got.plt` refused (fixed in 032f1bae64) |
 | A34-LLDINSERT-03 | D | ld.lld mode refuses INSERT fragments that anchor on each other ("cyclic") |
 | A34-LTOXARCH-02 | D | GNU-mode GCC LTO: COMMON overridden by a library's initialized definition gets the wrong resolution, AArch64 PIE refused |
@@ -401,8 +407,9 @@ total: **729 distinct bugs**.
 
 Per-back-end RELRO-end rules (RELROALL, ≈150,000 links on 17 back ends): built-in
 layouts, `-T --verbose` scripts and LLD-mode scripts are clean; A34-INSERTRUN-07
-and A34-SCRIPTRUN2-04 now pass; A34-INSERTRUN2-04 (sparc64), INSERTRUN3-01 (SH),
--02 (ppc64 `.tocbss`), -05 (m68k), -07 (`.tbss`) still fail.
+and A34-SCRIPTRUN2-04 pass. Earlier claims that A34-INSERTRUN2-04 (sparc64),
+INSERTRUN3-01 (SH), -02 (ppc64 `.tocbss`), -05 (m68k), and -07 (`.tbss`) still
+failed are superseded by the fresh, tool-complete verification above.
 
 Clean under strict criteria: Rust cross builds (RUSTCROSS: crate test suites and
 std-heavy programs on 9 targets incl. musl, ≈24 variants each, linked by bald and
@@ -415,6 +422,11 @@ Round 16 adds **12 distinct strict-criteria bugs** (8 A, 4 D). Running total:
 **741 distinct bugs**.
 
 ## Round 17 — strict correctness criteria
+
+Repair status and tool-qualified verification are tracked in the
+[round 17 repair report](round17-repairs.md). Historical finding counts below
+are retained. The repair pass also covers later Audit 35 reports through
+`4b63f534c6`; newer Audit 36 reports are outside that fixed cutoff.
 
 | ID | Cat | What goes wrong |
 |---|---|---|

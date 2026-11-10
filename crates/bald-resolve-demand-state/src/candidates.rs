@@ -13,21 +13,35 @@ impl<'link> Candidates<'link> {
         seen: &FirstSeen,
         index: &FxHashMap<&[u8], Vec<usize>>,
         lookup: impl Fn(&[u8]) -> Option<usize>,
-        (library, boundary, referrer_boundary): (usize, usize, usize),
+        (library, boundary, referrer_boundary, common_boundary): (usize, usize, usize, usize),
         dso: &SharedObject<'link>,
         slots: &[usize],
     ) -> Self {
         if seen.plugin_reference.is_empty() {
-            Self::of_impl::<false>(seen, index, &lookup, (library, boundary, referrer_boundary), dso, slots)
+            Self::of_impl::<false>(
+                seen,
+                index,
+                &lookup,
+                (library, boundary, referrer_boundary, common_boundary),
+                dso,
+                slots,
+            )
         } else {
-            Self::of_impl::<true>(seen, index, &lookup, (library, boundary, referrer_boundary), dso, slots)
+            Self::of_impl::<true>(
+                seen,
+                index,
+                &lookup,
+                (library, boundary, referrer_boundary, common_boundary),
+                dso,
+                slots,
+            )
         }
     }
     fn of_impl<const PLUGIN: bool>(
         seen: &FirstSeen,
         index: &FxHashMap<&[u8], Vec<usize>>,
         lookup: &impl Fn(&[u8]) -> Option<usize>,
-        (library, boundary, referrer_boundary): (usize, usize, usize),
+        (library, boundary, referrer_boundary, common_boundary): (usize, usize, usize, usize),
         dso: &SharedObject<'link>,
         slots: &[usize],
     ) -> Self {
@@ -38,9 +52,10 @@ impl<'link> Candidates<'link> {
                 } else {
                     seen.reference[slot] < boundary
                 }) && seen.definition[slot] >= library
-                    || seen.common[slot] < boundary
+                    || seen.common[slot] < common_boundary
                         && dso.displaces_common(symbol)
-                        && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { boundary }
+                        && seen.strong_definition[slot]
+                            >= if seen.common[slot] < library { library } else { common_boundary }
             })
             .map(|((&name, &symbol), &slot)| (name, symbol, slot))
             .collect();

@@ -33,6 +33,36 @@ pub fn x86(bytes: &[u8], rip_relative: bool, mut relocated: impl FnMut(usize) ->
     })
 }
 
+/// Where x86-64 code that moves as a whole names its own addresses without
+/// a relocation: the offsets its RIP-relative LEAs compute, which then
+/// follow the code and not an entry left behind for it. `None` when a CALL
+/// to the next instruction captures the PC itself, for arithmetic no scan
+/// can follow. A CALL into the body elsewhere (a recursion, a function the
+/// assembler bound) runs what moved with it, and names nothing.
+pub fn x86_64_references(bytes: &[u8], mut relocated: impl FnMut(usize) -> bool) -> Option<Vec<usize>> {
+    let mut targets = Vec::new();
+    for (at, &opcode) in bytes.iter().enumerate() {
+        if opcode == 0x8d && bytes.get(at + 1).is_some_and(|&modrm| modrm & 0xc7 == 0x05) {
+            let Some(field) = bytes.get(at + 2..at + 6) else {
+                continue;
+            };
+            let delta = i32::from_le_bytes(field.try_into().unwrap());
+            if let Some(target) = (at + 6).checked_add_signed(delta as isize).filter(|&target| target < bytes.len())
+                && !relocated(at + 2)
+            {
+                targets.push(target);
+            }
+        } else if opcode == 0xe8
+            && bytes.get(at + 1..at + 5) == Some(&[0; 4])
+            && at + 5 < bytes.len()
+            && !relocated(at + 1)
+        {
+            return None;
+        }
+    }
+    Some(targets)
+}
+
 /// ADR/ADRP expose the instruction's address/page, and BL exposes its return
 /// address through LR. Without a relocation these can observe a moved body
 /// independently of the function's retained public entry.

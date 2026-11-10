@@ -32,7 +32,6 @@ pub fn select_raw_recorded<'link>(
     let roots = Roots { lto, ..roots };
     Ok(Some(engine::select_live_inputs(storage, files, roots, None, None, why, None, None, None)?))
 }
-/// Return immutable DSO tables for a later fresh query over unchanged libraries.
 pub fn select_raw_recorded_with_catalog<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[RawInput<'link>],
@@ -70,7 +69,6 @@ pub fn select_live_pipelined<'link>(
 ) -> Result<Selection> {
     engine::select_live_inputs(storage, files, roots, pre, on_parsed, why, None, None, None)
 }
-/// LLD's explicit glob tail is drained after the original input/entry closure.
 pub fn select_live_pipelined_globs<'link, T: bald_resolve_extract_types::ExtractionInput<'link>>(
     storage: &'link bald_input_storage::LinkStorage,
     files: &[T],

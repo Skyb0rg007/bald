@@ -141,8 +141,10 @@ impl DsoShadows {
             return false;
         }
         let key = entry.entry.key();
-        let rescan = regular && !entry.expression && order.rescanned_at_end(entry.target());
-        if rescan && self.regular.contains_key(&key) {
+        let rescan =
+            regular && !entry.expression && (order.rescanned_at_end(entry.target()) || order.rescanned_at_end(file));
+        if rescan && (self.regular.contains_key(&key) || order.rescanned_at_end(file) && self.first.contains_key(&key))
+        {
             return true;
         }
         if self.after_group.get(&key).is_some_and(|&boundary| {
@@ -178,7 +180,7 @@ impl DsoShadows {
 
     /// Compiler-added references read libraries after the generated objects'
     /// insertion point. A passed, unneeded DSO before that point stays dropped.
-    pub fn hides_plugin_reference(&self, entry: &QueueEntry<'_>, boundary: usize) -> bool {
+    pub fn hides_plugin_reference(&self, entry: &QueueEntry<'_>, boundary: usize, order: &ScanOrder) -> bool {
         if entry.upgrade_common {
             return false;
         }
@@ -195,8 +197,10 @@ impl DsoShadows {
                 providers.libraries.iter().any(|&library| {
                     self.is_active(library)
                         || library >= boundary
-                            && library < entry.target()
-                            && !self.plugin_version_aliases.contains(&(key, library))
+                            && (library < entry.target() && !self.plugin_version_aliases.contains(&(key, library))
+                                // Passed archives cannot be reopened by generated input.
+                                || !self.lto_objects.is_empty()
+                                    && order.common_backward(entry.target(), self.lto_objects.start))
                 })
             })
     }

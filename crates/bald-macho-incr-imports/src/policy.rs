@@ -26,12 +26,9 @@ pub fn rewrite(
     }
     let flat = u32::from_le_bytes(image.head[24..28].try_into().unwrap_or_default()) & 0x80 == 0;
     let mut strong_names = Vec::new();
-    if flat {
-        optional.values_mut().for_each(|usage| usage.0 = true);
-    }
     for (index, import) in state.imports().enumerate() {
         let (delta, strong_delta) = deltas.get(&index).copied().unwrap_or_default();
-        if (flat || import.ordinal == -3) && i64::from(state.strong_import_users(index)) + strong_delta > 0 {
+        if !flat && import.ordinal == -3 && i64::from(state.strong_import_users(index)) + strong_delta > 0 {
             strong_names.push(import.name.to_owned());
         }
         let Some(usage) = optional.get_mut(&import.ordinal) else {
@@ -41,14 +38,7 @@ pub fn rewrite(
         usage.1 |= i64::from(state.strong_import_users(index)) + strong_delta > 0;
     }
     for (&name, ordinal) in &mini.import_ordinal {
-        // Dead declarations have no slots and have been removed from the
-        // live weak-import set. Their strengths are already in the counters.
-        if !mini.imports.names.contains(&name) {
-            continue;
-        }
-        if flat && !mini.weak_imports.contains(&name) {
-            strong_names.push(String::from_utf8_lossy(mini.names.get(name)).into_owned());
-        }
+        let weak = mini.declared_imports.get(&name).copied().unwrap_or(false);
         let provider = std::str::from_utf8(mini.names.get(name))
             .ok()
             .and_then(|name| source.2.get(name))
@@ -56,7 +46,7 @@ pub fn rewrite(
             .unwrap_or(ordinal.raw());
         if let Some(usage) = optional.get_mut(&provider) {
             usage.0 = true;
-            usage.1 |= !mini.weak_imports.contains(&name);
+            usage.1 |= !weak;
         }
     }
     if !strong_names.is_empty() {
@@ -80,7 +70,29 @@ pub fn rewrite(
             }
         }
     }
-    if !flat {
+    if flat {
+        let declarations = super::declarations::flat(state, mini);
+        let mut names = Vec::new();
+        for (name, &weak) in &declarations {
+            if let Some(provider) = source.2.get(name) {
+                if let Some(usage) = optional.get_mut(provider) {
+                    usage.0 = true;
+                    usage.1 |= !weak;
+                }
+            } else {
+                names.push(name.clone());
+            }
+        }
+        if !names.is_empty() {
+            let providers = crate::providers(source.0, image, source.1, &names)?;
+            for (name, weak) in declarations {
+                if let Some(usage) = providers.get(&name).and_then(|ordinal| optional.get_mut(ordinal)) {
+                    usage.0 = true;
+                    usage.1 |= !weak;
+                }
+            }
+        }
+    } else {
         for (&ordinal, usage) in &mut optional {
             if !usage.0 {
                 usage.0 = super::declarations::library(state, mini, ordinal).1;
@@ -113,19 +125,9 @@ pub fn prepare(
     // The first changed object may declare a new import weak. Any strong
     // declaration in another changed object wins, independent of input order.
     if !mini.weak_imports.is_empty() {
-        for (object, input) in mini.objects.iter().enumerate() {
-            for (symbol, entry) in input.symbols.iter().enumerate() {
-                if entry.is_undef()
-                    && entry.is_ext()
-                    && !entry.is_stab()
-                    && entry.n_desc & bald_macho_types::N_WEAK_REF == 0
-                {
-                    let name =
-                        mini.object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(object, symbol));
-                    if state.import(std::str::from_utf8(mini.names.get(name)).unwrap_or("")).is_none() {
-                        mini.weak_imports.remove(&name);
-                    }
-                }
+        for (&name, &weak) in &mini.declared_imports {
+            if !weak && state.import(std::str::from_utf8(mini.names.get(name)).unwrap_or("")).is_none() {
+                mini.weak_imports.remove(&name);
             }
         }
     }
@@ -136,7 +138,8 @@ pub fn prepare(
         })
         .map(|(ordinal, _, _)| ordinal)
         .collect();
-    if weak.is_empty() && mini.weak_imports.is_empty() {
+    let declared_weak = mini.declared_imports.values().any(|&weak| weak);
+    if weak.is_empty() && mini.weak_imports.is_empty() && !declared_weak {
         return Ok(Vec::new());
     }
     let mut added_optional = Vec::new();
@@ -148,14 +151,13 @@ pub fn prepare(
             .unwrap_or(ordinal.raw());
         if weak.contains(&ordinal) {
             mini.weak_imports.insert(name);
-        } else if mini.weak_imports.contains(&name)
-            && state.import(std::str::from_utf8(mini.names.get(name)).map_err(|_| "invalid import name")?).is_none()
+        } else if mini.declared_imports.get(&name) == Some(&true)
             && image.dylib_commands().any(|(index, _, command)| index == ordinal && command == 0xc)
         {
             added_optional.push(ordinal as u32);
         }
     }
-    if no_weak_imports && !mini.weak_imports.is_empty() {
+    if no_weak_imports && (!mini.weak_imports.is_empty() || declared_weak) {
         return Err("new weak imports require validation of -no_weak_imports".into());
     }
     added_optional.sort_unstable();

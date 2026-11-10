@@ -288,15 +288,17 @@ impl BaseEnv for LayoutEnv<'_> {
         if let Some(value) =
             self.defined_at.and_then(|(id, facts)| bald_script_early::observed_defined(facts, id, name))
         {
-            // Source-order facts may describe an INSERT assignment that runs
-            // later in layout order. A first self-default cannot see that
-            // assignment, or the preceding pass's value, as already defined.
-            // Only native inputs and values written this pass can define self.
-            if self.assignment == Some(name)
-                && !matches!(
-                    self.objsyms.get(name),
-                    Some(ObjSym::Abs(_) | ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Merged { .. })
-                )
+            // Opening facts may describe INSERT assignments that execute later
+            // in layout order. GNU DEFINED needs this pass's writes or actual
+            // input definitions; a self-default also excludes DSO placeholders.
+            let self_default = self.assignment == Some(name);
+            if (self_default || !self.sc.lld)
+                && !self.objsyms.get(name).is_some_and(|symbol| {
+                    matches!(
+                        symbol,
+                        ObjSym::Abs(_) | ObjSym::Sec { .. } | ObjSym::Common { .. } | ObjSym::Merged { .. }
+                    ) || !self_default && matches!(symbol, ObjSym::Output(..) | ObjSym::DefinedOnly)
+                })
                 && !self.syms.contains_key(name)
                 && !self.body.contains_key(name)
             {

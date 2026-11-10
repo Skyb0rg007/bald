@@ -34,7 +34,7 @@ pub struct Image<'a> {
     /// 780,000 symbols took 30 ms each time.
     named: OnceLock<Option<Named<'a>>>,
     relocations: OnceLock<Vec<Rela>>,
-    resolvers: OnceLock<Vec<u64>>,
+    indirect: OnceLock<Vec<u64>>,
     copied: OnceLock<Result<Vec<copied::Definition<'a>>, String>>,
 }
 
@@ -70,6 +70,9 @@ pub struct Import {
     pub got: Option<u64>,
     /// A `JUMP_SLOT` slot: the address a PLT entry jumps through.
     pub plt_got: Option<u64>,
+    /// The slot that holds a thread-local import's offset from the thread
+    /// pointer, if the image reads one.
+    pub thread_got: Option<u64>,
 }
 
 impl<'a> Image<'a> {
@@ -125,7 +128,7 @@ impl<'a> Image<'a> {
             symbols: OnceLock::new(),
             named: OnceLock::new(),
             relocations: OnceLock::new(),
-            resolvers: OnceLock::new(),
+            indirect: OnceLock::new(),
             copied: OnceLock::new(),
         })
     }
@@ -273,6 +276,7 @@ impl<'a> Image<'a> {
             };
             match rela.kind {
                 R_X86_64_GLOB_DAT => import.got = Some(rela.offset),
+                bald_elf_types::R_X86_64_TPOFF64 => import.thread_got = Some(rela.offset),
                 R_X86_64_JUMP_SLOT => import.plt_got = Some(rela.offset),
                 _ => {}
             }
@@ -394,37 +398,38 @@ impl<'a> Image<'a> {
     pub fn dynamic_relocations(&self) -> &[Rela] {
         self.relocations.get_or_init(|| {
             let dynsym = self.dynsym.map(|i| i as u32);
-            (0..self.elf.sections.len())
-                .filter(|&i| {
-                    let s = self.elf.sections[i];
-                    s.kind == SHT_RELA && s.flags & bald_elf_types::SHF_ALLOC != 0 && Some(s.link) == dynsym
-                })
-                .filter_map(|i| self.elf.relas(i))
-                .flatten()
-                .collect()
+            let mut indirect = Vec::new();
+            let mut records = Vec::new();
+            for (i, section) in self.elf.sections.iter().enumerate() {
+                if section.kind != SHT_RELA || section.flags & bald_elf_types::SHF_ALLOC == 0 {
+                    continue;
+                }
+                for rela in self.elf.relas(i).unwrap_or_default() {
+                    if rela.kind == bald_elf_types::R_X86_64_IRELATIVE {
+                        indirect.push(rela.addend as u64);
+                    }
+                    if Some(section.link) == dynsym {
+                        records.push(rela);
+                    }
+                }
+            }
+            indirect.sort_unstable();
+            let _ = self.indirect.set(indirect);
+            records
         })
     }
 
-    /// Whether a loader-owned IFUNC resolver would be removed with these ranges.
-    /// Filter and sort once, rather than scanning all dynamic records per object.
-    pub fn has_resolver_in(&self, ranges: &[(u64, u64, bool)]) -> bool {
-        if ranges.is_empty() {
-            return false;
-        }
-        let resolvers = self.resolvers.get_or_init(|| {
-            let mut values: Vec<_> = self
-                .dynamic_relocations()
-                .iter()
-                .filter(|rela| rela.kind == bald_elf_types::R_X86_64_IRELATIVE)
-                .map(|rela| rela.addend as u64)
-                .collect();
-            values.sort_unstable();
-            values.dedup();
-            values
-        });
-        ranges.iter().any(|&(start, size, _)| {
-            let first = resolvers.partition_point(|&address| address < start);
-            resolvers.get(first).is_some_and(|&address| address < start.saturating_add(size))
+    /// Canonical IFUNC symbols become FUNC/PLT addresses. The loader's
+    /// resolver addends retain the ownership of their actual executable code.
+    pub fn owns_indirect_resolver(&self, ranges: &[(u64, u64, bool)]) -> bool {
+        self.dynamic_relocations();
+        let addresses = self.indirect.get().map_or(&[][..], Vec::as_slice);
+        ranges.iter().any(|&(start, size, executable)| {
+            if !executable || size == 0 {
+                return false;
+            }
+            let after = addresses.partition_point(|&address| address < start);
+            addresses.get(after).is_some_and(|&address| address < start.saturating_add(size))
         })
     }
 

@@ -1,4 +1,5 @@
 //! Conditional expression roots and positional GNU archive references.
+mod completion;
 pub mod definitions;
 pub mod globs;
 pub mod prefix;
@@ -196,7 +197,10 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
         for name in undefined {
             refs.insert(name.as_bytes().to_vec(), 0);
         }
-        for read in &current.reads {
+        // Rebuild GNU activation demand in lexical order. Reads introduced by
+        // a later PROVIDE must not reopen an earlier one on the next pass.
+        let activation_reads = if plan.lld { &current.reads } else { &plan.reads };
+        for read in activation_reads.iter().filter(|read| read_enabled(read, &defs)) {
             refs.entry(read.name.as_bytes().to_vec())
                 .and_modify(|p| *p = (*p).min(read.position))
                 .or_insert(read.position);
@@ -329,8 +333,15 @@ pub fn report_roots(
     names: &[usize],
     records: Option<&mut Vec<bald_resolve_extract_types::WhyExtract<'_>>>,
     start: usize,
+    completion: Option<&[usize]>,
 ) {
     if let Some(records) = records {
+        if let Some(frontiers) = completion {
+            self::completion::reorder(&mut records[start..], frontiers);
+        }
+        if names.is_empty() {
+            return;
+        }
         for record in &mut records[start..] {
             if names.binary_search(&(record.symbol.as_ptr() as usize)).is_ok() {
                 record.referrer = bald_resolve_extract_types::WhyReferrer::CommandLine;

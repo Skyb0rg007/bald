@@ -96,6 +96,7 @@ pub fn select_archive_ir<'link>(
         script_positions: None,
         script_provided: selection.script_provided,
         script_definitions: selection.script_definitions,
+        after_plugin: Vec::new(),
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
@@ -127,6 +128,9 @@ pub fn select_archive_ir<'link>(
         }
         if claimed || !matches!(&unit, RawInput::Lto(lto) if lto.lazy) {
             positions[index] = Some(kept.len());
+            if selected.after_plugin.contains(&index) {
+                kept_selection.after_plugin.push(kept.len());
+            }
             kept.push(unit);
             kept_selection.live.push(live);
             kept_selection.extracted.push(extracted);

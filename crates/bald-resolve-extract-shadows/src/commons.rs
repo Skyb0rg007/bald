@@ -49,7 +49,8 @@ impl Commons {
                     let excluded =
                         archive_member_is_excluded(object.name, object.origin.archive_name_len(), excluded, false);
                     for symbol in &object.symbols[object.first_global..] {
-                        if (symbol.st_other & 3 != 0 || excluded && !symbol.is_undef())
+                        if excluded
+                            && !symbol.is_undef()
                             && let Some(entry) = lazy.entry_by_name(keys, object.sym_name(symbol))
                         {
                             self.local.insert(entry.key());
@@ -63,9 +64,8 @@ impl Commons {
                     }
                     if !member {
                         for (symbol, metadata) in syms.iter().zip(meta) {
-                            if (metadata.flags & GsymMeta::LOCAL_REFERENCE != 0
-                                || is_excluded
-                                    && matches!(symbol, LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)))
+                            if is_excluded
+                                && matches!(symbol, LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_))
                                 && let Some(entry) = lazy.entry(metadata.h, metadata.c, metadata.len as usize)
                             {
                                 self.local.insert(entry.key());
@@ -88,26 +88,24 @@ impl Commons {
         if self.definitions.is_empty() {
             return;
         }
-        self.history.selected((file, visit), symbols, entries);
-        self.selected_visible(file, symbols, metadata, entries);
+        self.history.selected((file, visit), symbols, metadata, entries);
+        self.selected_visible(file, symbols, entries);
     }
     #[inline(never)]
-    fn selected_visible(
-        &mut self,
-        file: usize,
-        symbols: &[LazySym<'_>],
-        metadata: &[GsymMeta],
-        entries: &[Option<EntryRef<'_>>],
-    ) {
+    fn selected_visible(&mut self, file: usize, symbols: &[LazySym<'_>], entries: &[Option<EntryRef<'_>>]) {
         let excluded = self.excluded.contains(&file);
-        for ((symbol, metadata), entry) in symbols.iter().zip(metadata).zip(entries) {
-            if (metadata.flags & GsymMeta::LOCAL_REFERENCE != 0
-                || excluded && matches!(symbol, LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_)))
+        for (symbol, entry) in symbols.iter().zip(entries) {
+            if excluded
+                && matches!(symbol, LazySym::Common(_) | LazySym::Def(_) | LazySym::StrongDef(_))
                 && let Some(entry) = entry
             {
                 self.local.insert(entry.key());
             }
         }
+    }
+    /// A local reference reopens a name whose COMMON was displaced by a DSO.
+    pub fn reopened(&self, order: &ScanOrder, key: usize, visit: Visit) -> bool {
+        !self.local.contains(&key) && self.history.reopened(key, visit, order, &self.definitions, &self.extra)
     }
     pub fn blocks(&self, order: &ScanOrder, key: usize, member: usize, upgrade: usize, from: Visit) -> bool {
         if self.definitions.is_empty() {

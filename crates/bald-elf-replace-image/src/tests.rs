@@ -1,7 +1,42 @@
 use super::{Image, Tls};
-use bald_elf_replace_elf::{SECTION_SIZE, STV_HIDDEN, SYMBOL_SIZE, Section, Symbol};
-use bald_elf_types::{SHN_XINDEX, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX, STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_TLS};
+use bald_elf_replace_elf::{Rela, SECTION_SIZE, STV_HIDDEN, SYMBOL_SIZE, Section, Symbol};
+use bald_elf_types::{
+    R_X86_64_IRELATIVE, SHF_ALLOC, SHN_XINDEX, SHT_DYNSYM, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
+    STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_TLS,
+};
 use rustc_hash::FxHashSet;
+
+#[test]
+fn resolver_ownership_uses_code_addends_with_or_without_dynamic_symbols() {
+    for dynamic in [false, true] {
+        let mut bytes = vec![0; 64 + 3 * SECTION_SIZE];
+        bytes[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        bytes[16..18].copy_from_slice(&2u16.to_le_bytes());
+        bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+        bytes[60..62].copy_from_slice(&3u16.to_le_bytes());
+        let rela = Rela { offset: 0x9000, sym: 0, kind: R_X86_64_IRELATIVE, addend: 0x1200 };
+        let section = Section {
+            kind: SHT_RELA,
+            flags: SHF_ALLOC,
+            offset: bytes.len() as u64,
+            size: 24,
+            link: if dynamic { 2 } else { 0 },
+            ..Section::default()
+        };
+        bytes[64 + SECTION_SIZE..64 + 2 * SECTION_SIZE].copy_from_slice(&section.encode());
+        if dynamic {
+            let symbols = Section { kind: SHT_DYNSYM, ..Section::default() };
+            bytes[64 + 2 * SECTION_SIZE..64 + 3 * SECTION_SIZE].copy_from_slice(&symbols.encode());
+        }
+        bytes.extend(rela.encode());
+        let image = Image::parse(&bytes).unwrap();
+        assert!(image.owns_indirect_resolver(&[(0x1200, 1, true)]));
+        assert!(!image.owns_indirect_resolver(&[(0x11ff, 1, true)]));
+        assert!(!image.owns_indirect_resolver(&[(0x1200, 1, false)]));
+        assert!(!image.owns_indirect_resolver(&[(0x9000, 8, true)]));
+        assert_eq!(image.dynamic_relocations().len(), usize::from(dynamic));
+    }
+}
 
 fn fixture(entries: &[(&str, u8, u8, u32, u64)], extended: Option<&[u32]>) -> Vec<u8> {
     let mut strings = vec![0];
@@ -121,31 +156,4 @@ fn each_output_image_decodes_its_own_symbol_values() {
         let image = Image::parse(&bytes).unwrap();
         assert_eq!(image.globals(&names())[b"global".as_slice()].unwrap().value, value);
     }
-}
-
-#[test]
-fn resolver_ranges_include_start_but_exclude_end_and_empty_ranges() {
-    let bytes = fixture(&[], None);
-    let image = Image::parse(&bytes).unwrap();
-    let relocation = |kind, addend| bald_elf_replace_elf::Rela { offset: 0, sym: 0, kind, addend };
-    image
-        .relocations
-        .set(vec![
-            relocation(bald_elf_types::R_X86_64_IRELATIVE, 42),
-            relocation(bald_elf_types::R_X86_64_RELATIVE, 12),
-            relocation(bald_elf_types::R_X86_64_IRELATIVE, 20),
-        ])
-        .unwrap();
-    for (start, size, expected) in [
-        (0, 20, false),
-        (20, 0, false),
-        (20, 1, true),
-        (21, 21, false),
-        (41, 2, true),
-        (43, 100, false),
-        (u64::MAX - 2, 8, false),
-    ] {
-        assert_eq!(image.has_resolver_in(&[(start, size, true)]), expected, "{start}/{size}");
-    }
-    assert!(!image.has_resolver_in(&[]));
 }

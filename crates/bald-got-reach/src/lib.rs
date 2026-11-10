@@ -122,8 +122,8 @@ fn long_image(layout: &Layout, reach: i64) -> bool {
         .sections
         .outsecs
         .iter()
-        // An empty allocated section can still provide an address-taken
-        // marker. Its address must bound the relaxed target domain too.
+        // An empty allocated section can still export an address-bearing
+        // marker. Its labels constrain GOT relaxation just like its bytes.
         .filter(|section| section.flags & SHF_ALLOC != 0)
         .fold((u64::MAX, 0u64), |(low, high), section| {
             (low.min(section.addr), high.max(section.addr.saturating_add(section.size)))

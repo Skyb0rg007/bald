@@ -65,3 +65,30 @@ mod tests {
         assert_eq!(format(path, member, offset, Port::Macho), "lib(at 7:old).a(日本(at 9:x).o)88");
     }
 }
+
+/// Backend files must never acquire a directory inside the member parentheses.
+/// Original names remain on the units for provenance and archive exclusions.
+pub fn module_name(
+    name: &str,
+    archive_name_len: u32,
+    offset: Option<std::num::NonZeroU64>,
+    lld: bool,
+) -> std::borrow::Cow<'_, str> {
+    let prefix = archive_name_len as usize;
+    if prefix == 0 {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    let Some(member) =
+        name.get(prefix..).and_then(|tail| tail.strip_prefix('(')).and_then(|tail| tail.strip_suffix(')'))
+    else {
+        return std::borrow::Cow::Borrowed(name);
+    };
+    if lld && let Some(offset) = offset {
+        return std::borrow::Cow::Owned(format(&name[..prefix], member, offset.get(), Port::Elf));
+    }
+    let basename = member.rsplit(['/', '\\']).next().unwrap_or(member);
+    if basename == member {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    std::borrow::Cow::Owned(format!("{}({basename})", &name[..prefix]))
+}

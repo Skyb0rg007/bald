@@ -1,0 +1,18 @@
+[package]
+name = "bald-elf-replace-dynsym"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-replace-image = { path = "../bald-elf-replace-image" }
+bald-elf-replace-state = { path = "../bald-elf-replace-state" }
+bald-elf-types = { path = "../bald-elf-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

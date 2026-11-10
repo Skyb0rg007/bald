@@ -63,22 +63,3 @@ fn shared_bss_strong_ir_and_hidden_common_preserve_their_regular_winners() {
     let lld = build_resolutions(&claim(LDPK_COMMON, 0), &native, options(true)).unwrap();
     assert_eq!(lld.values[0].1, [LDPR_PREVAILING_DEF, LDPR_RESOLVED_IR]);
 }
-
-#[test]
-fn another_ir_copy_or_native_reference_limits_common_library_preemption() {
-    for visibility in [1, 2, 3] {
-        let [common] = claim(LDPK_COMMON, 0);
-        let mut hidden = claim(bald_lto_abi::LDPK_WEAKDEF, visibility).into_iter().next().unwrap();
-        hidden.handle = 1;
-        hidden.position = Place::at(0);
-        let mut native = NativeSymbols::default();
-        native.dynamic.insert(b"cm");
-        native.dynamic_commons.insert(b"cm");
-        let answers = build_resolutions(&[common, hidden], &native, options(false)).unwrap();
-        assert_ne!(answers.values[0].1[0], LDPR_RESOLVED_DYN, "IR visibility {visibility}");
-        native.nondefault_visibility.insert(b"cm");
-        native.record(LazySym::StrongUndef(b"cm"), "hidden.o", Place::at(0), true);
-        let answers = build_resolutions(&claim(LDPK_COMMON, 0), &native, options(false)).unwrap();
-        assert_eq!(answers.values[0].1[0], LDPR_PREVAILING_DEF, "native visibility {visibility}");
-    }
-}

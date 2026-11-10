@@ -41,5 +41,8 @@ bald-input-types = { path = "../bald-input-types" }
 bald-lto = { path = "../bald-lto" }
 bald-lto-abi = { path = "../bald-lto-abi" }
 
+[dev-dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
+
 [lints]
 workspace = true

@@ -1,0 +1,106 @@
+use bald_dynamic::SharedObject;
+use bald_input_storage::LinkStorage;
+use bald_input_types::{LazySym, RawInput};
+use bald_lto_abi::{CommonProvider, LDPK_COMMON, LDPK_WEAKDEF, PluginSym};
+use bald_lto_comdat::Place;
+use bald_lto_resolution::{ClaimedFile, NativeSymbols, Winner};
+use bald_lto_symbols::initial_bindings::{prepare_commons, preserve_definitions};
+
+fn image(weak: bool) -> Vec<u8> {
+    let mut bytes = vec![0u8; 352];
+    bytes[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    for (at, value) in [(16, 3u16), (18, 62), (52, 64), (58, 64), (60, 4)] {
+        bytes[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+    bytes[40..48].copy_from_slice(&64u64.to_le_bytes());
+    for (index, kind, offset, size, link, width) in [(1, 3u32, 320u64, 3u64, 0u32, 0u64), (2, 11, 328, 48, 1, 24)] {
+        let at = 64 + index * 64;
+        bytes[at + 4..at + 8].copy_from_slice(&kind.to_le_bytes());
+        bytes[at + 24..at + 32].copy_from_slice(&offset.to_le_bytes());
+        bytes[at + 32..at + 40].copy_from_slice(&size.to_le_bytes());
+        bytes[at + 40..at + 44].copy_from_slice(&link.to_le_bytes());
+        bytes[at + 56..at + 64].copy_from_slice(&width.to_le_bytes());
+    }
+    bytes.resize(376, 0);
+    bytes[320..323].copy_from_slice(b"\0f\0");
+    bytes[352..356].copy_from_slice(&1u32.to_le_bytes());
+    bytes[356] = if weak { 0x21 } else { 0x11 };
+    bytes[358..360].copy_from_slice(&0xfff1u16.to_le_bytes());
+    bytes[368..376].copy_from_slice(&4u64.to_le_bytes());
+    bytes
+}
+fn claim(kind: u8, position: usize) -> ClaimedFile<'static> {
+    ClaimedFile {
+        handle: 0,
+        probed: false,
+        plugin: 0,
+        name: "ir.o",
+        position: Place::at(position),
+        excluded: false,
+        symbols: vec![PluginSym { name: b"f".to_vec(), kind, visibility: 0, size: 4, has_comdat: false }],
+    }
+}
+
+#[test]
+fn original_ir_and_native_bindings_follow_the_library_transition() {
+    let storage = LinkStorage::new();
+    let data = image(false);
+    for (kind, ir, native_common, regular, library, winner, provider) in [
+        (LDPK_WEAKDEF, 0, true, 2, 1, Winner::Native, "common"),
+        (LDPK_WEAKDEF, 2, true, 0, 1, Winner::Ir(0, 0), "ir-weak"),
+        (LDPK_COMMON, 2, false, 0, 1, Winner::Ir(0, 0), "common"),
+        (LDPK_COMMON, 2, false, 1, 0, Winner::Ir(0, 0), "common"),
+        (LDPK_COMMON, 1, false, 0, 2, Winner::Dynamic, "dynamic"),
+        (LDPK_COMMON, 0, false, 2, 1, Winner::Native, "native-weak"),
+    ] {
+        let dso = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &data, false).unwrap();
+        let inputs = [RawInput::Dso(Box::new(dso))];
+        let claimed = [claim(kind, ir)];
+        let mut native = NativeSymbols::default();
+        native.dynamic.insert(b"f");
+        native.dynamic_commons.insert(b"f");
+        prepare_commons(&claimed, &mut native);
+        native.record(
+            if native_common { LazySym::Common(b"f") } else { LazySym::Def(b"f") },
+            "native.o",
+            Place::at(regular),
+            true,
+        );
+        preserve_definitions(&inputs, &[library], &claimed, &mut native);
+        assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&winner), "IR={ir} native={regular} DSO={library}");
+        let [binding] = native.common_bindings.as_slice() else { panic!("one collision fact") };
+        let actual = match &binding.provider {
+            CommonProvider::Common => "common",
+            CommonProvider::IrWeak => "ir-weak",
+            CommonProvider::NativeWeak { file } => {
+                assert_eq!(*file, "native.o".as_ptr() as usize);
+                "native-weak"
+            }
+            CommonProvider::Dynamic { library } => {
+                assert_eq!(library, "lib.so");
+                "dynamic"
+            }
+        };
+        assert_eq!(actual, provider);
+    }
+}
+
+#[test]
+fn local_and_copy_sensitive_histories_keep_existing_native_policy() {
+    let storage = LinkStorage::new();
+    for local in [false, true] {
+        let data = image(!local);
+        let dso = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &data, false).unwrap();
+        let inputs = [RawInput::Dso(Box::new(dso))];
+        let mut claimed = [claim(LDPK_WEAKDEF, 2)];
+        claimed[0].symbols[0].visibility = if local { 2 } else { 0 };
+        let mut native = NativeSymbols::default();
+        native.dynamic.insert(b"f");
+        prepare_commons(&claimed, &mut native);
+        native.record(LazySym::Common(b"f"), "common.o", Place::at(1), true);
+        preserve_definitions(&inputs, &[0], &claimed, &mut native);
+        assert!(native.common_winners.is_empty());
+        assert!(native.common_bindings.is_empty());
+    }
+}
