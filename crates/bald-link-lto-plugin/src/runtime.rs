@@ -126,46 +126,7 @@ pub fn select<'link>(
                 roots.undefined.iter().cloned().chain(weak.iter().copied().map(Name::from)).collect();
             let forced: Vec<_> = roots.forced.iter().cloned().chain(weak.iter().copied().map(Name::from)).collect();
             let roots = Roots { undefined: &undefined, forced: &forced, ..roots };
-            // Already claimed IR is eager during GNU's rescan. In particular,
-            // its COMMON must not choose its own lazy archive row as an
-            // upgrade and stop before an earlier archive's strong definition.
-            let inputs: Vec<_> = raw
-                .iter()
-                .zip(&selection.live)
-                .map(|(unit, live)| {
-                    match unit {
-                        RawInput::Lto(input) if *live && input.lazy => {
-                            let copy = bald_input_types::LtoUnit {
-                                grouped: input.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
-                                lazy: false,
-                                ..**input
-                            };
-                            // SAFETY: metadata teardown never reads borrowed inputs.
-                            RawInput::Lto(context.storage().with_arena(|arena| unsafe { arena.boxed_borrowed(copy) }))
-                        }
-                        RawInput::Member(input) if *live => {
-                            // A previously extracted native member is irrevocable too.
-                            // This eager summary is used only by the extractor, never
-                            // submitted to an LTO plugin or reparsed as bitcode.
-                            let copy = bald_input_types::LtoUnit {
-                                has_object_only: false,
-                                grouped: input.grouped.load(std::sync::atomic::Ordering::Relaxed).into(),
-                                archive_offset: None,
-                                name: input.name,
-                                archive_name_len: input.archive_name_len,
-                                rank: input.rank,
-                                data: input.data,
-                                syms: Some(input.syms),
-                                meta: input.meta,
-                                lazy: false,
-                            };
-                            // SAFETY: metadata teardown never reads borrowed inputs.
-                            RawInput::Lto(context.storage().with_arena(|arena| unsafe { arena.boxed_borrowed(copy) }))
-                        }
-                        RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => unit.clone(),
-                    }
-                })
-                .collect();
+            let inputs = bald_lto_rescan::pre_codegen::inputs(context.storage(), raw, &selection.live, common_rescan);
             let mut previous_why = std::mem::take(&mut why);
             let mut next = select_raw_recorded_with_catalog(
                 context.storage(),

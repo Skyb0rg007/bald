@@ -140,13 +140,13 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         }
     }
     let original_ir = if let Some(ir) = lto.ir {
-        bald_resolve_extract_seeds::original::preserve(
+        bald_resolve_extract_seeds::original::preserve_ir(
+            storage,
             name_hash_keys,
             &lazy,
             &mut file_seeds,
-            &ir.definitions,
-            &ir.weak_undefined,
-            &ir.shared_definitions,
+            ir,
+            (lto.start, lto.count, why.is_some()),
         )
     } else {
         Default::default()

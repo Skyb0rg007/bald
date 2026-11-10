@@ -7681,7 +7681,10 @@ name = "bald-lto-rescan"
 version = "1.0.0"
 dependencies = [
  "bald-input-name",
+ "bald-input-storage",
  "bald-input-types",
+ "bald-lto-abi",
+ "bald-lto-resolution",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-types",
  "rustc-hash",
@@ -15238,6 +15241,7 @@ dependencies = [
  "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
+ "bald-lto-abi",
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-demand-state",

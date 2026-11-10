@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+bald-lto-abi = { path = "../bald-lto-abi" }
 bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-resolve-lazy-providers = { path = "../bald-resolve-lazy-providers" }
 bald-performance-policy = { path = "../bald-performance-policy" }

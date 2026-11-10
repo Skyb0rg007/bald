@@ -227,17 +227,32 @@ int gval(int x) { return gp(x); }
 /// full link has `etext` and `_etext` but not `__etext`.
 #[test]
 fn a34_incrrun_03_unchanged_reader_of_dunder_etext_sees_moved_code_outside_text() {
+    // GCC may align the grown loop to 32 bytes, making the original case
+    // decline for changed pin alignment before it can expose this bug. Keep
+    // that case and add byte growth without changing the section alignment.
+    let filler =
+        ETEXT_LIB_BEFORE.replace("return x + 1;", "__asm__ volatile(\".rept 128; nop; .endr\"); return x + 2;");
     let mut wrong = Vec::new();
-    for flags in [(&["-pie"][..], "-fPIE"), (&["-no-pie"][..], "-fno-pie")] {
-        let (log, relinked, cold) = relink_and_compare(
-            "etext",
-            flags,
-            &[("main", ETEXT_MAIN), ("lib", ETEXT_LIB_BEFORE)],
-            ("lib", ETEXT_LIB_AFTER),
-        );
-        assert_eq!(cold, ("exit 0".to_string(), "in-text=1 v=3\n".to_string()), "{:?}: cold link", flags.0);
-        if relinked != cold {
-            wrong.push(format!("{:?}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}", flags.0));
+    for (growth, after) in [("loop", ETEXT_LIB_AFTER), ("filler", filler.as_str())] {
+        for flags in [(&["-pie"][..], "-fPIE"), (&["-no-pie"][..], "-fno-pie")] {
+            let (log, relinked, cold) =
+                relink_and_compare("etext", flags, &[("main", ETEXT_MAIN), ("lib", ETEXT_LIB_BEFORE)], ("lib", after));
+            assert_eq!(
+                cold,
+                ("exit 0".to_string(), "in-text=1 v=3\n".to_string()),
+                "{growth} {:?}: cold link",
+                flags.0
+            );
+            if relinked != cold {
+                wrong.push(format!("{growth} {:?}: relinked {relinked:?}, cold {cold:?}; relink log:\n{log}", flags.0));
+            }
+            if growth == "filler" {
+                assert!(
+                    log.contains("__etext is bound in unchanged code"),
+                    "{growth} {:?}: must reach the boundary-reference guard, not an unrelated decline:\n{log}",
+                    flags.0,
+                );
+            }
         }
     }
     assert!(wrong.is_empty(), "the relinked program differs from the cold link:\n{}", wrong.join("\n"));

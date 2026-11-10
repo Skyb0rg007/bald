@@ -137,7 +137,11 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
     for (address, global_index, kind, mut addend) in symbolic {
         let symbol = if global_index == u32::MAX - 1 {
             let (index, value) = dynamic.unaligned_base.internal_context("missing load-bias dynamic symbol")?;
-            addend = addend.wrapping_sub(value as i64);
+            // PPC32 and SPARC loaders use a local SECTION symbol only
+            // for its defining object's load bias, ignoring st_value.
+            if !matches!(layout.arch, Arch::Ppc32 | Arch::Sparc64) {
+                addend = addend.wrapping_sub(value as i64);
+            }
             index.get()
         } else if global_index == u32::MAX {
             0

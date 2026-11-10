@@ -48,3 +48,24 @@ pub fn preserve(
     }
     matched
 }
+
+/// Preserve settled names and extraction-only COMMONs across backend elimination.
+pub fn preserve_ir<'link, 'table>(
+    storage: &'link bald_input_storage::LinkStorage,
+    keys: &NameHashKeys,
+    lazy: &'table LazyTable,
+    seeds: &mut [FileSeed<'link, 'table>],
+    ir: &bald_lto_abi::IrFacts,
+    (at, count, why): (usize, usize, bool),
+) -> FxHashMap<usize, u8> {
+    let matched = preserve(keys, lazy, seeds, &ir.definitions, &ir.weak_undefined, &ir.shared_definitions);
+    if !lazy.order().is_lld() && count != 0 {
+        for name in &ir.common_definitions {
+            if let Some(target) = lazy.entry_by_name(keys, name) {
+                let name = storage.retain(name.clone()).as_slice();
+                super::common(lazy, at, target, name, why, &mut seeds[at]);
+            }
+        }
+    }
+    matched
+}

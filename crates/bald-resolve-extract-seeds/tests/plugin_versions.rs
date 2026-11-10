@@ -716,6 +716,10 @@ fn dependency_retention_ignores_ir_references_already_bound_to_loaded_ir_definit
             .collect();
         let mut scan = None;
         assert!(!as_needed_libraries_demanded_at_read(keys, &files, 3, &[true; 5], &mut scan));
+        // The original first-read query intentionally knows no later inputs.
+        // Publish the pre-codegen replay's complete loaded-input facts first.
+        scan.as_mut().unwrap().plugin_rescan(keys, 0..0, &[], files.len());
+        assert!(!as_needed_libraries_demanded_at_read(keys, &files, 3, &[true; 5], &mut scan));
         scan.as_mut().unwrap().retain_ir_dependencies();
         assert_eq!(
             as_needed_libraries_demanded_at_read(keys, &files, 3, &[true; 5], &mut scan),

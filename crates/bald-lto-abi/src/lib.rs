@@ -122,6 +122,8 @@ mod tests {
 #[derive(Default)]
 pub struct IrFacts {
     pub definitions: Vec<(Vec<u8>, u8)>,
+    /// Settled COMMON placeholders can still extract native upgrades after codegen.
+    pub common_definitions: Vec<Vec<u8>>,
     /// GNU IR placeholders have no TLS type while pre-codegen references are read.
     pub plugin_definitions: Vec<Vec<u8>>,
     pub weak_undefined: Vec<Vec<u8>>,
@@ -131,6 +133,7 @@ pub struct IrFacts {
 impl IrFacts {
     pub const EMPTY: Self = Self {
         definitions: Vec::new(),
+        common_definitions: Vec::new(),
         plugin_definitions: Vec::new(),
         weak_undefined: Vec::new(),
         shared_definitions: Vec::new(),

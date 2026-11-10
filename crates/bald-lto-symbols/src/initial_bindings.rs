@@ -146,17 +146,17 @@ pub fn preserve_definitions<'link: 'names, 'names>(
         return;
     }
     let mut retained = FxHashSet::default();
+    // Rejected libraries cannot preempt GNU COMMON or force its storage out of IR.
+    // Providers retained at their original read already contributed their facts.
     for symbol in claimed.iter().flat_map(|file| &file.symbols).filter(|symbol| {
-        matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) && !matches!(symbol.visibility, 1 | 2)
+        (matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF) || native.lld && symbol.kind == LDPK_COMMON)
+            && !matches!(symbol.visibility, 1 | 2)
     }) {
         if native.references.contains(symbol.name.as_slice()) {
             continue;
         }
         for definitions in &libraries {
-            if let Some((&name, definition)) = definitions.defs.get_key_value(symbol.name.as_slice()) {
-                if !native.lld && symbol.kind == LDPK_COMMON && definitions.displaces_common(definition) {
-                    native.dynamic_commons.insert(name);
-                }
+            if let Some((&name, _)) = definitions.defs.get_key_value(symbol.name.as_slice()) {
                 retained.insert(name);
                 break;
             }
