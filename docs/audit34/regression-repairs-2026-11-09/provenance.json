@@ -1,0 +1,48 @@
+{
+  "source_commit": "2e10f1ce6ebfb4bffc87ddf27db68a88265dfc55",
+  "publication_parent_commit": "e48046c721131fe40b531ecabc39d8cfc0381b5e",
+  "production_and_build_inputs_identical": true,
+  "documentation_only_commits": [
+    "e48046c721 Merge remote-tracking branch 'origin/main'",
+    "7f1259b1dc Add FIXREGRESS10 audit ledger: no strict regressions after 11d4417d4f"
+  ],
+  "created_at_utc": "2026-11-10T00:31:46.990215+00:00",
+  "packager": {
+    "path": "/workspace/scratch/package-final-evidence.py",
+    "sha256": "1db7bad50ac5012c2142b1e01bcea1df99c7156e603c674e9fff6fc98cfb140b"
+  },
+  "inputs_sha256": {
+    "/workspace/scratch/candidate13-selected-normal.json": "e20ef682ad38e69d7df96d474f9da72e8383897e9b232a2e3c44001585b26b5f",
+    "/workspace/scratch/candidate13-build-receipt.json": "227ae225237dbe34b5169bfba3bd583ce39ea718ddfd3846f9ecb2a3f2de7d2d",
+    "/workspace/scratch/final100-selection.json": "991b00fd89155122fa1bd2b2c7bd5d59a97abb72777478bb4558552d9702988d",
+    "/workspace/scratch/final106-cli-records.json": "b5ec49aac489049d5e14ca369815aa799da191cf6973764e45e17e808c872dd1",
+    "/workspace/scratch/final100-library-records.json": "afec2f9f5d51fc200497bbd2c9455c0a58d5c5c1611df6503f0a55f6d2bf9209",
+    "/workspace/scratch/candidate7-checked-farrun.json": "1a0b8fc3731e6adf79284f8a8bf6f203d2ab7d779bd032ac2a63844599ef7a6e",
+    "/workspace/scratch/checked7-build-receipt.json": "dc7c3cc0dccb70c70a2eb6b64ac86cd09c5718a84766d40db5dcefabe7efd233",
+    "/workspace/scratch/candidate13-library-manifest.json": "ee36574b74b242547d551ce2db0d72343c03dde7f8db948bbdd34f58c9f6e8bf",
+    "/workspace/scratch/candidate13-positives.json": "86d62cb38ca1042c03ab912959d32a258a91ff05d3a00f98a734eb21c01e501c",
+    "/workspace/scratch/final-positive-records.json": "544fc26418dd6a4601488c364f489d00324262988f7ab3013dd7d91e94edada1",
+    "/workspace/scratch/performance-final13/scale.json": "1775a4955d9b7c97e33360345563fc50bbeaee40514bafbb538ef2ce2e4876bf",
+    "/workspace/scratch/mingw-wrap-expanded-candidate13/receipt.json": "a587ad15cdf625b7950b26e7663e283b943519616d74c7b767b65286d45bf6ec",
+    "/workspace/scratch/candidate13-clippy-manifest.json": "33f4eb3224ad57c6635d25c54cf74afe5c57d27a67e7108407eb4872b0373b37",
+    "/workspace/scratch/performance-final13/summary.json": "aaf6ca3e7e82d45b2d16f8b0c11679f160000b91462b3503efd761ed18810b3a",
+    "/workspace/scratch/farrun-portable-debug-baseline.json": "c252f0681c42a7769c91de639dd45336d89027479b18e09aa9ca5eea30f6959a",
+    "/workspace/scratch/incoming-11d441-baseline.json": "3f7c8c27c8840738baec1b05f7117d6832c19361620fdacdda072d4df54d03c1",
+    "/workspace/scratch/incoming-ltorun-portable-baseline.json": "ea1e2076a41fb3b4852c218c182307df4e937ea805a80608619fcc8838ab2509",
+    "/workspace/scratch/perun-baseline-real.json": "ebdf73a62f4302f769a94ce2fdf76491332088f7d8bb97ae3bb48b98c77b2aec",
+    "/workspace/scratch/incoming-baseline-7541.json": "d582d5ebd7a777c72d78a625f49af7cf7d50ff160c07367080e90d0374f001a5",
+    "/workspace/scratch/incoming-baseline.json": "74645ca0586c7d0b54c517d42c01d173a78d063ae2c7f61d717a8247e1fa9d6b",
+    "/workspace/scratch/loadersem02-runtime-retry.json": "54a3e68e466606deb778dcc35f4c54795e613a3a8e0a4523d50e8d5d3c60e1a5",
+    "/workspace/scratch/broad-baseline.json": "f80de827b8e9b6501807df9c6c569d839b82c2c6cb8becca4c596970cce58b13",
+    "/workspace/scratch/extended-batch1-baseline.json": "5643565bdf7dbcdaec8e6345143bf3dae42b140bdac7e3293415ab8e8e17e288",
+    "/workspace/scratch/portable-gnu-baseline.json": "28bd8ee70be855fa3af3764849035264f9e07371912ba84e22fec9527e5c4edc",
+    "/workspace/scratch/cross-prereq-baseline-clean.json": "c8814fde89b5faf58da958e8281a31c2244fe4d5335b7b98e9e9d3a03d5b796c",
+    "/workspace/scratch/extended-batch2-baseline.json": "5b8ffde520ad9d55779dbc486d1eca1c90ea8a3ac03832887f70994916bed53e",
+    "/workspace/scratch/extended-batch3-baseline.json": "53c02dcdbd892d31a1f71b3845accf6870057323a2a78bf777a5e14172a40718",
+    "/workspace/scratch/extended-batch4-baseline.json": "a2393de7900ced800baefe4c8161a51ff8864f6114f6bb8ca79c8e44493ddb46",
+    "/workspace/scratch/corrected-oracle-baseline.json": "aa2cc66930109dc6bce73980c2123cd11c2f2b568cbf1655f08e5b1f7687056c",
+    "/workspace/scratch/selected100-library-baseline.json": "c04d6daf1abbbdd16aa56c3ac5cd7bbd3ae4ae0af730a9e2b8e418779958effa"
+  },
+  "scope": "Local ci-test validation. No hosted-CI result or deployment claim.",
+  "raw_benchmark_profiles_in_repository": false
+}
