@@ -113,29 +113,30 @@ fn link_and_run(dir: &Path, linker: &Path, args: &[&str], out: &str) -> Result<S
 /// library with an initialized definition, `--exclude-libs=ALL`; reduced to
 /// C. Native objects behave the same).
 ///
-/// LLD 23 hides (does not export) a COMMON symbol whose first COMMON came
-/// from an excluded archive member: its `CommonSymbol` keeps the file that
-/// first defined it when a later, larger COMMON only grows the size, and
-/// `excludeLibs` tests `sym->file == file`. So for `libd.so m.o libA.a i.o
-/// --exclude-libs=ALL` (`libA.a(a.o)`: `long s0[1]` COMMON, extracted for
-/// `aget`; `i.o`: `long s0[2]` COMMON) the executable's `s0` is not in
-/// `.dynsym`, `libd.so` keeps its own `s0 = 7000` and the program prints
-/// `7000 0 0`. When `i.o` comes first (`libd.so m.o i.o libA.a`) the
-/// symbol is exported, also when the archive's COMMON is the larger one, and
-/// the program prints `0 0 0`. LLD 18 agrees in all these links.
+/// LLD 23's `--exclude-libs` hides a symbol whose `file` is an excluded
+/// archive member, and a COMMON's `file` follows the largest COMMON:
+/// `Symbol::resolve(CommonSymbol)` moves it to a later COMMON only when that
+/// is larger than the current size. When a shared library's definition was
+/// read first, the COMMON that replaces it keeps the library's `st_size` as
+/// its size, so later COMMONs must also be larger than the library's
+/// definition. With `libd.so` defining `long s0[4] = {7000}` (32 bytes) and
+/// `libd.so m.o libA.a i.o --exclude-libs=ALL` (`libA.a(a.o)`: `long s0[1]`
+/// COMMON, extracted for `aget`; `i.o`: `long s0[2]`), `a.o` keeps the
+/// symbol, `s0` is not exported, `libd.so` reads its own `7000` and the
+/// program prints `7000 0 0`; with `i.o` (`long s0[1]`) first and the
+/// member's `long s0[4]` second, `i.o` keeps it and `0 0 0` is printed. LLD
+/// 18 agrees, and so does bald when the library's `s0` is no larger than the
+/// COMMONs.
 ///
-/// bald decides by the owner of the largest COMMON instead: it exports `s0`
-/// in the first link (`libd.so` reads the executable's zero: `0 0 0`) and
-/// hides it when the archive's COMMON is larger in the second (`7000 0 0`),
-/// for native and bitcode inputs alike; with equal sizes, a native object
-/// first and a bitcode member it also hides `s0` (`7000 0 0`; seed 60299,
-/// where the library only references `s0`, is refused: "non-exported
-/// symbol 's0' in 'n1.o' is referenced by DSO 'libd.so'"). Likely: `hide_excluded` in
-/// crates/bald-elf-common-policy/src/lib.rs (the `common_owners` test uses
-/// `bald_layout_common_storage::owners`, the largest-COMMON owner, where LLD
-/// keeps the first COMMON's file).
+/// bald picks the owner by COMMON sizes alone and ignores the library's
+/// size: it exports `s0` in the first link (`0 0 0`) and hides it in the
+/// second (`7000 0 0`), for native and bitcode inputs alike. Likely:
+/// `hide_excluded` in crates/bald-elf-common-policy/src/lib.rs (the
+/// `common_owners` test uses `bald_layout_common_storage::owners`, which
+/// does not start from the shared definition's `st_size` the way LLD's
+/// `CommonSymbol` does).
 #[test]
-fn lld_exclude_libs_follows_the_first_common_not_the_largest() {
+fn lld_exclude_libs_common_owner_counts_an_earlier_shared_definitions_size() {
     if !tools(&["clang", "llvm-ar"]) {
         return;
     }
@@ -151,36 +152,113 @@ fn lld_exclude_libs_follows_the_first_common_not_the_largest() {
     let reference = reference_lld_path(Flavor::LdLld);
     let bald = bald_lld(&dir);
     // (archive COMMON size, object COMMON size, archive first, LLD output)
-    let cases = [(1, 2, true, "7000 0 0\n"), (4, 1, false, "0 0 0\n"), (4, 4, false, "0 0 0\n")];
-    // (archive member flags, object flags)
-    let builds: [(&[&str], &[&str]); 4] =
-        [(&["-flto"], &["-flto"]), (&["-flto=thin"], &["-flto=thin"]), (&[], &[]), (&["-flto"], &[])];
-    for (member_flags, object_flags) in builds {
+    let cases = [(1, 2, true, "7000 0 0\n"), (4, 1, false, "0 0 0\n")];
+    for lto in [&["-flto"][..], &["-flto=thin"], &[]] {
         for (archive_size, object_size, archive_first, want) in cases {
-            compile(
+            exclude_libs_common_case(
                 &dir,
-                "a",
-                &format!("__attribute__((common)) long s0[{archive_size}];\nlong aget(void) {{ return s0[0]; }}\n"),
-                member_flags,
+                &reference,
+                &bald,
+                (archive_size, lto),
+                (object_size, lto),
+                archive_first,
+                want,
             );
-            compile(
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Build `libA.a(a.o)` with a `long s0[N]` COMMON, `i.o` with another, link
+/// `libd.so m.o` plus both (in the given order) with `--exclude-libs=ALL`
+/// and compare the program output with `want` and LLD 23's.
+fn exclude_libs_common_case(
+    dir: &Path,
+    reference: &Path,
+    bald: &Path,
+    (archive_size, member_flags): (usize, &[&str]),
+    (object_size, object_flags): (usize, &[&str]),
+    archive_first: bool,
+    want: &str,
+) {
+    compile(
+        dir,
+        "a",
+        &format!("__attribute__((common)) long s0[{archive_size}];\nlong aget(void) {{ return s0[0]; }}\n"),
+        member_flags,
+    );
+    compile(
+        dir,
+        "i",
+        &format!("__attribute__((common)) long s0[{object_size}];\nlong iget(void) {{ return s0[0]; }}\n"),
+        object_flags,
+    );
+    archive(dir, "libA.a", &["a.o"]);
+    let order: [&str; 2] = if archive_first { ["libA.a", "i.o"] } else { ["i.o", "libA.a"] };
+    let args = ["-no-pie", "libd.so", "m.o", order[0], order[1], "-Wl,--exclude-libs=ALL"];
+    let what =
+        format!("member s0[{archive_size}] {member_flags:?}, object s0[{object_size}] {object_flags:?}, {order:?}");
+    let expected = link_and_run(dir, reference, &args, "ref").expect("LLD 23 links");
+    assert_eq!(expected, want, "LLD 23 ({what})");
+    assert_eq!(
+        link_and_run(dir, bald, &args, "bald"),
+        Ok(expected),
+        "bald must export s0 exactly when its COMMON's owner is outside the excluded archive ({what})"
+    );
+}
+
+/// Severity: runtime / rejection. Input: compiler-generated (round-18
+/// LLDLTORES generator, x86_64 seeds 60299, 90561, 121609, 132156 and
+/// 140209: a native and a bitcode COMMON of the same name, one of them in an
+/// `--exclude-libs` archive member; reduced to C).
+///
+/// With a shared library whose `s0` is small (`long s0[1] = {7000}`, so the
+/// size rule of `lld_exclude_libs_common_owner_counts_an_earlier_shared_definitions_size`
+/// does not apply), LLD 23 keeps the COMMON's `file` at the first COMMON
+/// unless a later one is larger, whether the COMMONs are bitcode or native:
+/// for `libd.so m.o i.o libA.a --exclude-libs=ALL` with equal `long s0[4]`
+/// COMMONs and for `libd.so m.o libA.a i.o` with the member's `long s0[1]`
+/// and `i.o`'s `long s0[2]`, the owner is `i.o`, `s0` is exported and
+/// `libd.so` reads the executable's `0`: `0 0 0`. bald agrees when both
+/// COMMONs are native or both are bitcode.
+///
+/// When one is bitcode and the other native, bald hides `s0`: `libd.so`
+/// reads its own `7000` (`7000 0 0`). With a library that only references
+/// the name the link is refused ("non-exported symbol 's0' in 'n1.o' is
+/// referenced by DSO 'libd.so'"), and in a `-shared` link the COMMON is not
+/// exported, so the executable's definition no longer interposes it. Likely:
+/// the COMMON owner used by `hide_excluded`
+/// (crates/bald-elf-common-policy/src/lib.rs, via
+/// `bald_layout_common_storage::owners`) is taken from the LTO output's
+/// COMMON or the claimed IR file instead of the COMMON that LLD's symbol
+/// resolution kept.
+#[test]
+fn lld_exclude_libs_common_owner_is_the_same_for_mixed_bitcode_and_native_commons() {
+    if !tools(&["clang", "llvm-ar"]) {
+        return;
+    }
+    let dir = scratch("exclude-common-mixed");
+    shared(&dir, "d", "long s0[1] = {7000};\nlong dget(void) { return s0[0]; }\n");
+    compile(
+        &dir,
+        "m",
+        "#include <stdio.h>\nlong dget(void), aget(void), iget(void);\n\
+         int main(void) { printf(\"%ld %ld %ld\\n\", dget(), aget(), iget()); return 0; }\n",
+        &[],
+    );
+    let reference = reference_lld_path(Flavor::LdLld);
+    let bald = bald_lld(&dir);
+    let builds: [(&[&str], &[&str]); 2] = [(&["-flto"], &[]), (&[], &["-flto"])];
+    for (member_flags, object_flags) in builds {
+        for (archive_size, object_size, archive_first) in [(4, 4, false), (1, 2, true)] {
+            exclude_libs_common_case(
                 &dir,
-                "i",
-                &format!("__attribute__((common)) long s0[{object_size}];\nlong iget(void) {{ return s0[0]; }}\n"),
-                object_flags,
-            );
-            archive(&dir, "libA.a", &["a.o"]);
-            let order: [&str; 2] = if archive_first { ["libA.a", "i.o"] } else { ["i.o", "libA.a"] };
-            let args = ["-no-pie", "libd.so", "m.o", order[0], order[1], "-Wl,--exclude-libs=ALL"];
-            let what = format!(
-                "{member_flags:?}/{object_flags:?} archive s0[{archive_size}] object s0[{object_size}] order {order:?}"
-            );
-            let expected = link_and_run(&dir, &reference, &args, "ref").expect("LLD 23 links");
-            assert_eq!(expected, want, "LLD 23 ({what})");
-            assert_eq!(
-                link_and_run(&dir, &bald, &args, "bald"),
-                Ok(expected),
-                "bald must export s0 exactly when the first COMMON is outside the excluded archive ({what})"
+                &reference,
+                &bald,
+                (archive_size, member_flags),
+                (object_size, object_flags),
+                archive_first,
+                "0 0 0\n",
             );
         }
     }
