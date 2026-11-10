@@ -141,13 +141,15 @@ fn linker_bounds(
     outsecs: &[OutputSection],
     base: u64,
     objsyms: &FxHashMap<Vec<u8>, ObjSym>,
+    arch: bald_elf_types::Arch,
+    order: &[OutputSectionId],
 ) -> Vec<(Vec<u8>, ObjSym)> {
     let assigned = sc.symbols();
     sc.symbol_refs()
         .into_iter()
         .filter(|name| !objsyms.contains_key(*name) && !assigned.iter().any(|(n, ..)| n == name))
         .filter_map(|name| {
-            let bound = bald_layout_script_bounds::for_script(name, outsecs, base, sc)?;
+            let bound = bald_layout_script_bounds::for_script(name, outsecs, base, sc, arch, order)?;
             Some((name.to_vec(), ObjSym::Bound(bound)))
         })
         .collect()
@@ -274,7 +276,7 @@ pub fn assign(
     check_discarded_plt(sc, outsecs)?;
     let planned_attributes = attribute_phdrs(outsecs, arch);
     let dots = dot_offsets(script_dots);
-    let bounds = linker_bounds(sc, outsecs, base, &objsyms);
+    let bounds = linker_bounds(sc, outsecs, base, &objsyms, arch, order);
     objsyms.extend(bounds);
     let ReplayGeometry { linker_made, injected_tails, initial_nonempty } = prepare_replay(
         (arch, segments.paging == bald_layout_placement::Paging::OMagic),
@@ -625,7 +627,7 @@ pub fn symbols(
         })
         .map(|plan| plan.out_sec)
         .collect();
-    let bounds = linker_bounds(inputs.sections, outsecs, inputs.base, inputs.object_symbols);
+    let bounds = linker_bounds(inputs.sections, outsecs, inputs.base, inputs.object_symbols, arch, inputs.order);
     let moved_inputs = !replayed_sections.is_empty();
     let mut objects = std::borrow::Cow::Borrowed(inputs.object_symbols);
     if moved_inputs || !bounds.is_empty() {

@@ -205,26 +205,32 @@ fn a34_lldinsert_02_lld_overwrite_sections_noseparate_code_aligns_pt_tls() {
         return;
     }
     let dir = scratch("02");
-    std::fs::write(
-        dir.join("ow.ld"),
-        "OVERWRITE_SECTIONS { .init_array : { KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*))) KEEP(*(.init_array)) } }\n",
-    )
-    .unwrap();
-    let exe = gcc_lld(
-        &dir,
-        "#include <stdio.h>\n__thread int t32[2] __attribute__((aligned(32))) = {5, 6};\n\
-         __thread long z64[2] __attribute__((aligned(64)));\n\
-         int main(void) { z64[1] = 3; printf(\"%d %d %ld\\n\", t32[0], t32[1], z64[1]); return 0; }\n",
-        &["-static-pie", "-Wl,-T,ow.ld", "-Wl,-z,noseparate-code"],
-        "prog",
-    );
-    let (vaddr, align) = pt_tls(&exe);
-    let out = Command::new(&exe).output().unwrap();
-    assert_eq!(
-        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()),
-        (Some(0), "5 6 3\n".to_owned()),
-        "LLD 23 prints `5 6 3`; PT_TLS p_vaddr {vaddr:#x}, p_align {align:#x}"
-    );
+    for body in [
+        ".init_array : { KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*))) KEEP(*(.init_array)) }",
+        ".fini_array : { KEEP(*(SORT_BY_INIT_PRIORITY(.fini_array.*))) KEEP(*(.fini_array)) }",
+        ".data : { *(.data .data.*) }",
+        ".data.rel.ro : { *(.data.rel.ro .data.rel.ro.*) }",
+    ] {
+        std::fs::write(dir.join("ow.ld"), format!("OVERWRITE_SECTIONS {{ {body} }}\n")).unwrap();
+        for kind in ["-static", "-static-pie"] {
+            let exe = gcc_lld(
+                &dir,
+                "#include <stdio.h>\n__thread int t32[2] __attribute__((aligned(32))) = {5, 6};\n\
+                 __thread long z64[2] __attribute__((aligned(64)));\n\
+                 int main(void) { z64[1] = 3; printf(\"%d %d %ld\\n\", t32[0], t32[1], z64[1]); return 0; }\n",
+                &[kind, "-Wl,-T,ow.ld", "-Wl,-z,noseparate-code"],
+                "prog",
+            );
+            let (vaddr, align) = pt_tls(&exe);
+            let out = Command::new(&exe).output().unwrap();
+            assert_eq!(
+                (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()),
+                (Some(0), "5 6 3\n".to_owned()),
+                "{kind} {body}: LLD 23 prints `5 6 3`; PT_TLS p_vaddr {vaddr:#x}, p_align {align:#x}"
+            );
+            assert_eq!(vaddr % align, 0, "{kind} {body}: PT_TLS must align to p_align");
+        }
+    }
 }
 
 /// Severity: valid link refused (category D).
@@ -335,4 +341,38 @@ fn a34_lldinsert_04_riscv_insert_expression_reads_bss_start_as_symbol() {
     let exe = link(&dir, "r.out", &["-static", obj.to_str().unwrap(), "-T", "f.ld", "--defsym=bs=__bss_start"]);
     let code = Command::new("qemu-riscv64-static").arg(&exe).output().unwrap().status.code();
     assert_eq!(code, Some(3), "QUAD(__bss_start) and --defsym bs=__bss_start must equal __bss_start (LLD 23 exits 3)");
+}
+
+#[test]
+fn lld_insert_etext_aliases_and_data_commands_end_readonly_not_writable_code() {
+    if !have(&["as"]) {
+        return;
+    }
+    let dir = scratch("etext-neighbours");
+    let object = assemble(
+        &dir,
+        "e",
+        ".globl _start\n.text\n_start:\n lea tail_end(%rip), %rax\n\
+         lea etext(%rip), %rdx\n cmp %rax, %rdx\n jne 1f\n\
+         lea _etext(%rip), %rdx\n cmp %rax, %rdx\n jne 1f\n\
+         lea alias(%rip), %rdx\n cmp %rax, %rdx\n jne 1f\n\
+         cmpq $0, dcw(%rip)\n jne 1f\n cmpq $0, dcw+8(%rip)\n jne 1f\n\
+         mov $42, %edi\n jmp 2f\n\
+         1: xor %edi, %edi\n2: mov $60, %eax\n syscall\n\
+         .section .ins,\"ax\",@progbits\n ret\n\
+         .section .rwcode,\"awx\",@progbits\n ret\n.data\n.quad 1\n",
+    );
+    std::fs::write(
+        dir.join("e.ld"),
+        "SECTIONS { .dc : { dcw = .; QUAD(etext - tail_end) QUAD(_etext - tail_end) }\n\
+         .ins : { *(.ins) } .tail : { BYTE(7) tail_end = .; } .rwcode : { *(.rwcode) } } INSERT AFTER .data;\n",
+    )
+    .unwrap();
+    for mode in ["-static", "-pie"] {
+        for extra in ["--no-rosegment", "-zseparate-code"] {
+            let image =
+                link(&dir, "e.out", &[mode, extra, object.to_str().unwrap(), "-T", "e.ld", "--defsym=alias=etext"]);
+            assert_eq!(exit_code(&image), Some(42), "{mode} {extra}");
+        }
+    }
 }

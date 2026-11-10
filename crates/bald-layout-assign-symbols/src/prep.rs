@@ -1,5 +1,5 @@
 use bald_elf_abi::Sym;
-use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHN_ABS};
+use bald_elf_types::{Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHN_ABS};
 use bald_input_types::{GlobalId, SymbolValue};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_types::SectionNames;
@@ -422,15 +422,15 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         bss_start = bounds.bss;
         image_end = bounds.image;
     }
-    // End of the executable region, for the traditional etext/_etext/__etext:
-    // the last of the first run of code sections.
-    let is_exec = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0 && (!lld || ordinary(s));
-    let exec_end = image
-        .iter()
-        .skip_while(|s| !is_exec(s))
-        .take_while(|s| is_exec(s))
-        .last()
-        .map_or_else(|| empty_text_cursor.map_or(base, |cursor| empty_data_cursor.text_end(cursor)), end_of);
+    // GNU ends the first code run; LLD ends the last read-only LOAD.
+    let is_exec = |s: &&OutputSection| s.flags & SHF_EXECINSTR != 0;
+    let exec = if lld {
+        image.iter().rfind(|s| s.flags & SHF_WRITE == 0)
+    } else {
+        image.iter().skip_while(|s| !is_exec(s)).take_while(|s| is_exec(s)).last()
+    };
+    let exec_end =
+        exec.map_or_else(|| empty_text_cursor.map_or(base, |cursor| empty_data_cursor.text_end(cursor)), end_of);
     let owner = |section: Option<&&OutputSection>| {
         section.and_then(|section| {
             outsecs
@@ -454,7 +454,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
             if end_at_bss { by_name.get(b".bss".as_slice()).copied() } else { owner(image.last()) },
             file_owner,
             by_name.get(b".bss".as_slice()).copied().or(file_owner),
-            owner(image.iter().skip_while(|s| !is_exec(s)).take_while(|s| is_exec(s)).last()),
+            owner(exec),
         ]
     } else {
         [None; 4]
