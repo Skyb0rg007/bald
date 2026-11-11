@@ -130,9 +130,13 @@ pub fn preserve_with_history<'link>(
             // keys and other symbols that can retain this DSO after codegen.
             // Native references before this DSO already made as_needed false;
             // later native references do not reopen a discarded GNU provider.
+            // A matching version preserves section-backed providers; absolute
+            // definitions still use the later provider's plain-name binding.
             if bound.len() < dso.defs.len() {
                 for (&name, &version) in &bound {
-                    if dso.defs.get(name).is_some_and(|symbol| symbol.version.is_some() && symbol.version != version) {
+                    if dso.defs.get(name).is_some_and(|symbol| {
+                        symbol.version.is_some() && (symbol.is_absolute() || symbol.version != version)
+                    }) {
                         dso.defs.remove(name);
                     }
                 }
@@ -140,7 +144,7 @@ pub fn preserve_with_history<'link>(
                 dso.defs.retain(|name, symbol| {
                     symbol.version.is_none()
                         || name.contains(&b'@')
-                        || bound.get(name).is_none_or(|&version| symbol.version == version)
+                        || bound.get(name).is_none_or(|&version| !symbol.is_absolute() && symbol.version == version)
                 });
             }
         }

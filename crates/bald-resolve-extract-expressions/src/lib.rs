@@ -6,7 +6,7 @@ pub mod prefix;
 use anyhow::Result;
 use bald_dynamic::DsoRefKind;
 use bald_input_types::LazySym;
-use bald_resolve_extract_types::expressions::{Plan, Read};
+use bald_resolve_extract_types::expressions::{Plan, Provide, Read};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_script_name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};

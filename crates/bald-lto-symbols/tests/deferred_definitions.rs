@@ -42,6 +42,30 @@ fn image(versioned: bool) -> Vec<u8> {
     bytes[464..468].copy_from_slice(&3u32.to_le_bytes());
     bytes
 }
+
+/// Give f a real allocated executable section instead of SHN_ABS. GNU's
+/// post-plugin alias binding distinguishes these even with identical versions.
+fn section_image(version: &[u8; 3]) -> Vec<u8> {
+    let mut bytes = image(true);
+    bytes[387..390].copy_from_slice(version);
+    bytes.splice(384..384, [0u8; 64]);
+    bytes[60..62].copy_from_slice(&6u16.to_le_bytes());
+    for index in 1..5 {
+        let at = 64 + index * 64 + 24;
+        let offset = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) + 64;
+        bytes[at..at + 8].copy_from_slice(&offset.to_le_bytes());
+    }
+    // The sixth section contains an actual return instruction at address 0x1000.
+    bytes[388..392].copy_from_slice(&1u32.to_le_bytes());
+    for (at, value) in [(392, 6u64), (400, 0x1000), (408, 536), (416, 1), (432, 1)] {
+        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[486..488].copy_from_slice(&5u16.to_le_bytes());
+    bytes[488..496].copy_from_slice(&0x1000u64.to_le_bytes());
+    bytes.push(0xc3);
+    bytes
+}
+
 fn claim(kind: u8) -> ClaimedFile<'static> {
     ClaimedFile {
         handle: 0,
@@ -74,6 +98,41 @@ fn needed_default_version_provider_settles_only_the_pending_plain_alias() {
         let RawInput::Dso(pending) = &inputs[0] else { panic!("not a DSO") };
         assert!(!pending.defs.contains_key(b"f".as_slice()));
         assert!(pending.defs.contains_key(b"f@VER".as_slice()), "explicit version identity survives");
+    }
+}
+
+#[test]
+fn section_backed_pending_default_alias_requires_the_later_providers_exact_version() {
+    let storage = LinkStorage::new();
+    let first_image = section_image(b"VER");
+    let same_image = section_image(b"VER");
+    let different_image = section_image(b"NEW");
+    let plain_image = image(false);
+    // GNU ld 2.44, GCC14 and LLVMgold19: both strong and weak IR keep
+    // the first section-backed provider only when the versions match.
+    // Existing SHN_ABS tests deliberately retain their distinct policy.
+    for late_retained in [false, true] {
+        for kind in [LDPK_UNDEF, LDPK_WEAKUNDEF] {
+            for (later_image, same_version) in [(&same_image, true), (&different_image, false), (&plain_image, false)] {
+                let first =
+                    SharedObject::parse(&storage, "first.so".into(), "first.so", &first_image, !late_retained).unwrap();
+                assert!(!first.defs[b"f".as_slice()].is_absolute());
+                let later = SharedObject::parse(&storage, "later.so".into(), "later.so", later_image, false).unwrap();
+                let mut inputs = [RawInput::Dso(Box::new(first)), RawInput::Dso(Box::new(later))];
+                let claims = [claim(kind)];
+                let references = if kind == LDPK_UNDEF { vec![b"f".as_slice()] } else { Vec::new() };
+                preserve_with_history(
+                    &mut inputs,
+                    &references,
+                    Some((&[1, 2], None, &claims)),
+                    if late_retained { &[1] } else { &[] },
+                );
+                let RawInput::Dso(first) = &inputs[0] else { panic!("not DSO") };
+                assert_eq!(first.defs.contains_key(b"f".as_slice()), same_version);
+                assert!(first.defs.contains_key(b"f@VER".as_slice()), "explicit identity is never pruned");
+                assert_eq!(first.as_needed, !late_retained, "alias filtering preserves dependency retention");
+            }
+        }
     }
 }
 
