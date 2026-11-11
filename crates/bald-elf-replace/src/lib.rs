@@ -126,17 +126,17 @@ pub fn collectable(image: &Image<'_>, gc: bool) -> Result<(), String> {
     }
     Ok(())
 }
-/// What a patch does not write of an AArch64 link: a shared library,
-/// whose thread-locals and calls a full link binds by descriptors and
-/// entries of its own; memory tagging's table of globals; and a procedure
-/// call standard the loader must be told of.
-fn aarch64(image: &Image<'_>, changed: &[Changed<'_>], options: &Options<'_>) -> Result<(), String> {
+/// What a patch does not write of an AArch64 link: memory tagging's table
+/// of globals, a procedure call standard the loader must be told of, and
+/// procedure linkage entries that authenticate the pointers they load.
+fn aarch64(image: &Image<'_>, changed: &[Changed<'_>]) -> Result<(), String> {
     // DT_AARCH64_MEMTAG_MODE to DT_AARCH64_MEMTAG_GLOBALSSZ
     const MEMTAG: std::ops::RangeInclusive<u64> = 0x7000_0009..=0x7000_000f;
     // STO_AARCH64_VARIANT_PCS
     const VARIANT_PCS: u8 = 0x80;
-    if options.shared {
-        return Err("an AArch64 shared library is not re-placed".into());
+    const DT_AARCH64_PAC_PLT: u64 = 0x7000_0003;
+    if image.dynamic.as_ref().is_some_and(|dynamic| dynamic.get(DT_AARCH64_PAC_PLT).is_some()) {
+        return Err("an image with authenticated procedure linkage entries is not re-placed".into());
     }
     if image
         .dynamic
@@ -163,7 +163,7 @@ pub fn patch(
         return Err("a changed object is of another machine than the image".into());
     }
     if machine == Machine::Aarch64 {
-        aarch64(image, changed, options)?;
+        aarch64(image, changed)?;
     }
     if image.symtab.is_none() {
         return Err("the image has no symbol table".into());
@@ -224,6 +224,13 @@ pub fn patch(
         return Err(Refused::Template);
     }
     bald_elf_replace_resolve::resolve(image, &objects, &mut areas, &options, &mut plan)?;
+    // An AArch64 link says of its procedure linkage table, in dynamic
+    // tags, how its entries are protected: with the table's first entry
+    // a full link writes them.
+    let linkage = |dynamic: &bald_elf_replace_image::Dynamic| dynamic.get(bald_elf_types::DT_JMPREL as u64).is_some();
+    if machine == Machine::Aarch64 && !plan.stubs.is_empty() && image.dynamic.as_ref().is_some_and(|d| !linkage(d)) {
+        return Err("a first procedure linkage entry needs a full link's dynamic tags".into());
+    }
     let mut moves: Vec<Vec<u8>> = plan.moved.iter().map(|(name, ..)| name.clone()).collect();
     moves.retain(|name| !movable.contains(name));
     if !moves.is_empty() {
