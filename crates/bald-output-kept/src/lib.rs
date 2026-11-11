@@ -1,0 +1,99 @@
+//! Which sections keep a collecting link's tables as they are, for the
+//! re-placing patch (`bald_elf_replace_kept`).
+use bald_elf_replace_kept::Kept;
+use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
+use bald_input_types::{FileRef, InputSectionId};
+use bald_layout_types::{Layout, SymtabPlan};
+use bald_resolve_types::GcParents;
+use rayon::prelude::*;
+use rustc_hash::FxHashSet;
+
+/// A chain of references from a root to each member of each table the
+/// image has: `None` if a member's is not known, `Some` of nothing for an
+/// image with no table.
+pub fn chains(files: &[FileRef<'_>], layout: &Layout<'_>, parents: &GcParents) -> Option<Kept> {
+    let sections = &layout.sections;
+    let identifier = |name: &[u8]| {
+        name.first().is_some_and(|first| first.is_ascii_alphabetic() || *first == b'_')
+            && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
+    };
+    // As `bald_elf_replace::collectable` tells a table in the image.
+    let tables: Vec<bool> = (sections.outsecs.iter())
+        .map(|out| out.flags & SHF_LINK_ORDER != 0 || out.flags & SHF_ALLOC != 0 && identifier(&out.name))
+        .collect();
+    if !tables.contains(&true) {
+        return Some(Kept::default());
+    }
+    let tables = tables.as_slice();
+    let placed = |file: usize, section: usize| {
+        let placement = sections.placements.get(file)?.get(section)?;
+        Some((placement.out_sec.output_section()?.index(), placement.offset))
+    };
+    let index = |file: usize, section: usize| parents.base[file] + section as u32;
+    let members: Vec<u32> = (0..files.len().min(parents.base.len().saturating_sub(1)))
+        .into_par_iter()
+        .flat_map_iter(|file| {
+            let member = move |&section: &usize| placed(file, section).is_some_and(|(out, _)| tables[out]);
+            (0..files[file].sections.len()).filter(member).map(move |section| index(file, section))
+        })
+        .collect();
+    let mut on_chain: FxHashSet<u32> = FxHashSet::default();
+    let mut keeping: FxHashSet<usize> = FxHashSet::default();
+    for member in members {
+        let mut at = member;
+        while on_chain.insert(at) {
+            match *parents.words.get(at as usize)? {
+                GcParents::UNKNOWN => return None,
+                GcParents::ROOT => break,
+                file if file & GcParents::FILE != 0 => {
+                    keeping.insert((file & !GcParents::FILE) as usize);
+                    break;
+                }
+                section => at = section - GcParents::SECTION,
+            }
+        }
+    }
+    let SymtabPlan { local_chunks, local_idxs, .. } = &layout.symbols.symtab;
+    let mut first = Vec::with_capacity(files.len());
+    let mut entry = 1u32;
+    for file in 0..files.len() {
+        first.push(entry);
+        entry += local_chunks.get(file).map_or(0, |chunk| chunk.len() as u32);
+    }
+    let owner = |file: usize| {
+        let chunk = local_chunks.get(file).map_or(&[][..], |chunk| chunk);
+        let indices = local_idxs.get(file).copied().unwrap_or_default();
+        Some(bald_output_build::symbol_metadata::owner(files[file], indices, chunk, first[file]))
+            .filter(|&owner| owner != u32::MAX)
+    };
+    // A section's addresses, unless they are another's (folded) or none.
+    let range = |file: usize, section: usize| {
+        let (out, offset) = placed(file, section)?;
+        let size = files[file].section_geometry(section).0;
+        let own = size != 0 && !sections.icf_folded.contains(&InputSectionId::from_usize_unchecked(file, section));
+        own.then(|| (sections.outsecs[out].addr + offset, size))
+    };
+    let (mut ranges, mut owners) = (Vec::new(), Vec::new());
+    for at in on_chain {
+        let file = parents.base.partition_point(|&base| base <= at) - 1;
+        let section = (at - parents.base[file]) as usize;
+        match range(file, section) {
+            Some(range) => ranges.push(range),
+            None => owners.push(owner(file)?),
+        }
+    }
+    for file in keeping {
+        match owner(file) {
+            Some(owner) => owners.push(owner),
+            // Told by any section of its own, if it has one.
+            None => ranges.push((0..files[file].sections.len()).find_map(|section| range(file, section))?),
+        }
+    }
+    let tables = sections.outsecs.iter().zip(tables).filter(|(_, table)| **table).map(|(out, _)| out.addr).collect();
+    Some(Kept::new(ranges, owners, tables))
+}
+
+/// Leave `kept` beside `cache` for the link that records `generation`.
+pub fn write(kept: Option<&Kept>, cache: &std::path::Path, generation: [u8; 16]) {
+    Kept::write(kept, cache, generation);
+}

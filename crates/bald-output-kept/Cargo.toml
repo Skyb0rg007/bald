@@ -1,0 +1,21 @@
+[package]
+name = "bald-output-kept"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-elf-replace-kept = { path = "../bald-elf-replace-kept" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-types = { path = "../bald-layout-types" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-output-build = { path = "../bald-output-build" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

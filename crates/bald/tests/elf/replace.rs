@@ -2581,3 +2581,87 @@ fn a_folded_function_that_reads_a_constant_stays_folded() {
         bald_test_support_incremental::loader_view::loads_like_folded(&t.path("out"), &t.path("fresh")).unwrap();
     }
 }
+
+const TABLE_MAIN: &str = "#include <stdio.h>\nextern int __start_mytab[], __stop_mytab[]; int value(int); int other(int);\n\
+     int main(void) { int sum = 0; for (int *e = __start_mytab; e < __stop_mytab; e++) sum += *e;\n\
+     printf(\"%d %d %d %d\\n\", (int)(__stop_mytab - __start_mytab), sum, value(1), other(2)); return 0; }\n";
+
+/// A link that collects unused sections keeps a table's members by what
+/// refers to them, and records one chain of references to each. An edit
+/// to an object on no chain cannot take a member away, and is re-placed;
+/// an edit to one on a chain links in full.
+#[test]
+fn a_collecting_links_table_keeps_its_members_through_an_unrelated_edit() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", TABLE_MAIN, FLAGS);
+    let member = t.obj("member.c", "__attribute__((section(\"mytab\"))) int first = 5, second = 6;\n", FLAGS);
+    let other = |add: i32| format!("int other(int x) {{ return x + {add}; }}\n");
+    let lib = |add: i32| format!("int value(int x) {{ return x + {add}; }}\n");
+    t.obj("other.c", &other(1), FLAGS);
+    t.obj("lib.c", &lib(10), FLAGS);
+    let inputs = [main, member, t.path("other.o"), t.path("lib.o")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "2 11 11 3\n");
+    for add in [2, 3] {
+        t.obj("other.c", &format!("{}int more{add}(int x) {{ return x; }}\n", other(add)), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    }
+    // `main` is what refers to the table.
+    t.obj("main.c", &TABLE_MAIN.replace("value(1)", "value(2)").replace("sum = 0", "sum = 1, grown = 0"), FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert_ne!(route(&log), "replace", "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "2 12 12 5\n");
+}
+
+/// Under `-z start-stop-gc` a member is kept only by a reference to what
+/// is in it. An edit that takes the last one away, through a function of
+/// another object, links in full, and the table is one member shorter;
+/// an edit beside the chain is re-placed.
+#[test]
+fn an_edit_that_stops_reaching_a_table_member_links_in_full() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", TABLE_MAIN, FLAGS);
+    let member = t.obj("member.c", "__attribute__((section(\"mytab\"))) int first = 5;\n", FLAGS);
+    let reached = t.obj(
+        "reached.c",
+        "__attribute__((section(\"mytab\"))) int second = 6;\nint touch(void) { return second; }\n\
+         extern int first; int keep(void) { return first; }\n",
+        FLAGS,
+    );
+    let other = |add: i32| format!("int keep(void); int other(int x) {{ return x + {add} + keep() * 0; }}\n");
+    let lib = |body: &str| format!("int touch(void); int value(int x) {{ return x + {body}; }}\n");
+    t.obj("other.c", &other(1), FLAGS);
+    t.obj("lib.c", &lib("touch()"), FLAGS);
+    let inputs = [main, member, reached, t.path("other.o"), t.path("lib.o")];
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(LINK).args(["-Wl,-z,start-stop-gc", "-o"]);
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "out")), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "2 11 7 3\n");
+    // `lib` reaches `second` through `touch`: without it the member goes.
+    t.obj("lib.c", &lib("4"), FLAGS);
+    let log = relink(&t, "out");
+    assert!(log.contains("keeps a table's member"), "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "1 5 5 3\n");
+    relink(&t, "fresh");
+    assert_loads_like(&t.path("out"), &t.path("fresh"));
+    // Now on no chain, it is re-placed.
+    t.obj("lib.c", &format!("{}int more(int x) {{ return x; }}\n", lib("9")), FLAGS);
+    let log = relink(&t, "out");
+    assert_eq!(route(&log), "replace", "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "1 5 10 3\n");
+    relink(&t, "fresh");
+    assert_loads_like(&t.path("out"), &t.path("fresh"));
+}

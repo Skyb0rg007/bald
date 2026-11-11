@@ -89,6 +89,7 @@ pub fn run<'link>(
     diag: &bald_args_diagnostics::Diagnostics,
     request: ResolutionRequest<'_, 'link>,
 ) -> Result<ResolutionOutput<'link>> {
+    let record = bald_input_cache_state::incremental_enabled(input_context.cache_recorder().read());
     let ResolutionRequest {
         resolve,
         gc,
@@ -308,6 +309,7 @@ pub fn run<'link>(
                             resolve.symbols.ld_lld,
                             resolve.script.is_some_and(|script| script.insert().is_none() && !script.default_precedes),
                             resolve.relocatable,
+                            record,
                         ),
                         &discarded,
                     );
@@ -408,7 +410,7 @@ pub fn run<'link>(
                 gc.needed,
                 (gc.lld, gc.enabled, gc.keep_exported),
             );
-            bald_gc_mark::gc_finish(
+            let parents = bald_gc_mark::gc_finish(
                 early,
                 bald_elf_common_policy::gc_exports::mark_inputs(
                     gc,
@@ -420,9 +422,7 @@ pub fn run<'link>(
                     exports,
                 ),
             );
-            let mut resolution = *resolution;
-            resolution.dso_name_globals = dynamic_globals.cache;
-            resolution
+            Resolution { dso_name_globals: dynamic_globals.cache, gc_parents: parents, ..*resolution }
         }
         ResolveArm::GcAfterResolve(mid, gc_pre) => {
             let mut resolution = finish(mid)?;
@@ -448,7 +448,7 @@ pub fn run<'link>(
                 gc.needed,
                 (gc.lld, gc.enabled, gc.keep_exported),
             );
-            bald_gc_mark::collect_after_resolve(
+            resolution.gc_parents = bald_gc_mark::collect_after_resolve(
                 input_context.storage(),
                 gc_pre,
                 bald_elf_common_policy::gc_exports::mark_inputs(
@@ -460,7 +460,7 @@ pub fn run<'link>(
                     dynamic_globals.roots(),
                     exports,
                 ),
-                resolve.symbols.ld_lld,
+                (resolve.symbols.ld_lld, record),
             );
             resolution.dso_name_globals = dynamic_globals.cache;
             resolution

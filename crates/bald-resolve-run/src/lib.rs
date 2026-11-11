@@ -612,6 +612,7 @@ pub fn resolve_finish<'link>(
         original_script_defs: injected.originals,
         discarded_dynamic_sizes: Default::default(),
         excluded_visibility: None,
+        gc_parents: None,
         active_script_provides: injected.provides,
         inherited_version_nodes: None,
         rejected_symbols: bald_resolve_types::RejectedSymbols::default(),

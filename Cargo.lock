@@ -2132,6 +2132,7 @@ dependencies = [
  "bald-gc-why-live",
  "bald-icf",
  "bald-icf-types",
+ "bald-input-cache-state",
  "bald-input-load",
  "bald-input-types",
  "bald-join",
@@ -2920,6 +2921,7 @@ dependencies = [
  "bald-elf-replace-arch",
  "bald-elf-replace-elf",
  "bald-elf-replace-folds",
+ "bald-elf-replace-kept",
  "bald-elf-replace-notes",
  "bald-elf-types",
  "bald-rayon",
@@ -2979,6 +2981,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-kept"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-elf-replace-localized"
 version = "1.0.0"
 dependencies = [
@@ -3025,6 +3035,7 @@ dependencies = [
  "bald-elf-replace-elf",
  "bald-elf-replace-folds",
  "bald-elf-replace-image",
+ "bald-elf-replace-kept",
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
  "bald-elf-replace-state",
@@ -3101,6 +3112,7 @@ dependencies = [
  "bald-elf-replace-image",
  "bald-elf-replace-imports",
  "bald-elf-replace-inputs",
+ "bald-elf-replace-kept",
  "bald-elf-replace-localized",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
@@ -10013,6 +10025,7 @@ dependencies = [
  "bald-output-header-layout",
  "bald-output-image-edits",
  "bald-output-io",
+ "bald-output-kept",
  "bald-output-patch",
  "bald-output-plt",
  "bald-output-policy",
@@ -11103,6 +11116,20 @@ dependencies = [
  "libc",
  "memmap2",
  "tempfile",
+]
+
+[[package]]
+name = "bald-output-kept"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-kept",
+ "bald-elf-types",
+ "bald-input-types",
+ "bald-layout-types",
+ "bald-output-build",
+ "bald-rayon",
+ "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]

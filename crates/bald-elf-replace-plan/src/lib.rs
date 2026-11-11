@@ -257,7 +257,8 @@ pub fn plan(
                     || name.starts_with(b".dtors")
                     || name.starts_with(b".init")
                     || name.starts_with(b".fini")
-                    || section.kind == SHT_NOTE;
+                    || section.kind == SHT_NOTE
+                    || section.flags & bald_elf_types::SHF_LINK_ORDER != 0;
                 if (ordered || identifier)
                     && old.was.is_none()
                     && array_slot(image, object, old, section.kind).is_none()
@@ -858,7 +859,8 @@ fn lay_out(
             reused.push((at, section.size));
             continue;
         }
-        if object.ordered(i) || identifier {
+        // So is one that follows another section's place.
+        if object.ordered(i) || identifier || section.flags & bald_elf_types::SHF_LINK_ORDER != 0 {
             return Err(format!(
                 "{} is ordered by its place in the image",
                 String::from_utf8_lossy(object.section_name(i))

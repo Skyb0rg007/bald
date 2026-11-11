@@ -6,7 +6,6 @@
 //! that serial teardown can run beside it instead of before it.
 
 use memmap2::MmapMut;
-#[cfg(target_os = "linux")]
 use rayon::prelude::*;
 
 /// A completed output mapping being discarded on another thread. The mapping

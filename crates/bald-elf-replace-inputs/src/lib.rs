@@ -43,6 +43,7 @@ pub struct Shelf<'l, 'c, 'link> {
     keys: &'l bald_input_name::NameHashKeys,
     context: &'c InputContext<'link>,
     maps: OnceCell<Vec<Mapped<'link>>>,
+    others: OnceCell<Vec<Mapped<'link>>>,
     /// The image's `e_machine`, once known: the link passed over every
     /// library of another machine that its search for a needed one met.
     machine: Option<u16>,
@@ -160,38 +161,31 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         keys: &'l bald_input_name::NameHashKeys,
         context: &'c InputContext<'link>,
     ) -> Self {
-        Self { loaded, changes, state, keys, context, maps: OnceCell::new(), machine: None }
+        Self { loaded, changes, state, keys, context, maps: OnceCell::new(), others: OnceCell::new(), machine: None }
     }
     /// The shelf of a link whose output is `image`.
     pub fn of_image(mut self, image: &[u8]) -> Self {
         self.machine = image.get(18..20).map(|field| u16::from_le_bytes([field[0], field[1]]));
         self
     }
-    /// Whether an input of the cached link may name one of `names`, defined
-    /// or not, going by the hashes the cache keeps of every global name: a
-    /// yes can be a collision, a no is certain. It does not know the objects
-    /// patches have placed since.
-    pub fn may_name(&self, names: &FxHashSet<Vec<u8>>) -> bool {
-        self.names(names, 0)
-    }
-    /// As [`Self::may_name`], of a name an input does not define in a
-    /// section of its own (bit 20 of a record): one it may use.
+    /// Whether an input of the cached link may use one of `names`: name it,
+    /// other than to define it in a section of its own (bit 20 of a
+    /// record). It goes by the hashes the cache keeps of every global name:
+    /// a yes can be a collision, a no is certain. It does not know the
+    /// objects patches have placed since.
     pub fn may_use(&self, names: &FxHashSet<Vec<u8>>) -> bool {
-        self.names(names, 1 << 20)
-    }
-    fn names(&self, names: &FxHashSet<Vec<u8>>, skip: u32) -> bool {
         let wanted: FxHashSet<(u32, u64, u64)> = (names.iter())
             .map(|n| (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n)))
             .collect();
         let entries: Vec<_> = self.loaded.index.values().collect();
-        let named = |m: &bald_input_types::GsymMeta| m.flags & skip == 0 && wanted.contains(&(m.len, m.h, m.c));
-        entries.into_par_iter().any(|entry| entry.meta.iter().any(named))
+        let used = |m: &bald_input_types::GsymMeta| m.flags & 1 << 20 == 0 && wanted.contains(&(m.len, m.h, m.c));
+        entries.into_par_iter().any(|entry| entry.meta.iter().any(used))
     }
     /// A cached name or a reference introduced by an earlier patch may bind.
     pub fn may_reference(&self, names: &FxHashSet<Vec<u8>>) -> bool {
         self.state.is_some_and(|state| {
             state.objects.iter().any(|object| object.undefined.iter().any(|name| names.contains(name)))
-        }) || self.may_name(names)
+        }) || self.may_use(names)
     }
     pub fn previously_named(&self, key: &str, name: &[u8]) -> bool {
         if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
@@ -414,30 +408,44 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
 }
 #[cfg(test)]
 mod tests;
-impl Shelf<'_, '_, '_> {
+impl<'link> Shelf<'_, '_, 'link> {
+    /// The link's inputs the cache keeps no names of (scripts, archives,
+    /// shared libraries, objects it did not load), each where it is now
+    /// and mapped. A large link has thousands: they are opened together.
+    fn others(&self) -> Result<&[Mapped<'link>], String> {
+        if self.others.get().is_none() {
+            let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
+                .ok_or("the input manifest is unreadable")?;
+            // An input rustc renamed is where it is now; a codegen unit
+            // that went is no input.
+            let renamed: FxHashMap<&str, &str> = (self.changes.cache.rename.iter())
+                .flat_map(|rename| &rename.renamed)
+                .map(|(cached, now)| (cached.as_str(), now.as_str()))
+                .collect();
+            let gone: FxHashSet<&str> =
+                (self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)).collect();
+            let other = |note: &bald_input_cache_notes::CacheNoteView<'_>| {
+                note.size != bald_input_cache_notes::directory::SIZE
+                    && !gone.contains(note.path)
+                    && !self.loaded.index.contains_key(note.path.as_bytes())
+            };
+            let paths: Vec<&str> = notes
+                .into_notes()
+                .filter(other)
+                .map(|note| renamed.get(note.path).copied().unwrap_or(note.path))
+                .collect();
+            let read = |path: &str| {
+                (path.to_owned(), bald_input_load::shared::read_raw(self.context, std::path::Path::new(path)).ok())
+            };
+            let _ = self.others.set(paths.into_par_iter().map(read).collect());
+        }
+        Ok(self.others.get().map_or(&[], Vec::as_slice))
+    }
     /// Script definitions are conditional bindings, not object-owned pins.
     pub fn script_names(&self) -> Result<FxHashSet<Vec<u8>>, String> {
-        let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
-            .ok_or("the script input manifest is unreadable")?;
         let mut names = FxHashSet::default();
-        let renamed: FxHashMap<&str, &str> = self
-            .changes
-            .cache
-            .rename
-            .iter()
-            .flat_map(|rename| &rename.renamed)
-            .map(|(cached, now)| (cached.as_str(), now.as_str()))
-            .collect();
-        let gone: FxHashSet<&str> =
-            self.changes.churn.iter().flat_map(|churn| churn.removed.iter().map(String::as_str)).collect();
-        for note in notes.into_notes().filter(|n| {
-            n.size != bald_input_cache_notes::directory::SIZE
-                && !gone.contains(n.path)
-                && !self.loaded.index.contains_key(n.path.as_bytes())
-        }) {
-            let path = renamed.get(note.path).copied().unwrap_or(note.path);
-            let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(path))
-                .map_err(|_| format!("script dependency {path} is unreadable"))?;
+        for (path, data) in self.others()? {
+            let data = data.ok_or_else(|| format!("script dependency {path} is unreadable"))?;
             // Non-script dependencies (loader configuration, archives, DSOs)
             // cannot introduce PROVIDE bindings. Avoid parsing their syntax.
             if data.starts_with(b"\x7fELF")
@@ -446,8 +454,7 @@ impl Shelf<'_, '_, '_> {
             {
                 continue;
             }
-            let script =
-                bald_input_script::parse(data, None).map_err(|e| format!("script dependency {}: {e}", note.path))?;
+            let script = bald_input_script::parse(data, None).map_err(|e| format!("script dependency {path}: {e}"))?;
             if let Some(sections) = script.and_then(|s| s.sections) {
                 names.extend(
                     sections.symbols().into_iter().filter(|(_, provide, _)| *provide).map(|(name, ..)| name.to_vec()),
@@ -470,27 +477,8 @@ impl Shelf<'_, '_, '_> {
     /// DSOs already mapped for this link; malformed tables force a cold link.
     pub fn dsos(&self, names: &FxHashSet<Vec<u8>>) -> Result<bald_elf_replace_dso::Facts, String> {
         let mut facts = bald_elf_replace_dso::Facts::default();
-        let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
-            .ok_or("the DSO input manifest is unreadable")?;
-        // An input rustc renamed is where it is now; a codegen unit that
-        // went is no input.
-        let renamed: FxHashMap<&str, &str> = (self.changes.cache.rename.iter())
-            .flat_map(|rename| &rename.renamed)
-            .map(|(cached, now)| (cached.as_str(), now.as_str()))
-            .collect();
-        let gone: FxHashSet<&str> =
-            (self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)).collect();
-        // An object the cache keeps the names of is no shared library, and a
-        // large link has tens of thousands of them to open.
-        let library = |note: &bald_input_cache_notes::CacheNoteView<'_>| {
-            note.size != bald_input_cache_notes::directory::SIZE
-                && !gone.contains(note.path)
-                && !self.loaded.index.contains_key(note.path.as_bytes())
-        };
-        for note in notes.into_notes().filter(library) {
-            let path = renamed.get(note.path).copied().unwrap_or(note.path);
-            let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(path))
-                .map_err(|_| format!("{path} is unreadable"))?;
+        for (path, data) in self.others()? {
+            let data = data.ok_or_else(|| format!("{path} is unreadable"))?;
             // A cross link's search finds the host's libraries first.
             if self.machine.is_some_and(|machine| data.get(18..20) != Some(&machine.to_le_bytes()[..])) {
                 continue;

@@ -48,6 +48,7 @@ bald-output-apply-eh = { path = "../bald-output-apply-eh" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }
 bald-output-build = { path = "../bald-output-build" }
 bald-elf-replace-folds = { path = "../bald-elf-replace-folds" }
+bald-output-kept = { path = "../bald-output-kept" }
 bald-output-content = { path = "../bald-output-content" }
 bald-output-dyn = { path = "../bald-output-dyn" }
 bald-output-plt = { path = "../bald-output-plt" }
