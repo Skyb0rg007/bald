@@ -71,6 +71,7 @@ pub fn from_state(state: &State, key: &str) -> Option<Old> {
                 function: name.function,
                 size: 0,
                 weak: name.weak,
+                visibility: Some(name.visibility),
                 shared: false,
             },
         );
@@ -239,6 +240,7 @@ pub fn from_cache(
                 function: symbol.kind() == STT_FUNC,
                 size: symbol.size,
                 weak,
+                visibility: meta.map(|meta| ((meta.flags >> 17) & 3) as u8),
                 shared,
             },
         );

@@ -248,6 +248,7 @@ pub fn record(
             room: pinned.room,
             function: pinned.function,
             weak: pinned.weak,
+            visibility: pinned.visibility.unwrap_or(0),
             body: plan.thunks.iter().find(|&&(at, _)| at == pinned.address).map_or(pinned.address, |&(_, to)| to),
         })
         .collect();
