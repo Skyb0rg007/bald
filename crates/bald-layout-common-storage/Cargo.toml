@@ -15,6 +15,7 @@ bald-layout-placement = { path = "../bald-layout-placement" }
 anyhow.workspace = true
 bytemuck.workspace = true
 rustc-hash.workspace = true
+rayon.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }

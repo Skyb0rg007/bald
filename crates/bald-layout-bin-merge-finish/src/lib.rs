@@ -6,6 +6,7 @@ use bald_arithmetic::align_up_pow2 as align_up;
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
+use bald_layout_bin_merge_core::MergeInputId;
 use bald_layout_bin_merge_dedup::{MergeNameId, PreDedupN, expand_ordered, expand_results, first_result};
 use bald_layout_merge_types::{
     FragMap, LazyFrags, MergeFrag, MergeMapId, MergeWritePlan, MergeWritePlanBuilder, OutputSectionId,
@@ -190,38 +191,38 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
             return;
         }
         let bases = shard_base[sec_out[si.index()].index()].map(|base| base as u32);
-        for f in frags.iter_mut() {
-            f.out_off += bases[usize::from(f.shard)];
-        }
+        // One giant table (a link's .rodata.str) would otherwise run alone.
+        frags.par_iter_mut().with_min_len(1 << 14).for_each(|f| f.out_off += bases[usize::from(f.shard)]);
     });
     let results: Option<&'link [u32]> = (deferred.iter().any(|&d| d)).then(|| &storage.retain(results)[..]);
-    let tables: Vec<FinishedTable<'link>> = frag_tables
-        .into_iter()
-        .zip(&frag_table_sections)
-        .enumerate()
-        .map(|(table, (frags, &si))| {
-            let Some(results) = results.filter(|_| deferred[table]) else {
-                return FinishedTable::Eager(frags);
-            };
-            let bases = shard_base[sec_out[si.index()].index()].map(|base| base as u32);
-            let scan = scanned[si.index()];
-            let order = orders[si.index()];
-            let results = &results[result_start[table]..result_start[table + 1]];
-            let first = first_result::<SHARDS, OFFSETS>(scan, results, bases);
-            let finish = move || match order {
-                Some(order) => {
-                    let (frags, radix) =
-                        expand_ordered::<SHARDS, OFFSETS>(storage, scan, order, results, bases, compact_merge_radix);
-                    (frags, Some(radix))
-                }
-                None => (&*expand_results::<SHARDS, OFFSETS>(storage, scan, results, bases), None),
-            };
-            // SAFETY: the validated nonempty scan expands to scan.0.len()
-            // fragments; expand_ordered builds its radix from those same
-            // offsets and indices. Metadata teardown does not read input.
-            FinishedTable::Lazy(unsafe { storage.retain_borrowed(LazyFrags::new(scan.0.len(), first, finish)) })
-        })
-        .collect();
+    let finish_table = |(table, (frags, &si)): (usize, (&'link mut [MergeFrag], &MergeInputId))| {
+        let Some(results) = results.filter(|_| deferred[table]) else {
+            return FinishedTable::Eager(frags);
+        };
+        let bases = shard_base[sec_out[si.index()].index()].map(|base| base as u32);
+        let scan = scanned[si.index()];
+        let order = orders[si.index()];
+        let results = &results[result_start[table]..result_start[table + 1]];
+        let first = first_result::<SHARDS, OFFSETS>(scan, results, bases);
+        let finish = move || match order {
+            Some(order) => {
+                let (frags, radix) =
+                    expand_ordered::<SHARDS, OFFSETS>(storage, scan, order, results, bases, compact_merge_radix);
+                (frags, Some(radix))
+            }
+            None => (&*expand_results::<SHARDS, OFFSETS>(storage, scan, results, bases), None),
+        };
+        // SAFETY: the validated nonempty scan expands to scan.0.len()
+        // fragments; expand_ordered builds its radix from those same
+        // offsets and indices. Metadata teardown does not read input.
+        FinishedTable::Lazy(unsafe { storage.retain_borrowed(LazyFrags::new(scan.0.len(), first, finish)) })
+    };
+    // Only a giant link's deferred tables have per-table work to spread.
+    let tables: Vec<FinishedTable<'link>> = if results.is_some() {
+        frag_tables.into_par_iter().zip(&frag_table_sections).enumerate().map(finish_table).collect()
+    } else {
+        frag_tables.into_iter().zip(&frag_table_sections).enumerate().map(finish_table).collect()
+    };
 
     // Rebuild only GC-remapped names; wholly-live streams are already retained.
     for (si, &rep) in representatives.iter().enumerate() {

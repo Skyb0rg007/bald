@@ -356,11 +356,12 @@ pub fn allocate_block(
     if input_size != 0 {
         let shift = align_up(output.size, input_align);
         output.size = shift + input_size;
-        for table in placements {
+        use rayon::prelude::*;
+        placements.par_iter_mut().for_each(|table| {
             for placement in table.iter_mut().filter(|p| p.out_sec.output_section() == Some(section)) {
                 placement.offset += shift;
             }
-        }
+        });
     }
 }
 

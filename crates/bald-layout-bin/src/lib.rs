@@ -357,9 +357,22 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         };
     }
     let mut common_offsets: Vec<(GlobalId, u64)> = Vec::new();
-    let has_commons = (!relocatable || opts.force_common)
-        && resolution.has_common
-        && resolution.globals.iter().any(|g| matches!(g.def, Definition::Common { .. }));
+    // One parallel pass over the globals finds every COMMON, in id order.
+    let all_commons: Vec<(GlobalId, u64, u64, bool)> = if (!relocatable || opts.force_common) && resolution.has_common {
+        use rayon::prelude::*;
+        (resolution.globals.par_iter().enumerate())
+            .filter_map(|(gidx, g)| {
+                let Definition::Common { size, align, .. } = g.def else {
+                    return None;
+                };
+                let tls = g.tls & bald_resolve_types::TLS_COMMON != 0;
+                Some((GlobalId::from_usize_unchecked(gidx), size, align, tls))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let has_commons = !all_commons.is_empty();
     let mut common_sec = None;
     let mut tls_commons = Vec::new();
     let mut tls_common_sec = None;
@@ -394,22 +407,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             bald_layout_script_flags::apply(&mut outsecs.secs[bss], description, false, opts.lld);
         }
         common_sec = Some(bss);
-        let mut commons: Vec<(GlobalId, u64, u64)> = resolution
-            .globals
-            .iter()
-            .enumerate()
-            .filter_map(|(gidx, g)| {
-                let Definition::Common { size, align, .. } = g.def else {
-                    return None;
-                };
-                let common = (GlobalId::from_usize_unchecked(gidx), size, align);
-                if g.tls & bald_resolve_types::TLS_COMMON == 0 {
-                    return Some(common);
-                }
-                tls_commons.push(common);
-                None
-            })
-            .collect();
+        let mut commons: Vec<(GlobalId, u64, u64)> = Vec::with_capacity(all_commons.len());
+        for &(global, size, align, tls) in &all_commons {
+            if tls { &mut tls_commons } else { &mut commons }.push((global, size, align));
+        }
         if opts.lld {
             bald_layout_bin_order::sort_commons(&mut commons, files, resolution, opts.symbol_order);
         }
