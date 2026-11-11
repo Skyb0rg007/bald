@@ -549,6 +549,10 @@ exceptions below. What else differs:
   otherwise through a stub of the patch's that jumps through a slot the
   loader fills at once. RISC-V has no relocation type of its own for a
   GOT slot (`R_RISCV_64` fills one): an image's slot is one in `.got`.
+  A GNU link of an executable that is not position-independent makes
+  each imported function's entry its address for the whole program, and
+  says where in the import's dynamic symbol: there a call to an import
+  the image has no entry for links in full.
 * **Thread-locals.** The thread pointer is the template's start.
   Local-exec accesses are applied. No link relaxes an initial-exec access:
   the image's own variable has a slot too, which holds its offset, and a
