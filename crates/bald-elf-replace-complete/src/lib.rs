@@ -204,6 +204,9 @@ pub fn complete<'a>(
             }
         }
         for (name, weak) in needed.iter().filter(|(name, _)| fresh.contains(name)) {
+            if let Some(input) = &seen.incomplete {
+                return Err(format!("{} is newly used, and {input} is unreadable", lossy(name)));
+            }
             // No object defines it: a shared library must, which
             // `transitions` finds out with the other binding changes.
             if !weak && !seen.defined.contains_key(name) {
@@ -241,7 +244,7 @@ pub fn complete<'a>(
             let object = Object::parse(held.data)?;
             let old = match state.and_then(|s| from_state(s, &key)) {
                 Some(old) => old,
-                None if held.selected => from_cache(loaded, image, state, &held.key, Some(&object))?,
+                None if held.selected => from_cache(loaded, image, state, &held.key, Some(&object), object.elf.data)?,
                 None => Old::default(),
             };
             changed.push(Changed { key, hash: bald_input_fingerprint::probe_hash(held.data), object, old });
@@ -337,10 +340,9 @@ pub fn transitions<'s>(
             .any(|(i, s)| s.shndx == u32::from(SHN_UNDEF) && queried.contains(c.object.symbol_name(i)))
     });
     // On the first patch every object is one the cache recorded, with the
-    // hashes of the names it uses; a shared library that used a bound symbol
-    // would have had the image export it.
-    let recorded =
-        || image.exports(&queried.iter().map(Vec::as_slice).collect()).is_empty() && !shelf.may_name(&queried);
+    // hashes of the names it uses, and which of them it defines itself: an
+    // object's own `__data_start` is no use of the linker's.
+    let recorded = || !shelf.may_use(&queried);
     if !queried.is_empty() && !bounds_unused.unwrap_or_else(recorded) {
         let tables = tables.get_or_init(|| shelf.tables());
         let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();

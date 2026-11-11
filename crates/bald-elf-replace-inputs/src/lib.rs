@@ -172,11 +172,20 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     /// yes can be a collision, a no is certain. It does not know the objects
     /// patches have placed since.
     pub fn may_name(&self, names: &FxHashSet<Vec<u8>>) -> bool {
+        self.names(names, 0)
+    }
+    /// As [`Self::may_name`], of a name an input does not define in a
+    /// section of its own (bit 20 of a record): one it may use.
+    pub fn may_use(&self, names: &FxHashSet<Vec<u8>>) -> bool {
+        self.names(names, 1 << 20)
+    }
+    fn names(&self, names: &FxHashSet<Vec<u8>>, skip: u32) -> bool {
         let wanted: FxHashSet<(u32, u64, u64)> = (names.iter())
             .map(|n| (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n)))
             .collect();
         let entries: Vec<_> = self.loaded.index.values().collect();
-        entries.into_par_iter().any(|entry| entry.meta.iter().any(|m| wanted.contains(&(m.len, m.h, m.c))))
+        let named = |m: &bald_input_types::GsymMeta| m.flags & skip == 0 && wanted.contains(&(m.len, m.h, m.c));
+        entries.into_par_iter().any(|entry| entry.meta.iter().any(named))
     }
     /// A cached name or a reference introduced by an earlier patch may bind.
     pub fn may_reference(&self, names: &FxHashSet<Vec<u8>>) -> bool {
@@ -471,10 +480,14 @@ impl Shelf<'_, '_, '_> {
             .collect();
         let gone: FxHashSet<&str> =
             (self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)).collect();
-        for note in notes
-            .into_notes()
-            .filter(|note| note.size != bald_input_cache_notes::directory::SIZE && !gone.contains(note.path))
-        {
+        // An object the cache keeps the names of is no shared library, and a
+        // large link has tens of thousands of them to open.
+        let library = |note: &bald_input_cache_notes::CacheNoteView<'_>| {
+            note.size != bald_input_cache_notes::directory::SIZE
+                && !gone.contains(note.path)
+                && !self.loaded.index.contains_key(note.path.as_bytes())
+        };
+        for note in notes.into_notes().filter(library) {
             let path = renamed.get(note.path).copied().unwrap_or(note.path);
             let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(path))
                 .map_err(|_| format!("{path} is unreadable"))?;
@@ -560,8 +573,11 @@ impl Shelf<'_, '_, '_> {
                 // archive member records which), names a definition, not a
                 // demand, whether the object still defines it or not.
                 let grouped: FxHashSet<u64> = entry.sig.iter().map(|m| m.c).collect();
+                // Nor is a definition in a section (bit 20 of a record a
+                // patching link's cache keeps), which the link may have
+                // collected or folded away.
                 let demand = |m: &&bald_input_types::GsymMeta| {
-                    m.flags & bald_input_types::GsymMeta::GROUPED_DEFINITION == 0 && !grouped.contains(&m.c)
+                    m.flags & (bald_input_types::GsymMeta::GROUPED_DEFINITION | 1 << 20) == 0 && !grouped.contains(&m.c)
                 };
                 risky.extend((entry.meta.iter()).filter(demand).filter(|m| !unchanged.contains(&m.c)).map(|m| m.c));
             }

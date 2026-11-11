@@ -198,6 +198,7 @@ impl<'a> Image<'a> {
             }
         }
         self.add_copied_globals(names, &mut found);
+        self.add_folded(names, &mut found);
         self.add_localized(names, &mut found);
         for (name, symbol) in found.iter_mut().filter(|_| !self.pinned.is_empty()) {
             if let (Some(symbol), Some(&address)) = (symbol.as_mut(), self.pinned.get(name)) {
@@ -205,6 +206,34 @@ impl<'a> Image<'a> {
             }
         }
         found
+    }
+
+    /// The globals of sections the link folded, which its `.symtab` leaves
+    /// out: each is where the section its own was folded into is.
+    fn add_folded(&self, names: &FxHashSet<&[u8]>, found: &mut FxHashMap<Vec<u8>, Option<Symbol>>) {
+        let Some(folds) = self.folds.as_deref().filter(|folds| !folds.names.is_empty()) else {
+            return;
+        };
+        for name in names.iter().filter(|name| !found.contains_key(**name)).copied().collect::<Vec<_>>() {
+            if let Some(named) = folds.named(name) {
+                let within = |section: &&bald_elf_replace_elf::Section| {
+                    section.flags & bald_elf_types::SHF_ALLOC != 0
+                        && section.addr <= named.address
+                        && named.address - section.addr < section.size.max(1)
+                };
+                let shndx = self.elf.sections.iter().position(|section| within(&section));
+                let shndx = shndx.map_or(u32::from(bald_elf_types::SHN_ABS), |index| index as u32);
+                let symbol = Symbol {
+                    name: 0,
+                    info: named.info,
+                    other: named.other,
+                    shndx,
+                    value: named.address,
+                    size: named.size,
+                };
+                found.insert(name.to_vec(), Some(symbol));
+            }
+        }
     }
 
     /// The names the table holds as plain locals that were global in their

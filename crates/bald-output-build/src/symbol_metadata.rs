@@ -87,7 +87,7 @@ pub fn folds<'link>(
     placements: &[&mut [bald_layout_placement::Placement]],
     outsecs: &[bald_layout_merge_types::OutputSection],
     folded: &bald_folded_sections::FoldedSections,
-) -> (Vec<(u64, u64)>, Vec<u32>) {
+) -> (Vec<(u64, u64)>, Vec<u32>, Vec<bald_elf_replace_folds::Named>) {
     use bald_input_types::InputSectionId;
     let is_folded = |file: usize, section: usize| {
         section < files[file].sections.len() && folded.contains(&InputSectionId::from_usize_unchecked(file, section))
@@ -106,17 +106,52 @@ pub fn folds<'link>(
         files[file].symbols.get(symbol).is_some_and(|symbol| is_folded(file, usize::from(symbol.st_shndx)))
     };
     let SymtabPlan { local_chunks, local_idxs, global_origins, .. } = symtab;
-    let mut symbols = Vec::new();
+    // Each file's first `.symtab` entry. A large link folds hundreds of
+    // thousands of sections, whose names take 100 ms to hash on one thread.
+    let mut first = Vec::with_capacity(files.len());
     let mut entry = 1u32;
-    for (file, indices) in local_idxs.iter().enumerate() {
-        let locals = indices.iter().enumerate().filter(|&(_, &index)| defined_in_fold(file, index as usize));
-        symbols.extend(locals.map(|(k, _)| entry + k as u32));
-        entry += local_chunks[file].len() as u32;
+    for file in 0..files.len() {
+        first.push(entry);
+        entry += local_chunks.get(file).map_or(0, |chunk| chunk.len() as u32);
     }
+    let per_file = |(file, &object): (usize, &bald_input_types::FileRef<'link>)| {
+        let entry = first[file];
+        let indices = local_idxs.get(file).copied().unwrap_or_default();
+        let locals = indices.iter().enumerate().filter(|&(_, &index)| defined_in_fold(file, index as usize));
+        let symbols: Vec<u32> = locals.map(|(k, _)| entry + k as u32).collect();
+        // The globals `.symtab` leaves out with their folded sections, each
+        // where its section's representative is.
+        let owner = if indices.is_empty() { u32::MAX } else { entry };
+        let mut names = Vec::new();
+        for index in (object.first_global..object.symbols.len()).filter(|&index| defined_in_fold(file, index)) {
+            let symbol = &object.symbols[index];
+            let placement = placements[file][usize::from(symbol.st_shndx)];
+            let Some(output) = placement.out_sec.output_section().and_then(|id| outsecs.get(id.index())) else {
+                continue;
+            };
+            names.push(bald_elf_replace_folds::Named {
+                key: bald_elf_replace_folds::key(object.sym_name(symbol)),
+                address: output.addr + placement.offset + symbol.st_value,
+                size: symbol.st_size,
+                info: symbol.st_info,
+                other: symbol.st_other,
+                owner,
+            });
+        }
+        (symbols, names)
+    };
+    let (symbols, names): (Vec<Vec<u32>>, Vec<Vec<_>>) = files.par_iter().enumerate().map(per_file).unzip();
+    let (mut symbols, names) = (symbols.concat(), names.concat());
+    // Entries past the files' (`--emit-relocs` adds section symbols) are
+    // no input's.
+    let entry: u32 = 1 + local_chunks.iter().map(|chunk| chunk.len() as u32).sum::<u32>();
     for (k, origin) in global_origins.iter().enumerate() {
-        if origin.is_some_and(|origin| defined_in_fold(origin.file.index(), origin.sym.index())) {
+        let folded = |origin: &bald_input_types::InputSymbolId| {
+            origin.file.index() < files.len() && defined_in_fold(origin.file.index(), origin.sym.index())
+        };
+        if origin.as_ref().is_some_and(folded) {
             symbols.push(entry + k as u32);
         }
     }
-    (held, symbols)
+    (held, symbols, names)
 }

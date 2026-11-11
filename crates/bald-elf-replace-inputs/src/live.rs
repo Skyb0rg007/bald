@@ -2,7 +2,7 @@
 use crate::{Shelf, Tables};
 use bald_elf_replace_elf::{Elf, SYMBOL_SIZE, Symbol, string};
 use bald_elf_replace_old::stable;
-use bald_elf_types::{ET_REL, SHF_ALLOC, SHN_UNDEF, SHT_RELA, STB_LOCAL};
+use bald_elf_types::{ET_REL, SHF_ALLOC, SHN_UNDEF, SHT_CREL, SHT_RELA, STB_LOCAL};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 impl Tables<'_> {
@@ -54,7 +54,7 @@ impl Tables<'_> {
                     blob.jobs.keys().map(|i| i.index()).collect()
                 }
             };
-            for (i, section) in elf.sections.iter().enumerate().filter(|(_, s)| s.kind == SHT_RELA) {
+            for (i, section) in elf.sections.iter().enumerate().filter(|(_, s)| matches!(s.kind, SHT_RELA | SHT_CREL)) {
                 let target = section.info as usize;
                 if live.contains(&target) && elf.sections.get(target)?.flags & SHF_ALLOC != 0 {
                     for relocation in elf.relas(i)? {

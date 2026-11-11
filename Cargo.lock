@@ -2888,6 +2888,8 @@ dependencies = [
 name = "bald-elf-replace-elf"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-abi",
+ "bald-elf-crel",
  "bald-elf-types",
  "bald-rayon",
  "memchr",
@@ -3008,6 +3010,7 @@ name = "bald-elf-replace-object"
 version = "1.0.0"
 dependencies = [
  "bald-code-addresses",
+ "bald-elf-crel",
  "bald-elf-replace-elf",
  "bald-elf-types",
  "rustc-hash",
@@ -10525,6 +10528,7 @@ dependencies = [
  "bald-debug-compress",
  "bald-elf-abi",
  "bald-elf-byteorder",
+ "bald-elf-replace-folds",
  "bald-elf-types",
  "bald-error",
  "bald-folded-sections",

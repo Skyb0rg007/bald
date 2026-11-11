@@ -69,13 +69,22 @@ section has no bytes of its own: its symbols and every reference to it are
 at the section it was folded into, and the image does not say which
 sections those are. So a full link records them beside the cache
 (`<cache>.elf-folds`, tied to the cache's generation): the file extents
-that sections were folded into, and the symbols of folded sections. A
-patch leaves those extents as they are, because they are other sections'
-bytes too. A changed object's definition that lived at such an address,
-its own section's or another's, is laid out elsewhere with no jump from
-the old address, which still runs the old code for the others; the
-objects that name it are laid out again, as for data that moves, and the
-link runs in full if the link itself refers to it (the entry, an initializer, a `--defsym` alias). An unchanged object
+that sections were folded into, the symbols of folded sections, and each
+global a folded section defines with its address and the object it is in
+(a full link leaves those out of `.symtab`; the record keeps two hashes
+of each name, 48 bytes a global, since a large link folds hundreds of
+thousands). A patch leaves those extents as they are, because they are
+other sections' bytes too. A changed object's section that was folded
+stays folded while it is still what the image has there: relocated for
+the address, it must be the same bytes, but for a field that gives a
+mergeable constant's address, which may differ if the constant there is
+the same (a patch places the object's strings again; a full link shares
+them). One that is no longer the same, or that others were folded into,
+is laid out elsewhere with no jump from the old address, which still runs
+the old code for the others; the objects that name it are laid out again,
+as for data that moves, and the link runs in full if the link itself
+refers to it (the entry, an initializer, a `--defsym` alias) or a changed
+object no longer defines a name the link folded. An unchanged object
 that is laid out again keeps its folded sections folded and writes the
 ones others were folded into where they are. A patch folds nothing anew:
 two functions an edit makes identical stay apart until the next full
@@ -84,6 +93,10 @@ functions compare equal is the link's choice). A full link gives no
 `.symtab` entry to a folded section's symbols, so a section that was
 folded when the image was linked stays unnamed there where a full link
 that no longer folds it would name it.
+
+A changed object's relocation tables are `SHT_RELA` or LLVM's compact
+`SHT_CREL` with explicit addends; one whose tables leave their addends in
+the sections links in full.
 
 Re-placement requires a complete global symbol table: links using
 `--retain-symbols-file` fall back to a full link when in-place patching fails.

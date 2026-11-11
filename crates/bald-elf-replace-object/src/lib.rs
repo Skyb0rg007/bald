@@ -3,6 +3,7 @@
 //! `--gc-sections` link keeps.
 
 pub mod aliases;
+pub mod folded;
 
 use bald_elf_replace_elf::{Elf, Rela, Symbol, u32_at};
 use bald_elf_types::{
@@ -97,7 +98,12 @@ impl<'a> Object<'a> {
         for (i, section) in elf.sections.iter().enumerate() {
             match section.kind {
                 SHT_REL => return Err("a changed object has REL relocations".into()),
-                SHT_RELA => {
+                SHT_RELA | bald_elf_types::SHT_CREL => {
+                    // A compact table may leave its addends in the section.
+                    let explicit = || elf.bytes(i).and_then(|table| bald_elf_crel::has_addends(table).ok());
+                    if section.kind != SHT_RELA && (explicit() != Some(true) || elf.relas(i).is_none()) {
+                        return Err("a changed object has relocations without addends".into());
+                    }
                     let target = usize::try_from(section.info).map_err(|_| "bad relocation target")?;
                     let slot = relocations.get_mut(target).ok_or("a relocation table names no section")?;
                     if slot.replace(i).is_some() {

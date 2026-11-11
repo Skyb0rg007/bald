@@ -15,6 +15,9 @@ use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 pub struct Applied {
     /// The dynamic relocations the re-placed sections and slots need.
     pub dynamic: Vec<Rela>,
+    /// The sections taken to be what the image has at an address folding
+    /// made other sections' too, that are not: by object and section.
+    pub unfolded: Vec<(usize, usize)>,
 }
 
 /// The bytes a patch adds to one segment: `[start, start + len)`.
@@ -89,6 +92,7 @@ pub fn apply(
         }
     }
     let mut dynamics = Vec::new();
+    let mut unfolded = Vec::new();
     for (k, (object, _)) in objects.iter().enumerate() {
         let laid = &plan.objects[k];
         for (i, &live) in laid.live.iter().enumerate() {
@@ -128,6 +132,7 @@ pub fn apply(
             }
             let mut bytes = (object.elf.bytes(i)).ok_or("a section is malformed")?.to_vec();
             let executable = section.flags & SHF_EXECINSTR != 0;
+            let relocated = dynamics.len();
             for rela in object.applied_relocations_of(i) {
                 let target = laid
                     .targets
@@ -149,6 +154,21 @@ pub fn apply(
                     }
                     dynamics.push(dynamic(machine, address + rela.offset, value));
                 }
+            }
+            // Nothing is written where other sections' bytes are: the
+            // section stays folded if it is still what is there.
+            if laid.verify.contains(&i) {
+                dynamics.truncate(relocated);
+                let at = |address: u64, length: usize| {
+                    let offset = image.elf.offset_of(address)?;
+                    bald_elf_replace_elf::span(image.elf.data, offset, length as u64)
+                };
+                let folded = at(address, bytes.len())
+                    .is_some_and(|there| object.still_folded(i, (&bytes, there), &|home| laid.address[home], &at));
+                if !folded {
+                    unfolded.push((k, i));
+                }
+                continue;
             }
             if executable {
                 machine.check_code(&bytes, address)?;
@@ -183,7 +203,7 @@ pub fn apply(
         let offset = span.area.offset + (span.start - span.area.vaddr);
         writes.put(offset, span.bytes);
     }
-    Ok(Applied { dynamic: dynamics })
+    Ok(Applied { dynamic: dynamics, unfolded })
 }
 
 /// The state record of changed object `k` as the plan placed it.
@@ -228,7 +248,9 @@ pub fn record(
         entries
     });
     // A moved function's old slot holds its thunk: the object still owns it.
-    for pinned in plan.defined[k].values() {
+    // A name at an address folding made other sections' too owns nothing
+    // there.
+    for pinned in plan.defined[k].values().filter(|pinned| !pinned.shared) {
         let inside =
             |&(start, size, _): &(u64, u64, bool)| start <= pinned.address && pinned.address < start + size.max(1);
         let thread_local = (tls.iter()).any(|&(at, size)| at <= pinned.address && pinned.address < at + size.max(1));
@@ -248,6 +270,7 @@ pub fn record(
             room: pinned.room,
             function: pinned.function,
             weak: pinned.weak,
+            shared: pinned.shared,
             visibility: pinned.visibility.unwrap_or(0),
             body: plan.thunks.iter().find(|&&(at, _)| at == pinned.address).map_or(pinned.address, |&(_, to)| to),
         })
