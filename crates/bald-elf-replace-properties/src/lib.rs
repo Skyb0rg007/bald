@@ -59,6 +59,16 @@ pub fn verify(
         if data.starts_with(b"!<arch>\n") {
             continue;
         }
+        // Another machine's shared library, or the 32-bit kind of this one
+        // (x32), is one the link's search passed over: it has no part in
+        // the image.
+        let field = |at: usize| data.get(at..at + 2).map(|field| u16::from_le_bytes([field[0], field[1]]));
+        if data.starts_with(b"\x7fELF")
+            && field(16) == Some(bald_elf_types::ET_DYN)
+            && (field(18) != Some(bald_elf_types::EM_X86_64) || data.get(4) != Some(&2))
+        {
+            continue;
+        }
         let Some(elf) = bald_elf_replace_elf::Elf::parse(data) else {
             if bald_input_script::parse_for(data, None, lld).is_ok_and(|script| script.is_some()) {
                 continue;
