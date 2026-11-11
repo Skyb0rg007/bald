@@ -17,7 +17,7 @@ fn pe_version_scripts_match_decorated_names_without_elf_symbol_versions() {
 
 #[test]
 fn pe_version_scripts_allow_explicit_stdcall_and_fastcall_spellings() {
-    let script = VersionScript::parse("{ global: api_open@4; @api_fast@4; local: *; };").unwrap();
+    let script = VersionScript::parse(r#"{ global: "api_open@4"; "@api_fast@4"; local: *; };"#).unwrap();
     let filter = AutoExportFilter { i386: true, version_script: Some(&script), ..Default::default() };
     assert!(filter.allows("api.o", b"_api_open@4"));
     assert!(filter.allows("api.o", b"@api_fast@4"));
