@@ -478,3 +478,6 @@ Clean under strict criteria: incremental re-placing patches (INCRRUN2: ≈2,400 
 
 Round 18 adds **10 distinct strict-criteria bugs** (7 A, 1 C, 2 D). Running total:
 **768 distinct bugs**.
+
+
+The **46 confirmed open findings** selected at `8d2190f804` are repaired and verified at production source `038c3387f4`. See the [repair and verification report](open46-2026-11-11/README.md). This covers nine original A34 findings, 21 Audit36 and 16 Audit37 test-only findings. Both COMMON variants split upstream into current A34-LLDLTORES-01/05 are covered under the original selection, and the two duplicate reports add no repair credit. All 49 required witness methods and 25 preservation methods pass in debug and optimized profiles. All 45 performance controls pass the strict 1% parent-instruction budget with byte-identical outputs; the largest paired-median increase is 0.205%. Later audit additions, including Audit38, are outside this closeout. Historical discovery totals above remain unchanged.

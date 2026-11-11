@@ -1,0 +1,68 @@
+[
+  {
+    "suite": "audit36_script",
+    "source_sha256": "4c3ddc3635c84b151941b15f5cf45fbcf3552ac094e8e0830206d4414493a2c9",
+    "adapted_sha256": "0e8632b7cd919a34e5bc0a854f547bcdbbd9619029d060490129032dccf173c4",
+    "diff": "--- \n+++ \n@@ -27,7 +27,7 @@\n }\n \n fn reference_gnu_ld() -> Option<PathBuf> {\n-    let path = PathBuf::from(\"/opt/bald-test/binutils-2.44/bin/ld\");\n+    let path = PathBuf::from(\"/usr/bin/ld\");\n     path.exists().then_some(path)\n }\n \n",
+    "command": [
+      "rustc",
+      "--test",
+      "--edition=2024",
+      "-C",
+      "debuginfo=0",
+      "-L",
+      "dependency=/dev/shm/open46-debug-target/debug/deps",
+      "/dev/shm/open46-candidate2-path-harnesses/audit36_script.rs",
+      "-o",
+      "/dev/shm/open46-candidate2-path-harnesses/audit36_script",
+      "--extern",
+      "bald_test_support_base=/dev/shm/open46-debug-target/debug/deps/libbald_test_support_base-70c44869f5d26bb5.rlib",
+      "--extern",
+      "tempfile=/dev/shm/open46-debug-target/debug/deps/libtempfile-e7cf938156444cca.rlib"
+    ]
+  },
+  {
+    "suite": "audit37_chrono",
+    "source_sha256": "3185d5fb2166994c82012271072c7e88a229a472140857532d9794194346e81c",
+    "adapted_sha256": "c63df32f5f522fdc929127083f9831782854167715c81ba81e4a36249ebea0a7",
+    "diff": "--- \n+++ \n@@ -30,7 +30,7 @@\n }\n \n const TARGETS: [Target; 3] = [\n-    Target { gcc: \"gcc\", reference: \"/opt/bald-test/binutils-2.44/bin/ld\", run: &[] },\n+    Target { gcc: \"gcc\", reference: \"/usr/bin/ld\", run: &[] },\n     Target {\n         gcc: \"aarch64-linux-gnu-gcc\",\n         reference: \"/opt/bald-test/binutils-2.44-aarch64-linux-gnu/bin/aarch64-linux-gnu-ld\",\n",
+    "command": [
+      "rustc",
+      "--test",
+      "--edition=2024",
+      "-C",
+      "debuginfo=0",
+      "-L",
+      "dependency=/dev/shm/open46-debug-target/debug/deps",
+      "/dev/shm/open46-candidate2-path-harnesses/audit37_chrono.rs",
+      "-o",
+      "/dev/shm/open46-candidate2-path-harnesses/audit37_chrono",
+      "--extern",
+      "bald_test_support_base=/dev/shm/open46-debug-target/debug/deps/libbald_test_support_base-70c44869f5d26bb5.rlib",
+      "--extern",
+      "tempfile=/dev/shm/open46-debug-target/debug/deps/libtempfile-e7cf938156444cca.rlib"
+    ]
+  },
+  {
+    "suite": "audit36_gnures",
+    "source_sha256": "52bd78a1246efdf4d4f9ac94598989cfb016138fd3dc95d410e22f191f20afdc",
+    "adapted_sha256": "0ed5fd5807ac488b989bbc929a17495dfb7f8148362b71d47136c364659398dd",
+    "diff": "--- \n+++ \n@@ -15,7 +15,7 @@\n use std::path::{Path, PathBuf};\n use std::process::Command;\n \n-const REFERENCE: &str = \"/opt/bald-test/binutils-2.44/bin/ld\";\n+const REFERENCE: &str = \"/usr/bin/ld\";\n \n struct Case {\n     _tmp: tempfile::TempDir,\n",
+    "command": [
+      "rustc",
+      "--test",
+      "--edition=2024",
+      "-C",
+      "debuginfo=0",
+      "-L",
+      "dependency=/dev/shm/open46-debug-target/debug/deps",
+      "/dev/shm/open46-candidate2-path-harnesses/audit36_gnures.rs",
+      "-o",
+      "/dev/shm/open46-candidate2-path-harnesses/audit36_gnures",
+      "--extern",
+      "bald_test_support_base=/dev/shm/open46-debug-target/debug/deps/libbald_test_support_base-70c44869f5d26bb5.rlib",
+      "--extern",
+      "tempfile=/dev/shm/open46-debug-target/debug/deps/libtempfile-e7cf938156444cca.rlib"
+    ]
+  }
+]

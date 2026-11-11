@@ -1,0 +1,50 @@
+[
+  {
+    "suite": "audit34_fixregress15",
+    "method": "a34_fixregress15_01_provide_after_a_definition_of_the_same_name_stays_inactive",
+    "rc": 0,
+    "log": "/dev/shm/open46-extra-gnu-oracles/audit34_fixregress15.log",
+    "diff": "--- \n+++ \n@@ -11,7 +11,7 @@\n use std::process::Command;\n \n fn reference_gnu_ld() -> Option<PathBuf> {\n-    let path = PathBuf::from(\"/opt/bald-test/binutils-2.44/bin/ld.bfd\");\n+    let path = PathBuf::from(\"/usr/bin/ld.bfd\");\n     path.exists().then_some(path)\n }\n \n",
+    "changes": "GNU installation path only; assertions/fixture bytes unchanged",
+    "compile_command": [
+      "rustc",
+      "--test",
+      "--edition=2024",
+      "-C",
+      "debuginfo=0",
+      "-L",
+      "dependency=/dev/shm/open46-debug-target/debug/deps",
+      "/dev/shm/open46-extra-gnu-oracles/audit34_fixregress15.rs",
+      "-o",
+      "/dev/shm/open46-extra-gnu-oracles/audit34_fixregress15",
+      "--extern",
+      "bald_test_support_base=/dev/shm/open46-debug-target/debug/deps/libbald_test_support_base-70c44869f5d26bb5.rlib",
+      "--extern",
+      "tempfile=/dev/shm/open46-debug-target/debug/deps/libtempfile-e7cf938156444cca.rlib"
+    ]
+  },
+  {
+    "suite": "audit37_misc",
+    "method": "gnu_insert_of_an_empty_aligned_label_section_does_not_move_bss",
+    "rc": 0,
+    "log": "/dev/shm/open46-extra-gnu-oracles/audit37_misc.log",
+    "diff": "--- \n+++ \n@@ -88,7 +88,7 @@\n     let counter = symbol(dir, \"bald.out\", \"counter\");\n     let buffer = symbol(dir, \"bald.out\", \"buffer\");\n     assert_eq!(hooks, 0x41_0000, \"the label keeps the removed section's aligned address\");\n-    let gnu = Path::new(\"/opt/bald-test/binutils-2.44/bin/ld\");\n+    let gnu = Path::new(\"/usr/bin/ld\");\n     if gnu.exists() {\n         run(Command::new(gnu).current_dir(dir).args(link).arg(\"gnu.out\"), \"GNU ld 2.44\");\n         assert_eq!(buffer, symbol(dir, \"gnu.out\", \"buffer\"), \"GNU ld 2.44 keeps .bss after .data\");\n",
+    "changes": "GNU installation path only; assertions/fixture bytes unchanged",
+    "compile_command": [
+      "rustc",
+      "--test",
+      "--edition=2024",
+      "-C",
+      "debuginfo=0",
+      "-L",
+      "dependency=/dev/shm/open46-debug-target/debug/deps",
+      "/dev/shm/open46-extra-gnu-oracles/audit37_misc.rs",
+      "-o",
+      "/dev/shm/open46-extra-gnu-oracles/audit37_misc",
+      "--extern",
+      "bald_test_support_base=/dev/shm/open46-debug-target/debug/deps/libbald_test_support_base-70c44869f5d26bb5.rlib",
+      "--extern",
+      "tempfile=/dev/shm/open46-debug-target/debug/deps/libtempfile-e7cf938156444cca.rlib"
+    ]
+  }
+]

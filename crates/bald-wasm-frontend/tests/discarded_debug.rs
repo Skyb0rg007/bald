@@ -52,6 +52,45 @@ fn custom<'a>(bytes: &'a [u8], label: &str) -> &'a [u8] {
     panic!("missing {label}");
 }
 
+fn run_offset(bytes: &[u8]) -> u64 {
+    let mut reader = Reader::new(bytes);
+    reader.take(8).unwrap();
+    let mut run = None;
+    let mut code = None;
+    while !reader.done() {
+        let kind = reader.byte().unwrap();
+        let bytes = reader.blob().unwrap();
+        let mut body = Reader::new(bytes);
+        match kind {
+            2 => panic!("fixture unexpectedly has imports"),
+            7 => {
+                for _ in 0..body.u32().unwrap() {
+                    let label = body.name_ref().unwrap();
+                    let kind = body.byte().unwrap();
+                    let index = body.u32().unwrap();
+                    if label == "run" {
+                        assert_eq!(kind, 0);
+                        run = Some(index);
+                    }
+                }
+            }
+            10 => code = Some(bytes),
+            _ => {}
+        }
+    }
+    let mut code = Reader::new(code.unwrap());
+    for index in 0..code.u32().unwrap() {
+        let size = code.u32().unwrap() as usize;
+        let offset = code.pos;
+        let body = code.take(size).unwrap();
+        if Some(index) == run {
+            assert_eq!(body, &[0, 0x41, 42, 0x0b]);
+            return offset as u64;
+        }
+    }
+    panic!("missing exported run body");
+}
+
 fn link(wide: bool, no_gc: bool, custom_name: &str) -> anyhow::Result<Vec<u8>> {
     let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join("first.o");
@@ -81,9 +120,9 @@ fn discarded_local_debug_offsets_keep_live_values_and_exact_tombstones() {
                 let payload = custom(&bytes, label);
                 let width = if wide { 8 } else { 4 };
                 assert_eq!(payload.len(), width * 2);
-                // One retained function starts after the code-section count
-                // and body-size bytes. Its duplicate has no output location.
-                assert_eq!(&payload[..width], &2u64.to_le_bytes()[..width]);
+                // The export's encoded body location includes any synthetic
+                // prefix functions. Its discarded duplicate has no location.
+                assert_eq!(&payload[..width], &run_offset(&bytes).to_le_bytes()[..width]);
                 assert_eq!(&payload[width..], &tombstone.to_le_bytes()[..width]);
             }
         }

@@ -1,0 +1,8 @@
+{
+  "status": "blocked",
+  "baseline_source": "7aa9e89c49496ae2734298d1cfd0f4a5392d2de1",
+  "baseline_binary_sha256": "a5b9895e7a7e45b17d4e0fda3bd90e84e61cb0f50449df8c6ea3fdc44926957d",
+  "raw_preflight_root": "/tmp/open46-baseline-7aa9-common-preflight",
+  "error": "FileNotFoundError(2, 'No such file or directory')",
+  "traceback": "Traceback (most recent call last):\n  File \"/workspace/bald/docs/audit34/open46-2026-11-11/preflight-common-archive.py\", line 77, in <module>\n    fixture.run(baseline['baseline_binary'], work, destination, plan, trace_files=trace if index == 0 else None)\n  File \"/workspace/bald/docs/audit34/open46-2026-11-11/common-archive-fixture.py\", line 72, in run\n    logs = [json.loads(line) for line in log.read_text().splitlines()]\n                                         ^^^^^^^^^^^^^^^\n  File \"/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/pathlib.py\", line 1027, in read_text\n    with self.open(mode='r', encoding=encoding, errors=errors) as f:\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/opt/codex/runtimes/codex-primary-runtime/dependencies/python/lib/python3.12/pathlib.py\", line 1013, in open\n    return io.open(self, mode, buffering, encoding, errors, newline)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nFileNotFoundError: [Errno 2] No such file or directory: '/tmp/open46-baseline-7aa9-common-preflight/baseline-0/wrapper.jsonl'\n"
+}

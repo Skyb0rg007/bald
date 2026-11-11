@@ -1,0 +1,62 @@
+{
+  "status": "baseline cold/seed/null-wrong proven; exact new fixture frozen before candidate proof",
+  "selected_finding": "audit37_misc::gnu_insert_of_an_empty_aligned_label_section_does_not_move_bss",
+  "expected_buffer_delta": 4,
+  "reference_binary": "/usr/bin/ld",
+  "reference_binary_sha256": "d2766988b6a1b1d1518cdc09242e726d1f24e151e16410ada3092b11ffd9081b",
+  "assembler_binary": "/usr/bin/as",
+  "assembler_binary_sha256": "07dd8551ea0aa065975e4dddb8e1bb7dc308d12d54eca22c3858db79467c7cb9",
+  "sources": {
+    "start.s": ".text\n.globl _start\n_start:\n leaq buffer(%rip), %rax\n leaq counter+4(%rip), %rdx\n xorl %edi, %edi\n cmpq %rdx, %rax\n setne %dil\n movl $60, %eax\n syscall\n.data\n.balign 4\n.globl counter\n.type counter,@object\n.size counter,4\ncounter: .long 7\n.bss\n.balign 4\n.globl buffer\n.type buffer,@object\n.size buffer,4\nbuffer: .zero 4\n.section .hooks,\"a\",@progbits\n.globl marker\n.type marker,@object\n.size marker,0\nmarker:\n.section .note.GNU-stack,\"\",@progbits\n",
+    "insert.ld": "SECTIONS { .hooks : ALIGN(0x10000) { *(.hooks) } } INSERT AFTER .data;\n"
+  },
+  "link_arguments": [
+    "-static",
+    "-e",
+    "_start",
+    "start.o",
+    "-T",
+    "insert.ld",
+    "-o",
+    "image"
+  ],
+  "declaration_correction": "Match original audit37_misc fixture: empty input section with a zero-size object label; no linker-script assignment, which intentionally advances GNU dot.",
+  "reference_tool": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty.",
+  "baseline_preflight_directory": "/tmp/open46-cache-fixture-preflight-7aa9-v3",
+  "counter_alignment_correction": "Match original C int counter natural alignment4; otherwise ELF layout may legally pad between an unaligned assembly counter and aligned bss.",
+  "baseline_source": "7aa9e89c49496ae2734298d1cfd0f4a5392d2de1",
+  "baseline_binary_sha256": "a5b9895e7a7e45b17d4e0fda3bd90e84e61cb0f50449df8c6ea3fdc44926957d",
+  "input_sha256": {
+    "start.s": "d38656e733fe8de052083f09c0c11c109c8ff04683c83323ccdbdf1bdd751716",
+    "start.o": "6522e08268feffc9184f424f9a8a94ceace7fef4965bff066f95cf0bb866b639",
+    "insert.ld": "330f3d585f4da026c557f590981c0dff77015846cb7fb4e01ce20eba79971c7a"
+  },
+  "script_sha256": "ecd014a9d747302c94083beb047f2d428f48e450a9a0a0db4b1940ee99b59c84",
+  "reference_sha256": "efe9499fc3996d711883213e408a6dfe0841465bbd093c4077f9a5cc32167669",
+  "reference_elf_projection": {
+    "symbols": {
+      "counter": {
+        "value": 4202496,
+        "size": 4,
+        "section": ".data",
+        "type": 1,
+        "bind": 1
+      },
+      "buffer": {
+        "value": 4202500,
+        "size": 4,
+        "section": ".bss",
+        "type": 1,
+        "bind": 1
+      },
+      "marker": {
+        "value": 4259840,
+        "size": 0,
+        "section": ".data",
+        "type": 1,
+        "bind": 1
+      }
+    },
+    "buffer_delta": 4
+  }
+}

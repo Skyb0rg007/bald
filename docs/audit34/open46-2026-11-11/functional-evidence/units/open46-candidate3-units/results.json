@@ -1,0 +1,227 @@
+[
+  {
+    "package": "bald-input-scan",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-input-scan",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 6.109446511982242,
+    "log": "/dev/shm/open46-candidate3-units/bald-input-scan.log"
+  },
+  {
+    "package": "bald-layout-default-names",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-layout-default-names",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 1.118818180024391,
+    "log": "/dev/shm/open46-candidate3-units/bald-layout-default-names.log"
+  },
+  {
+    "package": "bald-link-lto-select",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-link-lto-select",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 32.179736682999646,
+    "log": "/dev/shm/open46-candidate3-units/bald-link-lto-select.log"
+  },
+  {
+    "package": "bald-llvm-irsymtab",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-llvm-irsymtab",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 6.095165220001945,
+    "log": "/dev/shm/open46-candidate3-units/bald-llvm-irsymtab.log"
+  },
+  {
+    "package": "bald-llvm-lto-bridge",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-llvm-lto-bridge",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 1.995602962007979,
+    "log": "/dev/shm/open46-candidate3-units/bald-llvm-lto-bridge.log"
+  },
+  {
+    "package": "bald-llvm-lto-policy",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-llvm-lto-policy",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 2.1792704940016847,
+    "log": "/dev/shm/open46-candidate3-units/bald-llvm-lto-policy.log"
+  },
+  {
+    "package": "bald-lto-resolution",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-lto-resolution",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 4.311787910002749,
+    "log": "/dev/shm/open46-candidate3-units/bald-lto-resolution.log"
+  },
+  {
+    "package": "bald-lto-symbols",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-lto-symbols",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 2.9781057510117535,
+    "log": "/dev/shm/open46-candidate3-units/bald-lto-symbols.log"
+  },
+  {
+    "package": "bald-macho-incr-exports",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-macho-incr-exports",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 19.767632645001868,
+    "log": "/dev/shm/open46-candidate3-units/bald-macho-incr-exports.log"
+  },
+  {
+    "package": "bald-macho-incr-place",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-macho-incr-place",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 1.9249261719814967,
+    "log": "/dev/shm/open46-candidate3-units/bald-macho-incr-place.log"
+  },
+  {
+    "package": "bald-macho-incr-state",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-macho-incr-state",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 3.4041634640016127,
+    "log": "/dev/shm/open46-candidate3-units/bald-macho-incr-state.log"
+  },
+  {
+    "package": "bald-macho-patch-snapshot",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-macho-patch-snapshot",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 2.3294410230009817,
+    "log": "/dev/shm/open46-candidate3-units/bald-macho-patch-snapshot.log"
+  },
+  {
+    "package": "bald-output-plt-ppc64",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-output-plt-ppc64",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 4.562363375996938,
+    "log": "/dev/shm/open46-candidate3-units/bald-output-plt-ppc64.log"
+  },
+  {
+    "package": "bald-output-synthetic",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-output-synthetic",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "elapsed_seconds": 14.729030509013683,
+    "log": "/dev/shm/open46-candidate3-units/bald-output-synthetic.log"
+  },
+  {
+    "package": "bald-pe-auto-export",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-pe-auto-export",
+      "--tests",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 101,
+    "elapsed_seconds": 3.289920240000356,
+    "log": "/dev/shm/open46-candidate3-units/bald-pe-auto-export.log"
+  }
+]

@@ -1,0 +1,128 @@
+{
+  "status": "genuine authenticated MinGW G++14 and Clang19 C++ exception runtimes passed",
+  "Packages_sha256": "4f2c68d67001d595fbd343f6dbad44468953a51c4d9dec3a4803249f6e295940",
+  "InRelease_sha256": "0584fba32e13e0ab8285fb16c27adea1ec03a73669c18702821094fd6ca86675",
+  "InRelease_signature_log": "/dev/shm/current-open-gxx-signature.log",
+  "InRelease_signature_log_sha256": "9278a7604b06050435783a084eea6e995498376f958da8263d769f61df0ca6fa",
+  "Packages_bound_to_signed_release": true,
+  "packages": [
+    {
+      "package": "g++-mingw-w64-x86-64-posix",
+      "version": "14.2.0-19+27+b1",
+      "download": "https://deb.debian.org/debian/pool/main/g/gcc-mingw-w64/g++-mingw-w64-x86-64-posix_14.2.0-19+27+b1_amd64.deb",
+      "sha256": "cfa1773c2d0184819050138e587a81606d04a5f92e278b521b72b776d2c256c1",
+      "bytes": 15261820
+    },
+    {
+      "package": "gcc-mingw-w64-x86-64-posix-runtime",
+      "version": "14.2.0-19+27+b1",
+      "download": "https://deb.debian.org/debian/pool/main/g/gcc-mingw-w64/gcc-mingw-w64-x86-64-posix-runtime_14.2.0-19+27+b1_amd64.deb",
+      "sha256": "c898d96177574a8a7238564a1e799d8ddfed5a3d2ea005510305f9ad466a6f59",
+      "bytes": 13037152
+    },
+    {
+      "package": "mingw-w64-common",
+      "version": "12.0.0-5",
+      "download": "https://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64-common_12.0.0-5_all.deb",
+      "sha256": "97dce5d0d8aff1cade4786ad4ef5078345477a598829afcac2e7f2fbc5399990",
+      "bytes": 5792084
+    },
+    {
+      "package": "mingw-w64-x86-64-dev",
+      "version": "12.0.0-5",
+      "download": "https://deb.debian.org/debian/pool/main/m/mingw-w64/mingw-w64-x86-64-dev_12.0.0-5_all.deb",
+      "sha256": "0bf89cf7454cccb49cd2a46a6f7b33896f6ae3a1a2fe33e02c40be6155bbb385",
+      "bytes": 4871860
+    }
+  ],
+  "actual_tools": {
+    "/dev/shm/current-open-gxx/sdk/usr/bin/x86_64-w64-mingw32-g++-posix": {
+      "sha256": "72c69fa723ccefb89267b4941ad9b5b837d0f490cc26624fef3a9eb4237017c9",
+      "bytes": 1988576
+    },
+    "/dev/shm/current-open-gxx/sdk/usr/lib/gcc/x86_64-w64-mingw32/14-posix/cc1plus": {
+      "sha256": "7c9242dc08ee4523d71473e7ba5bb53cd063072ed1f71a2d131b589473bfb11e",
+      "bytes": 41476488
+    },
+    "/dev/shm/current-open-gxx/sdk/usr/lib/gcc/x86_64-w64-mingw32/14-posix/libstdc++-6.dll": {
+      "sha256": "5fe5d4d8f6636eb6f2dc55be99dc5dc8a6c40db1abdf592e84480d1e6985abd0",
+      "bytes": 26390974
+    },
+    "/dev/shm/current-open-gxx/sdk/usr/lib/gcc/x86_64-w64-mingw32/14-posix/libgcc_s_seh-1.dll": {
+      "sha256": "172cfdc9d83703ec0a0ca2cee08f6cf2a166b801717ee51a56b3a63b36bc2f83",
+      "bytes": 954773
+    },
+    "/dev/shm/current-open-gxx/sdk/usr/x86_64-w64-mingw32/lib/libwinpthread-1.dll": {
+      "sha256": "fc3cd567190f3f24e8201c2e1602f7d1f1e583a572efb7dbd8746d7928538e94",
+      "bytes": 325114
+    },
+    "/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin/clang": {
+      "sha256": "0a3c55936ac43954fbe4914e6e73b577ca9e35e75d89ef13d3e28c187f41ca1a",
+      "bytes": 132352
+    },
+    "/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin/clang++": {
+      "sha256": "0a3c55936ac43954fbe4914e6e73b577ca9e35e75d89ef13d3e28c187f41ca1a",
+      "bytes": 132352
+    }
+  },
+  "transparent_relocation_wrappers": {
+    "/dev/shm/current-open-gxx/bin/x86_64-w64-mingw32-g++": {
+      "sha256": "9bddb5b67f2817f9db95edc9c0c8d98264fc632f892d0742575991306753832f",
+      "text": "#!/bin/sh\nexec /dev/shm/current-open-gxx/sdk/usr/bin/x86_64-w64-mingw32-g++-posix -B/tmp/r17-expanded-bin/mingw-tools/ --sysroot=/dev/shm/current-open-gxx/sdk/usr/x86_64-w64-mingw32 -B/dev/shm/current-open-gxx/sdk/usr/lib/gcc/x86_64-w64-mingw32/14-posix/ -B/workspace/tooling/r17-expanded/usr/lib/gcc/x86_64-w64-mingw32/14-posix/ -B/workspace/tooling/r17-expanded/usr/x86_64-w64-mingw32/lib/ \"$@\"\n"
+    },
+    "/dev/shm/current-open-gxx/bin/clang++": {
+      "sha256": "3d3c254a688fd8931b316720b5cf1dafc0904cbc9921f2db5615693dedfd8393",
+      "text": "#!/usr/bin/python3\nimport os,sys\na=sys.argv[1:]; target=\"\"\nfor i,x in enumerate(a):\n if x.startswith(\"--target=\"):target=x.split(\"=\",1)[1]\n elif x in [\"--target\",\"-target\"] and i+1<len(a):target=a[i+1]\nextra=['--sysroot=/dev/shm/current-open-gxx/sdk/usr/x86_64-w64-mingw32', '-L/dev/shm/current-open-gxx/sdk/usr/lib/gcc/x86_64-w64-mingw32/14-posix', '-L/workspace/tooling/r17-expanded/usr/lib/gcc/x86_64-w64-mingw32/14-posix', '-L/workspace/tooling/r17-expanded/usr/x86_64-w64-mingw32/lib', '-isystem/dev/shm/current-open-gxx/sdk/usr/lib/gcc/x86_64-w64-mingw32/14-posix/include/c++', '-isystem/dev/shm/current-open-gxx/sdk/usr/lib/gcc/x86_64-w64-mingw32/14-posix/include/c++/x86_64-w64-mingw32', '-isystem/dev/shm/current-open-gxx/sdk/usr/lib/gcc/x86_64-w64-mingw32/14-posix/include/c++/backward'] if target.startswith(\"x86_64\") and (\"mingw\" in target or \"windows-gnu\" in target) else []\nos.execv('/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin/clang++',['/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin/clang++',*extra,*a])\n"
+    },
+    "/dev/shm/current-open-gxx/bin/clang": {
+      "sha256": "97d9bc68c3502f1955818392e6a27e6054a3bde14e25cd254c42c04919319554",
+      "text": "#!/usr/bin/python3\nimport os,sys\na=sys.argv[1:]; target=\"\"\nfor i,x in enumerate(a):\n if x.startswith(\"--target=\"):target=x.split(\"=\",1)[1]\n elif x in [\"--target\",\"-target\"] and i+1<len(a):target=a[i+1]\nextra=['--sysroot=/dev/shm/current-open-gxx/sdk/usr/x86_64-w64-mingw32', '-L/dev/shm/current-open-gxx/sdk/usr/lib/gcc/x86_64-w64-mingw32/14-posix', '-L/workspace/tooling/r17-expanded/usr/lib/gcc/x86_64-w64-mingw32/14-posix', '-L/workspace/tooling/r17-expanded/usr/x86_64-w64-mingw32/lib'] if target.startswith(\"x86_64\") and (\"mingw\" in target or \"windows-gnu\" in target) else []\nos.execv('/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin/clang',['/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin/clang',*extra,*a])\n"
+    }
+  },
+  "extra_flags_scope": "Only Clang invocations explicitly targeting x86_64 WindowsGNU/MinGW receive SDK sysroot/libraries; native/MSVC arguments pass unchanged. G++ wrapper execs actual GCC14 C++driver/cc1plus with searchpath relocation only.",
+  "probe_source": "#include <cstdio>\n#include <stdexcept>\nint main() { try { throw std::runtime_error(\"gxx-sdk-ok\"); } catch (const std::exception& e) { std::puts(e.what()); } }\n",
+  "probe_source_sha256": "364d436dd2ea7f28f61b88b1aa0b82e457ef4e24e65f8405fa1d2579c6776598",
+  "positive_compile_commands": [
+    [
+      "x86_64-w64-mingw32-g++",
+      "/dev/shm/current-open-gxx/probe/main.cpp",
+      "-o",
+      "/dev/shm/current-open-gxx/probe/gxx.exe"
+    ],
+    [
+      "clang++",
+      "--target=x86_64-w64-mingw32",
+      "-fuse-ld=lld",
+      "/dev/shm/current-open-gxx/probe/main.cpp",
+      "-o",
+      "/dev/shm/current-open-gxx/probe/clang.exe"
+    ]
+  ],
+  "positive_runtime_probes": [
+    {
+      "name": "gxx",
+      "argv": [
+        "wine",
+        "/dev/shm/current-open-gxx/probe/gxx.exe"
+      ],
+      "returncode": 0,
+      "stdout": "gxx-sdk-ok\r\n",
+      "stderr": ""
+    },
+    {
+      "name": "clang",
+      "argv": [
+        "wine",
+        "/dev/shm/current-open-gxx/probe/clang.exe"
+      ],
+      "returncode": 0,
+      "stdout": "gxx-sdk-ok\r\n",
+      "stderr": ""
+    }
+  ],
+  "runtime_WINEPATH": "/dev/shm/current-open-gxx/sdk/usr/lib/gcc/x86_64-w64-mingw32/14-posix",
+  "source_changes": false,
+  "assertion_changes": false,
+  "Cargo_or_Git_mutations": false,
+  "all_downloads_and_installed_additions_on_tmpfs": true
+}

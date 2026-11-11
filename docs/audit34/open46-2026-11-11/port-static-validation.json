@@ -1,0 +1,16 @@
+{
+  "status": "static port verified; no measurement or functional acceptance",
+  "new_report": "docs/audit34/open46-2026-11-11",
+  "helper_count": 28,
+  "existing_metadata_count": 10,
+  "original_report_helpers_metadata_unchanged": true,
+  "all43_workload_descriptors_identical": true,
+  "supplemental44_45_kernel_fields_identical": true,
+  "all_declared_supplemental_fixture_bytes_identical": true,
+  "measured_and_oracle_kernels_namespace_only_except_unmeasured_source_guard": true,
+  "source_guard_extension": "Receipt-bound separate candidate worktree plus additional fixed7aa baseline HEAD/complete3870-byte checks, shared by all43+44+45 callers.",
+  "fixed_baseline_source": "7aa9e89c49496ae2734298d1cfd0f4a5392d2de1",
+  "selected_count": 46,
+  "required_method_cases": 49,
+  "all28_python_sources_compile_without_execution": true
+}

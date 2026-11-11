@@ -1,0 +1,220 @@
+{
+  "status": "active helper namespace port complete; exact inherited measured/oracle kernels preserved",
+  "original_report": "/workspace/bald/docs/audit34/open18-2026-11-10",
+  "original_plan_sha256": "85d69312dd44204387ec9c85c87402340c8917ce0ab862deeb65d40280c976bc",
+  "helpers": [
+    {
+      "name": "archive-performance-attempt.py",
+      "inherited_sha256": "4cb1322fba3cb62830eb6a35f9ec0e16de86d7c1bb04ac9f62d6ef3554156109",
+      "initial_namespace_port_sha256": "eed69fa4075b4d90b6679a78748466669b526f2bb3a4de3e6d452a101ee9363f",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "baseline-tagged-supplemental-preflight.py",
+      "inherited_sha256": "2a0337104782198aa66dd5983cc6bc143394ed9974cf3f10783a790fc2d7072b",
+      "initial_namespace_port_sha256": "6c91c2da1b677d1571341b909bb172e0ca80f813e43384396856532dc3b37df4",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "bounded-run.py",
+      "inherited_sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "initial_namespace_port_sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "capture-candidate-build.py",
+      "inherited_sha256": "16a71e8d79aa311b50cf4c83afdbf63db1c60b5375ff549d2864915c2757e915",
+      "initial_namespace_port_sha256": "16a71e8d79aa311b50cf4c83afdbf63db1c60b5375ff549d2864915c2757e915",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "common-archive-fixture.py",
+      "inherited_sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "initial_namespace_port_sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "common-archive-prepare.py",
+      "inherited_sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "initial_namespace_port_sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "common-link-wrapper.py",
+      "inherited_sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "initial_namespace_port_sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "cross_version_cache.py",
+      "inherited_sha256": "06516b65fec34c436288eecdb3d979f1157d8327ef524a7d6783b56cb9d0b950",
+      "initial_namespace_port_sha256": "06516b65fec34c436288eecdb3d979f1157d8327ef524a7d6783b56cb9d0b950",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "elf_oracles.py",
+      "inherited_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "initial_namespace_port_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "freeze-performance-plan.py",
+      "inherited_sha256": "bd294a5162ae1043ed7ca9b1705fe881607c1a46b7e4daa58758a26eb5f40238",
+      "initial_namespace_port_sha256": "bd294a5162ae1043ed7ca9b1705fe881607c1a46b7e4daa58758a26eb5f40238",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "incremental-fixture.py",
+      "inherited_sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "initial_namespace_port_sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "loong_got_oracle.py",
+      "inherited_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "initial_namespace_port_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "lto_oracle.py",
+      "inherited_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "initial_namespace_port_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "macho_oracles.py",
+      "inherited_sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "initial_namespace_port_sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "measure-common-archive.py",
+      "inherited_sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "initial_namespace_port_sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "measure-incremental.py",
+      "inherited_sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "initial_namespace_port_sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "measure.py",
+      "inherited_sha256": "9847f99c381b31d9fb300a84395cd85e7a72e3a93bbd4f15f2be3c704858cafd",
+      "initial_namespace_port_sha256": "6117cfaa91552c88e4fd15b5e07deec69ddcaa5fd7b4666e43464c3e7623904d",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "preflight-common-archive.py",
+      "inherited_sha256": "098128f5ea3222ad1d633e555595f3073028956ed1147a2f731c28d6abbfc2be",
+      "initial_namespace_port_sha256": "098128f5ea3222ad1d633e555595f3073028956ed1147a2f731c28d6abbfc2be",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "prepare-candidate-build.py",
+      "inherited_sha256": "f9e72da1034690be97a8e43d6a0c8f52c5a34eb035a0a5c2f68963bc2ed5d568",
+      "initial_namespace_port_sha256": "25e894a88e4c509be1370802e2627325a3b9dd1a7118c1db23201ac597e864f8",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "run-extra-archive.py",
+      "inherited_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "initial_namespace_port_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "run-loong-got.py",
+      "inherited_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "initial_namespace_port_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "run-packet.py",
+      "inherited_sha256": "1ca1ed8b8b753919e820fdc4764adee08d55d4e9d6e6df78badf1996a7a96243",
+      "initial_namespace_port_sha256": "1ca1ed8b8b753919e820fdc4764adee08d55d4e9d6e6df78badf1996a7a96243",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "run-performance-qualification.py",
+      "inherited_sha256": "86b76d44f25984fe62c3a1cbc3ad118c64ccbe23febed82a240c306d4f143158",
+      "initial_namespace_port_sha256": "79b7a8a9cd3aeb8a675c2e0bbdf290c75672d7593cd52b3bed628bb2ddd9bb1c",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "run-selected.py",
+      "inherited_sha256": "9bb4aec67b8ad5854129070dd6f5b18cdc11094cbe2449041358b79fa3b7eaef",
+      "initial_namespace_port_sha256": "9bb4aec67b8ad5854129070dd6f5b18cdc11094cbe2449041358b79fa3b7eaef",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "verify-publication.py",
+      "inherited_sha256": "d40e2e27792eced7deb69c43bcb42facaee2fa20ac23e8c06cdbb921266a2dae",
+      "initial_namespace_port_sha256": "d40e2e27792eced7deb69c43bcb42facaee2fa20ac23e8c06cdbb921266a2dae",
+      "further_contract_adaptation_pending": false
+    }
+  ],
+  "omitted_historical_helpers": [
+    {
+      "name": "baseline-d112-supplemental-preflight.py",
+      "inherited_sha256": "0c55497e1ccdde1c737e276b936d8cdc7da06dcc33319a3f43ac72b8d10b8dcc",
+      "initial_namespace_port_sha256": "13087562c58d702df2d042922ab49659b9879a610eed3af98fe93afaf4567524",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "baseline-e155-supplemental-preflight.py",
+      "inherited_sha256": "a7d2d2e9417be157c700cafe045bca38f3d7786ee7f4d86f6c7275fd9c56dd92",
+      "initial_namespace_port_sha256": "756d350bfc5536f3639e7bfd2f37c3f8151120cfafe4194fffe7e4051e7bbb19",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "baseline-supplemental-preflight.py",
+      "inherited_sha256": "d112e44c1d70b6f99436c0c00e6684536f069340879fac5c79d97a0e68935b07",
+      "initial_namespace_port_sha256": "18b27b8b3c17b7dab1117922f701c2ae4c7823e6da91f22f5ac6701adce2371d",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "capture-d112-baseline.py",
+      "inherited_sha256": "4779a62f1c7024b6e27ceb68fbb257760d570b87c27a624eec46f398498e73a0",
+      "initial_namespace_port_sha256": "597e558a6a9ad3eb3c0b6ae12f5b1143edf91550dca39f74f3a3076aee286a5b",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "capture-e155-baseline.py",
+      "inherited_sha256": "d5a2bf7c882232a6af8514124098533f1a24f8869d3974a2d28cc8a35f18ae3f",
+      "initial_namespace_port_sha256": "2710238db5d0f84bd039d1d364910f8dfb1137a646161792b729126f68e0ac86",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "capture-upstream-baseline.py",
+      "inherited_sha256": "c37fc07a6f0473f7d90d8a4bb0b67423d1d89aa62e6c668b66315331a2a522a1",
+      "initial_namespace_port_sha256": "ae4bdc604228b673de025e184f06ca7a1f83e34b33daf5d481f235622a77530b",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "finalize-d112-preflight.py",
+      "inherited_sha256": "c61eda6ce3afd288c89cb81e30c9f6f5270dad647afa97ec28fda9fddc027d07",
+      "initial_namespace_port_sha256": "5c0599d145ee57ea509dfa6f728cfd31430513a8d8fe8a67dc50a3f45b1c42ac",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "finalize-e155-preflight.py",
+      "inherited_sha256": "55b63c749655739004c3edfe9170950c59d684475057558eee061be69b9d92ed",
+      "initial_namespace_port_sha256": "22ada9258e27c18a09b6939a2270ccf0c541f75b70588eff2d6ea2290dc77a6c",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "finalize-upstream-preflight.py",
+      "inherited_sha256": "7ce5027485e68ff52be4a7d45657ed51a0cef8134aac27d4dec3e1081ecf4de7",
+      "initial_namespace_port_sha256": "290273bf07499006b62d57e63bd5103c99f4d374f2891105894d491c5ee610af",
+      "further_contract_adaptation_pending": false
+    },
+    {
+      "name": "future-e155-migration/migrate-icf-proof.py",
+      "inherited_sha256": "2460232f372444fcf581426ed300ad0e29ad795de3e7106d2e153eb62af19483",
+      "initial_namespace_port_sha256": "2460232f372444fcf581426ed300ad0e29ad795de3e7106d2e153eb62af19483",
+      "further_contract_adaptation_pending": false
+    }
+  ],
+  "omission_reason": "These baseline migration/finalization helpers are historical only; this batch retains fixed7aa and uses only the fresh tagged baseline preflight."
+}

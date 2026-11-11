@@ -1,0 +1,53 @@
+[
+  {
+    "phase": "candidate-fresh",
+    "binary_sha256": "2ea982c84597d940f234a483d9826ab9215a2a7b1955c8256852e8371c4d430c",
+    "argv": [
+      "/tmp/open46-candidate3-cache-upgrade/ld",
+      "--no-fork",
+      "--threads=1",
+      "-static",
+      "-e",
+      "_start",
+      "start.o",
+      "-T",
+      "insert.ld",
+      "-o",
+      "image",
+      "--stats"
+    ],
+    "cache_value": "0",
+    "output_sha256": "5003b3a4bba0a9defa2df8ed9e9235143e510353b3676fbfacff93cda78cf1ac",
+    "null_link_reported": false,
+    "exit_status": 1,
+    "elf_projection": {
+      "symbols": {
+        "counter": {
+          "value": 4202526,
+          "size": 4,
+          "section": ".data",
+          "type": 1,
+          "bind": 1
+        },
+        "buffer": {
+          "value": 4202532,
+          "size": 4,
+          "section": ".bss",
+          "type": 1,
+          "bind": 1
+        },
+        "marker": {
+          "value": 4259840,
+          "size": 0,
+          "section": ".bss",
+          "type": 1,
+          "bind": 1
+        }
+      },
+      "buffer_delta": 6
+    },
+    "stats": "bald: fast relink declined: state: the cache is disabled for this link\nbald:  startup:    0.322 ms  x6.09 cpus     750 flt  +  0.0MB (total 0.322 ms)\nbald:   expand:    0.317 ms  x1.00 cpus      27 flt  +  0.0MB (total 0.639 ms)\nbald:      lto:    0.076 ms  x0.93 cpus      10 flt  +  0.0MB (total 0.715 ms)\nbald:    parse:    0.017 ms  x1.03 cpus       1 flt  +  0.0MB (total 0.732 ms)\nbald:  extract:    0.023 ms  x1.04 cpus       5 flt  +  0.0MB (total 0.755 ms)\nbald:  resolve:    0.097 ms  x1.00 cpus      26 flt  +  0.0MB (total 0.852 ms)\nbald:       gc:    0.031 ms  x1.01 cpus       5 flt  +  0.0MB (total 0.883 ms)\nbald:   layout:    0.410 ms  x1.00 cpus      97 flt  +  0.0MB (total 1.294 ms)\nbald: compress-debug:    0.028 ms  x0.97 cpus       2 flt  +  0.0MB (total 1.321 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.177 ms  x1.00 cpus      25 flt  +  0.0MB (total 1.499 ms)\n",
+    "cache_files": {},
+    "preserved_image": "/tmp/open46-candidate3-cache-upgrade/images/candidate-fresh"
+  }
+]

@@ -15,7 +15,7 @@ deleted after use.
 
 | ID | Cat | Title | Severity | File:function | Test | Status |
 |----|-----|-------|----------|---------------|------|--------|
-| A34-FIXREGRESS15-01 | A | GNU personality: a `PROVIDE(x = 2)` after an earlier definition of `x` (a script assignment, `--defsym`, an earlier implicit script, or a full `-T` script) now overrides it: the program prints `x=2` where GNU ld 2.44 (and LLD 23) print `x=1`. bald from `cd8dfff10a` printed `x=1` | wrong-output | `bald-elf-provide-facts/src/lib.rs`:`adjusted` (the activation gate `!a.overlay_boundary \|\| effective.contains(&a.id)` added in `6649d61f6f`) | `crates/bald/tests/audit34_fixregress15.rs::a34_fixregress15_01_provide_after_a_definition_of_the_same_name_stays_inactive` | failing |
+| A34-FIXREGRESS15-01 | A | GNU personality: a `PROVIDE(x = 2)` after an earlier definition of `x` (a script assignment, `--defsym`, an earlier implicit script, or a full `-T` script) now overrides it: the program prints `x=2` where GNU ld 2.44 (and LLD 23) print `x=1`. bald from `cd8dfff10a` printed `x=1` | wrong-output | `bald-elf-provide-facts/src/lib.rs`:`adjusted` (the activation gate `!a.overlay_boundary \|\| effective.contains(&a.id)` added in `6649d61f6f`) | `crates/bald/tests/audit34_fixregress15.rs::a34_fixregress15_01_provide_after_a_definition_of_the_same_name_stays_inactive` | fixed ([verification](open46-2026-11-11/README.md)) |
 
 `x = DEFINED(x) ? x + 10 : 20; PROVIDE(x = 2);` has the same root cause:
 GNU gives 20, bald gives 2, and bald from `cd8dfff10a` gave 20. It is not

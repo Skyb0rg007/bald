@@ -1,0 +1,42 @@
+[
+  {
+    "label": "bare",
+    "command": [
+      "/usr/bin/ld",
+      "-m",
+      "i386pe",
+      "--shared",
+      "-e",
+      "_DllMainCRTStartup@12",
+      "/dev/shm/current-count-mingw32/api.o",
+      "--version-script",
+      "/dev/shm/open46-pe-decorated-map-oracle/bare.map",
+      "-o",
+      "/dev/shm/open46-pe-decorated-map-oracle/bare.dll"
+    ],
+    "rc": 0,
+    "stdout": "",
+    "stderr": "/usr/bin/ld:/dev/shm/open46-pe-decorated-map-oracle/bare.map:1: ignoring invalid character `@' in script\n/usr/bin/ld:/dev/shm/open46-pe-decorated-map-oracle/bare.map:1: ignoring invalid character `4' in script\n/usr/bin/ld:/dev/shm/open46-pe-decorated-map-oracle/bare.map:1: ignoring invalid character `@' in script\n/usr/bin/ld:/dev/shm/open46-pe-decorated-map-oracle/bare.map:1: ignoring invalid character `@' in script\n/usr/bin/ld:/dev/shm/open46-pe-decorated-map-oracle/bare.map:1: ignoring invalid character `4' in script\n",
+    "exports": "\nFile: /dev/shm/open46-pe-decorated-map-oracle/bare.dll\nFormat: COFF-i386\nArch: i386\nAddressSize: 32bit\n"
+  },
+  {
+    "label": "quoted",
+    "command": [
+      "/usr/bin/ld",
+      "-m",
+      "i386pe",
+      "--shared",
+      "-e",
+      "_DllMainCRTStartup@12",
+      "/dev/shm/current-count-mingw32/api.o",
+      "--version-script",
+      "/dev/shm/open46-pe-decorated-map-oracle/quoted.map",
+      "-o",
+      "/dev/shm/open46-pe-decorated-map-oracle/quoted.dll"
+    ],
+    "rc": 0,
+    "stdout": "",
+    "stderr": "",
+    "exports": "\nFile: /dev/shm/open46-pe-decorated-map-oracle/quoted.dll\nFormat: COFF-i386\nArch: i386\nAddressSize: 32bit\nExport {\n  Ordinal: 1\n  Name: @internal_fast@4\n  RVA: 0x1040\n}\nExport {\n  Ordinal: 2\n  Name: api_open@4\n  RVA: 0x1010\n}\n"
+  }
+]
