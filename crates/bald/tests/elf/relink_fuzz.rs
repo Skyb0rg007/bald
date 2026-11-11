@@ -55,6 +55,7 @@ const COMMON_FLAGS: &[&str] = &[
     "-zpack-relative-relocs",
     "--compress-debug-sections=zlib",
     "--no-relax",
+    "-zstart-stop-gc",
 ];
 
 /// Linker script variants; 0 is none.
@@ -86,6 +87,7 @@ impl Elf {
                 opt_levels: &["-O1", "-O2", "-Os", "-g"],
                 hub_tail: tail,
                 call_hook: None,
+                table: Some("fuzz_table"),
             },
             flags: COMMON_FLAGS,
         }
