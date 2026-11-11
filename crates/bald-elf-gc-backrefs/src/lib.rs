@@ -23,11 +23,11 @@ pub fn permitted(args: &bald_args_elf::LinkArgs<'_, '_>) -> bool {
         && !args.elf.output_kind.is_relocatable()
         && !args.elf.linking.export_dynamic
         && !args.elf.linking.gc_keep_exported
-        && args.elf.linking.dynamic_list.is_none()
+        && args.elf.dynamic.dynamic_list.is_none()
         && args.elf.script.script_sections.is_none()
         && args.elf.dynamic.version_script.is_none()
-        && args.elf.linking.defsyms.is_empty()
-        && args.elf.linking.defsym_aliases.is_empty()
+        && args.elf.dynamic.defsyms.is_empty()
+        && args.elf.dynamic.defsym_aliases.is_empty()
         && args.common.init.as_deref().is_none_or(|name| name == "_init")
         && args.elf.linking.fini.as_deref().is_none_or(|name| name == "_fini")
 }
