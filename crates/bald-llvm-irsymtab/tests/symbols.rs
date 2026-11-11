@@ -71,6 +71,24 @@ fn visibility_keeps_symbol_kind_and_order() {
 }
 
 #[test]
+fn uncommon_common_fields_do_not_change_visibility() {
+    for visibility in [0, 1, 2] {
+        // Independent serialized flag values: GLOBAL, COMMON, HAS_UNCOMMON,
+        // plus the two-bit visibility. Real clang COMMONs carry size/alignment.
+        let (mut table, strings) = table(&[("value", FB_GLOBAL | (1 << 5) | (1 << 2) | visibility)]);
+        let uncommon = table.len();
+        table[36..40].copy_from_slice(&(uncommon as u32).to_le_bytes());
+        table[40..44].copy_from_slice(&1u32.to_le_bytes());
+        table.resize(uncommon + 24, 0);
+        table[uncommon..uncommon + 4].copy_from_slice(&8u32.to_le_bytes());
+        table[uncommon + 4..uncommon + 8].copy_from_slice(&8u32.to_le_bytes());
+        let file = bitcode_with_symtab(&table, &strings);
+        let (symbols, _) = bald_llvm_irsymtab::linker_symbols_with_visibility(&file).unwrap();
+        assert_eq!(symbols, [(b"value".as_slice(), SymbolKind::Common, visibility as u8)]);
+    }
+}
+
+#[test]
 fn reads_the_target_triple() {
     let (mut table, mut strings) = table(&[("def", FB_GLOBAL)]);
     let triple = b"aarch64-unknown-linux-gnu";

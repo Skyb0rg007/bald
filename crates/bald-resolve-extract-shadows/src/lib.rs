@@ -112,9 +112,11 @@ impl DsoShadows {
             })
         })
     }
-    pub fn shared_before_member(&self, key: usize, member: usize) -> bool {
-        self.first.get(&key).is_some_and(|&input| self.is_active(input))
-            || self.after_group.get(&key).is_some_and(|&end| end < member)
+    /// A shared definition settles a default version's plain alias too.
+    pub fn shared_before_member(&self, entry: EntryRef<'_>, member: usize, lazy: &LazyTable) -> bool {
+        self.first.get(&entry.key()).is_some_and(|&input| self.is_active(input))
+            || self.after_group.get(&entry.key()).is_some_and(|&end| end < member)
+            || entry.default_plain(lazy).is_some_and(|plain| self.shared_before_member(plain, member, lazy))
     }
     pub fn regular_definition(&mut self, key: usize, position: usize) {
         self.first.entry(key).and_modify(|at| *at = (*at).min(position)).or_insert(position);

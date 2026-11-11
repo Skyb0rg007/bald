@@ -28,11 +28,13 @@ pub fn prevailing(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions) -> FxH
 pub fn excluded(
     claimed: &[ClaimedFile<'_>],
     resolutions: &Resolutions,
-    overrides: impl Fn(&[u8]) -> bool,
+    overrides: impl Fn(&[u8], bool) -> bool,
 ) -> FxHashSet<Vec<u8>> {
     selected(claimed, resolutions, true)
         // Explicit .symver spellings stay localized, as they do for native members.
-        .filter(|symbol| symbol.name.contains(&b'@') || !overrides(&symbol.name))
+        .filter(|symbol| {
+            symbol.name.contains(&b'@') || !overrides(&symbol.name, symbol.kind == bald_lto_abi::LDPK_COMMON)
+        })
         .map(|symbol| symbol.name.clone())
         .collect()
 }

@@ -20,5 +20,8 @@ bald-dynamic = { path = "../bald-dynamic" }
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
 bald-byte-search = { path = "../bald-byte-search" }
 
+[dev-dependencies]
+bald-input-storage = { path = "../bald-input-storage" }
+
 [lints]
 workspace = true

@@ -206,9 +206,13 @@ pub fn import_directories(prepared: &Prepared<'_>, addresses: &ImportAddresses) 
     [0; 4]
 }
 
-pub fn type_sources<'a>(objects: &'a [CoffObject<'a>]) -> Result<Vec<bald_pdb_model::TypeSource<'a>>> {
+pub fn type_sources<'a>(
+    objects: &'a [CoffObject<'a>],
+    omit_lto_summaries: bool,
+) -> Result<Vec<bald_pdb_model::TypeSource<'a>>> {
     objects
         .par_iter()
+        .filter(|object| !(omit_lto_summaries && object.lto_summary))
         .map(|object| {
             let mut types = &[][..];
             for (index, section) in object.sections.iter().enumerate() {
@@ -341,10 +345,18 @@ pub fn pdb(
             module.dbi_name = Some(names.clone());
         }
     }
-    // The command line's and `--defsym`'s objects get no module, as in
-    // lld-link: module `m` is object `hidden + m`.
+    // Directive-only IR views preserve link policy, but are not MSVC PDB compilands.
     let hidden = bald_pe_write_types::pdb_hidden_objects(objects.iter().map(|o| o.name.as_str()));
-    modules.drain(..hidden);
+    let omit_lto_summaries = !options.gnu_symbols && !options.mingw_section_names;
+    let pdb_objects: Vec<_> =
+        (hidden..objects.len()).filter(|&index| !(omit_lto_summaries && objects[index].lto_summary)).collect();
+    let mut modules: Vec<_> = modules
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, module)| {
+            (index >= hidden && !(omit_lto_summaries && objects[index].lto_summary)).then_some(module)
+        })
+        .collect();
     // Linker-defined publics include import slots/thunks and allocated
     // COMMONs, which have no ordinary input-section symbol record.
     let import_publics = import_publics(objects, prepared, symbols, imports, section_numbers);
@@ -366,16 +378,17 @@ pub fn pdb(
         let placement = &prepared.placements[object][index];
         !placement.dropped && !placement.folded && section_numbers[placement.out.index()] != 0
     };
-    let grouped: Vec<Result<Vec<bald_pdb_model::Contribution>>> = objects[hidden..]
+    let grouped: Vec<Result<Vec<bald_pdb_model::Contribution>>> = pdb_objects
         .par_iter()
         .enumerate()
-        .map(|(module, object)| {
+        .map(|(module, &object_index)| {
+            let object = &objects[object_index];
             let mut contributions = Vec::new();
             for (index, section) in object.sections.iter().enumerate() {
-                if !contributes(hidden + module, index) {
+                if !contributes(object_index, index) {
                     continue;
                 }
-                let placement = &prepared.placements[hidden + module][index];
+                let placement = &prepared.placements[object_index][index];
                 let size = if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA != 0 {
                     section.size_of_raw_data.max(section.virtual_size)
                 } else {
@@ -390,7 +403,7 @@ pub fn pdb(
                         if section.characteristics & IMAGE_SCN_CNT_UNINITIALIZED_DATA == 0
                             && prepared.outsecs[placement.out.index()].has_raw =>
                     {
-                        crcs.get(hidden + module, index)
+                        crcs.get(object_index, index)
                     }
                     _ => bald_pdb_model::data_crc(object.data, section.pointer_to_raw_data, section.size_of_raw_data),
                 };
@@ -415,8 +428,7 @@ pub fn pdb(
     phase("pe-pdb-collect");
     let library = |path: &str| match &options.pdb_source_path {
         Some(base) => source_path(base, path),
-        None => std::path::absolute(bald_input_file_name::path(path).as_ref())
-            .map_or_else(|_| path.to_owned(), |path| bald_input_file_name::of_path(&path).into_owned()),
+        None => bald_pe_write_types::pdb_working_path(path),
     };
     let synthetic = bald_pe_pdb_synthetic::synthetic(&bald_pe_pdb_synthetic::Inputs {
         objects,
@@ -471,28 +483,30 @@ pub fn pdb(
         writer,
     )?;
     let output = buffered.then_some(bytes);
-    // Patches and states are by object: the hidden objects have none.
-    let patches = std::iter::repeat_with(Vec::new)
-        .take(hidden)
-        .chain(modules.iter_mut().zip(&written.reference_bytes).map(|(module, &references)| {
-            let mut patches = std::mem::take(&mut module.c13_patches);
-            for patch in &mut patches {
-                // Module streams end with C13 followed by the global-reference list.
-                patch.c13 = module.c13.len() + references - patch.c13;
-            }
-            patches
-        }))
-        .collect();
-    let mut states = written.incremental;
-    if !states.is_empty() {
-        states.splice(..0, std::iter::repeat_with(Vec::new).take(hidden));
+    // Patches and states remain indexed by input object, including omitted views.
+    let mut patches = vec![Vec::new(); objects.len()];
+    for ((&object, module), &references) in pdb_objects.iter().zip(&mut modules).zip(&written.reference_bytes) {
+        let input_patches = &mut patches[object];
+        *input_patches = std::mem::take(&mut module.c13_patches);
+        for patch in input_patches {
+            // Module streams end with C13 followed by the global-reference list.
+            patch.c13 = module.c13.len() + references - patch.c13;
+        }
+    }
+    let mut states = Vec::new();
+    if !written.incremental.is_empty() {
+        states.resize_with(objects.len(), Vec::new);
+        for (&object, state) in pdb_objects.iter().zip(written.incremental) {
+            states[object] = state;
+        }
     }
     let uses = written.uses;
     // The contributions are by object and section, in order.
     let mut crcs = vec![Vec::new(); objects.len()];
     if !written.crc_positions.is_empty() {
         let mut next = contributions.iter().zip(&written.crc_positions);
-        for (object, crcs) in crcs.iter_mut().enumerate().skip(hidden) {
+        for &object in &pdb_objects {
+            let crcs = &mut crcs[object];
             for index in 0..objects[object].sections.len() {
                 if contributes(object, index) {
                     let (c, &at) = next.next().context("PDB contributions out of step")?;

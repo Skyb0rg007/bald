@@ -157,7 +157,7 @@ fn link_output<'a>(
     let type_sources = if opts.pdb_path.is_some() && rayon::current_num_threads() > 1 {
         // Of the objects the PDB has modules for (`pdb_hidden_objects`).
         let hidden = bald_pe_write_types::pdb_hidden_objects(objects.iter().map(|o| o.name.as_str()));
-        metadata::type_sources(&objects[hidden..])?
+        metadata::type_sources(&objects[hidden..], !opts.gnu_symbols && !opts.mingw_section_names)?
     } else {
         Vec::new()
     };

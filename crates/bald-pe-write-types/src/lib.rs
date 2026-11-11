@@ -371,6 +371,29 @@ pub fn pdb_absolute_path(base: &str, path: &str) -> String {
     out
 }
 
+/// A PDB input name relative to the link's working directory, with dots resolved.
+pub fn pdb_working_path(path: &str) -> String {
+    let native = bald_input_file_name::path(path);
+    if is_absolute_pdb_path(path) && !native.is_absolute() {
+        return path.to_owned();
+    }
+    let Ok(absolute) = std::path::absolute(native.as_ref()) else {
+        return path.to_owned();
+    };
+    let mut normalized = std::path::PathBuf::new();
+    for component in absolute.components() {
+        use std::path::Component;
+        match component {
+            Component::ParentDir if matches!(normalized.components().next_back(), Some(Component::Normal(_))) => {
+                normalized.pop();
+            }
+            Component::ParentDir if normalized.has_root() => {}
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    bald_input_file_name::of_path(&normalized).into_owned()
+}
+
 /// A patch's module's source names as a full link writes them: relative
 /// ones made absolute under `/PDBSOURCEPATH` (`source_path`) or else the
 /// working directory.
@@ -396,8 +419,7 @@ pub fn name_as_full_link<'a>(
     absolute_sources(module, source_path);
     let absolute = |path: &str| match source_path {
         Some(base) => pdb_absolute_path(base, path),
-        None => std::path::absolute(bald_input_file_name::path(path).as_ref())
-            .map_or_else(|_| path.to_owned(), |p| bald_input_file_name::of_path(&p).into_owned()),
+        None => pdb_working_path(path),
     };
     let member = archives.into_iter().find_map(|archive| {
         let member = module.name.strip_prefix(archive)?.strip_prefix('(')?;

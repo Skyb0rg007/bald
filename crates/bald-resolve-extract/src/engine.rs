@@ -400,7 +400,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             (&mut active, &mut activated, &mut activation_scan),
             (!group_libraries.passes.is_empty()).then_some(group_libraries.passes.as_slice()),
         ) {
-            if !metadata::shadowed_definitions(files, &selected.order, &resolved, &activated) {
+            if !metadata::shadowed_definitions(files, &selected.order, &resolved, &lazy, &activated) {
                 continue;
             }
             forget_attempt(&lazy, why.as_deref_mut(), recorded);

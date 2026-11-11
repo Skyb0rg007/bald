@@ -12,8 +12,7 @@ use bald_layout_dyn_common::binding::BindingPolicy;
 use bald_output as output;
 use bald_output_policy::memory::PRODUCTION;
 use bald_process_lifetime::{LinkLifetime, ProcessLifetime};
-use bald_resolve_comdat::dedup_comdats;
-use bald_resolve_shards::resolve_phase1;
+use {bald_resolve_comdat::dedup_comdats, bald_resolve_shards::resolve_phase1};
 mod gc_report;
 pub fn finish_link_expanded<'link>(
     input_context: &bald_input_load::InputContext<'link>,
@@ -236,6 +235,7 @@ pub fn finish_link_expanded<'link>(
         resolution::ResolutionRequest {
             resolve: resolution::ResolveOptions {
                 lto_undefined: &lto_undefined,
+                explicit_undefined: &args.elf.dynamic.undefined,
                 lto_ir: lto_ir.as_deref(),
                 lazy_definitions: &lazy_definitions,
                 lazy_default_versions: &lazy_default_versions,

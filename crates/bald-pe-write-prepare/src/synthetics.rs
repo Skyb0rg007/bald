@@ -91,7 +91,7 @@ pub(super) fn plan(
             sections,
             b".text",
             IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE,
-            if opts.synthetics.guard_cf {
+            if opts.guard_cf {
                 16
             } else if imports.delay.arm64 {
                 4

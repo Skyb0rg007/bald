@@ -820,11 +820,14 @@ pub fn load<'link>(
                         datas[slot] = object;
                     } else {
                         generated_slots.push(datas.len());
-                        paths.push(if i == 0 {
-                            format!("<{}.lto.obj>", output.display()).into()
+                        let name = if i == 0 {
+                            format!("{}.lto.obj", output.display())
                         } else {
-                            format!("<{}.lto.{i}.obj>", output.display()).into()
-                        });
+                            format!("{}.lto.{i}.obj", output.display())
+                        };
+                        paths.push(
+                            if pe_args.lld_link && !pe_args.lld_mingw { name } else { format!("<{name}>") }.into(),
+                        );
                         datas.push(object);
                     }
                 }
@@ -929,6 +932,7 @@ pub fn load<'link>(
             .unwrap();
             let mut directives = coff::CoffObject::parse(object.name.clone(), bytes)?;
             directives.origin = object.origin;
+            directives.lto_summary = true;
             if lto.gnu_ld() {
                 directives.retain_gnu_directives();
             }

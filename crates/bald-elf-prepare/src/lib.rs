@@ -407,6 +407,7 @@ pub fn prepare_link_expanded<'link>(
             )
             .with_gdb_only(args.common.strip_debug_gdb),
             gc: args.elf.layout.gc_sections && !args.elf.output_kind.is_relocatable(),
+            gc_backrefs: bald_elf_gc_backrefs::permitted(args),
         },
         roots: bald_elf_archive_prepare::Roots {
             cross_ref_frontiers: args.elf.linking.no_cross_refs_from.is_some(),

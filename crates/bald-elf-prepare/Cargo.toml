@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-gc-backrefs = { path = "../bald-elf-gc-backrefs" }
 rayon.workspace = true
 bald-parallel-write = { path = "../bald-parallel-write" }
 bald-elf-extraction-dependencies = { path = "../bald-elf-extraction-dependencies" }

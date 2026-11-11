@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-gc-backrefs = { path = "../bald-elf-gc-backrefs" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 bald-lto-extraction-history = { path = "../bald-lto-extraction-history" }
 bald-input-origin = { path = "../bald-input-origin" }

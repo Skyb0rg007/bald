@@ -13,6 +13,7 @@ use rustc_hash::FxHashSet;
 #[derive(Clone, Copy)]
 pub struct Inputs<'a, 'link> {
     pub script_layout: Option<&'a bald_script_sections::Sections>,
+    pub explicit_undefined: &'a dyn Fn(&[u8]) -> bool,
     pub script_symbols: &'a [(&'a [u8], bool, bool)],
     pub files: &'a [FileRef<'link>],
     pub discarded: &'a [Option<Vec<bool>>],
@@ -39,14 +40,15 @@ pub fn classify<'link, const HEADER_START: bool>(
     let mut dso_lookup = |name: &[u8], weak: bool, forced: bool| -> Option<Definition> {
         for (index, dso) in inputs.dsos.iter().enumerate() {
             if let Some(definition) = dso.definition(name) {
-                // LLD's command-line roots mark shared symbols used without
-                // strengthening a weak provider's ELF binding. A real strong
-                // declaration still wins, even when forcing replaced its
+                // LLD glob roots mark shared symbols used without strengthening
+                // a weak provider's binding. Explicit -u and a real strong
+                // declaration still strengthen it, even when forcing replaced its
                 // reference origin. Build this cold set only when needed.
                 let weak = weak
                     || inputs.symbols.ld_lld
                         && forced
                         && definition.weak
+                        && !(inputs.explicit_undefined)(name)
                         && !regular_strong
                             .get_or_insert_with(|| {
                                 inputs

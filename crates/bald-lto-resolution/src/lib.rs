@@ -686,7 +686,9 @@ fn resolve_one(
                 // links need the original symbol. Dynamic roots apply only to symbols the output can export. LLD lets a
                 // matching version-script global override --exclude-libs. GNU keeps the archive localized.
                 let explicit_export = excluded
-                    && (!options.lld || options.exports_all)
+                    && (!options.lld
+                        || options.exports_all
+                        || options.dynamic_list.is_some_and(|list| list.matches(name, symbol.kind == LDPK_COMMON)))
                     && !name.contains(&b'@')
                     && options.version_script.is_some_and(|script| script.overrides_archive_exclusion(name));
                 let exportable = (!excluded || explicit_export)

@@ -4,15 +4,14 @@ use bald_elf_common_policy::{default_bounds, gc_exports::GcOptions};
 use bald_elf_lto_diagnostics::check;
 use bald_elf_section_edits::discard_common;
 use bald_input_types::FileRef;
-use bald_layout_bin_core::MergePreparation;
-use bald_layout_bin_merge_dedup::prescan_merge_pipelined;
-use bald_layout_bin_merge_scan::MergePipeline;
 use bald_layout_bin_types::{PreLayout, PreLayoutPrescan};
 use bald_resolve_types::{self as resolve_types, Resolution};
 use {bald_gc_pre::GcPre, bald_resolve_shards::ResolveMid};
+use {bald_layout_bin_core::MergePreparation, bald_layout_bin_merge_dedup::prescan_merge_pipelined};
 #[derive(Clone, Copy)]
 pub struct ResolveOptions<'a> {
     pub lto_undefined: &'a [bald_script_name::Name],
+    pub explicit_undefined: &'a [bald_script_name::Name],
     pub lto_ir: Option<&'a bald_lto_abi::IrFacts>,
     pub lazy_definitions: &'a [&'a [u8]],
     pub lazy_default_versions: &'a [&'a [u8]],
@@ -61,7 +60,7 @@ pub struct ResolutionRequest<'a, 'link> {
     pub force_undefined: &'a [bald_script_name::Name],
     pub file_indices: &'a [usize],
     pub dso_indices: &'a [usize],
-    pub merge_pipeline: Option<(&'a [usize], &'a MergePipeline<'link>)>,
+    pub merge_pipeline: Option<(&'a [usize], &'a bald_layout_bin_merge_scan::MergePipeline<'link>)>,
     pub bin_options: bald_layout_bin_types::options::BinOptions<'a>,
     pub phase1: bald_resolve_shards::Phase1<'link>,
     pub discarded: Vec<Option<Vec<bool>>>,
@@ -203,6 +202,7 @@ pub fn run<'link>(
                 defsym_aliases: resolve.defsym_aliases,
                 wrap: resolve.wrap,
                 undefined: force_undefined,
+                explicit_undefined: resolve.explicit_undefined,
                 no_undefined: resolve.no_undefined,
                 unresolved: resolve.unresolved,
                 undef_action: resolve.undef_action,

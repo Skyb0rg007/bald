@@ -606,6 +606,11 @@ pub fn run<'link: 'options, 'options>(
             ir.get_or_insert_with(Default::default).common_bindings = std::mem::take(&mut native.common_bindings);
         }
     }
+    let overrides_exclusion = |name: &[u8], common| {
+        options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))
+            && (options.symbols.exports_all
+                || options.symbols.dynamic_list.is_some_and(|list| list.matches(name, common)))
+    };
     let common_exclusions = if options.symbols.extraction.ld_lld {
         bald_lld_common_owners::exclusions(
             &kept,
@@ -613,10 +618,7 @@ pub fn run<'link: 'options, 'options>(
             selection.as_ref().and_then(|s| s.index_order.as_deref()),
             &claimed,
             options.symbols.exclude_libs,
-            |name| {
-                options.symbols.exports_all
-                    && options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))
-            },
+            |name| overrides_exclusion(name, true),
         )
     } else {
         Vec::new()
@@ -647,10 +649,7 @@ pub fn run<'link: 'options, 'options>(
         if !common_exclusions.is_empty() {
             ir.get_or_insert_with(Default::default).common_exclusions = common_exclusions;
         }
-        excluded_symbols = bald_lto_symbols::order::excluded(&claimed, &resolutions, |name| {
-            options.symbols.exports_all
-                && options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))
-        });
+        excluded_symbols = bald_lto_symbols::order::excluded(&claimed, &resolutions, overrides_exclusion);
     }
     if (options.symbols.extraction.ld_lld || options.symbols.no_undefined_version)
         && (options.symbols.version_script.is_some()

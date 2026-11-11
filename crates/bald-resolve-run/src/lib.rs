@@ -35,6 +35,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub defsyms: &'a [(String, u64)],
     pub defsym_aliases: &'a [(String, String)],
     pub undefined: &'a [bald_script_name::Name],
+    pub explicit_undefined: &'a [bald_script_name::Name],
     pub wrap: &'a [String],
     pub no_undefined: bool,
     pub unresolved: Unresolved,
@@ -315,6 +316,7 @@ pub fn resolve_finish<'link>(
         defsyms,
         defsym_aliases,
         undefined: undefined_names,
+        explicit_undefined,
         no_undefined,
         unresolved,
         undef_action,
@@ -527,6 +529,7 @@ pub fn resolve_finish<'link>(
         bald_resolve_bind_undefined::Inputs {
             script_layout,
             script_symbols,
+            explicit_undefined: &|name| explicit_undefined.iter().any(|root| root.as_bytes() == name),
             files,
             discarded,
             dsos,

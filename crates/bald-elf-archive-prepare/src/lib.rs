@@ -25,6 +25,8 @@ pub struct PipelineOptions {
     pub merge: bool,
     pub debug: bald_layout_bin_names::DebugOutput,
     pub gc: bool,
+    /// Conservative post-selection proof for GNU native backward references.
+    pub gc_backrefs: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -237,7 +239,8 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     layout_prepopulate: Option<LayoutPrepopulate>,
 ) -> Result<PreparedLink<'link>> {
     let lazy_bytes = population.units().iter().map(P::lazy_bytes).sum();
-    let (pre, merge_pipeline, gc_pipeline) = parse_pipelines(population.units().len(), lazy_bytes, options.pipelines);
+    let (mut pre, merge_pipeline, gc_pipeline) =
+        parse_pipelines(population.units().len(), lazy_bytes, options.pipelines);
     let analyze = |idx: usize, object: &'link ObjectFile<'link>| {
         if let Some(pipeline) = merge_pipeline.as_ref() {
             pipeline.fill(storage, cache.read(), idx, object);
@@ -263,6 +266,9 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         options.roots.lto.references,
         expression_key
     );
+    if options.pipelines.gc_backrefs {
+        policy.push_str("|gc-backrefs-v1");
+    }
     if options.roots.cross_ref_frontiers {
         policy.push_str("|cross-ref-frontiers-v1");
     }
@@ -332,15 +338,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     // Eager objects are already parsed. Their edge scan shares the extraction
     // window, whose serial reachability drain would otherwise leave workers
     // idle. Both population adapters expose only their eager object variant.
-    let bald_resolve_extract_types::Selection {
-        live,
-        order,
-        load_order,
-        load_at,
-        script_undefined,
-        script_provided,
-        ..
-    } = if let Some(retained) = retained {
+    let mut selection = if let Some(retained) = retained {
         replayed = true;
         why_records = retained.why;
         bald_resolve_extract_types::Selection {
@@ -364,6 +362,33 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
     } else {
         select()?
     };
+    // The ordinary forward closure never pays for another graph or scan.
+    // Proofs use all potential outside references and temporary native views;
+    // the final materializer below always reads the original ELF records.
+    if options.pipelines.gc_backrefs && !replayed && bald_elf_gc_backrefs::needed(population.units(), &selection) {
+        let parsed = pre.get_or_insert_with(|| PreParsed::new(population.units().len()));
+        if let Some(corrected) = bald_elf_gc_backrefs::replay(
+            storage,
+            cache,
+            population.units(),
+            bald_resolve_extract_types::Roots { undefined: &roots, ..root_options },
+            &selection,
+            parsed,
+            want_why.then_some(&mut why_records),
+            globs,
+        )? {
+            selection = corrected;
+        }
+    }
+    let bald_resolve_extract_types::Selection {
+        live,
+        order,
+        load_order,
+        load_at,
+        script_undefined,
+        script_provided,
+        ..
+    } = selection;
     if let Some(closure) = closure {
         closure.finish(
             &live,

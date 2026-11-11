@@ -35,6 +35,7 @@ pub fn shadowed_definitions<'link, T: ExtractionInput<'link>>(
     files: &[T],
     selected: &[usize],
     resolved: &super::ResolvedMembers<'_, 'link, '_>,
+    lazy: &bald_resolve_lazy_table::LazyTable,
     shadows: &bald_resolve_extract_shadows::DsoShadows,
 ) -> bool {
     selected.iter().any(|&member| {
@@ -43,7 +44,7 @@ pub fn shadowed_definitions<'link, T: ExtractionInput<'link>>(
         };
         syms.iter().zip(resolved.member(member)).any(|(symbol, entry)| {
             matches!(symbol, LazySym::Def(_) | LazySym::StrongDef(_) | LazySym::Common(_))
-                && entry.is_some_and(|entry| shadows.shared_before_member(entry.key(), member))
+                && entry.is_some_and(|entry| shadows.shared_before_member(entry, member, lazy))
         })
     })
 }

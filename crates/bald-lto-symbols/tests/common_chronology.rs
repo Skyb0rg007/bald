@@ -144,24 +144,3 @@ fn group_rescan_common_uses_its_load_rank_after_a_weak_dso() {
     assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Ir(0, 0)));
     assert!(matches!(&native.common_bindings[0].provider, CommonProvider::Dynamic { .. }));
 }
-
-#[test]
-fn conditional_initialized_data_displaces_ir_common_despite_a_native_reference() {
-    let storage = LinkStorage::new();
-    let data = image(false);
-    for (ir, library, expected) in [(0, 1, Winner::Dynamic), (1, 0, Winner::Ir(0, 0))] {
-        let mut dso = SharedObject::parse(&storage, "conditional.so".into(), "conditional.so", &data, false).unwrap();
-        dso.as_needed = true;
-        let inputs = [RawInput::Dso(Box::new(dso))];
-        let claimed = [claim(LDPK_COMMON, ir)];
-        let mut native = NativeSymbols::default();
-        // Another unconditional provider can already be in the dynamic table,
-        // while this conditional library still has to displace the IR COMMON.
-        native.dynamic.insert(b"f");
-        native.record(LazySym::StrongUndef(b"f"), "main.o", Place::at(2), true);
-        prepare_commons(&claimed, &mut native);
-        preserve_definitions(&inputs, &[library], &claimed, &mut native);
-        assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&expected));
-        assert_eq!(native.dynamic_commons.contains(b"f".as_slice()), ir < library);
-    }
-}

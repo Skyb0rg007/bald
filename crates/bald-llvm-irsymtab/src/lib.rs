@@ -82,8 +82,9 @@ fn linker_symbols_mapped<'a, T>(data: &'a [u8], mut map: impl FnMut(Symbol<'a>, 
         } else {
             SymbolKind::Defined
         };
-        // storage::Symbol packs GlobalValue::VisibilityTypes in bits 0..2.
-        out.push(map((name, kind), (flags & 7) as u8));
+        // Visibility occupies two bits; bit 2 announces uncommon fields
+        // (including COMMON size/alignment), not a nondefault visibility.
+        out.push(map((name, kind), (flags & 3) as u8));
     }
     let dependencies = range(table, 68, table, 8).ok()?;
     for entry in dependencies.as_chunks::<8>().0 {

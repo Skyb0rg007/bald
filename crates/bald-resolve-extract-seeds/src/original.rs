@@ -61,7 +61,10 @@ pub fn preserve(
             let bits = matched.get(&entry.entry.key()).copied().unwrap_or(0);
             // An original IR COMMON may disappear after a DSO prevails. Its
             // native users still cannot extract another COMMON-only member.
+            // A generated local reference still requires a regular provider;
+            // GCC's early IR summary may not expose its protected visibility.
             let shared = bits & 4 == 0
+                || entry.local
                 || !seed.dso
                     && lazy.order().rescanned_at_end(entry.target())
                     && (lazy.order().is_lld() || entry.entry.state_and_members(lazy).2.is_some());

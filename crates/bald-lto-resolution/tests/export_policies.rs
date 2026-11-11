@@ -76,3 +76,45 @@ fn excluded_archive_definitions_are_not_exported() {
     let values = build_resolutions(&claimed, &native, exports_all).unwrap().values;
     assert_eq!(values[0].1, [LDPR_PREVAILING_DEF_IRONLY_EXP]);
 }
+
+#[test]
+fn matching_version_globals_release_excluded_ir_for_each_export_request() {
+    for lld in [false, true] {
+        for text in ["V1 { global: x; local: *; };", "{ global: x; local: *; };"] {
+            let script = bald_version_script::VersionScript::parse_with(text, lld).unwrap();
+            for kind in [LDPK_DEF, bald_lto_abi::LDPK_COMMON] {
+                let claimed = [ClaimedFile {
+                    handle: 0,
+                    probed: false,
+                    plugin: 0,
+                    name: "lib.a(x.o)",
+                    position: Place::at(0),
+                    symbols: vec![symbol("x", kind)],
+                    excluded: true,
+                }];
+                let native = NativeSymbols::default();
+                let mut list = bald_version_script::DynamicList::default();
+                list.add_str("x");
+                for exports_all in [false, true] {
+                    for dynamic_list in [None, Some(&list)] {
+                        let opts = ResolutionOptions {
+                            lld,
+                            exports_all,
+                            dynamic_list,
+                            version_script: Some(&script),
+                            ..options()
+                        };
+                        let expected = if lld && dynamic_list.is_some() {
+                            LDPR_PREVAILING_DEF
+                        } else if lld && exports_all {
+                            LDPR_PREVAILING_DEF_IRONLY_EXP
+                        } else {
+                            LDPR_PREVAILING_DEF_IRONLY
+                        };
+                        assert_eq!(build_resolutions(&claimed, &native, opts).unwrap().values[0].1, [expected]);
+                    }
+                }
+            }
+        }
+    }
+}

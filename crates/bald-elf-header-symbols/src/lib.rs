@@ -83,6 +83,7 @@ pub fn rebind_missing<'link>(
         &[id],
         bald_resolve_bind_undefined::Inputs {
             script_layout: inputs.options.script.sections,
+            explicit_undefined: &|name| args.elf.dynamic.undefined.iter().any(|root| root.as_bytes() == name),
             script_symbols: &script_symbols,
             files: inputs.files,
             discarded: inputs.discarded,

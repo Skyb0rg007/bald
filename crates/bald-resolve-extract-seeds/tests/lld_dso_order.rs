@@ -279,6 +279,43 @@ fn gnu_shared_ir_settlement_cannot_extract_a_common_only_member() {
 }
 
 #[test]
+fn generated_local_reference_outlives_original_shared_settlement() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let reference = [LazySym::StrongUndef(b"target")];
+    let metadata = [GsymMeta { h: name_hash(b"target"), c: name_confirm(keys, b"target"), len: 6, flags: 0 }];
+    for provider in [LazySym::Common(b"target"), LazySym::Def(b"target"), LazySym::StrongDef(b"target")] {
+        for regular in [false, true] {
+            let local = [GsymMeta { flags: GsymMeta::LOCAL_REFERENCE, ..metadata[0] }];
+            let symbols = [provider];
+            let files = [
+                Input::Rescanned { symbols: &symbols, metadata: &metadata, rank: 2, lazy: true },
+                Input::Summary { symbols: &reference, metadata: &local, rank: 3, lazy: false },
+            ];
+            let table = build_lazy_table(keys, &files, &[(&metadata[..], 1), (&[][..], 0)]);
+            let mut seeds =
+                collect_eager_seeds(keys, &files, &table, &|_| None, false, true, (None, &Names::default()));
+            assert_eq!(seeds[1].queue.len(), 1);
+            assert!(seeds[1].queue[0].local);
+            let definitions = if regular { vec![(b"target".to_vec(), 0)] } else { Vec::new() };
+            // GCC can report a default-visible IR declaration, then emit an
+            // undefined protected ELF reference. A DSO cannot settle that
+            // newly visible constraint, even when the archive's def is weak.
+            bald_resolve_extract_seeds::original::preserve(
+                keys,
+                &table,
+                &mut seeds,
+                &definitions,
+                &[],
+                &[b"target".to_vec()],
+            );
+            assert_eq!(seeds[1].queue.len(), usize::from(!regular));
+            assert_eq!(seeds[1].names.len(), seeds[1].queue.len());
+        }
+    }
+}
+
+#[test]
 fn needed_reload_reopens_only_the_named_dso_and_preserves_its_runtime_definitions() {
     let storage = LinkStorage::new();
     let keys = storage.name_hash().keys();

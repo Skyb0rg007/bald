@@ -44,8 +44,7 @@ pub fn pdb_names(objects: &[CoffObject<'_>], paths: &[PathBuf], source_base: Opt
     let absolute = |path: &str| match source_base {
         _ if matches!(path, "<defsym>" | "<command line>") => path.to_owned(),
         Some(base) => bald_pe_write_types::pdb_absolute_path(base, path),
-        None => std::path::absolute(bald_input_file_name::path(path).as_ref())
-            .map_or_else(|_| path.to_owned(), |p| bald_input_file_name::of_path(&p).into_owned()),
+        None => bald_pe_write_types::pdb_working_path(path),
     };
     objects
         .iter()

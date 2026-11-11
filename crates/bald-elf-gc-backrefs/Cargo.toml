@@ -1,0 +1,26 @@
+[package]
+name = "bald-elf-gc-backrefs"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-args-elf = { path = "../bald-args-elf" }
+anyhow.workspace = true
+bald-elf-types = { path = "../bald-elf-types" }
+bald-gc-edges = { path = "../bald-gc-edges" }
+bald-gc-pre = { path = "../bald-gc-pre" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-input-materialize = { path = "../bald-input-materialize" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-extract = { path = "../bald-resolve-extract" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true
