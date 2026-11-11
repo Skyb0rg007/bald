@@ -164,6 +164,7 @@ impl Pe {
                 opt_levels: &["-O1", "-O2", "-Os", "-g"],
                 hub_tail: ENTRY,
                 call_hook: Some("fuzz_walk"),
+                table: None,
             },
             wine,
         })

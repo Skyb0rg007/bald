@@ -690,7 +690,12 @@ fn write_inner(
     // lives, so a size-drift patch (--incremental) can repair st_size in
     // place, and a renamed input (rustc's codegen units, every link) its
     // FILE name. Only standalone objects with cache records keep theirs.
-    if cache.is_enabled() && !strip {
+    // It waits on nothing the write makes, and runs beside it: on a large
+    // link that folds, it is 85 ms of one thread.
+    let record = || {
+        if !(cache.is_enabled() && !strip) {
+            return;
+        }
         cache::record_symtab_base(cache, symtab_off);
         bald_output_build::symbol_metadata::record_slots(cache, files, &layout.symbols.symtab);
         // And under `--icf`, what was folded into what, which the image
@@ -717,7 +722,7 @@ fn write_inner(
                 resolution.gc_parents.as_deref().and_then(|parents| bald_output_kept::chains(files, layout, parents));
             bald_output_kept::write(kept.as_ref(), path, cache.next_generation());
         }
-    }
+    };
     let strtab_off = symtab_off + symtab_size;
     let symbol_count = symtab_size / sym_size(layout.target.arch);
     let shndx = bald_output_tail::ShndxTable::after(shndx_name, strtab_off + strtab_size, symbol_count);
@@ -777,7 +782,8 @@ fn write_inner(
     })?;
     let out: &mut [u8] = &mut map[..total_size as usize];
 
-    let ParallelWriteResult { discarded_content, content_partials, tail_partials, boundary_chunk, tail_chunk, hash_id } =
+    let written = rayon::in_place_scope(|scope| {
+        scope.spawn(|_| record());
         write_parallel(ParallelWriteRequest {
             out,
             inputs: ParallelWriteInputs {
@@ -828,7 +834,10 @@ fn write_inner(
                 streaming: route,
             },
             population,
-        })?;
+        })
+    });
+    let ParallelWriteResult { discarded_content, content_partials, tail_partials, boundary_chunk, tail_chunk, hash_id } =
+        written?;
 
     if let Some(shrink) = shrink {
         shrink.join().map_err(|_| anyhow::anyhow!("output truncation panicked"))??;

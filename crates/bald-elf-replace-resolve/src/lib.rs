@@ -8,7 +8,7 @@ use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Old, Options, Plan, Slot};
 use bald_elf_replace_reloc::{Context, Target};
 use bald_elf_types::{SHF_EXECINSTR, SHN_ABS, SHN_COMMON, SHN_UNDEF, STB_LOCAL, STB_WEAK, STT_GNU_IFUNC, STT_SECTION};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 pub fn resolve(
     image: &Image<'_>,
     objects: &[(&Object<'_>, &Old)],
@@ -26,6 +26,18 @@ pub fn resolve(
             *slot = slot.filter(|&at| !gone.contains(at));
         }
     }
+    // A slot the loader binds on a function's first call holds its entry's
+    // address until then: it serves a call, not what reads the address.
+    let now = |dynamic: &bald_elf_replace_image::Dynamic| {
+        let flag = |tag: i64, bit: u64| dynamic.get(tag as u64).is_some_and(|(_, flags)| flags & bit != 0);
+        dynamic.get(bald_elf_types::DT_BIND_NOW as u64).is_some()
+            || flag(bald_elf_types::DT_FLAGS, bald_elf_types::DF_BIND_NOW)
+            || flag(bald_elf_types::DT_FLAGS_1, bald_elf_types::DF_1_NOW)
+    };
+    let lazy: FxHashSet<u64> = (imports.values().chain(plan.preemptible.values()))
+        .filter(|_| !image.dynamic.as_ref().is_some_and(now))
+        .filter_map(|import| import.plt_got)
+        .collect();
     let (image_globals, imports) = (&image_globals, &imports);
     let context = Context {
         pie: options.pie,
@@ -73,6 +85,7 @@ pub fn resolve(
                 let mut target = symbol_target(k, index, objects, plan, image_globals, imports, &|| {
                     *escaped_data.get_or_init(|| bounds::escaped(image, objects, plan))
                 })?;
+                target.got = target.got.filter(|slot| !lazy.contains(slot));
                 // A function of this object's own that moved: its calls
                 // to it are bound to the body.
                 let own = || plan.defined[k].get(object.symbol_name(index));

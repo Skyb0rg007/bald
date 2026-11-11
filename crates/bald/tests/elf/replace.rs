@@ -2710,3 +2710,43 @@ fn an_edit_that_stops_asking_for_a_lazily_loaded_object_links_in_full() {
     assert!(log.contains("orders its initializers"), "{log}");
     assert_eq!(stdout(&t.path("out"), &[]), "main 7\n");
 }
+
+/// Where the loader binds on the first call, an import's slot holds its
+/// own entry's address until the function is called. Code a patch lays
+/// out that reads the function's address reads a slot the loader fills
+/// at once, as a full link gives it, and the address is the function's.
+#[test]
+fn an_imports_address_is_not_read_from_a_slot_bound_on_the_first_call() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#define _GNU_SOURCE\n#include <dlfcn.h>\n#include <stdio.h>\n#include <unistd.h>\nvoid *taken(void);\n\
+         int main(void) { void *early = taken(), *real = dlsym(RTLD_DEFAULT, \"getppid\");\n\
+         printf(\"%d %d %d\\n\", getppid() > 0, early == real, taken() == real); return 0; }\n",
+        FLAGS,
+    );
+    t.obj("lib.c", "void *taken(void) { return 0; }\n", FLAGS);
+    let inputs = [main, t.path("lib.o")];
+    for binding in ["-Wl,-z,lazy", "-Wl,-z,now"] {
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args(LINK).arg(binding).arg("-o").arg(t.path(image)).args(&inputs);
+            let cache = if image == "out" { t.path(binding) } else { "0".into() };
+            let out = command.env("BALD_CACHE", cache).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        t.obj("lib.c", "void *taken(void) { return 0; }\n", FLAGS);
+        assert_eq!(route(&relink(&t, "out")), "full");
+        assert_eq!(stdout(&t.path("out"), &[]), "1 0 0\n");
+        t.obj("lib.c", "#include <unistd.h>\nvoid *taken(void) { return (void *)getppid; }\n", FLAGS);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), "replace", "{log}");
+        assert_eq!(stdout(&t.path("out"), &[]), "1 1 1\n", "{binding}\n{log}");
+        relink(&t, "fresh");
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
+    }
+}

@@ -85,10 +85,12 @@ pub fn settle<'link>(
         if wide && !layout.target.lld {
             bail!(".eh_frame_hdr entry overflow");
         }
-        let count = if unwind::needed(&layout) { unwind::count(files, resolution, &layout)? } else { None };
-        // A deduplicated LLD table reserves a row per FDE; fewer rows fit.
+        // A deduplicated LLD table reserves a row per FDE; fewer rows fit,
+        // so its count matters only to a relayout another hint forces.
         let reserved = layout.synthetic.eh.fde_count;
         let unique = layout.target.lld && layout.synthetic.eh.table == bald_eh_frame_policy::Table::Unique;
+        let counted = unwind::needed(&layout);
+        let count = if counted && !unique { unwind::count(files, resolution, &layout)? } else { None };
         let eh_fits = count.is_none_or(|n| n == reserved || unique && n < reserved);
         let plt_unwind = if let (Some(plan), Some(section)) = (&layout.synthetic.eh.generated, layout.synthetic.eh_sec)
         {
@@ -131,7 +133,7 @@ pub fn settle<'link>(
         }
         hints.plt_unwind = plt_unwind;
         hints.wide_eh_frame_hdr = wide;
-        hints.eh_count = count;
+        hints.eh_count = if counted && unique { unwind::count(files, resolution, &layout)? } else { count };
         hints.absolute = absolute;
         layout = relayout(resolution, hints.clone())?;
     }

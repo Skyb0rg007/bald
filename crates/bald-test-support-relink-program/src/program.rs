@@ -70,6 +70,11 @@ pub struct Dialect {
     pub hub_tail: &'static str,
     /// A function every generated function calls (a stack walk).
     pub call_hook: Option<&'static str>,
+    /// A section named by an identifier, where every third unit keeps a
+    /// word for each of its functions, which the function reads: a table
+    /// the hub walks from `__start_` to `__stop_`, whose members a
+    /// collecting link keeps by what reaches them.
+    pub table: Option<&'static str>,
 }
 
 #[derive(Clone, Debug)]
@@ -268,11 +273,18 @@ impl Program {
         for global in &unit.globals {
             text.push_str(&definition(global));
         }
+        let table = dialect.table.filter(|_| unit.id % 3 == 0);
+        for (index, func) in unit.funcs.iter().enumerate() {
+            if let Some(table) = table {
+                let member = format!("static volatile unsigned fuzz_member_{index}");
+                text.push_str(&format!("{member} __attribute__((section(\"{table}\"))) = {}u;\n", func.base));
+            }
+        }
         for func in &unit.funcs {
             // Forward declarations let a unit's functions call each other.
             text.push_str(&format!("unsigned {}(unsigned, int);\n", func.name));
         }
-        for func in &unit.funcs {
+        for (index, func) in unit.funcs.iter().enumerate() {
             text.push_str(&format!(
                 "{}__attribute__((noinline)) unsigned {}(unsigned x, int d) {{\n  unsigned a = x + {}u;\n",
                 attrs(func.weak, func.vis),
@@ -291,6 +303,9 @@ impl Program {
             if let Some(hook) = dialect.call_hook {
                 text.push_str(&format!("  a += {hook}();\n"));
             }
+            if table.is_some() {
+                text.push_str(&format!("  a += fuzz_member_{index};\n"));
+            }
             text.push_str("  return a;\n}\n");
         }
         text
@@ -308,6 +323,10 @@ impl Program {
         for global in &globals {
             text.push_str(&declaration(global));
         }
+        if let Some(table) = dialect.table {
+            let bound = |end: &str| format!("extern volatile unsigned __{end}_{table}[] __attribute__((weak));\n");
+            text.push_str(&(bound("start") + &bound("stop")));
+        }
         text.push_str("unsigned fuzz_check(void) {\n  unsigned h = 1;\n");
         for name in &funcs {
             text.push_str(&format!("  h = h * 31u + {name}(h, 2);\n"));
@@ -316,6 +335,10 @@ impl Program {
             for index in 0..global.values.len() {
                 text.push_str(&format!("  h = h * 31u + {}[{index}];\n", global.name));
             }
+        }
+        if let Some(table) = dialect.table {
+            let walk = format!("for (volatile unsigned *m = __start_{table}; m < __stop_{table}; m++)");
+            text.push_str(&format!("  {walk} h = h * 31u + *m;\n"));
         }
         text.push_str("  return h;\n}\n");
         text.push_str(dialect.hub_tail);

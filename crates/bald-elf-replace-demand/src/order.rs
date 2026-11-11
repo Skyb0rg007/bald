@@ -152,7 +152,7 @@ pub fn unchanged(
         Ok(Some((elf.sections.iter().enumerate().any(placed), symbols.iter().filter_map(visible).collect())))
     };
     for (placed, names) in
-        shelf.others()?.par_iter().map(loose).collect::<Result<Vec<_>, String>>()?.into_iter().flatten()
+        shelf.loose()?.par_iter().map(loose).collect::<Result<Vec<_>, String>>()?.into_iter().flatten()
     {
         if placed {
             return Err(ORDERED.into());

@@ -99,7 +99,9 @@ impl Folds {
     }
 
     fn encode(&self, generation: [u8; 16]) -> Vec<u8> {
-        let mut bytes = MAGIC.to_vec();
+        let size = 48 + self.held.len() * 16 + self.folded.len() * 4 + self.names.len() * RECORD;
+        let mut bytes = Vec::with_capacity(size);
+        bytes.extend_from_slice(MAGIC);
         bytes.extend_from_slice(&generation);
         bytes.extend_from_slice(&(self.held.len() as u64).to_le_bytes());
         bytes.extend_from_slice(&(self.folded.len() as u64).to_le_bytes());

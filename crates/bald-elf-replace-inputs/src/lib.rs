@@ -6,7 +6,7 @@ use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};
 use bald_elf_replace_index::{Global, Lookup, Symbols, name_hash};
 use bald_elf_replace_state::State;
-use bald_elf_types::{SHN_UNDEF, SHT_SYMTAB, STB_LOCAL};
+use bald_elf_types::{ET_REL, SHN_UNDEF, SHT_SYMTAB, STB_LOCAL};
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_format::Loaded;
 use bald_input_cache_notes::DecodedCacheNotes;
@@ -35,6 +35,9 @@ pub struct Seen {
     pub competing: FxHashSet<Vec<u8>>,
 }
 type Mapped<'a> = (String, Option<&'a [u8]>);
+fn mapped<'link>(context: &InputContext<'link>, path: &str) -> Mapped<'link> {
+    (path.to_owned(), bald_input_load::shared::read_raw(context, std::path::Path::new(path)).ok())
+}
 /// The relink's unchanged objects, mapped on first use.
 pub struct Shelf<'l, 'c, 'link> {
     loaded: &'l Loaded<'l>,
@@ -43,7 +46,8 @@ pub struct Shelf<'l, 'c, 'link> {
     keys: &'l bald_input_name::NameHashKeys,
     context: &'c InputContext<'link>,
     maps: OnceCell<Vec<Mapped<'link>>>,
-    others: OnceCell<Vec<Mapped<'link>>>,
+    /// With the paths of the relocatable objects among them, left unmapped.
+    others: OnceCell<(Vec<Mapped<'link>>, Vec<String>)>,
     /// The image's `e_machine`, once known: the link passed over every
     /// library of another machine that its search for a needed one met.
     machine: Option<u16>,
@@ -439,12 +443,35 @@ impl<'link> Shelf<'_, '_, 'link> {
                 .filter(other)
                 .map(|note| renamed.get(note.path).copied().unwrap_or(note.path))
                 .collect();
+            // A relocatable object among them (one between `--start-lib`
+            // and `--end-lib`) is told by its header and mapped only when
+            // asked for: mapping thousands at once held the address
+            // space's lock for a tenth of a second of a large patch.
+            let context = self.context;
             let read = |path: &str| {
-                (path.to_owned(), bald_input_load::shared::read_raw(self.context, std::path::Path::new(path)).ok())
+                use std::io::Read;
+                let mut head = [0; 18];
+                let relocatable = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut head)).is_ok()
+                    && head.starts_with(b"\x7fELF")
+                    && head[16..] == ET_REL.to_le_bytes();
+                (!relocatable).then(|| mapped(context, path)).ok_or_else(|| path.to_owned())
             };
-            let _ = self.others.set(paths.into_par_iter().map(read).collect());
+            let read: Vec<Result<Mapped<'link>, String>> = paths.into_par_iter().map(read).collect();
+            let (mut mapped, mut loose) = (Vec::new(), Vec::new());
+            read.into_iter().for_each(|one| match one {
+                Ok(one) => mapped.push(one),
+                Err(path) => loose.push(path),
+            });
+            let _ = self.others.set((mapped, loose));
         }
-        Ok(self.others.get().map_or(&[], Vec::as_slice))
+        Ok(self.others.get().map_or(&[], |(mapped, _)| mapped.as_slice()))
+    }
+    /// The relocatable objects among [`Self::others`], mapped.
+    pub fn loose(&self) -> Result<Vec<Mapped<'link>>, String> {
+        self.others()?;
+        let paths = self.others.get().map_or(&[][..], |(_, loose)| loose.as_slice());
+        let context = self.context;
+        Ok(paths.par_iter().map(|path| mapped(context, path)).collect())
     }
     /// Script definitions are conditional bindings, not object-owned pins.
     pub fn script_names(&self) -> Result<FxHashSet<Vec<u8>>, String> {
