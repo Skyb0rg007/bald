@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-ppc64-save-restore = { path = "../bald-ppc64-save-restore" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-dso-aliases = { path = "../bald-dso-aliases" }
 bald-got-types = { path = "../bald-got-types" }

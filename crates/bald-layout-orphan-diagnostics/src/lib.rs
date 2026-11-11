@@ -209,7 +209,7 @@ impl CorePolicy {
 
 fn default_named(name: &[u8], relocatable: bool, machine: u16) -> bool {
     if relocatable {
-        bald_layout_bin_names::named_by_relocatable_script(name)
+        bald_layout_bin_names::named_by_relocatable_script(name, machine)
     } else {
         bald_layout_bin_names::named_by_default_script(name)
             || bald_layout_default_names::emulation_named(name, machine)

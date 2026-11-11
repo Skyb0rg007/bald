@@ -32,12 +32,22 @@ pub fn local_stubs(layout: &Layout<'_>) -> Vec<Stub> {
         };
         let Some(section) = section else { continue };
         let (target, kind) = bald_elf_ppc64::thunk_parts(veneer.target);
+        let policy = bald_elf_ppc64::ThunkPolicy {
+            toc: layout.synthetic.ppc64_toc,
+            power10: layout.target.ppc64_power10_stubs,
+            save_restore: layout.synthetic.ppc64_save_restore,
+        };
+        // The original helpers have no FDE; do not describe their copies as
+        // generic PC-acquiring stubs with an unrelated LR convention.
+        if bald_output_plt_ppc64::copied_helper_len(target, kind, policy).is_some() {
+            continue;
+        }
         let legacy = kind == 1 && !layout.target.ppc64_power10_stubs;
         let (_, size) = bald_output_plt_ppc64::thunk_code_with_policy_in::<bald_elf_ppc64::V2>(
             veneer.address,
             target,
             kind,
-            bald_elf_ppc64::ThunkPolicy { toc: layout.synthetic.ppc64_toc, power10: layout.target.ppc64_power10_stubs },
+            policy,
         );
         stubs.push(Stub {
             section,

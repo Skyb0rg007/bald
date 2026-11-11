@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-ppc64-save-restore = { path = "../bald-ppc64-save-restore" }
 bytemuck.workspace = true
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }

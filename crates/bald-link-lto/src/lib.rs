@@ -617,6 +617,20 @@ pub fn run<'link: 'options, 'options>(
             std::mem::take(&mut resolutions.plugin_definitions);
     }
     if options.symbols.extraction.ld_lld {
+        let common_exclusions = bald_lld_common_owners::exclusions(
+            &kept,
+            &kept_positions,
+            selection.as_ref().and_then(|s| s.index_order.as_deref()),
+            &claimed,
+            options.symbols.exclude_libs,
+            |name| {
+                options.symbols.exports_all
+                    && options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))
+            },
+        );
+        if !common_exclusions.is_empty() {
+            ir.get_or_insert_with(Default::default).common_exclusions = common_exclusions;
+        }
         excluded_symbols = bald_lto_symbols::order::excluded(&claimed, &resolutions, |name| {
             options.symbols.exports_all
                 && options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))

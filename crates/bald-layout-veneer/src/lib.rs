@@ -511,7 +511,13 @@ fn plan_spaced(
             };
             if needed_calls.iter().any(|needed| !needed.is_empty()) {
                 if layout.ppc64.is_some() {
-                    unwind.extend(keys.into_iter().map(|target| (output, target)));
+                    unwind.extend(
+                        keys.into_iter()
+                            .filter(|&key| {
+                                bald_reloc_scan_ppc64::calls::save_restore_len(key, layout.ppc64_thunks).is_none()
+                            })
+                            .map(|target| (output, target)),
+                    );
                 }
                 let island = IslandRef { section: section_index, group: section.positions.len() };
                 section.anchors.push(osec.script_index().and_then(|_| layout.insertion_anchor(output, group_position)));

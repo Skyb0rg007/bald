@@ -162,6 +162,19 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
             },
     } = prepared;
     let FinishOptions { arch, entry, entry_warning, thumb_entry, pie, shared, .. } = opts;
+    let ppc64_save_restore = arch
+        .is_ppc64()
+        .then(|| {
+            files.iter().enumerate().find_map(|(index, file)| {
+                if !bald_ppc64_save_restore::is_generated_member(file.name, file.origin.rank()) {
+                    return None;
+                }
+                let placement = placements[index].get(1)?;
+                let section = placement.out_sec.output_section()?;
+                Some(outsecs[section].addr + placement.offset)
+            })
+        })
+        .flatten();
     let pic = pie || shared;
     if let Some(state) = dyn_info.as_ref().and_then(|info| info.layout.memtag_globals.as_ref()) {
         bald_aarch64_memtag::finish(state, files, &values, &mut outsecs, &mut script_writes)?;
@@ -344,6 +357,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         },
         synthetic: SyntheticLayout {
             ppc64_toc,
+            ppc64_save_restore,
             got,
             got_sec,
             got_addr,

@@ -1,0 +1,21 @@
+[package]
+name = "bald-lld-common-owners"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-dynamic = { path = "../bald-dynamic" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-origin = { path = "../bald-input-origin" }
+bald-input-types = { path = "../bald-input-types" }
+bald-lto-abi = { path = "../bald-lto-abi" }
+bald-lto-resolution = { path = "../bald-lto-resolution" }
+bald-resolve-types = { path = "../bald-resolve-types" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

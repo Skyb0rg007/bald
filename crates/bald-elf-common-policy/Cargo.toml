@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lld-common-owners = { path = "../bald-lld-common-owners" }
 bald-gc-mark = { path = "../bald-gc-mark" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-layout-dyn-select = { path = "../bald-layout-dyn-select" }

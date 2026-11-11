@@ -344,6 +344,42 @@ const ROUTINES: [(u16, u8, u32); 180] = [
 /// The member's name in diagnostics and maps.
 const MEMBER_NAME: &str = "<bald: ppc64 register save/restore routines>";
 
+/// One relocation-free tail of the linker-generated save/restore code.
+#[derive(Clone, Copy)]
+pub struct Routine {
+    words: &'static [(u16, u8, u32)],
+}
+
+impl Routine {
+    pub fn byte_len(self) -> usize {
+        self.words.len() * 4
+    }
+
+    pub fn write(self, out: &mut [u8], big: bool) {
+        for (dst, &(_, _, word)) in out[..self.byte_len()].as_chunks_mut::<4>().0.iter_mut().zip(self.words) {
+            *dst = if big { word.to_be_bytes() } else { word.to_le_bytes() };
+        }
+    }
+}
+
+/// Only a placed copy of our reserved member is a source of thunk bodies.
+pub fn is_generated_member(name: &str, rank: u32) -> bool {
+    rank == u32::MAX - 1 && name == MEMBER_NAME
+}
+
+/// A far call to these helpers must preserve r0, r12 and LR. Copying the
+/// called tail into its caller's island avoids any scratch-register veneer.
+pub fn routine(target: u64, base: Option<u64>) -> Option<Routine> {
+    let offset = target.checked_sub(base?)?;
+    if offset % 4 != 0 {
+        return None;
+    }
+    let start = usize::try_from(offset / 4).ok()?;
+    let tail = ROUTINES.get(start..)?;
+    let len = tail.iter().position(|word| word.2 == 0x4e80_0020)? + 1;
+    Some(Routine { words: &tail[..len] })
+}
+
 /// The relocatable object that defines every routine, each a hidden global
 /// function at its offset in one `.text` section: little-endian ELFv2, or
 /// the transcoded image of a big-endian ELFv1 one (little-endian tables,

@@ -167,7 +167,7 @@ mod tests {
 
     fn view<'a, 'link>(placements: &'a [&'link mut [Placement]]) -> VeneerLayout<'a, 'link> {
         VeneerLayout {
-            ppc64_thunks: bald_elf_ppc64::ThunkPolicy { toc: 0, power10: true },
+            ppc64_thunks: bald_elf_ppc64::ThunkPolicy { toc: 0, power10: true, save_restore: None },
             outsecs: &[],
             placements,
             values: &[],
@@ -329,7 +329,7 @@ mod gap_tests {
             [Placement { out_sec: output.into(), offset: 0 }, Placement { out_sec: output.into(), offset: 0x8000008 }];
         let placements = [pieces.as_mut_slice()];
         let layout = VeneerLayout {
-            ppc64_thunks: bald_elf_ppc64::ThunkPolicy { toc: 0, power10: true },
+            ppc64_thunks: bald_elf_ppc64::ThunkPolicy { toc: 0, power10: true, save_restore: None },
             outsecs: &[],
             placements: &placements,
             values: &[],

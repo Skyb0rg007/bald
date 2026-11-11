@@ -299,6 +299,7 @@ pub fn save_r2_branch_reaches(at: u64, target: u64) -> bool {
 /// Inputs shared by exact thunk sizing and instruction emission.
 #[derive(Clone, Copy)]
 pub struct ThunkPolicy {
+    pub save_restore: Option<u64>,
     pub toc: u64,
     pub power10: bool,
 }

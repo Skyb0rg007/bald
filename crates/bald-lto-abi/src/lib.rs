@@ -133,6 +133,8 @@ pub struct CommonBinding {
 }
 #[derive(Default)]
 pub struct IrFacts {
+    /// Original LLD COMMON owner exclusion, before native/IR codegen reordering.
+    pub common_exclusions: Vec<(Vec<u8>, bool)>,
     pub common_bindings: Vec<CommonBinding>,
     pub definitions: Vec<(Vec<u8>, u8)>,
     /// GNU IR placeholders have no TLS type while pre-codegen references are read.
@@ -143,6 +145,7 @@ pub struct IrFacts {
 }
 impl IrFacts {
     pub const EMPTY: Self = Self {
+        common_exclusions: Vec::new(),
         common_bindings: Vec::new(),
         definitions: Vec::new(),
         plugin_definitions: Vec::new(),

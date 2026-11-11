@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-lld-common-owners = { path = "../bald-lld-common-owners" }
 bald-lto-assembly = { path = "../bald-lto-assembly" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-link-lto-select = { path = "../bald-link-lto-select" }

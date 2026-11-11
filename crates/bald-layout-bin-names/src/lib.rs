@@ -894,6 +894,6 @@ pub fn explicit_stack_note(
         })
 }
 /// GNU partial-link default-script classification.
-pub fn named_by_relocatable_script(name: &[u8]) -> bool {
-    bald_layout_default_names::named_by_relocatable_script(name)
+pub fn named_by_relocatable_script(name: &[u8], machine: u16) -> bool {
+    bald_layout_default_names::named_by_relocatable_script(name, machine)
 }

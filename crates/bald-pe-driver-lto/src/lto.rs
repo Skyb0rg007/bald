@@ -28,6 +28,7 @@ pub struct Lto<'ctx, 'link> {
     tuning: bald_llvm_lto_types::Tuning,
     worker: Option<PathBuf>,
     generated_data: rustc_hash::FxHashSet<usize>,
+    locally_imported_definitions: rustc_hash::FxHashSet<Vec<u8>>,
     visible: std::collections::BTreeSet<String>,
     comdats: bald_pe_lto_selection::Selection,
     session: Option<Session>,
@@ -51,6 +52,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     }
     pub fn is_generated(&self, data: &[u8]) -> bool {
         self.generated_data.contains(&(data.as_ptr() as usize))
+    }
+    pub fn locally_imported_definitions(&self) -> impl Iterator<Item = &[u8]> {
+        self.locally_imported_definitions.iter().map(Vec::as_slice)
     }
     pub fn wrapped_aliases(&self) -> Option<bald_pe_command_symbols::lto::GeneratedAliases<'_>> {
         (!self.wrap.visible.is_empty()).then_some(bald_pe_command_symbols::lto::GeneratedAliases {
@@ -194,6 +198,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             tuning,
             worker,
             generated_data: Default::default(),
+            locally_imported_definitions: Default::default(),
             visible: Default::default(),
             comdats: bald_pe_lto_selection::Selection { mingw, force_multiple, duplicate_weak, ..Default::default() },
             session: None,
@@ -472,6 +477,10 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                     && ir_definitions.contains(name)
                 {
                     self.visible.insert(std::str::from_utf8(name)?.to_owned());
+                    // Codegen may erase the import after resolving it locally.
+                    if roots.filter.lld && (roots.auto_export || roots.export_all) {
+                        self.locally_imported_definitions.insert(name.to_vec());
+                    }
                 }
             }
         }

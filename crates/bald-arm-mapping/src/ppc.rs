@@ -102,17 +102,21 @@ pub(super) fn symbols<'link>(
                 32
             } else {
                 let (to, kind) = bald_elf_ppc64::thunk_parts(veneer.target);
-                (if layout.target.arch == Arch::Ppc64V1 {
+                let policy = bald_elf_ppc64::ThunkPolicy {
+                    toc: layout.synthetic.ppc64_toc,
+                    power10: layout.target.ppc64_power10_stubs,
+                    save_restore: layout.synthetic.ppc64_save_restore,
+                };
+                (if let Some(len) = bald_output_plt_ppc64::copied_helper_len(to, kind, policy) {
+                    len
+                } else if layout.target.arch == Arch::Ppc64V1 {
                     bald_output_plt_ppc64::v1::thunk_code(veneer.address, to, 0).1
                 } else {
                     bald_output_plt_ppc64::thunk_code_with_policy_in::<bald_elf_ppc64::V2>(
                         veneer.address,
                         to,
                         kind,
-                        bald_elf_ppc64::ThunkPolicy {
-                            toc: layout.synthetic.ppc64_toc,
-                            power10: layout.target.ppc64_power10_stubs,
-                        },
+                        policy,
                     )
                     .1
                 }) as u64

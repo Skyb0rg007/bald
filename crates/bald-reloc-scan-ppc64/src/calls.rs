@@ -60,6 +60,13 @@ impl CallPlan {
     }
 }
 
+/// Bytes copied for a generated helper, preserving its special register contract.
+pub fn save_restore_len(key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> Option<u64> {
+    let (target, kind) = thunk_parts(key);
+    let body = bald_ppc64_save_restore::routine(target, policy.save_restore)?;
+    Some(body.byte_len() as u64 + 4 * u64::from(kind == THUNK_SAVE_R2))
+}
+
 /// The 16-byte thunk slots the thunk `key` at `at` takes. Two for an
 /// r2-saving thunk whose `b` cannot reach (it reaches through r2 instead),
 /// for a Power10 thunk whose `pla` would cross a 64-byte boundary, which a
@@ -69,6 +76,9 @@ impl CallPlan {
 /// otherwise.
 #[inline]
 pub fn thunk_slots(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> u64 {
+    if let Some(len) = save_restore_len(key, policy) {
+        return len.div_ceil(16);
+    }
     let (target, kind) = thunk_parts(key);
     let far =
         bald_elf_ppc64::thunk_is_far(at, target) || !bald_elf_ppc64::fits_ha(target.wrapping_sub(policy.toc) as i64);
@@ -93,6 +103,9 @@ pub fn thunk_slots(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> u6
 /// distance: the islands cannot close the other half.
 #[inline]
 pub fn thunk_slots_bound(at: u64, key: u64, policy: bald_elf_ppc64::ThunkPolicy) -> u64 {
+    if let Some(len) = save_restore_len(key, policy) {
+        return len.div_ceil(16);
+    }
     let (target, kind) = thunk_parts(key);
     let far = at.abs_diff(target) >= bald_elf_ppc64::FAR_THUNK / 2 || target.abs_diff(policy.toc) >= 1 << 30;
     match kind {

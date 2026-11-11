@@ -44,6 +44,7 @@ pub struct VeneerLayout<'a> {
     /// LLD's position-dependent AArch64 stubs load an absolute target.
     pub aarch64_absolute: bool,
     pub ppc64_toc: u64,
+    pub ppc64_save_restore: Option<u64>,
     pub ppc64_power10_stubs: bool,
     pub outsecs: &'a [OutputSection],
     pub veneers: &'a [Veneer],
@@ -66,6 +67,7 @@ impl<'a> VeneerLayout<'a> {
                 && layout.target.lld
                 && !(layout.image.pie || layout.dynamic.shared || layout.target.arm.pic_veneer),
             ppc64_toc: layout.synthetic.ppc64_toc,
+            ppc64_save_restore: layout.synthetic.ppc64_save_restore,
             ppc64_power10_stubs: layout.target.ppc64_power10_stubs,
             outsecs: &layout.sections.outsecs,
             veneers: &layout.relocations.veneers,
@@ -85,6 +87,20 @@ impl<'a> VeneerLayout<'a> {
     #[expect(clippy::wildcard_enum_match_arm)]
     pub fn veneer_len(&self, veneer: &Veneer) -> u64 {
         let (addr, target) = (veneer.address, veneer.target);
+        if self.arch.is_ppc64() {
+            let (to, kind) = bald_elf_ppc64::thunk_parts(target);
+            if let Some(len) = bald_output_plt_ppc64::copied_helper_len(
+                to,
+                kind,
+                bald_elf_ppc64::ThunkPolicy {
+                    toc: self.ppc64_toc,
+                    power10: self.ppc64_power10_stubs,
+                    save_restore: self.ppc64_save_restore,
+                },
+            ) {
+                return len as u64;
+            }
+        }
         match self.arch {
             arch if arch.is_arm() => bald_elf_arm::branch::thunk_len(target, self.arm_thunks),
             Arch::Ppc32 => bald_elf_ppc32::THUNK_SIZE,
@@ -94,7 +110,11 @@ impl<'a> VeneerLayout<'a> {
                     addr,
                     to,
                     kind,
-                    bald_elf_ppc64::ThunkPolicy { toc: self.ppc64_toc, power10: self.ppc64_power10_stubs },
+                    bald_elf_ppc64::ThunkPolicy {
+                        toc: self.ppc64_toc,
+                        power10: self.ppc64_power10_stubs,
+                        save_restore: self.ppc64_save_restore,
+                    },
                 )
                 .1 as u64
             }
@@ -472,7 +492,23 @@ fn write_veneers(out: &mut [u8], layout: VeneerLayout<'_>) -> anyhow::Result<()>
         }
         if layout.arch.is_ppc64() {
             let (to, kind) = bald_elf_ppc64::thunk_parts(target);
-            let policy = bald_elf_ppc64::ThunkPolicy { toc, power10: layout.ppc64_power10_stubs };
+            let policy = bald_elf_ppc64::ThunkPolicy {
+                toc,
+                power10: layout.ppc64_power10_stubs,
+                save_restore: layout.ppc64_save_restore,
+            };
+            if bald_output_plt_ppc64::write_copied_helper(
+                &mut out[o..],
+                to,
+                kind,
+                policy,
+                layout.arch.big_endian(),
+                layout.arch == Arch::Ppc64V1,
+            )
+            .is_some()
+            {
+                continue;
+            }
             if !bald_output_plt_ppc64::thunk_reaches_with_policy(addr, to, kind, policy) {
                 let how = if kind == 1 { "with a 34-bit PC-relative offset" } else { "from the TOC pointer" };
                 return Err(bald_error::message(
@@ -852,6 +888,7 @@ mod tests {
                 pic: false,
                 aarch64_absolute: false,
                 ppc64_toc: 0x8000,
+                ppc64_save_restore: None,
                 ppc64_power10_stubs: true,
                 outsecs: &sections,
                 veneers: &[Veneer::new(128, 4096)],
@@ -898,6 +935,7 @@ mod tests {
                 pic: false,
                 aarch64_absolute: false,
                 ppc64_toc: 0x8000,
+                ppc64_save_restore: None,
                 ppc64_power10_stubs: true,
                 outsecs: &sections,
                 veneers,

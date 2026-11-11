@@ -15,6 +15,7 @@ pub fn of<'view, 'link>(
     bald_veneer_calls::VeneerLayout {
         ppc64_thunks: bald_elf_ppc64::ThunkPolicy {
             toc: layout.synthetic.ppc64_toc,
+            save_restore: layout.synthetic.ppc64_save_restore,
             power10: layout.target.ppc64_power10_stubs,
         },
         lld: layout.target.lld,

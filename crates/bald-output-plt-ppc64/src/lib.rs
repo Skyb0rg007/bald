@@ -233,7 +233,12 @@ fn pla(at: u64, target: u64) -> [u32; 2] {
 /// at 60 mod 64 and a TOC caller's thunk to a far target (`thunk_is_far`),
 /// 48 for an r2-saving one to a far target.
 pub fn thunk_code_in<A: Abi>(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usize) {
-    thunk_code_with_policy_in::<A>(addr, target, kind, bald_elf_ppc64::ThunkPolicy { toc, power10: true })
+    thunk_code_with_policy_in::<A>(
+        addr,
+        target,
+        kind,
+        bald_elf_ppc64::ThunkPolicy { toc, power10: true, save_restore: None },
+    )
 }
 pub fn thunk_code_with_policy_in<A: Abi>(
     addr: u64,
@@ -294,9 +299,17 @@ pub fn thunk_code(addr: u64, target: u64, kind: u64, toc: u64) -> ([u8; 48], usi
 /// pointer, which a thunk within `FAR_THUNK` of its target can still miss
 /// when the TOC is far from the code.
 pub fn thunk_reaches(addr: u64, target: u64, kind: u64, toc: u64) -> bool {
-    thunk_reaches_with_policy(addr, target, kind, bald_elf_ppc64::ThunkPolicy { toc, power10: true })
+    thunk_reaches_with_policy(
+        addr,
+        target,
+        kind,
+        bald_elf_ppc64::ThunkPolicy { toc, power10: true, save_restore: None },
+    )
 }
 pub fn thunk_reaches_with_policy(addr: u64, target: u64, kind: u64, policy: bald_elf_ppc64::ThunkPolicy) -> bool {
+    if copied_helper_len(target, kind, policy).is_some() {
+        return true;
+    }
     match kind {
         1 if !policy.power10 => true,
         1 => {
@@ -305,6 +318,32 @@ pub fn thunk_reaches_with_policy(addr: u64, target: u64, kind: u64, policy: bald
         }
         _ => true,
     }
+}
+
+/// Bytes in an island-local copy of a linker-generated helper. Unlike a
+/// normal far branch, this must not overwrite the helper's r0/r12 inputs.
+pub fn copied_helper_len(target: u64, kind: u64, policy: bald_elf_ppc64::ThunkPolicy) -> Option<usize> {
+    let body = bald_ppc64_save_restore::routine(target, policy.save_restore)?;
+    Some(body.byte_len() + 4 * usize::from(kind == 2))
+}
+
+/// Copy the helper's relocation-free tail without acquiring the PC or TOC.
+pub fn write_copied_helper(
+    out: &mut [u8],
+    target: u64,
+    kind: u64,
+    policy: bald_elf_ppc64::ThunkPolicy,
+    big: bool,
+    v1: bool,
+) -> Option<usize> {
+    let body = bald_ppc64_save_restore::routine(target, policy.save_restore)?;
+    let prefix = 4 * usize::from(kind == 2);
+    if prefix != 0 {
+        let save = if v1 { 0xf841_0028u32 } else { STD_R2_24_R1 };
+        out[..4].copy_from_slice(&if big { save.to_be_bytes() } else { save.to_le_bytes() });
+    }
+    body.write(&mut out[prefix..], big);
+    Some(prefix + body.byte_len())
 }
 
 #[cfg(test)]

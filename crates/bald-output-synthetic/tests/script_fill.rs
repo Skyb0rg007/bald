@@ -119,6 +119,7 @@ fn script_patterns_skip_exact_stub_extents_without_restarting_the_phase() {
             aarch64_absolute: false,
             pic: false,
             ppc64_toc: 0x8000,
+            ppc64_save_restore: None,
             ppc64_power10_stubs: true,
             outsecs: &sections,
             veneers: &veneers,

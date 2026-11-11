@@ -62,7 +62,7 @@ impl AutoExportFilter<'_> {
                 Some(name) if self.i386 => name,
                 _ => symbol,
             };
-            return script.classify(name).is_some();
+            return script.classify_full(name).is_some();
         }
         true
     }

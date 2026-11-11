@@ -180,6 +180,8 @@ pub struct LoadRequest<'view, 'arg> {
     pub entry: &'view str,
     pub shared: bool,
     pub relocatable: bool,
+    /// Record original IR resolution facts only for incremental output.
+    pub incremental: bool,
     pub init: Option<&'view str>,
     pub trace: bool,
     pub why_load: bool,

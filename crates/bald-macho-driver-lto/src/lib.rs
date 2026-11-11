@@ -131,7 +131,7 @@ pub fn run_lto<'link>(
             &lto,
             (!read_ranks.is_empty()).then_some(&read_ranks),
             request.options.exported_symbols.is_some() || request.options.reexported_symbols.is_some(),
-            request.options.header.incremental,
+            request.incremental,
         )?;
         native_visible.extend(visible_weak);
         let hidden = bald_macho_driver_archive::visibility::hidden_definitions(state, &lto)?;

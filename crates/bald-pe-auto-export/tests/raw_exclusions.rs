@@ -1,4 +1,28 @@
 use bald_pe_auto_export::filter::AutoExportFilter;
+use bald_version_script::VersionScript;
+
+#[test]
+fn pe_version_scripts_match_decorated_names_without_elf_symbol_versions() {
+    let script = VersionScript::parse("LIBAPI_1 { global: api_*; local: *; };").unwrap();
+    let filter = AutoExportFilter { i386: true, version_script: Some(&script), ..Default::default() };
+    for name in [b"_api_open@4".as_slice(), b"_api_close@4"] {
+        assert!(filter.allows("api.o", name));
+    }
+    for name in [b"_internal_callback@4".as_slice(), b"@internal_fast@4", b"_internal_helper"] {
+        assert!(!filter.allows("api.o", name));
+    }
+    assert!(script.classify(b"internal_callback@4").is_some());
+    assert!(!AutoExportFilter { i386: false, ..filter }.allows("api.o", b"internal_callback@4"));
+}
+
+#[test]
+fn pe_version_scripts_allow_explicit_stdcall_and_fastcall_spellings() {
+    let script = VersionScript::parse("{ global: api_open@4; @api_fast@4; local: *; };").unwrap();
+    let filter = AutoExportFilter { i386: true, version_script: Some(&script), ..Default::default() };
+    assert!(filter.allows("api.o", b"_api_open@4"));
+    assert!(filter.allows("api.o", b"@api_fast@4"));
+    assert!(!filter.allows("api.o", b"_api_close@4"));
+}
 
 #[test]
 fn raw_def_exclusions_are_used_before_export_and_gc_root_selection() {

@@ -290,7 +290,9 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
         }
         if !opts.gc {
             for custom in &o.custom {
-                if !custom.chunk.discarded && opts.keep_custom(&custom.name) {
+                // DWARF describes discarded COMDAT locals too. It does not
+                // retain those definitions; emission writes their tombstones.
+                if !custom.chunk.discarded && !custom.name.starts_with(".debug_") && opts.keep_custom(&custom.name) {
                     push_relocs(&mut queue, o, i, &custom.chunk);
                 }
             }

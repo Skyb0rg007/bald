@@ -10,7 +10,7 @@ use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::FileRef;
 use bald_resolve_types::{Definition, Resolution, merge_visibility};
 use bald_script_sections::{Command, Place, SecCommand, Sections};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// GNU executable defaults replace input definitions before COMMON allocation
 /// and relocation binding. Bytes already folded by the assembler stay intact.
@@ -36,6 +36,14 @@ impl<'a> ArchiveVisibility<'a> {
     }
 }
 
+/// Original COMMON chronology is separate from generated object order.
+pub struct CommonOwners<'a> {
+    pub dsos: &'a [bald_dynamic::SharedObject<'a>],
+    pub file_positions: &'a [usize],
+    pub dso_positions: &'a [usize],
+    pub original: &'a [(Vec<u8>, bool)],
+}
+
 /// Excluded archive declarations constrain visibility even when another input
 /// supplies the final strong or largest COMMON definition.
 pub fn hide_excluded(
@@ -45,11 +53,33 @@ pub fn hide_excluded(
     discarded: &[Option<Vec<bool>>],
     lto_symbols: &FxHashSet<Vec<u8>>,
     lld: bool,
+    commons: CommonOwners<'_>,
 ) {
     if libraries.is_empty() && lto_symbols.is_empty() {
         return;
     }
-    let common_owners = (lld && resolution.has_common).then(|| bald_layout_common_storage::owners(files, resolution));
+    let original: FxHashMap<_, _> = commons
+        .original
+        .iter()
+        .filter_map(|(name, excluded)| {
+            let id = resolution.lookup_idx(name)?;
+            (lld && matches!(resolution.globals[id.index()].def, Definition::Common { .. })).then_some((id, *excluded))
+        })
+        .collect();
+    let common_owners = (lld && resolution.has_common).then(|| {
+        if commons.dsos.is_empty() {
+            bald_layout_common_storage::owners(files, resolution)
+        } else {
+            bald_lld_common_owners::owners(
+                files,
+                resolution,
+                commons.dsos,
+                commons.file_positions,
+                commons.dso_positions,
+                discarded,
+            )
+        }
+    });
     for (index, file) in files.iter().enumerate() {
         if !archive_member_is_excluded(file.name, file.origin.archive_name_len(), libraries, lld) {
             continue;
@@ -79,6 +109,11 @@ pub fn hide_excluded(
                 if (lld || (!symbol.is_common() && symbol.binding() != STB_WEAK))
                     && matches!(global.def, Definition::Section(def) if def.file.index() != index)
                 {
+                    continue;
+                }
+                // Codegen can reorder or merge original native/IR COMMONs.
+                // Their retained owner decision replaces emitted file ownership.
+                if original.contains_key(&id) {
                     continue;
                 }
                 if lld
@@ -124,6 +159,9 @@ pub fn hide_excluded(
                 | Definition::DiscardedCommon { .. } => None,
             };
             for id in std::iter::once(id).chain(canonical) {
+                if original.contains_key(&id) {
+                    continue;
+                }
                 let global = &mut resolution.globals[id.index()];
                 // Only these visibilities change. The new HIDDEN state also
                 // proves that a duplicate visit needs no second saved value.
@@ -133,6 +171,16 @@ pub fn hide_excluded(
                 global.visibility = merge_visibility(global.visibility(), 2);
             }
         }
+    }
+    for (id, excluded) in original {
+        if !excluded {
+            continue;
+        }
+        let global = &mut resolution.globals[id.index()];
+        if matches!(global.visibility(), 0 | 3) {
+            resolution.excluded_visibility.get_or_insert_with(Default::default).push((id, global.visibility()));
+        }
+        global.visibility = merge_visibility(global.visibility(), 2);
     }
 }
 

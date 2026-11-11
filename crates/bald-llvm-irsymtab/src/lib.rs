@@ -59,14 +59,37 @@ pub fn linker_symbols_with_dependencies(data: &[u8]) -> Option<(Vec<Symbol<'_>>,
 pub fn linker_symbols_with_visibility(data: &[u8]) -> Option<(Vec<(Symbol<'_>, u8)>, bool)> {
     linker_symbols_mapped(data, |symbol, visibility| (symbol, visibility))
 }
-fn linker_symbols_mapped<'a, T>(data: &'a [u8], map: impl FnMut(Symbol<'a>, u8) -> T) -> Option<(Vec<T>, bool)> {
-    let tables = bitstream::extract(data).ok()?;
-    let symbols = read_symbols(tables.symbols, tables.strings, tables.modules, map).ok()??;
-    let dependencies = range(tables.symbols, 68, tables.symbols, 8).ok()?;
-    for entry in dependencies.as_chunks::<8>().0 {
-        range(entry, 0, tables.strings, 1).ok()?;
+fn linker_symbols_mapped<'a, T>(data: &'a [u8], mut map: impl FnMut(Symbol<'a>, u8) -> T) -> Option<(Vec<T>, bool)> {
+    let bitstream::Tables { symbols: table, strings, modules } = bitstream::extract(data).ok()?;
+    if !has_symbol_layout(table) || word(table, 16).ok()? != modules {
+        return None;
     }
-    Some((symbols, !dependencies.is_empty()))
+    let symbols = range(table, 28, table, SYMBOL_SIZE).ok()?;
+    let mut out = Vec::with_capacity(symbols.len() / SYMBOL_SIZE);
+    for symbol in symbols.as_chunks::<SYMBOL_SIZE>().0 {
+        let flags = word(symbol, 20).ok()? as u32;
+        if flags & FB_GLOBAL == 0 || flags & FB_FORMAT_SPECIFIC != 0 {
+            continue;
+        }
+        let name = range(symbol, 0, strings, 1).ok()?;
+        let weak = flags & FB_WEAK != 0;
+        let kind = if flags & FB_UNDEFINED != 0 {
+            if weak { SymbolKind::WeakUndefined } else { SymbolKind::Undefined }
+        } else if flags & FB_COMMON != 0 {
+            SymbolKind::Common
+        } else if weak {
+            SymbolKind::WeakDefined
+        } else {
+            SymbolKind::Defined
+        };
+        // storage::Symbol packs GlobalValue::VisibilityTypes in bits 0..2.
+        out.push(map((name, kind), (flags & 7) as u8));
+    }
+    let dependencies = range(table, 68, table, 8).ok()?;
+    for entry in dependencies.as_chunks::<8>().0 {
+        range(entry, 0, strings, 1).ok()?;
+    }
+    Some((out, !dependencies.is_empty()))
 }
 /// The target triple bitcode `data` was compiled for, from its symbol table
 /// header. `None` when the file carries no table this reader understands.
@@ -150,40 +173,6 @@ pub fn archive_producer_major(data: &[u8]) -> Option<u32> {
         offset = next;
     }
     newest
-}
-
-/// A table for other modules than the file holds (`llvm-cat -b`) LLVM rebuilds.
-fn read_symbols<'a, T>(
-    table: &[u8],
-    strings: &'a [u8],
-    n: usize,
-    mut map: impl FnMut(Symbol<'a>, u8) -> T,
-) -> Result<Option<Vec<T>>> {
-    if !has_symbol_layout(table) || word(table, 16)? != n {
-        return Ok(None);
-    }
-    let symbols = range(table, 28, table, SYMBOL_SIZE)?;
-    let mut out = Vec::with_capacity(symbols.len() / SYMBOL_SIZE);
-    for symbol in symbols.as_chunks::<SYMBOL_SIZE>().0 {
-        let flags = word(symbol, 20)? as u32;
-        if flags & FB_GLOBAL == 0 || flags & FB_FORMAT_SPECIFIC != 0 {
-            continue;
-        }
-        let name = range(symbol, 0, strings, 1)?;
-        let weak = flags & FB_WEAK != 0;
-        let kind = if flags & FB_UNDEFINED != 0 {
-            if weak { SymbolKind::WeakUndefined } else { SymbolKind::Undefined }
-        } else if flags & FB_COMMON != 0 {
-            SymbolKind::Common
-        } else if weak {
-            SymbolKind::WeakDefined
-        } else {
-            SymbolKind::Defined
-        };
-        // storage::Symbol packs GlobalValue::VisibilityTypes in bits 0..2.
-        out.push(map((name, kind), (flags & 7) as u8));
-    }
-    Ok(Some(out))
 }
 
 pub mod sections;

@@ -1,4 +1,5 @@
 //! Input facts used to seed archive extraction.
+pub mod roots;
 use bald_elf_abi::Sym;
 use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;

@@ -237,6 +237,12 @@ pub fn run<'link>(
                 &discarded,
                 policy.lto_symbols,
                 resolve.symbols.ld_lld,
+                bald_elf_common_policy::CommonOwners {
+                    dsos,
+                    file_positions: file_indices,
+                    dso_positions: dso_indices,
+                    original: resolve.lto_ir.map_or(&[], |ir| ir.common_exclusions.as_slice()),
+                },
             );
         }
         if !dsos.is_empty() && !resolve.relocatable {

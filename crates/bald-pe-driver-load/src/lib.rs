@@ -879,7 +879,12 @@ pub fn load<'link>(
         None
     };
     let auto_export_exclusions = if (dll || pe_args.export_all_symbols) && (pe_args.lld_link || request.ld_lld) {
-        extraction_cache.names.iter().filter_map(|(_, name)| name.strip_prefix(b"__imp_").map(<[u8]>::to_vec)).collect()
+        extraction_cache
+            .names
+            .iter()
+            .filter_map(|(_, name)| name.strip_prefix(b"__imp_").map(<[u8]>::to_vec))
+            .chain(lto.locally_imported_definitions().map(<[u8]>::to_vec))
+            .collect()
     } else {
         Default::default()
     };

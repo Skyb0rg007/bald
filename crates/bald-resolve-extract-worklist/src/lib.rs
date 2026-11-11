@@ -171,25 +171,7 @@ pub fn drop_defined_command_line_seeds(
 ) {
     let lazy = worklist.lazy;
     let roots = &worklist.queue[..count];
-    // Rare: a root an --as-needed library may define. Only then are the
-    // objects' references searched for one that needs the library.
-    let candidates: Vec<usize> =
-        (roots.iter()).map(|entry| entry.entry.key()).filter(|&key| shadows.as_needed_definer(key)).collect();
-    let needed: Vec<usize> = if candidates.is_empty() {
-        Vec::new()
-    } else {
-        (file_seeds.iter().enumerate())
-            .flat_map(|(file, seed)| seed.queue.iter().map(move |entry| (file, entry)))
-            .filter(|(file, entry)| {
-                !file_seeds[*file].dso
-                    && candidates.contains(&entry.entry.key())
-                    && (lazy.order().is_lld()
-                        || roots.iter().any(|root| root.entry.key() == entry.entry.key() && *file <= root.target()))
-                    && shadows.needed_by_object(entry, *file, lazy.order())
-            })
-            .map(|(_, entry)| entry.entry.key())
-            .collect()
-    };
+    let needed = bald_resolve_extract_seed_inputs::roots::needed_names(file_seeds, shadows, lazy, roots);
     let keep: Vec<bool> = roots
         .iter()
         .map(|entry| {

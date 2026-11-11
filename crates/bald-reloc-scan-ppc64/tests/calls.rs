@@ -5,10 +5,10 @@ const THUNK_PCREL: u64 = 1;
 const THUNK_SAVE_R2: u64 = 2;
 const THUNK_FORCED: u64 = 2;
 fn thunk_slots(at: u64, key: u64) -> u64 {
-    bald_reloc_scan_ppc64::calls::thunk_slots(at, key, ThunkPolicy { toc: 0, power10: true })
+    bald_reloc_scan_ppc64::calls::thunk_slots(at, key, ThunkPolicy { toc: 0, power10: true, save_restore: None })
 }
 fn thunk_slots_bound(at: u64, key: u64) -> u64 {
-    bald_reloc_scan_ppc64::calls::thunk_slots_bound(at, key, ThunkPolicy { toc: 0, power10: true })
+    bald_reloc_scan_ppc64::calls::thunk_slots_bound(at, key, ThunkPolicy { toc: 0, power10: true, save_restore: None })
 }
 
 fn site(notoc: bool, st_other: u8, stubs: Option<(u64, u64)>) -> CallSite {
@@ -81,7 +81,7 @@ fn exact_slots_cover_emitted_code_for_toc_overflow_and_both_stub_isas() {
         for target in [0x10010000u64, 0x1004, 0x20010000, 0x520020000] {
             for toc in [0, 0x8000, 0x80008000, 0x520028040] {
                 for power10 in [false, true] {
-                    let policy = ThunkPolicy { toc, power10 };
+                    let policy = ThunkPolicy { toc, power10, save_restore: None };
                     for kind in [0, 1, 2] {
                         let key = target | kind;
                         let exact = bald_reloc_scan_ppc64::calls::thunk_slots(addr, key, policy);
@@ -139,4 +139,26 @@ fn a_rewritten_marker_drops_only_its_own_call_once() {
     // Without markers throughout the section nothing is rewritten.
     call.marker(R_PPC64_TLSGD, 0x30, false, true, || false);
     assert!(!call.take(0x30));
+}
+
+#[test]
+fn copied_helpers_reserve_every_instruction_without_distance_or_alignment_slack() {
+    use bald_output_plt_ppc64::copied_helper_len;
+    use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
+    for base in [0x4000, 0xffff_ffff_ffff_f000] {
+        for power10 in [false, true] {
+            let policy = ThunkPolicy { toc: 0, power10, save_restore: Some(base) };
+            for offset in (0..720).step_by(4) {
+                for kind in [0, 1, 2, 3] {
+                    let key = (base + offset) | kind;
+                    let (target, decoded_kind) = thunk_parts(key);
+                    let len = copied_helper_len(target, decoded_kind, policy).unwrap() as u64;
+                    for at in [0x1000, 0x103c, 0x20_0000_0000] {
+                        assert_eq!(thunk_slots(at, key, policy), len.div_ceil(16));
+                        assert_eq!(thunk_slots_bound(at, key, policy), len.div_ceil(16));
+                    }
+                }
+            }
+        }
+    }
 }

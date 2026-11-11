@@ -192,3 +192,32 @@ fn packed_routines_match_every_original_name_and_opcode() {
         assert_eq!(opcode, original_opcode, "entry {index}");
     }
 }
+
+#[test]
+fn every_copied_tail_matches_the_original_code_through_its_return() {
+    for start in 0..ORIGINAL.len() {
+        let end = start + ORIGINAL[start..].iter().position(|&(_, word)| word == 0x4e80_0020).unwrap() + 1;
+        let expected = &ORIGINAL[start..end];
+        for big in [false, true] {
+            let body = super::routine(0x1000 + start as u64 * 4, Some(0x1000)).unwrap();
+            assert_eq!(body.byte_len(), expected.len() * 4);
+            let mut bytes = vec![0xa5; body.byte_len() + 4];
+            body.write(&mut bytes, big);
+            for (actual, &(_, word)) in bytes[..body.byte_len()].as_chunks::<4>().0.iter().zip(expected) {
+                assert_eq!(*actual, if big { word.to_be_bytes() } else { word.to_le_bytes() });
+            }
+            assert_eq!(&bytes[body.byte_len()..], &[0xa5; 4]);
+        }
+    }
+}
+
+#[test]
+fn only_the_reserved_generated_member_supplies_copies() {
+    assert!(super::is_generated_member(super::MEMBER_NAME, u32::MAX - 1));
+    assert!(!super::is_generated_member(super::MEMBER_NAME, 1024));
+    assert!(!super::is_generated_member("_savegpr0_14", u32::MAX - 1));
+    for target in [0xffc, 0x1001, 0x12d0, u64::MAX] {
+        assert!(super::routine(target, Some(0x1000)).is_none());
+    }
+    assert!(super::routine(0x1000, None).is_none());
+}

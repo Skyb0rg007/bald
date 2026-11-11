@@ -378,9 +378,21 @@ pub fn named_by_default_script(name: &[u8]) -> bool {
 }
 
 /// GNU's partial-link script uses exact section names for ordinary data/code.
-pub fn named_by_relocatable_script(name: &[u8]) -> bool {
-    if name.starts_with(b".gnu.linkonce.") {
+pub fn named_by_relocatable_script(name: &[u8], machine: u16) -> bool {
+    // Unlike final-link scripts, partial-link scripts leave constructor lists
+    // orphaned. Under --unique each input list must retain its own identity.
+    if name.starts_with(b".gnu.linkonce.")
+        || [b".ctors".as_slice(), b".dtors", b".preinit_array", b".init_array", b".fini_array"]
+            .iter()
+            .any(|prefix| section_prefix(name, prefix))
+    {
         return false;
+    }
+    // ARM's partial script names the unsuffixed tables alongside .text. Keeping
+    // multiple indexes for that one merged text section loses unwind coverage
+    // when the next linker selects one index per linked executable section.
+    if machine == bald_elf_types::EM_ARM && matches!(name, b".ARM.exidx" | b".ARM.extab") {
+        return true;
     }
     const EXACT: &[&[u8]] = &[
         b".text",
@@ -392,8 +404,6 @@ pub fn named_by_relocatable_script(name: &[u8]) -> bool {
         b".bss",
         b".tdata",
         b".tbss",
-        b".ctors",
-        b".dtors",
         b".eh_frame",
         b".eh_frame_entry",
         b".gcc_except_table",
@@ -401,8 +411,6 @@ pub fn named_by_relocatable_script(name: &[u8]) -> bool {
         b".lbss",
         b".ldata",
         b".lrodata",
-        b".init_array",
-        b".fini_array",
     ];
     if EXACT.contains(&name) {
         return true;

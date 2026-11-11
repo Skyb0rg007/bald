@@ -240,7 +240,7 @@ fn bin_impl<'link, const COMMON: bool, const ROUTING: bool>(
                     script_place.is_none()
                         && (opts.mode.lld()
                             || !if relocatable {
-                                bald_layout_bin_names::named_by_relocatable_script(in_name)
+                                bald_layout_bin_names::named_by_relocatable_script(in_name, obj.e_machine)
                             } else {
                                 named_by_default_script(in_name)
                                     || bald_layout_default_names::emulation_named(in_name, obj.e_machine)
