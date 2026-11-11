@@ -335,7 +335,7 @@ pub fn prepare_link_expanded<'link>(
         }
     };
     trace.emit();
-    let selected = lto_objects.ir().map_or(&[], |ir| ir.definitions.as_slice());
+    let selected = lto_objects.ir().map_or(&[][..], |ir| ir.definitions.as_slice());
     let mut lto_definitions = bald_elf_provide_facts::selected_lto_definitions(
         input_context.storage(),
         &provide_names,
