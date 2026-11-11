@@ -277,3 +277,33 @@ fn gnu_shared_ir_settlement_cannot_extract_a_common_only_member() {
         assert_eq!(seeds[1].names.len(), seeds[1].queue.len());
     }
 }
+
+#[test]
+fn needed_reload_reopens_only_the_named_dso_and_preserves_its_runtime_definitions() {
+    let storage = LinkStorage::new();
+    let keys = storage.name_hash().keys();
+    let image = library_image(None);
+    let first = SharedObject::parse(&storage, "first.so".into(), "first.so", &image, false).unwrap();
+    let duplicate = SharedObject::parse(&storage, "duplicate.so".into(), "duplicate.so", &image, false).unwrap();
+    let symbols = [LazySym::StrongDef(b"hook")];
+    let metadata = [GsymMeta { h: name_hash(b"hook"), c: name_confirm(keys, b"hook"), len: 4, flags: 0 }];
+    let files = [
+        Input::Library(&first),
+        Input::Library(&duplicate),
+        Input::Rescanned { symbols: &symbols, metadata: &metadata, rank: 3, lazy: true },
+    ];
+    let table = build_lazy_table(keys, &files, &[(&[][..], 0), (&[][..], 0), (&metadata[..], 1)]);
+    let mut seeds = collect_eager_seeds(keys, &files, &table, &|_| None, false, false, (None, &Names::default()));
+    assert_eq!(seeds[0].definitions.len(), 1);
+    assert_eq!(seeds[1].definitions.len(), 1);
+    bald_resolve_extract_seeds::original::reopen(
+        keys,
+        &table,
+        &files,
+        &mut seeds,
+        &[(b"hook".to_vec(), "duplicate.so".to_string())],
+    );
+    assert_eq!(seeds[0].definitions.len(), 1);
+    assert!(seeds[1].definitions.is_empty());
+    assert!(duplicate.defs.contains_key(b"hook".as_slice()));
+}

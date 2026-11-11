@@ -9,6 +9,68 @@ use hashbrown::HashMap;
 pub struct ExportOrder<'a> {
     early: Vec<&'static str>,
     first_seen: HashMap<&'a str, (usize, usize)>,
+    sections: HashMap<&'a str, usize>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bald_wasm_object::object::{Import, Symbol};
+
+    fn symbol(name: &'static str, kind: u8) -> Symbol<'static> {
+        Symbol { name, kind, flags: 0, index: 0, offset: 0, size: 0, alignment: 0 }
+    }
+
+    #[test]
+    fn bounds_follow_live_segment_order_with_adjacent_endpoints() {
+        let mut order = ExportOrder::new(&Options::default(), &[], &[], true);
+        order.section_order(["zz_sec", "zz_sec", "mm_sec", "aa_sec"].into_iter());
+        let mut names =
+            ["__stop_aa_sec", "__start_aa_sec", "__stop_mm_sec", "__stop_zz_sec", "__start_mm_sec", "__start_zz_sec"];
+        names.sort_by_key(|name| order.rank(name));
+        assert_eq!(
+            names,
+            ["__start_zz_sec", "__stop_zz_sec", "__start_mm_sec", "__stop_mm_sec", "__start_aa_sec", "__stop_aa_sec",]
+        );
+        assert_eq!(order.sections.len(), 3);
+        assert!(order.rank("__tls_base") < order.rank(names[0]));
+    }
+
+    #[test]
+    fn only_linker_made_table_follows_optional_symbols() {
+        let opts = Options { export_table: true, ..Options::default() };
+        let native = Object { symbols: vec![symbol("go", 0)], ..Object::default() };
+        let order = ExportOrder::new(&opts, &[native], &[true], true);
+        assert!(order.rank("go") < order.rank("__heap_base"));
+        assert!(order.rank("__heap_base") < order.rank("__indirect_function_table"));
+        assert!(order.rank("__tls_base") < order.rank("__indirect_function_table"));
+        assert!(order.rank("__indirect_function_table") < order.rank("__start_items"));
+
+        for modern in [false, true] {
+            let object = Object {
+                symbols: if modern {
+                    vec![symbol("go", 0), symbol("__indirect_function_table", 5)]
+                } else {
+                    vec![symbol("go", 0)]
+                },
+                tables: vec![Import { module: "env", name: "__indirect_function_table", ty: 0 }],
+                ..Object::default()
+            };
+            let objects = [object];
+            let order = ExportOrder::new(&opts, &objects, &[true], true);
+            assert!(order.rank("go") < order.rank("__indirect_function_table"));
+            assert!(order.rank("__indirect_function_table") < order.rank("__heap_base"));
+        }
+    }
+
+    #[test]
+    fn input_bound_definition_keeps_its_input_position() {
+        let objects = [Object { symbols: vec![symbol("__stop_aa_sec", 1), symbol("go", 0)], ..Object::default() }];
+        let mut order = ExportOrder::new(&Options::default(), &objects, &[true], true);
+        order.section_order(["zz_sec", "aa_sec"].into_iter());
+        assert!(order.rank("__stop_aa_sec") < order.rank("go"));
+        assert!(order.rank("go") < order.rank("__start_zz_sec"));
+    }
 }
 
 /// Made after the inputs, when nothing refers to them first.
@@ -51,7 +113,7 @@ impl<'a> ExportOrder<'a> {
         // One non-memory export has no relative symbol order to recover.
         // Avoid scanning and hashing every input name on that common path.
         if !needs_input_order {
-            return Self { early, first_seen };
+            return Self { early, first_seen, sections: HashMap::new() };
         }
         let replayed = objects.iter().any(|object| !object.symbol_ranks.is_empty());
         for (oi, object) in objects.iter().enumerate() {
@@ -82,7 +144,16 @@ impl<'a> ExportOrder<'a> {
                     .or_insert(rank);
             }
         }
-        Self { early, first_seen }
+        Self { early, first_seen, sections: HashMap::new() }
+    }
+
+    /// The layout already groups live chunks in output-segment order. Visit
+    /// it only for links exporting bounds; repeated chunks share one rank.
+    pub fn section_order(&mut self, sections: impl Iterator<Item = &'a str>) {
+        for section in sections {
+            let rank = self.sections.len();
+            self.sections.entry(section).or_insert(rank);
+        }
     }
 
     /// The sort key of an export of the symbol `name`.
@@ -92,12 +163,17 @@ impl<'a> ExportOrder<'a> {
         } else if let Some(&(oi, si)) = self.first_seen.get(name) {
             (2, oi, si)
         } else if name == "__indirect_function_table" {
-            // Made right after the inputs.
-            (2, usize::MAX, 0)
+            // A table made solely for export follows the optional symbols.
+            // Input references and legacy implicit tables were ranked above.
+            (3, OPTIONAL.len(), 0)
         } else if let Some(i) = OPTIONAL.iter().position(|n| *n == name) {
             (3, i, 0)
-        } else if name.starts_with("__start_") || name.starts_with("__stop_") {
-            (3, OPTIONAL.len(), 0)
+        } else if let Some((section, stop)) = name
+            .strip_prefix("__start_")
+            .map(|section| (section, 0))
+            .or_else(|| name.strip_prefix("__stop_").map(|section| (section, 1)))
+        {
+            (4, self.sections.get(section).copied().unwrap_or(usize::MAX), stop)
         } else if let Some(i) = WRITER.iter().position(|n| *n == name) {
             (5, i, 0)
         } else {

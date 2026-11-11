@@ -1,15 +1,13 @@
-//! GNU claims GCC IR while checking archive members for COMMON upgrades.
-//! LLVM weak/common providers remain optional, including reconstructed summaries.
-use bald_input_scan::is_bitcode;
+//! GNU claims IR while checking archive members for COMMON upgrades.
 use bald_input_types::{LazySym, RawInput};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::Ordering;
 
-pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
+pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) -> FxHashSet<usize> {
     // Ordinary all-strong IR archives need no additional native-symbol walk.
     if !raw.iter().zip(live).any(|(unit, live)| {
         !live
-            && matches!(unit, RawInput::Lto(unit) if unit.lazy && !is_bitcode(unit.data) && unit.syms.is_some_and(|symbols|
+            && matches!(unit, RawInput::Lto(unit) if unit.lazy && unit.syms.is_some_and(|symbols|
             symbols.iter().any(|symbol| matches!(symbol, LazySym::Def(_) | LazySym::Common(_)))))
     }) {
         return FxHashSet::default();
@@ -31,12 +29,12 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
     };
     let mut commons = FxHashMap::default();
     let mut defined = FxHashSet::default();
+    let mut shared = Vec::<usize>::new();
     let mut probed = FxHashSet::default();
     for (index, (unit, live)) in raw.iter().zip(live).enumerate() {
         if !live {
             if let RawInput::Lto(unit) = unit
                 && unit.lazy
-                && !is_bitcode(unit.data)
                 && !already_claimed(unit)
                 && unit.syms.is_some_and(|symbols| {
                     symbols.iter().any(|symbol| match symbol {
@@ -51,12 +49,18 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
             }
             continue;
         }
+        let shared_defines = |name: &[u8]| {
+            shared.iter().any(|&index| {
+                matches!(&raw[index], RawInput::Dso(dso)
+                if dso.defs.get(name).is_some_and(|symbol| dso.displaces_common(symbol)))
+            })
+        };
         match unit {
             RawInput::Object(object) => {
                 for symbol in &object.symbols[object.first_global..] {
                     let name = object.sym_name(symbol);
                     if symbol.is_common() {
-                        if !defined.contains(name) {
+                        if !defined.contains(name) && !shared_defines(name) {
                             commons.insert(name, object.origin.rank());
                         }
                     } else if !symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK {
@@ -65,8 +69,21 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
                     }
                 }
             }
-            RawInput::Lto(unit) => record(unit.syms.unwrap_or(&[]), unit.rank, &mut commons, &mut defined),
-            RawInput::Member(unit) => record(unit.syms, unit.rank, &mut commons, &mut defined),
+            RawInput::Lto(unit) => {
+                record(unit.syms.unwrap_or(&[]), unit.rank, &mut commons, &mut defined, shared_defines)
+            }
+            RawInput::Member(unit) => record(unit.syms, unit.rank, &mut commons, &mut defined, shared_defines),
+            RawInput::Dso(dso) if !dso.as_needed || kept_dsos.contains(&index) => {
+                // Query only the active COMMON names, never all shared symbols.
+                commons.retain(|name, _| {
+                    let displaced = dso.defs.get(*name).is_some_and(|symbol| dso.displaces_common(symbol));
+                    if displaced {
+                        defined.insert(*name);
+                    }
+                    !displaced
+                });
+                shared.push(index);
+            }
             RawInput::Dso(_) => {}
         }
     }
@@ -75,7 +92,6 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool]) -> FxHashSet<usize> {
         if let RawInput::Lto(unit) = unit
             && !live[index]
             && unit.lazy
-            && !is_bitcode(unit.data)
             && !already_claimed(unit)
             && unit.grouped.load(Ordering::Relaxed)
             && unit.syms.is_some_and(|symbols| {
@@ -97,10 +113,11 @@ fn record<'a>(
     rank: u32,
     commons: &mut FxHashMap<&'a [u8], u32>,
     defined: &mut FxHashSet<&'a [u8]>,
+    shared_defines: impl Fn(&[u8]) -> bool,
 ) {
     for symbol in symbols {
         match symbol {
-            LazySym::Common(name) if !defined.contains(name) => {
+            LazySym::Common(name) if !defined.contains(name) && !shared_defines(name) => {
                 commons.insert(name, rank);
             }
             LazySym::StrongDef(name) => {
@@ -108,6 +125,52 @@ fn record<'a>(
                 defined.insert(name);
             }
             LazySym::StrongUndef(_) | LazySym::WeakUndef(_) | LazySym::Common(_) | LazySym::Def(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bald_input_types::LtoUnit;
+
+    fn input<'a>(symbols: &'a [LazySym<'a>], lazy: bool, data: &'a [u8]) -> LtoUnit<'a> {
+        LtoUnit {
+            grouped: false.into(),
+            name: if lazy { "lib.a(member.o)" } else { "main.o" },
+            archive_name_len: if lazy { 5 } else { 0 },
+            archive_offset: None,
+            rank: if lazy { 4 } else { 2 },
+            read_until: 4,
+            data,
+            syms: Some(symbols),
+            meta: &[],
+            lazy,
+            has_object_only: false,
+        }
+    }
+
+    #[test]
+    fn common_inspection_claims_llvm_common_and_weak_members() {
+        let common = [LazySym::Common(b"value")];
+        let main = input(&common, false, b"gcc");
+        for provider in [LazySym::Common(b"value"), LazySym::Def(b"value")] {
+            let symbols = [provider, LazySym::StrongDef(b"optional")];
+            let member = input(&symbols, true, b"BC\xc0\xde");
+            let raw = [RawInput::Lto(&main), RawInput::Lto(&member)];
+            assert_eq!(members(&raw, &[true, false], &[]), [1].into_iter().collect());
+        }
+    }
+
+    #[test]
+    fn a_settled_definition_or_only_a_weak_reference_does_not_probe() {
+        let providers = [LazySym::Common(b"value")];
+        let member = input(&providers, true, b"BC\xc0\xde");
+        for initial in [LazySym::StrongDef(b"value"), LazySym::WeakUndef(b"value")] {
+            let symbols = [initial];
+            let main = input(&symbols, false, b"gcc");
+            let raw = [RawInput::Lto(&main), RawInput::Lto(&member)];
+            assert!(members(&raw, &[true, false], &[]).is_empty());
         }
     }
 }

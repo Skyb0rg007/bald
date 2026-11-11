@@ -88,3 +88,29 @@ fn a_later_hidden_weak_definition_does_not_retroactively_reopen_an_archive() {
     assert!(commons.before(table.order(), key, table.order().read(2)));
     assert!(!commons.reopened(table.order(), key, table.order().read(2)));
 }
+
+#[test]
+fn conditional_shared_data_displaces_only_a_common_already_read() {
+    let context = NameHashContext::default();
+    let keys = context.keys();
+    for earlier_common in [false, true] {
+        let mut files = vec![
+            input(keys, Some(LazySym::StrongDef(b"var")), false, true),
+            input(keys, Some(LazySym::Common(b"var")), false, false),
+            input(keys, None, false, false),
+            input(keys, Some(LazySym::StrongDef(b"var")), false, true),
+            input(keys, Some(LazySym::StrongUndef(b"var")), true, false),
+        ];
+        if !earlier_common {
+            files.swap(1, 2);
+        }
+        let metadata: Vec<_> = files.iter().map(|f| (f.metadata, if f.lazy { f.symbols.len() } else { 0 })).collect();
+        let table = build_lazy_table(keys, &files, &metadata);
+        let key = table.entry_by_name(keys, b"var").unwrap().key();
+        let mut commons = Commons::default();
+        commons.define(key, if earlier_common { 2 } else { 1 }, true);
+        commons.configure(keys, &files, &table, &[]);
+        assert_eq!(commons.before(table.order(), key, table.order().read(3)), earlier_common);
+        assert_eq!(commons.reopened(table.order(), key, table.order().read(4)), earlier_common);
+    }
+}

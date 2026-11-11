@@ -7,6 +7,7 @@ use bald_input_load::InputContext;
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
+use bald_link_lto_generated::index_order::ordinary_position;
 use bald_link_lto_generated::{LibraryOptions, integrate_generated};
 use bald_link_lto_plugin::generated::{Metadata, Objects};
 use bald_link_lto_plugin::runtime::ArchiveSelection;
@@ -15,18 +16,11 @@ use bald_lto::GeneratedInputs;
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
 use bald_lto_comdat::Selection;
 use bald_lto_extraction_history::versions::version_definitions as claimed_versions;
+use bald_lto_rescan::reload::record_shared;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references};
 use bald_lto_symbols::references::{dso_references, script_symbols};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::ffi::c_int;
-fn record_shared<'a>(native: &mut NativeSymbols<'a>, dso: &bald_dynamic::SharedObject<'a>) {
-    native.dynamic.extend(dso.defs.iter().map(|(&name, symbol)| {
-        if !native.lld && dso.displaces_common(symbol) {
-            native.dynamic_commons.insert(name);
-        }
-        name
-    }));
-}
 pub type ExcludedLtoSymbols = FxHashSet<Vec<u8>>;
 #[derive(Clone, Copy)]
 pub struct SymbolOptions<'a> {
@@ -116,7 +110,7 @@ fn claim_inputs<'link: 'names, 'names>(
     let mut reads = (!symbol_options.extraction.ld_lld)
         .then(|| Box::new(bald_lto_extraction_history::reads::ReadOrder::with_capacity(raw_count)));
     let mut claimed = Vec::with_capacity(lto_count);
-    let mut claimed_member = false;
+    let mut claimed_member = None;
     let mut excluded_symbols = ExcludedLtoSymbols::default();
     let mut claimed_bytes = 0usize;
     let mut kept = Vec::with_capacity(raw_count - lto_count);
@@ -160,9 +154,11 @@ fn claim_inputs<'link: 'names, 'names>(
         (symbol_options.defsyms, symbol_options.defsym_aliases),
         (symbol_options.extraction.expressions, selection.and_then(|s| s.script_provided.as_deref())),
     );
-    for dso in symbol_options.needed {
-        record_shared(&mut native, dso);
-        native.references.extend(dso_references(dso));
+    if symbol_options.extraction.ld_lld {
+        for dso in symbol_options.needed {
+            record_shared(&mut native, dso);
+            native.references.extend(dso_references(dso));
+        }
     }
     let mut claim_names: FxHashMap<std::borrow::Cow<'_, str>, usize> = FxHashMap::default();
     let index_options = (symbol_options.extraction.ld_lld && bald_lto_index::skipped::enabled(index_options))
@@ -271,10 +267,13 @@ fn claim_inputs<'link: 'names, 'names>(
                         }
                     }
                     claimed_bytes = claimed_bytes.saturating_add(unit.data.len());
-                    claimed_member |= claimed.is_empty() && unit.archive_name_len != 0;
+                    let probed = unit.lazy && selection.is_some_and(|s| !s.live[index]);
+                    if !probed {
+                        claimed_member.get_or_insert(unit.archive_name_len != 0);
+                    }
                     claimed.push(ClaimedFile {
                         handle: handle * plugins.len() + owner,
-                        probed: unit.lazy && selection.is_some_and(|s| !s.live[index]),
+                        probed,
                         plugin: owner,
                         name: unit.name,
                         position: place,
@@ -351,7 +350,7 @@ fn claim_inputs<'link: 'names, 'names>(
         kept_positions,
         claimed,
         insertion_symbols,
-        claimed_member,
+        claimed_member: claimed_member.unwrap_or(false),
         excluded_symbols,
         claimed_bytes,
         native,
@@ -595,7 +594,14 @@ pub fn run<'link: 'options, 'options>(
             &lto_undefined,
             &mut native,
         );
-        bald_lto_symbols::initial_bindings::preserve_definitions(&kept, &kept_positions, &claimed, &mut native);
+        bald_lto_symbols::initial_bindings::preserve_definitions_at(
+            &kept,
+            &kept_positions,
+            selection.as_ref().and_then(|s| s.index_order.as_deref()),
+            &claimed,
+            &mut native,
+        );
+        bald_lto_rescan::reload::preserve(&mut kept, &kept_positions, &claimed, &lto_references, &mut native, &mut ir);
         if !native.common_bindings.is_empty() {
             ir.get_or_insert_with(Default::default).common_bindings = std::mem::take(&mut native.common_bindings);
         }
@@ -681,7 +687,7 @@ pub fn run<'link: 'options, 'options>(
     let mut generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
-        let at = kept_positions.partition_point(|&position| position < claimed[0].position.index);
+        let at = kept_positions.partition_point(|&position| position < ordinary_position(&claimed));
         bald_input_rank::plugin_insertion(&kept, at, claimed_member)
     };
     let mut generated = GeneratedInputs { objects: Vec::new(), libraries: Vec::new(), library_paths: Vec::new() };
@@ -773,7 +779,7 @@ pub fn run<'link: 'options, 'options>(
         &mut out,
         pending_fat,
         &kept_positions,
-        (generated_at, generated_count, claimed[0].position.index, claimed_member),
+        (generated_at, generated_count, ordinary_position(&claimed), claimed_member),
         options.symbols.extraction,
         (&lto_undefined, &resolutions.visibility, Some(&native), !options.plugin.kind.is_relocatable()),
     )?;

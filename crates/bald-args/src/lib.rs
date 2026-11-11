@@ -227,9 +227,12 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         bald_script_wrap::rename_assignments(sections.as_deref_mut(), &mut dynamic.defsym_aliases, &dynamic.wrap);
     }
     bald_script_wrap::rename_references(sections, &mut dynamic.defsym_aliases, &dynamic.wrap);
-    if let (Some(size), Some(sections)) =
-        (state.elf_link.z.flags.common_page_size, state.script.script_sections.as_mut())
-    {
+    let common_page_size = if state.common.lld && state.elf_layout.magic != bald_args_elf::Magic::Normal {
+        Some(1)
+    } else {
+        state.elf_link.z.flags.common_page_size
+    };
+    if let (Some(size), Some(sections)) = (common_page_size, state.script.script_sections.as_mut()) {
         sections.set_common_page_size(size);
     }
     bald_args_script::validate_classes(state.script.script_sections.as_ref())?;

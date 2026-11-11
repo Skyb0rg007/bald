@@ -397,5 +397,11 @@ fn rank(section: &OutputSection, arch: bald_elf_types::Arch, script: &Sections, 
     if section.is_nobits() {
         rank |= 1 << 6;
     }
+    // Keep RISC-V small data at the data/BSS boundary, within reach of gp.
+    if arch.is_riscv()
+        && (section.name.as_ref() == b".sdata" || section.is_nobits() && section.name.as_ref() != b".sbss")
+    {
+        rank |= 1;
+    }
     rank
 }

@@ -23,6 +23,23 @@ pub fn empty_label(sc: Option<&Sections>, section: &bald_layout_merge_types::Out
             })
 }
 
+/// A zero-sized input-only INSERT remains at the preceding section's cursor.
+/// KEEP preserves its input alignment, but does not create file contents.
+#[inline]
+pub fn empty_marker(sc: Option<&Sections>, section: &bald_layout_merge_types::OutputSection) -> bool {
+    section.size == 0
+        && sc
+            .filter(|sc| !sc.lld)
+            .and_then(|sc| section.script_index().and_then(|command| sc.commands()[command].output()))
+            .is_some_and(|output| {
+                output.addr.is_none()
+                    && output.region.is_none()
+                    && output.at.is_none()
+                    && output.lma_region.is_none()
+                    && output.body.iter().all(|item| matches!(item, bald_script_sections::SecCommand::Input(_)))
+            })
+}
+
 #[inline]
 pub fn packing_alignment(sc: Option<&Sections>, section: &bald_layout_merge_types::OutputSection) -> u64 {
     if empty_label(sc, section) { 1 } else { section.align }

@@ -759,6 +759,11 @@ pub fn update_output_size(
     let Some(description) = output_description(script, output) else {
         return;
     };
+    // A no-op dot assignment does not discard an empty input's header in LLD.
+    // In particular, the synthetic copy-relocation BSS still allocates storage.
+    if script.lld && size == 0 && output.inputs.any() && !description.nonalloc {
+        return;
+    }
     if !description.body.iter().any(|item| matches!(item, bald_script_sections::SecCommand::Assign(a) if a.is_dot())) {
         return;
     }

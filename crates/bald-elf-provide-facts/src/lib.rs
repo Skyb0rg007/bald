@@ -8,6 +8,26 @@ use bald_script_early::{DefaultPhase, Defined, FactKind};
 use bald_script_linker_made::gnu_bound as bound;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+/// Version validation may know lazy IR names that never define the output.
+/// Only selected IR definitions can suppress LLD's conditional assignments.
+pub fn selected_lto_definitions<'link>(
+    storage: &'link bald_input_storage::LinkStorage,
+    provided: &FxHashSet<&[u8]>,
+    (lld, selected, versions): (bool, &[(Vec<u8>, u8)], &[&'link [u8]]),
+) -> Vec<&'link [u8]> {
+    if provided.is_empty() {
+        Vec::new()
+    } else if lld {
+        selected
+            .iter()
+            .filter(|(name, _)| provided.contains(name.as_slice()))
+            .map(|(name, _)| storage.retain(name.clone()).as_slice())
+            .collect()
+    } else {
+        versions.iter().copied().filter(|name| provided.contains(name)).collect()
+    }
+}
+
 pub fn record(
     storage: &bald_input_storage::LinkStorage,
     args: &LinkArgs<'_, '_>,

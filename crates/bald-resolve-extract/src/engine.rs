@@ -51,8 +51,18 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     let expanded = expressions::prepare(files, roots.undefined, roots.expressions, |plan| {
         let mut reading = roots;
         reading.expressions = Some(plan);
-        select_live_inputs(storage, files, reading, pre, None, None, None, Some(values), globs)
-            .map(|selection| selection.live)
+        select_live_inputs(storage, files, reading, pre, None, None, None, Some(values), globs).map(|mut selection| {
+            expressions::retain_defined_libraries(files, roots.expressions, &mut selection.live, |libraries, live| {
+                bald_resolve_extract_demand::as_needed_libraries_demanded(
+                    storage.name_hash().keys(),
+                    files,
+                    libraries,
+                    live,
+                    &mut None,
+                )
+            });
+            selection.live
+        })
     })?;
     let roots = Roots { expressions: expanded.as_ref().or(roots.expressions), ..roots };
     u32::try_from(files.len()).map_err(|e| int_context(e, "linker input count exceeds u32"))?;
@@ -130,6 +140,13 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         }
     }
     let original_ir = if let Some(ir) = lto.ir {
+        bald_resolve_extract_seeds::original::reopen(
+            name_hash_keys,
+            &lazy,
+            files,
+            &mut file_seeds,
+            &ir.reload_undefined,
+        );
         bald_resolve_extract_seeds::original::preserve(
             name_hash_keys,
             &lazy,
@@ -192,29 +209,15 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .enumerate()
             .filter_map(|(i, p)| (*p == Some(0) && file_seeds[i].as_needed).then_some(i)),
     );
-    let mut conditional_providers = false;
-    if !ld_lld {
-        let deferred = expressions::deferred_assignments(values);
-        for (name, position, provide) in definitions {
-            let Some(target) = lazy.entry_by_name(name_hash_keys, name.as_slice()) else {
-                continue;
-            };
-            conditional_providers |= *provide || *position != 0;
-            if *provide || deferred.contains(&(name.as_slice(), *position)) {
-                continue;
-            }
-            if *position <= target.as_match(&lazy).member.index() {
-                if let Some(seed) = file_seeds.get_mut(*position) {
-                    seed.definitions.push(bald_resolve_extract_seed_inputs::DefinitionSeed::new(
-                        target.as_match(&lazy),
-                        bald_resolve_lazy_table::Definition::Real,
-                    ));
-                }
-            } else if *position < files.len() {
-                shadows.regular_definition(target.key(), *position);
-            }
-        }
-    }
+    let conditional_providers = !ld_lld
+        && expressions::seed_definitions(
+            name_hash_keys,
+            &lazy,
+            &mut file_seeds,
+            definitions,
+            values,
+            |key, position| shadows.regular_definition(key, position),
+        );
     let mut codegen = CodegenSeeds::default();
     if !ld_lld && lto.count != 0 {
         for (offset, seed) in file_seeds[lto.start..lto.start + lto.count].iter_mut().enumerate() {
@@ -344,7 +347,16 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         chosen = ordered_gnu(&group_libraries);
         selected = extract(&link, &lazy, eager_inputs(files), &mut chosen, why.as_deref_mut())?;
     }
-    if !ld_lld && held::requires_replay(name_hash_keys, files, &file_seeds, &selected.live, &mut scan.clone()) {
+    if !ld_lld
+        && held::requires_replay(
+            name_hash_keys,
+            files,
+            &file_seeds,
+            &selected.live,
+            !selected.order.is_sorted(),
+            &mut scan.clone(),
+        )
+    {
         let live = selected.live.clone();
         forget_attempt(&lazy, why.as_deref_mut(), recorded);
         chosen = ordered_gnu(&group_libraries);

@@ -5,6 +5,7 @@ use bald_elf_replace_inputs::{Shelf, Tables};
 use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
+mod versioned;
 /// Undefined weak names resolved to zero may have no output symbol at all.
 /// Only genuinely new definitions need this unchanged-input proof.
 pub fn added<'s>(
@@ -36,6 +37,7 @@ pub fn prove<'s>(
     undefined: &FxHashSet<Vec<u8>>,
     removable: &[Vec<u8>],
 ) -> Result<Vec<Vec<u8>>, String> {
+    versioned::prove(image, changed, shelf)?;
     // A surviving strong changed reference proves the binding without scanning inputs.
     let strong: FxHashSet<&[u8]> = changed
         .iter()

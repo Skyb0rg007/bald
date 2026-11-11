@@ -369,7 +369,6 @@ fn resolve_input_paths(
     request: &LoadRequest<'_, '_>,
 ) -> Result<Vec<(PathBuf, bool, bool, bool)>> {
     let mut paths = Vec::with_capacity(request.inputs.len());
-    let mut frameworks = FxHashSet::default();
     for input in request.inputs {
         let path = match &input.kind {
             InputKind::File(path) => PathBuf::from(path.as_ref()),
@@ -382,9 +381,9 @@ fn resolve_input_paths(
                     .ok_or_else(|| anyhow::anyhow!("framework {name} not found"))?
             }
         };
-        if matches!(input.kind, InputKind::Framework(_)) && !frameworks.insert(path.clone()) {
-            continue;
-        }
+        // Preserve every argument position until dylib planning merges repeated
+        // install names and their options. Removing a repeated framework here
+        // shifts the indices of later needed/reexport/upward arguments.
         let whole = input.whole_archive || request.options.all_load;
         paths.push((path, whole, input.weak, input.lazy));
     }

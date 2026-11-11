@@ -30,6 +30,11 @@ pub fn ranks(
     positions
 }
 
+/// GNU's replacement point ignores members claimed only to inspect a COMMON.
+pub fn ordinary_position(claimed: &[bald_lto_resolution::ClaimedFile<'_>]) -> usize {
+    claimed.iter().find(|file| !file.probed).map_or(usize::MAX, |file| file.position.index)
+}
+
 pub enum Inputs<'link> {
     Physical { position: usize, inputs: std::vec::IntoIter<RawInput<'link>> },
     Indexed(std::vec::IntoIter<(usize, RawInput<'link>)>),

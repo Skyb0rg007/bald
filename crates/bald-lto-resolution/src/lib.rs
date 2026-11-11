@@ -20,10 +20,9 @@ pub const RANK_WEAK: u8 = 1;
 pub const RANK_COMMON: u8 = 2;
 pub const RANK_STRONG: u8 = 3;
 
-/// GNU's default-version definition also owns the plain linker name.
-pub fn lookup_name(name: &[u8], lld: bool) -> &[u8] {
-    if !lld
-        && name.contains(&b'@')
+/// A default-version definition also owns the plain linker name.
+pub fn lookup_name(name: &[u8], _lld: bool) -> &[u8] {
+    if name.contains(&b'@')
         && let Some(at) = name.windows(2).position(|pair| pair == b"@@")
     {
         &name[..at]
@@ -114,6 +113,13 @@ impl<'a> NativeSymbols<'a> {
     /// Whether loaded native inputs already settled this name before codegen.
     pub fn defines(&self, name: &[u8], keep_commons: bool) -> bool {
         self.definitions.get(name).is_some_and(|definition| keep_commons || definition.rank != RANK_COMMON)
+    }
+
+    /// Native COMMON names still eligible for a GNU shared-library rescan.
+    pub fn common_definitions(&self) -> impl Iterator<Item = &'a [u8]> {
+        self.definitions
+            .iter()
+            .filter_map(|(&name, definition)| (definition.rank == RANK_COMMON && !definition.local).then_some(name))
     }
 
     pub fn record_object(
@@ -461,6 +467,9 @@ fn settle(
             && native.dynamic_commons.contains(name)
         {
             Winner::Dynamic
+        } else if claimed[claim].probed {
+            // Inspection alone never introduces the member's optional definitions.
+            Winner::Native
         } else {
             Winner::Ir(claim, index)
         };
@@ -572,6 +581,9 @@ pub fn build_resolutions(
     let winners = settle(claimed, native, options)?;
     let mut visibility = FxHashMap::default();
     for (claim, file) in claimed.iter().enumerate() {
+        if file.probed {
+            continue;
+        }
         for (index, symbol) in file.symbols.iter().enumerate() {
             if !options.lld
                 && (options.allow_multiple_definitions || options.duplicate_warnings.is_some())

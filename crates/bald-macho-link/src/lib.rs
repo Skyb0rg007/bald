@@ -152,6 +152,7 @@ pub fn link<'link>(
             icf: opts.icf,
             flat_namespace: opts.flat_namespace,
             dead_strip: opts.dead_strip,
+            dead_strip_dylibs: opts.dead_strip_dylibs,
             undefined_dynamic: opts.undefined_dynamic,
             dynamic_lookup: opts.dynamic_lookup,
             loader_exports: opts.loader_exports,

@@ -106,7 +106,13 @@ pub fn compile<'a>(
 fn native_resolutions(request: &Request<'_>, files: &[native::File<'_>], probe: bool) -> Result<Vec<Vec<u8>>> {
     let mut result = vec![vec![]; files.len()];
     native::plan(
-        if probe { 2 } else { 1 },
+        if probe {
+            2
+        } else if request.settings[0] & request_data::NATIVE_PREVAILING != 0 {
+            3
+        } else {
+            1
+        },
         files,
         &request.lists[1],
         &request.lists[2],

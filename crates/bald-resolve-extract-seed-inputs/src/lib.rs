@@ -323,6 +323,13 @@ pub fn collect_summary_seed<'link, 'table, R>(
         if meta.flags & GsymMeta::REGISTER_REFERENCE != 0 {
             continue;
         }
+        if meta.flags & GsymMeta::DEFAULT_VERSION != 0
+            && let Some(at) = symbol.name().windows(2).position(|pair| pair == b"@@")
+            && let Some(target) = lazy.entry_by_name(name_hash_keys, &symbol.name()[..at])
+        {
+            let state = if matches!(symbol, LazySym::Def(_)) { Definition::Weak } else { Definition::Real };
+            define(lazy, file_index, target, state, seed);
+        }
         if has_wrap
             && let LazySym::StrongUndef(name) = *symbol
             && let Some(renamed) = rename(name)

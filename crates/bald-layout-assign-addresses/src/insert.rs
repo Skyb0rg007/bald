@@ -62,7 +62,7 @@ pub(super) fn assign(
         input.script_plans,
         placements,
     )?;
-    // Backwards RELRO packing must not move a leading body ALIGN past the
+    // Backwards RELRO packing must not move any body ALIGN past the
     // packed end. Keep the ELF alignment unchanged outside that projection.
     let packing_alignments: Vec<_> = input
         .script_plans
@@ -83,9 +83,9 @@ pub(super) fn assign(
                     bald_layout_script_types::ScriptItem::Align(n) if n.is_power_of_two() && *n <= input.page => {
                         alignment = alignment.max(*n);
                     }
-                    bald_layout_script_types::ScriptItem::Symbol { .. }
-                    | bald_layout_script_types::ScriptItem::Fill { .. } => {}
-                    _ => break,
+                    bald_layout_script_types::ScriptItem::Align(_)
+                    | bald_layout_script_types::ScriptItem::SetDot { .. } => break,
+                    _ => {}
                 }
             }
             (alignment > outputs[plan.out_sec].align).then_some((plan.out_sec, outputs[plan.out_sec].align, alignment))

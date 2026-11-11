@@ -64,3 +64,24 @@ fn freebsd_output_format_brands_the_image() {
     let args = LinkArgs { common: &parsed.common, elf: &elf };
     assert_eq!(super::osabi(&args, &[], &[], &[], &[]), 9);
 }
+
+#[test]
+fn compact_lld_pages_override_explicit_sizes_without_changing_gnu() {
+    use bald_args_elf::Magic;
+    let std::ops::ControlFlow::Continue(mut parsed) = bald_args::parse(["input.o"].into_iter()).unwrap() else {
+        panic!("expected arguments")
+    };
+    parsed.elf.layout.max_page_size = Some(65536);
+    parsed.elf.linking.z_flags.common_page_size = Some(16384);
+    for lld in [false, true] {
+        parsed.elf.linking.ld_lld = lld;
+        for magic in [Magic::Normal, Magic::NMagic, Magic::OMagic] {
+            parsed.elf.layout.magic = magic;
+            let args = LinkArgs { common: &parsed.common, elf: &parsed.elf };
+            assert_eq!(
+                super::max_page_size(&args, Arch::Arm, false),
+                if lld && magic != Magic::Normal { 1 } else { 65536 }
+            );
+        }
+    }
+}

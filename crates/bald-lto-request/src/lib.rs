@@ -19,6 +19,8 @@ pub const EMIT_IMPORTS: u32 = 128;
 pub const NATIVE: u32 = 256;
 /// The native interposable list denotes linker-redefined symbols.
 pub const LINKER_REDEFINED: u32 = 65536;
+/// Selected native definitions prevail over weak IR definitions.
+pub const NATIVE_PREVAILING: u32 = 262144;
 /// Each task's optimized bitcode, or assembly, instead of its object.
 pub const EMIT_LLVM: u32 = 512;
 pub const EMIT_ASM: u32 = 1024;
@@ -76,6 +78,7 @@ pub fn encode(config: &Config<'_>, modules: &[Module<'_>]) -> Result<Vec<u8>> {
                 | STAGE_WASM_TEMPS
                 | CS_PROFILE_GENERATE
                 | PRESERVE_RELOCATION_MODEL
+                | NATIVE_PREVAILING
                 | LINKER_REDEFINED)
             == 0,
         "invalid LTO flags"

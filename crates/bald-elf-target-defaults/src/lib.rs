@@ -2,6 +2,16 @@
 #![forbid(clippy::pub_use)]
 use bald_args_elf::LinkArgs;
 use bald_elf_types::Arch;
+/// Compact LLD images use byte-sized pages, including linker-script constants.
+pub fn max_page_size(args: &LinkArgs<'_, '_>, arch: Arch, bare: bool) -> u64 {
+    if args.elf.linking.ld_lld && args.elf.layout.magic != bald_args_elf::Magic::Normal {
+        return 1;
+    }
+    args.elf.layout.max_page_size.unwrap_or_else(|| {
+        (if bare && arch.is_arm() { 4096 } else { arch.default_max_page_size() })
+            .max(args.elf.linking.z_flags.common_page_size.filter(|_| !args.elf.linking.ld_lld).unwrap_or(0))
+    })
+}
 /// PT_INTERP: an explicit path, no path after `--no-dynamic-linker`, or the
 /// target's glibc loader inferred as GCC does, rather than GNU ld's defaults.
 pub fn dynamic_linker<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32) -> &'a str {

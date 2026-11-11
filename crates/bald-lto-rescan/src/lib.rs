@@ -1,5 +1,6 @@
 //! Weak references from already extracted native members on GNU's plugin rescan.
 pub mod groups;
+pub mod reload;
 use bald_input_types::{LazySym, RawInput};
 use rustc_hash::{FxHashMap, FxHashSet};
 

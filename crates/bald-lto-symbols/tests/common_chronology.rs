@@ -4,7 +4,7 @@ use bald_input_types::{LazySym, RawInput};
 use bald_lto_abi::{CommonProvider, LDPK_COMMON, LDPK_WEAKDEF, PluginSym};
 use bald_lto_comdat::Place;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, Winner};
-use bald_lto_symbols::initial_bindings::{prepare_commons, preserve_definitions};
+use bald_lto_symbols::initial_bindings::{prepare_commons, preserve_definitions, preserve_definitions_at};
 
 fn image(weak: bool) -> Vec<u8> {
     let mut bytes = vec![0u8; 352];
@@ -127,4 +127,20 @@ fn hidden_ir_weak_replaces_common_inheriting_earlier_shared_bss() {
             if visibility == 0 { None } else { Some(&Winner::Ir(0, 0)) }
         );
     }
+}
+
+#[test]
+fn group_rescan_common_uses_its_load_rank_after_a_weak_dso() {
+    let storage = LinkStorage::new();
+    let data = image(true);
+    let dso = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &data, false).unwrap();
+    let inputs = [RawInput::Dso(Box::new(dso))];
+    let mut claimed = [claim(LDPK_COMMON, 0)];
+    claimed[0].position.extracted = 1;
+    let mut native = NativeSymbols::default();
+    native.dynamic.insert(b"f");
+    prepare_commons(&claimed, &mut native);
+    preserve_definitions_at(&inputs, &[1], Some(&[1, 0]), &claimed, &mut native);
+    assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Dynamic));
+    assert!(matches!(&native.common_bindings[0].provider, CommonProvider::Dynamic { .. }));
 }

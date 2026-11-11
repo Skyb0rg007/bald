@@ -65,3 +65,31 @@ fn a_probed_members_strong_definition_does_not_displace_a_loaded_weak_ir_one() {
     assert!(matches!(result.values[0].1[0], LDPR_PREVAILING_DEF | LDPR_PREVAILING_DEF_IRONLY), "{:?}", result.values);
     assert_eq!(result.values[1].1[1], LDPR_PREEMPTED_IR);
 }
+
+#[test]
+fn hidden_common_inspection_does_not_hide_the_loaded_symbol() {
+    let mut files = claimed();
+    files[0].symbols = vec![symbol("s0", LDPK_COMMON)];
+    files[1].symbols[0].visibility = 2;
+    let mut native = NativeSymbols::default();
+    native.dynamic_commons.insert(b"s0");
+    let result = build_resolutions(&files, &native, options()).unwrap();
+    assert!(!result.visibility.contains_key(b"s0".as_slice()));
+    assert_eq!(result.values[0].1[0], bald_lto_abi::LDPR_RESOLVED_DYN);
+    assert_eq!(result.values[1].1[0], bald_lto_abi::LDPR_RESOLVED_DYN);
+}
+
+#[test]
+fn inspection_does_not_supply_optional_definitions_but_ordinary_demand_does() {
+    let mut files = claimed();
+    files[1].symbols.push(symbol("optional", LDPK_DEF));
+    let mut native = NativeSymbols::default();
+    native.record(LazySym::Common(b"s0"), "native.o", Place::at(1), true);
+    let result = build_resolutions(&files, &native, options()).unwrap();
+    assert_eq!(result.values[1].1[2], bald_lto_abi::LDPR_PREEMPTED_REG);
+    assert!(!result.plugin_definitions.iter().any(|name| name == b"optional"));
+    files[1].probed = false;
+    let result = build_resolutions(&files, &native, options()).unwrap();
+    assert_eq!(result.values[1].1[2], LDPR_PREVAILING_DEF_IRONLY);
+    assert!(result.plugin_definitions.iter().any(|name| name == b"optional"));
+}

@@ -19,6 +19,7 @@ pub struct Input<'ctx, 'a> {
     /// The TLS block's alignment (log2), when the output has TLS data.
     pub tls_alignment: Option<u32>,
     pub live_globals: &'ctx [(usize, usize)],
+    pub data: &'ctx [Ref],
     pub code_offsets: &'ctx bald_wasm_compress::compress::locations::Locations,
     pub exports: BTreeMap<String, (usize, usize)>,
     pub synthetic_wrapper_ids: &'ctx hashbrown::HashMap<&'static str, u32>,
@@ -57,6 +58,7 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
         tls_size,
         tls_alignment,
         live_globals,
+        data,
         code_offsets,
         exports,
         wrapper_ids,
@@ -198,7 +200,12 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
         + usize::from(want_ctors && asked)
         + usize::from(data_relocs_id.is_some())
         + usize::from(opts.export_all && (global_relocs_id.is_some() || init_memory_id.is_some()));
-    let order = export_order::ExportOrder::new(opts, objects, active, ordered_exports > 1);
+    let mut order = export_order::ExportOrder::new(opts, objects, active, ordered_exports > 1);
+    if exports.iter().any(|(name, &(oi, _))| {
+        objects[oi].name == "<linker-defined symbols>" && (name.starts_with("__start_") || name.starts_with("__stop_"))
+    }) {
+        order.section_order(data.iter().map(|&(oi, di)| objects[oi].data_names[di]));
+    }
     let symbol_rank = |r: Ref| order.rank(bald_wasm_wrap::wrap::output_name(opts, objects[r.0].symbols[r.1].name));
     let mut exports: Vec<_> = exports.into_iter().collect();
     exports.sort_by_key(|&(_, r)| symbol_rank(r));

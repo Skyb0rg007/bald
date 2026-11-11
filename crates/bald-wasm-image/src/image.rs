@@ -299,6 +299,7 @@ pub fn image(input: Image<'_, '_>) -> Result<Linked> {
         tls_alignment: (data.iter().any(|&(oi, di)| objects[oi].data[di].tls)).then_some(tls_alignment),
         live_globals: &live_globals,
         code_offsets: &code_offsets,
+        data: &data,
         exports,
         wrapper_ids: &wrapper_ids,
         synthetic_wrapper_ids: &synthetic_wrapper_ids,

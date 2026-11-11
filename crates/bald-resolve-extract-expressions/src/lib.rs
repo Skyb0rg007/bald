@@ -83,6 +83,40 @@ fn observations<'a, 'link, T: ExtractionInput<'link>>(
     (refs, defs)
 }
 
+/// DEFINED may observe a conditional shared definition only when actual input
+/// demand already retains the library. Guard mentions never create that demand.
+pub fn retain_defined_libraries<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    plan: Option<&Plan>,
+    live: &mut [bool],
+    mut needed: impl FnMut(&[usize], &[bool]) -> Vec<bool>,
+) {
+    let Some(plan) = plan.filter(|plan| !plan.lld) else { return };
+    let mut names = Vec::new();
+    for guard in plan
+        .reads
+        .iter()
+        .chain(plan.provides.iter().flat_map(|value| &value.reads))
+        .filter_map(|read| read.guard.as_deref())
+    {
+        guard.symbol_refs(&mut names);
+    }
+    if names.is_empty() {
+        return;
+    }
+    let libraries: Vec<_> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(index, file)| {
+            let ExtractionView::Dso(dso) = file.extraction_view() else { return None };
+            (dso.as_needed && names.iter().any(|name| dso.definition(name).is_some())).then_some(index)
+        })
+        .collect();
+    for (library, kept) in libraries.iter().copied().zip(needed(&libraries, live)) {
+        live[library] = kept;
+    }
+}
+
 fn lld_catalog_mentions<'link, T: ExtractionInput<'link>>(
     files: &[T],
     wanted: &FxHashSet<&[u8]>,
@@ -172,7 +206,14 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
             guard.symbol_refs(&mut names);
             wanted.extend(names);
         }
-        let eager = bald_resolve_extract_types::eager_inputs(files);
+        let mut eager = bald_resolve_extract_types::eager_inputs(files);
+        if !plan.lld {
+            for (index, file) in files.iter().enumerate() {
+                if matches!(file.extraction_view(), ExtractionView::Dso(dso) if dso.as_needed) {
+                    eager[index] = false;
+                }
+            }
+        }
         let (_, defs) = observations(files, Some(&eager), &wanted, plan.lld);
         current.reads.retain(|read| read_enabled(read, &defs));
     }
@@ -277,6 +318,38 @@ pub fn expand<'link, T: ExtractionInput<'link>>(
         }
     }
     anyhow::bail!("linker script expressions keep changing which symbols they read")
+}
+
+/// Install immediate GNU script assignments at their input boundary; later
+/// assignments remain shadow observations until their command is reached.
+pub fn seed_definitions<'link, 'table>(
+    keys: &bald_input_name::NameHashKeys,
+    lazy: &'table bald_resolve_lazy_table::LazyTable,
+    seeds: &mut [bald_resolve_extract_seed_inputs::FileSeed<'link, 'table>],
+    definitions: &[(Vec<u8>, usize, bool)],
+    values: &[Provide],
+    mut shadow: impl FnMut(usize, usize),
+) -> bool {
+    let deferred = deferred_assignments(values);
+    let mut conditional = false;
+    for (name, position, provide) in definitions {
+        let Some(target) = lazy.entry_by_name(keys, name.as_slice()) else { continue };
+        conditional |= *provide || *position != 0;
+        if *provide || deferred.contains(&(name.as_slice(), *position)) {
+            continue;
+        }
+        if *position <= target.as_match(lazy).member.index() {
+            if let Some(seed) = seeds.get_mut(*position) {
+                seed.definitions.push(bald_resolve_extract_seed_inputs::DefinitionSeed::new(
+                    target.as_match(lazy),
+                    bald_resolve_lazy_table::Definition::Real,
+                ));
+            }
+        } else if *position < seeds.len() {
+            shadow(target.key(), *position);
+        }
+    }
+    conditional
 }
 
 /// Add expression references to the same per-input queue as ordinary

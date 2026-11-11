@@ -101,3 +101,26 @@ fn script_description_cannot_adopt_a_preserved_comdat_member() {
     assert_eq!(out.by_name[b"records".as_slice()], ordinary);
     assert_eq!(out.get_script_sec(b"records", SHF_ALLOC, SHT_PROGBITS, 0), ordinary);
 }
+
+#[test]
+fn empty_bss_input_retains_its_storage_after_no_op_alignment() {
+    use bald_elf_types::SHT_NOBITS;
+    for nonalloc in [false, true] {
+        let script = bald_script_parse::parse_linking_for(
+            &format!("SECTIONS {{ .bss {} : {{ *(.bss) . = ALIGN(4); }} }}", if nonalloc { "(INFO)" } else { "" }),
+            None,
+            false,
+            true,
+        )
+        .unwrap()
+        .sections
+        .unwrap();
+        let mut out = OutSecs::default();
+        let bss = out.get_script_sec(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS, 0);
+        out.secs[bss].inputs.add_ordinary();
+        bald_layout_script_types::update_output_size(&plan(bss), &mut out.secs[bss], 0, &[], false, &script, 0);
+        assert_eq!(out.secs[bss].size, 0);
+        assert_eq!(out.secs[bss].flags, SHF_WRITE | if nonalloc { 0 } else { SHF_ALLOC });
+        assert_eq!(out.secs[bss].sh_type, if nonalloc { SHT_PROGBITS } else { SHT_NOBITS });
+    }
+}

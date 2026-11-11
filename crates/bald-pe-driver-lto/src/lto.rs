@@ -625,6 +625,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             compilation.compile_selected(
                 &worker,
                 bald_llvm_lto_types::NativeSymbols {
+                    native_prevailing: false,
                     definitions: &native.into_iter().collect::<Vec<_>>(),
                     visible: &self.visible.iter().cloned().collect::<Vec<_>>(),
                     interposable: &self.wrap.visible,

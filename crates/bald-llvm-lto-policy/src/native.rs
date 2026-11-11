@@ -37,7 +37,7 @@ pub fn plan(
     force_multiple: bool,
     mut emit: impl FnMut(u32, usize, &[u8]),
 ) -> Result<()> {
-    ensure!(mode <= 2, "invalid native LTO policy mode");
+    ensure!(mode <= 3, "invalid native LTO policy mode");
     let native: BTreeSet<_> = native.iter().copied().collect();
     if mode == 0 {
         let mut groups = BTreeMap::new();
@@ -125,8 +125,11 @@ pub fn plan(
             .enumerate()
             .map(|(j, symbol)| {
                 let winner = winners.get(symbol.name.as_ref());
-                let prevailing = !symbol.undefined() && winner == Some(&(i, j));
                 let in_native = native.contains(symbol.name.as_ref());
+                // Mach-O selects native weak winners before invoking LLVM. This
+                // also covers weak IR aliases emitted as strong private externs.
+                let prevailing =
+                    !symbol.undefined() && winner == Some(&(i, j)) && !(mode == 3 && symbol.weak() && in_native);
                 let selected_group = symbol.comdat >= 0 && file.groups[symbol.comdat as usize].flags & 6 == 4;
                 let visible = probe
                     || visible.contains(symbol.name.as_ref())

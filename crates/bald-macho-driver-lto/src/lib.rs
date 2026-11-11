@@ -204,6 +204,7 @@ pub fn run_lto<'link>(
                 Some(worker) => compilation.compile_adapter(
                     worker,
                     bald_llvm_lto_types::NativeSymbols {
+                        native_prevailing: true,
                         linker_redefined: false,
                         definitions: &native.into_iter().collect::<Vec<_>>(),
                         visible: &visible,

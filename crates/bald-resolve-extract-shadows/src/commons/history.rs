@@ -134,7 +134,7 @@ impl History {
                         let local = symbol.st_other & 3 != 0;
                         let definition =
                             symbol.binding() == bald_elf_types::STB_WEAK && !symbol.is_undef() && !symbol.is_common();
-                        if definition || local {
+                        if definition || local || symbol.is_common() {
                             let meta = metadata.get(index);
                             let event = if definition {
                                 Some(Event::Weak(local))
@@ -150,7 +150,7 @@ impl History {
                 ExtractionView::Summary { syms, meta, lazy, .. } => {
                     for (index, symbol) in syms.iter().enumerate() {
                         let local = meta.get(index).is_some_and(|m| m.flags & GsymMeta::LOCAL_REFERENCE != 0);
-                        if matches!(symbol, LazySym::Def(_)) || local {
+                        if matches!(symbol, LazySym::Def(_) | LazySym::Common(_)) || local {
                             let event = match symbol {
                                 LazySym::Def(_) => Some(Event::Weak(local)),
                                 LazySym::Common(_) => None,
@@ -276,7 +276,7 @@ impl History {
         providers: &FxHashMap<usize, Provider>,
         extra: &FxHashMap<usize, Vec<Provider>>,
     ) -> bool {
-        let eligible = |provider: &Provider| !provider.conditional;
+        let eligible = |_: &Provider| true;
         let _ = self.bound(key, visit, eligible, (order, providers, extra));
         self.0
             .as_ref()
@@ -322,6 +322,7 @@ impl Replay {
                 Event::Shared(provider)
                     if !local
                         && eligible(&provider)
+                        && (!provider.conditional || matches!(binding, Binding::Common))
                         && matches!(binding, Binding::Undefined | Binding::Common | Binding::Reopened) =>
                 {
                     binding = Binding::Shared

@@ -86,6 +86,7 @@ pub fn build_load_segments(
             );
             if one_segment {
                 let after_bss = gnu_insert.is_some()
+                    && !bald_layout_insert_contract::empty_marker(gnu_insert, &outsecs[i])
                     && !outsecs[i].is_nobits()
                     && segments.last().is_some_and(|segment| {
                         let previous = &outsecs[order[segment.last]];
@@ -105,6 +106,7 @@ pub fn build_load_segments(
             let after_bss = segments.last().is_some_and(|seg| {
                 let prev = &outsecs[order[seg.last].index()];
                 prev.is_nobits()
+                    && !bald_layout_insert_contract::empty_marker(gnu_insert, &outsecs[i])
                     && prev.flags & SHF_TLS == 0
                     && !outsecs[i].is_nobits()
                     && !(gnu_insert.is_some()

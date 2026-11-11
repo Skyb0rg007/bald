@@ -168,6 +168,29 @@ impl<'a> ExtractionCache<'a> {
         imports: &[coff_archive::ShortImport],
         native: impl Fn(&[u8]) -> bool,
     ) {
+        // Optional includes have already run against the selected IR symbols.
+        // Codegen can satisfy their ordinary callers itself, so an archive's
+        // original IR member need not be extracted again. Do not let replay
+        // of the optional include pull a competing member in that restart.
+        // Keep unresolved requests for default libraries discovered later.
+        if !self.optional_roots.is_empty() {
+            let mut pending: rustc_hash::FxHashSet<&[u8]> = self.optional_roots.iter().map(Vec::as_slice).collect();
+            for object in objects.iter().filter(|object| !native(object.data)) {
+                for symbol in &object.symbols {
+                    if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                        && (symbol.section_number != IMAGE_SYM_UNDEFINED || symbol.value != 0)
+                    {
+                        pending.remove(object.symbol_name(symbol));
+                    }
+                }
+                if pending.is_empty() {
+                    break;
+                }
+            }
+            let unresolved: Vec<_> =
+                self.optional_roots.iter().filter(|name| pending.contains(name.as_slice())).cloned().collect();
+            self.optional_roots = unresolved;
+        }
         // This join runs only after successful codegen. Speculative parses
         // never match an Arc in the extractor's actual ordered result.
         let selected: rustc_hash::FxHashSet<_> =
@@ -464,5 +487,33 @@ mod tests {
         assert!(symbols.exports);
         assert_eq!(symbols.undefined, [names.lookup(b"root").unwrap()]);
         assert!(names.lookup(b"late").is_none(), "an export is not ordinary archive demand");
+    }
+
+    #[test]
+    fn codegen_restart_does_not_replay_optional_includes_satisfied_by_selected_ir() {
+        let metadata = ModuleMetadata {
+            adapter_symbols_ordered: false,
+            triple: b"x86_64-pc-windows-msvc".to_vec(),
+            linker_options: Vec::new(),
+            symbols: vec![
+                (b"plugin_name".to_vec(), 0x1900),
+                (b"weak_plugin".to_vec(), 0x1b00),
+                (b"common_plugin".to_vec(), 0x1a00),
+                (b"future_plugin".to_vec(), 0x400),
+            ],
+        };
+        let bytes = summary(0x8664, &metadata).unwrap();
+        let object = Arc::new(coff::CoffObject::parse("selected-bitcode.obj", &bytes).unwrap());
+        let mut cache = ExtractionCache {
+            optional_roots: ["plugin_name", "weak_plugin", "common_plugin", "future_plugin", "absent_plugin"]
+                .into_iter()
+                .map(|name| name.as_bytes().to_vec())
+                .collect(),
+            ..Default::default()
+        };
+        cache.reset_after_lto(&[object], &[], |_| false);
+        assert_eq!(cache.optional_roots, [b"future_plugin".to_vec(), b"absent_plugin".to_vec()]);
+        cache.reset();
+        assert_eq!(cache.optional_roots, [b"future_plugin".to_vec(), b"absent_plugin".to_vec()]);
     }
 }

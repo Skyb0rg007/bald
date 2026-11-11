@@ -28,6 +28,10 @@ pub fn plan(
         .iter()
         .any(|library| library.reexport_parent.is_some())
         .then(|| Vec::<(usize, bool)>::with_capacity(dylibs.len()));
+    let mut canonical = ranks
+        .as_ref()
+        .filter(|_| input_uses.iter().any(|library| library.weak))
+        .map(|_| Vec::with_capacity(dylibs.len()));
     let mut kept_count = 0;
     for index in 0..dylibs.len() {
         let input_use = input_uses.get(index).copied().unwrap_or_default();
@@ -35,6 +39,9 @@ pub fn plan(
         match seen.entry(dylibs[index].install_name.clone()) {
             std::collections::hash_map::Entry::Vacant(slot) => {
                 slot.insert(uses.len());
+                if let Some(canonical) = &mut canonical {
+                    canonical.push(uses.len());
+                }
                 uses.push(input_use);
                 if let Some(ranks) = &mut ranks {
                     ranks.push(rank);
@@ -57,6 +64,9 @@ pub fn plan(
                 kept.upward |= input_use.upward;
                 kept.autolinked &= input_use.autolinked;
                 let into = *slot.get();
+                if let Some(canonical) = &mut canonical {
+                    canonical.push(into);
+                }
                 if let Some(ranks) = &mut ranks {
                     ranks[into] = ranks[into].min(rank);
                 }
@@ -66,6 +76,37 @@ pub fn plan(
         }
     }
     dylibs.truncate(kept_count);
+
+    if let Some(canonical) = canonical {
+        // A later weak occurrence also weakens its public reexports. Build the
+        // inheritance edges after duplicate options have been combined, using
+        // canonical indices even when either endpoint had repeated inputs.
+        // Only weak links with reexports allocate this graph; a queue visits each
+        // newly weak library and its outgoing edges once, including cycles.
+        let mut heads = vec![usize::MAX; uses.len()];
+        let mut edges = Vec::new();
+        for (index, input_use) in input_uses.iter().take(canonical.len()).enumerate() {
+            if let Some(parent) = input_use.reexport_parent.and_then(|parent| canonical.get(parent)) {
+                edges.push((canonical[index], heads[*parent]));
+                heads[*parent] = edges.len() - 1;
+            }
+        }
+        let mut queue: Vec<_> =
+            uses.iter().enumerate().filter_map(|(index, usage)| usage.weak.then_some(index)).collect();
+        let mut cursor = 0;
+        while cursor < queue.len() {
+            let mut edge = heads[queue[cursor]];
+            cursor += 1;
+            while edge != usize::MAX {
+                let (child, next) = edges[edge];
+                if !uses[child].weak {
+                    uses[child].weak = true;
+                    queue.push(child);
+                }
+                edge = next;
+            }
+        }
+    }
 
     let order = ranks.map(|ranks| {
         let mut order: Vec<_> = (0..dylibs.len()).collect();
@@ -304,6 +345,36 @@ mod tests {
                 assert_eq!(result.import_ordinal[&value].raw(), 1);
                 strip(&[0, 1], true, &mut result.dylibs, &mut result.uses, &mut result.import_ordinal);
                 assert_eq!(result.dylibs.len(), usize::from(requested.needed || requested.reexport));
+            }
+        }
+    }
+
+    #[test]
+    fn duplicate_parent_options_reach_reexports_without_weakening_other_libraries() {
+        for weak in [false, true] {
+            for reverse in [false, true] {
+                let dylib = |install: &str| MachoDylib { install_name: install.into(), ..Default::default() };
+                let weak_use = DylibUse { weak, ..Default::default() };
+                let parent_uses =
+                    if reverse { [weak_use, DylibUse::default()] } else { [DylibUse::default(), weak_use] };
+                let inherited =
+                    |parent| DylibUse { autolinked: true, reexport_parent: Some(parent), ..Default::default() };
+                let mut names = NameTable::default();
+                let result = plan(
+                    vec![
+                        dylib("/ui"),
+                        dylib("/other"),
+                        dylib("/ui"),
+                        dylib("/render"),
+                        dylib("/deep"),
+                        dylib("/render"),
+                    ],
+                    &[parent_uses[0], DylibUse::default(), parent_uses[1], inherited(0), inherited(3), inherited(2)],
+                    (&[], &[]),
+                    &mut names,
+                );
+                assert_eq!(result.dylibs.len(), 4);
+                assert_eq!(result.uses.iter().map(|usage| usage.weak).collect::<Vec<_>>(), [weak, false, weak, weak]);
             }
         }
     }

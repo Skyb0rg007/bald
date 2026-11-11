@@ -142,6 +142,8 @@ pub struct IrFacts {
     pub weak_undefined: Vec<Vec<u8>>,
     /// Shared providers settle original IR hints, but not new regular ELF demand.
     pub shared_definitions: Vec<Vec<u8>>,
+    /// GNU reload skips an explicit DSO already named by an earlier DT_NEEDED.
+    pub reload_undefined: Vec<(Vec<u8>, String)>,
 }
 impl IrFacts {
     pub const EMPTY: Self = Self {
@@ -151,6 +153,7 @@ impl IrFacts {
         plugin_definitions: Vec::new(),
         weak_undefined: Vec::new(),
         shared_definitions: Vec::new(),
+        reload_undefined: Vec::new(),
     };
 }
 

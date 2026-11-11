@@ -10,6 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub fn preserve_definitions<'link: 'names, 'names>(
     inputs: &[RawInput<'link>],
     positions: &[usize],
+    ranks: Option<&[usize]>,
     claimed: &[ClaimedFile<'_>],
     native: &mut NativeSymbols<'names>,
 ) {
@@ -19,7 +20,7 @@ pub fn preserve_definitions<'link: 'names, 'names>(
         .enumerate()
         .filter_map(|(index, input)| match input {
             RawInput::Dso(dso) if !dso.defs.is_empty() && (dso.as_needed || chronology) => {
-                Some((positions[index], &**dso))
+                Some((ranks.map_or(positions[index], |ranks| ranks[positions[index]]), &**dso))
             }
             RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
         })
@@ -28,13 +29,17 @@ pub fn preserve_definitions<'link: 'names, 'names>(
         return;
     }
     if !libraries.iter().any(|(_, dso)| dso.as_needed) {
-        settle(&libraries, claimed, native);
+        settle(&libraries, claimed, native, ranks);
         return;
     }
     let mut retained = FxHashSet::default();
     for (file, symbol) in claimed
         .iter()
-        .flat_map(|file| file.symbols.iter().map(move |symbol| (file.position.index, symbol)))
+        .flat_map(|file| {
+            file.symbols
+                .iter()
+                .map(move |symbol| (ranks.map_or(file.position.index, |ranks| ranks[file.position.index]), symbol))
+        })
         .filter(|(_, symbol)| {
             matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) && !matches!(symbol.visibility, 1 | 2)
         })
@@ -66,7 +71,7 @@ pub fn preserve_definitions<'link: 'names, 'names>(
         }
         native.dynamic.extend(retained);
     }
-    settle(&libraries, claimed, native);
+    settle(&libraries, claimed, native, ranks);
 }
 
 /// Prime only names already present in the retained DSO table, before the
@@ -110,6 +115,7 @@ fn settle<'link: 'names, 'names>(
     libraries: &[(usize, &SharedObject<'link>)],
     claimed: &[ClaimedFile<'_>],
     native: &mut NativeSymbols<'names>,
+    ranks: Option<&[usize]>,
 ) {
     let histories = std::mem::take(&mut native.common_history);
     if histories.is_empty() {
@@ -121,13 +127,16 @@ fn settle<'link: 'names, 'names>(
         .map(|(name, definitions)| {
             let mut rows = Vec::with_capacity(definitions.len() + 2);
             for definition in definitions {
-                if definition.rank == RANK_STRONG || definition.local || definition.position.extracted != 0 {
+                if definition.rank == RANK_STRONG
+                    || definition.local
+                    || ranks.is_none() && definition.position.extracted != 0
+                {
                     ignored.insert(name);
                 }
                 let source = Source::Native(definition.file.as_ptr() as usize);
                 let event =
                     if definition.rank == RANK_COMMON { Event::Common(source, 0) } else { Event::Weak(source, false) };
-                rows.push((definition.position.index, event));
+                rows.push((ranks.map_or(definition.position.index, |ranks| ranks[definition.position.index]), event));
             }
             (name, rows)
         })
@@ -144,16 +153,22 @@ fn settle<'link: 'names, 'names>(
                                 .is_some_and(|symbol| dso.enlarges_common(symbol) && !dso.displaces_common(symbol))
                         })))
                 || symbol.has_comdat
-                || file.position.extracted != 0
+                || ranks.is_none() && file.position.extracted != 0
                 || symbol.kind == LDPK_DEF
             {
                 ignored.insert(name);
             }
             let source = Source::Ir(claim, index);
             if symbol.kind == LDPK_COMMON {
-                rows.push((file.position.index, Event::Common(source, symbol.size)));
+                rows.push((
+                    ranks.map_or(file.position.index, |ranks| ranks[file.position.index]),
+                    Event::Common(source, symbol.size),
+                ));
             } else if symbol.kind == LDPK_WEAKDEF {
-                rows.push((file.position.index, Event::Weak(source, symbol.visibility != 0)));
+                rows.push((
+                    ranks.map_or(file.position.index, |ranks| ranks[file.position.index]),
+                    Event::Weak(source, symbol.visibility != 0),
+                ));
             }
         }
     }
@@ -224,7 +239,7 @@ fn replay(name: &[u8], rows: &[(usize, Event)], libraries: &[(usize, &SharedObje
                 // Otherwise leave copy-site and enlargement policy to native replay.
                 if dso.enlarges_common(symbol) && !dso.displaces_common(symbol) {
                     State::CopyCommon(source, size)
-                } else if !dso.displaces_common(symbol) {
+                } else if !dso.displaces_common(symbol) && !(symbol.weak && matches!(source, Source::Ir(..))) {
                     return None;
                 } else {
                     state

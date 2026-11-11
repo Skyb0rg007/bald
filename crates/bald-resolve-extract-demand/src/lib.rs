@@ -915,6 +915,19 @@ fn scan_object(
         };
         hits.push((slot, kind));
     };
+    if object.versioned_globals {
+        for index in first_global..object.symbols.len() {
+            if object.symbols[index].is_undef() || object.symbols[index].is_common() {
+                continue;
+            }
+            let name = object.sym_name(&object.symbols[index]);
+            if let Some(at) = name.windows(2).position(|pair| pair == b"@@")
+                && let Some(slot) = interest.names.find(name_confirm(name_hash_keys, &name[..at]), at)
+            {
+                note(index, slot);
+            }
+        }
+    }
     if metadata.len() >= globals {
         for (offset, meta) in metadata[..globals].iter().enumerate() {
             let raw = (meta.c, meta.len as usize);

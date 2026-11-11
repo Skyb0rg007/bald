@@ -405,9 +405,21 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     }
     // As in wasm-ld, __start_SEC and __stop_SEC keep no segment alive: they
     // bound the live segments named SEC, and with none they are undefined.
-    if let Some((queue, exports)) = retry
+    if let Some((mut queue, mut exports)) = retry
         && unbound_sections(&mut selection, &live_symbols, &live_data)
     {
+        // Optional exports no longer root collected bounds. Real input
+        // references are rediscovered while walking the retained code.
+        let collected_optional = |r: (usize, usize)| {
+            let symbol = &selection.objects[r.0].symbols[r.1];
+            r.0 == selection.synthetic_object
+                && symbol.undefined()
+                && opts.export_if_defined.iter().any(|name| name == symbol.name)
+                && !opts.exports.iter().any(|name| name == symbol.name)
+                && opts.entry.as_deref() != Some(symbol.name)
+        };
+        queue.retain(|&r| !collected_optional(r));
+        exports.retain(|_, r| !collected_optional(*r));
         selection.exports = exports;
         return walk(Prepared { selection, queue, opts, timer });
     }

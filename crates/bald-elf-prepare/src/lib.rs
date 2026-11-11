@@ -335,11 +335,12 @@ pub fn prepare_link_expanded<'link>(
         }
     };
     trace.emit();
-    let mut lto_definitions: Vec<&[u8]> = if provide_names.is_empty() {
-        Vec::new()
-    } else {
-        lto_objects.version_definitions().iter().copied().filter(|name| provide_names.contains(name)).collect()
-    };
+    let selected = lto_objects.ir().map_or(&[], |ir| ir.definitions.as_slice());
+    let mut lto_definitions = bald_elf_provide_facts::selected_lto_definitions(
+        input_context.storage(),
+        &provide_names,
+        (linking.ld_lld, selected, lto_objects.version_definitions()),
+    );
     if let Some(metadata) = &lto_objects.metadata {
         lld_symbol_names.complete(&metadata.insertion_symbols);
         lto_definitions.extend(

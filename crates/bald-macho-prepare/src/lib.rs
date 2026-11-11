@@ -55,6 +55,7 @@ pub struct PrepareOptions<'a> {
     pub icf: bald_macho_atoms::IcfMode,
     pub flat_namespace: bool,
     pub dead_strip: bool,
+    pub dead_strip_dylibs: bool,
     pub undefined_dynamic: bool,
     /// `-U`: names left for dyld to find by flat lookup.
     pub dynamic_lookup: &'a [String],
@@ -249,7 +250,7 @@ pub fn prepare<'link>(
         object_names: &object_names,
         demangle: opts.demangle,
         live: live.as_ref(),
-        track_resolved_imports: opts.dead_strip && !dylib_plan.dylibs.is_empty(),
+        track_resolved_imports: (opts.dead_strip || opts.dead_strip_dylibs) && !dylib_plan.dylibs.is_empty(),
         max_default_common_align: opts.max_default_common_align,
     })?;
     if !import_aliases.is_empty() {

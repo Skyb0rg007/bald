@@ -457,14 +457,14 @@ pub fn requires_replay<'link, T: ExtractionInput<'link>>(
     files: &[T],
     seeds: &[bald_resolve_extract_seed_inputs::FileSeed<'link, '_>],
     live: &[bool],
+    unordered: bool,
     scan: &mut Option<bald_resolve_extract_demand::DemandScan>,
 ) -> bool {
     seeds.iter().enumerate().any(|(index, seed)| {
         seed.as_needed
-            && seed
-                .queue
-                .iter()
-                .any(|entry| !entry.expression && !entry.after_provider && !entry.blocked && !live[entry.target()])
+            && seed.queue.iter().any(|entry| {
+                !entry.expression && !entry.after_provider && !entry.blocked && (!live[entry.target()] || unordered)
+            })
             && bald_resolve_extract_demand::as_needed_libraries_demanded_at_read(keys, files, index, live, scan)
     })
 }

@@ -133,9 +133,7 @@ impl Commons {
     }
     #[inline(never)]
     fn before_populated(&self, order: &ScanOrder, key: usize, visit: Visit) -> bool {
-        let eligible = |provider: &Provider| {
-            !provider.conditional && !self.local.contains(&key) && order.read(provider.file) <= visit
-        };
+        let eligible = |provider: &Provider| !self.local.contains(&key) && order.read(provider.file) <= visit;
         if let Some(bound) = self.history.bound(key, visit, eligible, (order, &self.definitions, &self.extra)) {
             return bound;
         }

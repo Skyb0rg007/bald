@@ -459,9 +459,14 @@ impl<'a> Image<'a> {
         if !(object.sections.iter()).any(|s| s.flags & bald_elf_types::SHF_ALLOC != 0) {
             return Ok(());
         }
-        let (mine, all) = (properties(object)?, properties(&self.elf)?);
-        if had != Some(notes(object)) && !merges_into(&mine, &all) {
-            return Err("changed GNU properties need a full link".into());
+        if had != Some(notes(object)) {
+            // The aggregate cannot undo an old contribution: replacing the
+            // only restrictive AND input can add bits, and dropping the
+            // only OR contributor can remove them. Only a new input can be
+            // checked by merging it into the aggregate we already have.
+            if had.is_some() || !merges_into(&properties(object)?, &properties(&self.elf)?) {
+                return Err("changed GNU properties need a full link".into());
+            }
         }
         let stack = object.find(b".note.GNU-stack").map(|i| object.sections[i]);
         let output = self.elf.segments.iter().find(|s| s.kind == 0x6474e551);

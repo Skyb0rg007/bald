@@ -103,6 +103,11 @@ pub fn hide_excluded(
                 if lld && global.name != file.global_name(file.first_global + local) {
                     continue;
                 }
+                // A script assignment has replaced this archive definition.
+                // Its export policy belongs to the new linker-owned symbol.
+                if lld && matches!(global.def, Definition::LinkerDefined) {
+                    continue;
+                }
                 // With --allow-multiple-definition, a rejected strong
                 // definition has no effect. Weak and COMMON declarations
                 // still constrain the merged symbol's visibility.
@@ -136,6 +141,12 @@ pub fn hide_excluded(
     }
     for name in lto_symbols {
         if let Some(id) = resolution.lookup_idx(name) {
+            if lld
+                && (matches!(resolution.globals[id.index()].def, Definition::LinkerDefined)
+                    || resolution.is_defsym_alias(id))
+            {
+                continue;
+            }
             // A claimed GNU name can be the lookup alias of its emitted @@ definition.
             // Follow the exact selected symbol record, never another matching basename.
             let canonical = match resolution.globals[id.index()].def {

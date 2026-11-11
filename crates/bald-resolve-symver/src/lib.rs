@@ -463,6 +463,14 @@ pub fn fold_versions<'link>(
                     }
                 }
                 if folds {
+                    if !lld_duplicates
+                        && alias.len() == at
+                        && let Some(StrongReference::File(file)) = global.strong_reference()
+                    {
+                        // Folding lookup identity must preserve a demand that
+                        // retained an intervening library before this default.
+                        positional_history.push(PositionalHistory::Demand { global: index, file });
+                    }
                     aliases.insert(index, canonical, globals, files);
                     let global = &mut globals[index.index()];
                     global.def = def;
