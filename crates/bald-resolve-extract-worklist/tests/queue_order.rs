@@ -1,7 +1,7 @@
 use bald_input_name::NameHashContext;
 use bald_input_types::{GsymMeta, LazySym, LoadedFile, MemberUnit};
 use bald_resolve_extract_queue::QueueEntry;
-use bald_resolve_extract_seeds::FileSeed;
+use bald_resolve_extract_seed_inputs::FileSeed;
 use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_extract_worklist::{HeldReferences, queue_file_seeds};

@@ -113,6 +113,7 @@ pub struct EmitInput<'a> {
 /// digest the signature's page hashes, so a caller can hash (and write the
 /// other pages) before completing them; see `complete_signature`.
 pub struct EmitOutput {
+    pub weak_exports: bool,
     /// The file up to its link-edit data.
     pub image: Vec<u8>,
     /// Zero padding in `image` a fresh output file leaves unwritten.
@@ -227,6 +228,7 @@ pub fn emit(
     early_output: Option<&std::fs::File>,
     phase: &mut dyn FnMut(&str),
 ) -> Result<EmitOutput> {
+    let weak_exports = input.symbols.weak_exports;
     let mut image = std::mem::take(&mut input.image.output);
     let page = 1usize << bald_macho_types::CS_PAGE_SIZE_LOG2;
     let split = (32 + input.config.sizeofcmds as usize).next_multiple_of(page).min(image.len());
@@ -285,7 +287,7 @@ pub fn emit(
     if let Some(linkedit_hashes) = linkedit_hashes {
         (early.get_or_insert(EarlyWrite { start: split, hashes: Vec::new() })).hashes.extend(linkedit_hashes);
     }
-    Ok(EmitOutput { image, holes, linkedit, linkedit_start, map, signature, early })
+    Ok(EmitOutput { weak_exports, image, holes, linkedit, linkedit_start, map, signature, early })
 }
 /// Everything `emit` does besides the early write, on the image's first
 /// `head.len()` bytes; the image is `image_len` long. Returns the link-edit

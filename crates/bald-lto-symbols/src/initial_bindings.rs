@@ -35,13 +35,23 @@ pub fn preserve_with_history<'link>(
     }
     // Combining IR moves surviving references to an earlier insertion point.
     // Do not let them retroactively retain a DSO passed before their demand.
-    // Backend-added calls are absent from `references` and keep their rescan.
+    // Backend-added calls may reopen only libraries in the eligible rescan.
     let mut original = None;
     let mut providers = Vec::new();
     let mut first_ir = None;
     for (index, input) in inputs.iter_mut().enumerate() {
         match input {
             RawInput::Dso(dso) if dso.as_needed => {
+                if let Some((positions, ranks, claimed)) = order {
+                    let rank = |position: usize| ranks.map_or(position, |ranks| ranks[position]);
+                    let first = first_ir.get_or_insert_with(|| {
+                        claimed.iter().map(|file| rank(file.position.index)).min().unwrap_or(usize::MAX)
+                    });
+                    if rank(positions[index]) < *first {
+                        dso.defs.clear();
+                        continue;
+                    }
+                }
                 let original = original.get_or_insert_with(|| references.iter().copied().collect::<FxHashSet<_>>());
                 let mut remove = |name: &[u8], _symbol: &bald_dynamic::DsoSym<'_>| {
                     if !original.contains(name) {

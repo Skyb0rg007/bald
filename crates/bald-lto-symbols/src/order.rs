@@ -106,10 +106,30 @@ pub fn suppress_native_groups<'link>(
     if prevailing.is_empty() {
         return Ok(());
     }
-    for (index, unit) in raw.iter_mut().enumerate() {
-        if generated.contains(&index) {
-            continue;
-        }
+    let (before, tail) = raw.split_at_mut(generated.start);
+    let (generated, after) = tail.split_at_mut(generated.end - generated.start);
+    // A prevailing IR name can disappear through internalization. Only inspect
+    // generated symbols when a late member actually competes for that name.
+    let emitted = std::cell::OnceCell::new();
+    let was_emitted = |name: &[u8]| {
+        let names: &FxHashSet<&[u8]> = emitted.get_or_init(|| {
+            generated
+                .iter()
+                .filter_map(|unit| match unit {
+                    RawInput::Object(object) => Some(object),
+                    RawInput::Member(_) | RawInput::Lto(_) | RawInput::Dso(_) => None,
+                })
+                .flat_map(|object| {
+                    object.symbols[object.first_global..]
+                        .iter()
+                        .filter(|symbol| !symbol.is_undef())
+                        .map(|symbol| object.sym_name(symbol))
+                })
+                .collect()
+        });
+        names.contains(name)
+    };
+    for unit in before.iter_mut().chain(after) {
         let (name, bytes, versioned) = match unit {
             RawInput::Object(object) => (object.name, object.data, object.versioned_globals),
             RawInput::Member(member) => (
@@ -141,9 +161,15 @@ pub fn suppress_native_groups<'link>(
                     })
                     .is_some_and(|&kind| {
                         !late
-                            || binding == 2
-                            || binding == 10 && kind == bald_lto_abi::LDPK_WEAKDEF
-                            || allow_multiple && kind == bald_lto_abi::LDPK_DEF
+                            || (binding == 2
+                                || binding == 10 && kind == bald_lto_abi::LDPK_WEAKDEF
+                                || allow_multiple && kind == bald_lto_abi::LDPK_DEF)
+                                && (was_emitted(name)
+                                    || versioned
+                                        && name
+                                            .windows(2)
+                                            .position(|pair| pair == b"@@")
+                                            .is_some_and(|at| was_emitted(&name[..at])))
                     })
             },
             groups.filter(|_| late).map(|groups| |name: &[u8]| groups.ir_signature(storage.name_hash().keys(), name)),

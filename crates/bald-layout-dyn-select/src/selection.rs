@@ -104,7 +104,7 @@ fn collect_initial_demands<'link>(
         let global = &resolution.globals[global_index.index()];
         if let Definition::Dynamic { source, weak, .. } = global.def
             && source.dso().is_some()
-            && (!weak || lld && global.strong_reference() == Some(StrongReference::Forced))
+            && !weak
         {
             if order.positional {
                 let position = match global.strong_reference() {
@@ -142,7 +142,8 @@ fn collect_initial_demands<'link>(
     }
     for &global_index in naked_dynamic_imports {
         let global = &resolution.globals[global_index.index()];
-        if lld && global.strong_reference().is_none() {
+        if lld && (global.strong_reference().is_none() || matches!(global.def, Definition::Dynamic { weak: true, .. }))
+        {
             continue;
         }
         // Ignoring regular undefined references may have downgraded a

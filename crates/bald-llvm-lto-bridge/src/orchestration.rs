@@ -56,12 +56,26 @@ pub fn compile<'a>(
                     objects.push((i, bytes));
                 }
             }
-            let probes: Vec<_> = objects.iter().map(|(module, bytes)| Probe { module: *module, bytes }).collect();
+            let probes: Vec<_> = objects
+                .iter()
+                .map(|(module, bytes)| Probe {
+                    module: *module,
+                    bytes,
+                    groups: &inputs.files[*module].groups,
+                    preserved: Default::default(),
+                })
+                .collect();
             let chosen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| selector(&probes)))
                 .map_err(|_| anyhow::anyhow!("COMDAT selector panicked"))??;
             // Selectors return only keys from the supplied probes. Check the module
             // coordinate before handing decisions back to LLVM.
             ensure!(chosen.iter().all(|(i, _)| *i < modules.len()), "invalid COMDAT selection module");
+            let kept: Vec<_> = probes
+                .iter()
+                .flat_map(|probe| probe.preserved.take().into_iter().map(|name| (probe.module, name)))
+                .collect();
+            drop(probes);
+            inputs.preserve(&kept)?;
             rejected.extend(chosen);
         }
         if !rejected.is_empty() {

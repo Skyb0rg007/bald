@@ -196,7 +196,7 @@ impl<'tracking> Chosen<'tracking> {
         lazy: &bald_resolve_lazy_table::LazyTable,
         roots: &[bald_script_name::Name],
         rename: &R,
-        seeds: &[bald_resolve_extract_seeds::FileSeed<'_, '_>],
+        seeds: &[bald_resolve_extract_seed_inputs::FileSeed<'_, '_>],
         groups: &std::cell::OnceCell<bald_resolve_group_passes::tracking::GroupTracking<'tracking>>,
     ) -> Self
     where

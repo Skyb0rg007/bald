@@ -59,7 +59,6 @@ pub fn retained(
             .is_some_and(|global| matches!(global.strong_ref, Some(StrongReference::File(_) | StrongReference::Forced)))
     }));
     for dso in retained.iter().map(|id| &dsos[id.index()]).chain(dependencies) {
-        work.extend(edges.keys().copied().filter(|name| dso.defs.contains_key(*name)));
         work.extend(dso.refs.iter().filter_map(|reference| {
             (reference.kind != bald_dynamic::DsoRefKind::Needed
                 && !reference.versioned

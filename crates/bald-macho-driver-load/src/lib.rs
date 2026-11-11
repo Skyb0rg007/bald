@@ -204,6 +204,7 @@ pub fn load<'link>(
     lto_strong_references.sort_unstable();
     Ok(LoadedInputs {
         lto_hidden_definitions: state.lto_hidden_definitions,
+        lto_facts: state.lto_facts,
         lto_references: state.lto_references,
         paths: paths.into_iter().map(|(path, _, _, _)| path).collect(),
         duplicate_archives,

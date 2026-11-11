@@ -146,17 +146,22 @@ pub fn imports(
         .into_iter()
         .map(|(name, spelling)| ImportState {
             name: spelling,
-            ordinal: link.import_ordinal.get(&name).map_or_else(
-                || {
-                    if slots.names.contains(&name) {
-                        i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
-                    } else {
-                        0
-                    }
-                },
-                |ordinal| ordinal.raw(),
-            ),
+            ordinal: if link.globals.contains_key(&name) {
+                0
+            } else {
+                link.import_ordinal.get(&name).map_or_else(
+                    || {
+                        if slots.names.contains(&name) {
+                            i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP)
+                        } else {
+                            0
+                        }
+                    },
+                    |ordinal| ordinal.raw(),
+                )
+            },
             weak: link.weak_imports.contains(&name),
+            weak_definition: !link.globals.contains_key(&name) && link.weak_dylib_imports.contains(&name),
             stub: slots.stub.get(&name).copied(),
             got: slots.got.get(&name).copied(),
             tlv: slots.tlv.get(&name).copied(),

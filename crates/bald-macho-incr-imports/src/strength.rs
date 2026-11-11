@@ -16,6 +16,9 @@ pub fn update(
     let mut changes = Vec::new();
     for (&index, &(delta, strong_delta)) in deltas {
         let import = state.import_at(index);
+        if import.ordinal == 0 {
+            continue;
+        }
         let users = i64::from(state.import_users(index)) + delta;
         if delta < 0 && users <= 0 {
             return Err(format!("nothing uses {} any more, which the image imports", import.name));

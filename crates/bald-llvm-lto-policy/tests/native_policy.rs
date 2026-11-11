@@ -164,3 +164,17 @@ fn coff_kept_comdat_definition_beats_ordinary_weak_in_both_orders() {
         }
     }
 }
+
+#[test]
+fn selected_coff_groups_survive_without_preserving_unrelated_definitions() {
+    let files = [File {
+        groups: vec![group(b"chosen", 4), group(b"ordinary", 0)],
+        symbols: vec![
+            symbol(b"chosen", 18, 0, 0),
+            symbol(b"associate", 16, 0, 0),
+            symbol(b"ordinary", 18, 0, 1),
+            symbol(b"unrelated", 16, 0, -1),
+        ],
+    }];
+    assert_eq!(resolutions(&files, false, &[], &[], &[]).unwrap(), [vec![7, 7, 5, 5]]);
+}

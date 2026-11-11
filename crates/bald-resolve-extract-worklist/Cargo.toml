@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
 rustc-hash.workspace = true
 bald-pool-topology = { path = "../bald-pool-topology" }
 bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }

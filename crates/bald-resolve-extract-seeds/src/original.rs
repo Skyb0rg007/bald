@@ -1,6 +1,6 @@
 //! Keep settled IR binding history after replacing the IR with native code.
-use crate::FileSeed;
 use bald_input_name::NameHashKeys;
+use bald_resolve_extract_seed_inputs::FileSeed;
 use bald_resolve_lazy_table::LazyTable;
 use rustc_hash::FxHashMap;
 

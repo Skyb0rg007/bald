@@ -1,7 +1,7 @@
 //! Activate complete shared definitions once eager inputs prove a DSO needed.
-use super::FileSeed;
 use bald_input_name::NameHashKeys;
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
+use bald_resolve_extract_seed_inputs::FileSeed;
 use bald_resolve_extract_types::ExtractionInput;
 pub fn eager<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,

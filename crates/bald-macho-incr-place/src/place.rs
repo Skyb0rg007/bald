@@ -121,6 +121,7 @@ pub fn prepare(
     required: &(dyn Fn(&str) -> bool + Sync),
     visibility: (Option<&[BytePattern]>, Option<&[BytePattern]>),
 ) -> Result<Mini, Refusal> {
+    crate::lto::check(state, changed, &parsed, removed).map_err(Refusal::from)?;
     let mut objects = parsed;
     if objects.iter().any(|object| object.cputype != arch.cputype() || object.has_indirect_symbols) {
         return fail("a changed object has a different architecture or indirect aliases");

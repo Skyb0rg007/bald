@@ -53,8 +53,10 @@ pub struct Extraction {
 }
 
 pub fn record(slot: &mut Option<Box<crate::CliScriptOrder>>, script: &crate::ImplicitScript) {
-    let assigns = script.assignments.iter().chain(script.sections.iter().flat_map(crate::provide::assignments));
-    if script.assignments.is_empty() && script.sections.is_none() && script.externs.is_empty() {
+    let mut assigns =
+        script.assignments.iter().chain(script.sections.iter().flat_map(crate::provide::assignments)).peekable();
+    // ASSERT-only programs have no opening-time definitions or directives.
+    if assigns.peek().is_none() && script.externs.is_empty() {
         return;
     }
     let records = slot.get_or_insert_default().opening.get_or_insert_default();

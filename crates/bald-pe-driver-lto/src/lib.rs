@@ -4,10 +4,8 @@ use bald_input_load::{InputContext, mmap_input};
 use std::sync::Arc;
 
 pub type ParsedCoff<'a> = Arc<coff::CoffObject<'a>>;
-pub mod comdat;
 pub mod lto;
 pub mod roots;
-pub mod weak;
 
 /// The bitcode in a fat LTO object's `.llvm.lto` section, as LLVM's
 /// IRObjectFile::findBitcodeInMemBuffer finds it.

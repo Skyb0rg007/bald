@@ -12086,6 +12086,7 @@ dependencies = [
  "bald-pe-command-symbols",
  "bald-pe-export-request",
  "bald-pe-lto-policy",
+ "bald-pe-lto-selection",
  "bald-pe-lto-support",
  "bald-pe-write-types",
  "bald-rayon",
@@ -13542,6 +13543,20 @@ dependencies = [
  "bald-coff-archive",
  "bald-coff-types",
  "bald-pe-comdat",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-pe-lto-selection"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-coff",
+ "bald-coff-types",
+ "bald-llvm-lto-bridge",
+ "bald-pe-comdat",
+ "bald-pe-lto-policy",
+ "bald-pe-lto-support",
  "rustc-hash",
 ]
 
@@ -15145,6 +15160,7 @@ dependencies = [
  "bald-resolve-extract-expressions",
  "bald-resolve-extract-members",
  "bald-resolve-extract-queue",
+ "bald-resolve-extract-seed-inputs",
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
@@ -15169,6 +15185,7 @@ dependencies = [
  "bald-input-types",
  "bald-rayon",
  "bald-resolve-extract-queue",
+ "bald-resolve-extract-seed-inputs",
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
@@ -15232,6 +15249,7 @@ dependencies = [
  "bald-input-types",
  "bald-resolve-extract-globs",
  "bald-resolve-extract-queue",
+ "bald-resolve-extract-seed-inputs",
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-types",
  "bald-resolve-extract-wrap",
@@ -15266,6 +15284,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-extract-chosen",
  "bald-resolve-extract-queue",
+ "bald-resolve-extract-seed-inputs",
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
@@ -15284,6 +15303,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-resolve-extract-seed-inputs"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-input-name",
+ "bald-input-types",
+ "bald-performance-policy",
+ "bald-rayon",
+ "bald-resolve-extract-queue",
+ "bald-resolve-extract-shadows",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-providers",
+ "bald-resolve-lazy-table",
+ "bald-resolve-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-resolve-extract-seeds"
 version = "1.0.0"
 dependencies = [
@@ -15299,6 +15338,7 @@ dependencies = [
  "bald-resolve-demand-state",
  "bald-resolve-extract-demand",
  "bald-resolve-extract-queue",
+ "bald-resolve-extract-seed-inputs",
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-providers",
@@ -15365,6 +15405,7 @@ dependencies = [
  "bald-resolve-extract-demand",
  "bald-resolve-extract-drain",
  "bald-resolve-extract-queue",
+ "bald-resolve-extract-seed-inputs",
  "bald-resolve-extract-seeds",
  "bald-resolve-extract-shadows",
  "bald-resolve-extract-types",

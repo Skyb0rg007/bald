@@ -1,5 +1,6 @@
-//! Resolve generated selection objects before LLVM performs cross-module optimization.
-use anyhow::Result;
+//! Resolve real IR COMDATs against native inputs before LLVM optimizes them.
+pub mod weak;
+use anyhow::{Result, bail};
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_CLASS_STATIC, IMAGE_SYM_CLASS_WEAK_EXTERNAL, SymbolId};
 use bald_llvm_lto_bridge::Probe;
@@ -10,16 +11,34 @@ use std::collections::VecDeque;
 #[derive(Default)]
 pub struct Selection {
     pub strong: bald_pe_lto_policy::Selection,
-    pub weak: crate::weak::Selection,
+    pub weak: weak::Selection,
     pub native: FxHashMap<usize, VecDeque<Vec<Option<bool>>>>,
     pub mingw: bool,
     pub gnu_ld: bool,
     /// Duplicate COMDATs keep their first copy under FORCE:MULTIPLE.
     pub force_multiple: bool,
+    pub duplicate_weak: bool,
     pub duplicates: Vec<String>,
     pub directives: Vec<u8>,
 }
 impl Selection {
+    pub fn select_weak(
+        &mut self,
+        native: &[&CoffObject<'_>],
+        bindings: &bald_pe_lto_support::symbols::Bindings,
+        positions: &[usize],
+    ) -> Result<Vec<(usize, Vec<u8>)>> {
+        let rejected = self.weak.select(native, bindings, positions)?;
+        if self.duplicate_weak {
+            if !self.force_multiple
+                && let Some(first) = self.weak.duplicates.first()
+            {
+                bail!("{first}");
+            }
+            self.duplicates.extend(self.weak.duplicates.iter().cloned());
+        }
+        Ok(rejected)
+    }
     pub fn select(
         &mut self,
         native: &[&CoffObject<'_>],
@@ -28,7 +47,8 @@ impl Selection {
         weak: &bald_pe_lto_support::symbols::Bindings,
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.directives.clear();
-        let mut rejected = self.weak.select(native, weak, positions.0)?;
+        self.duplicates.clear();
+        let mut rejected = self.select_weak(native, weak, positions.0)?;
         let mut objects = native
             .iter()
             .map(|o| -> Result<_> {
@@ -78,8 +98,26 @@ impl Selection {
                 objects[index].take().unwrap()
             })
             .collect();
-        let roles = lto_roles(&objects, &inverse[native.len()..])?;
-        self.duplicates.clear();
+        let mut roles = lto_roles(&objects, &inverse[native.len()..])?;
+        // Probe codegen also invents .refptr and literal COMDATs. They have
+        // no IR group to reject or preserve, and the final codegen may emit
+        // a different set. Leave their native copies for final selection too.
+        let ir_groups: rustc_hash::FxHashSet<_> = probes.iter().flat_map(Probe::comdats).collect();
+        for row in &mut roles {
+            for role in row {
+                if matches!(role, Some(Comdat::Leader { key, .. }) if !ir_groups.contains(*key)) {
+                    *role = None;
+                }
+            }
+        }
+        let mut counts = FxHashMap::<&[u8], usize>::default();
+        for row in &roles {
+            for role in row {
+                if let Some(Comdat::Leader { key, .. }) = role {
+                    *counts.entry(key).or_default() += 1;
+                }
+            }
+        }
         let force = self.force_multiple.then_some(&mut self.duplicates);
         let mut warnings = Vec::new();
         let kept = if self.gnu_ld {
@@ -106,8 +144,14 @@ impl Selection {
         for (i, probe) in probes.iter().enumerate() {
             let index = inverse[native.len() + i];
             for (role, keep) in roles[index].iter().zip(&kept[index]) {
-                if !keep && let Some(Comdat::Leader { key, .. }) = role {
-                    rejected.push((probe.module, key.to_vec()));
+                if let Some(Comdat::Leader { key, .. }) = role {
+                    if !keep {
+                        rejected.push((probe.module, key.to_vec()));
+                    } else if counts.get(key).copied().unwrap_or_default() > 1 {
+                        // A selected copy must survive even when optimization
+                        // eliminates the local user that originally kept it.
+                        probe.preserve_comdat(key);
+                    }
                 }
             }
         }

@@ -77,7 +77,7 @@ pub fn prepare(claimed: &[ClaimedFile<'_>], native: &mut NativeSymbols<'_>) {
     }
     for symbol in claimed.iter().filter(|file| !file.probed && !file.excluded).flat_map(|file| &file.symbols) {
         if matches!(symbol.kind, LDPK_COMMON | LDPK_WEAKDEF)
-            && symbol.visibility == 0
+            && (symbol.visibility == 0 || symbol.kind == LDPK_WEAKDEF)
             && !symbol.has_comdat
             && let Some(&name) = native.dynamic.get(lookup_name(&symbol.name, false))
         {
@@ -93,7 +93,7 @@ enum Source {
 }
 #[derive(Clone, Copy)]
 enum Event {
-    Weak(Source),
+    Weak(Source, bool),
     Common(Source, u64),
     Shared(usize),
 }
@@ -102,6 +102,7 @@ enum State {
     Empty,
     Weak(Source),
     Common(Source, u64),
+    CopyCommon(Source, u64),
     Shared(usize),
 }
 
@@ -124,7 +125,8 @@ fn settle<'link: 'names, 'names>(
                     ignored.insert(name);
                 }
                 let source = Source::Native(definition.file.as_ptr() as usize);
-                let event = if definition.rank == RANK_COMMON { Event::Common(source, 0) } else { Event::Weak(source) };
+                let event =
+                    if definition.rank == RANK_COMMON { Event::Common(source, 0) } else { Event::Weak(source, false) };
                 rows.push((definition.position.index, event));
             }
             (name, rows)
@@ -135,7 +137,12 @@ fn settle<'link: 'names, 'names>(
             let name = lookup_name(&symbol.name, false);
             let Some(rows) = events.get_mut(name) else { continue };
             if file.excluded
-                || symbol.visibility != 0
+                || (symbol.visibility != 0
+                    && (symbol.kind != LDPK_WEAKDEF
+                        || !libraries.iter().any(|(_, dso)| {
+                            dso.definition(name)
+                                .is_some_and(|symbol| dso.enlarges_common(symbol) && !dso.displaces_common(symbol))
+                        })))
                 || symbol.has_comdat
                 || file.position.extracted != 0
                 || symbol.kind == LDPK_DEF
@@ -146,7 +153,7 @@ fn settle<'link: 'names, 'names>(
             if symbol.kind == LDPK_COMMON {
                 rows.push((file.position.index, Event::Common(source, symbol.size)));
             } else if symbol.kind == LDPK_WEAKDEF {
-                rows.push((file.position.index, Event::Weak(source)));
+                rows.push((file.position.index, Event::Weak(source, symbol.visibility != 0)));
             }
         }
     }
@@ -165,7 +172,7 @@ fn settle<'link: 'names, 'names>(
         rows.sort_by_key(|&(position, _)| position);
         let Some(state) = replay(name, &rows, libraries) else { continue };
         let (winner, provider) = match state {
-            State::Empty => continue,
+            State::Empty | State::CopyCommon(..) => continue,
             State::Common(source, _) => (winner(source), CommonProvider::Common),
             State::Weak(source) => (
                 winner(source),
@@ -194,23 +201,34 @@ fn replay(name: &[u8], rows: &[(usize, Event)], libraries: &[(usize, &SharedObje
     let mut state = State::Empty;
     for &(_, event) in rows {
         state = match (state, event) {
-            (State::Empty | State::Shared(_), Event::Weak(source)) => State::Weak(source),
-            (State::Weak(_), Event::Weak(_)) | (State::Common(..), Event::Weak(_)) => state,
+            (State::Empty | State::Shared(_), Event::Weak(source, _))
+            | (State::CopyCommon(..), Event::Weak(source, true)) => State::Weak(source),
+            (State::Weak(_), Event::Weak(..))
+            | (State::Common(..), Event::Weak(..))
+            | (State::CopyCommon(..), Event::Weak(_, false)) => state,
             (State::Common(source, size), Event::Common(next, next_size)) => {
                 let preferred =
                     matches!(next, Source::Ir(..)) && (matches!(source, Source::Native(_)) || next_size > size);
                 State::Common(if preferred { next } else { source }, size.max(next_size))
             }
             (State::Empty | State::Weak(_), Event::Common(source, size)) => State::Common(source, size),
-            (State::Shared(library), Event::Common(..)) => {
+            (State::CopyCommon(source, size), Event::Common(next, next_size)) => {
+                let preferred =
+                    matches!(next, Source::Ir(..)) && (matches!(source, Source::Native(_)) || next_size > size);
+                State::CopyCommon(if preferred { next } else { source }, size.max(next_size))
+            }
+            (State::Shared(library), Event::Common(source, size)) => {
                 let dso = libraries[library].1;
-                // A weak/BSS provider read before COMMON depends on native
-                // copy sites or storage enlargement. Keep the established
-                // native policy for those cases instead of guessing here.
-                if !dso.displaces_common(dso.definition(name)?) {
+                let symbol = dso.definition(name)?;
+                // A later hidden weak can replace storage inherited from BSS.
+                // Otherwise leave copy-site and enlargement policy to native replay.
+                if dso.enlarges_common(symbol) && !dso.displaces_common(symbol) {
+                    State::CopyCommon(source, size)
+                } else if !dso.displaces_common(symbol) {
                     return None;
+                } else {
+                    state
                 }
-                state
             }
             (State::Empty, Event::Shared(library)) => State::Shared(library),
             (State::Common(..), Event::Shared(library)) => {
@@ -224,7 +242,7 @@ fn replay(name: &[u8], rows: &[(usize, Event)], libraries: &[(usize, &SharedObje
                     state
                 }
             }
-            (State::Weak(_) | State::Shared(_), Event::Shared(_)) => state,
+            (State::Weak(_) | State::Shared(_) | State::CopyCommon(..), Event::Shared(_)) => state,
         };
     }
     Some(state)

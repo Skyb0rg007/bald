@@ -143,13 +143,16 @@ pub fn inject<'link>(
     inputs.storage.with_arena(|arena| {
         // Capture displaced DSO metadata before installing assignments. Walk only
         // the sparse assignment names, never the full global table.
-        for name in inputs
+        for (name, conditional) in inputs
             .defsyms
             .iter()
-            .map(|(name, _)| name.as_bytes())
-            .chain(inputs.aliases.iter().map(|(name, _)| name.as_bytes()))
-            .chain(inputs.script_symbols.iter().map(|(name, ..)| *name))
+            .map(|(name, _)| (name.as_bytes(), false))
+            .chain(inputs.aliases.iter().map(|(name, _)| (name.as_bytes(), false)))
+            .chain(inputs.script_symbols.iter().map(|(name, provide, _)| (*name, *provide)))
         {
+            if conditional && !inputs.lld && lookup_gidx(shards, name_hash_keys, name).is_none() {
+                continue;
+            }
             if let Some((provider, symbol)) =
                 inputs.dsos.iter().enumerate().find_map(|(i, dso)| dso.defs.get(name).map(|symbol| (i, symbol)))
             {
@@ -220,7 +223,7 @@ pub fn inject<'link>(
                 }
                 if lookup_gidx(shards, name_hash_keys, name).is_none()
                     && inputs.dsos.iter().chain(inputs.needed).any(|d| {
-                        d.defs.contains_key(name)
+                        inputs.lld && d.defs.contains_key(name)
                             || d.refs
                                 .iter()
                                 .any(|r| r.kind != bald_dynamic::DsoRefKind::Needed && !r.versioned && r.name == name)
@@ -427,9 +430,6 @@ pub fn inject<'link>(
             }
         };
         for dso in inputs.dsos.iter().chain(inputs.needed).filter(|_| !queried.is_empty()) {
-            for &name in queried.iter().filter(|&&name| dso.defs.contains_key(name)) {
-                remember(name);
-            }
             for reference in &dso.refs {
                 if reference.kind != bald_dynamic::DsoRefKind::Needed && queried.contains(reference.name) {
                     remember(reference.name);

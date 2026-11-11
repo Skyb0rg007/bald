@@ -147,6 +147,16 @@ pub fn retain_llvm_summary<'link>(
     retain_summary_flags(storage, keys, count, symbols, GsymMeta::PLUGIN_IR_SOURCE)
 }
 
+/// LLVM's local visibility prevents shared providers from satisfying IR names.
+pub fn retain_llvm_summary_flags<'link>(
+    storage: &'link LinkStorage,
+    keys: &NameHashKeys,
+    count: usize,
+    symbols: impl Iterator<Item = (LazySym<'link>, u32)>,
+) -> (&'link [LazySym<'link>], &'link [GsymMeta]) {
+    retain_summary_rows(storage, keys, count, symbols, GsymMeta::PLUGIN_IR_SOURCE)
+}
+
 /// LLVM bitcode's IR symbol table as an archive summary, as lld reads it to
 /// decide which bitcode members to extract. Bitcode without a table this
 /// reader understands yields `None`, so selection fails closed.
@@ -155,20 +165,23 @@ fn scan_bitcode_symbols<'link>(
     name_hash_keys: &NameHashKeys,
     data: &'link [u8],
 ) -> Option<(&'link [LazySym<'link>], &'link [GsymMeta])> {
-    let (symbols, dependencies) = bald_llvm_irsymtab::linker_symbols_with_dependencies(data)?;
+    let (symbols, dependencies) = bald_llvm_irsymtab::linker_symbols_with_visibility(data)?;
     if dependencies {
         storage.note_dependent_libraries();
     }
-    let summary = retain_llvm_summary(
+    let summary = retain_llvm_summary_flags(
         storage,
         name_hash_keys,
         symbols.len(),
-        symbols.into_iter().map(|(name, kind)| match kind {
-            SymbolKind::Defined => LazySym::StrongDef(name),
-            SymbolKind::WeakDefined => LazySym::Def(name),
-            SymbolKind::Common => LazySym::Common(name),
-            SymbolKind::Undefined => LazySym::StrongUndef(name),
-            SymbolKind::WeakUndefined => LazySym::WeakUndef(name),
+        symbols.into_iter().map(|((name, kind), visibility)| {
+            let symbol = match kind {
+                SymbolKind::Defined => LazySym::StrongDef(name),
+                SymbolKind::WeakDefined => LazySym::Def(name),
+                SymbolKind::Common => LazySym::Common(name),
+                SymbolKind::Undefined => LazySym::StrongUndef(name),
+                SymbolKind::WeakUndefined => LazySym::WeakUndef(name),
+            };
+            (symbol, if visibility != 0 { GsymMeta::LOCAL_REFERENCE } else { 0 })
         }),
     );
     Some(summary)

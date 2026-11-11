@@ -134,7 +134,11 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         for command in script.commands().iter() {
             match command {
                 Command::Assign(a) => assignment(a, &mut plan),
-                Command::Assert(e, _) => plan.reads.extend(read_expr(e, default_position, default_anchor)),
+                Command::Assert(e, _) => {
+                    if lld {
+                        plan.reads.extend(read_expr(e, default_position, default_anchor));
+                    }
+                }
                 Command::Output(section) => {
                     for e in section.addr.iter().chain(&section.align).chain(&section.at) {
                         plan.reads.extend(read_expr(e, default_position, default_anchor));

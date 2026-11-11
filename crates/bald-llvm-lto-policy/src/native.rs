@@ -127,7 +127,12 @@ pub fn plan(
                 let winner = winners.get(symbol.name.as_ref());
                 let prevailing = !symbol.undefined() && winner == Some(&(i, j));
                 let in_native = native.contains(symbol.name.as_ref());
-                let visible = probe || visible.contains(symbol.name.as_ref()) || symbol.flags & 8 != 0 || in_native;
+                let selected_group = symbol.comdat >= 0 && file.groups[symbol.comdat as usize].flags & 6 == 4;
+                let visible = probe
+                    || visible.contains(symbol.name.as_ref())
+                    || symbol.flags & 8 != 0
+                    || in_native
+                    || selected_group;
                 // The COFF selector only compared native contributions for groups
                 // whose leader collides. Unrelated associates remain interposable.
                 let collision = in_native

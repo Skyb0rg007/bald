@@ -895,7 +895,10 @@ fn scan_object(
     let mut note = |index: usize, slot: usize| {
         let symbol = &object.symbols[index];
         let kind = if symbol.is_undef() {
-            if symbol.binding() == STB_WEAK {
+            if symbol.st_other & 3 != 0 {
+                // This name already requires a regular provider at this read.
+                DemandKind::StrongDefinition
+            } else if symbol.binding() == STB_WEAK {
                 if !interest.names.track_weak {
                     return;
                 }

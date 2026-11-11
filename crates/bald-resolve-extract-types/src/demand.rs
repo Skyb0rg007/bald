@@ -23,6 +23,9 @@ pub fn summary_kind<const PLUGIN: bool>(
 ) -> Option<Kind> {
     use bald_input_types::{GsymMeta, LazySym};
     Some(match symbol {
+        LazySym::StrongUndef(_) | LazySym::WeakUndef(_) if flags & GsymMeta::LOCAL_REFERENCE != 0 => {
+            Kind::StrongDefinition
+        }
         LazySym::StrongUndef(_) if PLUGIN && (!mixed || flags & GsymMeta::PLUGIN_IR_SOURCE != 0) => {
             Kind::PluginReference
         }

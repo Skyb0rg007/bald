@@ -3,7 +3,7 @@ use bald_macho_ids::{AtomId, InputSymbolId};
 use bald_macho_incr_live::placement::{defines_external, slot};
 use bald_macho_incr_live::{atom_key, atom_symbols};
 use bald_macho_incr_refs::commons::allocated;
-use bald_macho_incr_state::{AtomState, IncrState, ObjectState, SectionState};
+use bald_macho_incr_state::{AtomState, GlobalState, IncrState, ObjectState, SectionState};
 use bald_macho_names::NameId;
 use bald_macho_patch_snapshot::record::{IncrementalSource, PatchSource};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -131,6 +131,48 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
                 .collect(),
         });
     }
+    // Codegen may remove an IR declaration while its source still determines
+    // the load command's strength. Keep those declarations on an immutable
+    // generated contribution, independently of native users of the same name.
+    if let Some(index) = objects.iter().position(|object| object.lto_generated) {
+        let object = &mut states[index];
+        for (name, weak) in &link.lto_facts.references {
+            let Some(id) = link.names.find(name) else { continue };
+            if link.globals.contains_key(&id) || !link.import_ordinal.contains_key(&id) {
+                continue;
+            }
+            let name = name_string(link, id);
+            if !object.refs.contains(&name) {
+                object.refs.push(name.clone());
+                object.dead_refs.push(name.clone());
+                if *weak {
+                    object.weak_refs.push(name.clone());
+                }
+            } else if !weak {
+                object.weak_refs.retain(|old| old != &name);
+            }
+        }
+        object.weak_refs.sort_unstable();
+        object.weak_refs.dedup();
+        object.dead_refs.sort_unstable();
+        object.dead_refs.dedup();
+    }
+    let mut globals = bald_macho_incr_refs::globals(source, link);
+    let mut indices: FxHashMap<_, _> = globals.iter().enumerate().map(|(i, global)| (global.name.clone(), i)).collect();
+    for (name, weak) in &link.lto_facts.definitions {
+        let name = String::from_utf8_lossy(name).into_owned();
+        if let Some(&index) = indices.get(&name) {
+            globals[index].flags |= GlobalState::LTO;
+        } else {
+            indices.insert(name.clone(), globals.len());
+            globals.push(GlobalState {
+                name,
+                addr: 0,
+                definer: None,
+                flags: GlobalState::LTO | if *weak { GlobalState::WEAK } else { 0 },
+            });
+        }
+    }
     // The stub and GOT tables are the linker's own: their used slots end
     // at the last one assigned.
     for (index, section) in link.sections.iter().enumerate() {
@@ -171,12 +213,13 @@ pub fn record(uuid: [u8; 16], source: &PatchSource<'_>) -> Option<IncrState> {
         .collect();
     Some(IncrState {
         optional_dylibs: link.optional_dylibs.clone(),
+        has_weak_exports: link.has_weak_exports,
         has_weak_dylib_exports: link.has_weak_dylib_exports,
         uuid,
         strings_used: 0,
         object_bytes: objects.iter().map(|object| object.data.len() as u64).sum(),
         sections,
-        globals: bald_macho_incr_refs::globals(source, link),
+        globals,
         imports: bald_macho_incr_refs::slots::imports(link, &objc),
         local_got: (link.imports.local_got.iter()).map(|(&name, &slot)| (name_string(link, name), slot)).collect(),
         local_symbol_slots: bald_macho_incr_refs::slots::record(link)?,

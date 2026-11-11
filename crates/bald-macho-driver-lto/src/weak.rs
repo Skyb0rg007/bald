@@ -12,6 +12,7 @@ pub fn select(
     session: &Session,
     ranks: Option<&FxHashMap<usize, usize>>,
     record_hidden: bool,
+    record_incremental: bool,
 ) -> Result<(NameSet, NameSet)> {
     let mut visible = FxHashSet::default();
     let order = state.input_order.as_ref();
@@ -32,6 +33,12 @@ pub fn select(
         let position = position(input.bytes());
         for (name, flags) in &input.metadata(session)?.symbols {
             let kind = flags & 0x700;
+            if record_incremental && matches!(kind, 0x100 | 0x200 | 0x300) {
+                state.lto_facts.definitions.push((name.to_vec(), kind == 0x300));
+            }
+            if record_incremental && matches!(kind, 0x400 | 0x500) {
+                state.lto_facts.references.push((name.to_vec(), kind == 0x500));
+            }
             if record_hidden && matches!(kind, 0x100 | 0x200 | 0x300) && flags & 0x3800 != 0x800 {
                 let hidden = flags & 0x3800 == 0x1000;
                 let entry = private_defs.entry(name.as_slice()).or_insert((kind, hidden));

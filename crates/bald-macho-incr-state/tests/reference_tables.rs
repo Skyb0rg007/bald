@@ -14,7 +14,16 @@ fn object(name: &str, refs: &[&str], weak: &[&str]) -> ObjectState {
     }
 }
 fn import(name: &str) -> ImportState {
-    ImportState { name: name.into(), ordinal: 1, weak: true, stub: Some(16), got: Some(32), tlv: None, objc: None }
+    ImportState {
+        name: name.into(),
+        ordinal: 1,
+        weak: true,
+        weak_definition: false,
+        stub: Some(16),
+        got: Some(32),
+        tlv: None,
+        objc: None,
+    }
 }
 #[test]
 fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
@@ -25,6 +34,7 @@ fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
         uuid: [9; 16],
         strings_used: 7,
         object_bytes: 4096,
+        has_weak_exports: false,
         has_weak_dylib_exports: false,
         sections: Vec::new(),
         globals: [("_z", 0), ("_a", 1), ("_é", u32::MAX)]
@@ -52,15 +62,15 @@ fn reference_runs_keep_legacy_bytes_order_duplicates_and_weak_flags() {
         ],
     };
     let encoded = state.encode();
-    // Preserve the independent BMOINC22 table oracle. Version 24 invalidates
-    // old import-declaration semantics, changing only this tag and checksum.
+    // Preserve the independent BMOINC22 table oracle. Version 25 invalidates
+    // caches missing LTO and loader-visible weak-definition facts, changing only this tag and checksum.
     let legacy = include_bytes!("legacy-state.bin");
     let end = legacy.len() - 16;
     assert_eq!(&legacy[..8], b"BMOINC22");
     assert_eq!(twox_hash::XxHash3_128::oneshot(&legacy[..end]).to_le_bytes(), legacy[end..]);
     assert!(StateView::parse(legacy).is_none(), "old import-reference state must be rejected");
     let mut expected = legacy.to_vec();
-    expected[..8].copy_from_slice(b"BMOINC24");
+    expected[..8].copy_from_slice(b"BMOINC25");
     let checksum = twox_hash::XxHash3_128::oneshot(&expected[..end]);
     expected[end..].copy_from_slice(&checksum.to_le_bytes());
     assert_eq!(encoded, expected);
@@ -89,6 +99,7 @@ fn dead_declarations_keep_strength_without_counting_as_live_users() {
         uuid: [1; 16],
         strings_used: 0,
         object_bytes: 0,
+        has_weak_exports: false,
         has_weak_dylib_exports: false,
         sections: Vec::new(),
         globals: Vec::new(),

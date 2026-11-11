@@ -53,8 +53,15 @@ pub fn linker_symbols(data: &[u8]) -> Option<Vec<Symbol<'_>>> {
 }
 /// Decode symbols and dependent-library presence in one bitstream traversal.
 pub fn linker_symbols_with_dependencies(data: &[u8]) -> Option<(Vec<Symbol<'_>>, bool)> {
+    linker_symbols_mapped(data, |symbol, _| symbol)
+}
+/// Decode ELF visibility alongside symbols without another bitstream traversal.
+pub fn linker_symbols_with_visibility(data: &[u8]) -> Option<(Vec<(Symbol<'_>, u8)>, bool)> {
+    linker_symbols_mapped(data, |symbol, visibility| (symbol, visibility))
+}
+fn linker_symbols_mapped<'a, T>(data: &'a [u8], map: impl FnMut(Symbol<'a>, u8) -> T) -> Option<(Vec<T>, bool)> {
     let tables = bitstream::extract(data).ok()?;
-    let symbols = read_symbols(tables.symbols, tables.strings, tables.modules).ok()??;
+    let symbols = read_symbols(tables.symbols, tables.strings, tables.modules, map).ok()??;
     let dependencies = range(tables.symbols, 68, tables.symbols, 8).ok()?;
     for entry in dependencies.as_chunks::<8>().0 {
         range(entry, 0, tables.strings, 1).ok()?;
@@ -146,7 +153,12 @@ pub fn archive_producer_major(data: &[u8]) -> Option<u32> {
 }
 
 /// A table for other modules than the file holds (`llvm-cat -b`) LLVM rebuilds.
-fn read_symbols<'a>(table: &[u8], strings: &'a [u8], n: usize) -> Result<Option<Vec<Symbol<'a>>>> {
+fn read_symbols<'a, T>(
+    table: &[u8],
+    strings: &'a [u8],
+    n: usize,
+    mut map: impl FnMut(Symbol<'a>, u8) -> T,
+) -> Result<Option<Vec<T>>> {
     if !has_symbol_layout(table) || word(table, 16)? != n {
         return Ok(None);
     }
@@ -168,7 +180,8 @@ fn read_symbols<'a>(table: &[u8], strings: &'a [u8], n: usize) -> Result<Option<
         } else {
             SymbolKind::Defined
         };
-        out.push((name, kind));
+        // storage::Symbol packs GlobalValue::VisibilityTypes in bits 0..2.
+        out.push(map((name, kind), (flags & 7) as u8));
     }
     Ok(Some(out))
 }

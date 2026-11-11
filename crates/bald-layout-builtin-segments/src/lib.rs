@@ -3,6 +3,7 @@ use bald_args_elf::Magic;
 use bald_arithmetic::{align_up_pow2 as align_up, checked_align_up_pow2 as checked_align_up};
 use bald_elf_types::{Arch, PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_control::{LayoutControl, SeparateCode};
+use bald_layout_insert_contract as insert_contract;
 use bald_layout_insert_contract::{DATA_START_ORDER, default_order, inserted_position};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
@@ -497,7 +498,11 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 *off += if control.ld_lld || alignment <= page { aligned - *vaddr } else { 0 };
                 *vaddr = aligned;
             }
-            let widest = order[seg.first..=seg.last].iter().map(|section| outsecs[*section].align).max().unwrap_or(1);
+            let widest = order[seg.first..=seg.last]
+                .iter()
+                .map(|section| insert_contract::packing_alignment(gnu_insert, &outsecs[*section]))
+                .max()
+                .unwrap_or(1);
             if magic == Magic::Normal && widest > page && !leads_headers {
                 *off += vaddr.wrapping_sub(*off) & (widest - 1);
             }
@@ -642,7 +647,8 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 if exact {
                     section.align = 1;
                 }
-                bald_layout_builtin_step::place(
+                let removed_label = insert_contract::empty_label(gnu_insert, section);
+                bald_layout_builtin_step::place_label(
                     bald_layout_builtin_step::Step {
                         section: &mut *section,
                         magic: if raw_lld || control.ld_lld && magic == Magic::NMagic { Magic::OMagic } else { magic },
@@ -659,6 +665,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                         tbss_cursor: &mut tbss_cursor,
                     },
                     session,
+                    removed_label,
                 )
                 .ok_or_else(|| {
                     bald_error::implementation::missing_message(format!(

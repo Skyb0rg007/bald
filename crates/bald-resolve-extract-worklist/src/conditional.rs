@@ -4,7 +4,7 @@ use bald_input_name::NameHashKeys;
 use bald_input_types::FileId;
 use bald_resolve_extract_demand::{DemandScan, as_needed_libraries_demanded};
 use bald_resolve_extract_queue::QueueEntry;
-use bald_resolve_extract_seeds::FileSeed;
+use bald_resolve_extract_seed_inputs::FileSeed;
 use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyReferrer};
 use bald_resolve_lazy_table::LazyTable;

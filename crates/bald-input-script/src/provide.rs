@@ -5,6 +5,7 @@ use anyhow::{Result, ensure};
 use bald_script_expr::{Assign, AssignId, Expr};
 use bald_script_linker_made::gnu_bound as bound;
 use bald_script_sections::{Command, SecCommand, Sections};
+use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Default)]
 pub struct Capture {
@@ -134,8 +135,12 @@ impl Capture {
             .chain(self.pending.into_iter().map(|(ordinal, source, fact)| (self.pending_base + ordinal, source, fact)))
             .collect();
         records.sort_unstable_by_key(|(ordinal, _, _)| *ordinal);
-        let mut records = records.into_iter().peekable();
         let sections = sections.ok_or_else(|| anyhow::anyhow!("positional providers have no script"))?;
+        let positions = sections.cli_defined.positions();
+        let mut by_source = BTreeMap::<_, VecDeque<_>>::new();
+        for (_, source, fact) in records {
+            by_source.entry((fact.name.clone(), positions.map(|_| source))).or_default().push_back(fact);
+        }
         let order = slot.get_or_insert_default();
         order.gnu_defaults.extend(self.defaults.into_iter().chain(self.pending_defaults.into_iter().map(
             |mut default| {
@@ -148,17 +153,17 @@ impl Capture {
         for (at, assign) in located_assignments(sections) {
             // Replay can move providers around explicit scripts and CLI writes.
             // Source coordinates distinguish earlier same-name declarations.
-            if records.peek().is_some_and(|&(_, source, ref fact)| {
-                assign.provide
-                    && assign.name.as_bytes() == fact.name
-                    && sections.cli_defined.positions().is_none_or(|positions| positions[at] == source)
-            }) {
-                let (_, _, mut record) = records.next().unwrap();
+            if assign.provide
+                && let Some(record) = by_source
+                    .get_mut(&(assign.name.as_bytes().to_vec(), positions.map(|positions| positions[at])))
+                    .and_then(VecDeque::pop_front)
+            {
+                let mut record = record;
                 record.assignment = assign.id;
                 output.push(record);
             }
         }
-        ensure!(records.next().is_none(), "positional provider missing from final script");
+        ensure!(by_source.values().all(VecDeque::is_empty), "positional provider missing from final script");
         Ok(())
     }
 }

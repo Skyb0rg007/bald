@@ -9,6 +9,8 @@ pub struct Bindings {
     pub weak_winners: FxHashMap<Vec<u8>, usize>,
     pub strong: FxHashSet<Vec<u8>>,
     pub strong_positions: FxHashMap<Vec<u8>, usize>,
+    /// First real IR definition of a native weak name, before combined codegen.
+    pub definition_positions: FxHashMap<Vec<u8>, usize>,
 }
 /// Collect original IR strength before codegen turns interposable probe
 /// definitions into COFF weak externals with private fallback COMDATs.
@@ -24,10 +26,18 @@ pub fn bindings<'a>(
         weak_winners: FxHashMap::default(),
         strong: FxHashSet::default(),
         strong_positions: FxHashMap::default(),
+        definition_positions: FxHashMap::default(),
     };
     for (index, (module, &position)) in modules.iter().zip(positions).enumerate() {
         let mut weak = FxHashSet::default();
         for (name, flags) in &module.symbols {
+            if native_weak.contains(name.as_slice()) && matches!(flags & 0x700, 0x100 | 0x200 | 0x300) {
+                result
+                    .definition_positions
+                    .entry(name.clone())
+                    .and_modify(|old| *old = (*old).min(position))
+                    .or_insert(position);
+            }
             if !native_weak.is_empty()
                 && native_weak.contains(name.as_slice())
                 && (flags & 0x700 == 0x100 || flags & 0x700 == 0x300 && flags & 0x4000 != 0)

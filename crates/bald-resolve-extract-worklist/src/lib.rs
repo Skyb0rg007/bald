@@ -7,7 +7,7 @@ use bald_input_types::FileId;
 use bald_performance_policy::extraction::PRODUCTION as EXTRACTION;
 use bald_resolve_extract_chosen::{Chosen, DrainOrder};
 use bald_resolve_extract_queue::{Cause, QueueEntry, ReadDefinition};
-use bald_resolve_extract_seeds::FileSeed;
+use bald_resolve_extract_seed_inputs::FileSeed;
 use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::WhyReferrer;
 use bald_resolve_lazy_table::{Definition, LazyTable};
@@ -160,9 +160,7 @@ pub fn seed_command_line<'link>(
     }
 }
 
-/// Drop command-line roots that an input defines. The drain extracts for
-/// every queued plain reference, so a root needs a provider only if no
-/// input defines its name, as for an object's references. An --as-needed
+/// Drop command-line roots settled before their archive is read. An --as-needed
 /// library's definition counts once an object's reference needs it before
 /// the archive (GNU ld); the root alone does not make it needed.
 pub fn drop_defined_command_line_seeds(
@@ -185,6 +183,8 @@ pub fn drop_defined_command_line_seeds(
             .filter(|(file, entry)| {
                 !file_seeds[*file].dso
                     && candidates.contains(&entry.entry.key())
+                    && (lazy.order().is_lld()
+                        || roots.iter().any(|root| root.entry.key() == entry.entry.key() && *file <= root.target()))
                     && shadows.needed_by_object(entry, *file, lazy.order())
             })
             .map(|(_, entry)| entry.entry.key())

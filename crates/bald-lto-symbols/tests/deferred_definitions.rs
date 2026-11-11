@@ -164,6 +164,23 @@ fn first_ir_insertion_keeps_libraries_eligible_for_later_ir_references() {
 }
 
 #[test]
+fn discarded_libraries_before_ir_cannot_answer_later_native_only_names() {
+    let storage = LinkStorage::new();
+    let plain = image(false);
+    for (conditional, same_group) in [(true, false), (true, true), (false, false)] {
+        let library = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &plain, conditional).unwrap();
+        let mut inputs = [RawInput::Dso(Box::new(library))];
+        let mut unrelated = claim(LDPK_DEF);
+        unrelated.position = Place::at(2);
+        unrelated.symbols[0].name = b"unrelated".to_vec();
+        let ranks = if same_group { [0, 1, 1] } else { [0, 1, 2] };
+        preserve_at(&mut inputs, &[], Some((&[1], Some(&ranks), &[unrelated])));
+        let RawInput::Dso(library) = &inputs[0] else { panic!("not DSO") };
+        assert_eq!(library.defs.contains_key(b"f".as_slice()), !conditional || same_group);
+    }
+}
+
+#[test]
 fn late_retention_and_weak_ir_do_not_restore_displaced_default_aliases() {
     let storage = LinkStorage::new();
     let versioned = image(true);

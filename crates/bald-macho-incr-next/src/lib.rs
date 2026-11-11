@@ -183,6 +183,7 @@ pub fn next_state(
         .collect();
     IncrState {
         optional_dylibs: state.optional_dylibs().collect(),
+        has_weak_exports: state.has_weak_exports,
         has_weak_dylib_exports: state.has_weak_dylib_exports,
         uuid,
         strings_used,
@@ -317,6 +318,7 @@ fn imports_after(
                     .and_then(|name| mini.import_ordinal.get(&name))
                     .map_or(import.ordinal, |ordinal| ordinal.raw()),
                 weak: import.weak,
+                weak_definition: import.weak_definition,
                 stub: slot.and_then(|slot| slot.stub).or(import.stub),
                 got: slot.and_then(|slot| slot.got).or(import.got),
                 tlv: slot.and_then(|slot| slot.tlv).or(import.tlv),
@@ -336,6 +338,7 @@ fn imports_after(
             name: String::from_utf8_lossy(name).into_owned(),
             ordinal,
             weak,
+            weak_definition: false,
             stub: gain.stub,
             got: gain.got,
             tlv: gain.tlv,
@@ -351,6 +354,7 @@ fn imports_after(
         }
         imports.push(bald_macho_incr_state::ImportState {
             name: spelled,
+            weak_definition: false,
             ordinal: mini.import_ordinal.get(&name).map_or(0, |ordinal| ordinal.raw()),
             weak: if mini.imports.names.contains(&name) {
                 mini.weak_imports.contains(&name)

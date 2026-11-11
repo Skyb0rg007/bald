@@ -4,6 +4,30 @@ use bald_elf_types::Arch;
 use bald_script_sections::{Command, Sections};
 use std::ops::Range;
 
+/// GNU discards empty input-only descriptions while keeping their labels.
+#[inline]
+pub fn empty_label(sc: Option<&Sections>, section: &bald_layout_merge_types::OutputSection) -> bool {
+    section.size == 0
+        && sc
+            .filter(|sc| !sc.lld)
+            .and_then(|sc| section.script_index().and_then(|command| sc.commands()[command].output()))
+            .is_some_and(|output| {
+                output.addr.is_none()
+                    && output.region.is_none()
+                    && output.at.is_none()
+                    && output.lma_region.is_none()
+                    && output
+                        .body
+                        .iter()
+                        .all(|item| matches!(item, bald_script_sections::SecCommand::Input(spec) if !spec.keep))
+            })
+}
+
+#[inline]
+pub fn packing_alignment(sc: Option<&Sections>, section: &bald_layout_merge_types::OutputSection) -> u64 {
+    if empty_label(sc, section) { 1 } else { section.align }
+}
+
 // Missing and self-owned anchors are rare; keep their lookup off the hot loop.
 #[cold]
 #[inline(never)]

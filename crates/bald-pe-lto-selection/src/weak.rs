@@ -8,6 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Default)]
 pub struct Selection {
     losers: FxHashMap<usize, Vec<(usize, usize)>>,
+    pub duplicates: Vec<String>,
 }
 impl Selection {
     pub fn apply(&mut self, object: &mut CoffObject<'_>) {
@@ -17,6 +18,14 @@ impl Selection {
                 object.symbols[alias].section_number = 0;
                 object.symbols[alias].value = 0;
                 object.symbols[target].storage_class = IMAGE_SYM_CLASS_STATIC;
+                let section = object.symbols[target].section_number;
+                if section > 0
+                    && object.sections[section as usize - 1].characteristics & bald_coff_types::IMAGE_SCN_LNK_COMDAT
+                        != 0
+                {
+                    object.selected_comdats.resize(object.sections.len(), None);
+                    object.selected_comdats[section as usize - 1] = Some(false);
+                }
             }
         }
     }
@@ -27,6 +36,14 @@ impl Selection {
         positions: &[usize],
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.losers.clear();
+        self.duplicates.clear();
+        #[derive(PartialEq)]
+        enum Target<'a> {
+            External(&'a [u8]),
+            Local(*const bald_coff_types::Symbol),
+        }
+        let mut first = FxHashMap::default();
+        let mut earlier_strong = FxHashSet::default();
         let (weak, ir_strong) = (&bindings.weak, &bindings.strong);
         let names: FxHashSet<_> = weak
             .iter()
@@ -35,6 +52,18 @@ impl Selection {
             .collect();
         let mut strong = FxHashSet::default();
         for (native_index, object) in native.iter().enumerate() {
+            earlier_strong.extend(
+                object
+                    .symbols
+                    .iter()
+                    .filter(|symbol| {
+                        symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL
+                            && (symbol.section_number > 0
+                                || symbol.section_number == IMAGE_SYM_ABSOLUTE
+                                || symbol.common_size().is_some())
+                    })
+                    .map(|symbol| object.symbol_name(symbol)),
+            );
             for (index, symbol) in object.symbols.iter().enumerate() {
                 let name = object.symbol_name(symbol);
                 if !names.contains(name) {
@@ -50,9 +79,26 @@ impl Selection {
                         || object.symbols[target.index()].section_number == IMAGE_SYM_ABSOLUTE
                             && object.symbols[target.index()].value == 0)
                 {
-                    if bindings.strong_positions.get(name).is_some_and(|&position| position >= positions[native_index])
-                    {
-                        continue;
+                    let Some(&defined_at) = bindings.definition_positions.get(name) else { continue };
+                    let fallback = &object.symbols[target.index()];
+                    let target_name = if fallback.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
+                        Target::External(object.symbol_name(fallback))
+                    } else {
+                        Target::Local(fallback as *const _)
+                    };
+                    if let Some(previous) = first.get(name) {
+                        if *previous != target_name
+                            && !earlier_strong.contains(name)
+                            && defined_at >= positions[native_index]
+                        {
+                            self.duplicates.push(format!(
+                                "duplicate symbol: {}\n>>> defined at {}",
+                                String::from_utf8_lossy(name),
+                                object.name
+                            ));
+                        }
+                    } else {
+                        first.insert(name, target_name);
                     }
                     self.losers.entry(object.data.as_ptr() as usize).or_default().push((index, target.index()));
                 }

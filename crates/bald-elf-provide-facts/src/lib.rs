@@ -404,9 +404,7 @@ pub fn adjusted(
             let effective: FxHashSet<_> = script.effective_assignments().filter(|a| a.provide).map(|a| a.id).collect();
             std::sync::Arc::make_mut(script).edit_commands(|commands| {
                 let activate = |a: &mut bald_script_expr::Assign| {
-                    if (!a.overlay_boundary || effective.contains(&a.id))
-                        && bald_script_early::input_provided(early_defined, a.id)
-                    {
+                    if effective.contains(&a.id) && bald_script_early::input_provided(early_defined, a.id) {
                         a.provide = false;
                     }
                 };

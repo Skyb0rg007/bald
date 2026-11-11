@@ -56,7 +56,7 @@ pub fn conditional_definitions(selected: &[bool], shadows: &bald_resolve_extract
 /// A selected earlier provider can be removed only by a real reference after its conditional DSO.
 pub fn later_conditional_reference<'link, T: ExtractionInput<'link>>(
     files: &[T],
-    seeds: &[bald_resolve_extract_seeds::FileSeed<'link, '_>],
+    seeds: &[bald_resolve_extract_seed_inputs::FileSeed<'link, '_>],
     selected: (&[bool], &[usize]),
     resolved: &super::ResolvedMembers<'_, 'link, '_>,
     shadows: &bald_resolve_extract_shadows::DsoShadows,

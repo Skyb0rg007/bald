@@ -31,3 +31,27 @@ fn plugin_summary_keeps_definition_and_source_facts_separate_from_native_members
         assert_eq!(llvm[index].flags & GsymMeta::DEFAULT_VERSION != 0, index == 2);
     }
 }
+
+#[test]
+fn local_llvm_rows_preserve_common_source_and_alias_metadata() {
+    let storage = LinkStorage::default();
+    let context = NameHashContext::default();
+    let rows = [
+        (LazySym::Common(b"hidden"), GsymMeta::LOCAL_REFERENCE),
+        (LazySym::StrongDef(b"alias@@V"), 0),
+        (LazySym::StrongUndef(b"local_ref"), GsymMeta::LOCAL_REFERENCE),
+    ];
+    let (symbols, metadata) =
+        bald_input_scan::retain_llvm_summary_flags(&storage, context.keys(), rows.len(), rows.into_iter());
+    assert_eq!(
+        symbols.iter().map(LazySym::name).collect::<Vec<_>>(),
+        [b"hidden".as_slice(), b"alias@@V", b"local_ref"]
+    );
+    assert_ne!(metadata[0].flags & GsymMeta::PLUGIN_HAS_COMMON, 0);
+    for (index, row) in metadata.iter().enumerate() {
+        assert_ne!(row.flags & GsymMeta::PLUGIN_IR_SOURCE, 0);
+        assert_eq!(row.flags & GsymMeta::PLUGIN_IR_DEFINITION, 0);
+        assert_eq!(row.flags & GsymMeta::LOCAL_REFERENCE != 0, index != 1);
+        assert_eq!(row.flags & GsymMeta::DEFAULT_VERSION != 0, index == 1);
+    }
+}

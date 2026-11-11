@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
 bald-resolve-extract-globs = { path = "../bald-resolve-extract-globs" }
 bald-resolve-extract-wrap = { path = "../bald-resolve-extract-wrap" }
 bald-dynamic = { path = "../bald-dynamic" }

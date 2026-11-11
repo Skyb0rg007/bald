@@ -24,6 +24,7 @@ pub struct IncrState {
     /// weighs its changed objects against.
     pub object_bytes: u64,
     /// A classic patch must refresh coalescing metadata when exports change.
+    pub has_weak_exports: bool,
     pub has_weak_dylib_exports: bool,
     pub sections: Vec<SectionState>,
     pub globals: Vec<GlobalState>,
@@ -74,6 +75,8 @@ impl GlobalState {
     pub const INTERIOR: u8 = 16;
     /// Storage allocated for tentative input definitions.
     pub const COMMON: u8 = 32;
+    /// An original IR definition, including names optimized out of codegen.
+    pub const LTO: u8 = 64;
 }
 
 /// A name bound to a dylib, with the image's slots for it. The state
@@ -82,6 +85,8 @@ pub struct ImportState {
     pub name: String,
     pub ordinal: i64,
     pub weak: bool,
+    /// The selected provider defines this name weakly, independently of reference strength.
+    pub weak_definition: bool,
     pub stub: Option<u64>,
     pub got: Option<u64>,
     pub tlv: Option<u64>,
@@ -128,7 +133,7 @@ pub struct AtomState {
     pub shared: bool,
 }
 
-const MAGIC: &[u8; 8] = b"BMOINC24";
+const MAGIC: &[u8; 8] = b"BMOINC25";
 /// The XXH3-128 of everything before it ends the file.
 const CHECKSUM: usize = 16;
 const HEADER: usize = 8 + 16 + 24 + 16 * (TABLES + 1);
@@ -205,7 +210,9 @@ impl IncrState {
             held_counts.push(weak_copies.len() / WEAK_COPY - start);
         }
         let mut globals = Vec::with_capacity(self.globals.len() * GLOBAL);
+        let mut has_lto_definitions = false;
         for (index, global) in globals_sorted.iter().enumerate() {
+            has_lto_definitions |= global.flags & GlobalState::LTO != 0;
             globals.extend_from_slice(&name(&global.name));
             globals.extend_from_slice(&global.addr.to_le_bytes());
             globals.extend_from_slice(&NonMaxU32::encode(global.definer).to_le_bytes());
@@ -243,7 +250,7 @@ impl IncrState {
             let packed_users = u64::from(users.0) | (u64::from(users.1) << 32);
             for value in [
                 meta.map_or(import.ordinal as u64, |slot| slot.span),
-                meta.map_or(u64::from(import.weak), |slot| slot.selref),
+                meta.map_or(u64::from(import.weak) | (u64::from(import.weak_definition) << 1), |slot| slot.selref),
                 meta.map_or(import.stub.unwrap_or(0), |slot| slot.string),
                 import.got.unwrap_or(0),
                 import.tlv.unwrap_or(0),
@@ -337,7 +344,11 @@ impl IncrState {
         out.extend_from_slice(&self.strings_used.to_le_bytes());
         out.extend_from_slice(&self.object_bytes.to_le_bytes());
         out.extend_from_slice(
-            &(u64::from(has_weak_import_refs) | (u64::from(self.has_weak_dylib_exports) << 1)).to_le_bytes(),
+            &(u64::from(has_weak_import_refs)
+                | (u64::from(self.has_weak_dylib_exports) << 1)
+                | (u64::from(self.has_weak_exports) << 2)
+                | (u64::from(has_lto_definitions) << 3))
+                .to_le_bytes(),
         );
         let mut at = HEADER as u64;
         for (table, count) in tables {
@@ -383,7 +394,9 @@ pub struct StateView<'a> {
     pub uuid: [u8; 16],
     pub strings_used: u64,
     pub object_bytes: u64,
+    pub has_lto_definitions: bool,
     pub has_weak_import_refs: bool,
+    pub has_weak_exports: bool,
     pub has_weak_dylib_exports: bool,
     has_dead_import_refs: bool,
     bytes: &'a [u8],
@@ -404,6 +417,8 @@ pub struct Import<'a> {
     pub name: &'a str,
     pub ordinal: i64,
     pub weak: bool,
+    /// The selected provider defines this name weakly, independently of reference strength.
+    pub weak_definition: bool,
     pub stub: Option<u64>,
     pub got: Option<u64>,
     pub tlv: Option<u64>,
@@ -453,7 +468,9 @@ impl<'a> StateView<'a> {
             uuid,
             strings_used: u64_at(bytes, 24),
             object_bytes: u64_at(bytes, 32),
+            has_lto_definitions: u64_at(bytes, 40) & 8 != 0,
             has_weak_import_refs: u64_at(bytes, 40) & 1 != 0,
+            has_weak_exports: u64_at(bytes, 40) & 4 != 0,
             has_weak_dylib_exports: u64_at(bytes, 40) & 2 != 0,
             has_dead_import_refs: false,
             tables,
@@ -681,7 +698,8 @@ impl<'a> StateView<'a> {
         Import {
             name: self.name(record),
             ordinal: if stub == 0 { u64_at(record, 8) as i64 } else { 0 },
-            weak: stub == 0 && u64_at(record, 16) != 0,
+            weak: stub == 0 && u64_at(record, 16) & 1 != 0,
+            weak_definition: stub == 0 && u64_at(record, 16) & 2 != 0,
             stub: Some(u64_at(record, 24)).filter(|&slot| stub == 0 && slot != 0),
             got: Some(u64_at(record, 32)).filter(|&slot| slot != 0),
             tlv: Some(u64_at(record, 40)).filter(|&slot| slot != 0),

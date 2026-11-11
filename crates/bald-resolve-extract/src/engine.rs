@@ -11,7 +11,8 @@ use bald_resolve_extract_expressions as expressions;
 use bald_resolve_extract_members::metadata::{self, collect_lazy_metadata};
 use bald_resolve_extract_members::{MemberResolver, ResolvedMembers, resolve_lazy_members};
 use bald_resolve_extract_queue::QueueEntry;
-use bald_resolve_extract_seeds::{FileSeed, activation, collect_eager_seeds, shadows::dso_shadows};
+use bald_resolve_extract_seed_inputs::FileSeed;
+use bald_resolve_extract_seeds::{activation, collect_eager_seeds, shadows::dso_shadows};
 use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_extract_types::expressions::Provide;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView, WhyExtract, WhyReferrer, eager_inputs};
@@ -204,7 +205,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             }
             if *position <= target.as_match(&lazy).member.index() {
                 if let Some(seed) = file_seeds.get_mut(*position) {
-                    seed.definitions.push(bald_resolve_extract_seeds::DefinitionSeed::new(
+                    seed.definitions.push(bald_resolve_extract_seed_inputs::DefinitionSeed::new(
                         target.as_match(&lazy),
                         bald_resolve_lazy_table::Definition::Real,
                     ));

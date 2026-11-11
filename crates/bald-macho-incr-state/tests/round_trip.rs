@@ -10,6 +10,7 @@ fn states_round_trip_and_reject_truncation() {
         uuid: [3; 16],
         strings_used: 0,
         object_bytes: 0,
+        has_weak_exports: true,
         has_weak_dylib_exports: true,
         sections: vec![SectionState {
             segname: "__TEXT".into(),
@@ -25,12 +26,13 @@ fn states_round_trip_and_reject_truncation() {
             name: "_main".into(),
             addr: 0x1_0000_4000,
             definer: bald_id::NonMaxU32::new(0),
-            flags: GlobalState::SEEN_OUTSIDE,
+            flags: GlobalState::SEEN_OUTSIDE | GlobalState::LTO,
         }],
         imports: vec![ImportState {
             name: "_printf".into(),
             ordinal: 1,
             weak: false,
+            weak_definition: true,
             stub: Some(0x1_0000_c000),
             got: None,
             tlv: None,
@@ -77,6 +79,11 @@ fn states_round_trip_and_reject_truncation() {
     assert_eq!(&refreshed[24..refreshed.len() - 16], &bytes[24..bytes.len() - 16]);
     assert_eq!(next.encode_with_uuid(view.uuid), bytes);
     assert!(view.has_weak_dylib_exports);
+    assert!(view.has_weak_exports);
+    assert!(view.has_lto_definitions);
+    assert!(view.global("_main").unwrap().flags & GlobalState::LTO != 0);
+    assert!(view.import("_printf").unwrap().weak_definition);
+    assert!(!view.import("_printf").unwrap().weak);
     assert_eq!(view.object_commons(0), 0x123456789abcdef0);
     assert_eq!(view.optional_dylibs().collect::<Vec<_>>(), [1, 3]);
     assert_eq!(view.uuid, [3; 16]);

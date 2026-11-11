@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
 bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }

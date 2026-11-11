@@ -1,0 +1,21 @@
+[package]
+name = "bald-pe-lto-selection"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+rustc-hash.workspace = true
+bald-coff = { path = "../bald-coff" }
+bald-coff-types = { path = "../bald-coff-types" }
+bald-llvm-lto-bridge = { path = "../bald-llvm-lto-bridge" }
+bald-pe-comdat = { path = "../bald-pe-comdat" }
+bald-pe-lto-policy = { path = "../bald-pe-lto-policy" }
+bald-pe-lto-support = { path = "../bald-pe-lto-support" }
+
+[lints]
+workspace = true

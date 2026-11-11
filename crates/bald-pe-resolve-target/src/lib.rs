@@ -118,7 +118,19 @@ pub fn resolve_target(
         let fallback = o.symbols.get(o.weak_fallback_index(idx)?.index())?;
         (fallback.section_number == IMAGE_SYM_ABSOLUTE).then_some(fallback.value as u64)
     };
-    resolve_name(o.symbol_name(sym), context, absolute_fallback)
+    let resolved = resolve_name(o.symbol_name(sym), context, absolute_fallback);
+    if resolved.is_err()
+        && discarded_local == DiscardedLocal::Ignore
+        && o.weak_fallback_index(idx).and_then(|fallback| o.symbols.get(fallback.index())).is_some_and(|fallback| {
+            fallback.section_number > 0
+                && context.placements.get(fallback.section_number as usize - 1).is_some_and(|p| p.dropped)
+        })
+    {
+        // A non-allocated debug reference to a collected weak definition has
+        // the same null tombstone as a direct reference to its dead section.
+        return Ok(RelocTarget { unresolved: false, absolute: true, rva: 0, out: None });
+    }
+    resolved
 }
 
 /// Resolve a symbol by name, as an undefined reference to it resolves:

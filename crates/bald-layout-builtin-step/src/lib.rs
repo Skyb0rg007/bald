@@ -40,7 +40,30 @@ fn snapshot(s: &Step<'_>) -> [u64; 12] {
         u64::from(s.tbss_cursor.is_some()),
     ]
 }
-pub fn place(s: Step<'_>, session: Option<&Session>) -> Option<()> {
+#[inline]
+pub fn place(mut s: Step<'_>, session: Option<&Session>) -> Option<()> {
+    place_inner(&mut s, session)
+}
+
+/// A removed GNU output still supplies an aligned address to its input labels.
+#[inline]
+pub fn place_label(mut s: Step<'_>, session: Option<&Session>, removed: bool) -> Option<()> {
+    if !removed {
+        return place(s, session);
+    }
+    let cursor = snapshot(&s);
+    place_inner(&mut s, session)?;
+    *s.address = cursor[3];
+    *s.offset = cursor[4];
+    *s.relro_start = (cursor[6] != 0).then_some(cursor[5]);
+    *s.relro_end = cursor[7];
+    *s.previous_relro = cursor[8] != 0;
+    *s.wrote_writable = cursor[9] != 0;
+    *s.tbss_cursor = (cursor[11] != 0).then_some(cursor[10]);
+    Some(())
+}
+
+fn place_inner(s: &mut Step<'_>, session: Option<&Session>) -> Option<()> {
     let key = session.map(|_| {
         // Two byte fields and seventeen words have a fixed 184-byte encoding.
         let mut k = Key::with_capacity(184);

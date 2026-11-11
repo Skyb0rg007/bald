@@ -138,10 +138,14 @@ fn claim_inputs<'link: 'names, 'names>(
         native.references.insert(undefined.as_bytes());
     }
     for wrapped in symbol_options.wrap {
-        native.references.insert(wrapped.as_bytes());
+        if !symbol_options.extraction.ld_lld {
+            native.references.insert(wrapped.as_bytes());
+        }
         for name in [format!("__wrap_{wrapped}"), format!("__real_{wrapped}")] {
             let name = storage.retain(name.into_bytes()).as_slice();
-            native.references.insert(name);
+            if !symbol_options.extraction.ld_lld {
+                native.references.insert(name);
+            }
             if name.starts_with(b"__real_") {
                 native.redefined.insert(name);
             }
@@ -316,6 +320,26 @@ fn claim_inputs<'link: 'names, 'names>(
         |file| plugins[file.plugin].plugin.comdat_keys(file.handle / plugin_count),
         &mut native,
     )?;
+    if symbol_options.extraction.ld_lld {
+        for name in symbol_options.wrap {
+            // Wrapping redirects real references; listing a name alone does
+            // not make an otherwise unused bitcode wrapper externally used.
+            let wrapper = storage.retain(format!("__wrap_{name}").into_bytes()).as_slice();
+            let real = storage.retain(format!("__real_{name}").into_bytes()).as_slice();
+            if native.references.contains(name.as_bytes())
+                || claimed.iter().any(|file| {
+                    file.symbols
+                        .iter()
+                        .any(|symbol| symbol.kind == bald_lto_abi::LDPK_UNDEF && symbol.name == name.as_bytes())
+                })
+            {
+                native.references.insert(wrapper);
+            }
+            if native.references.contains(real) || native.references.contains(wrapper) {
+                native.references.insert(name.as_bytes());
+            }
+        }
+    }
     if index_order.is_some() && !symbol_options.extraction.ld_lld {
         let mut physical: Vec<_> = kept.into_iter().zip(kept_positions).collect();
         physical.sort_by_key(|&(_, position)| position);
@@ -561,16 +585,6 @@ pub fn run<'link: 'options, 'options>(
             .definitions
             .extend(selection.script_definitions.iter().cloned().map(|name| (name, 0)));
     }
-    if options.symbols.extraction.ld_lld {
-        for name in options.symbols.wrap {
-            if claimed
-                .iter()
-                .any(|file| file.symbols.iter().any(|symbol| symbol.kind == LDPK_DEF && symbol.name == name.as_bytes()))
-            {
-                lto_undefined.push(storage.retain(format!("__wrap_{name}").into_bytes()).as_slice());
-            }
-        }
-    }
     if !options.symbols.extraction.ld_lld {
         bald_link_lto_generated::deferred::references(
             &kept,
@@ -604,7 +618,8 @@ pub fn run<'link: 'options, 'options>(
     }
     if options.symbols.extraction.ld_lld {
         excluded_symbols = bald_lto_symbols::order::excluded(&claimed, &resolutions, |name| {
-            options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))
+            options.symbols.exports_all
+                && options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))
         });
     }
     if (options.symbols.extraction.ld_lld || options.symbols.no_undefined_version)

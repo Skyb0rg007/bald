@@ -29,7 +29,7 @@ pub struct Lto<'ctx, 'link> {
     worker: Option<PathBuf>,
     generated_data: rustc_hash::FxHashSet<usize>,
     visible: std::collections::BTreeSet<String>,
-    comdats: crate::comdat::Selection,
+    comdats: bald_pe_lto_selection::Selection,
     session: Option<Session>,
     inputs: FxHashMap<Key, Input<'link>>,
     summaries: FxHashMap<usize, Key>,
@@ -156,7 +156,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         );
         Ok(Some(symbols))
     }
-    pub fn take_comdats(&mut self) -> crate::comdat::Selection {
+    pub fn take_comdats(&mut self) -> bald_pe_lto_selection::Selection {
         std::mem::take(&mut self.comdats)
     }
     /// Where `/lldemit` writes, the image's path.
@@ -184,7 +184,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         (cache, tuning): (Option<PathBuf>, bald_llvm_lto_types::Tuning),
         backend: &[String],
         worker: Option<PathBuf>,
-        (mingw, force_multiple): (bool, bool),
+        (mingw, force_multiple, duplicate_weak): (bool, bool, bool),
     ) -> Self {
         Self {
             context,
@@ -195,7 +195,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             worker,
             generated_data: Default::default(),
             visible: Default::default(),
-            comdats: crate::comdat::Selection { mingw, force_multiple, ..Default::default() },
+            comdats: bald_pe_lto_selection::Selection { mingw, force_multiple, duplicate_weak, ..Default::default() },
             session: None,
             inputs: FxHashMap::default(),
             summaries: FxHashMap::default(),
@@ -518,6 +518,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             }
         }
         self.comdats.native.clear();
+        self.comdats.duplicates.clear();
         let machine = self.inputs[&self.selected[0]].machine;
         ensure!(objects.iter().all(|o| o.header.machine == machine), "incompatible machine types in PE LTO link");
         let modules: Vec<_> = self.selected.iter().map(|key| &self.inputs[key].bitcode).collect();
@@ -599,8 +600,8 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 &module_positions,
                 native_weak.into_iter(),
             )?;
-            if !bindings.strong_positions.is_empty() {
-                self.comdats.weak.select(&native_objects, &bindings, &native_positions)?;
+            if !bindings.definition_positions.is_empty() {
+                self.comdats.select_weak(&native_objects, &bindings, &native_positions)?;
             }
             let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
                 self.comdats.select(&native_objects, probes, (&native_positions, &module_positions), &bindings)

@@ -211,3 +211,15 @@ fn decoded_leaf_and_prefix_names_keep_exact_capacity() {
         assert_eq!(name.capacity(), name.len());
     }
 }
+
+#[test]
+fn strong_overrides_are_distinct_from_weak_exports() {
+    let strong = bald_macho_dyld::encode_exports(vec![export(b"_hook", 16, false)]);
+    let weak = bald_macho_dyld::encode_exports(vec![export(b"_hook", 16, true)]);
+    let names = [b"_hook".to_vec()].into_iter().collect();
+    assert!(super::has_strong_override(&strong, &names).unwrap());
+    assert!(!super::has_weak(&strong).unwrap());
+    assert!(!super::has_strong_override(&weak, &names).unwrap());
+    assert!(super::has_weak(&weak).unwrap());
+    assert!(!super::has_strong_override(&strong, &Default::default()).unwrap());
+}

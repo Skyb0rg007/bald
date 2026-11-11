@@ -333,8 +333,16 @@ impl HeaderOptions {
     }
 }
 
+/// Original IR facts needed to prove native-only incremental edits safe.
+#[derive(Clone, Default)]
+pub struct LtoFacts {
+    pub definitions: Vec<(Vec<u8>, bool)>,
+    pub references: Vec<(Vec<u8>, bool)>,
+}
+
 #[derive(Clone)]
 pub struct MachoOpts<'a> {
+    pub lto_facts: &'a LtoFacts,
     /// Original hidden IR definitions still own their external names after optimization.
     pub lto_hidden_definitions: &'a FxHashSet<Vec<u8>>,
     /// Pre-codegen strong imports affect library use, not emitted dead symbols.

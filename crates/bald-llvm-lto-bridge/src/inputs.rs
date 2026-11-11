@@ -38,6 +38,12 @@ impl Compiler {
     }
 }
 impl Inputs<'_> {
+    pub fn preserve(&mut self, kept: &[(usize, Vec<u8>)]) -> Result<()> {
+        ensure!(kept.iter().all(|(module, _)| *module < self.files.len()), "invalid kept COMDAT module");
+        self.policy.preserve(kept);
+        self.policy.annotate(&mut self.files);
+        Ok(())
+    }
     fn refresh(&mut self) -> Result<()> {
         let mut output = Output::default();
         // SAFETY: the live handle has not been consumed; callback copies metadata.

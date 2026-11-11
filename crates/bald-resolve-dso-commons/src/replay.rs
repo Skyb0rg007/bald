@@ -243,6 +243,7 @@ pub fn bind(
                         let ignored = dsos[binding].defs[name];
                         state = if referenced
                             && ignored.weak
+                            && ignored.version.is_none()
                             && !matches!(ignored.sym_type, STT_FUNC | STT_GNU_IFUNC | STT_TLS)
                             && super::references::needs_copy(
                                 &mut copy_references,

@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
 bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
 bald-resolve-lazy-providers = { path = "../bald-resolve-lazy-providers" }
 bald-performance-policy = { path = "../bald-performance-policy" }

@@ -678,6 +678,25 @@ pub fn link<'link>(
         },
     })?;
     let incremental = incremental.map(|(sections, imports)| IncrementalSource {
+        lto_facts: opts.lto_facts.clone(),
+        has_weak_exports: emitted.weak_exports,
+        weak_dylib_imports: dylibs
+            .iter()
+            .enumerate()
+            .flat_map(|(index, dylib)| {
+                let names = &names;
+                let ordinals = &import_ordinal;
+                dylib.weak_exports.iter().filter_map(move |symbol| {
+                    let name = names.find(symbol)?;
+                    let ordinal = ordinals.get(&name)?;
+                    (ordinal.is_special() || ordinal.raw() == index as i64 + 1).then_some(name)
+                })
+            })
+            .chain(opts.loader_weak_exports.iter().filter_map(|symbol| {
+                let name = names.find(symbol)?;
+                (import_ordinal.get(&name)?.raw() == -1).then_some(name)
+            }))
+            .collect(),
         dead_strip: opts.dead_strip,
         optional_dylibs,
         has_weak_dylib_exports,

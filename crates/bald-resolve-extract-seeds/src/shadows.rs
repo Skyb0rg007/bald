@@ -1,6 +1,6 @@
 //! Gather input-specific archive shadows.
-use crate::FileSeed;
 use bald_input_name::NameHashKeys;
+use bald_resolve_extract_seed_inputs::FileSeed;
 use bald_resolve_extract_shadows::DsoShadows;
 use bald_resolve_lazy_table::LazyTable;
 use std::ops::Range;

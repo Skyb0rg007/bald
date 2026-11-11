@@ -104,3 +104,27 @@ fn local_and_copy_sensitive_histories_keep_existing_native_policy() {
         assert!(native.common_bindings.is_empty());
     }
 }
+
+#[test]
+fn hidden_ir_weak_replaces_common_inheriting_earlier_shared_bss() {
+    let storage = LinkStorage::new();
+    let mut data = image(false);
+    data[260..264].copy_from_slice(&8u32.to_le_bytes());
+    data[288..296].copy_from_slice(&4u64.to_le_bytes());
+    data[358..360].copy_from_slice(&3u16.to_le_bytes());
+    for visibility in [0, 2] {
+        let dso = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &data, false).unwrap();
+        let inputs = [RawInput::Dso(Box::new(dso))];
+        let mut claimed = [claim(LDPK_WEAKDEF, 2)];
+        claimed[0].symbols[0].visibility = visibility;
+        let mut native = NativeSymbols::default();
+        native.dynamic.insert(b"f");
+        prepare_commons(&claimed, &mut native);
+        native.record(LazySym::Common(b"f"), "common.o", Place::at(1), true);
+        preserve_definitions(&inputs, &[0], &claimed, &mut native);
+        assert_eq!(
+            native.common_winners.get(b"f".as_slice()),
+            if visibility == 0 { None } else { Some(&Winner::Ir(0, 0)) }
+        );
+    }
+}

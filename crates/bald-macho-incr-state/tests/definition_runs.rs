@@ -7,6 +7,7 @@ fn definition_runs_keep_empty_objects_name_order_and_foreign_definers() {
         uuid: [3; 16],
         strings_used: 0,
         object_bytes: 0,
+        has_weak_exports: false,
         has_weak_dylib_exports: false,
         sections: Vec::new(),
         imports: Vec::new(),

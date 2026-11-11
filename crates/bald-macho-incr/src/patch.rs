@@ -540,7 +540,7 @@ pub fn patch(
         None => {
             if header_flags & 0x10000 != 0 || !weak_imports.is_empty() {
                 let retained_weak = state.imports().enumerate().any(|(index, import)| {
-                    import.ordinal == -3
+                    (import.ordinal == -3 || (import.ordinal != 0 && import.weak_definition))
                         && i64::from(state.import_users(index)) + uses.get(&index).map_or(0, |d| d.0) > 0
                 });
                 bald_macho_incr_tables::weak::mark_header(
@@ -579,17 +579,27 @@ pub fn patch(
         return Err("changed exports need a fresh classic weak-bind stream".into());
     }
     crate::coalescing::check(request, &image, &state, &mini, exports.as_deref().unwrap_or(&trie), &trie)?;
-    if let Some(exports) = &exports {
+    let has_weak_exports = if let Some(exports) = &exports {
+        let weak = bald_macho_incr_exports::has_weak(exports)?;
+        let overrides = if state.has_weak_dylib_exports {
+            let names = bald_macho_incr_imports::weak_exports(request.context, &image, &request.dylibs)?;
+            bald_macho_incr_exports::has_strong_override(exports, &names)?
+        } else {
+            false
+        };
         let bytes = overlay.read(24, 4).ok_or("the Mach-O header cannot be read")?;
         let flags = u32::from_le_bytes(bytes.try_into().unwrap());
-        let flags = (flags & !0x8000) | if bald_macho_incr_exports::has_weak(exports)? { 0x8000 } else { 0 };
+        let flags = (flags & !0x8000) | if weak || overrides { 0x8000 } else { 0 };
         overlay.write(24, &flags.to_le_bytes()).ok_or("weak export header flags cannot be updated")?;
-    }
+        weak
+    } else {
+        state.has_weak_exports
+    };
     // Exporting a weak definition also means the image binds to weak symbols,
     // even when no relocation happens to reference that definition.
     let flags = overlay.read(24, 4).ok_or("the Mach-O header cannot be read")?;
     let flags = u32::from_le_bytes(flags.try_into().unwrap());
-    if flags & 0x8000 != 0 {
+    if has_weak_exports {
         overlay.write(24, &(flags | 0x1_0000).to_le_bytes()).ok_or("weak export header flags cannot be updated")?;
     }
     let added_optional = bald_macho_incr_imports::policy::rewrite(
@@ -685,6 +695,10 @@ pub fn patch(
                             import.weak = weak;
                         }
                     }
+                }
+                next.has_weak_exports = has_weak_exports;
+                for import in &mut next.imports {
+                    import.weak_definition |= weak_imports.contains(import.name.as_bytes());
                 }
                 next.optional_dylibs.extend(added_optional);
                 next.optional_dylibs.sort_unstable();

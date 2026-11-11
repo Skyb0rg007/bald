@@ -121,7 +121,7 @@ fn restore(bytes: &[u8], i: &mut BuiltinLayout<'_, '_>) -> Option<()> {
     Some(())
 }
 pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> anyhow::Result<()> {
-    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v20"));
+    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v21"));
     if let Some((session, key)) = session.zip(key)
         && let Some(bytes) = session.probe_plan("layout", key)
         && restore(&bytes, &mut input).is_some()
@@ -363,6 +363,6 @@ mod cache_version_tests {
             relro_start: &mut None,
             relro_end: &mut 0,
         };
-        assert_ne!(proof(&input, b"elf-builtin-addresses-v19"), proof(&input, b"elf-builtin-addresses-v20"));
+        assert_ne!(proof(&input, b"elf-builtin-addresses-v20"), proof(&input, b"elf-builtin-addresses-v21"));
     }
 }

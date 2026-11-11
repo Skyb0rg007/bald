@@ -145,7 +145,7 @@ fn activation_guard_retains_lto_group_and_default_version_collisions() {
     // The producer still marks its entire input as aliased/conservative.
     let alias = table.entry_by_name(keys, b"versioned").unwrap();
     assert!(!alias.dup() && !alias.multi());
-    let mut seeds: Vec<_> = (0..files.len()).map(|_| bald_resolve_extract_seeds::FileSeed::default()).collect();
+    let mut seeds: Vec<_> = (0..files.len()).map(|_| bald_resolve_extract_seed_inputs::FileSeed::default()).collect();
     seeds[0].codegen_shadows.push((alias, false));
     let aliased =
         bald_resolve_extract_seeds::shadows::dso_shadows(keys, &table, &files, &seeds, (0..1, &[]), &|_| None);

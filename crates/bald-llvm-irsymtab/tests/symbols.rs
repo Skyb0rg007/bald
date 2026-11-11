@@ -53,6 +53,21 @@ fn reads_global_symbols_and_skips_locals_and_intrinsics() {
 }
 
 #[test]
+fn visibility_keeps_symbol_kind_and_order() {
+    let (table, strings) = table(&[
+        ("default", FB_GLOBAL),
+        ("hidden_common", FB_GLOBAL | (1 << 5) | 1),
+        ("protected_ref", FB_GLOBAL | FB_UNDEFINED | 2),
+        ("local", 1),
+    ]);
+    let file = bitcode_with_symtab(&table, &strings);
+    let (symbols, dependencies) = bald_llvm_irsymtab::linker_symbols_with_visibility(&file).unwrap();
+    assert!(!dependencies);
+    assert_eq!(symbols.iter().map(|(_, visibility)| *visibility).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!(symbols.into_iter().map(|(symbol, _)| symbol).collect::<Vec<_>>(), linker_symbols(&file).unwrap());
+}
+
+#[test]
 fn reads_the_target_triple() {
     let (mut table, mut strings) = table(&[("def", FB_GLOBAL)]);
     let triple = b"aarch64-unknown-linux-gnu";

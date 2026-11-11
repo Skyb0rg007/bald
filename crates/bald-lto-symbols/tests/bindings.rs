@@ -152,9 +152,14 @@ fn late_member_definition_strength_and_duplicate_policy_survive_codegen() {
                         syms: summary.symbols,
                         meta: summary.metadata,
                     };
-                    let mut raw = [if late { RawInput::Member(&member) } else { RawInput::Object(object) }];
+                    let generated_bytes = object_bytes(&[(b"target", false)]);
+                    let generated = parse_object(&storage, "generated.o", &generated_bytes).unwrap();
+                    let mut raw = [
+                        if late { RawInput::Member(&member) } else { RawInput::Object(object) },
+                        RawInput::Object(generated),
+                    ];
                     let prevailing = [(b"target".to_vec(), ir_kind)].into_iter().collect();
-                    bald_lto_symbols::order::suppress_native(&storage, &mut raw, 0..0, &prevailing, allow_multiple)
+                    bald_lto_symbols::order::suppress_native(&storage, &mut raw, 1..2, &prevailing, allow_multiple)
                         .unwrap();
                     let rewritten = match &raw[0] {
                         RawInput::Object(object) => object.symbols[object.first_global].is_undef(),
@@ -215,5 +220,32 @@ fn settled_shared_definitions_do_not_reopen_lazy_providers_after_codegen() {
         assert!(definitions.contains(&b"new_backend_call".as_slice()));
         assert_eq!(actual.syms.len(), actual.meta.len());
         assert_eq!(actual.data.as_ptr(), payload.as_ptr(), "loading for another name still exposes real definitions");
+    }
+}
+
+#[test]
+fn late_weak_definition_survives_an_internalized_ir_winner() {
+    for ir_kind in [bald_lto_abi::LDPK_DEF, bald_lto_abi::LDPK_WEAKDEF, bald_lto_abi::LDPK_COMMON] {
+        let storage = LinkStorage::new();
+        let mut bytes = object_bytes(&[(b"target", false)]);
+        bytes[420] = 2 << 4;
+        let summary = bald_input_scan::scan_member_retained(&storage, "a.a(member.o)", &bytes).unwrap();
+        let member = bald_input_types::MemberUnit {
+            grouped: false.into(),
+            has_deplibs: false,
+            name: "a.a(member.o)",
+            archive_name_len: 3,
+            rank: 4,
+            read_until: u32::MAX.into(),
+            data: &bytes,
+            syms: summary.symbols,
+            meta: summary.metadata,
+        };
+        let mut raw = [RawInput::Member(&member)];
+        let prevailing = [(b"target".to_vec(), ir_kind)].into_iter().collect();
+        bald_lto_symbols::order::suppress_native(&storage, &mut raw, 0..0, &prevailing, false).unwrap();
+        let RawInput::Member(actual) = &raw[0] else { panic!("lazy provider changed kind") };
+        assert!(matches!(actual.syms[0], LazySym::Def(b"target")), "IR={ir_kind}");
+        assert_eq!(actual.data.as_ptr(), bytes.as_ptr(), "keep the late member's own weak definition");
     }
 }

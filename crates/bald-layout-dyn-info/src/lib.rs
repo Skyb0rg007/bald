@@ -115,8 +115,14 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
                 .filter(|dso| dso.rank != 0 && dso.rank < file.origin.rank())
                 .find_map(|dso| dso.defs.get(global.name))
             {
-                let kind =
-                    if symbol.binding() == bald_elf_types::STB_WEAK { prior.sym_type } else { symbol.sym_type() };
+                let functions = [bald_elf_types::STT_FUNC, bald_elf_types::STT_GNU_IFUNC];
+                let kind = if symbol.binding() == bald_elf_types::STB_WEAK
+                    && !(functions.contains(&symbol.sym_type()) && functions.contains(&prior.sym_type))
+                {
+                    prior.sym_type
+                } else {
+                    symbol.sym_type()
+                };
                 dynsym_undef_overrides
                     .insert(id, (u16::from(kind), if symbol.st_size == 0 { prior.size } else { symbol.st_size }));
             }

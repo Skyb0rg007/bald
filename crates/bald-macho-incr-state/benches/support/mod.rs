@@ -35,6 +35,7 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
                 name: format!("_import_{i:06}"),
                 ordinal: 1 + (i % 3) as i64,
                 weak: i % 2 == 0,
+                weak_definition: false,
                 stub: Some(stub),
                 got: Some(stub + 8),
                 tlv: None,
@@ -108,6 +109,7 @@ fn fixture(count: usize, width: usize, mode: &str) -> IncrState {
         uuid: [7; 16],
         strings_used: 123,
         object_bytes: count as u64 * 4096,
+        has_weak_exports: false,
         has_weak_dylib_exports: true,
         sections: vec![SectionState {
             segname: "__TEXT".into(),

@@ -359,6 +359,7 @@ fn link_inner(
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let LoadedInputs {
         lto_hidden_definitions,
+        lto_facts,
         lto_references,
         mut paths,
         duplicate_archives,
@@ -609,6 +610,7 @@ fn link_inner(
     let mut options = MachoOpts {
         lto_hidden_definitions: &lto_hidden_definitions,
         lto_strong_references: &lto_strong_references,
+        lto_facts: &lto_facts,
         lto_references: &lto_references,
         replan: bald_relink_reuse::Session::open_derived(input_context.cache_read(), "macho"),
         #[cfg(unix)]

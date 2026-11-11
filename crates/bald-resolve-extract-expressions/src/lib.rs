@@ -285,7 +285,7 @@ pub fn seed<'link, 'table>(
     storage: &'link bald_input_storage::LinkStorage,
     keys: &bald_input_name::NameHashKeys,
     lazy: &'table bald_resolve_lazy_table::LazyTable,
-    seeds: &mut [bald_resolve_extract_seeds::FileSeed<'link, 'table>],
+    seeds: &mut [bald_resolve_extract_seed_inputs::FileSeed<'link, 'table>],
     reads: &[Read],
     want_why: bool,
 ) -> Vec<usize> {

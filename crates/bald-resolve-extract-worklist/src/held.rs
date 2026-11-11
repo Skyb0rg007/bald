@@ -16,7 +16,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// An original IR name whose referrer became native weak cannot guarantee
 /// that a conditional DSO settles the archive lookup before code generation.
 pub fn defer_replaced_ir<'link, T: ExtractionInput<'link>>(
-    (keys, files, seeds, live): (&NameHashKeys, &[T], &[bald_resolve_extract_seeds::FileSeed<'link, '_>], &[bool]),
+    (keys, files, seeds, live): (
+        &NameHashKeys,
+        &[T],
+        &[bald_resolve_extract_seed_inputs::FileSeed<'link, '_>],
+        &[bool],
+    ),
     (shadows, lazy, scan): (&mut DsoShadows, &LazyTable, &mut Option<DemandScan>),
 ) {
     if !shadows.plugin_inputs.iter().any(|&input| files[input].is_plugin_input())
@@ -160,7 +165,12 @@ pub fn rooted_ir_libraries<'link, T: ExtractionInput<'link>>(
 /// Command roots bind only when another demand independently retains the library.
 /// Native first-read keepers still make that DSO an ordinary binding provider.
 pub fn command_ir_roots<'link, T: ExtractionInput<'link>>(
-    (keys, files, seeds, live): (&NameHashKeys, &[T], &[bald_resolve_extract_seeds::FileSeed<'link, '_>], &[bool]),
+    (keys, files, seeds, live): (
+        &NameHashKeys,
+        &[T],
+        &[bald_resolve_extract_seed_inputs::FileSeed<'link, '_>],
+        &[bool],
+    ),
     (shadows, scan): (&DsoShadows, &Option<DemandScan>),
     (lazy, queue): (&LazyTable, &mut [QueueEntry<'_>]),
 ) {
@@ -244,7 +254,7 @@ pub fn queue_script_seeds<'link, 'table, T: ExtractionInput<'link>>(
     (keys, files, seeds, shadows, scan): (
         &NameHashKeys,
         &[T],
-        &[bald_resolve_extract_seeds::FileSeed<'link, 'table>],
+        &[bald_resolve_extract_seed_inputs::FileSeed<'link, 'table>],
         &DsoShadows,
         &Option<DemandScan>,
     ),
@@ -445,7 +455,7 @@ pub fn commons<'link, T: ExtractionInput<'link>>(
 pub fn requires_replay<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,
     files: &[T],
-    seeds: &[bald_resolve_extract_seeds::FileSeed<'link, '_>],
+    seeds: &[bald_resolve_extract_seed_inputs::FileSeed<'link, '_>],
     live: &[bool],
     scan: &mut Option<bald_resolve_extract_demand::DemandScan>,
 ) -> bool {

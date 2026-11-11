@@ -18,6 +18,7 @@ fn empty_missing_and_repeated_copy_runs_preserve_order_visibility_and_counts() {
         uuid: [0; 16],
         strings_used: 0,
         object_bytes: 0,
+        has_weak_exports: false,
         has_weak_dylib_exports: false,
         sections: Vec::new(),
         globals: ["_c", "_a", "_b"]

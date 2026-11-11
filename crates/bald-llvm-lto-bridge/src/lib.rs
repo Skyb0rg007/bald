@@ -31,6 +31,18 @@ impl From<&[u8]> for Bytes {
 pub struct Probe<'a> {
     pub module: usize,
     pub bytes: &'a [u8],
+    groups: &'a [native::Group<'static>],
+    preserved: std::cell::RefCell<Vec<Vec<u8>>>,
+}
+impl Probe<'_> {
+    /// Actual IR COMDAT identities, excluding sections invented by codegen.
+    pub fn comdats(&self) -> impl Iterator<Item = &[u8]> {
+        self.groups.iter().map(|group| group.name.as_ref())
+    }
+    /// Preserve this selected group's definition across separate LTO tasks.
+    pub fn preserve_comdat(&self, name: &[u8]) {
+        self.preserved.borrow_mut().push(name.to_vec());
+    }
 }
 pub type Select<'a> = dyn FnMut(&[Probe<'_>]) -> Result<Vec<(usize, Vec<u8>)>> + 'a;
 type EmitObject = unsafe extern "C" fn(*mut c_void, u32, *const c_char, usize);

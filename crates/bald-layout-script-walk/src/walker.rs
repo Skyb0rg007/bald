@@ -202,7 +202,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 let resumes = inputs.resumes_counter(index, self.outsecs);
                 if inputs.resume_empty_output(&self.outsecs[index], self.plan(index)) {
                     self.ignored_dot = ignored;
-                    self.section_resume = ignored.or(self.section_resume);
+                    self.section_resume = ignored.or(self.section_resume).or(Some(before));
                 }
                 if inputs.lld && (resumes || is_tbss(&self.outsecs[index])) {
                     self.dot = before;

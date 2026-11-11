@@ -261,6 +261,18 @@ impl LazyTable {
         .unwrap_or(self.slots.metadata(entry.ordinal.index()).any_member)
     }
 
+    /// LLD has forgotten lazy providers read while a shared definition held
+    /// the name. A later local reference can see only newly read providers.
+    pub fn pick_after(&self, entry: EntryRef<'_>, boundary: usize) -> Option<MemberIndex> {
+        if !entry.multi() {
+            let member = self.slots.metadata(entry.ordinal.index()).any_member;
+            return self.order.precedes(boundary, member.index()).then_some(member);
+        }
+        self.pick_among(entry, boundary, |provider| {
+            self.order.precedes(boundary, provider.member.index()).then_some(provider.member)
+        })
+    }
+
     /// The member whose real definition upgrades a common symbol in input
     /// `referrer`, chosen in the same order.
     #[inline]

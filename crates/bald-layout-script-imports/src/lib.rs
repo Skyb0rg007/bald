@@ -185,10 +185,27 @@ pub fn provided(
     }
     let mut visited = vec![false; events.len()];
     while let Some(std::cmp::Reverse((pass, index))) = queue.pop() {
+        let (names, assignment) = &events[index];
+        // A first self-update reads the old value before publishing its write.
+        // Wake earlier defaults before this event makes the name defined.
+        if let Some(a) = assignment.filter(|a| !a.provide)
+            && !seen.contains(a.name.as_bytes())
+            && names.contains(&a.name.as_bytes())
+            && let Some(providers) = waiting.remove(a.name.as_bytes())
+        {
+            let mut resume = false;
+            for next in providers.into_iter().filter(|&next| next < index) {
+                queue.push(std::cmp::Reverse((pass, next)));
+                resume = true;
+            }
+            if resume {
+                queue.push(std::cmp::Reverse((pass, index)));
+                continue;
+            }
+        }
         if std::mem::replace(&mut visited[index], true) {
             continue;
         }
-        let (names, assignment) = &events[index];
         if let Some(a) = assignment {
             if a.provide {
                 if seen.contains(a.name.as_bytes()) {

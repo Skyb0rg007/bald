@@ -58,9 +58,12 @@ pub fn loader_view(image: &Path) -> Vec<String> {
         let fields: Vec<&str> = line.split_whitespace().collect();
         match fields[..] {
             ["TLS", _, _, _, _, size, _, align] => view.push(format!("segment TLS {size} {align}")),
-            [kind @ ("GNU_STACK" | "GNU_RELRO" | "INTERP" | "DYNAMIC" | "GNU_PROPERTY" | "GNU_EH_FRAME"), .., flags, _]
-                if kind == "GNU_STACK" =>
-            {
+            [
+                kind @ ("GNU_STACK" | "GNU_RELRO" | "INTERP" | "DYNAMIC" | "GNU_PROPERTY" | "GNU_EH_FRAME"),
+                ..,
+                flags,
+                _,
+            ] if kind == "GNU_STACK" => {
                 view.push(format!("segment {kind} {flags}"));
             }
             [kind @ ("GNU_RELRO" | "INTERP" | "DYNAMIC" | "GNU_PROPERTY" | "GNU_EH_FRAME"), ..] => {

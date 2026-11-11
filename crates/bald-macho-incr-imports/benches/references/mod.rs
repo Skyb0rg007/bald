@@ -59,6 +59,7 @@ pub fn run() {
         uuid: [0; 16],
         strings_used: 0,
         object_bytes: 0,
+        has_weak_exports: false,
         has_weak_dylib_exports: false,
         sections: vec![],
         globals: vec![],

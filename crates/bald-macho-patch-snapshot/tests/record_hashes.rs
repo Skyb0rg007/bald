@@ -44,8 +44,11 @@ fn snapshots_hash_derived_and_folded_bytes_and_retain_incremental_member_digests
                     section_offsets: vec![16384],
                     unsigned_hashes: Vec::new(),
                     incremental: incremental.then(|| IncrementalSource {
+                        lto_facts: Default::default(),
+                        weak_dylib_imports: Default::default(),
                         dead_strip: false,
                         optional_dylibs: Vec::new(),
+                        has_weak_exports: false,
                         has_weak_dylib_exports: false,
                         names: Default::default(),
                         object_names: Default::default(),
