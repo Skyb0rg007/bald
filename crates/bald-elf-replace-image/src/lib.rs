@@ -2,10 +2,11 @@
 //! globals by name, its imports and their GOT slots, its dynamic entries and
 //! its loaded extent.
 
+use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, string, u32_at, u64_at};
 use bald_elf_types::{
     DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, DT_RELR, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_LOAD, PT_NULL, PT_TLS,
-    R_X86_64_GLOB_DAT, R_X86_64_JUMP_SLOT, SHN_UNDEF, SHT_DYNSYM, SHT_RELA, SHT_SYMTAB, STB_LOCAL,
+    SHN_UNDEF, SHT_DYNSYM, SHT_RELA, SHT_SYMTAB, STB_LOCAL,
 };
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -28,6 +29,9 @@ pub struct Image<'a> {
     pub dynsym: Option<usize>,
     /// Position-independent: absolute addresses need dynamic relocations.
     pub pie: bool,
+    /// The image's machine, if a patch supports it.
+    pub machine: Option<Machine>,
+    /// Indirect branches need landing pads: x86-64's IBT, AArch64's BTI.
     pub ibt: bool,
     pub dynamic: Option<Dynamic>,
     pub tls: Option<Tls>,
@@ -51,20 +55,21 @@ pub struct Image<'a> {
     imported: OnceLock<FxHashSet<&'a [u8]>>,
     /// What the image's link folded, if it folded identical sections.
     pub folds: Option<std::sync::Arc<bald_elf_replace_folds::Folds>>,
-    /// A sparse proof remerged the current inputs to these same properties.
+    /// The current x86 input population remerged to these same properties.
     pub properties_verified: bool,
     /// What `localized` said of each name asked about.
     asked: std::sync::Mutex<FxHashMap<Vec<u8>, Option<Symbol>>>,
 }
 
 /// The thread-local template: where it starts, where its initialized part
-/// ends, and the thread pointer, past its aligned end (x86-64's variant II).
-/// A thread-local symbol's value is an offset from `start`.
+/// ends, its aligned end (the thread pointer in x86-64's variant II) and
+/// its alignment. A thread-local symbol's value is an offset from `start`.
 #[derive(Clone, Copy, Debug)]
 pub struct Tls {
     pub start: u64,
     pub initialized: u64,
     pub end: u64,
+    pub align: u64,
 }
 
 /// `.dynamic`: its entries, and where each lives in the file.
@@ -125,20 +130,26 @@ impl<'a> Image<'a> {
         }) {
             return Err("packed dynamic relocations are not re-placed".into());
         }
+        let machine = Machine::of(elf.header.machine);
+        // GNU_PROPERTY_X86_FEATURE_1_AND's IBT; on AArch64,
+        // GNU_PROPERTY_AARCH64_FEATURE_1_AND's BTI.
+        let guard = if machine == Some(Machine::Aarch64) { 0xc0000000 } else { 0xc0000002 };
         let ibt = elf
             .find(b".note.gnu.property")
             .and_then(|i| {
                 bald_elf_types::parse_gnu_properties(elf.bytes(i)?, false, false, elf.sections[i].align, |_| true).ok()
             })
-            .is_some_and(|properties| properties.iter().any(|&(kind, value)| kind == 0xc0000002 && value & 1 != 0));
+            .is_some_and(|properties| properties.iter().any(|&(kind, value)| kind == guard && value & 1 != 0));
         let tls = (elf.segments.iter()).find(|s| s.kind == bald_elf_types::PT_TLS).map(|s| Tls {
             start: s.vaddr,
             initialized: s.vaddr + s.filesz,
             end: s.vaddr + s.memsz.next_multiple_of(s.align.max(1)),
+            align: s.align.max(1),
         });
         Ok(Self {
             elf,
             tls,
+            machine,
             ibt,
             symtab,
             dynsym,
@@ -365,6 +376,7 @@ impl<'a> Image<'a> {
                 );
             }
         }
+        let kinds = self.machine.unwrap_or(Machine::X86_64).kinds();
         for rela in self.dynamic_relocations() {
             let Some(name) = by_index.get(&rela.sym) else {
                 continue;
@@ -372,17 +384,22 @@ impl<'a> Image<'a> {
             let Some(import) = found.get_mut(*name) else {
                 continue;
             };
-            match rela.kind {
-                R_X86_64_GLOB_DAT => import.got = Some(rela.offset),
-                bald_elf_types::R_X86_64_TPOFF64 => import.thread_got = Some(rela.offset),
-                R_X86_64_JUMP_SLOT => import.plt_got = Some(rela.offset),
-                _ => {}
+            if rela.kind == kinds.glob_dat {
+                import.got = Some(rela.offset);
+            } else if rela.kind == kinds.thread_offset {
+                import.thread_got = Some(rela.offset);
+            } else if rela.kind == kinds.jump_slot {
+                import.plt_got = Some(rela.offset);
             }
         }
         // Match the image's self-contained PLT entries to their slots. In
         // an IBT lazy PLT, jumping through the slot alone loses %r11's index.
+        // An AArch64 entry leaves its slot's address in x16, as a patch's
+        // own stub does: a call needs none of the image's.
         let mut plt_slots = FxHashMap::default();
-        for name in [b".plt".as_slice(), b".plt.sec", b".plt.got"] {
+        let sections: &[&[u8]] =
+            if self.machine == Some(Machine::Aarch64) { &[] } else { &[b".plt", b".plt.sec", b".plt.got"] };
+        for &name in sections {
             let Some(index) = self.elf.find(name) else {
                 continue;
             };
@@ -457,42 +474,12 @@ impl<'a> Image<'a> {
     }
 
     /// A patch cannot leave stale process properties or stack permissions.
-    /// `had` is the object's [`notes`] as the image has it, if recorded: an
-    /// object whose notes are what they were leaves the properties, which
-    /// a link merges from every object's, what they are.
     pub fn check_metadata(&self, object: &Elf<'_>, had: Option<u64>) -> Result<(), String> {
-        // An object of no loaded sections (one that went) changes neither.
-        if !(object.sections.iter()).any(|s| s.flags & bald_elf_types::SHF_ALLOC != 0) {
-            return Ok(());
-        }
-        if had != Some(notes(object)) {
-            // The aggregate cannot undo an old contribution: replacing the
-            // only restrictive AND input can add bits, and dropping the
-            // only OR contributor can remove them. A changed old input also
-            // needs the sparse, complete-population proof from the caller.
-            if !merges_into(&properties(object)?, &properties(&self.elf)?) || had.is_some() && !self.properties_verified
-            {
-                return Err("changed GNU properties need a full link".into());
-            }
-        }
-        let stack = object.find(b".note.GNU-stack").map(|i| object.sections[i]);
-        let output = self.elf.segments.iter().find(|s| s.kind == 0x6474e551);
-        if let (Some(stack), Some(output)) = (stack, output)
-            && (stack.flags & bald_elf_types::SHF_EXECINSTR != 0) == (output.flags & bald_elf_types::PF_X != 0)
-        {
-            return Ok(());
-        }
-        Err("changed stack policy needs a full link".into())
+        bald_elf_replace_notes::check(&self.elf, object, had, self.properties_verified)
     }
-
     /// Accept a remerge only when every property payload is unchanged.
     pub fn verify_properties(&mut self, merged: &[(u32, Vec<u8>)]) -> Result<(), String> {
-        let old = properties(&self.elf)?;
-        if old.len() != merged.len()
-            || merged.iter().any(|(kind, data)| old.get(kind).copied() != Some(data.as_slice()))
-        {
-            return Err("changed GNU properties need a full link".into());
-        }
+        bald_elf_replace_notes::verify(&self.elf, merged)?;
         self.properties_verified = true;
         Ok(())
     }
@@ -524,7 +511,7 @@ impl<'a> Image<'a> {
                     continue;
                 }
                 for rela in self.elf.relas(i).unwrap_or_default() {
-                    if rela.kind == bald_elf_types::R_X86_64_IRELATIVE {
+                    if rela.kind == self.machine.unwrap_or(Machine::X86_64).kinds().irelative {
                         indirect.push(rela.addend as u64);
                     }
                     if Some(section.link) == dynsym {
@@ -586,47 +573,14 @@ impl<'a> Image<'a> {
     pub fn has_tls(&self) -> bool {
         self.elf.segments.iter().any(|s| s.kind == PT_TLS)
     }
+
+    /// The size of the jump a moved function leaves at its old address.
+    pub fn thunk_size(&self) -> u64 {
+        self.machine.map_or(u64::MAX, |machine| machine.thunk_size(self.ibt))
+    }
 }
 
-/// The properties of `elf`'s `.note.gnu.property`: each type and its data.
 /// A hash of an object's loaded note sections.
 pub fn notes(object: &Elf<'_>) -> u64 {
-    let loaded = |(i, section): (usize, &bald_elf_replace_elf::Section)| {
-        (section.kind == bald_elf_types::SHT_NOTE && section.flags & bald_elf_types::SHF_ALLOC != 0)
-            .then(|| object.bytes(i).unwrap_or_default())
-    };
-    bald_input_fingerprint::notes(object.sections.iter().enumerate().filter_map(loaded))
-}
-
-fn properties<'a>(elf: &Elf<'a>) -> Result<FxHashMap<u32, &'a [u8]>, String> {
-    let Some(i) = elf.find(b".note.gnu.property") else {
-        return Ok(FxHashMap::default());
-    };
-    let bytes = elf.bytes(i).ok_or("a GNU property note is malformed")?;
-    let align = elf.sections[i].align;
-    Ok(bald_elf_property_read::read(bytes, false, false, align, |_, _| true)?.into_iter().collect())
-}
-
-/// Whether a full link merging an object of properties `object` into an
-/// output of properties `output` leaves the output's as they are. x86
-/// features every input must have (IBT, SHSTK) stay on only if the object
-/// has them; ones any input may need must already be on. A property only
-/// some inputs record may differ; any other must match.
-fn merges_into(object: &FxHashMap<u32, &[u8]>, output: &FxHashMap<u32, &[u8]>) -> bool {
-    let word = |data: Option<&&[u8]>| data.and_then(|d| u32_at(d, 0)).unwrap_or(0);
-    let kinds = object.keys().chain(output.keys());
-    kinds.copied().all(|kind| {
-        let (mine, all) = (word(object.get(&kind)), word(output.get(&kind)));
-        match kind {
-            // GNU_PROPERTY_X86_UINT32_AND
-            0xc000_0002..=0xc000_7fff => all & !mine == 0 && (output.contains_key(&kind) || mine == 0),
-            // GNU_PROPERTY_X86_UINT32_OR and GNU_PROPERTY_1_NEEDED
-            0xc000_8000..=0xc000_ffff | 0xb000_8000..=0xb000_ffff => mine & !all == 0,
-            // GNU_PROPERTY_X86_UINT32_OR_AND: recorded when every input has it.
-            0xc001_0000..=0xc001_7fff => {
-                !output.contains_key(&kind) || (object.contains_key(&kind) && mine & !all == 0)
-            }
-            _ => object.get(&kind) == output.get(&kind),
-        }
-    })
+    bald_elf_replace_notes::notes(object)
 }

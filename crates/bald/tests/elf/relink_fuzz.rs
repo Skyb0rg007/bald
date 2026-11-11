@@ -108,6 +108,11 @@ impl Elf {
         let mut command = self.gcc();
         command.arg(format!("-B{}/", spec.aux.display()));
         command.args(["-Wl,--no-fork", "-Wl,--stats"]);
+        // The AArch64 driver asks for no unwind search table in a static
+        // link, and an image without one is never re-placed.
+        if self.prefix == "aarch64-linux-gnu-" && self.shape == Shape::Static {
+            command.arg("-Wl,--eh-frame-hdr");
+        }
         for flag in spec.flags(self.flags) {
             command.arg(format!("-Wl,{flag}"));
         }
@@ -226,16 +231,14 @@ impl Format for Elf {
             return bytes.map(|()| Same::Bytes);
         }
         // Its layout is its own; what the loader sees of it is not.
-        if self.qemu.is_none() {
-            let folds = spec.flags(self.flags).contains(&"--icf=all");
-            let compare = if folds {
-                bald_test_support_incremental::loader_view::loads_like_folded
-            } else {
-                bald_test_support_incremental::loader_view::loads_like
-            };
-            compare(live, scratch)
-                .map_err(|difference| format!("{} loads unlike a full link's: {difference}", live.display()))?;
-        }
+        let folds = spec.flags(self.flags).contains(&"--icf=all");
+        let compare = if folds {
+            bald_test_support_incremental::loader_view::loads_like_folded
+        } else {
+            bald_test_support_incremental::loader_view::loads_like
+        };
+        compare(live, scratch)
+            .map_err(|difference| format!("{} loads unlike a full link's: {difference}", live.display()))?;
         Ok(Same::Behaviour)
     }
 
@@ -299,7 +302,7 @@ fn x86_64_shared_relinks_match_scratch_links() {
 
 #[test]
 fn aarch64_relinks_match_scratch_links() {
-    for shape in [Shape::Static, Shape::Shared] {
+    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
         if let Some(elf) = cross("aarch64-linux-gnu-", "qemu-aarch64-static", shape) {
             fuzz(&elf, 1, 8);
         }

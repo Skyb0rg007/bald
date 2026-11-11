@@ -23,6 +23,10 @@ records of debug sections are most of a debug build's relocations (5 GB of
 an 8 GB cache for a 6 GB Clang), and an edit that changes only those is
 re-placed or links in full.
 
+The re-placing patch is made of x86-64 and AArch64 images
+([AArch64](#aarch64) below says what differs there); a link for any other
+machine runs in full.
+
 A relink tries the in-place patch first. When that declines, it tries the
 re-placing patch. When both decline, it links in full, which lays out a fresh
 image. After a re-placing patch only the re-placing patch applies until the
@@ -122,7 +126,8 @@ reading them.
 * A changed object's global definitions that the image already had are
   **pinned**: anything may refer to them. A pinned function that still fits
   where it was is written there again. One that no longer fits moves to the
-  code segment, and its old address becomes a `jmp rel32` to the new body.
+  code segment, and its old address becomes a `jmp rel32` to the new body
+  (on AArch64, a `b`).
   References, the changed object's own included, keep the old address, so
   function identity holds. Code can also name an address without a
   relocation, where the assembler knew the distance: a moved function that a
@@ -249,7 +254,8 @@ tell that it leaves these so, it links in full:
 
 * Each thread's block is the thread-local template's size and alignment,
   which the loader reads from the image, and x86-64 measures every
-  variable's offset from the block's end. While a changed object's
+  variable's offset from the block's end (AArch64 from the thread's
+  control block, which the template follows at its alignment). While a changed object's
   thread-local sections are, in size, alignment and number, the ones the
   image has of it (the cache records a hash of them with each object,
   `tls_shape`, and the patch state after it), they stay where they are.
@@ -300,10 +306,12 @@ tell that it leaves these so, it links in full:
   the link's choice, and the link runs in full.
 * The image's GNU properties are merged from every object's note. A
   changed object whose loaded notes hash as they did (the cache and the
-  state record the hash) leaves the result what it is. Otherwise its note
-  must merge into the image's without changing it; an object that gains
-  a feature the image lacks may have been the last one without it, and
-  links in full.
+  state record the hash) leaves the result what it is. An object new to
+  the link takes nothing away: it must have every feature the image has
+  (IBT, SHSTK), and need no more than the image says. One whose notes
+  changed may have been the input that kept a feature off or the one that
+  needed an ISA level, and what its notes were is not recorded: unless it
+  has exactly what the image has, the link runs in full.
 * An object's hidden definition of a name hides it for the whole link,
   even where another object's definition wins. When a changed object no
   longer has that view, the name stays as the image has it only while
@@ -333,7 +341,7 @@ made it so has dropped that view.
 
 ## What a patch rewrites
 
-* **Relocations** of the changed objects. x86-64 only: absolute, PC-relative,
+* **Relocations** of the changed objects. On x86-64: absolute, PC-relative,
   PLT and GOT forms. A GOT load of a defined name is relaxed as a full link
   relaxes it. Otherwise it uses the import's existing GOT slot, or a slot the
   patch adds. Thread-local accesses become local-exec, as an executable's are: the
@@ -394,6 +402,65 @@ made it so has dropped that view.
   the zeros it is. The in-place patch does the same. Without a record that
   finishes to the ID the image carries, the whole file is digested and the
   record made.
+
+## AArch64
+
+An AArch64 image is patched as an x86-64 one is, with the full link's own
+relocation arithmetic. What differs:
+
+* **Segments** are laid out on the image's page size (64 KiB by default),
+  which a loader with large pages holds them to.
+* **Calls and jumps** (`bl`, `b`) reach 128 MiB. One that would not reach
+  links in full, where it gets a veneer. So does a moved function whose
+  old address is farther than that from the code segment.
+* **A moved function** leaves a `b` at its old address; in an image marked
+  for branch target identification (BTI), a `bti c` and then the `b`, since
+  the address may be called through a pointer. A function too small for
+  that links in full. Code that an `adr` names without a relocation follows
+  the body, as a jump table's base does; an `adrp` without one, whose page
+  no move keeps, links in full, and so does assembly with any such `adr` or
+  `bl`.
+* **A call to an import** goes through a stub of the patch's that is a
+  procedure linkage entry: it leaves the slot's address in `x16`, which a
+  slot the loader binds on the first call is resolved by. The image's own
+  entries are not reused. A link says in dynamic tags how its entries are
+  protected (`DT_AARCH64_BTI_PLT`, `DT_AARCH64_PAC_PLT`), with the first
+  of them: a call to an import from a dynamic image that has no procedure
+  linkage table links in full, as does any patch of an image whose entries
+  authenticate the pointers they load.
+* **GOT loads** (`adrp`, `ldr`) keep their load, through the image's slot
+  for an import or one the patch adds; whether a full link relaxes one
+  shows only in layout. One with an addend links in full.
+* **Thread-locals.** Local-exec accesses are applied. An initial-exec or
+  descriptor (TLSDESC) access to the image's own variable becomes
+  local-exec, as a full link writes it (`movz`, `movk`); no slot is the
+  loader's to fill, exported or not. An initial-exec access to a shared
+  library's variable reads the image's slot or one the patch adds
+  (`R_AARCH64_TLS_TPREL64`). A descriptor access to a library's variable,
+  and the traditional general- and local-dynamic forms, link in full. The
+  thread pointer is the control block's, 16 bytes padded to the
+  template's alignment before it, as GNU ld and LLD each place it.
+* **Direct references to an import** (`adrp` and `add` in code that is not
+  position-independent, a PC-relative word) link in full: a full link
+  answers them with a copy of the variable or a canonical procedure linkage
+  entry. So does a direct reference to a weak name nothing defines. A call
+  to one becomes a `nop`.
+* **Errata.** A link asked to fix Cortex-A53 erratum 843419, as GCC's
+  driver asks by default, moves an instruction of each affected sequence
+  out of line. A patch does not: re-placed code that holds such a sequence
+  (an `adrp` in a page's last two words, then a load or store, then another
+  through its register) links in full. A link asked to fix erratum 835769
+  is not re-placed.
+* **Notes.** A changed object whose note is another than it was must have
+  the image's `GNU_PROPERTY_AARCH64_FEATURE_1_AND` features (BTI, PAC,
+  GCS) exactly: with fewer the image loses one, and with more it may have
+  been the last object without one.
+* Images with tagged globals (`DT_AARCH64_MEMTAG_*`), symbols of a variant
+  procedure call standard, and pointer-authentication relocations link in
+  full.
+* GCC's AArch64 driver asks for `.eh_frame_hdr` only in a dynamic link. A
+  static image without one has no unwind search table to rebuild and links
+  in full; `-Wl,--eh-frame-hdr` gives it one.
 
 ## What a patch reads
 

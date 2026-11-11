@@ -1,15 +1,13 @@
 //! What each symbol a changed object's live relocations use resolves to,
 //! with the stubs and GOT slots imports and unrelaxable loads need.
 mod bounds;
+use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::Symbol;
 use bald_elf_replace_image::{Image, Import};
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Old, Options, Plan, Slot};
-use bald_elf_replace_reloc::{Context, Target, needs_got};
-use bald_elf_types::{
-    R_X86_64_GOTTPOFF, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHN_ABS, SHN_COMMON, SHN_UNDEF, STB_LOCAL,
-    STB_WEAK, STT_GNU_IFUNC, STT_SECTION,
-};
+use bald_elf_replace_reloc::{Context, Target};
+use bald_elf_types::{SHF_EXECINSTR, SHN_ABS, SHN_COMMON, SHN_UNDEF, STB_LOCAL, STB_WEAK, STT_GNU_IFUNC, STT_SECTION};
 use rustc_hash::FxHashMap;
 pub fn resolve(
     image: &Image<'_>,
@@ -18,6 +16,7 @@ pub fn resolve(
     options: &Options,
     plan: &mut Plan,
 ) -> Result<(), String> {
+    let machine = image.machine.ok_or("the image's machine is not re-placed")?;
     let (image_globals, mut imports) = (std::mem::take(&mut plan.globals), std::mem::take(&mut plan.imports));
     // A slot an earlier patch made for one of these objects goes with the
     // object's old layout: it is not one to read again.
@@ -32,12 +31,16 @@ pub fn resolve(
         pie: options.pie,
         relax: options.relax,
         lld: options.lld,
-        tls_end: plan.template.map(|t| t.end()).or(image.tls.map(|tls| tls.end)),
+        thread_pointer: bald_elf_replace_tls::thread_pointer(image, plan.template, options.lld),
     };
     let escaped_data = std::cell::OnceCell::new();
     // A GNU link reads a thread-local its dynamic image exports through
     // a slot the loader fills, wherever the access allows one.
-    let exported = if options.lld { FxHashMap::default() } else { exported_thread_locals(image, objects) };
+    let exported = if options.lld || !machine.exported_thread_slots() {
+        FxHashMap::default()
+    } else {
+        exported_thread_locals(image, objects, machine)
+    };
     for (k, (object, _)) in objects.iter().enumerate() {
         // An object's stubs and slots are its own: laid out again, it
         // leaves none behind that another object reads.
@@ -79,18 +82,8 @@ pub fn resolve(
                 let import = import.copied();
                 let import = import.as_ref();
                 if let Some(import) = import
-                    && matches!(rela.kind, R_X86_64_PLT32 | R_X86_64_PC32)
+                    && machine.calls(rela.kind, executable, bytes, rela.offset)?
                 {
-                    if rela.kind == R_X86_64_PC32
-                        && (!executable
-                            || !rela
-                                .offset
-                                .checked_sub(1)
-                                .and_then(|at| bytes.get(at as usize))
-                                .is_some_and(|opcode| matches!(*opcode, 0xe8 | 0xe9)))
-                    {
-                        return Err("a non-call PC-relative import reference needs a full link".into());
-                    }
                     if let Some(address) = import.plt {
                         target.address = address;
                         continue;
@@ -102,7 +95,7 @@ pub fn resolve(
                                 Some(slot) => slot,
                                 None => slot_for(&mut slots, &name, areas, plan, Slot::Import(import.index))?,
                             };
-                            let at = areas.code.take(8, 8)?;
+                            let at = areas.code.take(machine.stub_size(), 8)?;
                             plan.stubs.push((at, slot));
                             stubs.insert(name.clone(), at);
                             at
@@ -114,7 +107,7 @@ pub fn resolve(
                 // A shared library's thread-local is read through a slot the
                 // loader fills with its offset, as a full link has it.
                 if let Some(import) = import
-                    && rela.kind == bald_elf_types::R_X86_64_GOTTPOFF
+                    && machine.initial_exec(rela.kind)
                 {
                     let key = [name.as_slice(), b"@tpoff"].concat();
                     target.got = Some(match import.thread_got {
@@ -124,12 +117,13 @@ pub fn resolve(
                     continue;
                 }
                 if import.is_none()
+                    && machine.exported_thread_slots()
                     && object.symbols[index].binding() != STB_LOCAL
-                    && matches!(rela.kind, R_X86_64_GOTTPOFF | bald_elf_types::R_X86_64_TLSGD)
+                    && (machine.initial_exec(rela.kind) || machine.general_dynamic(rela.kind))
                 {
                     let added = options.exports.as_ref().is_some_and(|added| added.contains(&name));
                     let known = exported.get(&name).copied();
-                    if (added || known.is_some()) && rela.kind != R_X86_64_GOTTPOFF {
+                    if (added || known.is_some()) && !machine.initial_exec(rela.kind) {
                         return Err("a general-dynamic access to an exported thread-local needs a full link".into());
                     }
                     if added && known.is_none() {
@@ -148,7 +142,7 @@ pub fn resolve(
                     }
                 }
                 if target.got.is_none()
-                    && needs_got(rela.kind, bytes, rela.offset, rela.addend, target, executable, &context)
+                    && machine.needs_got(rela.kind, bytes, rela.offset, rela.addend, target, executable, &context)
                 {
                     let value = match import {
                         Some(import) => Slot::Import(import.index),
@@ -176,6 +170,7 @@ pub fn resolve(
 fn exported_thread_locals(
     image: &Image<'_>,
     objects: &[(&Object<'_>, &Old)],
+    machine: Machine,
 ) -> FxHashMap<Vec<u8>, (u32, Option<u64>)> {
     let mut found = FxHashMap::default();
     let Some(symbols) = image.dynsym.and_then(|table| Some((table, image.elf.symbols(table)?))) else {
@@ -187,7 +182,7 @@ fn exported_thread_locals(
     for (object, _) in objects {
         for i in 0..object.elf.sections.len() {
             for rela in object.relocations_of(i) {
-                if matches!(rela.kind, R_X86_64_GOTTPOFF | bald_elf_types::R_X86_64_TLSGD) {
+                if machine.initial_exec(rela.kind) || machine.general_dynamic(rela.kind) {
                     named.insert(object.symbol_name(rela.sym as usize));
                 }
             }
@@ -203,7 +198,7 @@ fn exported_thread_locals(
             }
         }
     }
-    for rela in image.dynamic_relocations().iter().filter(|r| r.kind == bald_elf_types::R_X86_64_TPOFF64) {
+    for rela in image.dynamic_relocations().iter().filter(|r| r.kind == machine.kinds().thread_offset) {
         if let Some(entry) = by_index.get(&rela.sym).and_then(|name| found.get_mut(name)) {
             entry.1 = Some(rela.offset);
         }

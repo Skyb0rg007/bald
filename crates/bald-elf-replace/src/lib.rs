@@ -3,12 +3,12 @@ mod apply;
 use bald_elf_replace_headers as headers;
 pub mod layout;
 mod tables;
+use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::Writes;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Cursor, Old};
 use bald_elf_replace_state::{Area, State};
-use bald_elf_types::EM_X86_64;
 pub struct Changed<'a> {
     pub key: String,
     pub hash: u64,
@@ -126,6 +126,30 @@ pub fn collectable(image: &Image<'_>, gc: bool) -> Result<(), String> {
     }
     Ok(())
 }
+/// What a patch does not write of an AArch64 link: memory tagging's table
+/// of globals, a procedure call standard the loader must be told of, and
+/// procedure linkage entries that authenticate the pointers they load.
+fn aarch64(image: &Image<'_>, changed: &[Changed<'_>]) -> Result<(), String> {
+    // DT_AARCH64_MEMTAG_MODE to DT_AARCH64_MEMTAG_GLOBALSSZ
+    const MEMTAG: std::ops::RangeInclusive<u64> = 0x7000_0009..=0x7000_000f;
+    // STO_AARCH64_VARIANT_PCS
+    const VARIANT_PCS: u8 = 0x80;
+    const DT_AARCH64_PAC_PLT: u64 = 0x7000_0003;
+    if image.dynamic.as_ref().is_some_and(|dynamic| dynamic.get(DT_AARCH64_PAC_PLT).is_some()) {
+        return Err("an image with authenticated procedure linkage entries is not re-placed".into());
+    }
+    if image
+        .dynamic
+        .as_ref()
+        .is_some_and(|dynamic| dynamic.entries.iter().any(|(_, entry)| MEMTAG.contains(&entry.tag)))
+    {
+        return Err("an image with tagged globals is not re-placed".into());
+    }
+    if changed.iter().any(|c| c.object.symbols.iter().any(|symbol| symbol.other & VARIANT_PCS != 0)) {
+        return Err("a symbol of a variant procedure call standard needs a full link".into());
+    }
+    Ok(())
+}
 pub fn patch(
     image: &Image<'_>,
     state: Option<State>,
@@ -134,8 +158,12 @@ pub fn patch(
     generation: [u8; 16],
 ) -> Result<Patched, Refused> {
     let data = image.elf.data;
-    if image.elf.header.machine != EM_X86_64 {
-        return Err("only x86-64 images are re-placed".into());
+    let machine = image.machine.ok_or("only x86-64 and AArch64 images are re-placed")?;
+    if changed.iter().any(|c| !c.object.of_machine(image.elf.header.machine)) {
+        return Err("a changed object is of another machine than the image".into());
+    }
+    if machine == Machine::Aarch64 {
+        aarch64(image, changed)?;
     }
     if image.symtab.is_none() {
         return Err("the image has no symbol table".into());
@@ -196,6 +224,13 @@ pub fn patch(
         return Err(Refused::Template);
     }
     bald_elf_replace_resolve::resolve(image, &objects, &mut areas, &options, &mut plan)?;
+    // An AArch64 link says of its procedure linkage table, in dynamic
+    // tags, how its entries are protected: with the table's first entry
+    // a full link writes them.
+    let linkage = |dynamic: &bald_elf_replace_image::Dynamic| dynamic.get(bald_elf_types::DT_JMPREL as u64).is_some();
+    if machine == Machine::Aarch64 && !plan.stubs.is_empty() && image.dynamic.as_ref().is_some_and(|d| !linkage(d)) {
+        return Err("a first procedure linkage entry needs a full link's dynamic tags".into());
+    }
     let mut moves: Vec<Vec<u8>> = plan.moved.iter().map(|(name, ..)| name.clone()).collect();
     moves.retain(|name| !movable.contains(name));
     if !moves.is_empty() {
@@ -245,7 +280,7 @@ pub fn patch(
     state.imports.extend(imports.iter().map(|import| import.name.clone()));
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
         state.objects.retain(|object| object.key != changed.key);
-        state.objects.push(apply::record(changed, &plan, k, debug));
+        state.objects.push(apply::record(changed, &plan, k, debug, machine.stub_size()));
     }
     let length = state.end().max(data.len() as u64);
     state.output_size = length;

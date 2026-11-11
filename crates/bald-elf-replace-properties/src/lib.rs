@@ -1,9 +1,9 @@
 //! A sparse remerge uses the full link's policy, never an old aggregate.
 use bald_elf_replace::Changed;
 use bald_elf_replace_image::Image;
-use bald_elf_replace_inputs::Shelf;
-use bald_input_load::InputContext;
+pub mod population;
 use bald_input_types::{FileRef, InputSectionId};
+use population::Population;
 
 pub struct Options {
     cet: bald_args_elf::CetOptions,
@@ -33,12 +33,15 @@ impl Options {
 pub fn verify(
     image: &mut Image<'_>,
     changed: &[Changed<'_>],
-    shelf: &Shelf<'_, '_, '_>,
-    context: &InputContext<'_>,
+    population: &Population<'_, '_, '_>,
     options: &Options,
     lld: bool,
 ) -> Result<(), String> {
-    let sources = shelf.property_sources(changed, &options.donors)?;
+    if image.elf.header.machine != bald_elf_types::EM_X86_64 {
+        return Err("changed GNU properties need a full link".into());
+    }
+    let context = population.context;
+    let sources = population.sources(changed, &options.donors)?;
     let configs = bald_elf_needed::paths::configuration_files(context, &options.sysroot).map_err(|e| e.to_string())?;
     let mut files: Vec<FileRef<'_>> = Vec::new();
     let mut inputs = Vec::new();

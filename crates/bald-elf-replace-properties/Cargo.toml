@@ -1,0 +1,30 @@
+[package]
+name = "bald-elf-replace-properties"
+version = "1.0.0"
+edition.workspace = true
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+
+[dependencies]
+bald-args-elf = { path = "../bald-args-elf" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
+bald-elf-replace = { path = "../bald-elf-replace" }
+bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-replace-image = { path = "../bald-elf-replace-image" }
+bald-elf-replace-state = { path = "../bald-elf-replace-state" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-notes = { path = "../bald-input-cache-notes" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-parse = { path = "../bald-input-parse" }
+bald-input-types = { path = "../bald-input-types" }
+bald-input-script = { path = "../bald-input-script" }
+bald-gnu-properties = { path = "../bald-gnu-properties" }
+bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
+bald-elf-needed = { path = "../bald-elf-needed" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

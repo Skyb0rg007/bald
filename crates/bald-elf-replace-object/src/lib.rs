@@ -6,7 +6,7 @@ pub mod aliases;
 
 use bald_elf_replace_elf::{Elf, Rela, Symbol, u32_at};
 use bald_elf_types::{
-    EM_X86_64, ET_REL, SHF_ALLOC, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY, SHT_NOTE,
+    EM_AARCH64, EM_X86_64, ET_REL, SHF_ALLOC, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY, SHT_NOTE,
     SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
 };
 
@@ -28,8 +28,8 @@ pub struct Group<'a> {
     pub members: Vec<usize>,
 }
 
-/// An x86-64 relocatable object that holds and defines nothing: what an
-/// archive member that went away is now.
+/// A relocatable object that holds and defines nothing: what an archive
+/// member that went away is now, whatever the image's machine.
 pub fn empty() -> &'static [u8] {
     static EMPTY: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
         let names = b"\0.symtab\0.strtab\0.shstrtab\0";
@@ -75,8 +75,8 @@ impl<'a> Object<'a> {
     /// The object, or why a patch cannot lay it out.
     pub fn parse(data: &'a [u8]) -> Result<Self, String> {
         let elf = Elf::parse(data).ok_or("a changed object is not ELF64 little-endian")?;
-        if elf.header.kind != ET_REL || elf.header.machine != EM_X86_64 {
-            return Err("a changed object is not an x86-64 relocatable object".into());
+        if elf.header.kind != ET_REL || !matches!(elf.header.machine, EM_X86_64 | EM_AARCH64) {
+            return Err("a changed object is not an x86-64 or AArch64 relocatable object".into());
         }
         let symtab = (0..elf.sections.len())
             .find(|&i| elf.sections[i].kind == SHT_SYMTAB)
@@ -131,6 +131,13 @@ impl<'a> Object<'a> {
             }
         }
         Ok(Self { elf, symtab, symbols, relocations, group_of, groups })
+    }
+
+    /// Whether the object is of `machine`, as every object a patch lays
+    /// out in an image of that machine must be. The object that stands for
+    /// a member that went away holds nothing of any machine.
+    pub fn of_machine(&self, machine: u16) -> bool {
+        self.elf.header.machine == machine || std::ptr::eq(self.elf.data, empty())
     }
 
     pub fn section_name(&self, index: usize) -> &'a [u8] {

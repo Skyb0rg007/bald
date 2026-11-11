@@ -1,10 +1,21 @@
 //! Complete direct-input population for the rare changed-property proof.
-use crate::Shelf;
+use bald_elf_replace_state::State;
+use bald_fast_relink_plan::ForeignChanges;
+use bald_input_cache_format::Loaded;
+use bald_input_load::InputContext;
+
+/// The already-proved relink inputs and their original manifest.
+pub struct Population<'l, 'c, 'link> {
+    pub loaded: &'l Loaded<'l>,
+    pub changes: &'c ForeignChanges,
+    pub state: Option<&'l State>,
+    pub context: &'c InputContext<'link>,
+}
 use bald_elf_replace::Changed;
 use bald_input_cache_notes::DecodedCacheNotes;
 
-impl Shelf<'_, '_, '_> {
-    pub fn property_sources<'a>(
+impl Population<'_, '_, '_> {
+    pub(super) fn sources<'a>(
         &'a self,
         changed: &'a [Changed<'_>],
         donors: &[String],

@@ -1,10 +1,11 @@
 use super::{Image, Tls};
 use bald_elf_replace_elf::{Rela, SECTION_SIZE, STV_HIDDEN, SYMBOL_SIZE, Section, Symbol};
+use bald_elf_replace_notes::{merges_into, properties};
 use bald_elf_types::{
     R_X86_64_IRELATIVE, SHF_ALLOC, SHN_XINDEX, SHT_DYNSYM, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
     STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_TLS,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[test]
 fn resolver_ownership_uses_code_addends_with_or_without_dynamic_symbols() {
@@ -104,7 +105,7 @@ fn repeated_queries_keep_hidden_duplicate_tls_and_extended_symbols() {
         Some(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 70_001]),
     );
     let mut image = Image::parse(&bytes).unwrap();
-    image.tls = Some(Tls { start: 0x1000, initialized: 0x1008, end: 0x1010 });
+    image.tls = Some(Tls { start: 0x1000, initialized: 0x1008, end: 0x1010, align: 8 });
     let names = names();
     let globals = image.globals(&names);
     for name in [b"local".as_slice(), b"undefined", b"glob"] {
@@ -142,7 +143,7 @@ fn malformed_extended_indices_never_expose_partial_query_results() {
     for extended in [None, Some([0u32].as_slice())] {
         let bytes = fixture(&entries, extended);
         let mut image = Image::parse(&bytes).unwrap();
-        image.tls = Some(Tls { start: 0x1000, initialized: 0x1008, end: 0x1010 });
+        image.tls = Some(Tls { start: 0x1000, initialized: 0x1008, end: 0x1010, align: 8 });
         assert!(image.globals(&names()).is_empty());
         assert!(image.thread_locals(&names()).is_empty());
         assert_eq!(image.symbols.get(), Some(&None));
@@ -156,6 +157,24 @@ fn each_output_image_decodes_its_own_symbol_values() {
         let image = Image::parse(&bytes).unwrap();
         assert_eq!(image.globals(&names())[b"global".as_slice()].unwrap().value, value);
     }
+}
+
+#[test]
+fn an_aarch64_object_keeps_the_images_features_only_with_the_same_ones() {
+    const NONE: &[u8] = &[0, 0, 0, 0];
+    const BTI: &[u8] = &[1, 0, 0, 0];
+    const BTI_PAC: &[u8] = &[3, 0, 0, 0];
+    let of = |data: &'static [u8]| -> FxHashMap<u32, &[u8]> { std::iter::once((0xc000_0000, data)).collect() };
+    let nothing = FxHashMap::default();
+    assert!(merges_into(&of(BTI), &of(BTI), true, false));
+    // Without BTI the image loses it; with PAC besides, the image may gain it.
+    assert!(!merges_into(&of(NONE), &of(BTI), true, false));
+    assert!(!merges_into(&of(BTI_PAC), &of(BTI), true, false));
+    assert!(!merges_into(&of(BTI), &nothing, true, false));
+    assert!(merges_into(&nothing, &nothing, true, false));
+    assert!(merges_into(&nothing, &of(NONE), true, false));
+    // The same type is another property on x86, which must match as bytes.
+    assert!(!merges_into(&nothing, &of(NONE), false, false));
 }
 
 fn property_image(kind: u32, bits: u32) -> Vec<u8> {
@@ -205,7 +224,7 @@ fn replacing_the_only_restricting_and_or_contributing_or_input_remerges_properti
         let new = Image::parse(&new_bytes).unwrap();
         // Merging the new contribution into the OLD aggregate leaves it
         // unchanged, but cannot prove removing the old contribution safe.
-        assert!(super::merges_into(&super::properties(&new.elf).unwrap(), &super::properties(&old.elf).unwrap()));
+        assert!(merges_into(&properties(&new.elf).unwrap(), &properties(&old.elf).unwrap(), false, true));
         assert!(old.check_metadata(&new.elf, Some(super::notes(&old.elf))).is_err());
         assert!(old.check_metadata(&old.elf, Some(super::notes(&old.elf))).is_ok());
         // A genuinely added input is safe if it leaves the aggregate alone.

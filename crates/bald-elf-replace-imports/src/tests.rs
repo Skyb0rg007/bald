@@ -1,7 +1,8 @@
-use super::retained;
+use super::{strong_names, strong_reference, with_spellings};
 use bald_elf_replace_elf::{SECTION_SIZE, SYMBOL_SIZE, Section, Symbol};
 use bald_elf_replace_object::Object;
 use bald_elf_types::{EM_X86_64, ET_REL, SHT_STRTAB, SHT_SYMTAB, STB_GLOBAL, STB_LOCAL, STB_WEAK};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 fn object(name: &[u8], binding: u8, section: u32) -> Vec<u8> {
     let mut bytes = vec![0; 64 + 3 * SECTION_SIZE];
@@ -23,17 +24,33 @@ fn object(name: &[u8], binding: u8, section: u32) -> Vec<u8> {
 }
 
 #[test]
-fn only_the_same_global_undefined_version_reference_keeps_the_requirement() {
+fn version_pinned_references_retain_their_exact_spelling_and_strength() {
     for (name, binding, section, keeps) in [
         (b"new_fn@V2".as_slice(), STB_GLOBAL, 0, true),
-        (b"new_fn@V2", STB_WEAK, 0, true),
+        (b"new_fn@V2", STB_WEAK, 0, false),
         (b"new_fn@V1", STB_GLOBAL, 0, false),
         (b"new_fn", STB_GLOBAL, 0, false),
         (b"new_fn@V2", STB_LOCAL, 0, false),
         (b"new_fn@V2", STB_GLOBAL, 1, false),
     ] {
         let bytes = object(name, binding, section);
-        assert_eq!(retained(&Object::parse(&bytes).unwrap(), b"new_fn@V2"), keeps);
+        let object = Object::parse(&bytes).unwrap();
+        let strong: FxHashSet<&[u8]> = strong_names(&object).collect();
+        assert_eq!(strong.contains(b"new_fn@V2".as_slice()), keeps);
+        assert_eq!(
+            strong_reference(&strong, b"new_fn", Some(b"new_fn@V2")),
+            keeps || name == b"new_fn" && binding == STB_GLOBAL && section == 0
+        );
     }
-    assert!(!retained(&Object::parse(bald_elf_replace_object::empty()).unwrap(), b"new_fn@V2"));
+    assert_eq!(strong_names(&Object::parse(bald_elf_replace_object::empty()).unwrap()).count(), 0);
+}
+
+#[test]
+fn unchanged_reference_queries_include_both_plain_and_exact_version_names() {
+    let names: FxHashSet<Vec<u8>> = [b"new_fn".to_vec(), b"plain".to_vec()].into_iter().collect();
+    let aliases: FxHashMap<Vec<u8>, Vec<u8>> = [(b"new_fn".to_vec(), b"new_fn@V2".to_vec())].into_iter().collect();
+    let queries = with_spellings(&names, &aliases);
+    assert_eq!(queries.len(), 3);
+    assert!(queries.contains(b"new_fn".as_slice()) && queries.contains(b"new_fn@V2".as_slice()));
+    assert!(queries.contains(b"plain".as_slice()) && !queries.contains(b"new_fn@V1".as_slice()));
 }

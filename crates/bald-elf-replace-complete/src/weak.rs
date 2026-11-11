@@ -7,7 +7,8 @@ use bald_elf_replace::Changed;
 use bald_elf_replace_elf::Symbol;
 use bald_elf_replace_image::Image;
 use bald_elf_types::{
-    R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_PLT32, R_X86_64_REX_GOTPCRELX, SHN_UNDEF, STB_WEAK,
+    R_AARCH64_ADR_GOT_PAGE, R_AARCH64_CALL26, R_AARCH64_JUMP26, R_AARCH64_LD64_GOT_LO12_NC, R_X86_64_GOTPCREL,
+    R_X86_64_GOTPCRELX, R_X86_64_PLT32, R_X86_64_REX_GOTPCRELX, SHN_UNDEF, STB_WEAK,
 };
 use rustc_hash::FxHashSet;
 
@@ -104,9 +105,13 @@ pub(crate) fn published(
     for c in changed.iter().filter(|c| c.old.present.is_none()) {
         for section in 0..c.object.elf.sections.len() {
             for rela in c.object.applied_relocations_of(section) {
+                // No type of one machine is a number the other uses.
                 let got = matches!(
                     rela.kind,
                     R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX | R_X86_64_PLT32
+                ) || matches!(
+                    rela.kind,
+                    R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC | R_AARCH64_CALL26 | R_AARCH64_JUMP26
                 );
                 if !got && unbound.contains(c.object.symbol_name(rela.sym as usize)) {
                     return Err("a weak reference nothing defines needs a full link to bind".into());

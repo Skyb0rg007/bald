@@ -1,6 +1,5 @@
 //! Unchanged objects' references and definitions for names affected by a relink.
 mod live;
-mod properties;
 mod selection;
 mod users;
 use bald_elf_archive_units::AllRecordedKeys;
@@ -44,6 +43,9 @@ pub struct Shelf<'l, 'c, 'link> {
     keys: &'l bald_input_name::NameHashKeys,
     context: &'c InputContext<'link>,
     maps: OnceCell<Vec<Mapped<'link>>>,
+    /// The image's `e_machine`, once known: the link passed over every
+    /// library of another machine that its search for a needed one met.
+    machine: Option<u16>,
 }
 /// Every object's symbol tables, read once for a patch, and an input that
 /// could not be read.
@@ -158,7 +160,12 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         keys: &'l bald_input_name::NameHashKeys,
         context: &'c InputContext<'link>,
     ) -> Self {
-        Self { loaded, changes, state, keys, context, maps: OnceCell::new() }
+        Self { loaded, changes, state, keys, context, maps: OnceCell::new(), machine: None }
+    }
+    /// The shelf of a link whose output is `image`.
+    pub fn of_image(mut self, image: &[u8]) -> Self {
+        self.machine = image.get(18..20).map(|field| u16::from_le_bytes([field[0], field[1]]));
+        self
     }
     /// Whether an input of the cached link may name one of `names`, defined
     /// or not, going by the hashes the cache keeps of every global name: a
@@ -471,6 +478,10 @@ impl Shelf<'_, '_, '_> {
             let path = renamed.get(note.path).copied().unwrap_or(note.path);
             let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(path))
                 .map_err(|_| format!("{path} is unreadable"))?;
+            // A cross link's search finds the host's libraries first.
+            if self.machine.is_some_and(|machine| data.get(18..20) != Some(&machine.to_le_bytes()[..])) {
+                continue;
+            }
             if let Some(found) = bald_elf_replace_dso::scan(data, names)? {
                 for (name, version) in found.defined {
                     if facts.defined.get(&name).is_some_and(|previous| previous != &version) {

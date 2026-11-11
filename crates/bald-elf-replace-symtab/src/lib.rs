@@ -264,11 +264,12 @@ pub fn rewrite(
             }
         }
     }
-    // An import the patch adds, as a full link names it: with its version.
+    // An import the patch adds, as a full link names it: with its version
+    // in a GNU link, and plainly in LLD's.
     for import in bindings.imports {
         let offset = u32::try_from(strings.len() + added.len()).map_err(|_| ".strtab is too large")?;
         added.extend_from_slice(&import.name);
-        if let Some(version) = &import.version {
+        if let Some(version) = import.version.as_ref().filter(|_| bindings.hidden != Hidden::Local) {
             added.push(b'@');
             added.extend_from_slice(version);
         }

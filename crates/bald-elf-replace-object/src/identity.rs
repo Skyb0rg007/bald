@@ -21,7 +21,8 @@ impl Proof {
 /// and rustc each sign and an assembler given a source file leaves out).
 /// Compiled x86-64 code takes an address with a RIP-relative `lea` or a
 /// relocation, and calls to call; what a person wrote in assembly may read
-/// a return address and compute anything from it.
+/// a return address and compute anything from it. Compiled AArch64 code
+/// takes one with an `adr` (a jump table's base, say) or a relocation.
 fn compiled(object: &Object<'_>) -> bool {
     let signed = |i: usize| object.section_name(i) == b".comment" && object.elf.sections[i].size != 0;
     (0..object.elf.sections.len()).any(signed)
@@ -56,12 +57,23 @@ fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
             // The section moves whole: what it computes of its own
             // addresses matters where it names an entry left behind.
             let sites = || bald_code_addresses::relocation_sites(source_relocations.iter().map(|r| r.offset as usize));
+            let aarch64 = object.elf.header.machine == bald_elf_types::EM_AARCH64;
             // Assembly keeps the stricter rule: any call or `lea` the
             // assembler bound may be how it learns where it runs.
-            if !compiled && bald_code_addresses::x86(bytes, true, sites()) {
+            let captures = if aarch64 {
+                bald_code_addresses::arm64(bytes, sites())
+            } else {
+                bald_code_addresses::x86(bytes, true, sites())
+            };
+            if !compiled && captures {
                 return Err("a moved entry has an implicit code address".into());
             }
-            let Some(named) = bald_code_addresses::x86_64_references(bytes, sites()) else {
+            let named = if aarch64 {
+                bald_code_addresses::arm64_references(bytes, sites())
+            } else {
+                bald_code_addresses::x86_64_references(bytes, sites())
+            };
+            let Some(named) = named else {
                 return Err("a moved entry has an implicit code address".into());
             };
             entries.extend(named.into_iter().map(|target| (source, target as u64)));

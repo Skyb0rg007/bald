@@ -1656,6 +1656,47 @@ fn an_objects_initializers_keep_their_place_among_the_others() {
     }
 }
 
+/// GNU ld's symbol table names an import with its version, and LLD's
+/// without: a patch that adds one names it as the image's link would.
+#[test]
+fn a_patch_names_a_new_import_as_the_images_linker_does() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for lld in [false, true] {
+        let mut t = TestDir::new();
+        let main = "int value(int);\nint main(int argc, char **argv) { (void)argv; return value(argc); }\n";
+        let inputs = [t.obj("main.c", main, FLAGS), t.path("lib.o")];
+        t.obj("lib.c", "int value(int x) { volatile int y = x; return y + 1; }\n", FLAGS);
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            if lld {
+                let _ = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), t.path("bdir/ld.lld"));
+                command.arg("-fuse-ld=lld");
+            }
+            command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"]);
+            let cache = if image == "out" { t.path("cache") } else { "0".into() };
+            let out = command.arg("-o").arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        assert_eq!(route(&relink(&t, "out")), "full");
+        t.obj("lib.c", "#include <stdio.h>\nint value(int x) { puts(\"edited\"); return x + 1; }\n", FLAGS);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), "replace", "{log}");
+        relink(&t, "fresh");
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
+        let named = |image: &str| {
+            let symbols = bald_test_support_base::elf_tools::readelf_stdout(&["-sW"], &t.path(image));
+            let table = symbols.split("'.symtab'").nth(1).unwrap_or_default();
+            let name = table.lines().filter_map(|line| line.split_whitespace().nth(7)).find(|n| n.starts_with("puts"));
+            name.map(str::to_owned)
+        };
+        assert_eq!(named("out"), named("fresh"));
+        assert_eq!(named("out").is_some_and(|name| name.contains('@')), !lld);
+    }
+}
+
 #[test]
 fn a_patch_imports_what_its_objects_newly_use() {
     if !elf_x86_64_host() {

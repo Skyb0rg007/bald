@@ -4,7 +4,6 @@ mod capacity;
 use bald_elf_replace_complete as complete;
 mod ctf;
 mod exports;
-mod properties;
 pub mod verified;
 use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options, Refused};
@@ -35,7 +34,7 @@ pub struct Attempt {
     shared: bool,
     /// The link folds identical sections.
     icf: bool,
-    property_options: properties::Options,
+    property_options: bald_elf_replace_properties::Options,
     provided: rustc_hash::FxHashSet<Vec<u8>>,
     required: rustc_hash::FxHashSet<Vec<u8>>,
     exports: Option<std::sync::Arc<exports::Policy>>,
@@ -128,6 +127,10 @@ pub fn prepare(
     {
         return Err(Some("its output kind, script or map is not re-placed".into()));
     }
+    // A patch moves no multiply-accumulate out of line.
+    if elf.optimization.fix_cortex_a53_835769 {
+        return Err(Some("the Cortex-A53 erratum 835769 fix is not re-placed".into()));
+    }
     let script = elf.dynamic.version_script.clone().map(std::sync::Arc::new);
     let exports = exports::Policy::of(elf, script.clone()).map(std::sync::Arc::new);
     if elf.linking.retain_symbols.is_some() {
@@ -167,7 +170,7 @@ pub fn prepare(
             || elf.dynamic.version_script.is_some(),
         shared,
         icf: args.common.icf != bald_args_common::IcfArg::None,
-        property_options: properties::Options::of(elf),
+        property_options: bald_elf_replace_properties::Options::of(elf),
         named_order: elf.layout.section_order == bald_args_elf::SectionOrder::SortByName,
         shuffled: matches!(
             elf.layout.section_order,
@@ -243,7 +246,8 @@ pub fn run(
         state.as_ref(),
         cache.name_hash_keys().ok_or("no cache name keys")?,
         context,
-    );
+    )
+    .of_image(image);
     let tables = std::cell::OnceCell::new();
     bald_elf_replace_demand::preflight(
         state.as_ref(),
@@ -410,7 +414,18 @@ pub fn run(
             Err(Refused::Reason(reason))
                 if reason == "changed GNU properties need a full link" && !parsed.properties_verified =>
             {
-                properties::verify(&mut parsed, &changed, &shelf, context, &attempt.property_options, attempt.lld)?;
+                bald_elf_replace_properties::verify(
+                    &mut parsed,
+                    &changed,
+                    &bald_elf_replace_properties::population::Population {
+                        loaded,
+                        changes: &attempt.changes,
+                        state: state.as_ref(),
+                        context,
+                    },
+                    &attempt.property_options,
+                    attempt.lld,
+                )?;
                 continue;
             }
             Err(Refused::Reason(reason)) => return Err(reason),

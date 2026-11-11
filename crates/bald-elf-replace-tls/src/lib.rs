@@ -92,8 +92,9 @@ pub fn place(
 /// A thread-local template a patch lays out afresh, when a changed object
 /// has thread-local data more, fewer or of another shape: every thread's
 /// block is the template's size and alignment, and x86-64 measures each
-/// variable's offset from the block's end, so every object that has or
-/// reads thread-local data is laid out again with it.
+/// variable's offset from the block's end (AArch64 from a control block
+/// before it, padded to the alignment), so every object that has or reads
+/// thread-local data is laid out again with it.
 #[derive(Clone, Copy, Debug)]
 pub struct Rebuilt {
     pub start: u64,
@@ -104,8 +105,18 @@ pub struct Rebuilt {
     pub align: u64,
 }
 
+/// The thread pointer of the image's template, or of the one a patch lays
+/// out afresh: what the image's machine, and its linker (`lld`), make it.
+pub fn thread_pointer(image: &Image<'_>, template: Option<Rebuilt>, lld: bool) -> Option<u64> {
+    let machine = image.machine?;
+    match template {
+        Some(template) => Some(machine.thread_pointer(lld, template.start, template.size, template.align)),
+        None => image.tls.map(|tls| machine.thread_pointer(lld, tls.start, tls.end - tls.start, tls.align)),
+    }
+}
+
 impl Rebuilt {
-    /// The thread pointer's place: past the block's aligned end.
+    /// The block's aligned end: x86-64's thread pointer.
     pub fn end(&self) -> u64 {
         self.start + self.size.next_multiple_of(self.align)
     }

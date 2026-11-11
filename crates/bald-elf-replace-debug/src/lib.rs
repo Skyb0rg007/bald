@@ -7,7 +7,26 @@ pub mod rewrite;
 
 use bald_elf_replace_elf::{u16_at, u32_at};
 use bald_elf_replace_object::Object;
-use bald_elf_types::{R_X86_64_32, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, STT_SECTION};
+use bald_elf_types::{
+    EM_AARCH64, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_TLS_DTPREL64, R_X86_64_32, R_X86_64_64,
+    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, STT_SECTION,
+};
+
+/// The x86-64 relocation type that fills a debug field as `kind` does in
+/// an object of `machine`: an address or an offset in a section, of four
+/// bytes or eight, or an offset in the thread-local block.
+fn field_kind(machine: u16, kind: u32) -> Result<u32, String> {
+    if machine != EM_AARCH64 {
+        return Ok(kind);
+    }
+    match kind {
+        R_AARCH64_NONE => Ok(R_X86_64_NONE),
+        R_AARCH64_ABS32 => Ok(R_X86_64_32),
+        R_AARCH64_ABS64 => Ok(R_X86_64_64),
+        R_AARCH64_TLS_DTPREL64 => Ok(R_X86_64_DTPOFF64),
+        other => Err(format!("debug relocation type {other} is not re-placed")),
+    }
+}
 
 /// One object's bytes in a debug section: where they start, how many.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,12 +109,13 @@ pub fn relocate(
                     .map_or_else(|| tombstone(name, lld), |(_, value)| *value)
             }
         };
-        let thread_local = matches!(rela.kind, R_X86_64_DTPOFF64 | R_X86_64_DTPOFF32);
+        let kind = field_kind(object.elf.header.machine, rela.kind)?;
+        let thread_local = matches!(kind, R_X86_64_DTPOFF64 | R_X86_64_DTPOFF32);
         if thread_local && let Resolved::Address(_) = resolved {
             let block = tls.ok_or("a thread-local location without a thread-local block")?;
             value = value.wrapping_sub(block);
         }
-        match rela.kind {
+        match kind {
             R_X86_64_NONE => {}
             R_X86_64_DTPOFF32 => {
                 let value = i32::try_from(value as i64).map_err(|_| "a TLS offset is out of range")?;

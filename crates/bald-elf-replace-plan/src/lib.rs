@@ -18,6 +18,9 @@ pub struct Pinned {
     pub size: u64,
     /// Its definition is weak: one of several a link chooses among.
     pub weak: bool,
+    /// Its definition's own visibility, where the records keep it: the
+    /// image may hold a hidden one as a plain local.
+    pub visibility: Option<u8>,
     /// Its address is other sections' too, which identical code folding
     /// put there: the bytes stay, and a definition that is laid out again
     /// goes elsewhere, with no jump from here.
@@ -229,7 +232,10 @@ pub fn plan(
             {
                 return Err("versioned definitions need a full binding rebuild".into());
             }
-            image.check_metadata(&object.elf, old.notes)?;
+            // One the image had nothing loaded of (a unit that went and is
+            // back) is new to it: its notes took no part.
+            let loaded = !(old.ranges.is_empty() && old.tls.is_empty() && old.held.is_empty());
+            image.check_metadata(&object.elf, old.notes.filter(|_| loaded))?;
             for (i, section) in image.elf.sections.iter().enumerate() {
                 let name = image.elf.section_name(i).unwrap_or_default();
                 let identifier = !name.is_empty()
@@ -513,7 +519,7 @@ fn names_of<'a>(objects: &[(&Object<'a>, &Old)]) -> FxHashSet<&'a [u8]> {
 }
 /// A provided global: its section, value, whether it is a function and
 /// whether weak, and its size.
-type Provided = (usize, u64, (bool, bool), u64);
+type Provided = (usize, u64, (bool, bool, u8), u64);
 /// Pinned section names and provided globals.
 struct Definitions {
     pinned_in: Vec<Vec<(u64, Pinned)>>,
@@ -553,7 +559,12 @@ fn definitions_of<'o>(
             if image_globals.get(name).is_none_or(|g| g.value == at) && claimed.insert(name) {
                 defined.insert(
                     name.to_vec(),
-                    (section, symbol.value, (symbol.kind() == STT_FUNC, symbol.binding() == STB_WEAK), symbol.size),
+                    (
+                        section,
+                        symbol.value,
+                        (symbol.kind() == STT_FUNC, symbol.binding() == STB_WEAK, symbol.visibility()),
+                        symbol.size,
+                    ),
                 );
             }
             continue;
@@ -567,6 +578,11 @@ fn definitions_of<'o>(
         }
         if let Some(&pinned) = pinned.get(name) {
             bald_elf_replace_object::identity::binding(*symbol, image_globals.get(name), pinned.weak)?;
+            // A definition that is hidden no longer, or is now: a full link
+            // decides again what the name is to the rest of the image.
+            if pinned.visibility.is_some_and(|was| was != symbol.visibility()) {
+                return Err("a global visibility transition needs a full link".into());
+            }
             pinned_in[section].push((symbol.value, pinned));
         } else if let Some(other) = image_globals.get(name) {
             if !in_old(other.value) {
@@ -610,7 +626,12 @@ fn definitions_of<'o>(
         }
         defined.insert(
             name.to_vec(),
-            (section, symbol.value, (symbol.kind() == STT_FUNC, symbol.binding() == STB_WEAK), symbol.size),
+            (
+                section,
+                symbol.value,
+                (symbol.kind() == STT_FUNC, symbol.binding() == STB_WEAK, symbol.visibility()),
+                symbol.size,
+            ),
         );
     }
     let mut aliases = FxHashMap::default();
@@ -885,7 +906,7 @@ fn lay_out(
             if pinned.address.wrapping_sub(value) % section.align.max(1) != 0 {
                 return Err("a pinned function's alignment changed".into());
             }
-            let thunk_size = if image.ibt { 9 } else { 5 };
+            let thunk_size = image.thunk_size();
             if !(pinned.function && executable) || pinned.room < thunk_size {
                 return Err("a changed object's data moved, and something may refer to it".into());
             }
@@ -900,7 +921,7 @@ fn lay_out(
         }
     }
     let mut names = FxHashMap::default();
-    for (name, (section, value, (function, weak), size)) in defined {
+    for (name, (section, value, (function, weak, visibility), size)) in defined {
         let Some(base) = address.get(section).copied().flatten() else {
             continue;
         };
@@ -916,7 +937,7 @@ fn lay_out(
         let (address, room) = pin
             .filter(|_| !moved[section] && !afresh)
             .map_or((base + value, object.elf.sections[section].size.saturating_sub(value)), |p| (p.address, p.room));
-        names.insert(name, Pinned { address, room, function, size, weak, shared: false });
+        names.insert(name, Pinned { address, room, function, size, weak, visibility: Some(visibility), shared: false });
     }
     plan.defined.push(names);
     Ok(Laid { live, address, targets: Vec::new(), eh, eh_section })
