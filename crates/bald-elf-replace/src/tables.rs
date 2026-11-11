@@ -8,7 +8,7 @@ use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Plan, replaced};
 use bald_elf_replace_reloc::Context;
 use bald_elf_replace_state::{Area, State};
-use bald_elf_types::{DT_RELA, DT_RELACOUNT, DT_RELASZ, PF_R, PF_W, PF_X, PT_GNU_EH_FRAME, PT_LOAD, R_X86_64_RELATIVE};
+use bald_elf_types::{DT_RELA, DT_RELACOUNT, DT_RELASZ, PF_R, PF_W, PF_X, PT_GNU_EH_FRAME, PT_LOAD};
 
 use bald_elf_replace_headers::Tables;
 
@@ -75,7 +75,8 @@ pub fn rewrite(
             bald_elf_replace_eh::empty(&mut records, fde).ok_or("an FDE is malformed")?;
         }
     }
-    let context = Context { pie: image.pie, relax: false, lld: false, tls_end: None };
+    let machine = image.machine.ok_or("the image's machine is not re-placed")?;
+    let context = Context { pie: image.pie, relax: false, lld: false, thread_pointer: None };
     for laid in &plan.objects {
         let Some(selected) = &laid.eh else {
             continue;
@@ -89,7 +90,7 @@ pub fn rewrite(
                 .copied()
                 .flatten()
                 .ok_or("an unwind record's symbol was not resolved")?;
-            let applied = bald_elf_replace_reloc::apply(
+            let applied = machine.apply(
                 &mut bytes,
                 state.eh_frame.vaddr + at as u64,
                 false,
@@ -158,6 +159,11 @@ pub fn rewrite(
         moved.push((b".tbss", (template.start + template.zeroed, offset + template.initialized, zeroed)));
     }
     if first {
+        // The segments are laid out on the image's own page size, which an
+        // AArch64 loader may hold them to.
+        let pages = image.elf.segments.iter().filter(|s| s.kind == PT_LOAD).map(|s| s.align).max();
+        let align =
+            if machine == bald_elf_replace_arch::Machine::X86_64 { 0x1000 } else { pages.unwrap_or(0).max(0x1000) };
         let spare = image.spare_segments();
         for (n, (area, flags)) in
             [(state.code, PF_R | PF_X), (state.rodata, PF_R), (state.data, PF_R | PF_W)].into_iter().enumerate()
@@ -169,7 +175,7 @@ pub fn rewrite(
                 vaddr: area.vaddr,
                 filesz: area.capacity,
                 memsz: area.capacity,
-                align: 0x1000,
+                align,
             };
             writes.put(segment_at(image, spare[n]), load.encode().to_vec());
         }
@@ -208,9 +214,10 @@ fn rela_dyn(
     // A template laid out afresh lays out every object that reads a
     // thread-local: a slot for an exported one that none reads now goes.
     let symbols = image.dynsym.and_then(|table| image.elf.symbols(table)).unwrap_or_default();
+    let kinds = image.machine.ok_or("the image's machine is not re-placed")?.kinds();
     let unread = |r: &Rela| {
         plan.template.is_some()
-            && r.kind == bald_elf_types::R_X86_64_TPOFF64
+            && r.kind == kinds.thread_offset
             && symbols.get(r.sym as usize).is_some_and(|symbol| r.sym != 0 && symbol.shndx != 0)
             && !plan.thread_slots.contains(&r.offset)
     };
@@ -227,8 +234,8 @@ fn rela_dyn(
     for record in records.iter_mut().filter(|_| renumbered.is_some()) {
         record.sym = bald_elf_replace_dynsym::renumbered(renumbered.unwrap_or_default(), record.sym)?;
     }
-    records.sort_by_key(|r| r.kind != R_X86_64_RELATIVE);
-    let relative = (records.iter()).take_while(|r| r.kind == R_X86_64_RELATIVE);
+    records.sort_by_key(|r| r.kind != kinds.relative);
+    let relative = (records.iter()).take_while(|r| r.kind == kinds.relative);
     let relative = relative.count() as u64;
     let bytes: Vec<u8> = records.iter().flat_map(|r| r.encode()).collect();
     let size = bytes.len() as u64;

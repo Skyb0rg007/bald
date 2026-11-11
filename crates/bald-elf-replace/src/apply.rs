@@ -2,6 +2,7 @@
 //! relocate it; write the stubs, slots and thunks the plan needs.
 
 use crate::Changed;
+use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::Rela;
 use bald_elf_replace_elf::Writes;
 use bald_elf_replace_image::Image;
@@ -9,9 +10,7 @@ use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Old, Plan, Slot};
 use bald_elf_replace_reloc::{Context, Dynamic};
 use bald_elf_replace_state::{Area, Name, State};
-use bald_elf_types::{
-    R_X86_64_64, R_X86_64_GLOB_DAT, R_X86_64_RELATIVE, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS,
-};
+use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 
 pub struct Applied {
     /// The dynamic relocations the re-placed sections and slots need.
@@ -35,10 +34,11 @@ impl Span {
     }
 }
 
-pub fn dynamic(address: u64, value: Dynamic) -> Rela {
+pub fn dynamic(machine: Machine, address: u64, value: Dynamic) -> Rela {
+    let kinds = machine.kinds();
     match value {
-        Dynamic::Relative(addend) => Rela { offset: address, sym: 0, kind: R_X86_64_RELATIVE, addend },
-        Dynamic::Symbolic(sym, addend) => Rela { offset: address, sym, kind: R_X86_64_64, addend },
+        Dynamic::Relative(addend) => Rela { offset: address, sym: 0, kind: kinds.relative, addend },
+        Dynamic::Symbolic(sym, addend) => Rela { offset: address, sym, kind: kinds.symbolic, addend },
     }
 }
 
@@ -52,14 +52,15 @@ pub fn apply(
     options: &bald_elf_replace_plan::Options,
     writes: &mut Writes,
 ) -> Result<Applied, String> {
+    let machine = image.machine.ok_or("the image's machine is not re-placed")?;
     let context = Context {
         pie: options.pie,
         relax: options.relax,
         lld: options.lld,
-        tls_end: plan.template.map(|t| t.end()).or(image.tls.map(|tls| tls.end)),
+        thread_pointer: bald_elf_replace_tls::thread_pointer(image, plan.template, options.lld),
     };
     let mut spans = [
-        Span::new(state.code, areas.code.next, 0xcc),
+        Span::new(state.code, areas.code.next, machine.trap()),
         Span::new(state.rodata, areas.rodata.next, 0),
         Span::new(state.data, areas.data.next, 0),
     ];
@@ -84,7 +85,7 @@ pub fn apply(
     // Code nothing runs any more traps, as the full link's padding does.
     for &(start, size, executable) in &plan.freed {
         if executable {
-            put(writes, start, &vec![0xcc; usize::try_from(size).unwrap_or(0)])?;
+            put(writes, start, &vec![machine.trap(); usize::try_from(size).unwrap_or(0)])?;
         }
     }
     let mut dynamics = Vec::new();
@@ -134,7 +135,7 @@ pub fn apply(
                     .copied()
                     .flatten()
                     .ok_or("a relocation's symbol was not resolved")?;
-                let applied = bald_elf_replace_reloc::apply(
+                let applied = machine.apply(
                     &mut bytes,
                     address,
                     executable,
@@ -146,8 +147,11 @@ pub fn apply(
                     if section.flags & SHF_WRITE == 0 {
                         return Err("a read-only section would need a dynamic relocation".into());
                     }
-                    dynamics.push(dynamic(address + rela.offset, value));
+                    dynamics.push(dynamic(machine, address + rela.offset, value));
                 }
+            }
+            if executable {
+                machine.check_code(&bytes, address)?;
             }
             put(writes, address, &bytes)?;
         }
@@ -157,31 +161,23 @@ pub fn apply(
             Slot::Address(value) => {
                 put(writes, at, &value.to_le_bytes())?;
                 if options.pie {
-                    dynamics.push(dynamic(at, Dynamic::Relative(value as i64)));
+                    dynamics.push(dynamic(machine, at, Dynamic::Relative(value as i64)));
                 }
             }
             Slot::Absolute(value) => put(writes, at, &value.to_le_bytes())?,
             Slot::Import(sym) | Slot::ThreadImport(sym) => {
                 put(writes, at, &[0; 8])?;
-                let kind = if slot == Slot::Import(sym) { R_X86_64_GLOB_DAT } else { bald_elf_types::R_X86_64_TPOFF64 };
+                let kinds = machine.kinds();
+                let kind = if slot == Slot::Import(sym) { kinds.glob_dat } else { kinds.thread_offset };
                 dynamics.push(Rela { offset: at, sym, kind, addend: 0 });
             }
         }
     }
     for &(at, slot) in &plan.stubs {
-        let rel = i32::try_from(slot as i64 - (at as i64 + 6)).map_err(|_| "a stub is out of range")?;
-        let mut stub = vec![0xff, 0x25];
-        stub.extend_from_slice(&rel.to_le_bytes());
-        stub.extend_from_slice(&[0xcc, 0xcc]);
-        put(writes, at, &stub)?;
+        put(writes, at, &machine.stub(at, slot)?)?;
     }
     for &(at, to) in &plan.thunks {
-        let prefix = if image.ibt { 4 } else { 0 };
-        let rel = i32::try_from(to as i64 - (at as i64 + prefix + 5)).map_err(|_| "a thunk is out of range")?;
-        let mut thunk = if image.ibt { vec![0xf3, 0x0f, 0x1e, 0xfa] } else { Vec::new() };
-        thunk.push(0xe9);
-        thunk.extend_from_slice(&rel.to_le_bytes());
-        put(writes, at, &thunk)?;
+        put(writes, at, &machine.thunk(image.ibt, at, to)?)?;
     }
     for span in spans {
         let offset = span.area.offset + (span.start - span.area.vaddr);
@@ -196,6 +192,7 @@ pub fn record(
     plan: &Plan,
     k: usize,
     debug: Vec<(Vec<u8>, u64, u64)>,
+    stub_size: u64,
 ) -> bald_elf_replace_state::Object {
     let laid = &plan.objects[k];
     let object = &changed.object;
@@ -241,7 +238,7 @@ pub fn record(
     }
     // So are the stubs and slots the patch made for it.
     let (from, to) = (k.checked_sub(1).map_or((0, 0), |before| plan.owned[before]), plan.owned[k]);
-    ranges.extend(plan.stubs[from.0..to.0].iter().map(|&(at, _)| (at, 8, true)));
+    ranges.extend(plan.stubs[from.0..to.0].iter().map(|&(at, _)| (at, stub_size, true)));
     ranges.extend(plan.slots[from.1..to.1].iter().map(|&(at, _)| (at, 8, false)));
     let names = plan.defined[k]
         .iter()

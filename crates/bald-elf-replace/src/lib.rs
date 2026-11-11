@@ -3,12 +3,12 @@ mod apply;
 use bald_elf_replace_headers as headers;
 pub mod layout;
 mod tables;
+use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::Writes;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Cursor, Old};
 use bald_elf_replace_state::{Area, State};
-use bald_elf_types::EM_X86_64;
 pub struct Changed<'a> {
     pub key: String,
     pub hash: u64,
@@ -126,6 +126,30 @@ pub fn collectable(image: &Image<'_>, gc: bool) -> Result<(), String> {
     }
     Ok(())
 }
+/// What a patch does not write of an AArch64 link: a shared library,
+/// whose thread-locals and calls a full link binds by descriptors and
+/// entries of its own; memory tagging's table of globals; and a procedure
+/// call standard the loader must be told of.
+fn aarch64(image: &Image<'_>, changed: &[Changed<'_>], options: &Options<'_>) -> Result<(), String> {
+    // DT_AARCH64_MEMTAG_MODE to DT_AARCH64_MEMTAG_GLOBALSSZ
+    const MEMTAG: std::ops::RangeInclusive<u64> = 0x7000_0009..=0x7000_000f;
+    // STO_AARCH64_VARIANT_PCS
+    const VARIANT_PCS: u8 = 0x80;
+    if options.shared {
+        return Err("an AArch64 shared library is not re-placed".into());
+    }
+    if image
+        .dynamic
+        .as_ref()
+        .is_some_and(|dynamic| dynamic.entries.iter().any(|(_, entry)| MEMTAG.contains(&entry.tag)))
+    {
+        return Err("an image with tagged globals is not re-placed".into());
+    }
+    if changed.iter().any(|c| c.object.symbols.iter().any(|symbol| symbol.other & VARIANT_PCS != 0)) {
+        return Err("a symbol of a variant procedure call standard needs a full link".into());
+    }
+    Ok(())
+}
 pub fn patch(
     image: &Image<'_>,
     state: Option<State>,
@@ -134,8 +158,12 @@ pub fn patch(
     generation: [u8; 16],
 ) -> Result<Patched, Refused> {
     let data = image.elf.data;
-    if image.elf.header.machine != EM_X86_64 {
-        return Err("only x86-64 images are re-placed".into());
+    let machine = image.machine.ok_or("only x86-64 and AArch64 images are re-placed")?;
+    if changed.iter().any(|c| !c.object.of_machine(image.elf.header.machine)) {
+        return Err("a changed object is of another machine than the image".into());
+    }
+    if machine == Machine::Aarch64 {
+        aarch64(image, changed, options)?;
     }
     if image.symtab.is_none() {
         return Err("the image has no symbol table".into());
@@ -245,7 +273,7 @@ pub fn patch(
     state.imports.extend(imports.iter().map(|import| import.name.clone()));
     for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
         state.objects.retain(|object| object.key != changed.key);
-        state.objects.push(apply::record(changed, &plan, k, debug));
+        state.objects.push(apply::record(changed, &plan, k, debug, machine.stub_size()));
     }
     let length = state.end().max(data.len() as u64);
     state.output_size = length;

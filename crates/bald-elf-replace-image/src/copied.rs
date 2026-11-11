@@ -1,7 +1,7 @@
 //! COPY relocations bind DSO data at a definition in the executable.
 use super::{Image, Import};
 use bald_elf_replace_elf::Symbol;
-use bald_elf_types::{R_X86_64_COPY, SHF_ALLOC, SHF_WRITE, STB_LOCAL, STT_OBJECT};
+use bald_elf_types::{SHF_ALLOC, SHF_WRITE, STB_LOCAL, STT_OBJECT};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub(super) struct Definition<'a> {
@@ -15,14 +15,15 @@ impl<'a> Image<'a> {
         self.copied
             .get_or_init(|| {
                 let relocations = self.dynamic_relocations();
-                if !relocations.iter().any(|r| r.kind == R_X86_64_COPY) {
+                let copy = self.machine.unwrap_or(bald_elf_replace_arch::Machine::X86_64).kinds().copy;
+                if !relocations.iter().any(|r| r.kind == copy) {
                     return Ok(Vec::new());
                 }
                 let table = self.dynsym.ok_or("COPY relocations have no dynamic symbols")?;
                 let symbols = self.elf.symbols(table).ok_or("unreadable COPY symbols")?;
                 let mut definitions = Vec::new();
                 let mut names = FxHashSet::default();
-                for r in relocations.iter().filter(|r| r.kind == R_X86_64_COPY) {
+                for r in relocations.iter().filter(|r| r.kind == copy) {
                     let symbol = *symbols.get(r.sym as usize).ok_or("invalid COPY symbol")?;
                     let section = self.elf.sections.get(symbol.shndx as usize);
                     if !symbol.in_section()

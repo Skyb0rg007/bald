@@ -2752,6 +2752,7 @@ version = "1.0.0"
 name = "bald-elf-replace"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-replace-arch",
  "bald-elf-replace-debug",
  "bald-elf-replace-dynsym",
  "bald-elf-replace-eh",
@@ -2767,6 +2768,15 @@ dependencies = [
  "bald-elf-replace-tls",
  "bald-elf-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-arch"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-reloc",
+ "bald-elf-replace-reloc-aarch64",
+ "bald-elf-types",
 ]
 
 [[package]]
@@ -2906,6 +2916,7 @@ name = "bald-elf-replace-image"
 version = "1.0.0"
 dependencies = [
  "bald-elf-property-read",
+ "bald-elf-replace-arch",
  "bald-elf-replace-elf",
  "bald-elf-replace-folds",
  "bald-elf-types",
@@ -3092,14 +3103,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-reloc-aarch64"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-aarch64-encoding",
+ "bald-aarch64-errata",
+ "bald-elf-replace-reloc",
+ "bald-elf-types",
+ "bald-output-apply-aarch64",
+]
+
+[[package]]
 name = "bald-elf-replace-resolve"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-replace-arch",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
+ "bald-elf-replace-tls",
  "bald-elf-reserved-symbols",
  "bald-elf-types",
  "rustc-hash",

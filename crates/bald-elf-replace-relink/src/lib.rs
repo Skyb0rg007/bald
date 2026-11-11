@@ -126,6 +126,10 @@ pub fn prepare(
     {
         return Err(Some("its output kind, script or map is not re-placed".into()));
     }
+    // A patch moves no multiply-accumulate out of line.
+    if elf.optimization.fix_cortex_a53_835769 {
+        return Err(Some("the Cortex-A53 erratum 835769 fix is not re-placed".into()));
+    }
     let script = elf.dynamic.version_script.clone().map(std::sync::Arc::new);
     let exports = exports::Policy::of(elf, script.clone()).map(std::sync::Arc::new);
     if elf.linking.retain_symbols.is_some() {

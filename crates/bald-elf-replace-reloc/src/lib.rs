@@ -42,14 +42,14 @@ pub struct Context {
     /// The link relaxes GOT loads of names it defines (`--relax`).
     pub relax: bool,
     pub lld: bool,
-    /// The thread pointer's address in the thread-local template, past its
-    /// aligned end, if the image has one.
-    pub tls_end: Option<u64>,
+    /// The thread pointer's address by the thread-local template, if the
+    /// image has one: past its aligned end on x86-64.
+    pub thread_pointer: Option<u64>,
 }
 
 /// A thread-local access's offset from the thread pointer.
 fn tpoff(context: &Context, value: i64) -> Result<i64, String> {
-    let end = context.tls_end.ok_or("a thread-local access in an image without TLS")?;
+    let end = context.thread_pointer.ok_or("a thread-local access in an image without TLS")?;
     Ok(value.wrapping_sub(end as i64))
 }
 
@@ -320,7 +320,7 @@ mod tests {
         // call *f@GOTPCREL(%rip)
         let mut code = vec![0xff, 0x15, 0, 0, 0, 0];
         let target = Target { address: 0x2000, relaxable: true, ..Target::default() };
-        let context = Context { tls_end: None, pie: true, relax: true, lld: false };
+        let context = Context { thread_pointer: None, pie: true, relax: true, lld: false };
         let applied = apply(&mut code, 0x1000, true, (R_X86_64_GOTPCREL, 2, -4), &target, &context);
         assert_eq!(applied, Ok(None));
         let rel = 0x2000i64 - 4 - 0x1002;
@@ -332,7 +332,7 @@ mod tests {
     fn absolute_pointers_in_a_pie_need_relative_relocations() {
         let mut data = vec![0; 8];
         let target = Target { address: 0x3000, ..Target::default() };
-        let context = Context { tls_end: None, pie: true, relax: true, lld: false };
+        let context = Context { thread_pointer: None, pie: true, relax: true, lld: false };
         let applied = apply(&mut data, 0x5000, false, (R_X86_64_64, 0, 8), &target, &context);
         assert_eq!(applied, Ok(Some(Dynamic::Relative(0x3008))));
     }
