@@ -611,9 +611,10 @@ fn properties<'a>(elf: &Elf<'a>) -> Result<FxHashMap<u32, &'a [u8]>, String> {
 /// Whether a full link merging an object of properties `object` into an
 /// output of properties `output` leaves the output's as they are. x86
 /// features every input must have (IBT, SHSTK) stay on only if the object
-/// has them, as AArch64's do (BTI, PAC, GCS); ones any input may need must
-/// already be on. A property only some inputs record may differ; any other
-/// must match.
+/// has them; ones any input may need must already be on. A property only
+/// some inputs record may differ; any other must match. So must AArch64's
+/// features (BTI, PAC, GCS), which every input must have too: an object
+/// with one the output lacks may have been the last without it.
 fn merges_into(object: &FxHashMap<u32, &[u8]>, output: &FxHashMap<u32, &[u8]>, aarch64: bool) -> bool {
     let word = |data: Option<&&[u8]>| data.and_then(|d| u32_at(d, 0)).unwrap_or(0);
     let kinds = object.keys().chain(output.keys());
@@ -621,7 +622,7 @@ fn merges_into(object: &FxHashMap<u32, &[u8]>, output: &FxHashMap<u32, &[u8]>, a
         let (mine, all) = (word(object.get(&kind)), word(output.get(&kind)));
         match kind {
             // GNU_PROPERTY_AARCH64_FEATURE_1_AND
-            0xc000_0000 if aarch64 => all & !mine == 0 && (output.contains_key(&kind) || mine == 0),
+            0xc000_0000 if aarch64 => mine == all,
             // The x86 ranges below are other properties on AArch64.
             0xc000_0000..=0xdfff_ffff if aarch64 => object.get(&kind) == output.get(&kind),
             // GNU_PROPERTY_X86_UINT32_AND

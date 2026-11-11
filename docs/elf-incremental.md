@@ -449,8 +449,10 @@ relocation arithmetic. What differs:
   (an `adrp` in a page's last two words, then a load or store, then another
   through its register) links in full. A link asked to fix erratum 835769
   is not re-placed.
-* **Notes.** An object's `GNU_PROPERTY_AARCH64_FEATURE_1_AND` (BTI, PAC,
-  GCS) must leave the image's as it is, as an x86 object's must.
+* **Notes.** A changed object whose note is another than it was must have
+  the image's `GNU_PROPERTY_AARCH64_FEATURE_1_AND` features (BTI, PAC,
+  GCS) exactly: with fewer the image loses one, and with more it may have
+  been the last object without one.
 * Images with tagged globals (`DT_AARCH64_MEMTAG_*`), symbols of a variant
   procedure call standard, and pointer-authentication relocations link in
   full.

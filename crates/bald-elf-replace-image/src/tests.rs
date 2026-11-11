@@ -1,10 +1,10 @@
-use super::{Image, Tls};
+use super::{Image, Tls, merges_into};
 use bald_elf_replace_elf::{Rela, SECTION_SIZE, STV_HIDDEN, SYMBOL_SIZE, Section, Symbol};
 use bald_elf_types::{
     R_X86_64_IRELATIVE, SHF_ALLOC, SHN_XINDEX, SHT_DYNSYM, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, SHT_SYMTAB_SHNDX,
     STB_GLOBAL, STB_LOCAL, STB_WEAK, STT_TLS,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[test]
 fn resolver_ownership_uses_code_addends_with_or_without_dynamic_symbols() {
@@ -156,4 +156,22 @@ fn each_output_image_decodes_its_own_symbol_values() {
         let image = Image::parse(&bytes).unwrap();
         assert_eq!(image.globals(&names())[b"global".as_slice()].unwrap().value, value);
     }
+}
+
+#[test]
+fn an_aarch64_object_keeps_the_images_features_only_with_the_same_ones() {
+    const NONE: &[u8] = &[0, 0, 0, 0];
+    const BTI: &[u8] = &[1, 0, 0, 0];
+    const BTI_PAC: &[u8] = &[3, 0, 0, 0];
+    let of = |data: &'static [u8]| -> FxHashMap<u32, &[u8]> { std::iter::once((0xc000_0000, data)).collect() };
+    let nothing = FxHashMap::default();
+    assert!(merges_into(&of(BTI), &of(BTI), true));
+    // Without BTI the image loses it; with PAC besides, the image may gain it.
+    assert!(!merges_into(&of(NONE), &of(BTI), true));
+    assert!(!merges_into(&of(BTI_PAC), &of(BTI), true));
+    assert!(!merges_into(&of(BTI), &nothing, true));
+    assert!(merges_into(&nothing, &nothing, true));
+    assert!(merges_into(&nothing, &of(NONE), true));
+    // The same type is another property on x86, which must match as bytes.
+    assert!(!merges_into(&nothing, &of(NONE), false));
 }
