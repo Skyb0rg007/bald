@@ -63,8 +63,11 @@ fn visibility_keeps_symbol_kind_and_order() {
     let file = bitcode_with_symtab(&table, &strings);
     let (symbols, dependencies) = bald_llvm_irsymtab::linker_symbols_with_visibility(&file).unwrap();
     assert!(!dependencies);
-    assert_eq!(symbols.iter().map(|(_, visibility)| *visibility).collect::<Vec<_>>(), [0, 1, 2]);
-    assert_eq!(symbols.into_iter().map(|(symbol, _)| symbol).collect::<Vec<_>>(), linker_symbols(&file).unwrap());
+    assert_eq!(symbols.iter().map(|(_, _, visibility)| *visibility).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!(
+        symbols.into_iter().map(|(name, kind, _)| (name, kind)).collect::<Vec<_>>(),
+        linker_symbols(&file).unwrap()
+    );
 }
 
 #[test]

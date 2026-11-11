@@ -173,7 +173,7 @@ fn scan_bitcode_symbols<'link>(
         storage,
         name_hash_keys,
         symbols.len(),
-        symbols.into_iter().map(|((name, kind), visibility)| {
+        symbols.into_iter().map(|(name, kind, visibility)| {
             let symbol = match kind {
                 SymbolKind::Defined => LazySym::StrongDef(name),
                 SymbolKind::WeakDefined => LazySym::Def(name),

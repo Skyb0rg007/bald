@@ -56,8 +56,8 @@ pub fn linker_symbols_with_dependencies(data: &[u8]) -> Option<(Vec<Symbol<'_>>,
     linker_symbols_mapped(data, |symbol, _| symbol)
 }
 /// Decode ELF visibility alongside symbols without another bitstream traversal.
-pub fn linker_symbols_with_visibility(data: &[u8]) -> Option<(Vec<(Symbol<'_>, u8)>, bool)> {
-    linker_symbols_mapped(data, |symbol, visibility| (symbol, visibility))
+pub fn linker_symbols_with_visibility(data: &[u8]) -> Option<(Vec<(&[u8], SymbolKind, u8)>, bool)> {
+    linker_symbols_mapped(data, |(name, kind), visibility| (name, kind, visibility))
 }
 fn linker_symbols_mapped<'a, T>(data: &'a [u8], mut map: impl FnMut(Symbol<'a>, u8) -> T) -> Option<(Vec<T>, bool)> {
     let bitstream::Tables { symbols: table, strings, modules } = bitstream::extract(data).ok()?;
