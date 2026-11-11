@@ -25,6 +25,7 @@ fn patch_blob_header_round_trips_typed_fields() {
         aggregate_hash: 47,
         branch_hash: 53,
         tls_shape: 61,
+        notes: 71,
     };
     let bytes = header.encode();
     assert_eq!(bytes.len(), PATCH_BLOB_HEADER_LEN);
@@ -54,6 +55,7 @@ fn patch_blob_plan_couples_validation_size_and_encoding() {
         branch_hash: 59,
         aggregate_hash: 53,
         tls_shape: 67,
+        notes: 73,
         arch,
         shdr_hash: 11,
         strtab_hash: 13,
@@ -120,4 +122,14 @@ fn patch_blob_plan_couples_validation_size_and_encoding() {
     let decoded = decode_patch_blob(&blob).unwrap();
     assert_eq!(decoded.deletions[&section], [(4, 4), (9, 2)]);
     assert_eq!(decoded.relocation_snapshot(section).unwrap().bytes, &data[1..4]);
+
+    // A section that is not loaded (debug information) keeps no records:
+    // no patch reads them, and they are most of a debug build's cache.
+    let mut unloaded = make(Arch::X86_64);
+    unloaded.secs[0].alloc = false;
+    let plan = PatchBlobPlan::new(PatchBlobInputs { fingerprint: &unloaded, ..input }).unwrap();
+    assert!(plan.encoded_len() < exact.len());
+    let mut blob = vec![0; plan.encoded_len()];
+    plan.encode_into(&mut blob).unwrap();
+    assert!(decode_patch_blob(&blob).unwrap().relocation_snapshot(section).unwrap().bytes.is_empty());
 }

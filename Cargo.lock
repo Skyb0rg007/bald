@@ -2762,6 +2762,7 @@ dependencies = [
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
  "bald-elf-replace-state",
+ "bald-elf-replace-symtab",
  "bald-elf-replace-tls",
  "bald-elf-types",
  "rustc-hash",
@@ -2841,6 +2842,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-dso"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-dynsym"
 version = "1.0.0"
 dependencies = [
@@ -2888,6 +2898,7 @@ dependencies = [
  "bald-elf-property-read",
  "bald-elf-replace-elf",
  "bald-elf-types",
+ "bald-input-fingerprint",
  "bald-rayon",
  "rustc-hash",
 ]
@@ -2925,6 +2936,7 @@ dependencies = [
  "bald-elf-archive-patch",
  "bald-elf-archive-units",
  "bald-elf-replace",
+ "bald-elf-replace-dso",
  "bald-elf-replace-elf",
  "bald-elf-replace-index",
  "bald-elf-replace-old",
@@ -2937,6 +2949,22 @@ dependencies = [
  "bald-input-load",
  "bald-input-name",
  "bald-input-script",
+ "bald-input-types",
+ "bald-rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-localized"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-old",
+ "bald-elf-replace-state",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-format",
+ "bald-input-name",
  "bald-input-types",
  "bald-rayon",
  "rustc-hash",
@@ -3012,10 +3040,12 @@ dependencies = [
  "bald-elf-replace-image",
  "bald-elf-replace-imports",
  "bald-elf-replace-inputs",
+ "bald-elf-replace-localized",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
  "bald-elf-replace-plan",
  "bald-elf-replace-state",
+ "bald-elf-replace-symtab",
  "bald-elf-types",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
@@ -3055,6 +3085,22 @@ version = "1.0.0"
 [[package]]
 name = "bald-elf-replace-state"
 version = "1.0.0"
+
+[[package]]
+name = "bald-elf-replace-symtab"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-dynsym",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-headers",
+ "bald-elf-replace-image",
+ "bald-elf-replace-object",
+ "bald-elf-replace-plan",
+ "bald-elf-replace-state",
+ "bald-elf-reserved-symbols",
+ "bald-elf-types",
+ "rustc-hash",
+]
 
 [[package]]
 name = "bald-elf-replace-tls"

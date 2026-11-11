@@ -119,6 +119,9 @@ pub struct Visibility {
     /// of a name constrains the visibility a full link gives it.
     gone: Vec<(u64, u64, u32)>,
     plain: FxHashSet<Vec<u8>>,
+    /// The names an object defined hidden or internal, by the cache's
+    /// hashes, that it no longer views so.
+    lost: Vec<(u64, u64, u32)>,
 }
 
 /// How `object`'s non-default undefined references differ from the ones the
@@ -145,12 +148,20 @@ pub fn visibility(
         .map(|m| (m.h, m.c, m.len, ((m.flags & mask) >> 9) as u8))
         .collect();
     let mut gone: FxHashSet<_> = entry.into_iter().flat_map(|entry| entry.meta).map(|m| (m.h, m.c, m.len)).collect();
+    let defined = bald_input_types::GsymMeta::DEFINITION_VISIBILITY;
+    let mut lost: FxHashSet<_> = (entry.into_iter().flat_map(|entry| entry.meta))
+        .filter(|m| matches!((m.flags & defined) >> 17, 1 | 2))
+        .map(|m| (m.h, m.c, m.len))
+        .collect();
     for (i, symbol) in object.symbols.iter().enumerate() {
         if symbol.binding() != STB_LOCAL {
             let name = object.symbol_name(i);
             let hashes =
                 (bald_input_name::name_bytes_hash(name), bald_input_name::name_confirm(keys, name), name.len() as u32);
             gone.remove(&hashes);
+            if matches!(symbol.visibility(), 1 | 2) {
+                lost.remove(&hashes);
+            }
             if symbol.shndx != 0 && symbol.visibility() == 0 {
                 changes.plain.insert(name.to_vec());
             }
@@ -171,6 +182,7 @@ pub fn visibility(
     }
     changes.dropped.extend(old);
     changes.gone.extend(gone);
+    changes.lost.extend(lost);
 }
 
 impl Visibility {
@@ -189,6 +201,7 @@ impl Visibility {
         shelf: &Shelf<'_, '_, '_>,
         keys: &bald_input_name::NameHashKeys,
         exported: &dyn Fn(&[u8]) -> bool,
+        lld: bool,
     ) -> Result<Vec<(Vec<u8>, u8)>, String> {
         let refused = || "a dropped undefined visibility needs a full link".to_string();
         // A protected name the image exports is exported protected by the
@@ -219,6 +232,9 @@ impl Visibility {
         for (name, visibility) in &self.added {
             match held.get(name) {
                 Some(symbol) if symbol.is_some_and(|s| s.visibility() == *visibility) => {}
+                // A GNU link wrote it local and cleared its visibility: one
+                // more view that hides it changes nothing.
+                Some(Some(s)) if !lld && s.binding() == STB_LOCAL && s.visibility() == 0 => {}
                 Some(_) => return Err(unproved(name)),
                 None => pending.push((name.clone(), *visibility)),
             }
@@ -252,6 +268,57 @@ impl Visibility {
             return Err(refused());
         }
         Ok(pending)
+    }
+}
+
+impl Visibility {
+    /// A name a changed object defined hidden, and hides no longer, is
+    /// what the image has it only while another object's view hides it
+    /// still: a full link gives a name the strictest of its views.
+    pub fn kept<'s>(
+        &self,
+        image: &Image<'_>,
+        keys: &bald_input_name::NameHashKeys,
+        changed: &[Changed<'_>],
+        shelf: &'s Shelf<'_, '_, '_>,
+        tables: &OnceCell<Tables<'s>>,
+    ) -> Result<(), String> {
+        let Some(table) = image.symtab.filter(|_| !self.lost.is_empty()) else {
+            return Ok(());
+        };
+        let lengths: FxHashSet<usize> = self.lost.iter().map(|&(_, _, len)| len as usize).collect();
+        let wanted: FxHashSet<_> = self.lost.iter().copied().collect();
+        let mut names: FxHashSet<Vec<u8>> = FxHashSet::default();
+        for symbol in image.symbols().ok_or("the image symbols are unreadable")? {
+            let name = image.elf.symbol_name(table, *symbol).unwrap_or_default();
+            if symbol.shndx != u32::from(SHN_UNDEF)
+                && lengths.contains(&name.len())
+                && wanted.contains(&(
+                    bald_input_name::name_bytes_hash(name),
+                    bald_input_name::name_confirm(keys, name),
+                    name.len() as u32,
+                ))
+            {
+                names.insert(name.to_vec());
+            }
+        }
+        for c in changed {
+            for (i, symbol) in c.object.symbols.iter().enumerate() {
+                if symbol.binding() != STB_LOCAL && matches!(symbol.visibility(), 1 | 2) {
+                    names.remove(c.object.symbol_name(i));
+                }
+            }
+        }
+        if names.is_empty() {
+            return Ok(());
+        }
+        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+        let views = tables.get_or_init(|| shelf.tables()).views(&names, &skip);
+        let views = views.ok_or("cannot prove what a dropped hidden definition leaves")?;
+        match views.iter().find(|(_, hidden)| !**hidden) {
+            Some((name, _)) => Err(format!("{} loses the view that hid it", String::from_utf8_lossy(name))),
+            None => Ok(()),
+        }
     }
 }
 

@@ -6,7 +6,7 @@ mod ctf;
 mod exports;
 pub mod verified;
 use bald_args_elf::{LinkArgs, OutputKind};
-use bald_elf_replace::{Changed, Options};
+use bald_elf_replace::{Changed, Options, Refused};
 use bald_elf_replace_object::Object;
 use bald_elf_replace_state::State;
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict, ForeignChanges, ForeignVerdict};
@@ -28,9 +28,14 @@ pub struct Attempt {
     shuffled: bool,
     /// The link may write a global definition to `.symtab` as a local.
     localizes: bool,
+    /// The link orders input sections by name, thread-local ones too.
+    named_order: bool,
     provided: rustc_hash::FxHashSet<Vec<u8>>,
     required: rustc_hash::FxHashSet<Vec<u8>>,
     exports: Option<std::sync::Arc<exports::Policy>>,
+    /// The link's version script, which makes the names it does not keep
+    /// global local.
+    script: Option<std::sync::Arc<bald_version_script::VersionScript>>,
 }
 /// Add `verified` to the members the state knows unchanged; a member a
 /// patch placed is its record's.
@@ -110,7 +115,8 @@ pub fn prepare(
     {
         return Err(Some("its output kind, script, map or ICF is not re-placed".into()));
     }
-    let exports = exports::Policy::of(elf).map(std::sync::Arc::new);
+    let script = elf.dynamic.version_script.clone().map(std::sync::Arc::new);
+    let exports = exports::Policy::of(elf, script.clone()).map(std::sync::Arc::new);
     if elf.linking.retain_symbols.is_some() {
         return Err(Some("re-placement requires an unfiltered global symbol table".into()));
     }
@@ -145,12 +151,14 @@ pub fn prepare(
             || elf.linking.export_dynamic
             || elf.dynamic.dynamic_list.is_some()
             || elf.dynamic.version_script.is_some(),
+        named_order: elf.layout.section_order == bald_args_elf::SectionOrder::SortByName,
         shuffled: matches!(
             elf.layout.section_order,
             bald_args_elf::SectionOrder::Shuffle(_) | bald_args_elf::SectionOrder::ShuffleMatching(_)
         ),
         required: required.clone(),
         exports: exports.clone(),
+        script: script.clone(),
         provided: elf
             .dynamic
             .extraction_definitions
@@ -271,63 +279,97 @@ pub fn run(
             }
         }
     }
-    let parsed = bald_elf_replace_image::Image::parse(image)?;
+    let mut parsed = bald_elf_replace_image::Image::parse(image)?;
+    if attempt.localizes {
+        parsed.localized = bald_elf_replace_localized::resolver(&parsed, loaded, state.as_ref(), keys);
+    }
     // Each thread's block is as large as the order of its variables makes
     // it, with the padding between them: the loader reads that size.
     if attempt.shuffled && parsed.tls.is_some() {
         return Err("a shuffled link orders thread-local data afresh".into());
     }
     let named = changed.len();
-    // Before the unchanged inputs are read: a full link is the answer.
-    let grows = attempt.exports.as_ref().is_some_and(|policy| policy.grows);
-    let mut exported = rustc_hash::FxHashSet::default();
-    if let Some(policy) = &attempt.exports {
-        exported.extend(policy.added(&parsed, &changed)?);
-    }
-    let hidden = visibility
-        .prove(&parsed, &shelf, keys, &|name| attempt.exports.as_ref().is_some_and(|p| p.exports(name, true)))?;
-    let complete::Completed { changed, mut unused, wanted } =
-        complete::complete(loaded, &parsed, state.as_ref(), changed, &shelf, &tables, grows)?;
-    bald_elf_replace_imports::defined(&hidden, &changed)?;
-    bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
-    let known = state.as_ref().map(|s| s.bounds_unused);
-    let removable = state.as_ref().map_or(&[][..], |s| &s.imports);
-    let complete::Bindings { bounds_unused, imports, unimported } =
-        complete::transitions(&parsed, &changed, &shelf, &tables, known, &wanted, removable, attempt.localizes)?;
-    unused.retain(|name| !attempt.required.contains(name));
-    if let Some(policy) = attempt.exports.as_ref().filter(|_| changed.len() > named) {
-        exported.extend(policy.added(&parsed, &changed[named..])?);
-    }
-    timer.phase("replace-scan");
-    if attempt.stats {
-        let bytes: usize = changed.iter().map(|c| c.object.elf.data.len()).sum();
-        eprintln!(
-            "bald: incremental re-place: {} objects changed, {} added from unchanged inputs, {} MB, after {:?}",
-            named,
-            changed.len() - named,
-            bytes >> 20,
-            attempt.miss
-        );
-    }
-    if attempt.lld {
-        ctf::unchanged(&parsed.elf, loaded, &changed)?;
-    }
-    let (gc, exports) = (attempt.gc, grows.then_some(exported));
-    let (hidden, localized) =
-        exports::Policy::hidden(attempt.exports.as_deref(), attempt.lld, parsed.dynsym.is_some(), &changed);
-    let options = Options {
-        hidden,
-        localized: localized.into_iter().collect(),
-        gc,
-        relax: attempt.relax,
-        lld: attempt.lld,
-        dead_reloc: &attempt.dead_reloc,
-        unused,
-        exports,
-        imports,
-        unimported,
+    let mut movable = rustc_hash::FxHashSet::default();
+    let mut round = 0;
+    let (mut patched, bounds_unused) = loop {
+        // Before the unchanged inputs are read: a full link is the answer.
+        let grows = attempt.exports.as_ref().is_some_and(|policy| policy.grows);
+        let mut exported = rustc_hash::FxHashSet::default();
+        if let Some(policy) = &attempt.exports {
+            exported.extend(policy.added(&parsed, &changed)?);
+        }
+        let hidden = visibility.prove(
+            &parsed,
+            &shelf,
+            keys,
+            &|name| attempt.exports.as_ref().is_some_and(|p| p.exports(name, true)),
+            attempt.lld,
+        )?;
+        let complete::Completed { changed: all, mut unused, wanted } =
+            complete::complete(loaded, &parsed, state.as_ref(), std::mem::take(&mut changed), &shelf, &tables, grows)?;
+        changed = all;
+        bald_elf_replace_imports::defined(&hidden, &changed)?;
+        visibility.kept(&parsed, keys, &changed, &shelf, &tables)?;
+        // The section's name is not among what the cache keeps of it.
+        let thread_local = |c: &Changed<'_>| {
+            c.old.present.is_none() && c.object.elf.sections.iter().any(|s| s.flags & bald_elf_types::SHF_TLS != 0)
+        };
+        if attempt.named_order && changed.iter().any(thread_local) {
+            return Err("a link that sorts sections by name places a changed object's thread-local data afresh".into());
+        }
+        bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
+        let known = state.as_ref().map(|s| s.bounds_unused);
+        let removable = state.as_ref().map_or(&[][..], |s| &s.imports);
+        let complete::Bindings { bounds_unused, imports, unimported } =
+            complete::transitions(&parsed, &changed, &shelf, &tables, known, &wanted, removable, attempt.localizes)?;
+        unused.retain(|name| !attempt.required.contains(name));
+        if let Some(policy) = attempt.exports.as_ref().filter(|_| changed.len() > named) {
+            exported.extend(policy.added(&parsed, &changed[named..])?);
+        }
+        timer.phase("replace-scan");
+        if attempt.stats {
+            let bytes: usize = changed.iter().map(|c| c.object.elf.data.len()).sum();
+            eprintln!(
+                "bald: incremental re-place: {} objects changed, {} added from unchanged inputs, {} MB, after {:?}",
+                named,
+                changed.len() - named,
+                bytes >> 20,
+                attempt.miss
+            );
+        }
+        if attempt.lld {
+            ctf::unchanged(&parsed.elf, loaded, &changed)?;
+        }
+        let (gc, exports) = (attempt.gc, grows.then_some(exported));
+        let (hidden, localized) =
+            exports::Policy::hidden(attempt.exports.as_deref(), attempt.lld, parsed.dynsym.is_some(), &changed);
+        let scripted = exports::scripted(attempt.script.as_ref(), &changed);
+        let options = Options {
+            hidden,
+            localized: localized.into_iter().collect(),
+            scripted,
+            gc,
+            relax: attempt.relax,
+            lld: attempt.lld,
+            dead_reloc: &attempt.dead_reloc,
+            unused,
+            exports,
+            imports,
+            unimported,
+            movable: &movable,
+        };
+        // Data that must move is read by objects the relink did not change:
+        // with those laid out again too, the patch is made.
+        let names = match bald_elf_replace::patch(&parsed, state.clone(), &changed, &options, loaded.generation) {
+            Ok(patched) => break (patched, bounds_unused),
+            Err(Refused::Reason(reason)) => return Err(reason),
+            Err(Refused::Moves(_)) if round == 3 => return Err("moved data keeps reaching more objects".into()),
+            Err(Refused::Moves(names)) => names,
+        };
+        round += 1;
+        movable.extend(names);
+        complete::moves::dependents(loaded, &parsed, state.as_ref(), &mut changed, &shelf, &tables, &movable)?;
     };
-    let mut patched = bald_elf_replace::patch(&parsed, state.clone(), &changed, &options, loaded.generation)?;
     shelf.none_wanted(&patched.unexported)?;
     if !attempt.lld {
         let ctf_inputs: Vec<_> = changed.iter().map(|input| (input.key.as_str(), input.object.elf.data)).collect();
@@ -336,6 +378,7 @@ pub fn run(
     }
     timer.phase("replace-plan");
     drop(changed);
+    drop(parsed);
     let old_id =
         patched.build_id.and_then(|(at, len)| Some((image.len(), image.get(at as usize..at as usize + len)?.to_vec())));
     drop(map);

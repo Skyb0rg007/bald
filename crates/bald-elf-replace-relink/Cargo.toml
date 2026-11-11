@@ -20,6 +20,7 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-elf-archive-units = { path = "../bald-elf-archive-units" }
 bald-elf-replace = { path = "../bald-elf-replace" }
+bald-elf-replace-symtab = { path = "../bald-elf-replace-symtab" }
 bald-elf-replace-churn = { path = "../bald-elf-replace-churn" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
@@ -41,6 +42,7 @@ bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-name = { path = "../bald-input-name" }
 bald-version-script = { path = "../bald-version-script" }
+bald-elf-replace-localized = { path = "../bald-elf-replace-localized" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }

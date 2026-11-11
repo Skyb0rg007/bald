@@ -70,11 +70,12 @@ fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
     Ok(entries)
 }
 
-/// `owned` says whether the image's definition of a name is this object's.
+/// `owned` says whether the image's definition of a name is this object's,
+/// and then whether it was weak.
 pub fn visibility(
     object: &Object<'_>,
     globals: &rustc_hash::FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
-    owned: &dyn Fn(&[u8]) -> bool,
+    owned: &dyn Fn(&[u8]) -> Option<bool>,
 ) -> Result<(), String> {
     for (i, symbol) in object.symbols.iter().enumerate() {
         if symbol.binding() != STB_LOCAL && symbol.shndx != 0 && !symbol.in_section() {
@@ -82,22 +83,22 @@ pub fn visibility(
         }
         if symbol.binding() != STB_LOCAL
             && symbol.in_section()
-            && globals.get(object.symbol_name(i)).is_some_and(|s| s.visibility() != symbol.visibility())
+            && (globals.get(object.symbol_name(i))).is_some_and(|s| {
+                s.visibility() != symbol.visibility() && !(s.binding() == STB_LOCAL && s.visibility() == 0)
+            })
         {
             return Err("a global visibility transition needs a full link".into());
         }
         // The image has this object's definition of the name. If it won
         // as a strong one, then weak it may lose to another weak one
-        // earlier in the link, which a full link finds. The image shows a
-        // weak winner weak; one it holds as a local it does not show. A
-        // group's definition is chosen with its group, first in the link.
+        // earlier in the link, which a full link finds. A group's
+        // definition is chosen with its group, first in the link.
         let weak = bald_elf_types::STB_WEAK;
         let name = object.symbol_name(i);
         if symbol.binding() == weak
             && symbol.in_section()
             && object.elf.sections[symbol.shndx as usize].flags & bald_elf_types::SHF_GROUP == 0
-            && owned(name)
-            && !globals.get(name).is_some_and(|s| s.binding() == weak)
+            && owned(name) == Some(false)
         {
             return Err("a definition that may have turned weak needs a full link to choose again".into());
         }
@@ -127,15 +128,20 @@ pub fn protection(object: &Object<'_>, i: usize, base: u64, image: &bald_elf_rep
 }
 
 /// Pinning cannot retain a winner whose resolution strength changed.
-pub fn binding(new: bald_elf_replace_elf::Symbol, old: Option<&bald_elf_replace_elf::Symbol>) -> Result<(), String> {
-    // GNU localizes strong hidden definitions in the output symbol table.
-    // Their source binding is still global on the next object revision.
-    if old.is_some_and(|old| {
-        old.binding() != new.binding()
-            && !(old.binding() == STB_LOCAL
-                && old.visibility() == 2
-                && new.binding() == bald_elf_types::STB_GLOBAL
-                && new.visibility() == 2)
+///
+/// `was_weak` is what the link's records say of the definition the image
+/// has, which a link may have written as a local: LLD writes a hidden one
+/// so, and GNU a hidden one of a link that exports dynamically or one a
+/// version script makes local, with its visibility cleared.
+pub fn binding(
+    new: bald_elf_replace_elf::Symbol,
+    old: Option<&bald_elf_replace_elf::Symbol>,
+    was_weak: bool,
+) -> Result<(), String> {
+    let weak = new.binding() == bald_elf_types::STB_WEAK;
+    if old.is_some_and(|old| match old.binding() {
+        STB_LOCAL => was_weak != weak || old.visibility() != 0 && old.visibility() != new.visibility(),
+        binding => binding != new.binding(),
     }) {
         return Err("a pinned binding changed".into());
     }

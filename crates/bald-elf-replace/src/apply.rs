@@ -242,10 +242,12 @@ pub fn record(
             address: pinned.address,
             room: pinned.room,
             function: pinned.function,
+            weak: pinned.weak,
         })
         .collect();
     bald_elf_replace_state::Object {
         tls_shape: bald_elf_replace_tls::shape(object),
+        notes: bald_elf_replace_image::notes(&object.elf),
         key: changed.key.clone(),
         hash: changed.hash,
         ranges,

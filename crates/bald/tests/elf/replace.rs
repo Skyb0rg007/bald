@@ -1438,7 +1438,8 @@ fn a_patch_changes_only_the_exports_its_link_says_it_may() {
     for (policy, verdict, found) in [
         // A dynamic list exports the name it lists and no other.
         ("list", "replace", "5 listed=102 unlisted=-1 used=-1\n"),
-        // A version script may hide what the policy exports: a full link's.
+        // A version script that names a version gives each export one: a
+        // full link's to write.
         ("script", "full", "5 listed=102 unlisted=104 used=-1\n"),
     ] {
         let mut t = TestDir::new();
@@ -1446,7 +1447,7 @@ fn a_patch_changes_only_the_exports_its_link_says_it_may() {
         t.obj("lib.c", &lib(&[]), FLAGS);
         let inputs = [main, t.path("lib.o")];
         std::fs::write(t.path("list"), "{ listed; };\n").unwrap();
-        std::fs::write(t.path("script"), "{ global: *; };\n").unwrap();
+        std::fs::write(t.path("script"), "NAMED { global: *; };\n").unwrap();
         let relink = |t: &TestDir| {
             let mut command = driver(t, "cc");
             command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path("out"));
@@ -1994,4 +1995,237 @@ fn a_changed_objects_weak_hidden_copy_yields_to_the_strong_one() {
     assert_eq!(stdout(&t.path("fresh"), &[]), "hi 1142\n");
     assert_eq!(stdout(&t.path("out"), &[]), "hi 1142\n", "{log}");
     assert_loads_like(&t.path("out"), &t.path("fresh"));
+}
+
+/// A global whose data outgrows its place moves, and the unchanged objects
+/// that read it are laid out again: nothing forwards a read of data.
+#[test]
+fn grown_data_moves_with_the_objects_that_read_it() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\n\
+         extern int table[]; extern int count; extern char zeroed[]; extern int zeros;\n\
+         extern int *third; int doubled(void); int *where(void); int plugin(void);\n\
+         int *kept = table;\n\
+         int main(void) {\n\
+           int sum = 0, clear = 1;\n\
+           for (int i = 0; i < count; i++) sum += table[i];\n\
+           for (int i = 0; i < zeros; i++) clear &= zeroed[i] == 0;\n\
+           printf(\"%d %d %d %d %d %d %d\\n\", sum, doubled(), *third, kept[1], where() == table, clear, plugin());\n\
+           return 0;\n\
+         }\n",
+        FLAGS,
+    );
+    let other = t.obj(
+        "other.c",
+        "extern int table[]; extern int count;\n\
+         int *third = &table[2];\n\
+         int doubled(void) { int sum = 0; for (int i = 0; i < count; i++) sum += 2 * table[i]; return sum; }\n",
+        FLAGS,
+    );
+    // A shared library reads the table by name, through the image's export.
+    let plugin = t.obj("plugin.c", "extern int table[]; int plugin(void) { return table[0] * 1000; }\n", &["-fPIC"]);
+    output_ok(driver(&t, "cc").arg("-shared").arg("-o").arg(t.path("libplugin.so")).arg(&plugin), "plugin");
+    let data = |values: &[i32], zeros: usize| {
+        let values: Vec<String> = values.iter().map(i32::to_string).collect();
+        format!(
+            "int table[] = {{{}}};\nint count = sizeof table / sizeof *table;\n\
+             char zeroed[{zeros}];\nint zeros = {zeros};\nint *where(void) {{ return table; }}\n",
+            values.join(", ")
+        )
+    };
+    t.obj("data.c", &data(&[1, 2, 3], 8), FLAGS);
+    let inputs = [main, other, t.path("data.o"), t.path("libplugin.so")];
+    let relink = |t: &TestDir, image: &str, more: &[&str]| {
+        let mut command = driver(t, "cc");
+        command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-Wl,-rpath,$ORIGIN"]);
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.args(more).arg("-o").arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output();
+        let out = out.unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "out", &[])), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "6 12 3 2 1 1 1000\n");
+    // Grown, grown again, and shrunk: initialized and zero-filled data.
+    for (values, zeros, says) in [
+        (&[7, 2, 3, 4, 5, 6][..], 8, "27 54 3 2 1 1 7000\n"),
+        (&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12][..], 4096, "78 156 3 2 1 1 1000\n"),
+        (&[4, 5, 6][..], 16, "15 30 6 5 1 1 4000\n"),
+    ] {
+        t.obj("data.c", &data(values, zeros), FLAGS);
+        let log = relink(&t, "out", &[]);
+        assert_eq!(route(&log), "replace", "{log}");
+        relink(&t, "fresh", &[]);
+        assert_eq!(stdout(&t.path("fresh"), &[]), says);
+        assert_eq!(stdout(&t.path("out"), &[]), says, "{log}");
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
+    }
+    // Another name the link gave the data would be left where it was.
+    let alias = ["-Wl,--defsym=alias=table"];
+    t.obj("data.c", &data(&[1, 2, 3], 8), FLAGS);
+    assert_eq!(route(&relink(&t, "out", &alias)), "full");
+    t.obj("data.c", &data(&[1, 2, 3, 4, 5, 6, 7, 8, 9], 8), FLAGS);
+    let log = relink(&t, "out", &alias);
+    assert!(log.contains("alias names data that moves"), "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "45 90 3 2 1 1 1000\n");
+}
+
+/// An object's hidden definition hides the name for the whole link, even
+/// where another object's wins. When that view goes, a full link exports
+/// the name again; while another object still hides it, nothing changes.
+#[test]
+fn a_dropped_hidden_definition_no_longer_hides_the_name() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for still_hidden in [false, true] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", MAIN, FLAGS);
+        let strong = t.obj("strong.c", "__attribute__((noinline)) int pick(int x) { return x + 20; }\n", FLAGS);
+        let hides = "__attribute__((weak, visibility(\"hidden\"), noinline)) int pick(int x) { return x + 10; }\n";
+        let other = t.obj("other.c", &format!("{}int other(int x) {{ return pick(x); }}\n", hides), FLAGS);
+        let lib = |hidden: bool, add: i32| {
+            format!(
+                "{}int value(int x) {{ return x + {add}; }}\n\
+                 const char *greet(void) {{ return \"hi\"; }}\nint extra{add}(int x) {{ return x; }}\n",
+                if hidden { hides } else { "" }
+            )
+        };
+        t.obj("lib.c", &lib(true, 0), FLAGS);
+        let mut inputs = vec![main, t.path("lib.o"), strong];
+        inputs.extend(still_hidden.then_some(other));
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+            let cache = if image == "out" { t.path("cache") } else { "0".into() };
+            let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        assert_eq!(route(&relink(&t, "out")), "full");
+        t.obj("lib.c", &lib(false, 100), FLAGS);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), if still_hidden { "replace" } else { "full" }, "{log}");
+        assert_eq!(log.contains("pick loses the view that hid it"), !still_hidden, "{log}");
+        relink(&t, "fresh");
+        assert_eq!(stdout(&t.path("out"), &[]), "hi 101\n", "{log}");
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
+    }
+}
+
+/// A version script that keeps a few names global and makes the rest
+/// local: the image holds those as plain locals, which a patch finds
+/// through the link's records, exports only what the script keeps, and
+/// writes the rest local again.
+#[test]
+fn a_version_scripts_local_names_are_found_and_stay_local() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for flavour in ["ld", "ld.lld"] {
+        let clang = Command::new("clang").arg("--version").output().is_ok_and(|out| out.status.success());
+        if flavour == "ld.lld" && !clang {
+            continue;
+        }
+        let mut t = TestDir::new();
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), t.path("ld.lld")).unwrap();
+        std::fs::write(t.path("script"), "{ global: keep*; local: *; };\n").unwrap();
+        let main = t.obj(
+            "main.c",
+            "#include <stdio.h>\nint value(int); int shared(int); int keep_shared(int);\n\
+             int main(void) { printf(\"%d\\n\", value(1) + shared(1) + keep_shared(1)); return 0; }\n",
+            FLAGS,
+        );
+        // Two objects define `shared` and `keep_shared` weakly: the first
+        // one's wins, which the script makes local.
+        let twin = "__attribute__((weak, noinline)) int shared(int x) { return x + 7; }\n\
+                    __attribute__((weak, noinline)) int keep_shared(int x) { return x + 9; }\n";
+        let first = t.obj("first.c", &format!("{twin}int first(int x) {{ return shared(x); }}\n"), FLAGS);
+        let lib = |body: &str, more: &str| {
+            format!(
+                "{twin}int helper(int x) {{ return x * 2; }}\n\
+                 __attribute__((visibility(\"hidden\"))) int hidden(int x) {{ return x * 3; }}\n\
+                 __attribute__((visibility(\"protected\"))) int guarded(int x) {{ return x * 5; }}\n\
+                 int keep_value(int x) {{ return x + 1; }}\nint first(int);\n\
+                 int value(int x) {{ return {body}; }}\n{more}"
+            )
+        };
+        t.obj("lib.c", &lib("helper(x) + hidden(x) + guarded(x)", ""), FLAGS);
+        let inputs = [main, first, t.path("lib.o")];
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, if flavour == "ld" { "cc" } else { "clang" });
+            if flavour == "ld.lld" {
+                command.arg("-fuse-ld=lld").arg(format!("--ld-path={}", t.path("ld.lld").display()));
+            }
+            command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"]);
+            command.arg(format!("-Wl,--version-script={}", t.path("script").display()));
+            let cache = if image == "out" { t.path("cache") } else { "0".into() };
+            let out = command.arg("-o").arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        assert_eq!(route(&relink(&t, "out")), "full");
+        assert_eq!(stdout(&t.path("out"), &[]), "28\n");
+        // New names the script keeps and makes local, a call to another
+        // object's local-made name, and then all of them gone again.
+        for (body, more, says) in [
+            (
+                "helper(x) + hidden(x) + guarded(x) + keep_more(x) + more(x) + first(x) + shared(x)",
+                "int keep_more(int x) { return x + 100; }\nint more(int x) { return x + 1000; }\n\
+                 int keep_data[3] = {1, 2, 3};\nint data[3] = {4, 5, 6};\n",
+                "1146\n",
+            ),
+            ("helper(x) + hidden(x) + guarded(x) + 1", "", "29\n"),
+        ] {
+            t.obj("lib.c", &lib(body, more), FLAGS);
+            let log = relink(&t, "out");
+            assert_eq!(route(&log), "replace", "{flavour}: {log}");
+            relink(&t, "fresh");
+            assert_eq!(stdout(&t.path("fresh"), &[]), says);
+            assert_eq!(stdout(&t.path("out"), &[]), says, "{flavour}: {log}");
+            assert_loads_like(&t.path("out"), &t.path("fresh"));
+        }
+    }
+}
+
+/// One object without the CET property note leaves the image without it,
+/// though every other object has it. A changed object whose note is what
+/// it was changes nothing in what the link merges; one that gains the
+/// note may, and links in full.
+#[test]
+fn an_unchanged_property_note_merges_as_it_did() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let noted = [FLAGS, &["-fcf-protection=full"]].concat();
+    let plain = [FLAGS, &["-fcf-protection=none"]].concat();
+    let main = t.obj("main.c", MAIN, &noted);
+    let bare = t.obj("bare.c", "int bare(int x) { return x; }\n", &plain);
+    let lib = |add: i32| {
+        format!(
+            "int value(int x) {{ return x + {add}; }}\nconst char *greet(void) {{ return \"hi\"; }}\n\
+             int more{add}(int x) {{ return x; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib(1), &noted);
+    let inputs = [main, t.path("lib.o"), bare];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    t.obj("lib.c", &lib(2), &noted);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // Without the note it is one more object that keeps the property off.
+    t.obj("lib.c", &lib(3), &plain);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // With it again, it may have been the last one without.
+    t.obj("lib.c", &lib(4), &noted);
+    let (_, log) = link(&t, &inputs, false);
+    assert!(log.contains("changed GNU properties need a full link"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "full");
 }

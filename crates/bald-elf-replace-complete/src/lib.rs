@@ -14,6 +14,7 @@ use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use bald_input_cache_format::Loaded;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+pub mod moves;
 mod weak;
 pub const MOST_OBJECTS: usize = 2048;
 fn lossy(name: &[u8]) -> String {
@@ -383,11 +384,19 @@ pub fn transitions<'s>(
         if visible.contains(&name) {
             return Err(format!("the image would export {} over a shared-library definition", lossy(&name)));
         }
+        let alternatives = dsos.alternatives.get(&name);
         if let Some(import) = imports.get(&name) {
-            if image.import_version(import.index)? != version.as_deref() {
+            // The image shows which library's version an import it has is
+            // bound to, where several define the name.
+            let bound = image.import_version(import.index)?;
+            let other = || alternatives.is_some_and(|all| all.iter().any(|version| version.as_deref() == bound));
+            if bound != version.as_deref() && !other() {
                 return Err(format!("{} would bind to a different default version", lossy(&name)));
             }
         } else if queried.contains(&name) && !new.contains(&name) {
+            if alternatives.is_some() {
+                return Err(format!("{} has competing shared-library default versions", lossy(&name)));
+            }
             // The patch adds the import, as a full link would have it.
             let definers = dsos.definers.get(&name).filter(|_| !name.contains(&b'@'));
             let definers = definers.ok_or_else(|| format!("{} would need a new versioned import", lossy(&name)))?;

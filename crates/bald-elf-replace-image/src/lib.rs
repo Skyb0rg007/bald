@@ -18,6 +18,10 @@ mod tests;
 /// A symbol table's entries with their names.
 type Named<'a> = Vec<(&'a [u8], Symbol)>;
 
+/// Where the link's records put the global definitions of some names that
+/// the image holds as plain locals: each found name with its address.
+pub type Localized<'a> = Box<dyn Fn(&[&[u8]]) -> Vec<(Vec<u8>, u64)> + Send + Sync + 'a>;
+
 pub struct Image<'a> {
     pub elf: Elf<'a>,
     pub symtab: Option<usize>,
@@ -36,6 +40,12 @@ pub struct Image<'a> {
     relocations: OnceLock<Vec<Rela>>,
     indirect: OnceLock<Vec<u64>>,
     copied: OnceLock<Result<Vec<copied::Definition<'a>>, String>>,
+    /// Set for a link that writes global definitions as plain locals (a
+    /// version script's, or hidden ones where the link exports
+    /// dynamically): `globals` then answers for those too.
+    pub localized: Option<Localized<'a>>,
+    /// What `localized` said of each name asked about.
+    asked: std::sync::Mutex<FxHashMap<Vec<u8>, Option<Symbol>>>,
 }
 
 /// The thread-local template: where it starts, where its initialized part
@@ -130,6 +140,8 @@ impl<'a> Image<'a> {
             relocations: OnceLock::new(),
             indirect: OnceLock::new(),
             copied: OnceLock::new(),
+            localized: None,
+            asked: std::sync::Mutex::default(),
         })
     }
 
@@ -162,7 +174,42 @@ impl<'a> Image<'a> {
             }
         }
         self.add_copied_globals(names, &mut found);
+        self.add_localized(names, &mut found);
         found
+    }
+
+    /// The names the table holds as plain locals that were global in their
+    /// objects: the link's records say where each is, and the entry there
+    /// of that name is its definition.
+    fn add_localized(&self, names: &FxHashSet<&[u8]>, found: &mut FxHashMap<Vec<u8>, Option<Symbol>>) {
+        let (Some(resolve), Some(table), Some(symbols)) = (&self.localized, self.symtab, self.symbols()) else {
+            return;
+        };
+        let mut asked = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let fresh: Vec<&[u8]> =
+            names.iter().copied().filter(|name| !found.contains_key(*name) && !asked.contains_key(*name)).collect();
+        if !fresh.is_empty() {
+            asked.extend(fresh.iter().map(|name| (name.to_vec(), None)));
+            let mut places: FxHashMap<u64, Vec<Vec<u8>>> = FxHashMap::default();
+            for (name, address) in resolve(&fresh) {
+                places.entry(address).or_default().push(name);
+            }
+            for symbol in symbols.iter().filter(|s| s.binding() == STB_LOCAL && s.shndx != u32::from(SHN_UNDEF)) {
+                let symbol = self.addressed(*symbol);
+                let name = places.get(&symbol.value).and_then(|wanted| {
+                    let name = self.elf.symbol_name(table, symbol)?;
+                    wanted.iter().find(|wanted| wanted.as_slice() == name)
+                });
+                if let Some(name) = name {
+                    asked.insert(name.clone(), Some(symbol));
+                }
+            }
+        }
+        for name in names {
+            if let Some(symbol) = asked.get(*name).copied().flatten().filter(|_| !found.contains_key(*name)) {
+                found.insert(name.to_vec(), Some(symbol));
+            }
+        }
     }
 
     /// Every symbol `globals` answers from, with its name.
@@ -359,13 +406,16 @@ impl<'a> Image<'a> {
     }
 
     /// A patch cannot leave stale process properties or stack permissions.
-    pub fn check_metadata(&self, object: &Elf<'_>) -> Result<(), String> {
+    /// `had` is the object's [`notes`] as the image has it, if recorded: an
+    /// object whose notes are what they were leaves the properties, which
+    /// a link merges from every object's, what they are.
+    pub fn check_metadata(&self, object: &Elf<'_>, had: Option<u64>) -> Result<(), String> {
         // An object of no loaded sections (one that went) changes neither.
         if !(object.sections.iter()).any(|s| s.flags & bald_elf_types::SHF_ALLOC != 0) {
             return Ok(());
         }
         let (mine, all) = (properties(object)?, properties(&self.elf)?);
-        if !merges_into(&mine, &all) {
+        if had != Some(notes(object)) && !merges_into(&mine, &all) {
             return Err("changed GNU properties need a full link".into());
         }
         let stack = object.find(b".note.GNU-stack").map(|i| object.sections[i]);
@@ -470,6 +520,15 @@ impl<'a> Image<'a> {
 }
 
 /// The properties of `elf`'s `.note.gnu.property`: each type and its data.
+/// A hash of an object's loaded note sections.
+pub fn notes(object: &Elf<'_>) -> u64 {
+    let loaded = |(i, section): (usize, &bald_elf_replace_elf::Section)| {
+        (section.kind == bald_elf_types::SHT_NOTE && section.flags & bald_elf_types::SHF_ALLOC != 0)
+            .then(|| object.bytes(i).unwrap_or_default())
+    };
+    bald_input_fingerprint::notes(object.sections.iter().enumerate().filter_map(loaded))
+}
+
 fn properties<'a>(elf: &Elf<'a>) -> Result<FxHashMap<u32, &'a [u8]>, String> {
     let Some(i) = elf.find(b".note.gnu.property") else {
         return Ok(FxHashMap::default());

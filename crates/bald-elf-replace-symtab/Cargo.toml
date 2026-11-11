@@ -1,0 +1,23 @@
+[package]
+name = "bald-elf-replace-symtab"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-elf-replace-dynsym = { path = "../bald-elf-replace-dynsym" }
+bald-elf-replace-headers = { path = "../bald-elf-replace-headers" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
+bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-replace-object = { path = "../bald-elf-replace-object" }
+bald-elf-replace-image = { path = "../bald-elf-replace-image" }
+bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
+bald-elf-replace-state = { path = "../bald-elf-replace-state" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

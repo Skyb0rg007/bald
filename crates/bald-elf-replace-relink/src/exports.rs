@@ -1,28 +1,55 @@
 //! A link that exports by policy (`--export-dynamic`, a dynamic list): the
 //! names a patch's objects newly define that the image would export.
 use bald_elf_replace::Changed;
-use bald_elf_replace::symtab::Hidden;
 use bald_elf_replace_image::Image;
+use bald_elf_replace_symtab::Hidden;
 use bald_elf_types::{STB_LOCAL, STT_FUNC};
+use std::sync::Arc;
 
 enum Names {
     All,
     Listed(bald_version_script::DynamicList),
 }
 
+/// The names `changed` defines that `script` makes local.
+pub fn scripted(
+    script: Option<&Arc<bald_version_script::VersionScript>>,
+    changed: &[Changed<'_>],
+) -> rustc_hash::FxHashSet<Vec<u8>> {
+    let Some(script) = script else {
+        return rustc_hash::FxHashSet::default();
+    };
+    let defined = |c: &Changed<'_>| -> Vec<Vec<u8>> {
+        (c.object.symbols.iter().enumerate())
+            .filter(|(_, s)| s.binding() != STB_LOCAL && s.in_section())
+            .map(|(i, _)| c.object.symbol_name(i))
+            .filter(|name| script.classify(name).is_none())
+            .map(<[u8]>::to_vec)
+            .collect()
+    };
+    changed.iter().flat_map(defined).collect()
+}
+
 pub struct Policy {
     names: Names,
+    /// The link's version script: a name it makes local is not exported.
+    script: Option<Arc<bald_version_script::VersionScript>>,
     /// Whether a patch may add them: not where a version script or
     /// `--exclude-libs` hides names again.
     pub grows: bool,
 }
 
 impl Policy {
-    pub fn of(elf: &bald_args_elf::ElfArgs) -> Option<Self> {
+    pub fn of(elf: &bald_args_elf::ElfArgs, script: Option<Arc<bald_version_script::VersionScript>>) -> Option<Self> {
         let names =
             if elf.linking.export_dynamic { Names::All } else { Names::Listed(elf.dynamic.dynamic_list.clone()?) };
-        let grows = elf.dynamic.version_script.is_none() && elf.dynamic.exclude_libs.is_empty();
-        Some(Self { names, grows })
+        // A script without named versions only says which names stay
+        // global, and every export is of the base version.
+        let plain = script.as_ref().is_none_or(|script| {
+            elf.linking.export_dynamic && elf.dynamic.dynamic_list.is_none() && !script.has_named_version()
+        });
+        let grows = plain && elf.dynamic.exclude_libs.is_empty();
+        Some(Self { names, script, grows })
     }
 
     /// How the image's link writes `changed`'s hidden global definitions in
@@ -50,6 +77,9 @@ impl Policy {
 
     /// Whether the policy exports a default-visibility definition of `name`.
     pub fn exports(&self, name: &[u8], data: bool) -> bool {
+        if self.script.as_ref().is_some_and(|script| script.classify(name).is_none()) {
+            return false;
+        }
         match &self.names {
             Names::All => true,
             Names::Listed(list) => list.matches(name, data),

@@ -309,16 +309,17 @@ impl GsymMeta {
     /// Replacing a definition without an input section requires a full link.
     pub const REPLACE_FULL_LINK: u32 = 256;
     #[inline]
-    pub fn replace_flags(section: u32, other: u8) -> u32 {
+    pub fn replace_flags(section: u32, info: u8, other: u8) -> u32 {
         if section >= 0xff00 {
             Self::REPLACE_FULL_LINK
         } else if section == 0 {
             u32::from(other & 3) << 9
         } else {
-            0
+            u32::from(other & 3) << 17 | u32::from(info >> 4 == 2) << 19
         }
     }
-    /// Undefined-reference visibility occupies bits 9 and 10.
+    pub const DEFINITION_VISIBILITY: u32 = 3 << 17;
+    /// Visibility: bits 9-10 of an undefined reference, 17-18 of a section definition (bit 19: weak).
     pub const REFERENCE_VISIBILITY: u32 = 3 << 9;
     /// A hidden, internal or protected global declaration or definition.
     pub const LOCAL_REFERENCE: u32 = 2;

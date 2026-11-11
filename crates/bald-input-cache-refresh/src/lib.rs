@@ -90,18 +90,18 @@ mod tests {
     use bald_input_types::{SectionId, SymbolId, SymbolTableId};
     #[test]
     fn refreshes_only_placements_and_refuses_changed_or_duplicate_geometry() {
-        let mut bytes = vec![0u8; 144];
+        let mut bytes = vec![0u8; 152];
         for (at, value) in
-            [(0, 2u32), (4, 1), (28, 0), (32, 1), (64, u32::MAX), (112, 8), (120, 1), (124, 3), (128, 1), (132, 8)]
+            [(0, 2u32), (4, 1), (28, 0), (32, 1), (64, u32::MAX), (120, 8), (128, 1), (132, 3), (136, 1), (140, 8)]
         {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }
         bytes[24] = 2; // required empty/NOLOAD placement proof
         bytes[25] = 2; // x86-64, ordinary, no dynsym
         bytes[26..28].copy_from_slice(&u16::MAX.to_le_bytes());
-        bytes[104..106].copy_from_slice(&[16, 8]);
+        bytes[112..114].copy_from_slice(&[16, 8]);
         bytes[36..44].copy_from_slice(&100u64.to_le_bytes());
-        bytes[136..144].copy_from_slice(&200u64.to_le_bytes());
+        bytes[144..152].copy_from_slice(&200u64.to_le_bytes());
         let section = SectionId::from_u32(1);
         let input = SymbolId::from_u32(1);
         let jobs = [SectionCopyRecord::new(section, 400, 8)];
@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(decoded.jobs[&section], (400, 8));
         assert_eq!(decoded.sym_slots[&input].get(), 5);
         for i in 0..bytes.len() {
-            if !(36..44).contains(&i) && !(124..128).contains(&i) && !(136..144).contains(&i) {
+            if !(36..44).contains(&i) && !(132..136).contains(&i) && !(144..152).contains(&i) {
                 assert_eq!(bytes[i], fresh[i]);
             }
         }
@@ -122,7 +122,7 @@ mod tests {
                 .is_none()
         );
         assert!(geometry(&bytes, &[jobs[0], jobs[0]], &slots, 300).is_none());
-        for at in [24, 25, 44, 64, 68, 104, 105] {
+        for at in [24, 25, 44, 64, 68, 112, 113] {
             let mut invalid = bytes.clone();
             invalid[at] ^= 64;
             assert!(geometry(&invalid, &jobs, &slots, 300).is_none(), "byte {at}");
@@ -165,6 +165,7 @@ mod hashed_geometry_tests {
             aggregate_hash: 4,
             branch_hash: 5,
             tls_shape: 6,
+            notes: 7,
         };
         let mut bytes = h.encode().to_vec();
         assert_eq!(bytes.len(), PATCH_BLOB_HEADER_LEN);

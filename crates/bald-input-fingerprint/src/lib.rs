@@ -281,6 +281,15 @@ pub struct Fingerprint {
     pub aggregate_hash: u64,
     /// [`tls_shape`] of its thread-local sections.
     pub tls_shape: u64,
+    /// [`notes`] of its loaded note sections.
+    pub notes: u64,
+}
+
+/// A hash of an object's loaded note sections' bytes, in their order: its
+/// GNU properties, which a link merges with every other object's into the
+/// image's, among them.
+pub fn notes<'a>(sections: impl Iterator<Item = &'a [u8]>) -> u64 {
+    sections.fold(FNV_OFFSET, |hash, bytes| mix_bytes(hash ^ bytes.len() as u64, bytes))
 }
 
 /// A hash of an object's thread-local sections, each by its type, size and
@@ -676,8 +685,15 @@ fn fingerprint_keeping(
         .filter(|e| rd_u64(&e[..], 8).is_some_and(|flags| flags & bald_elf_types::SHF_TLS != 0))
         .filter_map(|e| Some((u32::from_le_bytes([e[4], e[5], e[6], e[7]]), rd_u64(&e[..], 32)?, rd_u64(&e[..], 48)?)));
     let tls_shape = tls_shape(thread_local);
+    let loaded_notes = (view.section_table_bytes().as_chunks::<64>().0.iter())
+        .filter(|e| e[4..8] == 7u32.to_le_bytes() && e[8] & 2 != 0)
+        .filter_map(|e| {
+            data.get(usize::try_from(rd_u64(&e[..], 24)?).ok()?..)?.get(..usize::try_from(rd_u64(&e[..], 32)?).ok()?)
+        });
+    let notes = notes(loaded_notes);
     Some(Fingerprint {
         tls_shape,
+        notes,
         size_relocations,
         branch_hash: mix_bytes(branch_hash, &[u8::from(branch_target)]),
         aggregate_hash,
