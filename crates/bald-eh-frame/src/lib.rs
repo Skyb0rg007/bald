@@ -208,11 +208,16 @@ pub fn collect_with_policy<'link>(
     if input.relative {
         bald_eh_frame_convert::prepare(files, &mut eh)?;
     }
-    if policy.lld && input.empty_target && eh.table != bald_eh_frame_policy::Table::Omit {
+    // The plan could not prove every FDE address distinct.
+    let unproven = policy.header
+        && eh.table == bald_eh_frame_policy::Table::All
+        && eh.header_proof.as_ref().is_some_and(|proof| proof.exact);
+    if policy.lld && (input.empty_target || unproven) && eh.table != bald_eh_frame_policy::Table::Omit {
         // An empty function starts where the next one does, and LLD writes
         // one `.eh_frame_hdr` row per address. Reserve a row for every FDE:
         // the writer drops the repeats and records the real count, so a
-        // settled layout fits whatever the addresses alias.
+        // settled layout fits whatever the addresses alias, without a walk
+        // of every FDE to count them first (decided 2026-11-11).
         eh.count_estimated = true;
         eh.table = bald_eh_frame_policy::Table::Unique;
     }

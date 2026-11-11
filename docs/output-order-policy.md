@@ -66,6 +66,12 @@ across runs and between 16 and 4 threads, as is bald's today.
    - merged-string pool order.
 
    Size optimisations stay: ICF, CIE and `.eh_frame_hdr` deduplication.
+   In ld.lld mode, when layout cannot prove every FDE address distinct,
+   `.eh_frame_hdr` reserves a row per FDE; the writer drops repeated addresses
+   and records the real count, leaving zero-filled unused rows at the end
+   rather than shrinking the section to LLD's size. No README link has such
+   a repeat; skipping the post-layout count saves 2-3% on Chrome
+   (decided 2026-11-11).
    String-fragment GC was dropped on 2026-11-09. Under `--gc-sections`, a live
    merge section keeps all of its strings, as with GNU ld, rather than only the
    fragments a live reference reaches, as with LLD. On Chrome release that
