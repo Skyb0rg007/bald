@@ -220,14 +220,20 @@ impl Format for Elf {
 
     /// A re-placing patch's output matches a full link in behaviour, not
     /// in bytes, until a full link lays the image out afresh.
-    fn compare(&self, live: &Path, scratch: &Path, verdicts: &[&str], _spec: &Spec) -> Result<Same, String> {
+    fn compare(&self, live: &Path, scratch: &Path, verdicts: &[&str], spec: &Spec) -> Result<Same, String> {
         let bytes = bytes_equal(live, scratch);
         if bytes.is_ok() || !verdicts.iter().any(|v| *v == "replace" || *v == "diverged") {
             return bytes.map(|()| Same::Bytes);
         }
         // Its layout is its own; what the loader sees of it is not.
         if self.qemu.is_none() {
-            bald_test_support_incremental::loader_view::loads_like(live, scratch)
+            let folds = spec.flags(self.flags).contains(&"--icf=all");
+            let compare = if folds {
+                bald_test_support_incremental::loader_view::loads_like_folded
+            } else {
+                bald_test_support_incremental::loader_view::loads_like
+            };
+            compare(live, scratch)
                 .map_err(|difference| format!("{} loads unlike a full link's: {difference}", live.display()))?;
         }
         Ok(Same::Behaviour)

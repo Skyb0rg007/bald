@@ -127,7 +127,19 @@ pub fn global_symbols(image: &Path) -> Vec<String> {
 /// symbol a full link has. A patch may leave one a full link would have
 /// collected with its section, as it leaves the section.
 pub fn loads_like(patched: &Path, fresh: &Path) -> Result<(), String> {
-    let (was, now) = (global_symbols(fresh), global_symbols(patched));
+    differs(patched, fresh, true)
+}
+
+/// As [`loads_like`], for a link that folds identical sections. A full
+/// link names in `.symtab` only the sections it keeps, and a patch does not
+/// fold again: a section folded when the image was linked has no symbol
+/// there, where a full link that no longer folds it gives it one.
+pub fn loads_like_folded(patched: &Path, fresh: &Path) -> Result<(), String> {
+    differs(patched, fresh, false)
+}
+
+fn differs(patched: &Path, fresh: &Path, symbols: bool) -> Result<(), String> {
+    let (was, now) = if symbols { (global_symbols(fresh), global_symbols(patched)) } else { Default::default() };
     let (patched, fresh) = (loader_view(patched), loader_view(fresh));
     let only = |a: &[String], b: &[String]| a.iter().filter(|line| !b.contains(line)).cloned().collect::<Vec<_>>();
     let (more, mut fewer) = (only(&patched, &fresh), only(&fresh, &patched));

@@ -29,11 +29,14 @@ pub(super) fn supports(data: &[u8]) -> Result<(), String> {
     Ok(())
 }
 pub(super) fn check(image: &[u8], state: Option<&State>, changes: &ForeignChanges, gc: bool) -> Result<(), String> {
+    let image = Image::parse(image)?;
+    // Said before any input is read: on a large image that reading is
+    // most of a full link.
+    bald_elf_replace::collectable(&image, gc)?;
     // GC may drop any contribution, so its size is no lower bound.
     if gc {
         return Ok(());
     }
-    let image = Image::parse(image)?;
     let initial;
     let state = match state {
         Some(state) => state,

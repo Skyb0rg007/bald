@@ -11,6 +11,7 @@ edition.workspace = true
 rayon.workspace = true
 bald-elf-property-read = { path = "../bald-elf-property-read" }
 bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-replace-folds = { path = "../bald-elf-replace-folds" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 rustc-hash.workspace = true

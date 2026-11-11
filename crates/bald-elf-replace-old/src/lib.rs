@@ -65,7 +65,14 @@ pub fn from_state(state: &State, key: &str) -> Option<Old> {
     for name in &record.names {
         old.globals.insert(
             name.name.clone(),
-            Pinned { address: name.address, room: name.room, function: name.function, size: 0, weak: name.weak },
+            Pinned {
+                address: name.address,
+                room: name.room,
+                function: name.function,
+                size: 0,
+                weak: name.weak,
+                shared: false,
+            },
         );
     }
     Some(old)
@@ -87,6 +94,8 @@ pub fn from_cache(
     let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)
         .ok_or("a changed object's cache record is unreadable")?;
     let mut old = Old { tls_shape: Some(blob.tls_shape), notes: Some(blob.notes), ..Old::default() };
+    let folds = image.folds.as_deref();
+    let folded = |slot: usize| folds.is_some_and(|folds| u32::try_from(slot).is_ok_and(|slot| folds.folded(slot)));
     // The full link's debug sections, where it put them.
     let debug: Vec<(&[u8], u64, u64)> = bald_elf_replace_state::EMPTIED
         .into_iter()
@@ -127,7 +136,12 @@ pub fn from_cache(
             old.prioritized.push(address);
         }
         present.insert(input.index(), address);
-        old.ranges.push((address, size, section.flags & SHF_EXECINSTR != 0));
+        // What other sections were folded into is theirs too: it stays.
+        if folds.is_some_and(|folds| folds.holds(offset, size)) {
+            old.held.push((address, size));
+        } else {
+            old.ranges.push((address, size, section.flags & SHF_EXECINSTR != 0));
+        }
     }
     if unchanged.is_none() && image.owns_indirect_resolver(&old.ranges) {
         return Err("an old indirect function needs a full link".into());
@@ -152,11 +166,17 @@ pub fn from_cache(
                 continue;
             };
             let section = symbol.shndx as usize;
+            let output = image
+                .addressed(Symbol::read(symtab, slot.index() * SYMBOL_SIZE).ok_or("a symbol slot is out of range")?);
+            // A section the link folded is where its symbols are.
+            if folded(slot.index()) && symbol.kind() != STT_SECTION {
+                old.folded.insert(section, output.value.wrapping_sub(symbol.value));
+                present.insert(section, output.value.wrapping_sub(symbol.value));
+                continue;
+            }
             if present.contains_key(&section) || object.elf.sections.get(section).is_none_or(|s| s.kind != SHT_NOBITS) {
                 continue;
             }
-            let output = image
-                .addressed(Symbol::read(symtab, slot.index() * SYMBOL_SIZE).ok_or("a symbol slot is out of range")?);
             let tls = output.kind() == STT_TLS;
             if (output.in_section() || tls) && symbol.kind() != STT_SECTION {
                 present.insert(section, output.value.wrapping_sub(symbol.value));
@@ -197,10 +217,14 @@ pub fn from_cache(
         }
         // A slot names the definition the name resolved to, which can be
         // another object's (a weak copy that lost): only its own count.
-        let Some((start, size)) = (old.ranges.iter().map(|&(start, size, _)| (start, size)))
-            .chain(old.tls.iter().copied())
-            .find(|&(start, size)| start <= symbol.value && symbol.value < start + size)
-        else {
+        // One in a section the link folded into another's is its own,
+        // at an address that is not; so is one others were folded into.
+        let within = |&(start, size): &(u64, u64)| start <= symbol.value && symbol.value < start + size;
+        let held = old.held.iter().copied().find(within);
+        let own =
+            (old.ranges.iter().map(|&(start, size, _)| (start, size))).chain(old.tls.iter().copied()).find(within);
+        let shared = held.is_some() || folded(slot.index());
+        let Some((start, size)) = own.or(held).or(shared.then_some((symbol.value, 0))) else {
             continue;
         };
         let room = start + size - symbol.value;
@@ -209,7 +233,14 @@ pub fn from_cache(
         let weak = meta.is_some_and(|meta| meta.flags & (1 << 19) != 0);
         old.globals.insert(
             name.to_vec(),
-            Pinned { address: symbol.value, room, function: symbol.kind() == STT_FUNC, size: symbol.size, weak },
+            Pinned {
+                address: symbol.value,
+                room,
+                function: symbol.kind() == STT_FUNC,
+                size: symbol.size,
+                weak,
+                shared,
+            },
         );
     }
     Ok(old)
@@ -295,12 +326,13 @@ fn candidate(input: &ChangedInput) -> PatchCandidate<'_> {
 /// archive members found to hold what the image has, with their hashes.
 pub fn changed_objects<'a>(
     loaded: &Loaded<'_>,
-    data: &[u8],
+    (data, folds): (&[u8], Option<&std::sync::Arc<bald_elf_replace_folds::Folds>>),
     state: Option<&State>,
     changes: &'a ForeignChanges,
     remembered: &[(String, u64)],
 ) -> Result<Found<'a>, String> {
-    let image = Image::parse(data)?;
+    let mut image = Image::parse(data)?;
+    image.folds = folds.cloned();
     let mut found = Vec::new();
     let imports = image.import_names();
     let known: FxHashMap<&str, u64> =

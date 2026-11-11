@@ -109,6 +109,23 @@ fn ownership(state: &State, changed: &[Changed<'_>]) -> Result<(), String> {
     }
     Ok(())
 }
+/// Cached placements cannot prove which observable GC table records
+/// died: an image with a table a program walks, or one ordered by other
+/// sections, is not re-placed where the link collects sections.
+pub fn collectable(image: &Image<'_>, gc: bool) -> Result<(), String> {
+    let table = |(i, section): (usize, &bald_elf_replace_elf::Section)| {
+        let name = image.elf.section_name(i).unwrap_or_default();
+        section.flags & bald_elf_types::SHF_LINK_ORDER != 0
+            || (section.flags & bald_elf_types::SHF_ALLOC != 0
+                && !name.is_empty()
+                && (name[0].is_ascii_alphabetic() || name[0] == b'_')
+                && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_'))
+    };
+    if gc && image.elf.sections.iter().enumerate().any(table) {
+        return Err("GC table membership requires a full liveness pass".into());
+    }
+    Ok(())
+}
 pub fn patch(
     image: &Image<'_>,
     state: Option<State>,
@@ -123,19 +140,7 @@ pub fn patch(
     if image.symtab.is_none() {
         return Err("the image has no symbol table".into());
     }
-    // Cached placements cannot prove which observable GC table records died.
-    if options.gc
-        && image.elf.sections.iter().enumerate().any(|(i, section)| {
-            let name = image.elf.section_name(i).unwrap_or_default();
-            section.flags & bald_elf_types::SHF_LINK_ORDER != 0
-                || (section.flags & bald_elf_types::SHF_ALLOC != 0
-                    && !name.is_empty()
-                    && (name[0].is_ascii_alphabetic() || name[0] == b'_')
-                    && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_'))
-        })
-    {
-        return Err("GC table membership requires a full liveness pass".into());
-    }
+    collectable(image, options.gc)?;
     let first = state.is_none();
     if first && image.spare_segments().len() < 3 {
         return Err("the image has no spare program headers".into());

@@ -18,6 +18,10 @@ pub struct Pinned {
     pub size: u64,
     /// Its definition is weak: one of several a link chooses among.
     pub weak: bool,
+    /// Its address is other sections' too, which identical code folding
+    /// put there: the bytes stay, and a definition that is laid out again
+    /// goes elsewhere, with no jump from here.
+    pub shared: bool,
 }
 /// Where a changed object is in the image now.
 #[derive(Default)]
@@ -45,6 +49,12 @@ pub struct Old {
     /// each of its sections is, by index. One whose place in the image is
     /// its meaning is written there again.
     pub was: Option<FxHashMap<usize, u64>>,
+    /// The loaded ranges of its sections that other sections were folded
+    /// into: they are not among `ranges`, and stay as they are.
+    pub held: Vec<(u64, u64)>,
+    /// For an unchanged object: its sections that were folded into
+    /// another's, each with that one's address. They stay folded.
+    pub folded: FxHashMap<usize, u64>,
 }
 impl Old {
     /// The loaded ranges a patch rewrites: an unchanged object's stay.
@@ -397,8 +407,12 @@ pub fn plan(
     for (k, ((object, _), discarded)) in objects.iter().zip(&discarded_sections).enumerate() {
         // A name the object that had it still defines stays that object's.
         let elsewhere = |name: &[u8]| owner.get(name).is_some_and(|&o| o != k && defines[o].contains(name));
+        // A section folded into another's is where that one is, as one
+        // the image has of an unchanged object is.
+        let old = objects[k].1;
+        let present = old.present.as_ref().or(Some(&old.folded).filter(|folded| !folded.is_empty()));
         definitions.push(definitions_of(
-            (object, objects[k].1.present.as_ref()),
+            (object, present),
             discarded,
             &pinned,
             &elsewhere,
@@ -760,8 +774,9 @@ fn lay_out(
     let mut address = vec![None; sections];
     let mut moved = vec![false; sections];
     for i in 0..sections {
-        // What an unchanged object has in the image stays as it is.
-        if let Some(&at) = old.present.as_ref().and_then(|p| p.get(&i)) {
+        // What an unchanged object has in the image stays as it is, and so
+        // does what the link folded into another object's section.
+        if let Some(&at) = old.present.as_ref().and_then(|p| p.get(&i)).or_else(|| old.folded.get(&i)) {
             address[i] = Some(at);
             live[i] = false;
             continue;
@@ -797,7 +812,9 @@ fn lay_out(
             bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY | bald_elf_types::SHT_PREINIT_ARRAY
         );
         let was = old.was.as_ref().and_then(|was| was.get(&i)).copied();
-        if let Some(at) = was.filter(|_| arrayed || object.ordered(i) || identifier) {
+        // So does a section others were folded into: the bytes are theirs.
+        let held = |at: u64| old.held.iter().any(|&(start, size)| start <= at && at - start < size.max(1));
+        if let Some(at) = was.filter(|&at| arrayed || object.ordered(i) || identifier || held(at)) {
             address[i] = Some(at);
             reused.push((at, section.size));
             continue;
@@ -825,7 +842,8 @@ fn lay_out(
         if executable && section.flags & SHF_WRITE != 0 {
             return Err("writable executable sections need a full link".into());
         }
-        if let Some(&(value, pinned)) = pinned_in[i].first() {
+        let shared = pinned_in[i].iter().any(|(_, pinned)| pinned.shared);
+        if let Some(&(value, pinned)) = pinned_in[i].first().filter(|_| !shared) {
             let base = pinned.address.wrapping_sub(value);
             let consistent = pinned_in[i].iter().all(|&(v, p)| p.address == base.wrapping_add(v));
             let permits = image.elf.segments.iter().any(|segment| {
@@ -861,7 +879,8 @@ fn lay_out(
         let at = area.take(section.size, section.align)?;
         address[i] = Some(at);
         // Data has its new address, which the caller answers for.
-        moved[i] = !executable && !pinned_in[i].is_empty() && pinned_in[i].iter().all(|(_, pinned)| !pinned.function);
+        moved[i] = shared
+            || !executable && !pinned_in[i].is_empty() && pinned_in[i].iter().all(|(_, pinned)| !pinned.function);
         for &(value, pinned) in pinned_in[i].iter().filter(|_| !moved[i]) {
             if pinned.address.wrapping_sub(value) % section.align.max(1) != 0 {
                 return Err("a pinned function's alignment changed".into());
@@ -888,15 +907,16 @@ fn lay_out(
         // Pinned names keep their address and room; new names, and moved
         // data's, follow their section.
         let pin = pinned.get(&name);
+        // What is left at a shared address is the other sections'.
         if let Some(pin) = pin.filter(|_| moved[section]) {
-            plan.moved.push((name.clone(), pin.address, pin.room));
+            plan.moved.push((name.clone(), pin.address, if pin.shared { 0 } else { pin.room }));
         }
         // So does every name of a template laid out afresh.
         let afresh = plan.template.is_some() && object.elf.sections[section].flags & SHF_TLS != 0;
         let (address, room) = pin
             .filter(|_| !moved[section] && !afresh)
             .map_or((base + value, object.elf.sections[section].size.saturating_sub(value)), |p| (p.address, p.room));
-        names.insert(name, Pinned { address, room, function, size, weak });
+        names.insert(name, Pinned { address, room, function, size, weak, shared: false });
     }
     plan.defined.push(names);
     Ok(Laid { live, address, targets: Vec::new(), eh, eh_section })

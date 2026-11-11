@@ -77,3 +77,46 @@ pub fn record_slots<'link>(
         }
     }
 }
+
+/// What identical code folding did, for the re-placing patch: the file
+/// extents sections were folded into, and the `.symtab` entries of the
+/// symbols the folded sections define.
+pub fn folds<'link>(
+    files: &[bald_input_types::FileRef<'link>],
+    symtab: &SymtabPlan<'link>,
+    placements: &[&mut [bald_layout_placement::Placement]],
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    folded: &bald_folded_sections::FoldedSections,
+) -> (Vec<(u64, u64)>, Vec<u32>) {
+    use bald_input_types::InputSectionId;
+    let is_folded = |file: usize, section: usize| {
+        section < files[file].sections.len() && folded.contains(&InputSectionId::from_usize_unchecked(file, section))
+    };
+    let mut held = Vec::new();
+    for (file, object) in files.iter().enumerate() {
+        for section in (0..object.sections.len()).filter(|&section| is_folded(file, section)) {
+            // A folded section has its representative's placement.
+            let placement = placements[file][section];
+            if let Some(output) = placement.out_sec.output_section().and_then(|id| outsecs.get(id.index())) {
+                held.push(((output.offset + placement.offset).get(), object.section_geometry(section).0));
+            }
+        }
+    }
+    let defined_in_fold = |file: usize, symbol: usize| {
+        files[file].symbols.get(symbol).is_some_and(|symbol| is_folded(file, usize::from(symbol.st_shndx)))
+    };
+    let SymtabPlan { local_chunks, local_idxs, global_origins, .. } = symtab;
+    let mut symbols = Vec::new();
+    let mut entry = 1u32;
+    for (file, indices) in local_idxs.iter().enumerate() {
+        let locals = indices.iter().enumerate().filter(|&(_, &index)| defined_in_fold(file, index as usize));
+        symbols.extend(locals.map(|(k, _)| entry + k as u32));
+        entry += local_chunks[file].len() as u32;
+    }
+    for (k, origin) in global_origins.iter().enumerate() {
+        if origin.is_some_and(|origin| defined_in_fold(origin.file.index(), origin.sym.index())) {
+            symbols.push(entry + k as u32);
+        }
+    }
+    (held, symbols)
+}

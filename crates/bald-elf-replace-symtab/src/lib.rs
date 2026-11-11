@@ -59,10 +59,23 @@ pub fn rewrite(
         objects.iter().flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice)).collect();
     let locals: rustc_hash::FxHashSet<&[u8]> =
         objects.iter().flat_map(|(_, old)| old.locals.iter().map(Vec::as_slice)).collect();
+    // A definition at an address folding made other sections' too: its
+    // entry there goes when the patch lays it out elsewhere, or drops it.
+    let shared: rustc_hash::FxHashMap<&[u8], u64> = (objects.iter())
+        .flat_map(|(_, old)| old.globals.iter().filter(|(_, pin)| pin.shared))
+        .map(|(name, pin)| (name.as_slice(), pin.address))
+        .collect();
+    let left = |symbol: &Symbol| {
+        let name = string(strings, symbol.name).unwrap_or_default();
+        shared.get(name) == Some(&symbol.value)
+            && !plan.defined.iter().any(|names| names.get(name).is_some_and(|now| now.address == symbol.value))
+    };
     let replaced = |symbol: &Symbol| {
         symbol.in_section()
             && !matches!(symbol.kind(), STT_FILE | STT_SECTION)
-            && if symbol.kind() == STT_TLS && plan.template.is_some() {
+            && if !shared.is_empty() && symbol.kind() != STT_TLS && left(symbol) {
+                true
+            } else if symbol.kind() == STT_TLS && plan.template.is_some() {
                 // Every object with thread-local data is laid out again.
                 true
             } else if symbol.kind() == STT_TLS {
