@@ -1,0 +1,109 @@
+//! Exports that follow what is loaded through the GOT: GNU's RISC-V links
+//! export, from a dynamic image, each definition some live code loads so.
+use bald_elf_replace::Changed;
+use bald_elf_replace_image::Image;
+use bald_elf_replace_inputs::{Shelf, Tables};
+use bald_elf_replace_object::Object;
+use bald_elf_replace_old::{from_cache, stable};
+use bald_elf_replace_state::State;
+use bald_elf_types::{ET_REL, STB_LOCAL};
+use bald_input_cache_format::Loaded;
+use rustc_hash::FxHashSet;
+
+/// Whether the image's export of `name` stands whatever the changed
+/// objects load now: none of them named it when it was last laid out, or
+/// a shared library uses it, or an unchanged object loads it through the
+/// GOT from a section the image has.
+pub fn stands<'a>(
+    loaded: &Loaded<'_>,
+    image: &Image<'_>,
+    state: Option<&State>,
+    changed: &[Changed<'_>],
+    (shelf, tables): (&'a Shelf<'_, '_, '_>, &std::cell::OnceCell<Tables<'a>>),
+    name: &[u8],
+) -> Result<bool, String> {
+    let hash = bald_input_name::name_bytes_hash(name);
+    let placed = |key: &str| state.and_then(|state| state.objects.iter().find(|object| object.key == key));
+    // An object neither a patch nor the cache has a record of may have
+    // named anything.
+    let named = |c: &Changed<'_>| {
+        let recorded = |entry: &bald_input_cache_format::EntryView<'_>| {
+            entry.meta.iter().any(|meta| meta.len as usize == name.len() && meta.h == hash)
+        };
+        c.old.globals.contains_key(name)
+            || match placed(&c.key) {
+                Some(record) => record.undefined.iter().any(|old| old == name),
+                None => loaded.index.get(c.key.as_bytes()).is_none_or(recorded),
+            }
+    };
+    if !changed.iter().filter(|c| c.old.present.is_none()).any(named) {
+        return Ok(true);
+    }
+    let wanted: FxHashSet<Vec<u8>> = [name.to_vec()].into_iter().collect();
+    if shelf.dsos(&wanted)?.undefined.contains(name) {
+        return Ok(true);
+    }
+    let machine = image.machine.ok_or("the image's machine is not re-placed")?;
+    let tables = tables.get_or_init(|| shelf.tables());
+    let users = tables.users(&wanted).ok_or("an input that may load an exported name is unreadable")?;
+    for (recorded, data) in users {
+        let key = stable(&recorded);
+        // Which sections of an object a patch placed are live is not kept.
+        if placed(&key).is_some()
+            || changed.iter().any(|c| c.key == key)
+            || data.get(16..18) != Some(&ET_REL.to_le_bytes()[..])
+        {
+            continue;
+        }
+        let object = Object::parse(data)?;
+        let present = from_cache(loaded, image, state, &recorded, Some(&object), data)?.present.unwrap_or_default();
+        let loads = |section: &usize| {
+            object.relocations_of(*section).iter().any(|rela| {
+                let global = |symbol: &bald_elf_replace_elf::Symbol| symbol.binding() != STB_LOCAL;
+                machine.exports_loaded(rela.kind)
+                    && object.symbols.get(rela.sym as usize).is_some_and(global)
+                    && object.symbol_name(rela.sym as usize) == name
+            })
+        };
+        if present.keys().any(loads) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn section<'d>(elf: &bald_elf_replace_elf::Elf<'d>) -> Option<&'d [u8]> {
+    elf.find(b".riscv.attributes").and_then(|index| elf.bytes(index))
+}
+
+/// Fail unless the image's `.riscv.attributes` are what a full link of its
+/// inputs as they are now merges. Each changed object's alone giving the
+/// image's shows it: merged with anything the image's came of, they are
+/// the image's still. Otherwise every object the link has is read, and
+/// theirs merged as the link merges them.
+pub fn attributes<'a>(
+    image: &Image<'_>,
+    changed: &[Changed<'_>],
+    (shelf, tables): (&'a Shelf<'_, '_, '_>, &std::cell::OnceCell<Tables<'a>>),
+    lld: bool,
+) -> Result<(), String> {
+    let has = section(&image.elf);
+    let merged = |inputs: &[&[u8]]| bald_layout_bin_attrs::riscv_attributes_of(inputs.iter().copied(), lld).ok();
+    if changed.iter().all(|c| section(&c.object.elf).is_some_and(|bytes| merged(&[bytes]).as_deref() == has)) {
+        return Ok(());
+    }
+    let tables = tables.get_or_init(|| shelf.tables());
+    let none = FxHashSet::default();
+    tables.users(&none).ok_or("an input whose RISC-V attributes a full link merges is unreadable")?;
+    let held: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
+    let mut all: Vec<&[u8]> = Vec::new();
+    for (_, data) in tables.recorded(&|key| !held.contains(stable(key).as_str())) {
+        let object = bald_elf_replace_elf::Elf::parse(data).filter(|elf| elf.header.kind == ET_REL);
+        all.extend(object.as_ref().and_then(section));
+    }
+    all.extend(changed.iter().filter_map(|c| section(&c.object.elf)));
+    if all.is_empty() && has.is_none() || merged(&all).as_deref() == has.filter(|_| !all.is_empty()) {
+        return Ok(());
+    }
+    Err("the changed objects' RISC-V attributes change the image's, which a full link merges".into())
+}

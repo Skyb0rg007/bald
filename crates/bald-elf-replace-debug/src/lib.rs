@@ -7,25 +7,31 @@ pub mod rewrite;
 
 use bald_elf_replace_elf::{u16_at, u32_at};
 use bald_elf_replace_object::Object;
+use bald_elf_replace_reloc::{Context, Paired, Target};
 use bald_elf_types::{
-    EM_AARCH64, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_TLS_DTPREL64, R_X86_64_32, R_X86_64_64,
-    R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, STT_SECTION,
+    EM_AARCH64, EM_RISCV, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_TLS_DTPREL64, R_RISCV_32,
+    R_RISCV_64, R_RISCV_NONE, R_RISCV_SET_ULEB128, R_RISCV_SUB_ULEB128, R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64,
+    R_X86_64_32, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, STT_SECTION,
 };
+
+/// A thread-local variable's offset in a RISC-V debug location is
+/// measured from this far into its block.
+const RISCV_DTP_BIAS: u64 = 0x800;
 
 /// The x86-64 relocation type that fills a debug field as `kind` does in
 /// an object of `machine`: an address or an offset in a section, of four
 /// bytes or eight, or an offset in the thread-local block.
 fn field_kind(machine: u16, kind: u32) -> Result<u32, String> {
-    if machine != EM_AARCH64 {
-        return Ok(kind);
-    }
-    match kind {
-        R_AARCH64_NONE => Ok(R_X86_64_NONE),
-        R_AARCH64_ABS32 => Ok(R_X86_64_32),
-        R_AARCH64_ABS64 => Ok(R_X86_64_64),
-        R_AARCH64_TLS_DTPREL64 => Ok(R_X86_64_DTPOFF64),
-        other => Err(format!("debug relocation type {other} is not re-placed")),
-    }
+    let known = match (machine, kind) {
+        (EM_AARCH64, R_AARCH64_NONE) | (EM_RISCV, R_RISCV_NONE) => R_X86_64_NONE,
+        (EM_AARCH64, R_AARCH64_ABS32) | (EM_RISCV, R_RISCV_32) => R_X86_64_32,
+        (EM_AARCH64, R_AARCH64_ABS64) | (EM_RISCV, R_RISCV_64) => R_X86_64_64,
+        (EM_AARCH64, R_AARCH64_TLS_DTPREL64) | (EM_RISCV, R_RISCV_TLS_DTPREL64) => R_X86_64_DTPOFF64,
+        (EM_RISCV, R_RISCV_TLS_DTPREL32) => R_X86_64_DTPOFF32,
+        (EM_AARCH64 | EM_RISCV, other) => return Err(format!("debug relocation type {other} is not re-placed")),
+        (_, kind) => kind,
+    };
+    Ok(known)
 }
 
 /// One object's bytes in a debug section: where they start, how many.
@@ -95,6 +101,11 @@ pub fn relocate(
     let name = object.section_name(index);
     let relocations = object.relocations_of(index);
     let mut discarded = false;
+    let riscv = object.elf.header.machine == EM_RISCV;
+    // RISC-V leaves the distance between two labels to the link, as one
+    // label set or added and the other subtracted in the same field.
+    let context = Context { pie: false, relax: false, lld, thread_pointer: None };
+    let (mut paired, mut dead_set) = (Paired::default(), None);
     for rela in &relocations {
         let at = usize::try_from(rela.offset).map_err(|_| "bad debug relocation")?;
         let resolved = resolve(rela.sym as usize)?;
@@ -109,11 +120,29 @@ pub fn relocate(
                     .map_or_else(|| tombstone(name, lld), |(_, value)| *value)
             }
         };
+        if riscv && bald_elf_replace_reloc_riscv64::is_difference(rela.kind) {
+            let dead = matches!(resolved, Resolved::Discarded);
+            // A length set from a dropped section is the value that marks
+            // it, whatever would be subtracted.
+            if rela.kind == R_RISCV_SUB_ULEB128 && dead_set.take() == Some(rela.offset) {
+                continue;
+            }
+            if rela.kind == R_RISCV_SET_ULEB128 {
+                if dead && value > 0x7f {
+                    return Err("a dropped section's mark may not fit a debug length".into());
+                }
+                dead_set = dead.then_some(rela.offset);
+                paired.sets.insert(rela.offset, value);
+            }
+            let target = Target { address: value, ..Target::default() };
+            bald_elf_replace_reloc_riscv64::apply(bytes, 0, (rela.kind, rela.offset, 0), &target, &context, &paired)?;
+            continue;
+        }
         let kind = field_kind(object.elf.header.machine, rela.kind)?;
         let thread_local = matches!(kind, R_X86_64_DTPOFF64 | R_X86_64_DTPOFF32);
         if thread_local && let Resolved::Address(_) = resolved {
             let block = tls.ok_or("a thread-local location without a thread-local block")?;
-            value = value.wrapping_sub(block);
+            value = value.wrapping_sub(block).wrapping_sub(if riscv { RISCV_DTP_BIAS } else { 0 });
         }
         match kind {
             R_X86_64_NONE => {}

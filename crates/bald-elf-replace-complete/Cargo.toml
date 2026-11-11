@@ -22,6 +22,8 @@ bald-elf-types = { path = "../bald-elf-types" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-input-name = { path = "../bald-input-name" }
+bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
 rayon.workspace = true
 rustc-hash.workspace = true
 

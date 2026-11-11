@@ -516,6 +516,29 @@ pub fn merge_riscv_attributes(
     attributes.retain(|tag, value| !matches!(tag, 8 | 10 | 12) || *value != RiscvAttributeValue::Integer(0));
     encode_riscv_attributes(&attributes, big, lld)
 }
+/// The `.riscv.attributes` a link writes for objects whose own are
+/// `inputs` (little-endian), in the link's order. A link whose output has
+/// exactly what one object alone gives keeps them whatever else it merges
+/// with that object, while its other inputs are among those that led to
+/// them.
+pub fn riscv_attributes_of<'a>(inputs: impl Iterator<Item = &'a [u8]>, lld: bool) -> Result<Vec<u8>> {
+    let (mut attributes, mut arch_cache) = (BTreeMap::new(), None);
+    for bytes in inputs {
+        let parsed = parse_riscv_attributes(bytes, false, lld)?;
+        if let Some(tag) = parsed.unknown {
+            return Err(msg(format!("invalid tag {tag:#x}")));
+        }
+        merge_priv_spec(&mut attributes, &parsed.file, lld)?;
+        for (tag, value) in parsed.file.into_iter().filter(|(tag, _)| !matches!(tag, 8 | 10 | 12)) {
+            merge_riscv_attribute(&mut attributes, tag, value, &mut arch_cache)?;
+        }
+    }
+    if lld && let Some(RiscvAttributeValue::String(arch)) = attributes.get_mut(&5) {
+        *arch = lld_output_arch(arch)?;
+    }
+    attributes.retain(|tag, value| !matches!(tag, 8 | 10 | 12) || *value != RiscvAttributeValue::Integer(0));
+    encode_riscv_attributes(&attributes, false, lld)
+}
 /// AND-merged properties: guarantees that must hold for every input object
 /// (e.g. GNU_PROPERTY_X86_FEATURE_1_AND's IBT/SHSTK bits).
 pub fn is_and_property(pr_type: u32) -> bool {

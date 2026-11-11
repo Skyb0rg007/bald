@@ -18,7 +18,7 @@ pub fn added<'s>(
     if names.is_empty() || !shelf.may_reference(names) {
         return Ok(());
     }
-    let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+    let skip = changed.iter().map(|c| c.object.identity).collect();
     let used = tables
         .get_or_init(|| shelf.tables())
         .live_references(names, &skip, shelf)
@@ -99,7 +99,7 @@ pub fn prove<'s>(
         .map(|(name, _)| name.clone())
         .collect();
     if !candidates.is_empty() {
-        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+        let skip = changed.iter().map(|c| c.object.identity).collect();
         let remaining = tables
             .get_or_init(|| shelf.tables())
             .reference_strength(&with_spellings(&candidates, &versioned), &skip, true)
@@ -152,7 +152,7 @@ pub fn prove<'s>(
         .collect();
     if !possibly_lost.is_empty() {
         let tables = tables.get_or_init(|| shelf.tables());
-        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+        let skip = changed.iter().map(|c| c.object.identity).collect();
         let asked = with_spellings(&possibly_lost, &versioned);
         let used = tables.references(&asked, &skip).ok_or("cannot prove existing import references")?;
         let uses = |name: &Vec<u8>| used.contains(name) || spelled(name).is_some_and(|spelled| used.contains(spelled));
@@ -401,7 +401,7 @@ impl Visibility {
         if names.is_empty() {
             return Ok(());
         }
-        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+        let skip = changed.iter().map(|c| c.object.identity).collect();
         let views = tables.get_or_init(|| shelf.tables()).views(&names, &skip);
         let views = views.ok_or("cannot prove what a dropped hidden definition leaves")?;
         // A name only a reference hid, which no other object names, is a

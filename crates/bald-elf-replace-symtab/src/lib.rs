@@ -158,7 +158,11 @@ pub fn rewrite(
         let left = |&(_, at, room): &(Vec<u8>, u64, u64)| at <= kept.value && kept.value - at < room;
         if i >= first_global && kept.in_section() && kept.kind() != STT_TLS && plan.moved.iter().any(left) {
             let name = string(strings, symbol.name).unwrap_or_default();
-            if !bald_elf_reserved_symbols::is_linker_defined(name) {
+            // So are the bounds a RISC-V link defines, and the address its
+            // global pointer holds.
+            let riscv = image.elf.header.machine == bald_elf_types::EM_RISCV
+                && matches!(name, b"__DATA_BEGIN__" | b"__SDATA_BEGIN__" | b"__BSS_END__" | b"__global_pointer$");
+            if !bald_elf_reserved_symbols::is_linker_defined(name) && !riscv {
                 return Err(format!("{} names data that moves", String::from_utf8_lossy(name)));
             }
         }

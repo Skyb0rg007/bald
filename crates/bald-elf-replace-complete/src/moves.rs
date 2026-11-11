@@ -32,7 +32,7 @@ pub fn dependents<'a>(
         return Err(format!("an edit that lays more than {MOST_OBJECTS} objects out again needs a full link"));
     }
     for (recorded, data) in users {
-        adopt(loaded, image, state, changed, &recorded, data)?;
+        adopt(loaded, image, state, changed, &recorded, data, &shelf.copies)?;
     }
     Ok(())
 }
@@ -47,6 +47,7 @@ pub(crate) fn adopt<'a>(
     changed: &mut Vec<Changed<'a>>,
     recorded: &str,
     data: &'a [u8],
+    copies: &'a bald_elf_replace_object::Copies,
 ) -> Result<(), String> {
     let key = stable(recorded);
     match changed.iter().find(|c| c.key == key).map(|c| c.old.present.is_some()) {
@@ -57,7 +58,7 @@ pub(crate) fn adopt<'a>(
     if data.get(16..18) != Some(&bald_elf_types::ET_REL.to_le_bytes()) {
         return Ok(());
     }
-    let object = Object::parse(data)?;
+    let object = Object::parse_in(data, copies)?;
     let old = match state.and_then(|s| from_state(s, &key)) {
         Some(old) if old.present.is_some() => return Err(PART.into()),
         Some(old) => old,
@@ -67,6 +68,7 @@ pub(crate) fn adopt<'a>(
             Old {
                 was: placed.present,
                 folded: placed.folded,
+                shrunk: placed.shrunk,
                 ..from_cache(loaded, image, state, recorded, None, data)?
             }
         }

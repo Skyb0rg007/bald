@@ -2764,6 +2764,7 @@ dependencies = [
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
  "bald-elf-replace-resolve",
+ "bald-elf-replace-riscv",
  "bald-elf-replace-state",
  "bald-elf-replace-symtab",
  "bald-elf-replace-tls",
@@ -2777,6 +2778,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-replace-reloc",
  "bald-elf-replace-reloc-aarch64",
+ "bald-elf-replace-reloc-riscv64",
  "bald-elf-types",
 ]
 
@@ -2817,6 +2819,8 @@ dependencies = [
  "bald-input-cache-format",
  "bald-input-cache-types",
  "bald-input-fingerprint",
+ "bald-input-name",
+ "bald-layout-bin-attrs",
  "bald-rayon",
  "rustc-hash",
 ]
@@ -2830,6 +2834,8 @@ dependencies = [
  "bald-elf-replace-image",
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
+ "bald-elf-replace-reloc",
+ "bald-elf-replace-reloc-riscv64",
  "bald-elf-replace-state",
  "bald-elf-types",
  "bald-symbol-pattern",
@@ -2970,6 +2976,7 @@ dependencies = [
  "bald-elf-replace-dso",
  "bald-elf-replace-elf",
  "bald-elf-replace-index",
+ "bald-elf-replace-object",
  "bald-elf-replace-old",
  "bald-elf-replace-state",
  "bald-elf-types",
@@ -3028,6 +3035,7 @@ dependencies = [
  "bald-elf-crel",
  "bald-elf-replace-elf",
  "bald-elf-types",
+ "bald-riscv-encoding",
  "rustc-hash",
 ]
 
@@ -3155,6 +3163,7 @@ dependencies = [
  "bald-elf-types",
  "bald-reloc-scan",
  "bald-x86-got-relax",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -3170,6 +3179,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-reloc-riscv64"
+version = "1.0.0"
+dependencies = [
+ "bald-binary-read",
+ "bald-binary-write",
+ "bald-elf-replace-reloc",
+ "bald-elf-types",
+ "bald-riscv-encoding",
+]
+
+[[package]]
 name = "bald-elf-replace-resolve"
 version = "1.0.0"
 dependencies = [
@@ -3181,6 +3201,19 @@ dependencies = [
  "bald-elf-replace-reloc",
  "bald-elf-replace-tls",
  "bald-elf-reserved-symbols",
+ "bald-elf-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-riscv"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-arch",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-object",
+ "bald-elf-replace-plan",
  "bald-elf-types",
  "rustc-hash",
 ]

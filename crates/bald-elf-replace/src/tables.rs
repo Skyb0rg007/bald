@@ -83,20 +83,23 @@ pub fn rewrite(
         };
         let at = records.len();
         let mut bytes = selected.bytes.clone();
+        let base = state.eh_frame.vaddr + at as u64;
+        let target_of = |rela: &Rela| {
+            let target = laid.targets.get(rela.sym as usize).copied().flatten();
+            target.ok_or_else(|| "an unwind record's symbol was not resolved".to_owned())
+        };
+        let with_target = |rela: &Rela| Ok(((rela.kind, rela.offset, rela.addend), target_of(rela)?));
+        let paired = machine.paired(base, &mut selected.relocations.iter().map(with_target), &context)?;
         for rela in &selected.relocations {
-            let target = laid
-                .targets
-                .get(rela.sym as usize)
-                .copied()
-                .flatten()
-                .ok_or("an unwind record's symbol was not resolved")?;
+            let target = target_of(rela)?;
             let applied = machine.apply(
                 &mut bytes,
-                state.eh_frame.vaddr + at as u64,
+                base,
                 false,
                 (rela.kind, rela.offset, rela.addend),
                 &target,
                 &context,
+                &paired,
             )?;
             if applied.is_some() {
                 return Err("an unwind record would need a dynamic relocation".into());

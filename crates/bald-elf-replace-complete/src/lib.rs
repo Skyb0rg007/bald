@@ -14,6 +14,7 @@ use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use bald_input_cache_format::Loaded;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+pub mod loads;
 pub mod moves;
 pub mod template;
 mod weak;
@@ -171,7 +172,7 @@ pub fn complete<'a>(
         }
         asked.extend(fresh.iter().cloned());
         let keys: FxHashSet<String> = changed.iter().map(|c| c.key.clone()).collect();
-        let skip: FxHashSet<usize> = (changed.iter()).map(|c| c.object.elf.data.as_ptr() as usize).collect();
+        let skip: FxHashSet<usize> = changed.iter().map(|c| c.object.identity).collect();
         let tables = tables.get_or_init(|| shelf.tables());
         let (seen, held) = shelf.scan(tables, &fresh, &skip);
         let candidates: FxHashSet<Vec<u8>> =
@@ -241,10 +242,10 @@ pub fn complete<'a>(
             }
             // Only what the image lacks is added: the rest stays where it is.
             // A member the link did not select is laid out whole.
-            let object = Object::parse(held.data)?;
+            let object = Object::parse_in(held.data, &shelf.copies)?;
             let old = match state.and_then(|s| from_state(s, &key)) {
                 Some(old) => old,
-                None if held.selected => from_cache(loaded, image, state, &held.key, Some(&object), object.elf.data)?,
+                None if held.selected => from_cache(loaded, image, state, &held.key, Some(&object), held.data)?,
                 None => Old::default(),
             };
             changed.push(Changed { key, hash: bald_input_fingerprint::probe_hash(held.data), object, old });
@@ -320,6 +321,10 @@ pub fn transitions<'s>(
         b"__etext",
         b"__bss_start",
         b"__data_start",
+        // A RISC-V link's.
+        b"__DATA_BEGIN__",
+        b"__SDATA_BEGIN__",
+        b"__BSS_END__",
     ]
     .into_iter()
     .collect();
@@ -345,7 +350,7 @@ pub fn transitions<'s>(
     let recorded = || !shelf.may_use(&queried);
     if !queried.is_empty() && !bounds_unused.unwrap_or_else(recorded) {
         let tables = tables.get_or_init(|| shelf.tables());
-        let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
+        let skip = changed.iter().map(|c| c.object.identity).collect();
         let used = tables.references(&queried, &skip).ok_or("an unchanged binding input is unreadable")?;
         if let Some(name) = used.iter().find(|n| queried.contains(*n)) {
             return Err(format!("{} is bound in unchanged code", lossy(name)));

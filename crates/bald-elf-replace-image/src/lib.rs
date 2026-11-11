@@ -135,14 +135,19 @@ impl<'a> Image<'a> {
         }
         let machine = Machine::of(elf.header.machine);
         // GNU_PROPERTY_X86_FEATURE_1_AND's IBT; on AArch64,
-        // GNU_PROPERTY_AARCH64_FEATURE_1_AND's BTI.
-        let guard = if machine == Some(Machine::Aarch64) { 0xc0000000 } else { 0xc0000002 };
+        // GNU_PROPERTY_AARCH64_FEATURE_1_AND's BTI; on RISC-V,
+        // GNU_PROPERTY_RISCV_FEATURE_1_AND's landing pads and shadow stack.
+        let (guard, features) = match machine {
+            Some(Machine::Aarch64) => (0xc0000000, 1),
+            Some(Machine::Riscv64) => (0xc0000000, 3),
+            Some(Machine::X86_64) | None => (0xc0000002, 1),
+        };
         let ibt = elf
             .find(b".note.gnu.property")
             .and_then(|i| {
                 bald_elf_types::parse_gnu_properties(elf.bytes(i)?, false, false, elf.sections[i].align, |_| true).ok()
             })
-            .is_some_and(|properties| properties.iter().any(|&(kind, value)| kind == guard && value & 1 != 0));
+            .is_some_and(|properties| properties.iter().any(|&(kind, value)| kind == guard && value & features != 0));
         let tls = (elf.segments.iter()).find(|s| s.kind == bald_elf_types::PT_TLS).map(|s| Tls {
             start: s.vaddr,
             initialized: s.vaddr + s.filesz,
@@ -409,7 +414,17 @@ impl<'a> Image<'a> {
                 );
             }
         }
-        let kinds = self.machine.unwrap_or(Machine::X86_64).kinds();
+        let machine = self.machine.unwrap_or(Machine::X86_64);
+        let kinds = machine.kinds();
+        // Where a GOT slot's relocation is any pointer's (RISC-V), a slot
+        // is one in the GOT: a variable that holds the address is the
+        // program's to change.
+        let table = self.elf.find(b".got").map(|index| self.elf.sections[index]);
+        let slot = |rela: &Rela| {
+            kinds.glob_dat != kinds.symbolic
+                || rela.addend == 0
+                    && table.is_some_and(|got| got.addr <= rela.offset && rela.offset - got.addr < got.size)
+        };
         for rela in self.dynamic_relocations() {
             let Some(name) = by_index.get(&rela.sym) else {
                 continue;
@@ -418,21 +433,18 @@ impl<'a> Image<'a> {
                 continue;
             };
             if rela.kind == kinds.glob_dat {
-                import.got = Some(rela.offset);
+                if slot(rela) {
+                    import.got = Some(rela.offset);
+                }
             } else if rela.kind == kinds.thread_offset {
                 import.thread_got = Some(rela.offset);
             } else if rela.kind == kinds.jump_slot {
                 import.plt_got = Some(rela.offset);
             }
         }
-        // Match the image's self-contained PLT entries to their slots. In
-        // an IBT lazy PLT, jumping through the slot alone loses %r11's index.
-        // An AArch64 entry leaves its slot's address in x16, as a patch's
-        // own stub does: a call needs none of the image's.
+        // Match the image's self-contained PLT entries to their slots.
         let mut plt_slots = FxHashMap::default();
-        let sections: &[&[u8]] =
-            if self.machine == Some(Machine::Aarch64) { &[] } else { &[b".plt", b".plt.sec", b".plt.got"] };
-        for &name in sections {
+        for name in [b".plt".as_slice(), b".plt.sec", b".plt.got"] {
             let Some(index) = self.elf.find(name) else {
                 continue;
             };
@@ -441,26 +453,18 @@ impl<'a> Image<'a> {
                 continue;
             };
             for (i, entry) in bytes.as_chunks::<16>().0.iter().enumerate() {
-                let jump = if entry.starts_with(&[0xf3, 0x0f, 0x1e, 0xfa, 0x41, 0xbb]) {
-                    10
-                } else if entry.starts_with(&[0xf3, 0x0f, 0x1e, 0xfa, 0xff, 0x25]) {
-                    4
-                } else if entry.starts_with(&[0xff, 0x25]) {
-                    0
-                } else {
-                    continue;
-                };
-                if entry.get(jump..jump + 2) != Some(&[0xff, 0x25]) {
-                    continue;
-                }
-                let displacement = i32::from_le_bytes(entry[jump + 2..jump + 6].try_into().unwrap()) as i64;
                 let at = section.addr + i as u64 * 16;
-                let slot = at.wrapping_add((jump + 6) as u64).wrapping_add(displacement as u64);
-                plt_slots.insert(slot, at);
+                if let Some(slot) = machine.entry_slot(entry, at) {
+                    plt_slots.insert(slot, at);
+                }
             }
         }
         for import in found.values_mut() {
             import.plt = import.plt_got.or(import.got).and_then(|slot| plt_slots.get(&slot).copied());
+            // A slot bound on the first call is its own entry's alone.
+            if machine.lazy_slots_are_private() {
+                import.plt_got = None;
+            }
         }
         found.extend(self.copied_imports(names).unwrap_or_default());
         found

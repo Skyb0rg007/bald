@@ -26,6 +26,27 @@ pub struct Target {
     pub weak_undefined: bool,
     /// A defined name whose GOT loads may become direct references.
     pub relaxable: bool,
+    /// For a function of the object's own that moved: its body, where a
+    /// call from that object goes without the jump left at `address`. Only
+    /// RISC-V's far jump needs a register, which a caller in the function's
+    /// own object may know the function to leave alone.
+    pub body: Option<u64>,
+}
+
+/// A relocation (its type, offset and addend) with what its symbol
+/// resolves to, or why it does not.
+pub type Resolved = Result<((u32, u64, i64), Target), String>;
+
+/// What a relocation takes from another relocation of its section, on the
+/// machines that pair them (RISC-V).
+#[derive(Default)]
+pub struct Paired {
+    /// The value each high part computed, by the address of its
+    /// instruction: a low part names that instruction, not the target.
+    pub highs: rustc_hash::FxHashMap<u64, i64>,
+    /// The value each `SET_ULEB128` sets, by the address of its field, for
+    /// the `SUB_ULEB128` there.
+    pub sets: rustc_hash::FxHashMap<u64, u64>,
 }
 
 /// A dynamic relocation the applied value needs at load time.

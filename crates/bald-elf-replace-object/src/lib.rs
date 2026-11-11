@@ -4,11 +4,12 @@
 
 pub mod aliases;
 pub mod folded;
+pub mod trim;
 
 use bald_elf_replace_elf::{Elf, Rela, Symbol, u32_at};
 use bald_elf_types::{
-    EM_AARCH64, EM_X86_64, ET_REL, SHF_ALLOC, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY, SHT_NOTE,
-    SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
+    EM_AARCH64, EM_RISCV, EM_X86_64, ET_REL, SHF_ALLOC, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY,
+    SHT_NOTE, SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
 };
 
 pub struct Object<'a> {
@@ -20,6 +21,37 @@ pub struct Object<'a> {
     /// Each section's group, an index into `groups`.
     pub group_of: Vec<Option<usize>>,
     pub groups: Vec<Group<'a>>,
+    /// Where the input's bytes are mapped: what tells this object from the
+    /// link's other inputs. `elf.data` is elsewhere for an object read in
+    /// another form than its file's ([`Object::parse_in`]).
+    pub identity: usize,
+}
+
+/// The copies of the objects a patch reads in another form than their
+/// files' ([`trim`]), kept while the objects are.
+#[derive(Default)]
+pub struct Copies(std::sync::OnceLock<Box<Kept>>);
+
+struct Kept {
+    bytes: Vec<u8>,
+    next: std::sync::OnceLock<Box<Kept>>,
+}
+
+impl Copies {
+    fn keep(&self, bytes: Vec<u8>) -> &[u8] {
+        let mut copy = Box::new(Kept { bytes, next: std::sync::OnceLock::new() });
+        let mut slot = &self.0;
+        loop {
+            // Taken already: the next one, then.
+            copy = match slot.set(copy) {
+                Ok(()) => return slot.get().map_or(&[], |kept| kept.bytes.as_slice()),
+                Err(copy) => copy,
+            };
+            if let Some(taken) = slot.get() {
+                slot = &taken.next;
+            }
+        }
+    }
 }
 
 /// A `SHT_GROUP` section: its signature and members.
@@ -73,11 +105,21 @@ pub fn empty() -> &'static [u8] {
 }
 
 impl<'a> Object<'a> {
-    /// The object, or why a patch cannot lay it out.
+    /// The object as a patch lays it out, or why it cannot: a RISC-V
+    /// object without the alignment padding a link trims, in a copy
+    /// `copies` keeps.
+    pub fn parse_in(data: &'a [u8], copies: &'a Copies) -> Result<Self, String> {
+        match trim::trimmed(data)? {
+            Some(copy) => Ok(Self { identity: data.as_ptr() as usize, ..Self::parse(copies.keep(copy))? }),
+            None => Self::parse(data),
+        }
+    }
+
+    /// The object as its file has it, or why a patch cannot read it.
     pub fn parse(data: &'a [u8]) -> Result<Self, String> {
         let elf = Elf::parse(data).ok_or("a changed object is not ELF64 little-endian")?;
-        if elf.header.kind != ET_REL || !matches!(elf.header.machine, EM_X86_64 | EM_AARCH64) {
-            return Err("a changed object is not an x86-64 or AArch64 relocatable object".into());
+        if elf.header.kind != ET_REL || !matches!(elf.header.machine, EM_X86_64 | EM_AARCH64 | EM_RISCV) {
+            return Err("a changed object is not an x86-64, AArch64 or RISC-V relocatable object".into());
         }
         let symtab = (0..elf.sections.len())
             .find(|&i| elf.sections[i].kind == SHT_SYMTAB)
@@ -136,7 +178,7 @@ impl<'a> Object<'a> {
                 _ => {}
             }
         }
-        Ok(Self { elf, symtab, symbols, relocations, group_of, groups })
+        Ok(Self { elf, symtab, symbols, relocations, group_of, groups, identity: data.as_ptr() as usize })
     }
 
     /// Whether the object is of `machine`, as every object a patch lays
@@ -160,10 +202,18 @@ impl<'a> Object<'a> {
     }
 
     /// The relocations against section `index` a patch applies: all but
-    /// the `__tls_get_addr` calls of general- and local-dynamic accesses,
-    /// which become local-exec in an executable and call nothing.
+    /// the `__tls_get_addr` calls of x86-64's general- and local-dynamic
+    /// accesses, which become local-exec in an executable and call nothing.
     pub fn applied_relocations_of(&self, index: usize) -> Vec<Rela> {
         let mut relocations = self.relocations_of(index);
+        // The same numbers are other types on other machines. RISC-V's
+        // marks of what a link may relax apply nothing.
+        if self.elf.header.machine == EM_RISCV {
+            relocations.retain(|r| !matches!(r.kind, bald_elf_types::R_RISCV_NONE | bald_elf_types::R_RISCV_RELAX));
+        }
+        if self.elf.header.machine != EM_X86_64 {
+            return relocations;
+        }
         let calls: Vec<u64> = (relocations.iter())
             .filter_map(|r| match r.kind {
                 // data16 lea x@tlsgd(%rip),%rdi; data16 data16 rex.W call

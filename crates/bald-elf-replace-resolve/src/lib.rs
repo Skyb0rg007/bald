@@ -34,6 +34,9 @@ pub fn resolve(
         thread_pointer: bald_elf_replace_tls::thread_pointer(image, plan.template, options.lld),
     };
     let escaped_data = std::cell::OnceCell::new();
+    // Where the jump at a moved function's old address goes.
+    let bodies: FxHashMap<u64, u64> =
+        if machine.calls_bodies() { plan.thunks.iter().copied().collect() } else { FxHashMap::default() };
     // A GNU link reads a thread-local its dynamic image exports through
     // a slot the loader fills, wherever the access allows one.
     let exported = if options.lld || !machine.exported_thread_slots() {
@@ -61,9 +64,21 @@ pub fn resolve(
                 if targets.get(index).is_some_and(Option::is_some) {
                     continue;
                 }
-                let target = symbol_target(k, index, objects, plan, image_globals, imports, &|| {
+                // RISC-V marks padding with a relocation that names no
+                // symbol: it reads no address.
+                if index == 0 && machine.calls_bodies() {
+                    targets[0] = Some(Target { absolute: true, ..Target::default() });
+                    continue;
+                }
+                let mut target = symbol_target(k, index, objects, plan, image_globals, imports, &|| {
                     *escaped_data.get_or_init(|| bounds::escaped(image, objects, plan))
                 })?;
+                // A function of this object's own that moved: its calls
+                // to it are bound to the body.
+                let own = || plan.defined[k].get(object.symbol_name(index));
+                if !bodies.is_empty() && target.import.is_none() && object.symbols[index].binding() != STB_LOCAL {
+                    target.body = own().and_then(|pinned| bodies.get(&pinned.address)).copied();
+                }
                 *targets.get_mut(index).ok_or("a relocation names no symbol")? = Some(target);
             }
         }
@@ -90,6 +105,11 @@ pub fn resolve(
                     }
                     let stub = match stubs.get(&name) {
                         Some(&stub) => stub,
+                        None if machine.publishes_entries(options.lld, options.pie) && options.shared.is_none() => {
+                            return Err("a call to an import without a procedure linkage entry needs the one a \
+                                        full link publishes"
+                                .into());
+                        }
                         None => {
                             let slot = match import.plt_got.or(import.got) {
                                 Some(slot) => slot,
@@ -140,6 +160,18 @@ pub fn resolve(
                         });
                         continue;
                     }
+                }
+                // Where no link relaxes an initial-exec access, the image's
+                // own variable has a slot too, which holds its offset.
+                if import.is_none() && machine.initial_exec_slots() && machine.initial_exec(rela.kind) {
+                    if target.weak_undefined {
+                        return Err("a thread-local access to an undefined weak name needs a full link".into());
+                    }
+                    let pointer = context.thread_pointer.ok_or("a thread-local access in an image without TLS")?;
+                    let key = format!("{k}:{index}@tpoff").into_bytes();
+                    let offset = Slot::Absolute(target.address.wrapping_sub(pointer));
+                    target.got = Some(slot_for(&mut slots, &key, areas, plan, offset)?);
+                    continue;
                 }
                 if target.got.is_none()
                     && machine.needs_got(rela.kind, bytes, rela.offset, rela.addend, target, executable, &context)

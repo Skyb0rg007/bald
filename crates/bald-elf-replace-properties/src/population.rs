@@ -53,7 +53,7 @@ impl Population<'_, '_, '_> {
         }
         // Synthetic empty objects stand for inputs that were removed.
         for c in changed.iter().filter(|c| c.hash != 0 && !donors.contains(&c.key)) {
-            if !sources.iter().any(|(_, data)| data.as_ptr() == c.object.elf.data.as_ptr()) {
+            if !sources.iter().any(|(_, data)| data.as_ptr() as usize == c.object.identity) {
                 sources.push((c.key.as_str(), c.object.elf.data));
             }
         }

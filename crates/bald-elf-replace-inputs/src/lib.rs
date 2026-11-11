@@ -47,6 +47,9 @@ pub struct Shelf<'l, 'c, 'link> {
     /// The image's `e_machine`, once known: the link passed over every
     /// library of another machine that its search for a needed one met.
     machine: Option<u16>,
+    /// The copies of the objects the patch reads in another form than
+    /// their files', kept as long as the inputs.
+    pub copies: bald_elf_replace_object::Copies,
 }
 /// Every object's symbol tables, read once for a patch, and an input that
 /// could not be read.
@@ -161,7 +164,8 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         keys: &'l bald_input_name::NameHashKeys,
         context: &'c InputContext<'link>,
     ) -> Self {
-        Self { loaded, changes, state, keys, context, maps: OnceCell::new(), others: OnceCell::new(), machine: None }
+        let (maps, others, copies) = (OnceCell::new(), OnceCell::new(), bald_elf_replace_object::Copies::default());
+        Self { loaded, changes, state, keys, context, maps, others, machine: None, copies }
     }
     /// The shelf of a link whose output is `image`.
     pub fn of_image(mut self, image: &[u8]) -> Self {

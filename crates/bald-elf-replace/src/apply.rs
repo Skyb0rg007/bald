@@ -133,13 +133,15 @@ pub fn apply(
             let mut bytes = (object.elf.bytes(i)).ok_or("a section is malformed")?.to_vec();
             let executable = section.flags & SHF_EXECINSTR != 0;
             let relocated = dynamics.len();
-            for rela in object.applied_relocations_of(i) {
-                let target = laid
-                    .targets
-                    .get(rela.sym as usize)
-                    .copied()
-                    .flatten()
-                    .ok_or("a relocation's symbol was not resolved")?;
+            let relocations = object.applied_relocations_of(i);
+            let target_of = |rela: &Rela| {
+                let target = laid.targets.get(rela.sym as usize).copied().flatten();
+                target.ok_or_else(|| "a relocation's symbol was not resolved".to_owned())
+            };
+            let with_target = |rela: &Rela| Ok(((rela.kind, rela.offset, rela.addend), target_of(rela)?));
+            let paired = machine.paired(address, &mut relocations.iter().map(with_target), &context)?;
+            for rela in &relocations {
+                let target = target_of(rela)?;
                 let applied = machine.apply(
                     &mut bytes,
                     address,
@@ -147,6 +149,7 @@ pub fn apply(
                     (rela.kind, rela.offset, rela.addend),
                     &target,
                     &context,
+                    &paired,
                 )?;
                 if let Some(value) = applied {
                     if section.flags & SHF_WRITE == 0 {

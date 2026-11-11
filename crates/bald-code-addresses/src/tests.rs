@@ -1,4 +1,4 @@
-use super::{arm64, arm64_references, relocation_sites, x86, x86_64_references};
+use super::{arm64, arm64_references, relocation_sites, riscv, riscv_references, x86, x86_64_references};
 
 #[test]
 fn moved_x86_64_code_names_only_what_its_leas_compute() {
@@ -77,4 +77,24 @@ fn arm64_adrs_name_the_offsets_they_compute() {
     assert_eq!(arm64_references(&words(&[0x9000_0000]), |_| false), None);
     // bl .+8 into the body moves with it.
     assert_eq!(arm64_references(&words(&[0x9400_0002, 0xd503_201f, 0xd65f_03c0]), |_| false), Some(Vec::new()));
+}
+
+#[test]
+fn riscv_code_takes_its_address_only_where_the_link_can_see() {
+    let code = |parts: &[&[u8]]| parts.concat();
+    let (auipc, addi, jal_ra, jump) = (0x0000_0517u32, 0x0005_0513u32, 0x0080_00efu32, 0x0080_006fu32);
+    // c.addi a0, 1; auipc a0; addi a0, a0: instructions of two bytes and four.
+    let taken = code(&[&[0x05, 0x05], &auipc.to_le_bytes(), &addi.to_le_bytes()]);
+    assert_eq!(riscv_references(&taken, |_| false), None);
+    assert!(riscv(&taken, |_| false));
+    // A relocated one names its symbol, whatever instruction boundaries
+    // a scan from another offset would see.
+    assert_eq!(riscv_references(&taken, |at| at == 2), Some(Vec::new()));
+    assert!(!riscv(&taken, relocation_sites([2].into_iter())));
+    // A call the assembler bound moves with what it calls, but leaves a
+    // return address; a jump leaves none.
+    let bound = code(&[&jal_ra.to_le_bytes(), &jump.to_le_bytes(), &[0x82, 0x80]]);
+    assert_eq!(riscv_references(&bound, |_| false), Some(Vec::new()));
+    assert!(riscv(&bound, |_| false));
+    assert!(!riscv(&bound[4..], |_| false));
 }

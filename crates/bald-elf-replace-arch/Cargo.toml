@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
 bald-elf-replace-reloc-aarch64 = { path = "../bald-elf-replace-reloc-aarch64" }
+bald-elf-replace-reloc-riscv64 = { path = "../bald-elf-replace-reloc-riscv64" }
 bald-elf-types = { path = "../bald-elf-types" }
 
 [lints]

@@ -1,6 +1,8 @@
 //! Lazily index references that cannot follow a retained entry thunk.
 use crate::Object;
-use bald_elf_types::{R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, STB_LOCAL, STT_SECTION};
+use bald_elf_types::{
+    EM_AARCH64, EM_RISCV, EM_X86_64, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, STB_LOCAL, STT_SECTION,
+};
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
 #[derive(Default)]
@@ -22,14 +24,30 @@ impl Proof {
 /// Compiled x86-64 code takes an address with a RIP-relative `lea` or a
 /// relocation, and calls to call; what a person wrote in assembly may read
 /// a return address and compute anything from it. Compiled AArch64 code
-/// takes one with an `adr` (a jump table's base, say) or a relocation.
+/// takes one with an `adr` (a jump table's base, say) or a relocation, and
+/// compiled RISC-V code with an `auipc`, which an assembler that leaves
+/// relaxation to the link always relocates.
 fn compiled(object: &Object<'_>) -> bool {
     let signed = |i: usize| object.section_name(i) == b".comment" && object.elf.sections[i].size != 0;
     (0..object.elf.sections.len()).any(signed)
 }
+/// Whether a RISC-V relocation of type `kind` subtracts its label from a
+/// field, or sets or adds it there; `None` for any other.
+fn riscv_distance(kind: u32) -> Option<bool> {
+    use bald_elf_types::{
+        R_RISCV_ADD8, R_RISCV_ADD64, R_RISCV_SET_ULEB128, R_RISCV_SET6, R_RISCV_SET32, R_RISCV_SUB_ULEB128,
+        R_RISCV_SUB6, R_RISCV_SUB8, R_RISCV_SUB64,
+    };
+    match kind {
+        R_RISCV_SUB8..=R_RISCV_SUB64 | R_RISCV_SUB6 | R_RISCV_SUB_ULEB128 => Some(true),
+        R_RISCV_ADD8..=R_RISCV_ADD64 | R_RISCV_SET6..=R_RISCV_SET32 | R_RISCV_SET_ULEB128 => Some(false),
+        _ => None,
+    }
+}
 fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
     let mut entries = FxHashSet::default();
     let compiled = compiled(object);
+    let machine = object.elf.header.machine;
     for source in 0..object.elf.sections.len() {
         // Runtime consumers constrain preserved entry identity. Debug and
         // unwind descriptions are rebuilt by their own planners.
@@ -37,15 +55,30 @@ fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
             continue;
         }
         let relocations = object.applied_relocations_of(source);
-        for r in &relocations {
+        // A RISC-V low part names the instruction of its high part, to
+        // read its value: no address is taken of it. Nor of two labels of
+        // one section whose distance a field holds, one set or added and
+        // the other subtracted: the section moves whole.
+        let mut distances: rustc_hash::FxHashMap<u64, (Option<u32>, Option<u32>)> = rustc_hash::FxHashMap::default();
+        for r in relocations.iter().filter(|r| machine == EM_RISCV && riscv_distance(r.kind).is_some()) {
+            let home = object.symbols.get(r.sym as usize).filter(|s| s.in_section()).map(|s| s.shndx);
+            let ends = distances.entry(r.offset).or_default();
+            *(if riscv_distance(r.kind) == Some(true) { &mut ends.1 } else { &mut ends.0 }) = home;
+        }
+        let label = |r: &bald_elf_replace_elf::Rela| {
+            let within = |&(from, to): &(Option<u32>, Option<u32>)| from.is_some() && from == to;
+            machine == EM_RISCV
+                && (matches!(r.kind, bald_elf_types::R_RISCV_PCREL_LO12_I | bald_elf_types::R_RISCV_PCREL_LO12_S)
+                    || riscv_distance(r.kind).is_some() && distances.get(&r.offset).is_some_and(within))
+        };
+        for r in relocations.iter().filter(|r| !label(r)) {
             if let Some(s) = object.symbols.get(r.sym as usize)
                 && s.in_section()
                 && (s.binding() == STB_LOCAL || s.kind() == STT_SECTION)
             {
-                let value = s
-                    .value
-                    .wrapping_add_signed(r.addend)
-                    .wrapping_add(if matches!(r.kind, R_X86_64_PC32 | R_X86_64_PLT32) { 4 } else { 0 });
+                // An x86-64 PC-relative field is measured from its end.
+                let biased = machine == EM_X86_64 && matches!(r.kind, R_X86_64_PC32 | R_X86_64_PLT32);
+                let value = s.value.wrapping_add_signed(r.addend).wrapping_add(if biased { 4 } else { 0 });
                 entries.insert((s.shndx as usize, value));
             }
         }
@@ -57,21 +90,20 @@ fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
             // The section moves whole: what it computes of its own
             // addresses matters where it names an entry left behind.
             let sites = || bald_code_addresses::relocation_sites(source_relocations.iter().map(|r| r.offset as usize));
-            let aarch64 = object.elf.header.machine == bald_elf_types::EM_AARCH64;
             // Assembly keeps the stricter rule: any call or `lea` the
             // assembler bound may be how it learns where it runs.
-            let captures = if aarch64 {
-                bald_code_addresses::arm64(bytes, sites())
-            } else {
-                bald_code_addresses::x86(bytes, true, sites())
+            let captures = match machine {
+                EM_AARCH64 => bald_code_addresses::arm64(bytes, sites()),
+                EM_RISCV => bald_code_addresses::riscv(bytes, sites()),
+                _ => bald_code_addresses::x86(bytes, true, sites()),
             };
             if !compiled && captures {
                 return Err("a moved entry has an implicit code address".into());
             }
-            let named = if aarch64 {
-                bald_code_addresses::arm64_references(bytes, sites())
-            } else {
-                bald_code_addresses::x86_64_references(bytes, sites())
+            let named = match machine {
+                EM_AARCH64 => bald_code_addresses::arm64_references(bytes, sites()),
+                EM_RISCV => bald_code_addresses::riscv_references(bytes, sites()),
+                _ => bald_code_addresses::x86_64_references(bytes, sites()),
             };
             let Some(named) = named else {
                 return Err("a moved entry has an implicit code address".into());

@@ -300,7 +300,7 @@ pub fn run(
     let keys = cache.name_hash_keys().ok_or("no cache name keys")?;
     let mut visibility = bald_elf_replace_imports::Visibility::default();
     for input in inputs {
-        let object = Object::parse(input.data)?;
+        let object = Object::parse_in(input.data, &shelf.copies)?;
         bald_elf_replace_imports::visibility(loaded, &input.key, &object, keys, &mut visibility);
         changed.push(Changed { key: input.key, hash: input.hash, object, old: input.old });
     }
@@ -393,7 +393,27 @@ pub fn run(
         if attempt.lld {
             ctf::unchanged(&parsed.elf, loaded, &changed)?;
         }
-        let (gc, exports) = (attempt.gc, grows.then_some(exported));
+        let (gc, mut exports) = (attempt.gc, grows.then_some(exported));
+        // GNU's RISC-V links export, from an image the loader binds, what
+        // live code loads through the GOT, and no new name otherwise.
+        let loader = parsed.elf.segments.iter().any(|segment| segment.kind == bald_elf_types::PT_INTERP)
+            || parsed.dynamic.as_ref().is_some_and(|dynamic| dynamic.get(bald_elf_types::DT_NEEDED as u64).is_some());
+        let riscv = parsed.elf.header.machine == bald_elf_types::EM_RISCV;
+        if riscv {
+            complete::loads::attributes(&parsed, &changed, (&shelf, &tables), attempt.lld)?;
+        }
+        let loads = riscv && loader && !attempt.lld && !attempt.shared;
+        if loads && attempt.exports.is_none() {
+            exports = Some(rustc_hash::FxHashSet::default());
+        }
+        let stands = |name: &[u8]| {
+            let policy =
+                |policy: &std::sync::Arc<exports::Policy>| policy.exports(name, true) || policy.exports(name, false);
+            if attempt.exports.as_ref().is_some_and(policy) {
+                return Ok(true);
+            }
+            complete::loads::stands(loaded, &parsed, state.as_ref(), &changed, (&shelf, &tables), name)
+        };
         let (hidden, localized) =
             exports::Policy::hidden(attempt.exports.as_deref(), attempt.lld, parsed.dynsym.is_some(), &changed);
         let scripted = exports::scripted(attempt.script.as_ref(), &changed);
@@ -412,6 +432,7 @@ pub fn run(
             movable: &movable,
             template: template.as_ref(),
             shared: attempt.shared,
+            export_stands: if loads { Some(&stands) } else { None },
         };
         // Data that must move is read by objects the relink did not change:
         // with those laid out again too, the patch is made.

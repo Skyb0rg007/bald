@@ -22,6 +22,7 @@ bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
 bald-elf-replace-arch = { path = "../bald-elf-replace-arch" }
 bald-elf-replace-eh = { path = "../bald-elf-replace-eh" }
 bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
+bald-elf-replace-riscv = { path = "../bald-elf-replace-riscv" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 rustc-hash.workspace = true
 

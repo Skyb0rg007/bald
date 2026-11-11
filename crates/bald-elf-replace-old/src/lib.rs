@@ -227,6 +227,7 @@ pub fn from_cache(
             }
         }
         old.present = Some(present);
+        old.shrunk = blob.deletions.keys().map(|section| section.index()).collect();
     }
     for (&input, &slot) in &blob.sym_slots {
         let symbol =

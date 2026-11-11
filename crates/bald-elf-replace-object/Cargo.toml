@@ -11,6 +11,7 @@ edition.workspace = true
 bald-code-addresses = { path = "../bald-code-addresses" }
 rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
+bald-riscv-encoding = { path = "../bald-riscv-encoding" }
 bald-elf-crel = { path = "../bald-elf-crel" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 

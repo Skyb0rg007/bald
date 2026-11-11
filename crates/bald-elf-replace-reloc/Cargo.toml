@@ -11,6 +11,7 @@ edition.workspace = true
 bald-x86-got-relax = { path = "../bald-x86-got-relax" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-reloc-scan = { path = "../bald-reloc-scan" }
+rustc-hash.workspace = true
 
 [lints]
 workspace = true

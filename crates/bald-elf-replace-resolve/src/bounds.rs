@@ -5,7 +5,19 @@ use bald_elf_replace_plan::{Old, Plan};
 use bald_elf_types::{SHF_ALLOC, SHF_TLS, SHF_WRITE, SHT_NOBITS};
 
 pub(super) fn data_bound(name: &[u8]) -> bool {
-    matches!(name, b"__data_start" | b"_edata" | b"edata" | b"__bss_start" | b"_end" | b"end")
+    // The last three are a RISC-V link's.
+    matches!(
+        name,
+        b"__data_start"
+            | b"_edata"
+            | b"edata"
+            | b"__bss_start"
+            | b"_end"
+            | b"end"
+            | b"__DATA_BEGIN__"
+            | b"__SDATA_BEGIN__"
+            | b"__BSS_END__"
+    )
 }
 
 /// Called lazily, only when a live relocation actually observes a data bound.

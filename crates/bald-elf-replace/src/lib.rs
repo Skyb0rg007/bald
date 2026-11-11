@@ -44,7 +44,13 @@ pub struct Options<'a> {
     /// Set to lay the thread-local template out afresh: the place in the
     /// link's order of each object that has thread-local data, by its key.
     pub template: Option<&'a rustc_hash::FxHashMap<String, u64>>,
+    /// Set where the image's link exports what live code loads through the
+    /// GOT, as GNU's RISC-V links do: whether the image's export of a
+    /// name stands whatever the changed objects load now.
+    pub export_stands: Option<Stands<'a>>,
 }
+/// Whether the image's export of a name stands without the changed objects.
+pub type Stands<'a> = &'a dyn Fn(&[u8]) -> Result<bool, String>;
 /// Why a patch was not made.
 pub enum Refused {
     /// The link must run in full.
@@ -163,7 +169,7 @@ pub fn patch(
     generation: [u8; 16],
 ) -> Result<Patched, Refused> {
     let data = image.elf.data;
-    let machine = image.machine.ok_or("only x86-64 and AArch64 images are re-placed")?;
+    let machine = image.machine.ok_or("only x86-64, AArch64 and RISC-V images are re-placed")?;
     if changed.iter().any(|c| !c.object.of_machine(image.elf.header.machine)) {
         return Err("a changed object is of another machine than the image".into());
     }
@@ -185,12 +191,16 @@ pub fn patch(
     rodata.end = rodata_end;
     let mut areas = Areas { code: cursor(state.code), rodata, data: cursor(state.data) };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
+    if machine == Machine::Riscv64 {
+        bald_elf_replace_riscv::check(image, &objects, options.relax, options.exports.as_ref())?;
+    }
     let dead_reloc = options.dead_reloc;
     let exports = options.exports.as_ref();
     let imports = &options.imports;
     let options_unimported = options.unimported.clone();
     let (hidden_form, localized, movable) = (options.hidden, options.localized.clone(), options.movable);
     let scripted = options.scripted.clone();
+    let options_stands = options.export_stands;
     let provisional = bald_elf_replace_dynsym::imports::provisional(image);
     let numbered = |(n, import): (usize, &bald_elf_replace_dynsym::imports::NewImport)| {
         let index = provisional + n as u32;
@@ -230,6 +240,9 @@ pub fn patch(
         return Err(Refused::Template);
     }
     bald_elf_replace_resolve::resolve(image, &objects, &mut areas, &options, &mut plan)?;
+    if let Some(stands) = options_stands {
+        bald_elf_replace_riscv::exports(image, &objects, &plan, stands)?;
+    }
     // An AArch64 link says of its procedure linkage table, in dynamic
     // tags, how its entries are protected: with the table's first entry
     // a full link writes them.

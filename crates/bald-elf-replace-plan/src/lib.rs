@@ -58,6 +58,9 @@ pub struct Old {
     /// For an unchanged object: its sections that were folded into
     /// another's, each with that one's address. They stay folded.
     pub folded: FxHashMap<usize, u64>,
+    /// For an unchanged object: its sections the link's relaxation made
+    /// shorter than a patch lays them out.
+    pub shrunk: Vec<usize>,
 }
 impl Old {
     /// The loaded ranges a patch rewrites: an unchanged object's stay.

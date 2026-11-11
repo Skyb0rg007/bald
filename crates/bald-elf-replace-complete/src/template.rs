@@ -54,7 +54,7 @@ pub fn objects<'a>(
     }
     let tables = tables.get_or_init(|| shelf.tables());
     for (recorded, data) in tables.recorded(&has) {
-        adopt(loaded, image, state, changed, &recorded, data)?;
+        adopt(loaded, image, state, changed, &recorded, data, &shelf.copies)?;
     }
     // Whatever names one of their thread-local globals reads it.
     let mut names: FxHashSet<Vec<u8>> = FxHashSet::default();
@@ -70,7 +70,7 @@ pub fn objects<'a>(
         return Err(format!("more than {} objects read thread-local data, which a full link places sooner", 2 * MOST));
     }
     for (recorded, data) in users {
-        adopt(loaded, image, state, changed, &recorded, data)?;
+        adopt(loaded, image, state, changed, &recorded, data, &shelf.copies)?;
     }
     let mut places = FxHashMap::default();
     for c in changed.iter().filter(|c| thread_local(c)) {
