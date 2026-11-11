@@ -45,6 +45,8 @@ struct Class<'link> {
 /// link, which merges nothing, as in ld.
 pub struct Policy<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
+    /// GNU default outputs whose mixed inputs were kept in source order.
+    pub ordered_orphans: bool,
 }
 pub fn plan<'link>(
     storage: &'link LinkStorage,
@@ -55,15 +57,15 @@ pub fn plan<'link>(
     first_map: usize,
     policy: Policy<'_>,
 ) -> Result<Vec<PendingBlock<'link>>> {
-    let Policy { script } = policy;
+    let Policy { script, ordered_orphans } = policy;
     let mut blocks = Vec::new();
     let Some(script) = script else {
         return Ok(blocks);
     };
     // A replacing script's orphans are laid out by the walk too; one made
     // of mergeable inputs gets a body to merge them in.
-    if script.insert().is_none() {
-        orphan_plans(files, outsecs, plans, placements);
+    if script.insert().is_none() || ordered_orphans {
+        orphan_plans(files, outsecs, plans, placements, ordered_orphans);
     }
     let mut next_map = first_map;
     for plan in plans.iter_mut() {
@@ -163,15 +165,17 @@ pub fn plan<'link>(
     Ok(blocks)
 }
 
-/// Bodies for the output sections no plan describes whose every input is
-/// mergeable, listing the inputs where binning placed them.
+/// Bodies for unclaimed outputs, listing inputs where binning placed them.
+/// Observed GNU defaults include ordinary neighbors of mergeable classes.
 fn orphan_plans(
     files: &[FileRef<'_>],
-    outsecs: &[OutputSection],
+    outsecs: &mut [OutputSection],
     plans: &mut Vec<ScriptSecPlan>,
     placements: &[&mut [Placement]],
+    mixed: bool,
 ) {
     let mut candidate: Vec<bool> = outsecs.iter().map(|o| !o.is_nobits()).collect();
+    let mut mergeable = vec![false; outsecs.len()];
     for plan in plans.iter() {
         candidate[plan.out_sec.index()] = false;
     }
@@ -185,18 +189,31 @@ fn orphan_plans(
                 continue;
             }
             if files[file].sections[shndx].sh_flags & SHF_MERGE == 0 {
-                candidate[out.index()] = false;
-                continue;
+                if !mixed {
+                    candidate[out.index()] = false;
+                    continue;
+                }
+            } else {
+                mergeable[out.index()] = true;
             }
             let section = InputSectionId::from_usize_unchecked(file, shndx);
             members[out.index()].push((placement.offset, section));
         }
     }
     for (index, mut inputs) in members.into_iter().enumerate() {
-        if !candidate[index] || inputs.is_empty() {
+        if !candidate[index] || !mergeable[index] || inputs.is_empty() {
             continue;
         }
         inputs.sort_unstable();
+        // A normal input clears the merged output's entry type, as in ld.
+        if mixed
+            && inputs.iter().any(|(_, section)| {
+                files[section.file().index()].sections[section.section().index()].sh_flags & SHF_MERGE == 0
+            })
+        {
+            outsecs[index].flags &= !(SHF_MERGE | SHF_STRINGS);
+            outsecs[index].entsize = 0;
+        }
         let items = inputs
             .into_iter()
             .map(|(_, section)| {

@@ -3,6 +3,7 @@
 //! see the unrelated configuration.
 
 pub mod exports;
+mod gnu_merge;
 pub mod retry;
 
 use bald_layout_options::Options;
@@ -23,7 +24,8 @@ where
         mode: bald_layout_default_names::LinkMode::new(opts.image.relocatable, opts.dynamic.lld_exports)
             .with_shared(opts.image.shared)
             .with_merge_sections(opts.sections.merge_sections)
-            .with_group_allocation(opts.script.force_group_allocation),
+            .with_group_allocation(opts.script.force_group_allocation)
+            .with_script_merge(gnu_merge::observed(opts.script.sections)),
         notes: bald_layout_bin_names::NotePolicy::new(
             if opts.image.relocatable {
                 if opts.dynamic.lld_exports {

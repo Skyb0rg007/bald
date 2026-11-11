@@ -181,6 +181,9 @@ pub enum LinkMode {
     GnuRelocatable,
     GnuRelocatableAllocated,
     GnuShared,
+    /// GNU script reads whose input offsets require BFD's merge placement.
+    GnuScriptMerge,
+    GnuSharedScriptMerge,
     Lld,
     LldRelocatable,
     LldRelocatableAllocated,
@@ -197,6 +200,8 @@ impl LinkMode {
             | Self::GnuRelocatable
             | Self::GnuRelocatableAllocated
             | Self::GnuShared
+            | Self::GnuScriptMerge
+            | Self::GnuSharedScriptMerge
             | Self::Lld
             | Self::LldRelocatable
             | Self::LldRelocatableAllocated
@@ -205,8 +210,30 @@ impl LinkMode {
             | Self::LldSharedNoMerge => self,
         }
     }
+    /// Defer GNU's observed merges to the source-ordered script merger.
+    pub fn with_script_merge(self, enabled: bool) -> Self {
+        match self {
+            Self::Gnu if enabled => Self::GnuScriptMerge,
+            Self::GnuShared if enabled => Self::GnuSharedScriptMerge,
+            Self::Gnu
+            | Self::GnuShared
+            | Self::GnuRelocatable
+            | Self::GnuRelocatableAllocated
+            | Self::GnuScriptMerge
+            | Self::GnuSharedScriptMerge
+            | Self::Lld
+            | Self::LldRelocatable
+            | Self::LldRelocatableAllocated
+            | Self::LldShared
+            | Self::LldNoMerge
+            | Self::LldSharedNoMerge => self,
+        }
+    }
+    pub fn script_merge(self) -> bool {
+        matches!(self, Self::GnuScriptMerge | Self::GnuSharedScriptMerge)
+    }
     pub fn merge_sections(self) -> bool {
-        !matches!(self, Self::LldNoMerge | Self::LldSharedNoMerge)
+        !matches!(self, Self::LldNoMerge | Self::LldSharedNoMerge | Self::GnuScriptMerge | Self::GnuSharedScriptMerge)
     }
     pub fn with_group_allocation(self, force: bool) -> Self {
         match self {
@@ -216,6 +243,8 @@ impl LinkMode {
             | Self::GnuRelocatable
             | Self::GnuRelocatableAllocated
             | Self::GnuShared
+            | Self::GnuScriptMerge
+            | Self::GnuSharedScriptMerge
             | Self::Lld
             | Self::LldRelocatable
             | Self::LldRelocatableAllocated
@@ -239,6 +268,8 @@ impl LinkMode {
     pub fn with_shared(self, shared: bool) -> Self {
         match self {
             Self::Gnu | Self::GnuShared if shared => Self::GnuShared,
+            Self::GnuScriptMerge | Self::GnuSharedScriptMerge if shared => Self::GnuSharedScriptMerge,
+            Self::GnuScriptMerge | Self::GnuSharedScriptMerge => Self::GnuScriptMerge,
             Self::Lld | Self::LldShared if shared => Self::LldShared,
             Self::Gnu | Self::GnuShared => Self::Gnu,
             Self::Lld | Self::LldShared => Self::Lld,
@@ -251,7 +282,7 @@ impl LinkMode {
         }
     }
     pub fn shared(self) -> bool {
-        matches!(self, Self::GnuShared | Self::LldShared | Self::LldSharedNoMerge)
+        matches!(self, Self::GnuShared | Self::GnuSharedScriptMerge | Self::LldShared | Self::LldSharedNoMerge)
     }
     pub fn relocatable(self) -> bool {
         matches!(

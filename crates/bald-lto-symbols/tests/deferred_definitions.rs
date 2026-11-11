@@ -7,7 +7,9 @@ use bald_lto_abi::{
 };
 use bald_lto_comdat::Place;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions};
-use bald_lto_symbols::initial_bindings::{preserve_at, preserve_definitions, preserve_with_history};
+use bald_lto_symbols::initial_bindings::{
+    preserve_at, preserve_definitions, preserve_with_history, preserve_with_native_history,
+};
 
 fn image(versioned: bool) -> Vec<u8> {
     let mut bytes = vec![0u8; 472];
@@ -219,6 +221,57 @@ fn first_ir_insertion_keeps_libraries_eligible_for_later_ir_references() {
         preserve_at(&mut inputs, &[b"f"], Some((&[2], None, &claims)));
         let RawInput::Dso(library) = &inputs[0] else { panic!("not DSO") };
         assert_eq!(library.defs.contains_key(b"f".as_slice()), early_ir);
+    }
+}
+
+#[test]
+fn unrelated_ir_does_not_reopen_a_native_uses_settled_default_version_alias() {
+    let storage = LinkStorage::new();
+    let versioned = section_image(b"VER");
+    let plain = image(false);
+    for first_versioned in [false, true] {
+        for later_versioned in [false, true] {
+            for original_ir in [false, true] {
+                let first = SharedObject::parse(
+                    &storage,
+                    "first.so".into(),
+                    "first.so",
+                    if first_versioned { &versioned } else { &plain },
+                    true,
+                )
+                .unwrap();
+                let later = SharedObject::parse(
+                    &storage,
+                    "later.so".into(),
+                    "later.so",
+                    if later_versioned { &versioned } else { &plain },
+                    false,
+                )
+                .unwrap();
+                let mut inputs = [RawInput::Dso(Box::new(first)), RawInput::Dso(Box::new(later))];
+                let mut file = claim(if original_ir { LDPK_UNDEF } else { LDPK_DEF });
+                if !original_ir {
+                    file.symbols[0].name = b"unrelated".to_vec();
+                }
+                let claims = [file];
+                let references = if original_ir { vec![b"f".as_slice()] } else { Vec::new() };
+                let mut native = NativeSymbols::default();
+                native.references.insert(b"f");
+                preserve_with_native_history(&mut inputs, &references, Some((&[1, 3], None, &claims)), &[], &native);
+                let RawInput::Dso(first) = &inputs[0] else { unreachable!() };
+                let expected = if original_ir {
+                    !first_versioned || later_versioned
+                } else {
+                    !(first_versioned || later_versioned)
+                };
+                assert_eq!(
+                    first.defs.contains_key(b"f".as_slice()),
+                    expected,
+                    "first versioned={first_versioned}, later versioned={later_versioned}, original IR={original_ir}"
+                );
+                assert_eq!(first.defs.contains_key(b"f@VER".as_slice()), first_versioned);
+            }
+        }
     }
 }
 

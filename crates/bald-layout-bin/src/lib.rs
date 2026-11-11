@@ -686,6 +686,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             ordering::section_order::fragment_plans(files, fragment, &outsecs, &mut script_plans);
         }
     }
+    let ordered_orphans = core_options.mode.script_merge();
     let pending = script_merge::plan(
         storage,
         files,
@@ -693,7 +694,10 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         &mut script_plans,
         &mut placements,
         merge.len(),
-        script_merge::Policy { script: opts.script.filter(|_| !relocatable && core_options.mode.merge_sections()) },
+        script_merge::Policy {
+            script: opts.script.filter(|_| !relocatable && (core_options.mode.merge_sections() || ordered_orphans)),
+            ordered_orphans,
+        },
     )?;
     let own = hosted::own_contents(&outsecs, &script_plans);
     let rebase_commons =

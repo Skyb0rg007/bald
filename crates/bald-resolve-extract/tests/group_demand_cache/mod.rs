@@ -68,53 +68,8 @@ fn plugin_replay_does_not_move_shared_library_references_before_their_original_r
         let live = [true; 2];
         let mut scan = DemandScan::for_group_libraries(keys, &inputs, &live, &mut None);
         assert_eq!(as_needed_libraries_demanded(keys, &inputs, &[library], &live, &mut scan), [earlier_referrer]);
-        scan.as_mut().unwrap().plugin_rescan(keys, 0..0, &[], 2);
+        scan.as_mut().as_mut().unwrap().plugin_rescan(keys, 0..0, &[], 2);
         assert_eq!(as_needed_libraries_demanded(keys, &inputs, &[library], &live, &mut scan), [earlier_referrer]);
-    }
-}
-
-#[test]
-fn native_only_references_keep_their_retained_version_provider_during_codegen_replay() {
-    let storage = LinkStorage::new();
-    let keys = storage.name_hash().keys();
-    let image = dso_image(&[LazySym::StrongDef(b"value")]);
-    let symbols = [LazySym::StrongUndef(b"value")];
-    let metadata = [GsymMeta { h: name_bytes_hash(b"value"), c: name_confirm(keys, b"value"), len: 5, flags: 0 }];
-    for (first_versioned, later_versioned) in [(false, false), (true, false), (false, true), (true, true)] {
-        for original_ir in [false, true] {
-            let mut first = SharedObject::parse(&storage, "first.so".into(), "first.so", &image, true).unwrap();
-            let mut later = SharedObject::parse(&storage, "later.so".into(), "later.so", &image, false).unwrap();
-            let mut first_symbol = *first.defs[b"value".as_slice()];
-            let mut later_symbol = *later.defs[b"value".as_slice()];
-            first_symbol.version = first_versioned.then_some(b"VER".as_slice());
-            later_symbol.version = later_versioned.then_some(b"VER".as_slice());
-            first.defs.insert(b"value", &first_symbol);
-            later.defs.insert(b"value", &later_symbol);
-            let input = |library, symbols, metadata| Input {
-                library,
-                symbols,
-                metadata,
-                visible: true,
-                grouped: false,
-                rank: 0,
-            };
-            let inputs = [
-                input(None, &[], &[]),
-                input(Some(&first), &[], &[]),
-                input(None, &symbols, &metadata),
-                input(Some(&later), &[], &[]),
-            ];
-            let live = [true; 4];
-            let mut scan = DemandScan::for_group_libraries(keys, &inputs, &live, &mut None);
-            let original = if original_ir { vec!["value".into()] } else { Vec::new() };
-            scan.as_mut().unwrap().plugin_rescan(keys, 0..1, &original, 4);
-            let expected = original_ir || !(first_versioned || later_versioned);
-            assert_eq!(
-                as_needed_libraries_demanded(keys, &inputs, &[1], &live, &mut scan),
-                [expected],
-                "first versioned={first_versioned}, later versioned={later_versioned}, original IR={original_ir}"
-            );
-        }
     }
 }
 

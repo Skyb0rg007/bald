@@ -403,7 +403,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 *vaddr = insert_data_base(
                     outsecs,
                     &order[seg.first..],
-                    before.0,
+                    (before.0, *vaddr),
                     page,
                     (now, got_plt_header, arch),
                     relro_enabled,
@@ -531,7 +531,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     *vaddr = insert_data_base(
                         outsecs,
                         &order[position..],
-                        *vaddr,
+                        (*vaddr, align_up(*vaddr, page) + (*vaddr & (page - 1))),
                         page,
                         (now, got_plt_header, arch),
                         relro_enabled,
@@ -933,7 +933,7 @@ fn insert_relro(
 fn insert_data_base(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
-    previous: u64,
+    (previous, current): (u64, u64),
     page: u64,
     (now, got_plt_header, arch): (bool, u64, Arch),
     relro: bool,
@@ -943,7 +943,7 @@ fn insert_data_base(
     if relro && order.iter().any(|id| insert_relro(script, &outsecs[*id], (now, arch), outsecs)) {
         relro_base(outsecs, order, base, page, (now, got_plt_header, arch), Some(script))
     } else {
-        base + (previous & (page - 1))
+        current
     }
 }
 pub fn insert_perm(rank: u16, after: bool) -> u32 {

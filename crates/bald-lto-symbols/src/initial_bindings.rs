@@ -27,6 +27,16 @@ pub fn preserve_with_history<'link>(
     bald_lto_initial_bindings::preserve_with_history(inputs, references, order, deferred);
 }
 
+pub fn preserve_with_native_history<'link>(
+    inputs: &mut [RawInput<'link>],
+    references: &[&[u8]],
+    order: Option<InitialOrder<'_, 'link>>,
+    deferred: &[usize],
+    native: &NativeSymbols<'_>,
+) {
+    bald_lto_initial_bindings::preserve_with_native_history(inputs, references, order, deferred, native);
+}
+
 /// Seed sparse collision history before the existing native-symbol walk.
 pub fn prepare_commons(claimed: &[ClaimedFile<'_>], native: &mut NativeSymbols<'_>) {
     bald_lto_common_order::prepare(claimed, native);

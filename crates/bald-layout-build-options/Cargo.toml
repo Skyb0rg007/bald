@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-script-sections = { path = "../bald-script-sections" }
+rustc-hash.workspace = true
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-dyn-options = { path = "../bald-layout-dyn-options" }
 bald-dynamic = { path = "../bald-dynamic" }

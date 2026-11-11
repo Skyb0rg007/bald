@@ -5045,6 +5045,7 @@ dependencies = [
  "bald-layout-builtin-segments",
  "bald-layout-control",
  "bald-layout-default-queries",
+ "bald-layout-insert-projection",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-script-empty",
@@ -5755,7 +5756,9 @@ dependencies = [
  "bald-layout-orphan-diagnostics",
  "bald-reloc-scan",
  "bald-resolve-types",
+ "bald-script-sections",
  "bald-sframe",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -6471,6 +6474,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-insert-projection"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+ "bald-layout-builtin-segments",
+ "bald-layout-insert-contract",
+ "bald-layout-merge-types",
+ "bald-layout-script-types",
+ "bald-layout-section-init",
+ "bald-script-inserts",
+ "bald-script-parse",
+ "bald-script-sections",
+]
+
+[[package]]
 name = "bald-layout-local-value"
 version = "1.0.0"
 dependencies = [
@@ -6801,20 +6819,24 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-gc-edges",
+ "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
  "bald-join",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-replay",
  "bald-layout-script-types",
  "bald-merge-eligibility",
  "bald-output-section-bits",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-script-parse",
  "bald-script-sections",
  "hashbrown 0.15.5",
  "memchr",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -7971,6 +7993,7 @@ name = "bald-lto-rescan"
 version = "1.0.0"
 dependencies = [
  "bald-dynamic",
+ "bald-elf-types",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",

@@ -16,7 +16,7 @@ use bald_lto::GeneratedInputs;
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
 use bald_lto_comdat::Selection;
 use bald_lto_extraction_history::versions::version_definitions as claimed_versions;
-use bald_lto_rescan::reload::record_shared;
+use bald_lto_rescan::{generated::retain_shared, reload::record_shared};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, ResolutionOptions, build_resolutions, strong_references};
 use bald_lto_symbols::references::{dso_references, script_symbols};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -69,10 +69,7 @@ struct ClaimedInputs<'link, 'names> {
     comdats: Option<Selection>,
     temporary_directory: Option<tempfile::TempDir>,
 }
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Claiming borrows the selection, plugins, symbols, and index inputs independently."
-)]
+#[expect(clippy::too_many_arguments, reason = "Claiming borrows independent plugin and input state.")]
 fn claim_inputs<'link: 'names, 'names>(
     storage: &'link LinkStorage,
     raw: Vec<RawInput<'link>>,
@@ -566,11 +563,12 @@ pub fn run<'link: 'options, 'options>(
     }
     let (lto_references, mut lto_undefined, mut ir) = strong_references(&claimed, options.symbols.extraction.ld_lld);
     if !options.symbols.extraction.ld_lld {
-        bald_lto_symbols::initial_bindings::preserve_with_history(
+        bald_lto_symbols::initial_bindings::preserve_with_native_history(
             &mut kept,
             &lto_references,
             Some((&kept_positions, selection.as_ref().and_then(|s| s.index_order.as_deref()), &claimed)),
             &deferred_bindings,
+            &native,
         );
         let reads = bald_lto_symbols::references::provided_reads(
             options.symbols.extraction.expressions,
@@ -762,6 +760,9 @@ pub fn run<'link: 'options, 'options>(
         options.libraries,
         (options.symbols.wrap, &strong, &gcc_objects, native_preempted.as_ref()),
     )?;
+    if !options.symbols.extraction.ld_lld {
+        retain_shared(&mut out, generated_at..generated_at + generated_count, (&kept_positions, &claimed), &native);
+    }
     if let Some(objects) = saved_objects {
         bald_lto_assembly::saved::select(
             options.plugin.output,
