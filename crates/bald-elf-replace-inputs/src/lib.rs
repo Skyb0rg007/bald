@@ -410,9 +410,10 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
 mod tests;
 impl<'link> Shelf<'_, '_, 'link> {
     /// The link's inputs the cache keeps no names of (scripts, archives,
-    /// shared libraries, objects it did not load), each where it is now
-    /// and mapped. A large link has thousands: they are opened together.
-    fn others(&self) -> Result<&[Mapped<'link>], String> {
+    /// shared libraries, objects it loads only when asked for), each where
+    /// it is now and mapped. A large link has thousands: they are opened
+    /// together.
+    pub fn others(&self) -> Result<&[Mapped<'link>], String> {
         if self.others.get().is_none() {
             let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
                 .ok_or("the input manifest is unreadable")?;

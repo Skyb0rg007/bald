@@ -808,11 +808,18 @@ fn lay_out(
     let mut verify = Vec::new();
     let mut moved = vec![false; sections];
     for i in 0..sections {
-        // What an unchanged object has in the image stays as it is, and so
-        // does what the link folded into another object's section.
-        if let Some(&at) = old.present.as_ref().and_then(|p| p.get(&i)).or_else(|| old.folded.get(&i)) {
+        // What an unchanged object has in the image stays as it is.
+        if let Some(&at) = old.present.as_ref().and_then(|p| p.get(&i)) {
             address[i] = Some(at);
             live[i] = false;
+            continue;
+        }
+        // So does what the link folded into another object's section,
+        // while it is still what is there: what it refers to may have moved.
+        let unfolded = |i: usize| defined.iter().any(|(name, &(at, ..))| at == i && plan.unfold.contains(name));
+        if let Some(&at) = old.folded.get(&i).filter(|_| !unfolded(i)) {
+            (address[i], live[i]) = (Some(at), true);
+            verify.push(i);
             continue;
         }
         if !live[i] || object.ignored_by_patch(i) {
@@ -884,8 +891,7 @@ fn lay_out(
         if let Some(&(value, pinned)) = pinned_in[i].first().filter(|_| shared) {
             let base = pinned.address.wrapping_sub(value);
             let consistent = pinned_in[i].iter().all(|&(v, p)| p.shared && p.address == base.wrapping_add(v));
-            let unfolded = defined.iter().any(|(name, &(at, ..))| at == i && plan.unfold.contains(name));
-            if consistent && !unfolded && section.kind != SHT_NOBITS {
+            if consistent && !unfolded(i) && section.kind != SHT_NOBITS {
                 address[i] = Some(base);
                 verify.push(i);
                 continue;
@@ -926,8 +932,10 @@ fn lay_out(
         };
         let at = area.take(section.size, section.align)?;
         address[i] = Some(at);
-        // Data has its new address, which the caller answers for.
+        // Data has its new address, which the caller answers for; so has
+        // what is folded no longer.
         moved[i] = shared
+            || old.folded.contains_key(&i)
             || !executable && !pinned_in[i].is_empty() && pinned_in[i].iter().all(|(_, pinned)| !pinned.function);
         for &(value, pinned) in pinned_in[i].iter().filter(|_| !moved[i]) {
             if pinned.address.wrapping_sub(value) % section.align.max(1) != 0 {

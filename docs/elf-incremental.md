@@ -85,7 +85,9 @@ the old code for the others; the objects that name it are laid out again,
 as for data that moves, and the link runs in full if the link itself
 refers to it (the entry, an initializer, a `--defsym` alias) or a changed
 object no longer defines a name the link folded. An unchanged object
-that is laid out again keeps its folded sections folded and writes the
+that is laid out again keeps its folded sections folded while each is
+still what the image has there (one that refers to what moved is not: it
+is laid out with the rest, and what names it in turn), and writes the
 ones others were folded into where they are. A patch folds nothing anew:
 two functions an edit makes identical stay apart until the next full
 link, which `--icf` permits (under `--icf=all` whether two identical
@@ -214,7 +216,20 @@ reading them.
   the image has of it where it is; the patch adds only the sections the
   changed objects reach, and what they reach in turn. A name an archive
   member the link did not select defines selects it, laid out whole, as a
-  full link would; a weak reference selects nothing. A name no object
+  full link would; a weak reference selects nothing. An archive member, or
+  an object between `--start-lib` and `--end-lib`, is loaded when a name it
+  defines is first asked for, and the order they are loaded in is the
+  order of their initializers and of their entries in a table the program
+  walks. So where the names a changed object leaves undefined are not
+  what they were, in the order they were, none of those that differ may
+  be one that an input with a part in such a section defines (an
+  initializer array or its older kinds, an allocated section named by an
+  identifier), nor an object between `--start-lib` and `--end-lib` whose
+  names the image exports: a full link might load that input sooner,
+  later or not at all, and the patch links in full. An input with no such
+  section that a
+  full link would no longer load stays, as what a collecting link would
+  drop stays. A name no object
   defines that a shared library of the link does becomes a **new import**:
   an entry in `.dynsym` with the library's default version, bound through
   a GOT slot the patch adds. The library must be one the image loads

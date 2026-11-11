@@ -12,6 +12,11 @@ bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-elf-replace = { path = "../bald-elf-replace" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 bald-elf-replace-inputs = { path = "../bald-elf-replace-inputs" }
+bald-elf-replace-image = { path = "../bald-elf-replace-image" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+bald-input-types = { path = "../bald-input-types" }
+rayon.workspace = true
 bald-elf-replace-object = { path = "../bald-elf-replace-object" }
 bald-elf-replace-old = { path = "../bald-elf-replace-old" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }

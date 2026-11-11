@@ -370,6 +370,7 @@ pub fn run(
             return Err("a link that sorts sections by name places a changed object's thread-local data afresh".into());
         }
         bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
+        bald_elf_replace_demand::order::unchanged((loaded, &shelf), &parsed, state.as_ref(), &changed, keys)?;
         let known = state.as_ref().map(|s| s.bounds_unused);
         let removable = state.as_ref().map_or(&[][..], |s| &s.imports);
         let complete::Bindings { bounds_unused, imports, unimported } =

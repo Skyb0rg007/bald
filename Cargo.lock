@@ -2842,6 +2842,7 @@ dependencies = [
  "bald-elf-archive-patch",
  "bald-elf-replace",
  "bald-elf-replace-elf",
+ "bald-elf-replace-image",
  "bald-elf-replace-inputs",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
@@ -2849,8 +2850,12 @@ dependencies = [
  "bald-elf-replace-state",
  "bald-elf-types",
  "bald-fast-relink-plan",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-format",
  "bald-input-fingerprint",
  "bald-input-name",
+ "bald-input-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 

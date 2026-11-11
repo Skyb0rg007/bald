@@ -2665,3 +2665,48 @@ fn an_edit_that_stops_reaching_a_table_member_links_in_full() {
     relink(&t, "fresh");
     assert_loads_like(&t.path("out"), &t.path("fresh"));
 }
+
+/// An object between `--start-lib` and `--end-lib` is loaded when a name
+/// it defines is first asked for, and its initializers run from where it
+/// was loaded. An edit that stops asking leaves a full link without the
+/// object and its initializers, so it links in full; an edit that asks
+/// for nothing else is re-placed.
+#[test]
+fn an_edit_that_stops_asking_for_a_lazily_loaded_object_links_in_full() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = |uses: &str, add: i32| {
+        format!(
+            "#include <stdio.h>\nint lazy(void);\nint added{add}(int x) {{ return x + {add}; }}\n\
+             int main(void) {{ printf(\"main %d\\n\", {uses} + added{add}(1)); return 0; }}\n"
+        )
+    };
+    t.obj("main.c", &main("lazy()", 1), FLAGS);
+    let lazy = t.obj(
+        "lazy.c",
+        "#include <stdio.h>\n__attribute__((constructor)) static void init(void) { puts(\"init lazy\"); }\n\
+         int lazy(void) { return 7; }\n",
+        FLAGS,
+    );
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(LINK).arg("-o").arg(t.path(image)).arg(t.path("main.o"));
+        command.arg("-Wl,--start-lib").arg(&lazy).arg("-Wl,--end-lib");
+        let out =
+            command.env("BALD_CACHE", if image == "out" { t.path("cache") } else { "0".into() }).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "out")), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "init lazy\nmain 9\n");
+    t.obj("main.c", &main("lazy()", 2), FLAGS);
+    let log = relink(&t, "out");
+    assert_eq!(route(&log), "replace", "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "init lazy\nmain 10\n");
+    t.obj("main.c", &main("3", 3), FLAGS);
+    let log = relink(&t, "out");
+    assert!(log.contains("orders its initializers"), "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "main 7\n");
+}
