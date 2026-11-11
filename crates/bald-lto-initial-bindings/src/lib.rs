@@ -53,7 +53,7 @@ fn preserve_bindings<'link>(
     deferred: &[usize],
     native: Option<&NativeSymbols<'_>>,
 ) {
-    if references.is_empty() && order.is_none() {
+    if references.is_empty() && order.is_none() && native.is_none_or(|native| native.references.is_empty()) {
         return;
     }
     // Combining IR moves surviving references to an earlier insertion point.
@@ -62,9 +62,11 @@ fn preserve_bindings<'link>(
     let mut original = None;
     let mut providers = Vec::new();
     let mut first_ir = None;
+    let mut versioned = false;
     for (index, input) in inputs.iter_mut().enumerate() {
         match input {
             RawInput::Dso(dso) if dso.as_needed => {
+                versioned |= dso.has_version_definitions;
                 if let Some((positions, ranks, claimed)) = order {
                     let rank = |position: usize| ranks.map_or(position, |ranks| ranks[position]);
                     let first = first_ir.get_or_insert_with(|| {
@@ -104,6 +106,7 @@ fn preserve_bindings<'link>(
                 }
             }
             RawInput::Dso(dso) => {
+                versioned |= dso.has_version_definitions;
                 if order.is_none_or(|(positions, _, _)| !deferred.contains(&positions[index])) {
                     providers.push(&**dso);
                 }
@@ -116,7 +119,7 @@ fn preserve_bindings<'link>(
     }
     let mut native_only = FxHashSet::default();
     if let Some(native) = native.filter(|native| !native.references.is_empty())
-        && inputs.iter().any(|input| matches!(input, RawInput::Dso(dso) if dso.has_version_definitions))
+        && versioned
     {
         let original: FxHashSet<_> = order
             .into_iter()
