@@ -1,5 +1,5 @@
 //! GNU DT_NEEDED traversal and indirect DSO reference validation.
-mod paths;
+pub mod paths;
 use anyhow::Result;
 use bald_args_elf::LinkArgs;
 use bald_dynamic::SharedObject;

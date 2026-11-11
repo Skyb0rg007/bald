@@ -8,7 +8,7 @@ impl Shelf<'_, '_, '_> {
         &'a self,
         changed: &'a [Changed<'_>],
         donors: &[String],
-    ) -> Result<Vec<&'a [u8]>, String> {
+    ) -> Result<Vec<(&'a str, &'a [u8])>, String> {
         // Every selected member is recorded, even one with no globals.
         // Archive descriptors alone do not imply any selected member.
         if self.loaded.index.keys().any(|key| key.ends_with(b")"))
@@ -37,13 +37,13 @@ impl Shelf<'_, '_, '_> {
                 .find(|(old, _)| old == note.path)
                 .map_or(note.path, |(_, now)| now.as_str());
             let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(path))
-                .map_err(|e| format!("property input is unreadable: {e}"))?;
-            sources.push(data);
+                .map_err(|e| format!("property input {path} is unreadable: {e}"))?;
+            sources.push((path, data));
         }
         // Synthetic empty objects stand for inputs that were removed.
         for c in changed.iter().filter(|c| c.hash != 0 && !donors.contains(&c.key)) {
-            if !sources.iter().any(|data| data.as_ptr() == c.object.elf.data.as_ptr()) {
-                sources.push(c.object.elf.data);
+            if !sources.iter().any(|(_, data)| data.as_ptr() == c.object.elf.data.as_ptr()) {
+                sources.push((c.key.as_str(), c.object.elf.data));
             }
         }
         Ok(sources)

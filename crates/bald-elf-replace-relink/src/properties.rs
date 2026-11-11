@@ -10,6 +10,7 @@ pub struct Options {
     donors: Vec<String>,
     seal: Option<bool>,
     stack: u64,
+    sysroot: String,
 }
 impl Options {
     pub fn of(elf: &bald_args_elf::ElfArgs) -> Self {
@@ -19,6 +20,12 @@ impl Options {
             donors: elf.linking.just_symbols.clone(),
             seal: z.memory_seal,
             stack: z.stack_size.unwrap_or(0),
+            sysroot: elf
+                .linking
+                .sysroot
+                .as_deref()
+                .map(|p| p.to_string_lossy().trim_end_matches('/').to_string())
+                .unwrap_or_default(),
         }
     }
 }
@@ -32,9 +39,19 @@ pub fn verify(
     lld: bool,
 ) -> Result<(), String> {
     let sources = shelf.property_sources(changed, &options.donors)?;
+    let configs = bald_elf_needed::paths::configuration_files(context, &options.sysroot).map_err(|e| e.to_string())?;
     let mut files: Vec<FileRef<'_>> = Vec::new();
     let mut inputs = Vec::new();
-    for data in sources {
+    for (name, data) in sources {
+        if configs.iter().any(|path| path == std::path::Path::new(name)) {
+            if data.starts_with(b"\x7fELF") || data.contains(&0) || std::str::from_utf8(data).is_err() {
+                return Err(format!("binary loader configuration {name} needs a full link"));
+            }
+            continue;
+        }
+        if data.starts_with(b"!<thin>\n") {
+            return Err(format!("thin archive property population {name} needs a full link"));
+        }
         // Unextracted archive descriptors and scripts are not objects.
         if data.starts_with(b"!<arch>\n") {
             continue;
@@ -43,13 +60,13 @@ pub fn verify(
             if bald_input_script::parse_for(data, None, lld).is_ok_and(|script| script.is_some()) {
                 continue;
             }
-            return Err("an unclassified property input needs a full link".into());
+            return Err(format!("unclassified property input {name} needs a full link"));
         };
         if elf.header.kind == bald_elf_types::ET_DYN {
             continue;
         }
         if elf.header.kind != bald_elf_types::ET_REL || elf.header.machine != bald_elf_types::EM_X86_64 {
-            return Err("an unclassified property target needs a full link".into());
+            return Err(format!("unclassified property target {name} needs a full link"));
         }
         let file =
             bald_input_parse::parse_object(context.storage(), "<property proof>", data).map_err(|e| e.to_string())?;

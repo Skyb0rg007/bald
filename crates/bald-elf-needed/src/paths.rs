@@ -56,10 +56,24 @@ pub fn native(arch: Arch) -> bool {
 /// Read GNU's indirect-dependency configuration in encounter order. Native
 /// paths stay native through sysroot prefixing and the dependency search.
 pub fn ld_so_conf(context: &InputContext<'_>, sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
+    configuration(context, sysroot, &mut |_| {})
+}
+/// The files successfully read as dependency-search configuration, including
+/// globbed and nested includes. They are dependencies, never linked objects.
+pub fn configuration_files(context: &InputContext<'_>, sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    configuration(context, sysroot, &mut |path| files.push(path.to_owned()))?;
+    Ok(files)
+}
+fn configuration(
+    context: &InputContext<'_>,
+    sysroot: &str,
+    visit: &mut impl FnMut(&Path),
+) -> anyhow::Result<Vec<PathBuf>> {
     let mut dirs = Vec::new();
     let mut budget = 65536usize;
-    if !parse_conf(context, Path::new(&format!("{sysroot}/usr/etc/ld.so.conf")), &mut dirs, 0, &mut budget)? {
-        parse_conf(context, Path::new(&format!("{sysroot}/etc/ld.so.conf")), &mut dirs, 0, &mut budget)?;
+    if !parse_conf(context, Path::new(&format!("{sysroot}/usr/etc/ld.so.conf")), &mut dirs, 0, &mut budget, visit)? {
+        parse_conf(context, Path::new(&format!("{sysroot}/etc/ld.so.conf")), &mut dirs, 0, &mut budget, visit)?;
     }
     Ok(dirs
         .into_iter()
@@ -83,6 +97,7 @@ fn parse_conf(
     dirs: &mut Vec<PathBuf>,
     depth: usize,
     budget: &mut usize,
+    visit: &mut impl FnMut(&Path),
 ) -> anyhow::Result<bool> {
     if depth > 128 {
         anyhow::bail!("ld.so.conf includes exceed 128 levels at {}", filename.display());
@@ -93,6 +108,7 @@ fn parse_conf(
         bald_input_cache_state::note_miss(context.cache_recorder(), filename);
         return Ok(false);
     };
+    visit(filename);
     for line in data.split(|&b| b == b'\n') {
         let line = line.split(|&b| b == b'#').next().unwrap_or_default();
         let line = line.trim_ascii_start();
@@ -103,7 +119,7 @@ fn parse_conf(
             && rest.first().is_some_and(u8::is_ascii_whitespace)
         {
             for pattern in rest.split(u8::is_ascii_whitespace).filter(|word| !word.is_empty()) {
-                include(context, filename, pattern, dirs, depth + 1, budget)?;
+                include(context, filename, pattern, dirs, depth + 1, budget, visit)?;
             }
             continue;
         }
@@ -122,15 +138,16 @@ fn include(
     dirs: &mut Vec<PathBuf>,
     depth: usize,
     budget: &mut usize,
+    visit: &mut impl FnMut(&Path),
 ) -> anyhow::Result<()> {
     let native = bald_script_text::native_path(pattern).map_err(anyhow::Error::msg)?;
     let pattern = if native.is_absolute() { native } else { filename.parent().unwrap_or(Path::new("")).join(native) };
     if !pattern.as_os_str().as_encoded_bytes().iter().any(|b| matches!(b, b'*' | b'?' | b'[' | b'\\')) {
-        parse_conf(context, &pattern, dirs, depth, budget)?;
+        parse_conf(context, &pattern, dirs, depth, budget, visit)?;
         return Ok(());
     }
     for file in expand(context, &pattern, budget)? {
-        parse_conf(context, &file, dirs, depth, budget)?;
+        parse_conf(context, &file, dirs, depth, budget, visit)?;
     }
     Ok(())
 }
@@ -285,6 +302,9 @@ mod tests {
         }
         std::fs::write(root.path().join("sys/etc/ld.so.conf"), b"include conf.*/[a-z].conf\n").unwrap();
         std::fs::write(root.path().join("sys/etc/conf.b/b.conf"), b"/beta\n").unwrap();
+        // A similarly named ordinary input outside the include expansion
+        // must never be classified as loader configuration by its name.
+        std::fs::write(root.path().join("sys/b.conf"), b"/ordinary\n").unwrap();
         let storage = LinkStorage::new();
         let session = open_for_output(
             &storage,
@@ -299,12 +319,24 @@ mod tests {
         let context =
             InputContext::new(&storage, handles.recorder(), false, false, None).with_chroot(Some(root.path()));
         assert_eq!(super::ld_so_conf(&context, "/sys").unwrap(), [Path::new("/sys/beta")]);
+        assert_eq!(
+            super::configuration_files(&context, "/sys").unwrap(),
+            [Path::new("/sys/etc/ld.so.conf"), Path::new("/sys/etc/conf.b/b.conf")]
+        );
         let notes = handles.recorder().read().recorded_inputs();
         for dir in ["/sys/etc", "/sys/etc/conf.a", "/sys/etc/conf.b"] {
             assert!(notes.iter().any(|note| note.path == dir), "{dir}");
         }
         std::fs::write(root.path().join("sys/etc/conf.a/a.conf"), b"/alpha\n").unwrap();
         assert_eq!(super::ld_so_conf(&context, "/sys").unwrap(), [Path::new("/sys/alpha"), Path::new("/sys/beta")]);
+        assert_eq!(
+            super::configuration_files(&context, "/sys").unwrap(),
+            [
+                Path::new("/sys/etc/ld.so.conf"),
+                Path::new("/sys/etc/conf.a/a.conf"),
+                Path::new("/sys/etc/conf.b/b.conf")
+            ]
+        );
     }
     #[test]
     #[cfg(unix)]

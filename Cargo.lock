@@ -3045,6 +3045,7 @@ dependencies = [
  "bald-elf-archive-patch",
  "bald-elf-archive-units",
  "bald-elf-ctf",
+ "bald-elf-needed",
  "bald-elf-replace",
  "bald-elf-replace-churn",
  "bald-elf-replace-complete",

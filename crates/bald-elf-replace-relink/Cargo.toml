@@ -13,6 +13,7 @@ bald-gnu-properties = { path = "../bald-gnu-properties" }
 bald-input-parse = { path = "../bald-input-parse" }
 bald-input-types = { path = "../bald-input-types" }
 bald-input-script = { path = "../bald-input-script" }
+bald-elf-needed = { path = "../bald-elf-needed" }
 bald-layout-bin-attrs = { path = "../bald-layout-bin-attrs" }
 bald-elf-replace-complete = { path = "../bald-elf-replace-complete" }
 bald-build-id-ledger = { path = "../bald-build-id-ledger" }
