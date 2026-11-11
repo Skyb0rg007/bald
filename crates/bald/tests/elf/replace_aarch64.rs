@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const GCC: &str = "aarch64-linux-gnu-gcc";
+const GXX: &str = "aarch64-linux-gnu-g++";
 const QEMU: &str = "qemu-aarch64-static";
 const SYSROOT: &str = "/usr/aarch64-linux-gnu";
 
@@ -33,11 +34,12 @@ fn compile(t: &TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf {
     object
 }
 
-/// Link `inputs` into `image` through the GCC driver, with bald as `ld` or
-/// as `ld.lld`; cached unless the image is `fresh`. Returns stderr.
+/// Link `inputs` into `image` through the GCC driver (the C++ one for a
+/// directory with `main.cc`), with bald as `ld` or as `ld.lld`; cached
+/// unless the image is `fresh`. Returns stderr.
 fn link(t: &TestDir, lld: bool, image: &str, flags: &[&str], inputs: &[PathBuf]) -> String {
     let tools = bald_as_ld(t);
-    let mut command = Command::new(GCC);
+    let mut command = Command::new(if t.path("main.cc").exists() { GXX } else { GCC });
     command.arg(format!("-B{}/", tools.display()));
     if lld {
         let _ = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), tools.join("ld.lld"));
@@ -193,5 +195,45 @@ fn a_moved_aarch64_function_leaves_a_landing_pad_and_a_branch() {
         } else {
             assert_eq!(words[0], branch(was));
         }
+    }
+}
+
+/// Exceptions unwind through re-placed code: its new frame descriptions,
+/// landing pads and tables, which a static image's start-up code also
+/// registers by the address of the section the patch moves.
+#[test]
+fn exceptions_unwind_through_re_placed_aarch64_code() {
+    if !cross() || !available(GXX) {
+        return;
+    }
+    let main = "#include <cstdio>\nint middle(int, int *);\nint depth(int x) { return x * 2; }\n\
+        int main(int argc, char **) {\n    int count = 0, sum = 0;\n    for (int i = 0; i < 6; i++) {\n\
+        try { sum += middle(i + argc - 1, &count); }\n\
+        catch (int e) { std::printf(\"caught %d\\n\", e); sum += 100; }\n\
+        catch (long e) { std::printf(\"long %ld\\n\", e); sum += 1000; }\n    }\n\
+        std::printf(\"%d %d\\n\", sum, count);\n    return 0;\n}\n";
+    let head = "int depth(int x);\nstruct Guard { int *p; ~Guard() { ++*p; } };\n";
+    let first = "int thrower(int x) { if (x > 2) throw x; return x; }\n\
+        int middle(int x, int *count) { Guard g{count}; return thrower(x) + depth(x); }\n";
+    // A new function that throws, and a handler that throws again.
+    let edited = "static int inner(int x) { if (x == 4) throw 44L; return x * 3; }\n\
+        int thrower(int x) { if (x > 4) throw x * 3; return x + inner(x); }\n\
+        int middle(int x, int *count) {\n    Guard g{count};\n\
+        try { return thrower(x) + depth(x); } catch (long e) { ++*count; throw e + 1; }\n}\n";
+    for (pic, shape) in [("-fno-pic", "-static"), ("-fPIE", "-static-pie"), ("-fPIE", "-pie")] {
+        let t = TestDir::new();
+        let flags = [pic, "-O2", "-g", "-ffunction-sections"];
+        let inputs = [compile(&t, "main.cc", main, &flags), t.path("unit.o")];
+        let link_flags = [shape, "-Wl,--eh-frame-hdr"];
+        compile(&t, "unit.cc", &format!("{head}{first}"), &flags);
+        assert!(!replaced(&link(&t, false, "out", &link_flags, &inputs)));
+        assert_eq!(run(&t, "out"), (Some(0), "caught 3\ncaught 4\ncaught 5\n309 6\n".to_owned()));
+        compile(&t, "unit.cc", &format!("{head}{edited}"), &flags);
+        let log = link(&t, false, "out", &link_flags, &inputs);
+        assert!(replaced(&log), "{shape}: {log}");
+        link(&t, false, "fresh", &link_flags, &inputs);
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
+        assert_eq!(run(&t, "out"), (Some(0), "long 45\ncaught 15\n1136 7\n".to_owned()), "{shape}");
+        assert_eq!(run(&t, "out"), run(&t, "fresh"));
     }
 }
