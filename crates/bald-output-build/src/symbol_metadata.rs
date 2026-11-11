@@ -107,16 +107,17 @@ pub fn folds<'link>(
     let is_folded = |file: usize, section: usize| {
         section < files[file].sections.len() && folded.contains(&InputSectionId::from_usize_unchecked(file, section))
     };
-    let mut held = Vec::new();
-    for (file, object) in files.iter().enumerate() {
-        for section in (0..object.sections.len()).filter(|&section| is_folded(file, section)) {
+    // A large link has millions of sections to ask this of.
+    let held_in = |(file, &object): (usize, &bald_input_types::FileRef<'link>)| {
+        let folded = (0..object.sections.len()).filter(move |&section| is_folded(file, section));
+        folded.filter_map(move |section| {
             // A folded section has its representative's placement.
             let placement = placements[file][section];
-            if let Some(output) = placement.out_sec.output_section().and_then(|id| outsecs.get(id.index())) {
-                held.push(((output.offset + placement.offset).get(), object.section_geometry(section).0));
-            }
-        }
-    }
+            let output = placement.out_sec.output_section().and_then(|id| outsecs.get(id.index()))?;
+            Some(((output.offset + placement.offset).get(), object.section_geometry(section).0))
+        })
+    };
+    let held: Vec<(u64, u64)> = files.par_iter().enumerate().flat_map_iter(held_in).collect();
     let defined_in_fold = |file: usize, symbol: usize| {
         files[file].symbols.get(symbol).is_some_and(|symbol| is_folded(file, usize::from(symbol.st_shndx)))
     };
@@ -156,17 +157,17 @@ pub fn folds<'link>(
         (symbols, names)
     };
     let (symbols, names): (Vec<Vec<u32>>, Vec<Vec<_>>) = files.par_iter().enumerate().map(per_file).unzip();
-    let (mut symbols, names) = (symbols.concat(), names.concat());
+    let (mut symbols, mut names) = (symbols.concat(), names.concat());
+    names.par_sort_unstable();
     // Entries past the files' (`--emit-relocs` adds section symbols) are
     // no input's.
     let entry: u32 = 1 + local_chunks.iter().map(|chunk| chunk.len() as u32).sum::<u32>();
-    for (k, origin) in global_origins.iter().enumerate() {
-        let folded = |origin: &bald_input_types::InputSymbolId| {
-            origin.file.index() < files.len() && defined_in_fold(origin.file.index(), origin.sym.index())
-        };
-        if origin.as_ref().is_some_and(folded) {
-            symbols.push(entry + k as u32);
-        }
-    }
+    let folded = |origin: &bald_input_types::InputSymbolId| {
+        origin.file.index() < files.len() && defined_in_fold(origin.file.index(), origin.sym.index())
+    };
+    let global = |(k, origin): (usize, &Option<bald_input_types::InputSymbolId>)| {
+        origin.as_ref().is_some_and(folded).then_some(entry + k as u32)
+    };
+    symbols.par_extend(global_origins.par_iter().enumerate().filter_map(global));
     (held, symbols, names)
 }
