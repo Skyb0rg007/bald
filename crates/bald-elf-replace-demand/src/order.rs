@@ -50,7 +50,7 @@ pub fn unchanged(
     image: &Image<'_>,
     state: Option<&State>,
     changed: &[Changed<'_>],
-    keys: &NameHashKeys,
+    (keys, eager): (&NameHashKeys, &FxHashSet<String>),
 ) -> Result<(), String> {
     let key = |name: &[u8]| (name.len() as u32, name_bytes_hash(name), name_confirm(keys, name));
     let wanted: FxHashSet<&str> = changed.iter().filter(|c| c.old.present.is_none()).map(|c| c.key.as_str()).collect();
@@ -64,6 +64,7 @@ pub fn unchanged(
         .collect();
     // The names asked for no longer, newly, or in another order.
     let mut differing: FxHashSet<Key> = FxHashSet::default();
+    let mut dropped: FxHashSet<Key> = FxHashSet::default();
     for c in changed.iter().filter(|c| c.old.present.is_none()) {
         let asks = |(i, symbol): (usize, &bald_elf_replace_elf::Symbol)| {
             (symbol.binding() != STB_LOCAL && symbol.shndx == u32::from(SHN_UNDEF))
@@ -87,11 +88,27 @@ pub fn unchanged(
         let common = |list: &[Key], other: &FxHashSet<Key>| -> Vec<Key> {
             list.iter().copied().filter(|key| other.contains(key)).collect()
         };
+        dropped.extend(old.difference(&new));
         if common(&was, &new) == common(&now, &old) {
             differing.extend(old.symmetric_difference(&new));
         } else {
             differing.extend(old.union(&new));
         }
+    }
+    // An input the link loaded because a name it defines was asked for,
+    // which no command line names outright: a thin archive's member, or an
+    // object between `--start-lib` and `--end-lib` (a regular archive's is
+    // followed through the selection the link made). One a name the edit
+    // asks for no longer had loaded may not be loaded by a full link, and
+    // a weak reference to what it defines would then find nothing.
+    let asked_for = |path: &[u8]| {
+        std::str::from_utf8(path).is_ok_and(|path| !path.ends_with(')') && !eager.contains(stable(path).as_str()))
+    };
+    let drops = |entry: &bald_input_cache_format::EntryView<'_>| {
+        entry.meta.iter().any(|m| m.flags & 1 << 20 != 0 && dropped.contains(&(m.len, m.h, m.c)))
+    };
+    if !dropped.is_empty() && recorded.par_iter().any(|&(path, entry)| drops(entry) && asked_for(path)) {
+        return Err("the edit no longer asks for a name that may have had an input loaded".into());
     }
     let ordered = ordered(image);
     if differing.is_empty() || ordered.is_empty() {

@@ -78,9 +78,11 @@ impl<'a> Sources<'a> {
     }
 }
 
-pub(super) fn sources<'a>(cache: CacheRecorder<'a>, storage: &'a LinkStorage) -> Sources<'a> {
+/// `loose` asks for them where no archive is thin: an object the link
+/// loaded when asked for (`--start-lib`) is told the same way.
+pub(super) fn sources<'a>(cache: CacheRecorder<'a>, storage: &'a LinkStorage, loose: bool) -> Sources<'a> {
     let data = cache.read().with_recorded_inputs(|notes| {
-        if !notes.iter().any(|note| note.data.starts_with(bald_ar::THIN_MAGIC)) {
+        if !loose && !notes.iter().any(|note| note.data.starts_with(bald_ar::THIN_MAGIC)) {
             return FxHashMap::default();
         }
         // Each path is copied into the link's storage on a worker; the

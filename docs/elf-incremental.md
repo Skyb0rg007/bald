@@ -91,7 +91,9 @@ is laid out with the rest, and what names it in turn), and writes the
 ones others were folded into where they are. A patch folds nothing anew:
 two functions an edit makes identical stay apart until the next full
 link, which `--icf` permits (under `--icf=all` whether two identical
-functions compare equal is the link's choice). A full link gives no
+functions compare equal is the link's choice). Under `--icf=safe` a
+function whose address is taken is folded with nothing: an edit that
+takes the address of one the link folded links in full. A full link gives no
 `.symtab` entry to a folded section's symbols, so a section that was
 folded when the image was linked stays unnamed there where a full link
 that no longer folds it would name it.
@@ -224,12 +226,17 @@ reading them.
   what they were, in the order they were, none of those that differ may
   be one that an input with a part in such a section defines (an
   initializer array or its older kinds, an allocated section named by an
-  identifier), nor an object between `--start-lib` and `--end-lib` whose
-  names the image exports: a full link might load that input sooner,
-  later or not at all, and the patch links in full. An input with no such
-  section that a
-  full link would no longer load stays, as what a collecting link would
-  drop stays. A name no object
+  identifier): a full link might load that input sooner, later or not at
+  all, and the patch links in full. So does an edit that no longer asks
+  for a name a thin archive's member or an object between `--start-lib`
+  and `--end-lib` defines: nothing else may ask for it, a full link would
+  then not load it, and a weak reference to what it defines would find
+  nothing (a regular archive's members are followed through the
+  selection the link made, and such an edit links in full only where the
+  member would go). An object the link loaded from between `--start-lib`
+  and `--end-lib` is recorded in the cache as any object is: a patch
+  knows what it uses, and lays it out again when it changes.
+  A name no object
   defines that a shared library of the link does becomes a **new import**:
   an entry in `.dynsym` with the library's default version, bound through
   a GOT slot the patch adds. The library must be one the image loads
