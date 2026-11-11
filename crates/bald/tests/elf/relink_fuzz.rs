@@ -311,7 +311,7 @@ fn aarch64_relinks_match_scratch_links() {
 
 #[test]
 fn riscv64_relinks_match_scratch_links() {
-    for shape in [Shape::Static, Shape::Pie] {
+    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
         if let Some(elf) = cross("riscv64-linux-gnu-", "qemu-riscv64-static", shape) {
             fuzz(&elf, 1, 8);
         }
