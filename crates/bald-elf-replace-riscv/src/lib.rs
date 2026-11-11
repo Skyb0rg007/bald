@@ -6,7 +6,7 @@ use bald_elf_replace_elf::{Elf, u32_at};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Plan};
-use bald_elf_types::{EM_RISCV, R_RISCV_RELAX, STB_LOCAL, STT_FUNC, STT_SECTION};
+use bald_elf_types::{EM_RISCV, STB_LOCAL, STT_SECTION};
 
 /// `STO_RISCV_VARIANT_CC`: a calling convention the loader must be told of.
 const VARIANT_CC: u8 = 0x80;
@@ -24,18 +24,13 @@ fn identifier(name: &[u8]) -> bool {
 }
 
 /// Fail where the image, or what `objects` have, is not a patch's to
-/// write. `relax` says the image's link relaxes, and `added` names the
-/// definitions the patch would newly export.
-pub fn check(
-    image: &Image<'_>,
-    objects: &[(&Object<'_>, &Old)],
-    relax: bool,
-    added: Option<&rustc_hash::FxHashSet<Vec<u8>>>,
-) -> Result<(), String> {
+/// write. An exported function's size is not among them: it is its
+/// code's, which a link's relaxation shortens and a patch does not, as
+/// its address is where the code is.
+pub fn check(image: &Image<'_>, objects: &[(&Object<'_>, &Old)]) -> Result<(), String> {
     if image.ibt {
         return Err("an image with landing pads or a shadow stack is not re-placed".into());
     }
-    let mut sized = rustc_hash::FxHashSet::default();
     for &(object, old) in objects.iter().filter(|(object, _)| object.elf.header.machine == EM_RISCV) {
         // A link merges them from every object: an image's are what an
         // object that has exactly them leaves, whatever it had before.
@@ -59,42 +54,6 @@ pub fn check(
         if old.was.as_ref().is_some_and(|was| was.iter().any(stays)) {
             return Err("an unchanged object's relaxed code would be written where it is".into());
         }
-        // An exported function's size is its code's, which a link's
-        // relaxation shortens by what only its own layout decides.
-        if relax && image.dynsym.is_some() {
-            for section in 0..object.elf.sections.len() {
-                let mut relaxable: Vec<u64> = (object.relocations_of(section).iter())
-                    .filter(|rela| rela.kind == R_RISCV_RELAX)
-                    .map(|rela| rela.offset)
-                    .collect();
-                if relaxable.is_empty() {
-                    continue;
-                }
-                relaxable.sort_unstable();
-                for (index, symbol) in object.symbols.iter().enumerate() {
-                    let within = || {
-                        let from = relaxable.partition_point(|&at| at < symbol.value);
-                        relaxable.get(from).is_some_and(|&at| at - symbol.value < symbol.size)
-                    };
-                    if symbol.shndx as usize == section
-                        && symbol.binding() != STB_LOCAL
-                        && symbol.kind() == STT_FUNC
-                        && matches!(symbol.visibility(), 0 | 3)
-                        && within()
-                    {
-                        sized.insert(object.symbol_name(index));
-                    }
-                }
-            }
-        }
-    }
-    let added = |name: &[u8]| added.is_some_and(|exports| exports.contains(name));
-    let exported = image.exports(&sized);
-    if let Some(name) = sized.iter().find(|name| exported.contains(**name) || added(name)) {
-        return Err(format!(
-            "the image exports {}, whose size a link's relaxation decides",
-            String::from_utf8_lossy(name)
-        ));
     }
     Ok(())
 }

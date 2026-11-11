@@ -21,12 +21,20 @@ fn readelf(image: &Path, arguments: &[&str]) -> String {
 /// on the first call).
 pub fn loader_view(image: &Path) -> Vec<String> {
     let mut view = Vec::new();
+    // A RISC-V function is as long as its link's relaxation left its
+    // code, which a patch does not relax: its size is layout, as its
+    // address is.
+    let relaxed = readelf(image, &["-h"]).lines().any(|line| line.contains("Machine:") && line.contains("RISC-V"));
     for line in readelf(image, &["--dyn-syms"]).lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
         if let [index, _, size, kind, binding, visibility, section, name, ..] = fields[..]
             && index.strip_suffix(':').is_some_and(|index| index.parse::<u32>().is_ok_and(|index| index != 0))
         {
-            let defined = if section == "UND" { "undefined".to_owned() } else { format!("defined size {size}") };
+            let defined = match section {
+                "UND" => "undefined".to_owned(),
+                _ if relaxed && kind == "FUNC" => "defined".to_owned(),
+                _ => format!("defined size {size}"),
+            };
             view.push(format!("dynamic symbol {name} {kind} {binding} {visibility} {defined}"));
         }
     }

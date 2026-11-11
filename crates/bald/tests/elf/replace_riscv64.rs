@@ -390,8 +390,9 @@ fn what_a_riscv64_patch_cannot_match_links_in_full() {
     if !cross() {
         return;
     }
-    // A GNU link exports `fa`, whose address another object loads, and
-    // relaxation decides the size of its code.
+    // A GNU link exports `fa`, whose address another object loads. A
+    // full link's relaxation would leave its code shorter than the patch
+    // does: the size the image gives it is layout, and the patch is made.
     let t = TestDir::new();
     let flags = ["-fPIE", "-O2"];
     let library = compile(&t, "lib.c", LIBRARY, &["-fPIC", "-O2"]);
@@ -403,9 +404,10 @@ fn what_a_riscv64_patch_cannot_match_links_in_full() {
     link(&t, false, "out", &["-pie"], &inputs);
     compile(&t, "unit.c", &unit(false), &flags);
     let log = link(&t, false, "out", &["-pie"], &inputs);
-    assert!(!replaced(&log) && log.contains("whose size a link's relaxation decides"), "{log}");
+    assert!(replaced(&log), "{log}");
     link(&t, false, "fresh", &["-pie"], &inputs);
     assert_eq!(run(&t, "out"), run(&t, "fresh"));
+    bald_test_support_incremental::loader_view::assert_loads_like(&t.path("out"), &t.path("fresh"));
     // A GNU link exports what code loads through the GOT, as code that
     // may be in a shared library loads its own globals.
     let t = TestDir::new();

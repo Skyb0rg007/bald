@@ -192,7 +192,7 @@ pub fn patch(
     let mut areas = Areas { code: cursor(state.code), rodata, data: cursor(state.data) };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     if machine == Machine::Riscv64 {
-        bald_elf_replace_riscv::check(image, &objects, options.relax, options.exports.as_ref())?;
+        bald_elf_replace_riscv::check(image, &objects)?;
     }
     let dead_reloc = options.dead_reloc;
     let exports = options.exports.as_ref();

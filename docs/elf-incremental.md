@@ -564,11 +564,12 @@ exceptions below. What else differs:
   reference to a weak name nothing defines and `PLT32`, `GOT32_PCREL`
   and compressed `lui` relocations.
 * **Sizes of exported functions.** A function's size is its code's, and a
-  link's relaxation shortens code by what its own layout decides. The
-  loader sees the size of a function the image exports: a changed object
-  that defines one with something in it to relax links in full, unless
-  the link relaxes nothing (`--no-relax`) or the object was compiled to
-  leave it nothing (`-mno-relax`).
+  link's relaxation shortens code by what its own layout decides. A patch
+  relaxes nothing, so a function it lays out is a few bytes longer than a
+  full link would leave it, and the size the image's dynamic symbol table
+  gives it is the longer one, which is true of the code that is there.
+  That size is layout, as the function's address is: the loader does not
+  read it, and it is not held to a full link's.
 * **Exports that follow the GOT.** GNU ld's RISC-V links export, from an
   executable the loader binds, every definition that live code loads
   through the GOT: `main`, a function whose address another object
