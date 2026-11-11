@@ -1,11 +1,11 @@
 mod debug;
 pub mod script_frames;
 use bald_gc_pre::GcPre;
-use bald_resolve_types::Definition;
+use bald_resolve_types::{Definition, GcParents};
 pub mod report;
 use bald_input_types::{FileId, FileRef, InputSectionId, SectionId};
 use rayon::prelude::*;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 /// Resolve a global definition to its input section for GC edges.
 #[inline]
 pub fn definition_section(files: &[FileRef], def: Definition) -> Option<InputSectionId> {
@@ -47,10 +47,19 @@ pub fn group_ring(obj: &FileRef) -> Vec<u32> {
 pub struct Live {
     base: Vec<u32>,
     bits: Vec<AtomicU64>,
+    /// What first marked each section (`bald_resolve_types::GcParents`),
+    /// for a link that records it; empty otherwise.
+    parents: Vec<AtomicU32>,
 }
 
 impl Live {
     pub fn new(files: &[FileRef]) -> Self {
+        Self::recording(files, false)
+    }
+    /// As [`Self::new`]; with `record`, each section's first marker is kept:
+    /// an `--incremental` link tells from them which objects keep a table's
+    /// members alive.
+    pub fn recording(files: &[FileRef], record: bool) -> Self {
         let mut base = Vec::with_capacity(files.len() + 1);
         let mut acc = 0u32;
         for f in files {
@@ -60,7 +69,51 @@ impl Live {
         base.push(acc);
         let mut bits = Vec::with_capacity(acc as usize / 64 + 1);
         bits.resize_with(acc as usize / 64 + 1, || AtomicU64::new(0));
-        Live { base, bits }
+        // Section numbers past `GcParents::FILE` could not be told from files.
+        let record = record && acc < GcParents::FILE - GcParents::SECTION;
+        let mut parents = Vec::new();
+        parents.resize_with(if record { acc as usize } else { 0 }, || AtomicU32::new(GcParents::UNKNOWN));
+        Live { base, bits, parents }
+    }
+    /// The first markers, if the link records them.
+    pub fn into_parents(self) -> Option<GcParents> {
+        let words: Vec<u32> = self.parents.into_iter().map(AtomicU32::into_inner).collect();
+        (!words.is_empty()).then_some(GcParents { base: self.base, words })
+    }
+    #[inline]
+    fn note(&self, section: InputSectionId, parent: impl FnOnce() -> u32) {
+        if !self.parents.is_empty() {
+            let index = self.base[section.file().index()] + section.section().get();
+            self.parents[index as usize].store(parent(), Ordering::Relaxed);
+        }
+    }
+    /// [`Self::mark`] for a section a live section refers to.
+    #[inline]
+    pub fn mark_from(&self, section: InputSectionId, from: InputSectionId) -> bool {
+        let marked = self.mark(section);
+        if marked {
+            self.note(section, || GcParents::SECTION + self.base[from.file().index()] + from.section().get());
+        }
+        marked
+    }
+    /// [`Self::mark`] for a section that is live whatever refers to it.
+    #[inline]
+    pub fn mark_root(&self, section: InputSectionId) -> bool {
+        let marked = self.mark(section);
+        if marked {
+            self.note(section, || GcParents::ROOT);
+        }
+        marked
+    }
+    /// [`Self::mark`] for a section the file keeps alive, by no section
+    /// of its own that is marked (a personality its unwind records name).
+    #[inline]
+    pub fn mark_for(&self, section: InputSectionId, file: usize) -> bool {
+        let marked = self.mark(section);
+        if marked {
+            self.note(section, || GcParents::FILE | file as u32);
+        }
+        marked
     }
     #[inline]
     fn word_and_bit(&self, section: InputSectionId) -> (&AtomicU64, u64) {

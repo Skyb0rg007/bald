@@ -101,6 +101,7 @@ impl Fixture {
             original_script_defs: Default::default(),
             discarded_dynamic_sizes: Default::default(),
             excluded_visibility: None,
+            gc_parents: None,
             undefined_assigned: vec![],
             script_sections: None,
             cross_ref_sections: None,

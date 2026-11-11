@@ -712,6 +712,10 @@ fn write_inner(
                 )
             };
             bald_elf_replace_folds::Folds::new(held, symbols, names).write(path, cache.next_generation());
+            // And which sections keep a collecting link's tables as they are.
+            let kept =
+                resolution.gc_parents.as_deref().and_then(|parents| bald_output_kept::chains(files, layout, parents));
+            bald_output_kept::write(kept.as_ref(), path, cache.next_generation());
         }
     }
     let strtab_off = symtab_off + symtab_size;

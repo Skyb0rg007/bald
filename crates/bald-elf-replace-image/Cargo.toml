@@ -12,6 +12,7 @@ bald-elf-replace-notes = { path = "../bald-elf-replace-notes" }
 rayon.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-replace-folds = { path = "../bald-elf-replace-folds" }
+bald-elf-replace-kept = { path = "../bald-elf-replace-kept" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 bald-elf-replace-arch = { path = "../bald-elf-replace-arch" }
 rustc-hash.workspace = true

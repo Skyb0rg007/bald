@@ -78,6 +78,21 @@ pub fn record_slots<'link>(
     }
 }
 
+/// The `.symtab` entry a patch tells the object by, the first of its
+/// local symbols' that [`record_slots`] records (`u32::MAX` for none):
+/// `entry` is where its locals start, `indices` their origins.
+pub fn owner<T>(
+    object: bald_input_types::FileRef<'_>,
+    indices: &[u32],
+    chunk: &[(bald_elf_abi::Sym, T)],
+    entry: u32,
+) -> u32 {
+    let named = |symbol: &bald_elf_abi::Sym| symbol.sym_type() == bald_elf_types::STT_FILE;
+    let synthesized = chunk.first().is_some_and(|(symbol, _)| symbol.st_info == bald_elf_types::STT_FILE)
+        && !object.symbols[..object.first_global.min(object.symbols.len())].iter().any(named);
+    if object.cache_record.is_some() && (!indices.is_empty() || synthesized) { entry } else { u32::MAX }
+}
+
 /// What identical code folding did, for the re-placing patch: the file
 /// extents sections were folded into, and the `.symtab` entries of the
 /// symbols the folded sections define.
@@ -121,7 +136,7 @@ pub fn folds<'link>(
         let symbols: Vec<u32> = locals.map(|(k, _)| entry + k as u32).collect();
         // The globals `.symtab` leaves out with their folded sections, each
         // where its section's representative is.
-        let owner = if indices.is_empty() { u32::MAX } else { entry };
+        let owner = owner(object, indices, local_chunks.get(file).map_or(&[][..], |chunk| chunk), entry);
         let mut names = Vec::new();
         for index in (object.first_global..object.symbols.len()).filter(|&index| defined_in_fold(file, index)) {
             let symbol = &object.symbols[index];

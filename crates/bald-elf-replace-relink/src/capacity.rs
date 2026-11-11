@@ -1,6 +1,7 @@
 //! Decline guaranteed capacity failures before decoding old placements or
 //! scanning unchanged inputs. This lower bound never accepts a patch.
 use bald_elf_replace_image::Image;
+use bald_elf_replace_kept::Kept;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_state::State;
 use bald_elf_types::{SHF_EXECINSTR, SHF_TLS, SHF_WRITE, STB_LOCAL};
@@ -28,8 +29,14 @@ pub(super) fn supports(data: &[u8]) -> Result<(), String> {
     }
     Ok(())
 }
-pub(super) fn check(image: &[u8], state: Option<&State>, changes: &ForeignChanges, gc: bool) -> Result<(), String> {
-    let image = Image::parse(image)?;
+pub(super) fn check(
+    image: &[u8],
+    state: Option<&State>,
+    changes: &ForeignChanges,
+    (gc, kept): (bool, Option<&std::sync::Arc<Kept>>),
+) -> Result<(), String> {
+    let mut image = Image::parse(image)?;
+    image.kept = kept.cloned();
     // Said before any input is read: on a large image that reading is
     // most of a full link.
     bald_elf_replace::collectable(&image, gc)?;

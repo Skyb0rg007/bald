@@ -121,7 +121,12 @@ pub fn collectable(image: &Image<'_>, gc: bool) -> Result<(), String> {
                 && (name[0].is_ascii_alphabetic() || name[0] == b'_')
                 && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_'))
     };
-    if gc && image.elf.sections.iter().enumerate().any(table) {
+    // A table's member is live by what refers to it, and an edit may take
+    // the last reference away: the link's record of what kept each says
+    // whether this one can.
+    let known =
+        |section: &bald_elf_replace_elf::Section| image.kept.as_ref().is_some_and(|kept| kept.covers(section.addr));
+    if gc && image.elf.sections.iter().enumerate().any(|(i, section)| table((i, section)) && !known(section)) {
         return Err("GC table membership requires a full liveness pass".into());
     }
     Ok(())

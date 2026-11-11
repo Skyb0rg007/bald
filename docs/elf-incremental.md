@@ -100,11 +100,30 @@ the sections links in full.
 
 Re-placement requires a complete global symbol table: links using
 `--retain-symbols-file` fall back to a full link when in-place patching fails.
-GC images containing link-order sections or allocated identifier-named tables
-also require a full link at that point. The cache does not retain root provenance
-for unchanged contributions, so re-placement cannot safely preserve table
-membership when an edit removes the last reference, even transitively. Ordinary
-GC code and data images retain the re-placement path.
+
+A link that collects unused sections (`--gc-sections`) keeps a member of a
+table (a link-order section, or an allocated one named by an identifier,
+which the program walks from `__start_` to `__stop_`) only while something
+live refers to it, and an edit can take the last reference away, through
+any number of other objects: a full link would then leave the member out,
+and a patch that left it in would have a table a full link does not. A
+patch does not collect again. Instead the full link's collection notes
+what first marked each section it kept, and the link records beside the
+cache (`<cache>.elf-kept`, tied to its generation) one chain of
+references from a root to each member of each table the image has: the
+addresses of the sections on the chains, and the objects on one by a
+section with no address of its own. While no object on a chain changes,
+each chain holds, and every member stays as a full link would keep it;
+so a patch that lays out an object on a chain links in full, as does one
+that would add a member (an object laid out again with a link-order
+section, or an identifier-named one that is not where it was). A member
+an edit brings to life is in an object the image had nothing of, or a
+section it lacked, which the patch must lay out and so finds. Chrome's
+three tables are kept by some hundred sections of its 17,000 objects.
+Where a chain passes through something whose keeper the collection does
+not note (GNU ld's `-z start-stop-gc` reference counts, a section kept for
+another's metadata), the link leaves no record and every patch of the
+image that is not in place links in full.
 
 ## Room to grow
 

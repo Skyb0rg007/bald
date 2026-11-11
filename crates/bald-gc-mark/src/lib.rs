@@ -10,7 +10,7 @@ use bald_gc_unwind::{
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId, SymbolId};
 use bald_parallel_write::prefetch_read;
-use bald_resolve_types::{Definition, Resolution};
+use bald_resolve_types::{Definition, GcParents, Resolution};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 /// Mark state carried across the staged (resolve-overlapped) gc:
@@ -179,14 +179,14 @@ fn prepare_gc<'link, 'd, F>(
     files: &[FileRef<'link>],
     pre: GcPre<'link>,
     keys: usize,
-    (lld, replacing, relocatable): (bool, bool, bool),
+    (lld, replacing, relocatable, record): (bool, bool, bool, bool),
     key_of: F,
     discarded: &[Option<Vec<bool>>],
 ) -> GcEarly<'link>
 where
     F: Fn(FileId, SymbolId) -> Option<(usize, &'d Definition)> + Sync,
 {
-    let live = Live::new(files);
+    let live = Live::recording(files, record);
     let mut worklist = Vec::new();
     let cache = TargetCache::new(keys);
     // DENSE packed table (one slot per referenced global, in bit order —
@@ -250,8 +250,9 @@ where
                     bald_gc_pre::dense_idx(pre.referenced[file.index()], pre.rank[file.index()], symbol.index());
                 targets[file.index()].get(index as usize).and_then(|target| target.section())
             };
+            // Any file that names it keeps it: the first is one that does.
             if let Some(section) = section
-                && live.mark(section)
+                && live.mark_for(section, file.index())
             {
                 worklist.push(section);
             }
@@ -303,7 +304,7 @@ where
         if !partial_array && !bald_section_class::keeps_pin(name, header, lld, replacing) {
             continue;
         }
-        if live.mark(section) {
+        if live.mark_root(section) {
             worklist.push(section);
         }
     }
@@ -324,7 +325,7 @@ pub fn gc_early<'link>(
     mid: &bald_resolve_shards::ResolveMid<'link>,
     pre: GcPre<'link>,
     entry: &[u8],
-    policy: (bool, bool, bool),
+    policy: (bool, bool, bool, bool),
     discarded: &[Option<Vec<bool>>],
 ) -> GcEarly<'link> {
     let mut shard_base = Vec::with_capacity(mid.shard_out.len());
@@ -349,7 +350,7 @@ pub fn gc_early<'link>(
     );
     if let Some(&Definition::Section(r)) = mid.lookup_def(entry)
         && let Some(x) = files[r.file.index()].sym_real_section(r.sym.index())
-        && early.live.mark(InputSectionId::new(r.file, x))
+        && early.live.mark_root(InputSectionId::new(r.file, x))
     {
         early.worklist.push(InputSectionId::new(r.file, x));
     }
@@ -372,7 +373,7 @@ fn expand_pre(graph: GcGraphView<'_, '_>, live: &Live, section: InputSectionId, 
             // Direct edges are section indices in the file being walked.
             GcEdgeTarget::Local(section) => InputSectionId::new(file, section),
         };
-        if live.mark(t) {
+        if live.mark_from(t, section) {
             out.push(t);
         }
     }
@@ -380,7 +381,7 @@ fn expand_pre(graph: GcGraphView<'_, '_>, live: &Live, section: InputSectionId, 
         && next != u32::MAX
     {
         let t = InputSectionId::new(file, SectionId::from_u32(next));
-        if live.mark(t) {
+        if live.mark_from(t, section) {
             out.push(t);
         }
     }
@@ -451,7 +452,7 @@ fn fde_fixpoint(graph: GcGraphView<'_, '_>, live: &Live, fdes: &ArmedFdes, workl
             let (found, changed) = expand_live_dependents(
                 group,
                 |func| live.get(func),
-                |target| live.mark(target),
+                |source, target| live.mark_from(target, source),
                 |target, out| expand_pre(graph, live, target, out),
             );
             activated = changed;
@@ -460,7 +461,8 @@ fn fde_fixpoint(graph: GcGraphView<'_, '_>, live: &Live, fdes: &ArmedFdes, workl
             fdes.groups
                 .par_iter()
                 .flat_map_iter(|group| {
-                    live_dependents(group, |func| live.get(func)).filter(|&target| live.mark(target))
+                    let marked = |&(source, target): &(InputSectionId, InputSectionId)| live.mark_from(target, source);
+                    live_dependents(group, |func| live.get(func)).filter(marked).map(|(_, target)| target)
                 })
                 .collect()
         };
@@ -478,7 +480,8 @@ pub fn gc_drain(early: &mut GcEarly<'_>, files: &[FileRef<'_>]) {
     let pre: &GcPre = pre;
     let graph = GcGraphView::new(pre, targets, rings, files);
     let (armed, ()) = rayon::join(|| arm(pre, targets, files, *lld), || drain_pre(graph, live, worklist));
-    worklist.extend(armed.roots.iter().copied().filter(|&root| live.mark(root)));
+    let kept = |&(file, root): &(FileId, InputSectionId)| live.mark_for(root, file.index()).then_some(root);
+    worklist.extend(armed.roots.iter().filter_map(kept));
     *fdes = armed;
     fde_fixpoint(graph, live, fdes, worklist);
 }
@@ -533,12 +536,12 @@ pub fn collect_after_resolve<'link>(
     storage: &'link LinkStorage,
     pre: GcPre<'link>,
     inputs: GcInputs<'_, 'link>,
-    lld: bool,
-) {
+    (lld, record): (bool, bool),
+) -> Option<Box<GcParents>> {
     if lld && !inputs.resolution.rejected_symbols.is_empty() {
-        collect_resolved::<true>(storage, pre, inputs, lld)
+        collect_resolved::<true>(storage, pre, inputs, (lld, record))
     } else {
-        collect_resolved::<false>(storage, pre, inputs, lld)
+        collect_resolved::<false>(storage, pre, inputs, (lld, record))
     }
 }
 
@@ -546,8 +549,8 @@ fn collect_resolved<'link, const CONDITIONAL: bool>(
     storage: &'link LinkStorage,
     pre: GcPre<'link>,
     inputs: GcInputs<'_, 'link>,
-    lld: bool,
-) {
+    (lld, record): (bool, bool),
+) -> Option<Box<GcParents>> {
     let files = inputs.files;
     let resolution = inputs.resolution;
     let keys = resolution.globals.len();
@@ -557,7 +560,7 @@ fn collect_resolved<'link, const CONDITIONAL: bool>(
         files,
         pre,
         keys,
-        (lld, replacing, inputs.relocatable),
+        (lld, replacing, inputs.relocatable, record),
         |file, symbol| {
             let obj = &files[file.index()];
             let global = symbol.index().checked_sub(obj.first_global)?;
@@ -581,7 +584,7 @@ fn collect_resolved<'link, const CONDITIONAL: bool>(
 /// an entry defined via alias), re-drain — monotone marking makes the late
 /// application converge to the same fixpoint — and sweep dead sections
 /// into the discard masks.
-pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) {
+pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> Option<Box<GcParents>> {
     let GcInputs {
         lld,
         relocatable,
@@ -717,7 +720,7 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) {
         changed = true;
     }
     for section in late_roots {
-        if live.mark(section) {
+        if live.mark_root(section) {
             worklist.push(section);
             changed = true;
         }
@@ -750,4 +753,5 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) {
         bald_gc_state::script_frames::sweep(&live, files, discarded);
     }
     bald_gc_state::sweep_link_order(files, discarded);
+    live.into_parents().map(Box::new)
 }

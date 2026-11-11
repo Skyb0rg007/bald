@@ -15,6 +15,7 @@ use bald_input_cache_format::Loaded;
 use bald_input_cache_patch::PatchCandidate;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Arc;
 
 /// The changed objects, and the members found unchanged with their hashes.
 pub type Found<'a> = (Vec<Input<'a>>, Vec<(String, u64)>);
@@ -287,6 +288,16 @@ pub fn from_cache(
             },
         );
     }
+    // An object on a chain that keeps a table's member may, changed, keep
+    // it no longer: a full link finds out.
+    if let Some(kept) = image.kept.as_deref().filter(|_| unchanged.is_none()) {
+        let on_chain = |&(start, size): &(u64, u64)| kept.holds(start, size);
+        let placed = old.ranges.iter().map(|&(start, size, _)| (start, size));
+        if owner.is_some_and(|owner| kept.owns(owner)) || placed.chain(old.held.iter().copied()).any(|at| on_chain(&at))
+        {
+            return Err("a changed object keeps a table's member in the image".into());
+        }
+    }
     Ok(old)
 }
 
@@ -340,15 +351,19 @@ fn removed(
         }
         gone.push((unit, from_cache(loaded, image, state, key, None, bald_elf_replace_object::empty())?));
     }
-    Ok(gone
-        .into_iter()
-        .map(|(key, old)| Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old) })
-        .collect())
+    let input =
+        |(key, old)| Ok(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old, image)? });
+    gone.into_iter().map(input).collect()
 }
 
 /// `old` for an object that changed: it is laid out again in full.
-fn changed(old: Old) -> Old {
-    Old { present: None, ..old }
+/// One patches added sections to may keep a table's member, which the
+/// link's record tells by where the object was.
+fn changed(old: Old, image: &Image<'_>) -> Result<Old, String> {
+    if image.kept.is_some() && old.present.is_some() {
+        return Err("an object placed in part changes in an image with tables".into());
+    }
+    Ok(Old { present: None, ..old })
 }
 
 fn candidate(input: &ChangedInput) -> PatchCandidate<'_> {
@@ -370,13 +385,18 @@ fn candidate(input: &ChangedInput) -> PatchCandidate<'_> {
 /// archive members found to hold what the image has, with their hashes.
 pub fn changed_objects<'a>(
     loaded: &Loaded<'_>,
-    (data, folds): (&[u8], Option<&std::sync::Arc<bald_elf_replace_folds::Folds>>),
+    (data, folds, kept): (
+        &[u8],
+        Option<&Arc<bald_elf_replace_folds::Folds>>,
+        Option<&Arc<bald_elf_replace_kept::Kept>>,
+    ),
     state: Option<&State>,
     changes: &'a ForeignChanges,
     remembered: &[(String, u64)],
 ) -> Result<Found<'a>, String> {
     let mut image = Image::parse(data)?;
     image.folds = folds.cloned();
+    image.kept = kept.cloned();
     let mut found = Vec::new();
     let imports = image.import_names();
     let known: FxHashMap<&str, u64> =
@@ -397,7 +417,7 @@ pub fn changed_objects<'a>(
             Some(old) => old,
             None => from_cache(loaded, &image, state, path, None, bald_elf_replace_object::empty())?,
         };
-        found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old) });
+        found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old, &image)? });
     }
     // All rebuilt archives share the same cache index. Recover renamed member
     // keys in one pass, rather than rescanning every path for each archive.
@@ -407,7 +427,7 @@ pub fn changed_objects<'a>(
         if !bytes.starts_with(b"!<arch>\n") {
             let key = stable(&input.cache_path);
             let old = match state.and_then(|s| from_state(s, &key)) {
-                Some(old) => changed(old),
+                Some(old) => changed(old, &image)?,
                 None if added.contains(&input.cache_path) => Old::default(),
                 None => from_cache(loaded, &image, state, &input.cache_path, None, bytes)?,
             };
@@ -493,7 +513,9 @@ pub fn changed_objects<'a>(
         }
         for (key, digest, member, origin) in changes {
             let old = match origin {
-                Origin::Placed(key) => changed(from_state(state.ok_or("no state")?, &key).ok_or("no state record")?),
+                Origin::Placed(key) => {
+                    changed(from_state(state.ok_or("no state")?, &key).ok_or("no state record")?, &image)?
+                }
                 Origin::Recorded(key) => from_cache(loaded, &image, state, &key, None, member)?,
             };
             found.push(Input { key, hash: digest, data: member, old });

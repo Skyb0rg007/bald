@@ -233,7 +233,11 @@ pub fn run(
     // patch reads it before it writes anything.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the output cannot be mapped")?;
     let image: &[u8] = &map;
-    capacity::check(image, state.as_ref(), &attempt.changes, attempt.gc)?;
+    // What kept each member of the image's tables, if its link collected
+    // unused sections.
+    let kept = bald_elf_replace_kept::Kept::read(cache_path, &loaded.generation).filter(|_| attempt.gc);
+    let kept = kept.map(std::sync::Arc::new);
+    capacity::check(image, state.as_ref(), &attempt.changes, (attempt.gc, kept.as_ref()))?;
     // What identical code folding put where, which the image does not show.
     let folds = if attempt.icf {
         bald_elf_replace_folds::Folds::read(cache_path, &loaded.generation)?.map(std::sync::Arc::new)
@@ -258,7 +262,7 @@ pub fn run(
     )?;
     let (inputs, verified) = bald_elf_replace_old::changed_objects(
         loaded,
-        (image, folds.as_ref()),
+        (image, folds.as_ref(), kept.as_ref()),
         state.as_ref(),
         &attempt.changes,
         &remembered,
@@ -313,6 +317,7 @@ pub fn run(
     }
     let mut parsed = bald_elf_replace_image::Image::parse(image)?;
     parsed.folds = folds;
+    parsed.kept = kept;
     let moved =
         |name: &bald_elf_replace_state::Name| (name.body != name.address).then(|| (name.name.clone(), name.address));
     parsed.pinned =

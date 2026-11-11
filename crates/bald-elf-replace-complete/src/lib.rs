@@ -441,11 +441,12 @@ pub fn transitions<'s>(
         // Nor is it a name the image has in any form (a hidden definition
         // is a local there).
         let symbols = image.elf.symbols(table).ok_or("the image symbols are unreadable")?;
-        for symbol in &symbols {
-            if let Some(name) = image.elf.symbol_name(table, *symbol) {
-                unbound.remove(name);
-            }
-        }
+        // A large image names millions: 130 ms of a patch on one thread.
+        let elf = &image.elf;
+        let has =
+            |symbol: &bald_elf_replace_elf::Symbol| elf.symbol_name(table, *symbol).filter(|n| unbound.contains(n));
+        let named: FxHashSet<&[u8]> = symbols.par_iter().filter_map(has).collect();
+        unbound.retain(|name| !named.contains(name));
         if !unbound.is_empty() && weak::published(image, table, &symbols, changed, &unbound)? {
             let weak = |name: &[u8]| NewImport {
                 name: name.to_vec(),

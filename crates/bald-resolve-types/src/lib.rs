@@ -528,6 +528,8 @@ pub struct Resolution<'link> {
     pub discarded_dynamic_sizes: FxHashMap<GlobalId, u64>,
     /// LLD archive exclusion localizes symbols without changing their ELF visibility.
     pub excluded_visibility: Option<Box<Vec<(GlobalId, u8)>>>,
+    /// What first marked each live section, where the collection kept it.
+    pub gc_parents: Option<Box<GcParents>>,
     pub undefined_assigned: Vec<GlobalId>,
     /// Explicit output section identities for exported script assignments. Absent on ordinary links.
     pub script_sections: Option<Box<FxHashMap<GlobalId, u32>>>,
@@ -906,6 +908,22 @@ pub struct WrappedOccurrence<'link> {
 }
 
 const _: [(); size_of::<WrappedOccurrence<'static>>()] = [(); size_of::<(u32, &'static [u8], u64, u64)>()];
+
+/// What first marked each section a garbage collection kept: a chain of
+/// them from a section ends at a root, and is one reason it is live.
+pub struct GcParents {
+    /// Each file's first section's index in `words`, and their count.
+    pub base: Vec<u32>,
+    /// `UNKNOWN`, `ROOT`, `SECTION` plus a section's index in `words`, or
+    /// `FILE` with the index of a file that keeps the section by itself.
+    pub words: Vec<u32>,
+}
+impl GcParents {
+    pub const UNKNOWN: u32 = 0;
+    pub const ROOT: u32 = 1;
+    pub const SECTION: u32 = 2;
+    pub const FILE: u32 = 1 << 31;
+}
 
 /// Canonical section identity shared by resolution and final bound metadata.
 #[inline]

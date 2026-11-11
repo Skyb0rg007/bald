@@ -55,6 +55,9 @@ pub struct Image<'a> {
     imported: OnceLock<FxHashSet<&'a [u8]>>,
     /// What the image's link folded, if it folded identical sections.
     pub folds: Option<std::sync::Arc<bald_elf_replace_folds::Folds>>,
+    /// What keeps the image's tables as they are, if its link collected
+    /// unused sections and knew.
+    pub kept: Option<std::sync::Arc<bald_elf_replace_kept::Kept>>,
     /// The current x86 input population remerged to these same properties.
     pub properties_verified: bool,
     /// What `localized` said of each name asked about.
@@ -164,6 +167,7 @@ impl<'a> Image<'a> {
             pinned: FxHashMap::default(),
             imported: OnceLock::new(),
             folds: None,
+            kept: None,
             properties_verified: false,
             asked: std::sync::Mutex::default(),
         })

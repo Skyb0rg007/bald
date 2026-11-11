@@ -20,7 +20,8 @@ pub struct ArmedFdeGroup {
 #[derive(Default)]
 pub struct ArmedFdes {
     pub groups: Vec<ArmedFdeGroup>,
-    pub roots: Vec<InputSectionId>,
+    /// Each with the file whose unwind records keep it.
+    pub roots: Vec<(FileId, InputSectionId)>,
 }
 
 pub fn arm_fdes<F>(pre: &GcPre, files: &[FileRef], target_of: &F, lld: bool) -> ArmedFdes
@@ -61,7 +62,7 @@ where
             out.fdes.push(Fde { func, lsda_start: start as u32, lsda_len: (out.lsdas.len() - start) as u32 });
         }
         if !group_roots.is_empty() {
-            roots.lock().unwrap().extend(group_roots);
+            roots.lock().unwrap().extend(group_roots.into_iter().map(|section| (file, section)));
         }
         out
     };
@@ -131,13 +132,14 @@ fn link_order_group(fi: usize, obj: FileRef<'_>) -> Option<ArmedFdeGroup> {
 }
 
 /// Conditional dependents of live functions; dead sources need no LSDA walk.
+/// Each with the live section it depends on.
 pub fn live_dependents<'a>(
     group: &'a ArmedFdeGroup,
     live: impl Fn(InputSectionId) -> bool + 'a,
-) -> impl Iterator<Item = InputSectionId> + 'a {
+) -> impl Iterator<Item = (InputSectionId, InputSectionId)> + 'a {
     group.fdes.iter().filter(move |fde| live(fde.func)).flat_map(move |fde| {
         let start = fde.lsda_start as usize;
-        group.lsdas[start..start + fde.lsda_len as usize].iter().copied()
+        group.lsdas[start..start + fde.lsda_len as usize].iter().map(move |&dependent| (fde.func, dependent))
     })
 }
 
@@ -146,13 +148,13 @@ pub fn live_dependents<'a>(
 pub fn expand_live_dependents(
     group: &ArmedFdeGroup,
     live: impl Fn(InputSectionId) -> bool,
-    mark: impl Fn(InputSectionId) -> bool,
+    mark: impl Fn(InputSectionId, InputSectionId) -> bool,
     mut expand: impl FnMut(InputSectionId, &mut Vec<InputSectionId>),
 ) -> (Vec<InputSectionId>, bool) {
     let mut found = Vec::new();
     let mut changed = false;
-    for target in live_dependents(group, live) {
-        if mark(target) {
+    for (source, target) in live_dependents(group, live) {
+        if mark(source, target) {
             changed = true;
             expand(target, &mut found);
         }
