@@ -1,9 +1,10 @@
 //! What each symbol a changed object's live relocations use resolves to,
 //! with the stubs and GOT slots imports and unrelaxable loads need.
-use crate::{Areas, Options, Plan, Slot};
+mod bounds;
 use bald_elf_replace_elf::Symbol;
 use bald_elf_replace_image::{Image, Import};
 use bald_elf_replace_object::Object;
+use bald_elf_replace_plan::{Areas, Old, Options, Plan, Slot};
 use bald_elf_replace_reloc::{Context, Target, needs_got};
 use bald_elf_types::{
     R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHN_ABS, SHN_COMMON, SHN_UNDEF, STB_LOCAL, STB_WEAK, STT_GNU_IFUNC,
@@ -12,13 +13,13 @@ use bald_elf_types::{
 use rustc_hash::FxHashMap;
 pub fn resolve(
     image: &Image<'_>,
-    objects: &[(&Object<'_>, &crate::Old)],
-    image_globals: &FxHashMap<Vec<u8>, Symbol>,
-    imports: &FxHashMap<Vec<u8>, Import>,
+    objects: &[(&Object<'_>, &Old)],
     areas: &mut Areas,
     options: &Options,
     plan: &mut Plan,
 ) -> Result<(), String> {
+    let (image_globals, imports) = (std::mem::take(&mut plan.globals), std::mem::take(&mut plan.imports));
+    let (image_globals, imports) = (&image_globals, &imports);
     let context =
         Context { pie: options.pie, relax: options.relax, lld: options.lld, tls_end: image.tls.map(|tls| tls.end) };
     // Shared across objects: one stub and one slot per import or name.
@@ -42,7 +43,7 @@ pub fn resolve(
                     continue;
                 }
                 let target = symbol_target(k, index, objects, plan, image_globals, imports, &|| {
-                    *escaped_data.get_or_init(|| crate::bounds::escaped(image, objects, plan))
+                    *escaped_data.get_or_init(|| bounds::escaped(image, objects, plan))
                 })?;
                 *targets.get_mut(index).ok_or("a relocation names no symbol")? = Some(target);
             }
@@ -144,7 +145,7 @@ fn slot_for(
 fn symbol_target(
     k: usize,
     index: usize,
-    objects: &[(&Object<'_>, &crate::Old)],
+    objects: &[(&Object<'_>, &Old)],
     plan: &Plan,
     image_globals: &FxHashMap<Vec<u8>, Symbol>,
     imports: &FxHashMap<Vec<u8>, Import>,
@@ -183,7 +184,7 @@ fn symbol_target(
         }
     }
     if let Some(global) = image_globals.get(name) {
-        if crate::bounds::data_bound(name) && escaped_data() {
+        if bounds::data_bound(name) && escaped_data() {
             return Err(format!(
                 "{} cannot describe re-placed data outside the original data/BSS ranges",
                 String::from_utf8_lossy(name)

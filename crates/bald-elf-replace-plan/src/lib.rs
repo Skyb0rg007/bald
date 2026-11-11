@@ -1,6 +1,4 @@
 //! Re-placed objects' section locations and symbols (`docs/elf-incremental.md`).
-mod bounds;
-mod resolve;
 use bald_elf_replace_eh::Selected;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
@@ -170,6 +168,10 @@ pub struct Plan {
     /// with the address and room it had. Whatever refers to one must be
     /// laid out again.
     pub moved: Vec<(Vec<u8>, u64, u64)>,
+    /// What the names the objects mention are in the image, for
+    /// `bald_elf_replace_resolve`, which takes them.
+    pub globals: FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
+    pub imports: FxHashMap<Vec<u8>, bald_elf_replace_image::Import>,
 }
 /// Lay out `objects` (each with where it is now) in `areas`.
 pub fn plan(
@@ -314,6 +316,8 @@ pub fn plan(
         freed: Vec::new(),
         defined: Vec::new(),
         moved: Vec::new(),
+        globals: FxHashMap::default(),
+        imports: FxHashMap::default(),
     };
     let mut definitions = Vec::with_capacity(objects.len());
     let mut claimed = FxHashSet::default();
@@ -336,7 +340,6 @@ pub fn plan(
         let laid = lay_out((object, old), &pinned, definitions, live, eh, areas, &mut plan, &mut reused, image)?;
         plan.objects.push(laid);
     }
-    resolve::resolve(image, objects, &image_globals, &imports, areas, options, &mut plan)?;
     plan.shared_ownership = plan
         .defined
         .iter()
@@ -350,6 +353,7 @@ pub fn plan(
             }
         }
     }
+    (plan.globals, plan.imports) = (image_globals, imports);
     Ok(plan)
 }
 /// Every global name the objects define or use.
@@ -367,10 +371,13 @@ fn names_of<'a>(objects: &[(&Object<'a>, &Old)]) -> FxHashSet<&'a [u8]> {
     }
     names
 }
-/// Pinned section names and provided globals (section, value, function).
+/// A provided global: its section, value, whether it is a function and
+/// whether weak, and its size.
+type Provided = (usize, u64, (bool, bool), u64);
+/// Pinned section names and provided globals.
 struct Definitions {
     pinned_in: Vec<Vec<(u64, Pinned)>>,
-    defined: FxHashMap<Vec<u8>, (usize, u64, (bool, bool), u64)>,
+    defined: FxHashMap<Vec<u8>, Provided>,
 }
 type ImageNames<'m> = (
     &'m FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,

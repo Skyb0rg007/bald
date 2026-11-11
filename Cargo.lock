@@ -2761,6 +2761,7 @@ dependencies = [
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
+ "bald-elf-replace-resolve",
  "bald-elf-replace-state",
  "bald-elf-replace-symtab",
  "bald-elf-replace-tls",
@@ -3015,7 +3016,6 @@ dependencies = [
  "bald-elf-replace-reloc",
  "bald-elf-replace-spans",
  "bald-elf-replace-tls",
- "bald-elf-reserved-symbols",
  "bald-elf-types",
  "rustc-hash",
 ]
@@ -3076,6 +3076,20 @@ dependencies = [
  "bald-elf-types",
  "bald-reloc-scan",
  "bald-x86-got-relax",
+]
+
+[[package]]
+name = "bald-elf-replace-resolve"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-object",
+ "bald-elf-replace-plan",
+ "bald-elf-replace-reloc",
+ "bald-elf-reserved-symbols",
+ "bald-elf-types",
+ "rustc-hash",
 ]
 
 [[package]]

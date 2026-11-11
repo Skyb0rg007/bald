@@ -158,7 +158,8 @@ pub fn patch(
         lld: options.lld,
         unused: options.unused.clone(),
     };
-    let plan = bald_elf_replace_plan::plan(image, &objects, &mut areas, &options)?;
+    let mut plan = bald_elf_replace_plan::plan(image, &objects, &mut areas, &options)?;
+    bald_elf_replace_resolve::resolve(image, &objects, &mut areas, &options, &mut plan)?;
     let mut moves: Vec<Vec<u8>> = plan.moved.iter().map(|(name, ..)| name.clone()).collect();
     moves.retain(|name| !movable.contains(name));
     if !moves.is_empty() {
