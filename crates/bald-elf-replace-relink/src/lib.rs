@@ -244,7 +244,8 @@ pub fn run(
         state.as_ref(),
         cache.name_hash_keys().ok_or("no cache name keys")?,
         context,
-    );
+    )
+    .of_image(image);
     let tables = std::cell::OnceCell::new();
     bald_elf_replace_demand::preflight(
         state.as_ref(),
