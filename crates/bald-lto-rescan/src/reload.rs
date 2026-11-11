@@ -34,13 +34,14 @@ pub fn preserve<'link: 'names, 'names>(
     if !inputs.iter().enumerate().any(|(index, input)| positions[index] > first && matches!(input, RawInput::Dso(_))) {
         return;
     }
-    let defined: FxHashSet<_> = claimed
-        .iter()
-        .flat_map(|file| &file.symbols)
-        .filter(|symbol| matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON))
-        .map(|symbol| symbol.name.as_slice())
-        .collect();
-    let commons: Vec<_> = native.common_definitions().filter(|name| !defined.contains(name)).collect();
+    let mut commons: FxHashSet<_> = native.common_definitions().collect();
+    if !commons.is_empty() {
+        for symbol in claimed.iter().flat_map(|file| &file.symbols) {
+            if matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) {
+                commons.remove(symbol.name.as_slice());
+            }
+        }
+    }
     let settled: FxHashSet<_> = native.common_bindings.iter().map(|binding| binding.name.clone()).collect();
     let mut bound = settled;
     let mut needed = FxHashSet::default();
@@ -77,11 +78,11 @@ pub fn preserve<'link: 'names, 'names>(
     for &name in references {
         if let Some((index, library)) = inputs.iter().enumerate().find_map(|(index, input)| {
             let RawInput::Dso(dso) = input else { return None };
-            dso.definition(name).map(|_| (index, dso.name.clone()))
+            dso.definition(name).map(|_| (index, dso))
         }) && duplicate.contains(&index)
             && !native.defines(name, false)
         {
-            facts.get_or_insert_with(Default::default).reload_undefined.push((name.to_vec(), library));
+            facts.get_or_insert_with(Default::default).reload_undefined.push((name.to_vec(), library.name.clone()));
         }
     }
 }
