@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-elf-replace-tls = { path = "../bald-elf-replace-tls" }
+bald-elf-replace-symtab = { path = "../bald-elf-replace-symtab" }
 bald-elf-replace-dynsym = { path = "../bald-elf-replace-dynsym" }
 bald-elf-replace-headers = { path = "../bald-elf-replace-headers" }
 bald-elf-types = { path = "../bald-elf-types" }

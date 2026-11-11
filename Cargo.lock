@@ -2761,6 +2761,7 @@ dependencies = [
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
  "bald-elf-replace-state",
+ "bald-elf-replace-symtab",
  "bald-elf-replace-tls",
  "bald-elf-types",
  "rustc-hash",
@@ -3015,6 +3016,7 @@ dependencies = [
  "bald-elf-replace-old",
  "bald-elf-replace-plan",
  "bald-elf-replace-state",
+ "bald-elf-replace-symtab",
  "bald-elf-types",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
@@ -3054,6 +3056,21 @@ version = "1.0.0"
 [[package]]
 name = "bald-elf-replace-state"
 version = "1.0.0"
+
+[[package]]
+name = "bald-elf-replace-symtab"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-dynsym",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-headers",
+ "bald-elf-replace-image",
+ "bald-elf-replace-object",
+ "bald-elf-replace-plan",
+ "bald-elf-replace-state",
+ "bald-elf-types",
+ "rustc-hash",
+]
 
 [[package]]
 name = "bald-elf-replace-tls"

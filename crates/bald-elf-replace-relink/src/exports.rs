@@ -1,8 +1,8 @@
 //! A link that exports by policy (`--export-dynamic`, a dynamic list): the
 //! names a patch's objects newly define that the image would export.
 use bald_elf_replace::Changed;
-use bald_elf_replace::symtab::Hidden;
 use bald_elf_replace_image::Image;
+use bald_elf_replace_symtab::Hidden;
 use bald_elf_types::{STB_LOCAL, STT_FUNC};
 
 enum Names {

@@ -20,6 +20,7 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-elf-archive-units = { path = "../bald-elf-archive-units" }
 bald-elf-replace = { path = "../bald-elf-replace" }
+bald-elf-replace-symtab = { path = "../bald-elf-replace-symtab" }
 bald-elf-replace-churn = { path = "../bald-elf-replace-churn" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
