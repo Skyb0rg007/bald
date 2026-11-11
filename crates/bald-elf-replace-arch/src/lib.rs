@@ -215,6 +215,12 @@ impl Machine {
         self == Machine::Riscv64
     }
 
+    /// Whether a relocation may name no symbol and read no address: RISC-V
+    /// marks alignment padding with one.
+    pub fn marks_padding(self) -> bool {
+        self == Machine::Riscv64
+    }
+
     /// Whether a moved function's own object calls its body, not the jump
     /// at its old address: where that jump may change a register.
     pub fn calls_bodies(self) -> bool {

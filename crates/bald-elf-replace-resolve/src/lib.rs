@@ -66,7 +66,7 @@ pub fn resolve(
                 }
                 // RISC-V marks padding with a relocation that names no
                 // symbol: it reads no address.
-                if index == 0 && machine.calls_bodies() {
+                if index == 0 && machine.marks_padding() {
                     targets[0] = Some(Target { absolute: true, ..Target::default() });
                     continue;
                 }
