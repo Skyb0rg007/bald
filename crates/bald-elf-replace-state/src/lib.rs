@@ -50,6 +50,9 @@ pub struct Name {
     pub room: u64,
     pub function: bool,
     pub weak: bool,
+    /// Where `.symtab` names it: the body of a function a patch moved,
+    /// whose `address` then holds a jump there.
+    pub body: u64,
 }
 
 /// An object a patch re-placed.
@@ -157,7 +160,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x0f";
+const MAGIC: &[u8; 8] = b"BALDERP\x10";
 
 struct Writer(Vec<u8>);
 
@@ -289,6 +292,7 @@ impl State {
                 w.u64(name.address);
                 w.u64(name.room);
                 w.u64(u64::from(name.function) | u64::from(name.weak) << 1);
+                w.u64(name.body);
             }
             w.u64(object.undefined.len() as u64);
             for name in &object.undefined {
@@ -369,7 +373,8 @@ impl State {
             }
             for _ in 0..r.count()? {
                 let (name, address, room, kind) = (r.bytes()?.to_vec(), r.u64()?, r.u64()?, r.u64()?);
-                object.names.push(Name { name, address, room, function: kind & 1 != 0, weak: kind & 2 != 0 });
+                let (function, weak, body) = (kind & 1 != 0, kind & 2 != 0, r.u64()?);
+                object.names.push(Name { name, address, room, function, weak, body });
             }
             for _ in 0..r.count()? {
                 object.undefined.push(r.bytes()?.to_vec());
@@ -472,7 +477,14 @@ mod tests {
                 ranges: vec![(0x1000, 16, true)],
                 tls: vec![(0x8000, 4)],
                 locals: vec![b"old_helper".to_vec()],
-                names: vec![Name { name: b"f".to_vec(), address: 0x1000, room: 16, function: true, weak: true }],
+                names: vec![Name {
+                    name: b"f".to_vec(),
+                    address: 0x1000,
+                    room: 16,
+                    function: true,
+                    weak: true,
+                    body: 0x9000,
+                }],
                 undefined: vec![b"archive_function".to_vec()],
                 debug: vec![(b".debug_info".to_vec(), 6, 7)],
                 present: Some(vec![(3, 0x9000)]),

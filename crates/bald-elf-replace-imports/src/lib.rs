@@ -262,7 +262,10 @@ impl Visibility {
                 freed.insert(name.to_vec());
             }
         }
-        // A name the image does not hold at that visibility was undefined.
+        // A name the image does not hold at that visibility was undefined,
+        // or is one a GNU link wrote local with its visibility cleared:
+        // `kept` asks the other objects whether they hide it still.
+        wanted.retain(|&(_, _, _, visibility)| !matches!(visibility, 1 | 2));
         let dsos = shelf.dsos(&freed)?;
         if !wanted.is_empty() || !dsos.undefined.is_empty() || !dsos.defined.is_empty() {
             return Err(refused());
@@ -283,24 +286,38 @@ impl Visibility {
         shelf: &'s Shelf<'_, '_, '_>,
         tables: &OnceCell<Tables<'s>>,
     ) -> Result<(), String> {
-        let Some(table) = image.symtab.filter(|_| !self.lost.is_empty()) else {
+        // A hidden reference that went counts too, unless the image shows
+        // the name's visibility and `prove` has dealt with it.
+        let mut referred: FxHashSet<(u64, u64, u32)> =
+            self.dropped.iter().filter(|d| matches!(d.3, 1 | 2)).map(|&(h, c, len, _)| (h, c, len)).collect();
+        let Some(table) = image.symtab.filter(|_| !self.lost.is_empty() || !referred.is_empty()) else {
             return Ok(());
         };
-        let lengths: FxHashSet<usize> = self.lost.iter().map(|&(_, _, len)| len as usize).collect();
-        let wanted: FxHashSet<_> = self.lost.iter().copied().collect();
+        let hashes = |name: &[u8]| {
+            (bald_input_name::name_bytes_hash(name), bald_input_name::name_confirm(keys, name), name.len() as u32)
+        };
+        let lengths: FxHashSet<usize> = self.lost.iter().chain(&referred).map(|&(_, _, len)| len as usize).collect();
+        for &(name, symbol) in image.named_globals() {
+            if symbol.visibility() != 0 && lengths.contains(&name.len()) {
+                referred.remove(&hashes(name));
+            }
+        }
+        let wanted: FxHashSet<_> = self.lost.iter().chain(&referred).copied().collect();
         let mut names: FxHashSet<Vec<u8>> = FxHashSet::default();
+        // The names a reference hid: each must be hidden still.
+        let mut needed: FxHashSet<Vec<u8>> = FxHashSet::default();
         for symbol in image.symbols().ok_or("the image symbols are unreadable")? {
             let name = image.elf.symbol_name(table, *symbol).unwrap_or_default();
-            if symbol.shndx != u32::from(SHN_UNDEF)
-                && lengths.contains(&name.len())
-                && wanted.contains(&(
-                    bald_input_name::name_bytes_hash(name),
-                    bald_input_name::name_confirm(keys, name),
-                    name.len() as u32,
-                ))
-            {
+            if symbol.shndx != u32::from(SHN_UNDEF) && lengths.contains(&name.len()) && wanted.contains(&hashes(name)) {
                 names.insert(name.to_vec());
+                if referred.remove(&hashes(name)) {
+                    needed.insert(name.to_vec());
+                }
             }
+        }
+        // A name the image does not define was undefined.
+        if !referred.is_empty() {
+            return Err("a dropped undefined visibility needs a full link".into());
         }
         for c in changed {
             for (i, symbol) in c.object.symbols.iter().enumerate() {
@@ -315,8 +332,11 @@ impl Visibility {
         let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
         let views = tables.get_or_init(|| shelf.tables()).views(&names, &skip);
         let views = views.ok_or("cannot prove what a dropped hidden definition leaves")?;
-        match views.iter().find(|(_, hidden)| !**hidden) {
-            Some((name, _)) => Err(format!("{} loses the view that hid it", String::from_utf8_lossy(name))),
+        // A name only a reference hid, which no other object names, is a
+        // `static` of that name: the reference was to nothing.
+        let unseen = needed.iter().find(|name| names.contains(*name) && !views.contains_key(*name));
+        match views.iter().find(|(_, hidden)| !**hidden).map(|(name, _)| name).or(unseen) {
+            Some(name) => Err(format!("{} loses the view that hid it", String::from_utf8_lossy(name))),
             None => Ok(()),
         }
     }

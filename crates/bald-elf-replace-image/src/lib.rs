@@ -44,6 +44,10 @@ pub struct Image<'a> {
     /// version script's, or hidden ones where the link exports
     /// dynamically): `globals` then answers for those too.
     pub localized: Option<Localized<'a>>,
+    /// The names of functions patches have moved, each with its pinned
+    /// address, where a jump to its body is. `.symtab` names the body;
+    /// `globals` answers with the address everything refers to.
+    pub pinned: FxHashMap<Vec<u8>, u64>,
     /// What `localized` said of each name asked about.
     asked: std::sync::Mutex<FxHashMap<Vec<u8>, Option<Symbol>>>,
 }
@@ -141,6 +145,7 @@ impl<'a> Image<'a> {
             indirect: OnceLock::new(),
             copied: OnceLock::new(),
             localized: None,
+            pinned: FxHashMap::default(),
             asked: std::sync::Mutex::default(),
         })
     }
@@ -175,6 +180,11 @@ impl<'a> Image<'a> {
         }
         self.add_copied_globals(names, &mut found);
         self.add_localized(names, &mut found);
+        for (name, symbol) in found.iter_mut().filter(|_| !self.pinned.is_empty()) {
+            if let (Some(symbol), Some(&address)) = (symbol.as_mut(), self.pinned.get(name)) {
+                symbol.value = address;
+            }
+        }
         found
     }
 

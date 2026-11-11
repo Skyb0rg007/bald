@@ -280,6 +280,10 @@ pub fn run(
         }
     }
     let mut parsed = bald_elf_replace_image::Image::parse(image)?;
+    let moved =
+        |name: &bald_elf_replace_state::Name| (name.body != name.address).then(|| (name.name.clone(), name.address));
+    parsed.pinned =
+        state.iter().flat_map(|state| &state.objects).flat_map(|o| o.names.iter().filter_map(moved)).collect();
     if attempt.localizes {
         parsed.localized = bald_elf_replace_localized::resolver(&parsed, loaded, state.as_ref(), keys);
     }

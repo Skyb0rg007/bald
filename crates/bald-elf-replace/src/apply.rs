@@ -243,6 +243,7 @@ pub fn record(
             room: pinned.room,
             function: pinned.function,
             weak: pinned.weak,
+            body: plan.thunks.iter().find(|&&(at, _)| at == pinned.address).map_or(pinned.address, |&(_, to)| to),
         })
         .collect();
     bald_elf_replace_state::Object {

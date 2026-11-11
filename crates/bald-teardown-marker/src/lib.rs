@@ -14,17 +14,18 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Smaller outputs tear down faster than a build system starts a link.
-const MIN_OUTPUT: u64 = 32 << 20;
+pub const MIN_OUTPUT: u64 = 32 << 20;
 
 fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".busy")
 }
 
-/// How long a link waits for the teardown of a `bytes`-long output: what
-/// copying it takes at the 1 GiB/s one file is written at, which a full
-/// link of it does not beat.
-fn patience(bytes: u64) -> Duration {
-    Duration::from_millis((bytes >> 20).clamp(50, 5000))
+/// How long a link waits for the teardown of a `bytes`-long output that
+/// took `linked` milliseconds to link: what copying it takes at the 1 GiB/s
+/// one file is written at, or the link itself if that was longer. A full
+/// link beats neither.
+fn patience(bytes: u64, linked: u64) -> Duration {
+    Duration::from_millis((bytes >> 20).max(linked).clamp(50, 5000))
 }
 
 /// The teardown's mark, removed when dropped.
@@ -35,9 +36,10 @@ pub struct Held {
 }
 
 /// Mark that the calling process, which wrote the `bytes`-long output
-/// `cache` describes, is about to release its build and tear down.
+/// `cache` describes in `linked`, is about to release its build and tear
+/// down.
 #[cfg(unix)]
-pub fn hold(cache: &Path, bytes: u64) -> Option<Held> {
+pub fn hold(cache: &Path, bytes: u64, linked: Duration) -> Option<Held> {
     use std::io::Write as _;
     use std::os::fd::AsRawFd as _;
     if bytes < MIN_OUTPUT {
@@ -52,7 +54,9 @@ pub fn hold(cache: &Path, bytes: u64) -> Option<Held> {
     let mut file = std::fs::File::create(&own).ok()?;
     // SAFETY: a lock on a descriptor this process owns.
     let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-    if !locked || file.write_all(&bytes.to_le_bytes()).is_err() || std::fs::rename(&own, &path).is_err() {
+    let linked = u64::try_from(linked.as_millis()).unwrap_or(u64::MAX);
+    let mark = [bytes.to_le_bytes(), linked.to_le_bytes()].concat();
+    if !locked || file.write_all(&mark).is_err() || std::fs::rename(&own, &path).is_err() {
         let _ = std::fs::remove_file(&own);
         return None;
     }
@@ -60,7 +64,7 @@ pub fn hold(cache: &Path, bytes: u64) -> Option<Held> {
 }
 
 #[cfg(not(unix))]
-pub fn hold(_cache: &Path, _bytes: u64) -> Option<Held> {
+pub fn hold(_cache: &Path, _bytes: u64, _linked: Duration) -> Option<Held> {
     None
 }
 
@@ -90,8 +94,10 @@ pub fn wait(cache: &Path) -> Option<Duration> {
     use std::os::fd::AsRawFd as _;
     let path = path(cache);
     let mut file = std::fs::File::open(&path).ok()?;
-    let mut bytes = [0; 8];
-    let patience = patience(file.read_exact(&mut bytes).map_or(0, |()| u64::from_le_bytes(bytes)));
+    let mut mark = [0; 16];
+    let read = file.read_exact(&mut mark).is_ok();
+    let word = |at: usize| if read { u64::from_le_bytes(std::array::from_fn(|i| mark[at + i])) } else { 0 };
+    let patience = patience(word(0), word(8));
     let started = std::time::Instant::now();
     loop {
         // SAFETY: a lock on a descriptor this process owns.
@@ -124,8 +130,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let cache = directory.path().join("out.bald-cache");
         assert!(wait(&cache).is_none());
-        assert!(hold(&cache, MIN_OUTPUT - 1).is_none());
-        let held = hold(&cache, 200 << 20).unwrap();
+        let brief = Duration::ZERO;
+        assert!(hold(&cache, MIN_OUTPUT - 1, brief).is_none());
+        let held = hold(&cache, 200 << 20, brief).unwrap();
         let releasing = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(60));
             drop(held);
@@ -135,17 +142,22 @@ mod tests {
         releasing.join().unwrap();
         assert!(!path(&cache).exists());
         // A teardown that outlasts its output's worth is not waited out.
-        let held = hold(&cache, MIN_OUTPUT).unwrap();
+        let held = hold(&cache, MIN_OUTPUT, brief).unwrap();
         let waited = wait(&cache).unwrap();
         assert!(waited >= Duration::from_millis(50) && waited < Duration::from_millis(500), "{waited:?}");
+        // A link that took longer than its output's copy is worth that long.
+        drop(held);
+        let held = hold(&cache, MIN_OUTPUT, Duration::from_millis(300)).unwrap();
+        let waited = wait(&cache).unwrap();
+        assert!(waited >= Duration::from_millis(300) && waited < Duration::from_millis(900), "{waited:?}");
         // A later link's mark survives the earlier teardown's end.
-        let later = hold(&cache, MIN_OUTPUT).unwrap();
+        let later = hold(&cache, MIN_OUTPUT, brief).unwrap();
         drop(held);
         assert!(path(&cache).exists());
         drop(later);
         assert!(!path(&cache).exists());
         // One nobody holds is stale: no wait, and it goes.
-        std::fs::write(path(&cache), (1u64 << 40).to_le_bytes()).unwrap();
+        std::fs::write(path(&cache), [(1u64 << 40).to_le_bytes(), [0; 8]].concat()).unwrap();
         assert!(wait(&cache).unwrap() < Duration::from_millis(40));
         assert!(!path(&cache).exists());
     }

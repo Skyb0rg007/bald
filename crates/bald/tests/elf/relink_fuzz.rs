@@ -52,7 +52,7 @@ const COMMON_FLAGS: &[&str] = &[
     "--shuffle-sections=3",
     "--export-dynamic",
     "-znoseparate-code",
-    "--pack-dyn-relocs=relr",
+    "-zpack-relative-relocs",
     "--compress-debug-sections=zlib",
     "--no-relax",
 ];

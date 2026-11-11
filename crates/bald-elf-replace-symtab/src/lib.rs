@@ -96,18 +96,27 @@ pub fn rewrite(
                 }
             }
     };
-    // A global the image holds as a local at its pinned address stays one,
-    // with the visibility the link wrote: its script made it local, or
-    // another object's view of the name hides it.
-    let pins: rustc_hash::FxHashMap<&[u8], u64> = (objects.iter())
-        .flat_map(|(_, old)| old.globals.iter().map(|(name, pin)| (name.as_slice(), pin.address)))
+    // A global the image holds as a local stays one, with the visibility
+    // the link wrote: its script made it local, or another object's view
+    // of the name hides it. It is the local of that name in the ranges of
+    // the object that defines it: at its pinned address, or where a patch
+    // moved its body.
+    let pins: rustc_hash::FxHashMap<&[u8], usize> = (objects.iter().enumerate())
+        .flat_map(|(k, (_, old))| old.globals.keys().map(move |name| (name.as_slice(), k)))
         .collect();
-    let pinned: rustc_hash::FxHashSet<u64> = pins.values().copied().collect();
+    let owns = |k: usize, at: u64| {
+        let old = objects[k].1;
+        let ranges = old.ranges.iter().map(|&(start, size, _)| (start, size)).chain(old.tls.iter().copied());
+        ranges.into_iter().any(|(start, size)| start <= at && at - start < size.max(1))
+    };
     let mut was_local: rustc_hash::FxHashMap<&[u8], u8> = rustc_hash::FxHashMap::default();
     for symbol in old.iter().take(first_global).filter(|symbol| symbol.in_section()) {
         let at = image.addressed(*symbol).value;
-        let name = if pinned.contains(&at) { string(strings, symbol.name).unwrap_or_default() } else { continue };
-        if pins.get(name) == Some(&at) {
+        if symbol.kind() != STT_TLS && !in_old(at) {
+            continue;
+        }
+        let name = string(strings, symbol.name).unwrap_or_default();
+        if pins.get(name).is_some_and(|&k| owns(k, at)) {
             was_local.insert(name, symbol.other);
         }
     }
@@ -201,20 +210,15 @@ pub fn rewrite(
                 (value, section_of(value))
             };
             let mut entry = Symbol { name: offset, value, shndx, ..*symbol };
-            // A moved pinned function's body is named too, as a local:
-            // what runs there is the function, not its thunk.
+            // A moved pinned function is named where its body is: what
+            // runs there is the function, which a debugger stops in and a
+            // profiler counts. The jump at its pinned address has no name.
+            // The dynamic symbol table keeps the pinned address, which is
+            // the function's identity for everything that refers to it.
+            let exported = entry;
             if !tls && !local && value != base + symbol.value {
-                let body = u32::try_from(strings.len() + added.len()).map_err(|_| ".strtab is too large")?;
-                added.extend_from_slice(name);
-                added.push(0);
-                locals.push(Symbol {
-                    name: body,
-                    info: (STB_LOCAL << 4) | symbol.kind(),
-                    other: STV_DEFAULT,
-                    value: base + symbol.value,
-                    shndx: section_of(base + symbol.value),
-                    size: symbol.size,
-                });
+                entry.value = base + symbol.value;
+                entry.shndx = section_of(entry.value);
             }
             // A hidden global as the image's link writes one. A protected
             // one stays global, and exported where the link exports.
@@ -239,7 +243,7 @@ pub fn rewrite(
                 entry.other = STV_DEFAULT;
                 locals.push(entry);
             } else {
-                defined.push((name.to_vec(), entry));
+                defined.push((name.to_vec(), exported));
                 globals.push(entry);
             }
         }

@@ -1314,12 +1314,11 @@ fn hidden_references_come_and_go_without_a_full_link() {
         runs(&t, "18");
         // Without the reference `helper` is hidden still, by its definition.
         // A link that exports every default name writes hidden names as
-        // plain locals, which cannot show that nothing more is exported.
-        let patched = if exported { "full" } else { "replace" };
+        // plain locals, which do not show that: the object that defines
+        // it does.
         t.obj("lib.c", &lib("", "other(x) + 1"), FLAGS);
         let log = relink(&t);
-        assert_eq!(route(&log), patched, "{log}");
-        assert_eq!(log.contains("undefined visibility"), exported, "{log}");
+        assert_eq!(route(&log), "replace", "{log}");
         runs(&t, "13");
         // A reference that comes finds `helper` hidden: the image says so,
         // or the object that defines it does.
@@ -2228,4 +2227,50 @@ fn an_unchanged_property_note_merges_as_it_did() {
     let (_, log) = link(&t, &inputs, false);
     assert!(log.contains("changed GNU properties need a full link"), "{log}");
     assert_runs_like_fresh(&t, &inputs, &log, "full");
+}
+
+/// A GNU link that exports dynamically writes a hidden name local with its
+/// visibility cleared, so the image does not show what a hidden reference
+/// that goes leaves behind. The other objects do: while one still hides
+/// the name the patch is made, and when the reference was the only view
+/// that hid it, the name is global and exported again, in a full link.
+#[test]
+fn a_dropped_hidden_reference_is_judged_by_the_other_views() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for hidden_definition in [true, false] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", MAIN, FLAGS);
+        let attribute = if hidden_definition { "__attribute__((visibility(\"hidden\"))) " } else { "" };
+        let helper = t.obj("helper.c", &format!("{attribute}int helper(int x) {{ return x + 20; }}\n"), FLAGS);
+        let lib = |calls: bool, add: i32| {
+            let (declared, body) = if calls {
+                ("__attribute__((visibility(\"hidden\"))) int helper(int);\n", "helper(x)")
+            } else {
+                ("", "x + 20")
+            };
+            format!(
+                "{declared}int value(int x) {{ return {body} + {add}; }}\n\
+                 const char *greet(void) {{ return \"hi\"; }}\nint extra{add}(int x) {{ return x; }}\n"
+            )
+        };
+        t.obj("lib.c", &lib(true, 0), FLAGS);
+        let inputs = [main, t.path("lib.o"), helper];
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+            let cache = if image == "out" { t.path("cache") } else { "0".into() };
+            let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        assert_eq!(route(&relink(&t, "out")), "full");
+        t.obj("lib.c", &lib(false, 100), FLAGS);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), if hidden_definition { "replace" } else { "full" }, "{log}");
+        relink(&t, "fresh");
+        assert_eq!(stdout(&t.path("out"), &[]), "hi 121\n", "{log}");
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
+    }
 }

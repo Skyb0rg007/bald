@@ -40,11 +40,12 @@ pub fn resolver<'a>(
     let placed: FxHashSet<&str> = state.iter().flat_map(|s| &s.objects).map(|o| o.key.as_str()).collect();
     Some(Box::new(move |names: &[&[u8]]| {
         let wanted: FxHashSet<&[u8]> = names.iter().copied().collect();
-        // An object a patch placed is where its record says.
+        // An object a patch placed is where its record says: the table
+        // names a function a patch moved at its body.
         let mut found: Vec<(Vec<u8>, u64)> = (state.iter().flat_map(|s| &s.objects))
             .flat_map(|object| &object.names)
             .filter(|name| wanted.contains(name.name.as_slice()))
-            .map(|name| (name.name.clone(), name.address))
+            .map(|name| (name.name.clone(), name.body))
             .collect();
         let hashes: FxHashMap<(u32, u64, u64), &[u8]> = (names.iter())
             .map(|n| {

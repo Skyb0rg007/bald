@@ -184,6 +184,7 @@ fn run(
     let arena_counter = capture_resources.then(|| std::sync::Arc::new(bald_arena_counter::ArenaCounter::new()));
     // The link before this one may still be writing the cache and the copy
     // of its output this one would patch.
+    let began = std::time::Instant::now();
     let cache_file = match &cache_mode {
         bald_env::CacheMode::Disabled => None,
         bald_env::CacheMode::Default => bald_env::default_cache_path(&parsed.common.output),
@@ -659,8 +660,14 @@ fn run(
                 }
                 let dependencies = input_context.dependencies();
                 // Marked before the build is released, and so can link again.
-                let tearing_down = done_fd.and(cache_handles.commit().cache_path()).and_then(|cache| {
-                    bald_teardown_marker::hold(cache, std::fs::metadata(&parsed.common.output).ok()?.len())
+                // By the path the next link looks under: a first link has
+                // no cache yet to ask.
+                let tearing_down = done_fd.and(cache_file.as_deref()).and_then(|cache| {
+                    // A first link's output is not under its name yet: the
+                    // time the link took says what its teardown is worth.
+                    let size =
+                        std::fs::metadata(&parsed.common.output).map_or(bald_teardown_marker::MIN_OUTPUT, |m| m.len());
+                    bald_teardown_marker::hold(cache, size, began.elapsed())
                 });
                 let completion = bald_link_outcome::complete_link(
                     cache_handles.commit(),

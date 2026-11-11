@@ -184,7 +184,10 @@ reading them.
   in the object the patch lays out that defines it. One that goes may leave
   its name default again, which shows only in `.symtab` unless the link
   would then export the name or a shared library uses it: those link in
-  full, as does an image whose symbol table does not show the name hidden.
+  full. Where the symbol table does not show the name hidden (a GNU link
+  that exports dynamically writes it local, its visibility cleared), the
+  unchanged objects that name it are read: while one of them hides it the
+  patch is made, and otherwise the link runs in full.
 * The changed inputs are hashed to find the members that differ, up to
   16 GiB: an edit deep in a Rust crate graph rewrites every dependent rlib
   (2.7 GB for bald's own debug build) to change forty members.
@@ -307,7 +310,11 @@ made it so has dropped that view.
   `PT_GNU_EH_FRAME` points to it.
 * **Symbol tables.** `.symtab` is rewritten at the end of the file: changed
   objects' symbols are replaced, and pinned names keep their canonical
-  address. `.strtab` keeps the names it has and the changed objects' are
+  address. A function that moved is the exception: `.symtab` names it at
+  its body, where a debugger sets its breakpoint and a profiler counts,
+  and the jump at its pinned address has no name. `.dynsym` and every
+  reference keep the pinned address, which the state records beside the
+  body's, so a later patch binds to the same one. `.strtab` keeps the names it has and the changed objects' are
   appended; it moves, with room to grow, on the first patch and when that
   room runs out.
 * **Debug sections.** The changed objects' contributions are appended to
