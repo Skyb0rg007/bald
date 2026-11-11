@@ -1,0 +1,18 @@
+[
+  {
+    "original": "/tmp/open25-publication-check.jsonl",
+    "original_sha256": "423b9f7e36ff3ddc233b07ee9e9642e4bb8d35b827d4b9e2a9fc44e13faa0941",
+    "original_bytes": 872369,
+    "archive": "stdout.jsonl.gz",
+    "archive_sha256": "c37d71c54da12b61a986694afff37672f5724bad0e99d395f792de60cad14095",
+    "decompressed_sha256_verified": true
+  },
+  {
+    "original": "/tmp/open25-publication-check.log",
+    "original_sha256": "8afc806fc2f06fa4d6f82da851e535adc4dfe0e12e4c970ecb588793b6837b6c",
+    "original_bytes": 646972,
+    "archive": "stderr.log.gz",
+    "archive_sha256": "f935b147359a8abe487ae15c6b13386b3b475bbfc75e71ed114c3790ef36341f",
+    "decompressed_sha256_verified": true
+  }
+]

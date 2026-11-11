@@ -92,3 +92,12 @@ cache cleanup preserved installed binaries and genuine signed reference SDK file
 
 This report qualifies **exactly4b**. Any later upstream production merge is recorded
 separately at publication and is never declared equivalent without verification.
+
+## Publication
+
+Fixes and reports were pushed in merge7246387d7c. Its later upstream EH-frame and
+incremental-input changes compile successfully; all58 owned Rust fix paths are
+unchanged. [The publication receipt](publication-integration.json) records the exact
+source delta and losslessly verified check logs. Full140-per-profile,169-target and
+45-control claims qualify4b; no full latest-merge runtime or performance claim is made.
+The following documentation-only commit preserves the publication production tree.
