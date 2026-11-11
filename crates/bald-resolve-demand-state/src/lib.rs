@@ -28,6 +28,19 @@ impl FirstSeen {
             ..Self::default()
         }
     }
+    /// A regular reference between generated objects still demands a DSO
+    /// when their only generated definition is weak. Strong/native providers
+    /// retain the ordinary first-definition barrier.
+    #[inline]
+    pub fn definition_at(&self, slot: usize, policy: Option<&PluginRescan>) -> usize {
+        if policy.is_some_and(|policy| {
+            policy.inputs.contains(&self.definition[slot]) && policy.inputs.contains(&self.reference[slot])
+        }) {
+            self.strong_definition[slot]
+        } else {
+            self.definition[slot]
+        }
+    }
     /// Only an empty-span pre-codegen replay proves these are first-pass definitions.
     /// Actual generated spans can publish later archive loads at earlier coordinates.
     pub fn settled_before_plugin(&self, slot: Option<usize>, policy: Option<&PluginRescan>) -> bool {

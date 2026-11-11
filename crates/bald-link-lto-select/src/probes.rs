@@ -1,5 +1,5 @@
 //! GNU claims IR while checking archive members for COMMON upgrades.
-use bald_input_types::{LazySym, RawInput};
+use bald_input_types::{GsymMeta, LazySym, RawInput};
 use bald_resolve_extract_types::ExtractionInput;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::Ordering;
@@ -61,8 +61,11 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) 
                 for symbol in &object.symbols[object.first_global..] {
                     let name = object.sym_name(symbol);
                     if symbol.is_common() {
-                        if !defined.contains(name) && !shared_defines(name) {
-                            commons.insert(name, object.origin.rank());
+                        let local = symbol.st_other & 3 != 0;
+                        if !defined.contains(name) && (local || !shared_defines(name)) {
+                            let common = commons.entry(name).or_insert((object.origin.rank(), false));
+                            common.0 = object.origin.rank();
+                            common.1 |= local;
                         }
                     } else if !symbol.is_undef() && symbol.binding() != bald_elf_types::STB_WEAK {
                         commons.remove(name);
@@ -71,17 +74,15 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) 
                 }
             }
             RawInput::Lto(unit) => {
-                record(unit.syms.unwrap_or(&[]), unit.rank, &mut commons, &mut defined, shared_defines)
+                record(unit.syms.unwrap_or(&[]), unit.meta, unit.rank, &mut commons, &mut defined, shared_defines)
             }
-            RawInput::Member(unit) => record(unit.syms, unit.rank, &mut commons, &mut defined, shared_defines),
+            RawInput::Member(unit) => {
+                record(unit.syms, unit.meta, unit.rank, &mut commons, &mut defined, shared_defines)
+            }
             RawInput::Dso(dso) if !dso.as_needed || kept_dsos.contains(&index) => {
                 // Query only the active COMMON names, never all shared symbols.
-                commons.retain(|name, _| {
-                    let displaced = dso.defs.get(*name).is_some_and(|symbol| dso.displaces_common(symbol));
-                    if displaced {
-                        defined.insert(*name);
-                    }
-                    !displaced
+                commons.retain(|name, &mut (_, local)| {
+                    local || !dso.defs.get(*name).is_some_and(|symbol| dso.displaces_common(symbol))
                 });
                 shared.push(index);
             }
@@ -100,7 +101,7 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) 
             && unit.syms.is_some_and(|symbols| {
                 symbols.iter().any(|symbol| match symbol {
                     LazySym::Def(name) | LazySym::Common(name) | LazySym::StrongDef(name) => {
-                        commons.get(name).is_some_and(|&rank| rank == unit.rank)
+                        commons.get(name).is_some_and(|&(rank, _)| rank == unit.rank)
                     }
                     LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => false,
                 })
@@ -130,15 +131,19 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) 
 }
 fn record<'a>(
     symbols: &[LazySym<'a>],
+    metadata: &[GsymMeta],
     rank: u32,
-    commons: &mut FxHashMap<&'a [u8], u32>,
+    commons: &mut FxHashMap<&'a [u8], (u32, bool)>,
     defined: &mut FxHashSet<&'a [u8]>,
     shared_defines: impl Fn(&[u8]) -> bool,
 ) {
-    for symbol in symbols {
+    for (index, symbol) in symbols.iter().enumerate() {
+        let local = metadata.get(index).is_some_and(|row| row.flags & GsymMeta::LOCAL_REFERENCE != 0);
         match symbol {
-            LazySym::Common(name) if !defined.contains(name) && !shared_defines(name) => {
-                commons.insert(name, rank);
+            LazySym::Common(name) if !defined.contains(name) && (local || !shared_defines(name)) => {
+                let common = commons.entry(name).or_insert((rank, false));
+                common.0 = rank;
+                common.1 |= local;
             }
             LazySym::StrongDef(name) => {
                 commons.remove(name);
@@ -179,6 +184,17 @@ mod tests {
             let member = input(&symbols, true, b"BC\xc0\xde");
             let raw = [RawInput::Lto(&main), RawInput::Lto(&member)];
             assert_eq!(members(&raw, &[true, false], &[]), [(1, 1)].into_iter().collect());
+        }
+    }
+
+    #[test]
+    fn a_hidden_common_cannot_be_displaced_by_a_shared_definition() {
+        for local in [false, true] {
+            let symbols = [LazySym::Common(b"value")];
+            let metadata = [GsymMeta { len: 5, flags: if local { GsymMeta::LOCAL_REFERENCE } else { 0 }, h: 0, c: 0 }];
+            let mut commons = FxHashMap::default();
+            record(&symbols, &metadata, 7, &mut commons, &mut FxHashSet::default(), |_| true);
+            assert_eq!(commons.get(b"value".as_slice()), if local { Some(&(7, true)) } else { None });
         }
     }
 

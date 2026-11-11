@@ -134,6 +134,11 @@ impl ScriptOrderGroup {
     }
 }
 impl ScriptItem {
+    /// An inputless body's alignment can add padding without aligning its start.
+    pub fn alignment_only(&self) -> bool {
+        matches!(self, Self::Align(_) | Self::Symbol { .. } | Self::ClassSlot { .. } | Self::Fill { .. })
+    }
+
     pub fn input_like(&self) -> bool {
         matches!(self, Self::Input { .. } | Self::Synthetic { .. } | Self::DynamicRelocations { .. })
     }
@@ -357,7 +362,9 @@ impl OutSecs {
                 }
                 index
             }
-            Some(_) if self.append_descriptions => {
+            // A custom name has no earlier built-in description: its
+            // orphan inputs belong after this body's explicit selectors.
+            Some(_) if self.append_descriptions && bald_layout_default_names::named_by_default_script(name) => {
                 let index = self.add_unique(name, flags & !SHF_GROUP, array_type(name, sh_type));
                 self.secs[index].script_name_primary = false;
                 index
@@ -409,7 +416,10 @@ impl OutSecs {
     }
     #[inline(always)]
     pub fn get_default_sec(&mut self, name: &[u8], flags: u64, sh_type: u32) -> OutputSectionId {
-        if self.append_descriptions && self.by_name.get(name).is_some_and(|&i| self.secs[i].script_index().is_some()) {
+        if self.append_descriptions
+            && bald_layout_default_names::named_by_default_script(name)
+            && self.by_name.get(name).is_some_and(|&i| self.secs[i].script_index().is_some())
+        {
             let old = self.by_name[name];
             self.secs[old].script_name_primary = false;
             let index = self.add_unique(name, flags, array_type(name, sh_type));

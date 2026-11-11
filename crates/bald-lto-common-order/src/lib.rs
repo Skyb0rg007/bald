@@ -44,7 +44,7 @@ pub fn preserve_definitions<'link: 'names, 'names>(
             matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) && !matches!(symbol.visibility, 1 | 2)
         })
     {
-        if native.references.contains(symbol.name.as_slice()) {
+        if symbol.kind != LDPK_COMMON && native.references.contains(symbol.name.as_slice()) {
             continue;
         }
         for &(library, definitions) in &libraries {
@@ -180,7 +180,7 @@ fn settle<'link: 'names, 'names>(
             continue;
         }
         for (library, &(position, dso)) in libraries.iter().enumerate() {
-            if !dso.as_needed && dso.definition(name).is_some() {
+            if dso.definition(name).is_some() {
                 rows.push((position, Event::Shared(library)));
             }
         }
@@ -230,6 +230,11 @@ fn replay(name: &[u8], rows: &[(usize, Event)], libraries: &[(usize, &SharedObje
     let mut state = State::Empty;
     for &(_, event) in rows {
         state = match (state, event) {
+            (state, Event::Shared(library))
+                if libraries[library].1.as_needed && !matches!(state, State::Common(..)) =>
+            {
+                state
+            }
             (State::Empty | State::Shared(_), Event::Weak(source, _))
             | (State::CopyCommon(..), Event::Weak(source, true)) => State::Weak(source),
             (State::Weak(_), Event::Weak(..))

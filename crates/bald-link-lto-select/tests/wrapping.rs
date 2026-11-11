@@ -1,5 +1,5 @@
 use bald_input_types::{LazySym, LtoUnit, RawInput};
-use bald_link_lto_select::wrapping::optimizer_names;
+use bald_link_lto_select::wrapping::{optimizer_names, undefined};
 
 fn input<'a>(symbols: Option<&'a [LazySym<'a>]>) -> LtoUnit<'a> {
     LtoUnit {
@@ -36,11 +36,28 @@ fn selected_original_definitions_keep_the_optimizer_barrier() {
 }
 
 #[test]
-fn undefined_originals_remain_relocations_without_an_optimizer_barrier() {
-    let symbols = [LazySym::StrongUndef(b"target")];
-    let unit = input(Some(&symbols));
+fn undefined_originals_keep_the_same_module_wrapper_visible() {
     let configured = ["target".to_owned()];
-    assert!(optimizer_names(&[RawInput::Lto(&unit)], &configured, &configured).is_empty());
+    for reference in [LazySym::StrongUndef(b"target"), LazySym::WeakUndef(b"target")] {
+        let symbols = [reference, LazySym::StrongDef(b"__wrap_target")];
+        let unit = input(Some(&symbols));
+        assert_eq!(optimizer_names(&[RawInput::Lto(&unit)], &configured, &configured), configured);
+    }
     let opaque = input(None);
     assert_eq!(optimizer_names(&[RawInput::Lto(&opaque)], &configured, &configured), configured);
+}
+
+#[test]
+fn surviving_strong_ir_demands_use_final_lld_reference_names() {
+    let original = vec![b"target".as_slice(), b"__real_target".as_slice(), b"other".as_slice()];
+    let wrapped = ["target".to_owned()];
+    let names = undefined(original.clone(), &wrapped, true);
+    assert_eq!(
+        names.iter().map(|name| name.as_bytes()).collect::<Vec<_>>(),
+        [b"__wrap_target".as_slice(), b"target", b"other"]
+    );
+    assert_eq!(
+        undefined(original.clone(), &wrapped, false).iter().map(|name| name.as_bytes()).collect::<Vec<_>>(),
+        original
+    );
 }

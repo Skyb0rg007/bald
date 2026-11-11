@@ -110,11 +110,18 @@ impl Selection {
                 }
             }
         }
-        let mut counts = FxHashMap::<&[u8], usize>::default();
+        let mut counts = FxHashMap::<&[u8], (usize, bool)>::default();
+        for &index in &inverse[..native.len()] {
+            for role in &roles[index] {
+                if let Some(Comdat::Leader { key, .. }) = role {
+                    counts.entry(key).or_default().1 = true;
+                }
+            }
+        }
         for row in &roles {
             for role in row {
                 if let Some(Comdat::Leader { key, .. }) = role {
-                    *counts.entry(key).or_default() += 1;
+                    counts.entry(key).or_default().0 += 1;
                 }
             }
         }
@@ -147,10 +154,18 @@ impl Selection {
                 if let Some(Comdat::Leader { key, .. }) = role {
                     if !keep {
                         rejected.push((probe.module, key.to_vec()));
-                    } else if counts.get(key).copied().unwrap_or_default() > 1 {
-                        // A selected copy must survive even when optimization
-                        // eliminates the local user that originally kept it.
-                        probe.preserve_comdat(key);
+                    } else if let Some(&(count, native)) = counts.get(key)
+                        && count > 1
+                    {
+                        if self.mingw || native {
+                            // Separate native contributions and MinGW weak
+                            // winners can outlive the selected copy's local user.
+                            probe.preserve_comdat(key);
+                        } else {
+                            // Shared IR-only MSVC groups are one LTO definition;
+                            // their selection must not inhibit internalization.
+                            probe.select_comdat(key);
+                        }
                     }
                 }
             }

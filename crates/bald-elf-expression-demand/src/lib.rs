@@ -131,29 +131,47 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
             plan.reads.extend(read_expr(&region.origin, default_position, default_anchor));
             plan.reads.extend(read_expr(&region.length, default_position, default_anchor));
         }
-        for command in script.commands().iter() {
-            match command {
-                Command::Assign(a) => assignment(a, &mut plan),
-                Command::Assert(e, _) => {
-                    if lld {
-                        plan.reads.extend(read_expr(e, default_position, default_anchor));
-                    }
+        if !lld {
+            // GNU opens only named assignments while reading the script.
+            // Section addresses, emitted data and `.` changes are evaluated
+            // later and must not extract an archive member ahead of an object.
+            if script.match_source_order || script.inserts.iter().any(|insert| !insert.section.is_empty()) {
+                // INSERT permutes layout commands, not their opening order.
+                // Pair each RHS with extraction_definitions in source order,
+                // including a PROVIDE before a later full-script assignment.
+                let mut assignments: Vec<_> = script.symbol_assignments().collect();
+                assignments.sort_unstable_by_key(|assignment| assignment.id);
+                for a in assignments {
+                    assignment(a, &mut plan);
                 }
-                Command::Output(section) => {
-                    for e in section.addr.iter().chain(&section.align).chain(&section.at) {
+            } else {
+                for a in script.symbol_assignments() {
+                    assignment(a, &mut plan);
+                }
+            }
+        } else {
+            for command in script.commands().iter() {
+                match command {
+                    Command::Assign(a) => assignment(a, &mut plan),
+                    Command::Assert(e, _) => {
                         plan.reads.extend(read_expr(e, default_position, default_anchor));
                     }
-                    for command in &section.body {
-                        match command {
-                            SecCommand::Assign(a) => assignment(a, &mut plan),
-                            SecCommand::Data(d) => {
-                                plan.reads.extend(read_expr(&d.expr, default_position, default_anchor))
+                    Command::Output(section) => {
+                        for e in section.addr.iter().chain(&section.align).chain(&section.at) {
+                            plan.reads.extend(read_expr(e, default_position, default_anchor));
+                        }
+                        for command in &section.body {
+                            match command {
+                                SecCommand::Assign(a) => assignment(a, &mut plan),
+                                SecCommand::Data(d) => {
+                                    plan.reads.extend(read_expr(&d.expr, default_position, default_anchor))
+                                }
+                                SecCommand::Input(_) | SecCommand::Fill(_) => {}
                             }
-                            SecCommand::Input(_) | SecCommand::Fill(_) => {}
                         }
                     }
+                    Command::Discard(_) => {}
                 }
-                Command::Discard(_) => {}
             }
         }
     }

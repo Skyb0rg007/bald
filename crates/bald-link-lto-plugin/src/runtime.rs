@@ -96,18 +96,7 @@ pub fn select<'link>(
     else {
         return Ok(None);
     };
-    let common_rescan = !roots.ld_lld
-        && raw.iter().zip(&selection.live).any(|(unit, live)| {
-            *live
-                && matches!(unit, RawInput::Lto(input)
-                if input.syms.into_iter().flatten().enumerate().any(|(index, symbol)| {
-                    matches!(symbol, bald_input_types::LazySym::Common(_))
-                        && (!input.has_object_only
-                            || input.meta.get(index).is_some_and(|meta| {
-                                meta.flags & bald_input_types::GsymMeta::PLUGIN_IR_SOURCE != 0
-                            }))
-                }))
-        });
+    let common_rescan = !roots.ld_lld && bald_lto_rescan::common::needs_rescan(raw, &selection.live);
     let mut after_plugin = FxHashSet::default();
     let mut weak =
         if roots.ld_lld { Vec::new() } else { bald_lto_rescan::groups::weak_ir_references(raw, &selection.live) };

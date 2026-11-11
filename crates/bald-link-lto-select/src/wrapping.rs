@@ -1,13 +1,14 @@
-//! LLVMgold needs wrapping barriers only for originals it can optimize.
-use bald_input_types::{LazySym, RawInput};
-use rustc_hash::FxHashSet;
+//! LLVMgold wrapping barriers and post-codegen reference identities.
+use bald_input_types::RawInput;
+use bald_script_name::Name;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn optimizer_names(raw: &[RawInput<'_>], configured: &[String], wrapped: &[String]) -> Vec<String> {
     if wrapped.is_empty() {
         return configured.to_vec();
     }
     let candidates: FxHashSet<&[u8]> = wrapped.iter().map(|name| name.as_bytes()).collect();
-    let mut definitions = FxHashSet::default();
+    let mut originals = FxHashSet::default();
     for input in raw {
         let RawInput::Lto(input) = input else { continue };
         let Some(symbols) = input.syms else {
@@ -15,20 +16,33 @@ pub fn optimizer_names(raw: &[RawInput<'_>], configured: &[String], wrapped: &[S
             return configured.to_vec();
         };
         for symbol in symbols {
-            if let LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) = symbol
-                && candidates.contains(name)
-            {
-                definitions.insert(*name);
+            if candidates.contains(symbol.name()) {
+                originals.insert(symbol.name());
             }
         }
     }
     // LLVMgold also marks __wrap_original externally visible for every
     // callback name. Without an IR original that barrier merely roots a dead
-    // wrapper and any __real_ calls inside it. Undefined originals and native
-    // definitions already survive as relocations for the normal wrap rewrite.
+    // wrapper and any __real_ calls inside it. An undefined original still
+    // needs that barrier: its wrapper may be defined in the referencing IR
+    // module, where otherwise LLVM could delete it before native wrapping.
     configured
         .iter()
-        .filter(|name| !candidates.contains(name.as_bytes()) || definitions.contains(name.as_bytes()))
+        .filter(|name| !candidates.contains(name.as_bytes()) || originals.contains(name.as_bytes()))
         .cloned()
         .collect()
+}
+
+/// Final surviving-IR diagnostic names use the same renames as LLD's native
+/// references. Keep the original provenance unchanged until codegen finishes.
+pub fn undefined(names: Vec<&[u8]>, wrap: &[String], lld: bool) -> Vec<Name> {
+    if !lld || wrap.is_empty() {
+        return names.into_iter().map(Into::into).collect();
+    }
+    let mut renamed = FxHashMap::default();
+    for name in wrap {
+        renamed.insert(name.as_bytes().to_vec(), Name::from(format!("__wrap_{name}")));
+        renamed.insert(format!("__real_{name}").into_bytes(), Name::from(name.as_str()));
+    }
+    names.into_iter().map(|name| renamed.get(name).cloned().unwrap_or_else(|| name.into())).collect()
 }

@@ -1,5 +1,5 @@
 //! Filter immutable first-read facts without changing demand-query publication order.
-use crate::FirstSeen;
+use crate::{FirstSeen, PluginRescan};
 use bald_dynamic::{DsoSym, SharedObject};
 use rustc_hash::FxHashMap;
 
@@ -9,6 +9,24 @@ pub struct Candidates<'link> {
     pub referrers: Vec<usize>,
 }
 impl<'link> Candidates<'link> {
+    /// The native-only use was already answered before the plugin ran.
+    /// A default-version alias may not acquire that later regular-use flag
+    /// on reload; an original IR use has its own distinct alias policy.
+    pub fn settled_native_version<'a>(
+        (name, symbol, slot, reference, library): (&[u8], &DsoSym<'_>, usize, usize, usize),
+        policy: Option<&PluginRescan>,
+        mut later: impl Iterator<Item = &'a SharedObject<'link>>,
+    ) -> bool
+    where
+        'link: 'a,
+    {
+        reference >= library
+            && !name.contains(&b'@')
+            && policy.is_some_and(|policy| !policy.inputs.is_empty() && !policy.original.contains(&slot))
+            && later.any(|other| {
+                other.definition(name).is_some_and(|provider| symbol.version.is_some() || provider.version.is_some())
+            })
+    }
     pub fn of(
         seen: &FirstSeen,
         index: &FxHashMap<&[u8], Vec<usize>>,
@@ -16,6 +34,7 @@ impl<'link> Candidates<'link> {
         (library, boundary, referrer_boundary, common_boundary): (usize, usize, usize, usize),
         dso: &SharedObject<'link>,
         slots: &[usize],
+        policy: Option<&PluginRescan>,
     ) -> Self {
         if seen.plugin_reference.is_empty() {
             Self::of_impl::<false>(
@@ -25,6 +44,7 @@ impl<'link> Candidates<'link> {
                 (library, boundary, referrer_boundary, common_boundary),
                 dso,
                 slots,
+                policy,
             )
         } else {
             Self::of_impl::<true>(
@@ -34,6 +54,7 @@ impl<'link> Candidates<'link> {
                 (library, boundary, referrer_boundary, common_boundary),
                 dso,
                 slots,
+                policy,
             )
         }
     }
@@ -44,6 +65,7 @@ impl<'link> Candidates<'link> {
         (library, boundary, referrer_boundary, common_boundary): (usize, usize, usize, usize),
         dso: &SharedObject<'link>,
         slots: &[usize],
+        policy: Option<&PluginRescan>,
     ) -> Self {
         let guarded = (dso.defs.iter().zip(slots))
             .filter(|&((&name, symbol), &slot)| {
@@ -51,7 +73,7 @@ impl<'link> Candidates<'link> {
                     seen.reference_at(slot, name, symbol, library, boundary) < boundary
                 } else {
                     seen.reference[slot] < boundary
-                }) && seen.definition[slot] >= library
+                }) && seen.definition_at(slot, policy) >= library
                     || seen.common[slot] < common_boundary
                         && dso.displaces_common(symbol)
                         && seen.strong_definition[slot]

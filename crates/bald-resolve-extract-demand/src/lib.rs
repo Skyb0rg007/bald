@@ -678,7 +678,8 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         }
         let boundaries: Vec<usize> = asked.iter().map(|&library| self.boundary(library)).collect();
         let keys = self.name_hash_keys;
-        let plugin_boundary = self.plugin_rescan.as_ref().map(|p| p.boundary);
+        let policy = self.plugin_rescan.clone();
+        let plugin_boundary = policy.as_ref().map(|p| p.boundary);
         let files = self.files;
         let referrers = self.strong_referrers();
         let candidates: Vec<Option<Candidates<'link>>> = {
@@ -686,18 +687,15 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             (asked.par_iter().zip(&dsos).zip(&boundaries))
                 .map(|((&library, dso), &boundary)| {
                     let slots = &scan.slots[scan.position(library)?];
+                    let original = if plugin_boundary.is_some() { group_limit(files, library) } else { boundary };
                     Some(Candidates::of(
                         &scan.seen,
                         referrers,
                         |name| scan.interest.names.find(name_confirm(keys, name), name.len()),
-                        (
-                            library,
-                            boundary,
-                            plugin_boundary.unwrap_or(boundary),
-                            if plugin_boundary.is_some() { group_limit(files, library) } else { boundary },
-                        ),
+                        (library, boundary, original, original),
                         dso,
                         slots,
+                        policy.as_deref(),
                     ))
                 })
                 .collect()
@@ -787,12 +785,20 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         let common_boundary = if self.plugin_rescan.is_some() { group_limit(self.files, library) } else { boundary };
         let regular = candidates.guarded.iter().any(|&(name, symbol, slot)| {
             let first_reference = seen.reference_at(slot, name, symbol, library, boundary);
-            let reference = first_reference < boundary
-                && seen.definition[slot] >= library
-                && (first_reference < library
-                    || seen.definition[slot] >= boundary
-                    || !self.settled_at_group_end(boundary, name))
-                && !self.shared_definition_before(scan, library, name);
+            let reference =
+                first_reference < boundary
+                    && seen.definition_at(slot, self.plugin_rescan.as_deref()) >= library
+                    && (first_reference < library
+                        || seen.definition[slot] >= boundary
+                        || !self.settled_at_group_end(boundary, name))
+                    && !self.shared_definition_before(scan, library, name)
+                    && !Candidates::settled_native_version(
+                        (name, symbol, slot, first_reference, library),
+                        self.plugin_rescan.as_deref(),
+                        self.shared.iter().copied().filter(|&index| index > library).filter_map(|index| {
+                            self.dso(index).filter(|dso| !dso.as_needed || scan.kept.contains(&index))
+                        }),
+                    );
             let common = seen.common[slot] < common_boundary
                 && dso.displaces_common(symbol)
                 && seen.strong_definition[slot] >= if seen.common[slot] < library { library } else { common_boundary }

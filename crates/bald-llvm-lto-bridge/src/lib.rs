@@ -32,7 +32,7 @@ pub struct Probe<'a> {
     pub module: usize,
     pub bytes: &'a [u8],
     groups: &'a [native::Group<'static>],
-    preserved: std::cell::RefCell<Vec<Vec<u8>>>,
+    choices: std::cell::RefCell<Vec<(Vec<u8>, bool)>>,
 }
 impl Probe<'_> {
     /// Actual IR COMDAT identities, excluding sections invented by codegen.
@@ -41,7 +41,11 @@ impl Probe<'_> {
     }
     /// Preserve this selected group's definition across separate LTO tasks.
     pub fn preserve_comdat(&self, name: &[u8]) {
-        self.preserved.borrow_mut().push(name.to_vec());
+        self.choices.borrow_mut().push((name.to_vec(), true));
+    }
+    /// Select this copy without making its members visible outside LTO.
+    pub fn select_comdat(&self, name: &[u8]) {
+        self.choices.borrow_mut().push((name.to_vec(), false));
     }
 }
 pub type Select<'a> = dyn FnMut(&[Probe<'_>]) -> Result<Vec<(usize, Vec<u8>)>> + 'a;

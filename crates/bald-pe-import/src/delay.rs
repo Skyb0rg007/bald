@@ -32,6 +32,11 @@ struct Import {
     thunk: u64,
 }
 pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
+    plan_with_guard(needed, arm64, i386, false)
+}
+
+/// CFG call targets, including synthetic load thunks, occupy 16-byte slots.
+pub fn plan_with_guard(needed: &[Needed], arm64: bool, i386: bool, guard_cf: bool) -> Result<Plan> {
     let word = if i386 { 4 } else { 8 };
     let groups = group(needed, false);
     let directory_size = if groups.is_empty() {
@@ -59,6 +64,10 @@ pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
             let name_off = size;
             if !needed.by_ordinal {
                 size += (needed.name.len() as u64 + 3 + 1) & !1;
+            }
+            if guard_cf {
+                text_size =
+                    bald_arithmetic::checked_align_up_pow2(text_size, 16).context("delay thunk alignment overflow")?;
             }
             let thunk = text_size;
             load_thunks.insert(needed.symbol.clone(), thunk);

@@ -91,7 +91,13 @@ pub(super) fn plan(
             sections,
             b".text",
             IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE,
-            if imports.delay.arm64 { 4 } else { 1 },
+            if opts.synthetics.guard_cf {
+                16
+            } else if imports.delay.arm64 {
+                4
+            } else {
+                1
+            },
             imports.delay.text_size,
         );
         // x86 has no table-based unwinding: its resolvers need no records.

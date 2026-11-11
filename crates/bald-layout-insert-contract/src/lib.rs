@@ -220,6 +220,36 @@ pub fn effective_anchor<'a>(
     (anchor, after)
 }
 
+/// The command cursor of an inputless INSERT group still follows the
+/// anchor's orphan inputs, just as its allocated output descriptions do.
+pub fn empty_group_position(
+    script: &Sections,
+    arch: Arch,
+    outputs: &[bald_layout_merge_types::OutputSection],
+    order: &[bald_layout_merge_types::OutputSectionId],
+    anchor: &[u8],
+    after: bool,
+) -> Option<usize> {
+    let mut at = order.iter().rposition(|section| {
+        let output = &outputs[*section];
+        if anchor.is_empty() {
+            output.flags & bald_elf_types::SHF_ALLOC != 0 && output.script_index().is_none()
+        } else {
+            output.name.as_ref() == anchor
+        }
+    })? + usize::from(after);
+    if !script.lld && after && default_anchor(arch, anchor) {
+        let rank = anchor_order(anchor, after, 0, 0);
+        while order.get(at).is_some_and(|section| {
+            let output = &outputs[*section];
+            output.script_index().is_none() && bounds::belongs_to_statement(output, arch, anchor, rank)
+        }) {
+            at += 1;
+        }
+    }
+    Some(at)
+}
+
 /// Synthetic sections LLD creates before resolving INSERT, even if later empty.
 pub fn lld_synthetic(arch: Arch, anchor: &[u8]) -> bool {
     if matches!(anchor, b".rel.dyn" | b".rel.plt") {

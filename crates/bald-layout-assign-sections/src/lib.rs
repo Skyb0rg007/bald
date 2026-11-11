@@ -829,7 +829,7 @@ pub fn prepare<'link>(
         }
     }
     if !opts.lld && !opts.headerless && script.script_phdrs.is_none() {
-        bald_layout_segments::validate_tls_adjacent_in(&outsecs, &order, opts.script.is_some())?;
+        bald_layout_segments::validate_tls_adjacent_in(&outsecs, &order, opts.script.is_some(), opts.script)?;
     }
     if opts.lld
         && opts.script.is_none_or(|script| script.insert().is_some())

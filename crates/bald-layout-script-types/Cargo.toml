@@ -15,6 +15,7 @@ bald-gnu-section-policy = { path = "../bald-gnu-section-policy" }
 bald-script-sort-kind = { path = "../bald-script-sort-kind" }
 bald-script-name = { path = "../bald-script-name" }
 bald-layout-section-init = { path = "../bald-layout-section-init" }
+bald-layout-default-names = { path = "../bald-layout-default-names" }
 hashbrown.workspace = true
 rustc-hash.workspace = true
 bald-id = { path = "../bald-id" }

@@ -8,6 +8,7 @@ license-file.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-script-name = { path = "../bald-script-name" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-link-lto-generated = { path = "../bald-link-lto-generated" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

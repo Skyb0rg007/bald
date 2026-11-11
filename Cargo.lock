@@ -7087,6 +7087,7 @@ dependencies = [
  "bald-gnu-section-policy",
  "bald-id",
  "bald-input-types",
+ "bald-layout-default-names",
  "bald-layout-merge-types",
  "bald-layout-section-init",
  "bald-output-section-bits",
@@ -7540,6 +7541,7 @@ dependencies = [
  "bald-lto-index",
  "bald-lto-symbols",
  "bald-resolve-extract-types",
+ "bald-script-name",
  "rustc-hash",
 ]
 

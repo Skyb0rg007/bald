@@ -493,7 +493,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
             }
             let align_first = address_first || !control.ld_lld && magic == Magic::Normal;
             if align_first && !leads_headers && (control.ld_lld || placed_addr.is_none()) {
-                let alignment = outsecs[order[seg.first]].align.max(1);
+                let alignment = insert_contract::packing_alignment(gnu_insert, &outsecs[order[seg.first]]).max(1);
                 let aligned = align_up(*vaddr, alignment);
                 *off += if control.ld_lld || alignment <= page { aligned - *vaddr } else { 0 };
                 *vaddr = aligned;

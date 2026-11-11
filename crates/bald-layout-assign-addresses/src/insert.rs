@@ -10,7 +10,7 @@ use bald_layout_placement::{LldSegments, Paging, Placement, Segment, SegmentRule
 use bald_layout_script_output::data_writes;
 use bald_layout_script_pass::InsertSymbols;
 use bald_layout_script_state::{ScriptLayoutInputs, ScriptSymbols};
-use bald_layout_script_types::{ScriptDataSite, ScriptWrite};
+use bald_layout_script_types::{ScriptDataSite, ScriptItem, ScriptWrite};
 use bald_script_symbol_types::snapshots::Region;
 fn split_addresses(
     segments: &mut Vec<Segment>,
@@ -74,6 +74,7 @@ pub(super) fn assign(
                 || outputs[plan.out_sec]
                     .script_index()
                     .is_some_and(|ci| !bald_script_inserts::relative_address(script, ci))
+                || plan.items.iter().all(ScriptItem::alignment_only)
             {
                 return None;
             }

@@ -71,6 +71,9 @@ pub fn build_load_segments(
             }
             let grouping_perm = gnu_insert.filter(|_| outsecs[i].script_index().is_some()).map_or(perm, |script| {
                 let (rank, after) = bald_layout_builtin_segments::insert_position(script, &outsecs[i], outsecs);
+                if bald_layout_insert_contract::empty_label(Some(script), &outsecs[i]) {
+                    perm = 0;
+                }
                 bald_layout_builtin_segments::insert_perm(rank, after)
             });
             // A section placed by hand starts its own LOAD segment even when its permissions match the previous one.
@@ -549,7 +552,7 @@ pub fn validate_section_addresses(
 /// template — with nothing else between them, or ld's "TLS sections are not
 /// adjacent". Only a script can arrange otherwise.
 pub fn validate_tls_adjacent(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Result<()> {
-    validate_tls_adjacent_in(outsecs, order, false)
+    validate_tls_adjacent_in(outsecs, order, false, None)
 }
 
 /// Script order owns TBSS overlap; the default GNU map also checks moved sections.
@@ -557,12 +560,13 @@ pub fn validate_tls_adjacent_in(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     script_order: bool,
+    script: Option<&bald_script_sections::Sections>,
 ) -> Result<()> {
-    let placed = order
-        .iter()
-        .map(|section| &outsecs[*section])
-        .enumerate()
-        .filter(|(_, s)| s.flags & SHF_ALLOC != 0 && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any()));
+    let placed = order.iter().map(|section| &outsecs[*section]).enumerate().filter(|(_, s)| {
+        s.flags & SHF_ALLOC != 0
+            && (s.size != 0 || s.flags & SHF_TLS != 0 && s.inputs.any())
+            && !bald_layout_insert_contract::empty_label(script, s)
+    });
     let is_tls = |(_, s): &(usize, &OutputSection)| s.flags & SHF_TLS != 0;
     let mut tail = placed.clone().skip_while(|s| !is_tls(s));
     let Some(mut previous) = tail.next() else {

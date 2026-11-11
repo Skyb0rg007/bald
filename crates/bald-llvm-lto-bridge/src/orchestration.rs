@@ -62,7 +62,7 @@ pub fn compile<'a>(
                     module: *module,
                     bytes,
                     groups: &inputs.files[*module].groups,
-                    preserved: Default::default(),
+                    choices: Default::default(),
                 })
                 .collect();
             let chosen = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| selector(&probes)))
@@ -70,16 +70,18 @@ pub fn compile<'a>(
             // Selectors return only keys from the supplied probes. Check the module
             // coordinate before handing decisions back to LLVM.
             ensure!(chosen.iter().all(|(i, _)| *i < modules.len()), "invalid COMDAT selection module");
-            let kept: Vec<_> = probes
+            let choices: Vec<_> = probes
                 .iter()
-                .flat_map(|probe| probe.preserved.take().into_iter().map(|name| (probe.module, name)))
+                .flat_map(|probe| probe.choices.take().into_iter().map(|(name, visible)| (probe.module, name, visible)))
                 .collect();
             drop(probes);
             // The format selector uses extraction order, which can differ
             // from module order. Its kept facts supersede only speculative
             // ANY-group rejections; explicit rejected choices are added next.
-            let selected: BTreeSet<_> = kept.iter().map(|(module, name)| (*module, name.as_slice())).collect();
+            let selected: BTreeSet<_> = choices.iter().map(|(module, name, _)| (*module, name.as_slice())).collect();
             rejected.retain(|(module, name)| !selected.contains(&(*module, name.as_slice())));
+            let kept: Vec<_> =
+                choices.into_iter().filter_map(|(module, name, visible)| visible.then_some((module, name))).collect();
             inputs.preserve(&kept)?;
             rejected.extend(chosen);
         }

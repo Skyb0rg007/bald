@@ -22,7 +22,8 @@ fn phdr_and_guarded_roots_follow_frontend_phase_without_unused_provides() {
             Some(Arc::new(bald_script_parse::parse_linking_for(text, None, false, lld).unwrap().sections.unwrap()));
         let plan = bald_elf_expression_demand::plan(&LinkArgs { common: &args.common, elf: &args.elf }, &[0], 1);
         let reads: Vec<_> = plan.reads.iter().map(|read| read.name.as_bytes()).collect();
-        assert!(reads.contains(&b"ordinary".as_slice()));
+        // GNU does not open archive demand for data emitted inside a section.
+        assert_eq!(reads.contains(&b"ordinary".as_slice()), lld);
         assert!(!reads.contains(&b"permission".as_slice()));
         assert!(!reads.contains(&b"dormant".as_slice()));
         assert!(!reads.contains(&b"guarded".as_slice()));

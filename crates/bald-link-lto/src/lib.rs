@@ -53,7 +53,7 @@ pub struct RunOptions<'a> {
     pub symbols: SymbolOptions<'a>,
     pub libraries: LibraryOptions<'a>,
 }
-use bald_link_lto_select::select_archive_ir;
+use bald_link_lto_select::{select_archive_ir, wrapping};
 
 struct ClaimedInputs<'link, 'names> {
     reads: Option<Box<bald_lto_extraction_history::reads::ReadOrder<'link>>>,
@@ -851,7 +851,7 @@ pub fn run<'link: 'options, 'options>(
                 library_rescan: library_rescan.map(|at| at + held),
                 rescan_original: claimed_member && !options.symbols.extraction.ld_lld,
                 references: lto_references.into_iter().map(|name| String::from_utf8_lossy(name).into_owned()).collect(),
-                undefined: lto_undefined.into_iter().map(Into::into).collect(),
+                undefined: wrapping::undefined(lto_undefined, options.symbols.wrap, options.symbols.extraction.ld_lld),
                 version_definitions,
             })),
         },

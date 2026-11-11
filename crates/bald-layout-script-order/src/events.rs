@@ -63,17 +63,14 @@ pub fn events(
                 })
                 .map(|position| position + 1)
                 .or_else(|| {
-                    order
-                        .iter()
-                        .rposition(|section| {
-                            let output = &outsecs[*section];
-                            if insert.section.is_empty() {
-                                output.flags & SHF_ALLOC != 0 && output_command(output).is_none()
-                            } else {
-                                output.name.as_ref() == insert.section.as_bytes()
-                            }
-                        })
-                        .map(|position| position + usize::from(insert.after))
+                    bald_layout_insert_contract::empty_group_position(
+                        sections,
+                        arch,
+                        outsecs,
+                        order,
+                        insert.section.as_bytes(),
+                        insert.after,
+                    )
                 })
         })
         .collect();
