@@ -39,6 +39,9 @@ pub struct Options<'a> {
     /// The data names the patch may move: every object that names one is
     /// among the changed ones.
     pub movable: &'a rustc_hash::FxHashSet<Vec<u8>>,
+    /// Set to lay the thread-local template out afresh: the place in the
+    /// link's order of each object that has thread-local data, by its key.
+    pub template: Option<&'a rustc_hash::FxHashMap<String, u64>>,
 }
 /// Why a patch was not made.
 pub enum Refused {
@@ -47,6 +50,10 @@ pub enum Refused {
     /// Data with these names must move, and the objects that name them
     /// are not all laid out again.
     Moves(Vec<Vec<u8>>),
+    /// A changed object's thread-local data has another shape: the
+    /// template is laid out afresh with every object that has or reads
+    /// thread-local data, which are not all among the changed ones.
+    Template,
 }
 impl From<String> for Refused {
     fn from(reason: String) -> Self {
@@ -157,8 +164,12 @@ pub fn patch(
         relax: options.relax,
         lld: options.lld,
         unused: options.unused.clone(),
+        template: options.template.map(|order| changed.iter().map(|c| order.get(&c.key).copied()).collect()),
     };
     let mut plan = bald_elf_replace_plan::plan(image, &objects, &mut areas, &options)?;
+    if plan.retemplate {
+        return Err(Refused::Template);
+    }
     bald_elf_replace_resolve::resolve(image, &objects, &mut areas, &options, &mut plan)?;
     let mut moves: Vec<Vec<u8>> = plan.moved.iter().map(|(name, ..)| name.clone()).collect();
     moves.retain(|name| !movable.contains(name));

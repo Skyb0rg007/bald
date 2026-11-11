@@ -29,6 +29,13 @@ impl<'a> Tables<'a> {
         Some(users.into_iter().map(|(_, user)| user).collect())
     }
 
+    /// The objects the link has whose recorded key `wanted` takes: each
+    /// one's key and bytes, in input order.
+    pub fn recorded(&self, wanted: &dyn Fn(&str) -> bool) -> Vec<(String, &'a [u8])> {
+        let held = self.tables.iter().filter_map(|table| Some((table.member.recorded.as_ref()?, table.member.data)));
+        held.filter(|(key, _)| wanted(key)).map(|(key, data)| (key.clone(), data)).collect()
+    }
+
     /// Each of `names` that an object the link has names, the objects at
     /// `skip` (by their bytes' address) aside: whether one of those hides
     /// it, with hidden or internal visibility.

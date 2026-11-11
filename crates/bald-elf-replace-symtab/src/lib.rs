@@ -62,7 +62,10 @@ pub fn rewrite(
     let replaced = |symbol: &Symbol| {
         symbol.in_section()
             && !matches!(symbol.kind(), STT_FILE | STT_SECTION)
-            && if symbol.kind() == STT_TLS {
+            && if symbol.kind() == STT_TLS && plan.template.is_some() {
+                // Every object with thread-local data is laid out again.
+                true
+            } else if symbol.kind() == STT_TLS {
                 let address = image.addressed(*symbol).value;
                 (image.tls.is_some_and(|tls| address < tls.initialized) && in_old(address))
                     || objects.iter().enumerate().any(|(k, (object, old))| {
@@ -192,20 +195,20 @@ pub fn rewrite(
             added.push(0);
             let tls = symbol.kind() == STT_TLS;
             let (value, shndx) = if tls {
-                let template = image.tls.ok_or("missing TLS template")?;
+                let start =
+                    plan.template.map(|t| t.start).or(image.tls.map(|t| t.start)).ok_or("missing TLS template")?;
                 let kind = object.elf.sections[symbol.shndx as usize].kind;
+                // A template laid out afresh has its two sections anew.
+                let within = |s: &bald_elf_replace_elf::Section| {
+                    plan.template.is_some() || (s.addr <= value && value <= s.addr.saturating_add(s.size))
+                };
                 let section = image
                     .elf
                     .sections
                     .iter()
-                    .position(|s| {
-                        s.flags & bald_elf_types::SHF_TLS != 0
-                            && s.kind == kind
-                            && s.addr <= value
-                            && value <= s.addr.saturating_add(s.size)
-                    })
+                    .position(|s| s.flags & bald_elf_types::SHF_TLS != 0 && s.kind == kind && within(s))
                     .ok_or("TLS symbol has no output section")?;
-                (value.wrapping_sub(template.start), section as u32)
+                (value.wrapping_sub(start), section as u32)
             } else {
                 (value, section_of(value))
             };

@@ -15,6 +15,7 @@ use bald_input_cache_format::Loaded;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 pub mod moves;
+pub mod template;
 mod weak;
 pub const MOST_OBJECTS: usize = 2048;
 fn lossy(name: &[u8]) -> String {
@@ -277,6 +278,7 @@ pub fn transitions<'s>(
     let mut new = FxHashSet::default();
     let mut visible = FxHashSet::default();
     let mut undefined = FxHashSet::default();
+    let mut named = FxHashSet::default();
     for c in changed.iter().filter(|c| c.old.present.is_none()) {
         for (i, symbol) in c.object.symbols.iter().enumerate().filter(|(_, s)| s.binding() != STB_LOCAL) {
             let name = c.object.symbol_name(i);
@@ -287,10 +289,15 @@ pub fn transitions<'s>(
                 }
             } else if symbol.shndx == u32::from(SHN_UNDEF) && !name.is_empty() && !tls_runtime(&c.object, i) {
                 undefined.insert(name.to_vec());
+            } else if symbol.shndx == u32::from(SHN_UNDEF) && !name.is_empty() {
+                // Named, though the access that named it was relaxed away:
+                // the image imports it for that, as a full link would.
+                named.insert(name.to_vec());
             }
         }
     }
-    let unimported = bald_elf_replace_imports::prove(image, changed, shelf, tables, &undefined, removable)?;
+    named.extend(undefined.iter().cloned());
+    let unimported = bald_elf_replace_imports::prove(image, changed, shelf, tables, &named, removable)?;
     weak::copies_still_read(image, changed, &|key, name| shelf.previously_named(key, name))?;
     let known =
         if new.is_empty() { FxHashMap::default() } else { image.globals(&new.iter().map(Vec::as_slice).collect()) };

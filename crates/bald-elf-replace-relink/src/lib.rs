@@ -294,6 +294,7 @@ pub fn run(
     }
     let named = changed.len();
     let mut movable = rustc_hash::FxHashSet::default();
+    let mut template = None;
     let mut round = 0;
     let (mut patched, bounds_unused) = loop {
         // Before the unchanged inputs are read: a full link is the answer.
@@ -361,6 +362,7 @@ pub fn run(
             imports,
             unimported,
             movable: &movable,
+            template: template.as_ref(),
         };
         // Data that must move is read by objects the relink did not change:
         // with those laid out again too, the patch is made.
@@ -369,6 +371,18 @@ pub fn run(
             Err(Refused::Reason(reason)) => return Err(reason),
             Err(Refused::Moves(_)) if round == 3 => return Err("moved data keeps reaching more objects".into()),
             Err(Refused::Moves(names)) => names,
+            // The template is laid out afresh, with every object that has
+            // or reads thread-local data; in the link's order, which one
+            // that sorts or shuffles its sections does not keep.
+            Err(Refused::Template) if template.is_some() || attempt.named_order || attempt.shuffled => {
+                return Err("a changed object's thread-local data changes each thread's block".into());
+            }
+            Err(Refused::Template) => {
+                let places =
+                    complete::template::objects(loaded, &parsed, state.as_ref(), &mut changed, &shelf, &tables)?;
+                template = Some(places);
+                continue;
+            }
         };
         round += 1;
         movable.extend(names);

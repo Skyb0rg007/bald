@@ -1005,8 +1005,9 @@ int main(int argc, char **argv) {
             &lib("extra += x; counter += x; return helped(counter) + extra;", "__thread int extra = 9;\n"),
             &flags,
         );
+        // A thread-local more: the template is laid out afresh.
         let log = relink(&t);
-        assert_eq!(route(&log), "full", "{model}: {log}");
+        assert_eq!(route(&log), "replace", "{model}: {log}");
     }
 }
 
@@ -1033,9 +1034,9 @@ fn replaced_bss_and_tls_symbols_describe_current_storage() {
             t.obj("a.c", &source, FLAGS);
             let (image, log) = link(&t, &inputs, false);
             // A thread-local that changes size changes the block each
-            // thread gets, which the loader reads from the image: a full
-            // link lays it out.
-            assert_runs_like_fresh(&t, &inputs, &log, if tls { "full" } else { "replace" });
+            // thread gets, which the loader reads from the image: the
+            // patch lays the template out afresh, as a full link would.
+            assert_runs_like_fresh(&t, &inputs, &log, "replace");
             let symbols = bald_test_support_base::elf_tools::readelf_stdout(&["-sW"], &image);
             let entries: Vec<_> =
                 symbols.lines().filter(|line| line.split_whitespace().last() == Some("counter")).collect();
@@ -1938,9 +1939,10 @@ fn a_thread_locals_alignment_is_the_blocks() {
     assert_ne!(route(&log), "full", "{log}");
     for (aligned, add) in [("_Alignas(64)", 200), ("", 300)] {
         t.obj("lib.c", &lib(aligned, add), FLAGS);
+        // The loader aligns each thread's block as the image says: the
+        // template is laid out afresh, with the alignment a full link's has.
         let (_, log) = link(&t, &inputs, false);
-        assert!(log.contains("thread-local data changes each thread's block"), "{log}");
-        assert_runs_like_fresh(&t, &inputs, &log, "full");
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
     }
     let aligned = Command::new(t.path("out")).output().unwrap();
     assert!(aligned.status.success());
@@ -2272,5 +2274,58 @@ fn a_dropped_hidden_reference_is_judged_by_the_other_views() {
         relink(&t, "fresh");
         assert_eq!(stdout(&t.path("out"), &[]), "hi 121\n", "{log}");
         assert_loads_like(&t.path("out"), &t.path("fresh"));
+    }
+}
+
+/// A thread-local that comes, changes shape or goes changes every thread's
+/// block, and on x86-64 each variable's offset from the block's end. The
+/// template is laid out afresh, with every object that has or reads
+/// thread-local data, to the size and alignment a full link gives it.
+#[test]
+fn thread_locals_come_and_go_with_a_template_laid_out_afresh() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\n#include <pthread.h>\n\
+         extern __thread int counter; int bump(int); int other(void); int more(void);\n\
+         static void *run(void *p) { counter = 100; return (void *)(long)(bump(1) + other() + more()); }\n\
+         int main(void) {\n  pthread_t thread; void *result; counter = 5;\n\
+           pthread_create(&thread, 0, run, 0); pthread_join(thread, &result);\n\
+           printf(\"%d %ld %d %d\\n\", bump(2), (long)result, other(), more());\n  return 0;\n}\n",
+        FLAGS,
+    );
+    let other = t.obj(
+        "other.c",
+        "__thread int counter = 1; static __thread char tag[3] = {7, 8, 9}; __thread long zero;\n\
+         int other(void) { return tag[1] + (int)zero; }\n",
+        FLAGS,
+    );
+    let lib = |declared: &str, added: &str, more: &str| {
+        format!(
+            "extern __thread int counter;\n{declared}\nint bump(int x) {{ counter += x; return counter {added}; }}\n\
+             int more(void) {{ return {more}; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib("", "", "0"), FLAGS);
+    let inputs = [main, t.path("lib.o"), other];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "7 109 8 0\n");
+    for (declared, added, more, says) in [
+        (
+            "static __thread int mine = 40; _Alignas(32) __thread char wide[5];",
+            "+ mine++ + wide[0]",
+            "mine",
+            "47 190 8 40\n",
+        ),
+        ("static __thread long mine = 40;", "+ (int)mine++", "(int)mine", "47 190 8 40\n"),
+        ("", "", "0", "7 109 8 0\n"),
+    ] {
+        t.obj("lib.c", &lib(declared, added, more), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_eq!(stdout(&t.path("out"), &[]), says, "{log}");
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
     }
 }

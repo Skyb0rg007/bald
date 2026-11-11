@@ -20,6 +20,7 @@ bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-types = { path = "../bald-input-cache-types" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 rayon.workspace = true
 rustc-hash.workspace = true

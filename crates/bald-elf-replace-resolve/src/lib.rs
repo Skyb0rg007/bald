@@ -7,8 +7,8 @@ use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Old, Options, Plan, Slot};
 use bald_elf_replace_reloc::{Context, Target, needs_got};
 use bald_elf_types::{
-    R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHN_ABS, SHN_COMMON, SHN_UNDEF, STB_LOCAL, STB_WEAK, STT_GNU_IFUNC,
-    STT_SECTION,
+    R_X86_64_GOTTPOFF, R_X86_64_PC32, R_X86_64_PLT32, SHF_EXECINSTR, SHN_ABS, SHN_COMMON, SHN_UNDEF, STB_LOCAL,
+    STB_WEAK, STT_GNU_IFUNC, STT_SECTION,
 };
 use rustc_hash::FxHashMap;
 pub fn resolve(
@@ -20,10 +20,17 @@ pub fn resolve(
 ) -> Result<(), String> {
     let (image_globals, imports) = (std::mem::take(&mut plan.globals), std::mem::take(&mut plan.imports));
     let (image_globals, imports) = (&image_globals, &imports);
-    let context =
-        Context { pie: options.pie, relax: options.relax, lld: options.lld, tls_end: image.tls.map(|tls| tls.end) };
+    let context = Context {
+        pie: options.pie,
+        relax: options.relax,
+        lld: options.lld,
+        tls_end: plan.template.map(|t| t.end()).or(image.tls.map(|tls| tls.end)),
+    };
     // Shared across objects: one stub and one slot per import or name.
     let escaped_data = std::cell::OnceCell::new();
+    // A GNU link reads a thread-local its dynamic image exports through
+    // a slot the loader fills, wherever the access allows one.
+    let exported = if options.lld { FxHashMap::default() } else { exported_thread_locals(image, objects) };
     let mut stubs: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
     let mut slots: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
     for (k, (object, _)) in objects.iter().enumerate() {
@@ -105,6 +112,30 @@ pub fn resolve(
                     });
                     continue;
                 }
+                if import.is_none()
+                    && object.symbols[index].binding() != STB_LOCAL
+                    && matches!(rela.kind, R_X86_64_GOTTPOFF | bald_elf_types::R_X86_64_TLSGD)
+                {
+                    let added = options.exports.as_ref().is_some_and(|added| added.contains(&name));
+                    let known = exported.get(&name).copied();
+                    if (added || known.is_some()) && rela.kind != R_X86_64_GOTTPOFF {
+                        return Err("a general-dynamic access to an exported thread-local needs a full link".into());
+                    }
+                    if added && known.is_none() {
+                        return Err("a new exported thread-local read through the GOT needs a full link".into());
+                    }
+                    if let Some((sym, slot)) = known {
+                        let key = [name.as_slice(), b"@tpoff"].concat();
+                        target.got = Some(match slot {
+                            Some(slot) => {
+                                plan.thread_slots.insert(slot);
+                                slot
+                            }
+                            None => slot_for(&mut slots, &key, areas, plan, Slot::ThreadImport(sym))?,
+                        });
+                        continue;
+                    }
+                }
                 if target.got.is_none()
                     && needs_got(rela.kind, bytes, rela.offset, rela.addend, target, executable, &context)
                 {
@@ -126,6 +157,46 @@ pub fn resolve(
         plan.objects[k].targets = targets;
     }
     Ok(())
+}
+/// The thread-locals among the objects' names that the image defines and
+/// exports: each one's dynamic symbol, and the slot the image reads its
+/// offset from, if it has one.
+fn exported_thread_locals(
+    image: &Image<'_>,
+    objects: &[(&Object<'_>, &Old)],
+) -> FxHashMap<Vec<u8>, (u32, Option<u64>)> {
+    let mut found = FxHashMap::default();
+    let Some(symbols) = image.dynsym.and_then(|table| Some((table, image.elf.symbols(table)?))) else {
+        return found;
+    };
+    // The names the objects reach thread-locally: an export of one of
+    // them is a thread-local now, whatever it was in the image.
+    let mut named: rustc_hash::FxHashSet<&[u8]> = rustc_hash::FxHashSet::default();
+    for (object, _) in objects {
+        for i in 0..object.elf.sections.len() {
+            for rela in object.relocations_of(i) {
+                if matches!(rela.kind, R_X86_64_GOTTPOFF | bald_elf_types::R_X86_64_TLSGD) {
+                    named.insert(object.symbol_name(rela.sym as usize));
+                }
+            }
+        }
+    }
+    let mut by_index = FxHashMap::default();
+    for (index, symbol) in symbols.1.iter().enumerate().filter(|_| !named.is_empty()) {
+        if symbol.shndx != u32::from(SHN_UNDEF) {
+            let name = image.elf.symbol_name(symbols.0, *symbol).unwrap_or_default();
+            if named.contains(name) {
+                by_index.insert(index as u32, name.to_vec());
+                found.insert(name.to_vec(), (index as u32, None));
+            }
+        }
+    }
+    for rela in image.dynamic_relocations().iter().filter(|r| r.kind == bald_elf_types::R_X86_64_TPOFF64) {
+        if let Some(entry) = by_index.get(&rela.sym).and_then(|name| found.get_mut(name)) {
+            entry.1 = Some(rela.offset);
+        }
+    }
+    found
 }
 fn slot_for(
     slots: &mut FxHashMap<Vec<u8>, u64>,

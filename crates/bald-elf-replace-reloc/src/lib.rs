@@ -242,7 +242,8 @@ pub fn apply(
         // access reads the one the loader puts in a GOT slot. A
         // general-dynamic one keeps its `__tls_get_addr` call in a full
         // link, with the import and the library that takes: a full link's.
-        R_X86_64_GOTTPOFF if target.import.is_some() => {
+        // So is a thread-local the image exports, in a GNU link.
+        R_X86_64_GOTTPOFF if target.import.is_some() || target.got.is_some() => {
             let slot = target.got.ok_or("a thread-local import has no slot")? as i64;
             write32(section, at, pc32(slot.wrapping_add(addend).wrapping_sub(place))?)?;
             Ok(None)

@@ -208,12 +208,31 @@ one's written as the image's link writes them (global for GNU links, local
 for LLD's and for GNU links that export dynamically). Where a patch cannot
 tell that it leaves these so, it links in full:
 
-* A changed object's thread-local sections must be, in size, alignment and
-  number, the ones the image has of it: each thread's block is the
-  template's size and alignment. The cache records a hash of them with each
-  object (`tls_shape`), and the patch state after it. A
-  link that shuffles sections orders the template afresh, and is not
-  re-placed where the image has one.
+* Each thread's block is the thread-local template's size and alignment,
+  which the loader reads from the image, and x86-64 measures every
+  variable's offset from the block's end. While a changed object's
+  thread-local sections are, in size, alignment and number, the ones the
+  image has of it (the cache records a hash of them with each object,
+  `tls_shape`, and the patch state after it), they stay where they are.
+  Otherwise the template is laid out afresh in the data segment, as a full
+  link lays it out: the `.tdata*` sections of every object in the link's
+  order, then the `.tbss*` ones from their strictest alignment on. The
+  order is that of the objects' local symbols in the full link's symbol
+  table. Every object that has thread-local data or names a thread-local
+  global is laid out again with it, `PT_TLS` and the two sections' headers
+  point to the new template, and the symbols and debug locations follow.
+  This links in full when more than 32 objects have thread-local data
+  (they are laid out whole, which then costs more than the link), when the
+  last thread-local goes or the image has none yet, when the link sorts or
+  shuffles sections, and for thread-local data in sections of other names.
+* A GNU link reads a thread-local that the image exports through a slot
+  the loader fills (`R_X86_64_TPOFF64` against the symbol), and a patch
+  does too; a template laid out afresh drops the slots nothing reads.
+* An unchanged object that is laid out again (for moved data, or a new
+  template) keeps what the full link decided for it: a COMDAT group stays
+  with the object whose copy the image has, a group the link dropped is
+  dropped again, and a section whose place is its meaning (an initializer
+  array entry) is written where it is.
 * A definition the image has from a changed object, which is weak there now
   and not shown weak by the image (a strong one that turned weak, or one
   the image holds as a local), may lose to another weak one earlier in the

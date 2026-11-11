@@ -131,7 +131,32 @@ pub fn rewrite(
         align: 4,
     };
     writes.put(segment_at(image, index), hdr.encode().to_vec());
-    let rela_dyn = rela_dyn(image, state, objects, applied, exports, writes)?;
+    let rela_dyn = rela_dyn(image, state, objects, (plan, applied), exports, writes)?;
+    // A thread-local template laid out afresh: the loader's segment, and
+    // the two sections that are its parts.
+    let mut moved = exports.map(|e| e.sections.clone()).unwrap_or_default();
+    if let Some(template) = plan.template {
+        let index = (0..image.elf.segments.len()).find(|&i| image.elf.segments[i].kind == bald_elf_types::PT_TLS);
+        let index = index.ok_or("the image has no thread-local segment")?;
+        let offset = image.elf.offset_of(template.start).or_else(|| {
+            let within = template.start.checked_sub(state.data.vaddr).filter(|&at| at < state.data.capacity)?;
+            Some(state.data.offset + within)
+        });
+        let offset = offset.ok_or("the thread-local template is not in the file")?;
+        let segment = Segment {
+            kind: bald_elf_types::PT_TLS,
+            flags: PF_R,
+            offset,
+            vaddr: template.start,
+            filesz: template.initialized,
+            memsz: template.size,
+            align: template.align,
+        };
+        writes.put(segment_at(image, index), segment.encode().to_vec());
+        moved.push((b".tdata", (template.start, offset, template.initialized)));
+        let zeroed = template.size - template.zeroed;
+        moved.push((b".tbss", (template.start + template.zeroed, offset + template.initialized, zeroed)));
+    }
     if first {
         let spare = image.spare_segments();
         for (n, (area, flags)) in
@@ -153,7 +178,7 @@ pub fn rewrite(
         eh_frame: extent(state.eh_frame, eh_size),
         eh_frame_hdr: extent(state.eh_frame_hdr, hdr_size),
         rela_dyn,
-        dynamic: exports.map(|e| e.sections.clone()).unwrap_or_default(),
+        dynamic: moved,
         versioned: exports.and_then(|e| e.versioned),
     })
 }
@@ -164,7 +189,7 @@ fn rela_dyn(
     image: &Image<'_>,
     state: &mut State,
     objects: &[(&Object<'_>, &Old)],
-    applied: &Applied,
+    (plan, applied): (&Plan, &Applied),
     exports: Option<&bald_elf_replace_dynsym::Rebuilt>,
     writes: &mut Writes,
 ) -> Result<Option<(u64, u64, u64)>, String> {
@@ -180,7 +205,17 @@ fn rela_dyn(
     let in_old = |address: u64| old.contains(address);
     // An import that goes takes the entries of the slots it was bound through.
     let unimported = |sym: u32| exports.is_some_and(|e| e.unimported.contains(&sym));
-    let mut records: Vec<Rela> = current.into_iter().filter(|r| !in_old(r.offset) && !unimported(r.sym)).collect();
+    // A template laid out afresh lays out every object that reads a
+    // thread-local: a slot for an exported one that none reads now goes.
+    let symbols = image.dynsym.and_then(|table| image.elf.symbols(table)).unwrap_or_default();
+    let unread = |r: &Rela| {
+        plan.template.is_some()
+            && r.kind == bald_elf_types::R_X86_64_TPOFF64
+            && symbols.get(r.sym as usize).is_some_and(|symbol| r.sym != 0 && symbol.shndx != 0)
+            && !plan.thread_slots.contains(&r.offset)
+    };
+    let kept = |r: &Rela| !in_old(r.offset) && !unimported(r.sym) && !unread(r);
+    let mut records: Vec<Rela> = current.into_iter().filter(kept).collect();
     records.extend_from_slice(&applied.dynamic);
     // Each names its symbol where the patch put it: an export among the
     // others again, an import the patch adds after the image's.

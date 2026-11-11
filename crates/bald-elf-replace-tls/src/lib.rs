@@ -88,3 +88,68 @@ pub fn place(
     }
     Ok(base)
 }
+
+/// A thread-local template a patch lays out afresh, when a changed object
+/// has thread-local data more, fewer or of another shape: every thread's
+/// block is the template's size and alignment, and x86-64 measures each
+/// variable's offset from the block's end, so every object that has or
+/// reads thread-local data is laid out again with it.
+#[derive(Clone, Copy, Debug)]
+pub struct Rebuilt {
+    pub start: u64,
+    /// The initialized part's size, and where the zero-filled part begins.
+    pub initialized: u64,
+    pub zeroed: u64,
+    pub size: u64,
+    pub align: u64,
+}
+
+impl Rebuilt {
+    /// The thread pointer's place: past the block's aligned end.
+    pub fn end(&self) -> u64 {
+        self.start + self.size.next_multiple_of(self.align)
+    }
+
+    /// Lay out sections given in link order, each by whether it is
+    /// zero-filled, its size and its alignment, as a full link does:
+    /// initialized data, then zero-filled data from its strictest
+    /// alignment on. Returns each one's offset in the template.
+    pub fn lay_out(sections: &[(bool, u64, u64)]) -> (Vec<u64>, Rebuilt) {
+        let strictest = |zeroed: bool| sections.iter().filter(|s| s.0 == zeroed).map(|s| s.2.max(1)).max().unwrap_or(1);
+        let mut offsets = vec![0; sections.len()];
+        let mut at = 0u64;
+        let mut fill = |zeroed: bool, at: &mut u64| {
+            for (offset, &(_, size, align)) in offsets.iter_mut().zip(sections).filter(|(_, s)| s.0 == zeroed) {
+                *at = at.next_multiple_of(align.max(1));
+                *offset = *at;
+                *at += size;
+            }
+        };
+        fill(false, &mut at);
+        let initialized = at;
+        if sections.iter().any(|s| s.0) {
+            at = at.next_multiple_of(strictest(true));
+        }
+        let zeroed = at;
+        fill(true, &mut at);
+        let align = strictest(false).max(strictest(true));
+        (offsets, Rebuilt { start: 0, initialized, zeroed, size: at, align })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Rebuilt;
+
+    #[test]
+    fn a_template_is_initialized_data_then_zeroed_data_each_aligned() {
+        // Two objects: 8 and 4 bytes of data, then 0x43 bytes aligned to 64
+        // and 0x24 aligned to 32 of zero-filled data, as a full link of
+        // them measured.
+        let sections = [(false, 8, 4), (true, 0x43, 64), (false, 4, 4), (true, 0x24, 32)];
+        let (offsets, template) = Rebuilt::lay_out(&sections);
+        assert_eq!(offsets, [0, 0x40, 8, 0xa0]);
+        assert_eq!((template.initialized, template.zeroed, template.size, template.align), (0xc, 0x40, 0xc4, 64));
+        assert_eq!(Rebuilt { start: 0x1000, ..template }.end(), 0x1100);
+    }
+}

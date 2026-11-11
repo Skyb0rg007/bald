@@ -5,11 +5,12 @@ use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::{Shelf, Tables};
 use bald_elf_replace_object::Object;
 use bald_elf_replace_old::{from_cache, from_state, stable};
+use bald_elf_replace_plan::Old;
 use bald_elf_replace_state::State;
 use bald_input_cache_format::Loaded;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
-const PART: &str = "data moves that an object placed in part reads";
+const PART: &str = "an object placed in part would be laid out again";
 
 /// Add to `changed` the unchanged objects that name one of `names`, data
 /// the patch moves: nothing forwards a read of data's old address, so each
@@ -26,27 +27,46 @@ pub fn dependents<'a>(
 ) -> Result<(), String> {
     let tables = tables.get_or_init(|| shelf.tables());
     let users = tables.users(names).ok_or("data moves, and an input that may read it is unreadable")?;
-    let have: FxHashMap<String, bool> = changed.iter().map(|c| (c.key.clone(), c.old.present.is_some())).collect();
     for (recorded, data) in users {
-        let key = stable(&recorded);
-        match have.get(&key) {
-            Some(true) => return Err(PART.into()),
-            Some(false) => continue,
-            None => {}
+        adopt(loaded, image, state, changed, &recorded, data)?;
+    }
+    Ok(())
+}
+
+/// Add the unchanged object the link records as `recorded` to `changed`,
+/// to be laid out again whole, unless it is there. A shared library is
+/// not laid out: it finds what it reads by name.
+pub(crate) fn adopt<'a>(
+    loaded: &Loaded<'_>,
+    image: &Image<'_>,
+    state: Option<&State>,
+    changed: &mut Vec<Changed<'a>>,
+    recorded: &str,
+    data: &'a [u8],
+) -> Result<(), String> {
+    let key = stable(recorded);
+    match changed.iter().find(|c| c.key == key).map(|c| c.old.present.is_some()) {
+        Some(true) => return Err(PART.into()),
+        Some(false) => return Ok(()),
+        None => {}
+    }
+    if data.get(16..18) != Some(&bald_elf_types::ET_REL.to_le_bytes()) {
+        return Ok(());
+    }
+    let object = Object::parse(data)?;
+    let old = match state.and_then(|s| from_state(s, &key)) {
+        Some(old) if old.present.is_some() => return Err(PART.into()),
+        Some(old) => old,
+        // As the full link placed it, section by section.
+        None => {
+            let was = from_cache(loaded, image, state, recorded, Some(&object))?.present;
+            Old { was, ..from_cache(loaded, image, state, recorded, None)? }
         }
-        if data.get(16..18) != Some(&bald_elf_types::ET_REL.to_le_bytes()) {
-            continue;
-        }
-        let old = match state.and_then(|s| from_state(s, &key)) {
-            Some(old) if old.present.is_some() => return Err(PART.into()),
-            Some(old) => old,
-            None => from_cache(loaded, image, state, &recorded, None)?,
-        };
-        let hash = bald_input_fingerprint::probe_hash(data);
-        changed.push(Changed { key, hash, object: Object::parse(data)?, old });
-        if changed.len() > MOST_OBJECTS {
-            return Err(format!("data moves that more than {MOST_OBJECTS} objects read"));
-        }
+    };
+    let hash = bald_input_fingerprint::probe_hash(data);
+    changed.push(Changed { key, hash, object, old });
+    if changed.len() > MOST_OBJECTS {
+        return Err(format!("an edit that lays more than {MOST_OBJECTS} objects out again needs a full link"));
     }
     Ok(())
 }

@@ -197,6 +197,7 @@ pub fn rewrite(
         }
     }
     let tls = (image.elf.segments.iter()).find(|s| s.kind == PT_TLS).map(|s| s.vaddr);
+    let tls = plan.template.map(|template| template.start).or(tls);
     let mut recorded = Vec::with_capacity(objects.len());
     for (k, (object, _)) in objects.iter().enumerate() {
         let laid = &plan.objects[k];

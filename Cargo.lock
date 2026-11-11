@@ -2804,6 +2804,7 @@ dependencies = [
  "bald-elf-replace-state",
  "bald-elf-types",
  "bald-input-cache-format",
+ "bald-input-cache-types",
  "bald-input-fingerprint",
  "bald-rayon",
  "rustc-hash",

@@ -41,6 +41,10 @@ pub struct Old {
     pub tls_shape: Option<u64>,
     /// Its loaded note sections' hash, likewise.
     pub notes: Option<u64>,
+    /// For an object laid out again though nothing in it changed: where
+    /// each of its sections is, by index. One whose place in the image is
+    /// its meaning is written there again.
+    pub was: Option<FxHashMap<usize, u64>>,
 }
 impl Old {
     /// The loaded ranges a patch rewrites: an unchanged object's stay.
@@ -130,6 +134,10 @@ pub struct Options {
     pub imports: Vec<(Vec<u8>, bald_elf_replace_image::Import)>,
     /// Globals the changed objects may stop defining: nothing else uses them.
     pub unused: FxHashSet<Vec<u8>>,
+    /// Set to lay the thread-local template out afresh: each object's place
+    /// in the link's order, for those that have thread-local data. Every
+    /// object of the link that has or reads such data is among `objects`.
+    pub template: Option<Vec<Option<u64>>>,
 }
 /// One changed object's layout.
 pub struct Laid {
@@ -170,6 +178,15 @@ pub struct Plan {
     pub moved: Vec<(Vec<u8>, u64, u64)>,
     /// What the names the objects mention are in the image, for
     /// `bald_elf_replace_resolve`, which takes them.
+    /// A changed object's thread-local data does not go where it was: the
+    /// plan is unfinished, and the template needs laying out afresh.
+    pub retemplate: bool,
+    /// The template the plan laid out afresh, and each thread-local
+    /// section's address in it, by object and section.
+    pub template: Option<bald_elf_replace_tls::Rebuilt>,
+    pub thread_local: FxHashMap<(usize, usize), u64>,
+    /// The image's slots for exported thread-locals that the objects read.
+    pub thread_slots: FxHashSet<u64>,
     pub globals: FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
     pub imports: FxHashMap<Vec<u8>, bald_elf_replace_image::Import>,
 }
@@ -207,6 +224,7 @@ pub fn plan(
                     || name.starts_with(b".fini")
                     || section.kind == SHT_NOTE;
                 if (ordered || identifier)
+                    && old.was.is_none()
                     && array_slot(image, object, old, section.kind).is_none()
                     && old.replaced().iter().any(|&(at, size, _)| {
                         size != 0
@@ -214,7 +232,10 @@ pub fn plan(
                             && section.addr < at.saturating_add(size)
                     })
                 {
-                    return Err("a removed contribution belongs to an ordered output section".into());
+                    return Err(format!(
+                        "a removed contribution belongs to an ordered output section, {}",
+                        String::from_utf8_lossy(name)
+                    ));
                 }
             }
         }
@@ -260,21 +281,57 @@ pub fn plan(
     }
     let owned = Spans::new((objects.iter()).flat_map(|(_, old)| &old.ranges).map(|&(start, size, _)| (start, size)));
     let in_old = |address: u64| owned.contains(address);
-    // Each kept group's signature, so that a later object's copy is discarded.
-    let mut kept_groups: FxHashSet<&[u8]> = FxHashSet::default();
+    // Each kept group's signature, so that another object's copy is discarded.
+    // The object whose copy the image has keeps it: the one that has a
+    // global of the group's among those it defined there. With many
+    // objects laid out again, the first to come is not that one.
+    let mut kept_groups: FxHashMap<&[u8], usize> = FxHashMap::default();
+    for (k, (object, old)) in objects.iter().enumerate() {
+        let mut held = vec![false; object.elf.sections.len()];
+        for (i, symbol) in object.symbols.iter().enumerate() {
+            if symbol.binding() != bald_elf_types::STB_LOCAL
+                && symbol.in_section()
+                && old.globals.contains_key(object.symbol_name(i))
+                && let Some(held) = held.get_mut(symbol.shndx as usize)
+            {
+                *held = true;
+            }
+        }
+        for group in object.groups.iter().filter(|group| group.comdat) {
+            if group.members.iter().any(|&member| held[member]) {
+                kept_groups.entry(group.signature).or_insert(k);
+            }
+        }
+    }
     let mut discarded_sections: Vec<Vec<bool>> = Vec::new();
-    for (object, _) in objects {
+    for (k, (object, old)) in objects.iter().enumerate() {
         let mut discarded = vec![false; object.elf.sections.len()];
+        // What the image lacks of an unchanged object's grouped sections
+        // that have bytes, the full link dropped: another object's copy
+        // of the group won. It drops them again.
+        let dropped = |i: usize| {
+            let section = object.elf.sections[i];
+            // A merged section is in the image otherwise, and what is in no
+            // group is live again by what reaches it, which has not changed.
+            let grouped = object.group_of[i].is_some() && section.flags & bald_elf_types::SHF_MERGE == 0;
+            let loaded = grouped && section.flags & bald_elf_types::SHF_ALLOC != 0 && section.kind != SHT_NOBITS;
+            let was = old.was.as_ref().filter(|_| loaded && section.size != 0 && !object.ignored_by_patch(i));
+            was.is_some_and(|was| !was.contains_key(&i))
+        };
         for group in &object.groups {
             if !group.comdat {
                 continue;
             }
             let elsewhere = image_globals.get(group.signature).is_some_and(|symbol| !in_old(symbol.value));
-            if elsewhere || !kept_groups.insert(group.signature) {
+            let lost = group.members.iter().any(|&member| dropped(member));
+            if lost || elsewhere || *kept_groups.entry(group.signature).or_insert(k) != k {
                 for &member in &group.members {
                     discarded[member] = true;
                 }
             }
+        }
+        for (i, discarded) in discarded.iter_mut().enumerate() {
+            *discarded |= dropped(i);
         }
         discarded_sections.push(discarded);
     }
@@ -316,6 +373,10 @@ pub fn plan(
         freed: Vec::new(),
         defined: Vec::new(),
         moved: Vec::new(),
+        retemplate: false,
+        template: None,
+        thread_local: FxHashMap::default(),
+        thread_slots: FxHashSet::default(),
         globals: FxHashMap::default(),
         imports: FxHashMap::default(),
     };
@@ -336,9 +397,15 @@ pub fn plan(
     }
     let lives = liveness(objects, &discarded_sections, &definitions, options, image.pie)?;
     let mut reused: Vec<(u64, u64)> = Vec::new();
+    if let Some(order) = &options.template {
+        template(image, objects, order, &lives, areas, &mut plan)?;
+    }
     for (((object, old), definitions), (live, eh)) in objects.iter().zip(definitions).zip(lives) {
         let laid = lay_out((object, old), &pinned, definitions, live, eh, areas, &mut plan, &mut reused, image)?;
         plan.objects.push(laid);
+    }
+    if plan.retemplate {
+        return Ok(plan);
     }
     plan.shared_ownership = plan
         .defined
@@ -355,6 +422,49 @@ pub fn plan(
     }
     (plan.globals, plan.imports) = (image_globals, imports);
     Ok(plan)
+}
+/// Lay the thread-local template out afresh, in the data segment: the
+/// objects' live thread-local sections in the link's order.
+fn template(
+    image: &Image<'_>,
+    objects: &[(&Object<'_>, &Old)],
+    order: &[Option<u64>],
+    lives: &[Live],
+    areas: &mut Areas,
+    plan: &mut Plan,
+) -> Result<(), String> {
+    if image.tls.is_none() {
+        return Err("the image has no thread-local segment to lay out again".into());
+    }
+    let mut sections = Vec::new();
+    for (k, (object, _)) in objects.iter().enumerate() {
+        for (i, section) in object.elf.sections.iter().enumerate() {
+            if section.flags & SHF_TLS == 0 || !lives[k].0[i] || object.ignored_by_patch(i) {
+                continue;
+            }
+            let zeroed = section.kind == SHT_NOBITS;
+            let name = object.section_name(i);
+            if !name.starts_with(if zeroed { b".tbss" } else { b".tdata" }) {
+                return Err("thread-local data in a section of its own name needs a full link".into());
+            }
+            let place =
+                order.get(k).copied().flatten().ok_or("a thread-local object's place in the link is unknown")?;
+            sections.push(((place, i), k, (zeroed, section.size, section.align)));
+        }
+    }
+    sections.sort_unstable_by_key(|&(key, ..)| key);
+    let shapes: Vec<(bool, u64, u64)> = sections.iter().map(|&(_, _, shape)| shape).collect();
+    // The last thread-local gone, a full link has no such segment.
+    if shapes.is_empty() {
+        return Err("the last thread-local data goes, and its segment with it".into());
+    }
+    let (offsets, laid) = bald_elf_replace_tls::Rebuilt::lay_out(&shapes);
+    let start = areas.data.take(laid.initialized.max(1), laid.align)?;
+    for (&((_, i), k, _), offset) in sections.iter().zip(offsets) {
+        plan.thread_local.insert((k, i), start + offset);
+    }
+    plan.template = Some(bald_elf_replace_tls::Rebuilt { start, ..laid });
+    Ok(())
 }
 /// Every global name the objects define or use.
 fn names_of<'a>(objects: &[(&Object<'a>, &Old)]) -> FxHashSet<&'a [u8]> {
@@ -477,7 +587,15 @@ fn definitions_of<'o>(
     for (section, names) in pinned_in.iter().enumerate() {
         for &(value, pinned) in names {
             let at = (section, value);
-            if aliases.insert(pinned.address, at).is_some_and(|previous| previous != at) {
+            // A thread-local's address is the template's, which other
+            // sections share.
+            let thread_local = object.elf.sections[section].flags & SHF_TLS != 0;
+            // An empty section (a function of no code) is where the next
+            // one starts, and names nothing of its own.
+            if object.elf.sections[section].size == 0 {
+                continue;
+            }
+            if aliases.insert((pinned.address, thread_local), at).is_some_and(|previous| previous != at) {
                 return Err("pinned aliases no longer identify the same definition".into());
             }
         }
@@ -617,10 +735,11 @@ fn lay_out(
         return Err("new aliases had distinct addresses in the image".into());
     }
     let identity = bald_elf_replace_object::identity::Proof::default();
-    if old.present.is_none() {
+    let k = plan.objects.len();
+    if old.present.is_none() && plan.template.is_none() {
         let owned: Vec<(u64, u64, bool)> =
             (old.ranges.iter().copied()).chain(old.tls.iter().map(|&(at, size)| (at, size, false))).collect();
-        bald_elf_replace_tls::same_template(object, &live, &owned, image, old.tls_shape)?;
+        plan.retemplate |= bald_elf_replace_tls::same_template(object, &live, &owned, image, old.tls_shape).is_err();
     }
     let mut address = vec![None; sections];
     let mut moved = vec![false; sections];
@@ -643,13 +762,30 @@ fn lay_out(
             let pins: Vec<(u64, u64, u64)> = (pinned_in[i].iter()).map(|&(v, p)| (v, p.address, p.room)).collect();
             let owned: Vec<(u64, u64, bool)> =
                 (old.ranges.iter().copied()).chain(old.tls.iter().map(|&(at, size)| (at, size, false))).collect();
-            address[i] = Some(bald_elf_replace_tls::place(object, i, &owned, &pins, image)?);
+            // In the template laid out afresh, or where it was; and if it
+            // has no place there, the template is to be laid out afresh.
+            let placed = plan.thread_local.get(&(k, i)).copied().filter(|_| plan.template.is_some());
+            let placed = placed.or_else(|| bald_elf_replace_tls::place(object, i, &owned, &pins, image).ok());
+            plan.retemplate |= placed.is_none();
+            address[i] = Some(placed.unwrap_or(0));
             continue;
         }
         let name = object.section_name(i);
         let identifier = !name.is_empty()
             && (name[0].is_ascii_alphabetic() || name[0] == b'_')
             && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
+        // What an unchanged object has in a section ordered by place is
+        // the same size, and goes where it is.
+        let arrayed = matches!(
+            section.kind,
+            bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY | bald_elf_types::SHT_PREINIT_ARRAY
+        );
+        let was = old.was.as_ref().and_then(|was| was.get(&i)).copied();
+        if let Some(at) = was.filter(|_| arrayed || object.ordered(i) || identifier) {
+            address[i] = Some(at);
+            reused.push((at, section.size));
+            continue;
+        }
         // An array of initializers keeps its place among the others'.
         if let Some((at, _)) = array_slot(image, object, old, section.kind).filter(|&(_, section)| section == i) {
             address[i] = Some(at);
@@ -739,8 +875,10 @@ fn lay_out(
         if let Some(pin) = pin.filter(|_| moved[section]) {
             plan.moved.push((name.clone(), pin.address, pin.room));
         }
+        // So does every name of a template laid out afresh.
+        let afresh = plan.template.is_some() && object.elf.sections[section].flags & SHF_TLS != 0;
         let (address, room) = pin
-            .filter(|_| !moved[section])
+            .filter(|_| !moved[section] && !afresh)
             .map_or((base + value, object.elf.sections[section].size.saturating_sub(value)), |p| (p.address, p.room));
         names.insert(name, Pinned { address, room, function, size, weak });
     }

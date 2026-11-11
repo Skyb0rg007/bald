@@ -52,8 +52,12 @@ pub fn apply(
     options: &bald_elf_replace_plan::Options,
     writes: &mut Writes,
 ) -> Result<Applied, String> {
-    let context =
-        Context { pie: options.pie, relax: options.relax, lld: options.lld, tls_end: image.tls.map(|tls| tls.end) };
+    let context = Context {
+        pie: options.pie,
+        relax: options.relax,
+        lld: options.lld,
+        tls_end: plan.template.map(|t| t.end()).or(image.tls.map(|tls| tls.end)),
+    };
     let mut spans = [
         Span::new(state.code, areas.code.next, 0xcc),
         Span::new(state.rodata, areas.rodata.next, 0),

@@ -149,6 +149,10 @@ pub fn visibility(
         .collect();
     let mut gone: FxHashSet<_> = entry.into_iter().flat_map(|entry| entry.meta).map(|m| (m.h, m.c, m.len)).collect();
     let defined = bald_input_types::GsymMeta::DEFINITION_VISIBILITY;
+    let mut guarded: FxHashSet<_> = (entry.into_iter().flat_map(|entry| entry.meta))
+        .filter(|m| (m.flags & defined) >> 17 == 3)
+        .map(|m| (m.h, m.c, m.len))
+        .collect();
     let mut lost: FxHashSet<_> = (entry.into_iter().flat_map(|entry| entry.meta))
         .filter(|m| matches!((m.flags & defined) >> 17, 1 | 2))
         .map(|m| (m.h, m.c, m.len))
@@ -161,6 +165,9 @@ pub fn visibility(
             gone.remove(&hashes);
             if matches!(symbol.visibility(), 1 | 2) {
                 lost.remove(&hashes);
+            }
+            if symbol.visibility() == 3 {
+                guarded.remove(&hashes);
             }
             if symbol.shndx != 0 && symbol.visibility() == 0 {
                 changes.plain.insert(name.to_vec());
@@ -181,7 +188,9 @@ pub fn visibility(
         }
     }
     changes.dropped.extend(old);
-    changes.gone.extend(gone);
+    // A protected definition it no longer has is a view that went, though
+    // it may name the symbol still.
+    changes.gone.extend(gone.union(&guarded).copied());
     changes.lost.extend(lost);
 }
 
