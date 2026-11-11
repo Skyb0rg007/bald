@@ -2237,8 +2237,8 @@ fn a_version_scripts_local_names_are_found_and_stay_local() {
 
 /// One object without the CET property note leaves the image without it,
 /// though every other object has it. A changed object whose note is what
-/// it was changes nothing in what the link merges; one that gains the
-/// note may, and links in full.
+/// it was changes nothing in what the link merges; one whose note changed
+/// may, and links in full.
 #[test]
 fn an_unchanged_property_note_merges_as_it_did() {
     if !elf_x86_64_host() {
@@ -2261,15 +2261,15 @@ fn an_unchanged_property_note_merges_as_it_did() {
     t.obj("lib.c", &lib(2), &noted);
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "replace");
-    // Without the note it is one more object that keeps the property off.
-    t.obj("lib.c", &lib(3), &plain);
-    let (_, log) = link(&t, &inputs, false);
-    assert_runs_like_fresh(&t, &inputs, &log, "replace");
-    // With it again, it may have been the last one without.
-    t.obj("lib.c", &lib(4), &noted);
-    let (_, log) = link(&t, &inputs, false);
-    assert!(log.contains("changed GNU properties need a full link"), "{log}");
-    assert_runs_like_fresh(&t, &inputs, &log, "full");
+    // With other notes than it had, it may have been the one input that
+    // kept a feature off, or the one that asked for something: what its
+    // notes were is not known, so a full link merges them all again.
+    for (add, flags) in [(3, &plain), (4, &noted)] {
+        t.obj("lib.c", &lib(add), flags);
+        let (_, log) = link(&t, &inputs, false);
+        assert!(log.contains("changed GNU properties need a full link"), "{log}");
+        assert_runs_like_fresh(&t, &inputs, &log, "full");
+    }
 }
 
 /// A GNU link that exports dynamically writes a hidden name local with its

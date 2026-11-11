@@ -26,6 +26,26 @@ pub fn added<'s>(
     }
     Ok(())
 }
+/// Each versioned import's name as an object may spell a reference to
+/// it: `name@VERSION`.
+fn versioned(image: &Image<'_>) -> rustc_hash::FxHashMap<Vec<u8>, Vec<u8>> {
+    let names: FxHashSet<&[u8]> = image.import_names();
+    let spelled = |(name, import): (Vec<u8>, bald_elf_replace_image::Import)| {
+        let version = image.import_version(import.index).ok().flatten()?;
+        let spelled = [name.as_slice(), b"@", version].concat();
+        Some((name, spelled))
+    };
+    image.imports(&names).into_iter().filter_map(spelled).collect()
+}
+
+/// `names` with the versioned spellings of those that have one.
+fn with_spellings(
+    names: &FxHashSet<Vec<u8>>,
+    versioned: &rustc_hash::FxHashMap<Vec<u8>, Vec<u8>>,
+) -> FxHashSet<Vec<u8>> {
+    names.iter().chain(names.iter().filter_map(|name| versioned.get(name))).cloned().collect()
+}
+
 /// Returns the imports among `removable` (those earlier patches added,
 /// which a patch can take out again) that nothing refers to any more.
 pub fn prove<'s>(
@@ -48,13 +68,19 @@ pub fn prove<'s>(
                 .map(|(i, _)| c.object.symbol_name(i))
         })
         .collect();
+    // An object may name an import with its version (`.symver f,f@V2`):
+    // a reference by that spelling is one to the import.
+    let versioned = versioned(image);
+    let spelled = |name: &[u8]| versioned.get(name).map(Vec::as_slice);
+    let named = |key: &str, name: &[u8]| {
+        shelf.previously_named(key, name) || spelled(name).is_some_and(|spelled| shelf.previously_named(key, spelled))
+    };
+    let names =
+        |name: &[u8]| undefined.contains(name) || spelled(name).is_some_and(|spelled| undefined.contains(spelled));
     let affected: FxHashSet<&[u8]> = image
         .import_names()
         .into_iter()
-        .filter(|name| {
-            changed.iter().any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
-                || undefined.contains(*name)
-        })
+        .filter(|name| changed.iter().any(|c| c.old.present.is_none() && named(&c.key, name)) || names(name))
         .collect();
     let imports = image.imports(&affected);
     if imports.iter().any(|(name, import)| import.weak && strong.contains(name.as_slice())) {
@@ -70,11 +96,14 @@ pub fn prove<'s>(
         let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
         let remaining = tables
             .get_or_init(|| shelf.tables())
-            .reference_strength(&candidates, &skip, true)
+            .reference_strength(&with_spellings(&candidates, &versioned), &skip, true)
             .ok_or("cannot prove import reference strength")?;
+        let remains = |name: &Vec<u8>| {
+            remaining.contains(name) || spelled(name).is_some_and(|spelled| remaining.contains(spelled))
+        };
         // One a patch can take out goes if no reference is left at all,
         // which the next proof finds.
-        weakened.extend(candidates.into_iter().filter(|name| !remaining.contains(name)));
+        weakened.extend(candidates.into_iter().filter(|name| !remains(name)));
         if weakened.iter().any(|name| !removable.contains(name)) {
             return Err("an import lost its last strong reference".into());
         }
@@ -110,16 +139,18 @@ pub fn prove<'s>(
             let went = changed.iter().any(|c| c.old.globals.contains_key(*name)) && !changed.iter().any(defines);
             !went
                 && !referred.contains(*name)
-                && !undefined.contains(*name)
-                && changed.iter().any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
+                && !names(name)
+                && changed.iter().any(|c| c.old.present.is_none() && named(&c.key, name))
         })
         .map(<[u8]>::to_vec)
         .collect();
     if !possibly_lost.is_empty() {
         let tables = tables.get_or_init(|| shelf.tables());
         let skip = changed.iter().map(|c| c.object.elf.data.as_ptr() as usize).collect();
-        let used = tables.references(&possibly_lost, &skip).ok_or("cannot prove existing import references")?;
-        let lost = possibly_lost.into_iter().filter(|name| !used.contains(name));
+        let asked = with_spellings(&possibly_lost, &versioned);
+        let used = tables.references(&asked, &skip).ok_or("cannot prove existing import references")?;
+        let uses = |name: &Vec<u8>| used.contains(name) || spelled(name).is_some_and(|spelled| used.contains(spelled));
+        let lost = possibly_lost.into_iter().filter(|name| !uses(name));
         let (taken, kept): (Vec<_>, Vec<_>) = lost.partition(|name| removable.contains(name));
         if let Some(name) = kept.first() {
             return Err(format!("{} loses its last import reference", String::from_utf8_lossy(name)));
@@ -370,6 +401,18 @@ impl Visibility {
         // A name only a reference hid, which no other object names, is a
         // `static` of that name: the reference was to nothing.
         let unseen = needed.iter().find(|name| names.contains(*name) && !views.contains_key(*name));
+        // A definition a changed object has still, hidden by nothing now,
+        // is a global again: exported where the link exports.
+        let defines = |name: &Vec<u8>| {
+            changed.iter().any(|c| {
+                let defined = |(i, s): (usize, &bald_elf_replace_elf::Symbol)| {
+                    s.in_section() && s.binding() != STB_LOCAL && c.object.symbol_name(i) == name.as_slice()
+                };
+                c.object.symbols.iter().enumerate().any(defined)
+            })
+        };
+        let unhidden = names.iter().find(|name| !views.contains_key(*name) && defines(name));
+        let unseen = unseen.or(unhidden);
         match views.iter().find(|(_, hidden)| !**hidden).map(|(name, _)| name).or(unseen) {
             Some(name) => Err(format!("{} loses the view that hid it", String::from_utf8_lossy(name))),
             None => Ok(()),

@@ -165,13 +165,13 @@ fn an_aarch64_object_keeps_the_images_features_only_with_the_same_ones() {
     const BTI_PAC: &[u8] = &[3, 0, 0, 0];
     let of = |data: &'static [u8]| -> FxHashMap<u32, &[u8]> { std::iter::once((0xc000_0000, data)).collect() };
     let nothing = FxHashMap::default();
-    assert!(merges_into(&of(BTI), &of(BTI), true));
+    assert!(merges_into(&of(BTI), &of(BTI), true, false));
     // Without BTI the image loses it; with PAC besides, the image may gain it.
-    assert!(!merges_into(&of(NONE), &of(BTI), true));
-    assert!(!merges_into(&of(BTI_PAC), &of(BTI), true));
-    assert!(!merges_into(&of(BTI), &nothing, true));
-    assert!(merges_into(&nothing, &nothing, true));
-    assert!(merges_into(&nothing, &of(NONE), true));
+    assert!(!merges_into(&of(NONE), &of(BTI), true, false));
+    assert!(!merges_into(&of(BTI_PAC), &of(BTI), true, false));
+    assert!(!merges_into(&of(BTI), &nothing, true, false));
+    assert!(merges_into(&nothing, &nothing, true, false));
+    assert!(merges_into(&nothing, &of(NONE), true, false));
     // The same type is another property on x86, which must match as bytes.
-    assert!(!merges_into(&nothing, &of(NONE), false));
+    assert!(!merges_into(&nothing, &of(NONE), false, false));
 }

@@ -229,7 +229,10 @@ pub fn plan(
             {
                 return Err("versioned definitions need a full binding rebuild".into());
             }
-            image.check_metadata(&object.elf, old.notes)?;
+            // One the image had nothing loaded of (a unit that went and is
+            // back) is new to it: its notes took no part.
+            let loaded = !(old.ranges.is_empty() && old.tls.is_empty() && old.held.is_empty());
+            image.check_metadata(&object.elf, old.notes.filter(|_| loaded))?;
             for (i, section) in image.elf.sections.iter().enumerate() {
                 let name = image.elf.section_name(i).unwrap_or_default();
                 let identifier = !name.is_empty()

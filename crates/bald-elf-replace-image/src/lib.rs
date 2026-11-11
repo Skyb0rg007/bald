@@ -480,7 +480,9 @@ impl<'a> Image<'a> {
             return Ok(());
         }
         let (mine, all) = (properties(object)?, properties(&self.elf)?);
-        if had != Some(notes(object)) && !merges_into(&mine, &all, self.machine == Some(Machine::Aarch64)) {
+        if had != Some(notes(object))
+            && !merges_into(&mine, &all, self.machine == Some(Machine::Aarch64), had.is_none())
+        {
             return Err("changed GNU properties need a full link".into());
         }
         let stack = object.find(b".note.GNU-stack").map(|i| object.sections[i]);
@@ -615,7 +617,7 @@ fn properties<'a>(elf: &Elf<'a>) -> Result<FxHashMap<u32, &'a [u8]>, String> {
 /// some inputs record may differ; any other must match. So must AArch64's
 /// features (BTI, PAC, GCS), which every input must have too: an object
 /// with one the output lacks may have been the last without it.
-fn merges_into(object: &FxHashMap<u32, &[u8]>, output: &FxHashMap<u32, &[u8]>, aarch64: bool) -> bool {
+fn merges_into(object: &FxHashMap<u32, &[u8]>, output: &FxHashMap<u32, &[u8]>, aarch64: bool, new: bool) -> bool {
     let word = |data: Option<&&[u8]>| data.and_then(|d| u32_at(d, 0)).unwrap_or(0);
     let kinds = object.keys().chain(output.keys());
     kinds.copied().all(|kind| {
@@ -625,10 +627,19 @@ fn merges_into(object: &FxHashMap<u32, &[u8]>, output: &FxHashMap<u32, &[u8]>, a
             0xc000_0000 if aarch64 => mine == all,
             // The x86 ranges below are other properties on AArch64.
             0xc000_0000..=0xdfff_ffff if aarch64 => object.get(&kind) == output.get(&kind),
-            // GNU_PROPERTY_X86_UINT32_AND
-            0xc000_0002..=0xc000_7fff => all & !mine == 0 && (output.contains_key(&kind) || mine == 0),
-            // GNU_PROPERTY_X86_UINT32_OR and GNU_PROPERTY_1_NEEDED
-            0xc000_8000..=0xc000_ffff | 0xb000_8000..=0xb000_ffff => mine & !all == 0,
+            // GNU_PROPERTY_X86_UINT32_AND (IBT, SHSTK), which every input
+            // must have, and GNU_PROPERTY_X86_UINT32_OR and
+            // GNU_PROPERTY_1_NEEDED, which any input may ask for: the kernel
+            // and the loader act on both. An object new to the link takes
+            // nothing away: it must have the features the image has, and
+            // ask for no more than the image does. One the image had with
+            // other notes may have been the one input without a feature,
+            // or the one that needed a level, and what its notes were is
+            // not known: only its having exactly what the image has leaves
+            // the image's what a full link would merge.
+            0xc000_0002..=0xc000_7fff if new => all & !mine == 0 && (output.contains_key(&kind) || mine == 0),
+            0xc000_8000..=0xc000_ffff | 0xb000_8000..=0xb000_ffff if new => mine & !all == 0,
+            0xc000_0002..=0xc000_7fff | 0xc000_8000..=0xc000_ffff | 0xb000_8000..=0xb000_ffff => mine == all,
             // GNU_PROPERTY_X86_UINT32_OR_AND: recorded when every input has it.
             0xc001_0000..=0xc001_7fff => {
                 !output.contains_key(&kind) || (object.contains_key(&kind) && mine & !all == 0)

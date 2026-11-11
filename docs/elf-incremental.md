@@ -306,10 +306,12 @@ tell that it leaves these so, it links in full:
   the link's choice, and the link runs in full.
 * The image's GNU properties are merged from every object's note. A
   changed object whose loaded notes hash as they did (the cache and the
-  state record the hash) leaves the result what it is. Otherwise its note
-  must merge into the image's without changing it; an object that gains
-  a feature the image lacks may have been the last one without it, and
-  links in full.
+  state record the hash) leaves the result what it is. An object new to
+  the link takes nothing away: it must have every feature the image has
+  (IBT, SHSTK), and need no more than the image says. One whose notes
+  changed may have been the input that kept a feature off or the one that
+  needed an ISA level, and what its notes were is not recorded: unless it
+  has exactly what the image has, the link runs in full.
 * An object's hidden definition of a name hides it for the whole link,
   even where another object's definition wins. When a changed object no
   longer has that view, the name stays as the image has it only while
