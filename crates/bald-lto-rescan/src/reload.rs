@@ -44,6 +44,27 @@ pub fn preserve<'link: 'names, 'names>(
     }
     let settled: FxHashSet<_> = native.common_bindings.iter().map(|binding| binding.name.clone()).collect();
     let mut bound = settled;
+    // IR-only demand can retain a conditional DSO only after code generation.
+    // Reuse each original reference's first provider for both that decision
+    // and the reload barrier; no DSO definition table is copied or rescanned.
+    let providers: Vec<_> = if inputs
+        .iter()
+        .any(|input| matches!(input, RawInput::Dso(dso) if dso.common_checked && !dso.needed.is_empty()))
+    {
+        references
+            .iter()
+            .filter(|&&name| !native.defines(name, false))
+            .filter_map(|&name| {
+                inputs.iter().enumerate().find_map(|(index, input)| {
+                    let RawInput::Dso(dso) = input else { return None };
+                    dso.definition(name).map(|_| (name, index))
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let demanded: FxHashSet<_> = providers.iter().map(|&(_, index)| index).collect();
     let mut needed = FxHashSet::default();
     let mut duplicate = FxHashSet::default();
     for (index, input) in inputs.iter_mut().enumerate() {
@@ -71,7 +92,7 @@ pub fn preserve<'link: 'names, 'names>(
         // Only a retained conditional input acquired its dependency during
         // the provisional read. Unconditional libraries keep their original
         // definitions; discarded as-needed inputs acquired no dependency.
-        if dso.common_checked && !dso.as_needed {
+        if dso.common_checked && (!dso.as_needed || demanded.contains(&index)) {
             needed.extend(dso.needed.iter().copied());
         }
     }
@@ -80,13 +101,9 @@ pub fn preserve<'link: 'names, 'names>(
     }
     // Probe only original IR demand. A library already named by a preceding
     // DSO's DT_NEEDED is not read as a new definition during the reload.
-    for &name in references {
-        if let Some((index, library)) = inputs.iter().enumerate().find_map(|(index, input)| {
-            let RawInput::Dso(dso) = input else { return None };
-            dso.definition(name).map(|_| (index, dso))
-        }) && duplicate.contains(&index)
-            && !native.defines(name, false)
-        {
+    for (name, index) in providers {
+        if duplicate.contains(&index) {
+            let RawInput::Dso(library) = &inputs[index] else { unreachable!() };
             facts.get_or_insert_with(Default::default).reload_undefined.push((name.to_vec(), library.name.clone()));
         }
     }

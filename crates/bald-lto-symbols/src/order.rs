@@ -10,7 +10,18 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::Ordering;
 
 pub fn prevailing(claimed: &[ClaimedFile<'_>], resolutions: &Resolutions) -> FxHashMap<Vec<u8>, u8> {
-    selected(claimed, resolutions, false).map(|symbol| (symbol.name.clone(), symbol.kind)).collect()
+    let mut names = FxHashMap::default();
+    for symbol in selected(claimed, resolutions, false) {
+        names.insert(symbol.name.clone(), symbol.kind);
+        // Codegen emits the original @@ spelling, but its prevailing owner
+        // also preempts native definitions of the plain lookup name.
+        if symbol.name.contains(&b'@')
+            && let Some(at) = symbol.name.windows(2).position(|pair| pair == b"@@")
+        {
+            names.insert(symbol.name[..at].to_vec(), symbol.kind);
+        }
+    }
+    names
 }
 
 /// Prevailing IR definitions whose owner is an excluded archive member.

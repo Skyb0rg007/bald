@@ -75,6 +75,8 @@ pub struct NativeSymbols<'a> {
     pub weak_references: Option<Box<FxHashSet<&'a [u8]>>>,
     /// GNU weak references from native archive inputs loaded before codegen.
     pub rescan_weak: Option<Box<WeakRescan<'a>>>,
+    /// LLVMgold retains probe constructors while its optional definitions lose.
+    pub nonprevailing_probes: Option<Box<FxHashSet<usize>>>,
     /// Names the linker defines over any input's definition (GNU ld and ld.lld's
     /// `--defsym` and script assignments): they preempt IR.
     pub redefined: FxHashSet<&'a [u8]>,
@@ -82,6 +84,13 @@ pub struct NativeSymbols<'a> {
 }
 
 impl<'a> NativeSymbols<'a> {
+    /// Record probe policy and report whether this claim may anchor generated output.
+    pub fn ordinary_claim(&mut self, handle: usize, probed: bool, gcc: bool) -> bool {
+        if probed && !gcc {
+            self.nonprevailing_probes.get_or_insert_with(Default::default).insert(handle);
+        }
+        !probed
+    }
     /// Names present in the regular/shared linker symbol table before codegen.
     pub fn symbol_names(&self) -> impl Iterator<Item = &[u8]> {
         self.references
@@ -467,8 +476,10 @@ fn settle(
             && native.dynamic_commons.contains(name)
         {
             Winner::Dynamic
-        } else if claimed[claim].probed {
-            // Inspection alone never introduces the member's optional definitions.
+        } else if claimed[claim].probed
+            && native.nonprevailing_probes.as_ref().is_some_and(|files| files.contains(&claimed[claim].handle))
+        {
+            // LLVM keeps probe constructors independently of optional definitions.
             Winner::Native
         } else {
             Winner::Ir(claim, index)

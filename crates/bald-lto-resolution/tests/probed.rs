@@ -80,11 +80,12 @@ fn hidden_common_inspection_does_not_hide_the_loaded_symbol() {
 }
 
 #[test]
-fn inspection_does_not_supply_optional_definitions_but_ordinary_demand_does() {
+fn llvm_inspection_does_not_supply_optional_definitions_but_ordinary_demand_does() {
     let mut files = claimed();
     files[1].symbols.push(symbol("optional", LDPK_DEF));
     let mut native = NativeSymbols::default();
     native.record(LazySym::Common(b"s0"), "native.o", Place::at(1), true);
+    assert!(!native.ordinary_claim(files[1].handle, true, false));
     let result = build_resolutions(&files, &native, options()).unwrap();
     assert_eq!(result.values[1].1[2], bald_lto_abi::LDPR_PREEMPTED_REG);
     assert!(!result.plugin_definitions.iter().any(|name| name == b"optional"));
@@ -92,4 +93,21 @@ fn inspection_does_not_supply_optional_definitions_but_ordinary_demand_does() {
     let result = build_resolutions(&files, &native, options()).unwrap();
     assert_eq!(result.values[1].1[2], LDPR_PREVAILING_DEF_IRONLY);
     assert!(result.plugin_definitions.iter().any(|name| name == b"optional"));
+}
+
+#[test]
+fn gcc_inspection_supplies_optional_definitions_for_native_weak_references() {
+    let mut files = claimed();
+    files[1].symbols.push(symbol("optional", LDPK_DEF));
+    let mut native = NativeSymbols::default();
+    native.record(LazySym::Common(b"s0"), "native.o", Place::at(1), true);
+    native.record(LazySym::WeakUndef(b"optional"), "native.o", Place::at(1), true);
+    assert!(!native.ordinary_claim(files[1].handle, true, true));
+    let result = build_resolutions(&files, &native, options()).unwrap();
+    assert_eq!(result.values[1].1[2], LDPR_PREVAILING_DEF);
+    assert!(result.plugin_definitions.iter().any(|name| name == b"optional"));
+    assert!(native.nonprevailing_probes.is_none());
+    native.record(LazySym::Def(b"optional"), "weak.o", Place::at(3), true);
+    let result = build_resolutions(&files, &native, options()).unwrap();
+    assert_eq!(result.values[1].1[2], bald_lto_abi::LDPR_PREEMPTED_REG);
 }

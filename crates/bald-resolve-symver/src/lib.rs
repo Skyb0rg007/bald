@@ -298,6 +298,12 @@ pub fn fold_versions<'link>(
                 intern_alias(shards, name_hash_keys, &versioned, canonical);
             }
             for index in [plain, explicit].into_iter().flatten() {
+                if !lld_duplicates
+                    && Some(index) == plain
+                    && let Some(StrongReference::File(file)) = globals[index.index()].strong_reference()
+                {
+                    positional_history.push(PositionalHistory::Demand { global: index, file });
+                }
                 aliases.insert(index, canonical, globals, files);
                 let global = &mut globals[index.index()];
                 (global.def, global.value, global.rank) = (def, value, rank);

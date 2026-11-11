@@ -5,7 +5,7 @@ use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, MemberUnit, ObjectFile, RawInput};
 use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF};
-use bald_lto_resolution::{ClaimedFile, NativeSymbols};
+use bald_lto_resolution::{ClaimedFile, NativeSymbols, lookup_name};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::Ordering;
 
@@ -22,7 +22,7 @@ pub fn preserve<'link>(
     let mut weak = FxHashMap::default();
     for file in claimed {
         for symbol in &file.symbols {
-            let name = symbol.name.as_slice();
+            let name = lookup_name(&symbol.name, true);
             match symbol.kind {
                 LDPK_DEF | LDPK_WEAKDEF => {
                     definitions.insert(name);
@@ -44,8 +44,10 @@ pub fn preserve<'link>(
     }
     // Selected native members are eager now. Consult the existing resolution
     // table only for lazy names, avoiding a second scan of native symbols.
-    let settled =
-        |name: &[u8]| definitions.contains(name) || native.defines(name, keep_commons) || native.dynamic.contains(name);
+    let settled = |name: &[u8]| {
+        let name = lookup_name(name, true);
+        definitions.contains(name) || native.defines(name, keep_commons) || native.dynamic.contains(name)
+    };
     for (index, unit) in raw.iter_mut().enumerate() {
         match unit {
             RawInput::Member(member) => {

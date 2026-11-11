@@ -268,7 +268,7 @@ fn claim_inputs<'link: 'names, 'names>(
                     }
                     claimed_bytes = claimed_bytes.saturating_add(unit.data.len());
                     let probed = unit.lazy && selection.is_some_and(|s| !s.live[index]);
-                    if !probed {
+                    if native.ordinary_claim(handle * plugins.len() + owner, probed, plugins[owner].gcc) {
                         claimed_member.get_or_insert(unit.archive_name_len != 0);
                     }
                     claimed.push(ClaimedFile {

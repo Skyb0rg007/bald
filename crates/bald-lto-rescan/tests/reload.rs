@@ -127,22 +127,25 @@ fn needed_duplicate_is_skipped_only_when_it_is_the_original_ir_provider() {
 
 #[test]
 fn only_retained_conditional_libraries_acquired_a_dependency_before_reload() {
-    for (label, common_checked, as_needed, expected) in [
-        ("retained for IR demand", true, false, 1),
-        ("discarded as-needed", true, true, 0),
-        ("unconditional", false, false, 0),
+    for (label, common_checked, as_needed, ir_demand, expected) in [
+        ("retained before codegen", true, false, false, 1),
+        ("retained for IR demand", true, true, true, 1),
+        ("discarded as-needed", true, true, false, 0),
+        ("unconditional", false, false, true, 0),
     ] {
         let storage = LinkStorage::new();
         let image = library_image();
         let mut parent = SharedObject::parse(&storage, "parent.so".into(), "parent.so", &image, as_needed).unwrap();
-        parent.defs.clear();
+        let definition = parent.defs.remove(b"target".as_slice()).unwrap();
+        parent.defs.insert(b"parent_hook", definition);
         parent.common_checked = common_checked;
         parent.needed.push(b"child.so");
         let child = SharedObject::parse(&storage, "child.so".into(), "child.so", &image, false).unwrap();
         let mut inputs = [RawInput::Dso(Box::new(parent)), RawInput::Dso(Box::new(child))];
         let mut native = NativeSymbols::default();
         let mut facts = None;
-        preserve(&mut inputs, &[2, 3], &[claimed(LDPK_DEF, 1)], &[b"target"], &mut native, &mut facts);
+        let references: &[&[u8]] = if ir_demand { &[b"target", b"parent_hook"] } else { &[b"target"] };
+        preserve(&mut inputs, &[2, 3], &[claimed(LDPK_DEF, 1)], references, &mut native, &mut facts);
         assert_eq!(facts.as_ref().map_or(0, |facts| facts.reload_undefined.len()), expected, "{label}");
     }
 }

@@ -9,17 +9,28 @@ pub fn ranks(
     members: &[usize],
     load_order: Option<&[u32]>,
 ) -> Vec<usize> {
-    if let Some(ranks) = load_order {
+    if let Some(ranks) = load_order.filter(|_| deferred.is_empty()) {
         return ranks.iter().map(|&rank| rank as usize).collect();
     }
-    let scan = ScanOrder::new(raw);
-    let mut loaded: Vec<_> = (0..raw.len()).map(|i| scan.archive_start(i)).collect();
+    let mut loaded: Vec<_> = load_order.map_or_else(
+        || {
+            let scan = ScanOrder::new(raw);
+            (0..raw.len()).map(|i| scan.archive_start(i)).collect()
+        },
+        |ranks| ranks.iter().map(|&rank| rank as usize).collect(),
+    );
     let mut extracted = vec![0usize; raw.len()];
-    for &(member, at) in deferred {
-        loaded[member] = loaded[member].max(at);
-    }
     for (sequence, &member) in members.iter().enumerate() {
         extracted[member] = sequence + 1;
+    }
+    if load_order.is_some() {
+        if !restore_deferred(&mut loaded, &extracted, deferred) {
+            return loaded;
+        }
+    } else {
+        for &(member, at) in deferred {
+            loaded[member] = loaded[member].max(at);
+        }
     }
     let mut inputs: Vec<_> = (0..raw.len()).collect();
     inputs.sort_by_key(|&i| (loaded[i], extracted[i]));
@@ -28,6 +39,50 @@ pub fn ranks(
         positions[input] = position;
     }
     positions
+}
+
+/// The COMMON rescan makes selected IR eager at its archive's physical slot.
+/// Keep its original arrival after the eager inputs read before extraction.
+fn restore_deferred(loaded: &mut [usize], extracted: &[usize], deferred: &[(usize, usize)]) -> bool {
+    let mut latest = 0;
+    let frontiers: Vec<_> = loaded
+        .iter()
+        .zip(extracted)
+        .map(|(&rank, &member)| {
+            if member == 0 {
+                latest = latest.max(rank);
+            }
+            latest
+        })
+        .collect();
+    let mut changed = false;
+    for &(member, at) in deferred {
+        let rank = loaded[member].max(frontiers[at]);
+        changed |= rank != loaded[member];
+        loaded[member] = rank;
+    }
+    changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restore_deferred;
+
+    #[test]
+    fn eager_common_rescan_keeps_original_member_after_its_read_boundary() {
+        // Member 0 was selected only after eager DSO 1 and object 2. The
+        // rescan makes it eager at 0; member 3 was newly selected later.
+        for mut ranks in [vec![1, 2, 3, 4], vec![3, 1, 2, 4]] {
+            restore_deferred(&mut ranks, &[1, 0, 0, 2], &[(0, 2)]);
+            assert!(ranks[0] >= ranks[1] && ranks[0] >= ranks[2]);
+            assert!(ranks[0] < ranks[3]);
+        }
+        // A late member physically before the boundary must not move the
+        // earlier IR arrival past that later extraction.
+        let mut ranks = vec![1, 8, 2, 3];
+        restore_deferred(&mut ranks, &[1, 2, 0, 0], &[(0, 3)]);
+        assert_eq!(ranks, [3, 8, 2, 3]);
+    }
 }
 
 /// GNU's replacement point ignores members claimed only to inspect a COMMON.
