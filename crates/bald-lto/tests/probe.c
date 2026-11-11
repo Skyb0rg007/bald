@@ -35,6 +35,12 @@ static int claim(const struct file *f, int *claimed) {
   if(add(f->handle,1,&s)) return 3;
   *claimed=1; return 0;
 }
+static int claim_v2(const struct file *f, int *claimed, int known_used) {
+  int before=count;
+  int status=claim(f,claimed);
+  if(!known_used) count=before;
+  return status;
+}
 static int finish(void) {
   for(int i=0;i<count;i++) {
     struct sym s={.name="probe"};
@@ -63,6 +69,7 @@ static int finish(void) {
 static int cleanup(void) { return 0; }
 int onload(struct tv *t) {
   int (*regclaim)(int (*)(const struct file *,int *))=0;
+  int (*regclaim2)(int (*)(const struct file *,int *,int))=0;
   int (*regall)(int (*)(void))=0, (*regclean)(int (*)(void))=0;
   for(;t->tag;t++) switch(t->tag) {
     case 1: if(t->u.val!=1) return 3; break;
@@ -70,6 +77,7 @@ int onload(struct tv *t) {
             else output=t->u.string;
             break;
     case 5: regclaim=t->u.ptr; break;
+    case 35: regclaim2=t->u.ptr; break;
     case 6: regall=t->u.ptr; break;
     case 7: regclean=t->u.ptr; break;
     case 8: add=t->u.ptr; break;
@@ -86,5 +94,6 @@ int onload(struct tv *t) {
   if(!regclaim||!regall||!regclean||!add||!get[0]||!get[1]||!get[2]||
      !addfile||!input||!release||!addlib||!addpath||!view||!output) return 3;
   if(mode==5) return 3;
+  if(mode==7 && (!regclaim2 || regclaim2(claim_v2))) return 3;
   return regclaim(claim) || regall(finish) || regclean(cleanup);
 }

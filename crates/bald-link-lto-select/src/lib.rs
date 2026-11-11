@@ -89,6 +89,7 @@ pub fn select_archive_ir<'link>(
             &selection.load_at,
             &selection.order,
             selection.load_order.as_deref(),
+            &probed,
         )
     });
     let mut extracted = vec![0; raw.len()];
@@ -110,7 +111,7 @@ pub fn select_archive_ir<'link>(
     let mut pending_fat = Vec::new();
     let (mut claimed_members, mut positions) = (FxHashMap::default(), vec![None; raw.len()]);
     for (index, ((unit, live), extracted)) in raw.into_iter().zip(selection.live).zip(extracted).enumerate() {
-        let claimed = live || probed.contains(&index);
+        let claimed = live || probed.contains_key(&index);
         if claimed
             && let RawInput::Lto(member) = &unit
             && member.archive_name_len != 0

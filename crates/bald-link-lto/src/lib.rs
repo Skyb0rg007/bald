@@ -184,6 +184,7 @@ fn claim_inputs<'link: 'names, 'names>(
         );
         match unit {
             RawInput::Lto(unit) => {
+                let probed = unit.lazy && selection.is_some_and(|s| !s.live[index]);
                 if batch && prepared.is_empty() {
                     let following = inputs.lto_prefix();
                     if !following.is_empty() {
@@ -226,7 +227,7 @@ fn claim_inputs<'link: 'names, 'names>(
                     let name = if setup.gcc { extract(unit.name, unit.data, index)? } else { claim_name.clone() };
                     let handle = match preclaimed {
                         Some(handle) => handle,
-                        None => setup.plugin.claim(&name, unit.data)?,
+                        None => setup.plugin.claim_with_used(&name, unit.data, !probed)?,
                     };
                     if let Some(handle) = handle {
                         if let Some(index) = &mut setup.index {
@@ -267,7 +268,6 @@ fn claim_inputs<'link: 'names, 'names>(
                         }
                     }
                     claimed_bytes = claimed_bytes.saturating_add(unit.data.len());
-                    let probed = unit.lazy && selection.is_some_and(|s| !s.live[index]);
                     if native.ordinary_claim(handle * plugins.len() + owner, probed, plugins[owner].gcc) {
                         claimed_member.get_or_insert(unit.archive_name_len != 0);
                     }

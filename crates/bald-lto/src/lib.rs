@@ -51,8 +51,11 @@ const LDPT_GET_VIEW: c_int = 18;
 const LDPT_GET_SYMBOLS_V2: c_int = 25;
 const LDPT_GET_SYMBOLS_V3: c_int = 28;
 const LDPT_GET_WRAP_SYMBOLS: c_int = 32;
+const LDPT_REGISTER_CLAIM_FILE_HOOK_V2: c_int = 35;
 
-use bald_lto_abi::plugin::{LdPluginInputFile, LdPluginSymbol, LdPluginTv};
+use bald_lto_abi::plugin::{
+    ClaimFileHook, ClaimFileHookV2, LdPluginInputFile, LdPluginSymbol, LdPluginTv, invoke_claim, ldpv_to_stv,
+};
 
 // --- linker-side state -------------------------------------------------------
 
@@ -89,13 +92,13 @@ pub struct GeneratedInputs {
     pub library_paths: Vec<PathBuf>,
 }
 
-type ClaimFileHook = unsafe extern "C" fn(*const LdPluginInputFile, *mut c_int) -> c_int;
 type AllSymbolsReadHook = unsafe extern "C" fn() -> c_int;
 type CleanupHook = unsafe extern "C" fn() -> c_int;
 
 #[derive(Default)]
 struct Hooks {
     claim_file: Option<ClaimFileHook>,
+    claim_file_v2: Option<ClaimFileHookV2>,
     all_symbols_read: Option<AllSymbolsReadHook>,
     cleanup: Option<CleanupHook>,
 }
@@ -196,19 +199,13 @@ fn with_host_state<R>(f: impl FnOnce(&mut HostState) -> R) -> Option<R> {
     })
 }
 
-fn ldpv_to_stv(v: c_int) -> u8 {
-    match v {
-        1 => 3, // LDPV_PROTECTED -> STV_PROTECTED
-        2 => 1, // LDPV_INTERNAL  -> STV_INTERNAL
-        3 => 2, // LDPV_HIDDEN    -> STV_HIDDEN
-        _ => 0, // LDPV_DEFAULT   -> STV_DEFAULT
-    }
-}
-
 // --- callbacks the plugin invokes ---------------------------------------------
 
 unsafe extern "C" fn cb_register_claim_file(handler: ClaimFileHook) -> c_int {
     register_hook(|hooks| hooks.claim_file = Some(handler))
+}
+unsafe extern "C" fn cb_register_claim_file_v2(handler: ClaimFileHookV2) -> c_int {
+    register_hook(|hooks| hooks.claim_file_v2 = Some(handler))
 }
 unsafe extern "C" fn cb_register_all_symbols_read(handler: AllSymbolsReadHook) -> c_int {
     register_hook(|hooks| hooks.all_symbols_read = Some(handler))
@@ -603,6 +600,7 @@ impl<'link> LtoPlugin<'link> {
         }
         for (tag, callback) in [
             (LDPT_REGISTER_CLAIM_FILE_HOOK, cb_register_claim_file as *const ()),
+            (LDPT_REGISTER_CLAIM_FILE_HOOK_V2, cb_register_claim_file_v2 as *const ()),
             (LDPT_REGISTER_ALL_SYMBOLS_READ_HOOK, cb_register_all_symbols_read as *const ()),
             (LDPT_REGISTER_CLEANUP_HOOK, cb_register_cleanup as *const ()),
             (LDPT_ADD_SYMBOLS, cb_add_symbols as *const ()),
@@ -659,8 +657,11 @@ impl<'link> LtoPlugin<'link> {
     }
 
     /// Offer one file to the plugin. Returns the claim handle if claimed.
-    #[cfg(unix)]
     pub fn claim(&mut self, name: &str, data: &'link [u8]) -> Result<Option<usize>> {
+        self.claim_with_used(name, data, true)
+    }
+    #[cfg(unix)]
+    pub fn claim_with_used(&mut self, name: &str, data: &'link [u8], known_used: bool) -> Result<Option<usize>> {
         // Normal inputs already have exact standalone backing files. Reuse
         // them instead of copying every IR object into a memfd; the fallback
         // still supports non-file callers of this crate.
@@ -689,11 +690,12 @@ impl<'link> LtoPlugin<'link> {
             handle: idx as *mut c_void,
         };
         let claim = self.hooks.claim_file.ok_or_else(|| anyhow::anyhow!("LTO plugin registered no claim-file hook"))?;
+        let v2 = self.hooks.claim_file_v2;
         let mut claimed: c_int = 0;
         let rc = self.invoke(|| {
             // SAFETY: the typed hook was registered by this live plugin; both
             // ABI records remain writable/live for the synchronous callback.
-            unsafe { claim(&file, &mut claimed) }
+            unsafe { invoke_claim(claim, v2, &file, &mut claimed, known_used) }
         });
         self.claims.claiming = None;
         self.check_errors()?;
@@ -705,6 +707,10 @@ impl<'link> LtoPlugin<'link> {
         // a bitcode module with no externally visible symbols without calling
         // add_symbols, and still rereads it during all_symbols_read.
         let is_claimed = claimed != 0;
+        if !known_used && v2.is_some() {
+            self.claims.syms[idx].clear();
+            self.claims.comdat_keys[idx].clear();
+        }
         if is_claimed
             && self.claims.zero_sized_common
             && let Some(policy) = &mut self.section_policy
@@ -723,7 +729,7 @@ impl<'link> LtoPlugin<'link> {
     }
 
     #[cfg(windows)]
-    pub fn claim(&mut self, name: &str, _data: &'link [u8]) -> Result<Option<usize>> {
+    pub fn claim_with_used(&mut self, name: &str, _data: &'link [u8], _used: bool) -> Result<Option<usize>> {
         let _ = self;
         bail!("GNU LTO input {name} is unavailable on Windows")
     }

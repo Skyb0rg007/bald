@@ -1,16 +1,17 @@
 //! GNU claims IR while checking archive members for COMMON upgrades.
 use bald_input_types::{LazySym, RawInput};
+use bald_resolve_extract_types::ExtractionInput;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::atomic::Ordering;
 
-pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) -> FxHashSet<usize> {
+pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) -> FxHashMap<usize, usize> {
     // Ordinary all-strong IR archives need no additional native-symbol walk.
     if !raw.iter().zip(live).any(|(unit, live)| {
         !live
             && matches!(unit, RawInput::Lto(unit) if unit.lazy && unit.syms.is_some_and(|symbols|
             symbols.iter().any(|symbol| matches!(symbol, LazySym::Def(_) | LazySym::Common(_)))))
     }) {
-        return FxHashSet::default();
+        return FxHashMap::default();
     }
     // Repeated archive arguments can expose another view of an already
     // selected IR member. COMMON probing must not claim that member twice.
@@ -30,7 +31,7 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) 
     let mut commons = FxHashMap::default();
     let mut defined = FxHashSet::default();
     let mut shared = Vec::<usize>::new();
-    let mut probed = FxHashSet::default();
+    let mut probed = FxHashMap::default();
     for (index, (unit, live)) in raw.iter().zip(live).enumerate() {
         if !live {
             if let RawInput::Lto(unit) = unit
@@ -45,7 +46,7 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) 
                     })
                 })
             {
-                probed.insert(index);
+                probed.insert(index, index);
             }
             continue;
         }
@@ -88,6 +89,8 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) 
         }
     }
     // A group revisits its earlier archives after reading a later COMMON.
+    let mut group_ends = FxHashMap::default();
+    let mut revisited = Vec::new();
     for (index, unit) in raw.iter().enumerate() {
         if let RawInput::Lto(unit) = unit
             && !live[index]
@@ -103,7 +106,24 @@ pub(super) fn members(raw: &[RawInput<'_>], live: &[bool], kept_dsos: &[usize]) 
                 })
             })
         {
-            probed.insert(index);
+            probed.entry(index).or_insert_with(|| {
+                group_ends.entry(unit.rank).or_insert(index);
+                revisited.push(index);
+                index
+            });
+        }
+    }
+    if !group_ends.is_empty() {
+        for (index, unit) in raw.iter().enumerate() {
+            if let Some(end) = group_ends.get_mut(&unit.rank()) {
+                *end = index;
+            }
+        }
+        for index in revisited {
+            if let Some(&end) = group_ends.get(&raw[index].rank()) {
+                let at = probed.get_mut(&index).unwrap();
+                *at = (*at).max(end);
+            }
         }
     }
     probed
@@ -158,7 +178,7 @@ mod tests {
             let symbols = [provider, LazySym::StrongDef(b"optional")];
             let member = input(&symbols, true, b"BC\xc0\xde");
             let raw = [RawInput::Lto(&main), RawInput::Lto(&member)];
-            assert_eq!(members(&raw, &[true, false], &[]), [1].into_iter().collect());
+            assert_eq!(members(&raw, &[true, false], &[]), [(1, 1)].into_iter().collect());
         }
     }
 
@@ -172,5 +192,19 @@ mod tests {
             let raw = [RawInput::Lto(&main), RawInput::Lto(&member)];
             assert!(members(&raw, &[true, false], &[]).is_empty());
         }
+    }
+
+    #[test]
+    fn a_group_probe_records_the_revisit_after_its_remaining_inputs() {
+        let symbols = [LazySym::Common(b"value")];
+        let member = input(&symbols, true, b"BC\xc0\xde");
+        member.grouped.store(true, Ordering::Relaxed);
+        let mut main = input(&symbols, false, b"gcc");
+        main.rank = member.rank;
+        let tail_symbols = [LazySym::StrongDef(b"unrelated")];
+        let mut tail = input(&tail_symbols, false, b"gcc");
+        tail.rank = member.rank;
+        let raw = [RawInput::Lto(&member), RawInput::Lto(&main), RawInput::Lto(&tail)];
+        assert_eq!(members(&raw, &[false, true, true], &[]), [(0, 2)].into_iter().collect());
     }
 }

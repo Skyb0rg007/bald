@@ -12,6 +12,9 @@ pub const LDPK_WEAKDEF: u8 = 1;
 pub const LDPK_UNDEF: u8 = 2;
 pub const LDPK_WEAKUNDEF: u8 = 3;
 pub const LDPK_COMMON: u8 = 4;
+pub const RANK_WEAK: u8 = 1;
+pub const RANK_COMMON: u8 = 2;
+pub const RANK_STRONG: u8 = 3;
 
 // Resolutions (ld_plugin_symbol.resolution).
 pub const LDPR_UNDEF: c_int = 1;
@@ -47,6 +50,17 @@ pub struct PluginSym {
     pub visibility: u8, // STV_* (already mapped from LDPV_*)
     pub size: u64,
     pub has_comdat: bool,
+}
+
+impl PluginSym {
+    pub fn definition_rank(&self) -> Option<u8> {
+        match self.kind {
+            LDPK_DEF => Some(RANK_STRONG),
+            LDPK_COMMON => Some(RANK_COMMON),
+            LDPK_WEAKDEF => Some(RANK_WEAK),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(unix)]

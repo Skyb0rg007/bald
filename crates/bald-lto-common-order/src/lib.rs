@@ -197,7 +197,21 @@ fn settle<'link: 'names, 'names>(
                 },
             ),
             State::Shared(library) => {
-                (Winner::Dynamic, CommonProvider::Dynamic { library: libraries[library].1.name.clone() })
+                let dso = libraries[library].1;
+                // GNU keeps the IR COMMON prevailing when an earlier weak DSO
+                // supplies it. Its emitted declaration preserves copy size/alignment.
+                let common = dso.definition(name).filter(|symbol| symbol.weak).and_then(|_| {
+                    rows.iter()
+                        .filter_map(|&(_, event)| match event {
+                            Event::Common(source @ Source::Ir(..), size) => Some((source, size)),
+                            _ => None,
+                        })
+                        .max_by_key(|&(_, size)| size)
+                });
+                (
+                    common.map_or(Winner::Dynamic, |(source, _)| winner(source)),
+                    CommonProvider::Dynamic { library: dso.name.clone() },
+                )
             }
         };
         native.common_winners.insert(name, winner);

@@ -52,8 +52,11 @@ impl<'a> Host<'a> {
         }
     }
     pub fn claim(&mut self, name: &str, data: &'a [u8]) -> Result<Option<usize>> {
+        self.claim_with_used(name, data, true)
+    }
+    pub fn claim_with_used(&mut self, name: &str, data: &'a [u8], known_used: bool) -> Result<Option<usize>> {
         match &mut self.0 {
-            Kind::Local(plugin) => plugin.claim(name, data),
+            Kind::Local(plugin) => plugin.claim_with_used(name, data, known_used),
             #[cfg(unix)]
             Kind::Isolated(plugin) => plugin.claim(name, data),
         }

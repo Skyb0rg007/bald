@@ -1,7 +1,7 @@
 use bald_dynamic::SharedObject;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, RawInput};
-use bald_lto_abi::{CommonProvider, LDPK_DEF, LDPK_WEAKDEF, PluginSym};
+use bald_lto_abi::{CommonProvider, IrFacts, LDPK_DEF, LDPK_WEAKDEF, PluginSym};
 use bald_lto_comdat::Place;
 use bald_lto_rescan::reload::preserve;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols};
@@ -143,9 +143,15 @@ fn only_retained_conditional_libraries_acquired_a_dependency_before_reload() {
         let child = SharedObject::parse(&storage, "child.so".into(), "child.so", &image, false).unwrap();
         let mut inputs = [RawInput::Dso(Box::new(parent)), RawInput::Dso(Box::new(child))];
         let mut native = NativeSymbols::default();
-        let mut facts = None;
+        let mut facts = Some(Box::new(IrFacts {
+            shared_definitions: vec![b"target".to_vec(), b"unrelated".to_vec()],
+            ..Default::default()
+        }));
         let references: &[&[u8]] = if ir_demand { &[b"target", b"parent_hook"] } else { &[b"target"] };
         preserve(&mut inputs, &[2, 3], &[claimed(LDPK_DEF, 1)], references, &mut native, &mut facts);
         assert_eq!(facts.as_ref().map_or(0, |facts| facts.reload_undefined.len()), expected, "{label}");
+        let shared = &facts.as_ref().unwrap().shared_definitions;
+        assert_eq!(shared.iter().any(|name| name == b"target"), expected == 0, "{label}");
+        assert!(shared.iter().any(|name| name == b"unrelated"), "{label}");
     }
 }

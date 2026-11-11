@@ -16,9 +16,9 @@ use bald_lto_abi::{
 use bald_lto_comdat::{Place, Selection};
 use bald_resolve_types::merge_visibility;
 
-pub const RANK_WEAK: u8 = 1;
-pub const RANK_COMMON: u8 = 2;
-pub const RANK_STRONG: u8 = 3;
+pub const RANK_WEAK: u8 = bald_lto_abi::RANK_WEAK;
+pub const RANK_COMMON: u8 = bald_lto_abi::RANK_COMMON;
+pub const RANK_STRONG: u8 = bald_lto_abi::RANK_STRONG;
 
 /// A default-version definition also owns the plain linker name.
 pub fn lookup_name(name: &[u8], _lld: bool) -> &[u8] {
@@ -28,15 +28,6 @@ pub fn lookup_name(name: &[u8], _lld: bool) -> &[u8] {
         &name[..at]
     } else {
         name
-    }
-}
-
-fn ir_rank(symbol: &PluginSym) -> Option<u8> {
-    match symbol.kind {
-        LDPK_DEF => Some(RANK_STRONG),
-        LDPK_COMMON => Some(RANK_COMMON),
-        LDPK_WEAKDEF => Some(RANK_WEAK),
-        _ => None,
     }
 }
 
@@ -361,7 +352,7 @@ fn settle(
             if !native.dynamic_commons.is_empty() && !file.probed && symbol.visibility != 0 {
                 local.insert(lookup_name(&symbol.name, options.lld));
             }
-            let Some(rank) = ir_rank(symbol) else {
+            let Some(rank) = symbol.definition_rank() else {
                 continue;
             };
             let name = lookup_name(&symbol.name, options.lld);
@@ -376,7 +367,7 @@ fn settle(
                 unique_ir.insert(name, vec![(current_claim, current_index), (claim, index)]);
             }
             let current = &claimed[current_claim].symbols[current_index];
-            let current_rank = ir_rank(current).unwrap_or(0);
+            let current_rank = current.definition_rank().unwrap_or(0);
             // GNU's COMMON probe only shows a member to the plugin: any loaded IR definition prevails.
             if file.probed != claimed[current_claim].probed {
                 if !file.probed {
@@ -436,7 +427,7 @@ fn settle(
             continue;
         }
         let symbol = &claimed[claim].symbols[index];
-        let rank = ir_rank(symbol).unwrap_or(0);
+        let rank = symbol.definition_rank().unwrap_or(0);
         let native_wins = definition.is_some_and(|definition| {
             if claimed[claim].probed {
                 return true;
@@ -476,9 +467,10 @@ fn settle(
             && native.dynamic_commons.contains(name)
         {
             Winner::Dynamic
-        } else if claimed[claim].probed
-            && native.nonprevailing_probes.as_ref().is_some_and(|files| files.contains(&claimed[claim].handle))
-        {
+        } else if claimed[claim].probed {
+            if native.nonprevailing_probes.as_ref().is_none_or(|files| !files.contains(&claimed[claim].handle)) {
+                continue;
+            }
             // LLVM keeps probe constructors independently of optional definitions.
             Winner::Native
         } else {
@@ -504,7 +496,7 @@ fn settle_unique(
         let symbol = &file.symbols[index];
         (
             NativeDefinition {
-                rank: ir_rank(symbol).expect("IR definition"),
+                rank: symbol.definition_rank().expect("IR definition"),
                 file: file.name,
                 position: file.position,
                 unique: false,
@@ -666,6 +658,8 @@ fn resolve_one(
     };
     let lookup = lookup_name(name, options.lld);
     let winner = winners.get(lookup).copied();
+    let legacy_probe = claimed[claim].probed
+        && native.nonprevailing_probes.as_ref().is_none_or(|files| !files.contains(&claimed[claim].handle));
     if options.lld
         && matches!(symbol.kind, LDPK_UNDEF | LDPK_WEAKUNDEF)
         && (native.redefined.contains(name) || native.absolute.contains(name))
@@ -684,6 +678,7 @@ fn resolve_one(
             None => LDPR_UNDEF,
         },
         LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON => match winner {
+            Some(Winner::Native) if legacy_probe => LDPR_RESOLVED_EXEC,
             Some(Winner::Native) => LDPR_PREEMPTED_REG,
             Some(Winner::Dynamic) => LDPR_RESOLVED_DYN,
             Some(Winner::Ir(winning_claim, winning_index)) if (winning_claim, winning_index) == (claim, index) => {
@@ -723,6 +718,7 @@ fn resolve_one(
                 }
             }
             Some(Winner::Ir(owner, _)) if claimed[owner].plugin != claimed[claim].plugin => LDPR_PREEMPTED_REG,
+            None if legacy_probe => LDPR_UNDEF,
             _ => LDPR_PREEMPTED_IR,
         },
         _ => LDPR_UNDEF,

@@ -47,22 +47,23 @@ pub fn preserve<'link: 'names, 'names>(
     // IR-only demand can retain a conditional DSO only after code generation.
     // Reuse each original reference's first provider for both that decision
     // and the reload barrier; no DSO definition table is copied or rescanned.
-    let providers: Vec<_> = if inputs
-        .iter()
-        .any(|input| matches!(input, RawInput::Dso(dso) if dso.common_checked && !dso.needed.is_empty()))
-    {
-        references
+    let providers: Vec<_> = {
+        let libraries: Vec<_> = inputs
             .iter()
-            .filter(|&&name| !native.defines(name, false))
-            .filter_map(|&name| {
-                inputs.iter().enumerate().find_map(|(index, input)| {
-                    let RawInput::Dso(dso) = input else { return None };
-                    dso.definition(name).map(|_| (name, index))
+            .enumerate()
+            .filter_map(|(index, input)| if let RawInput::Dso(dso) = input { Some((index, &**dso)) } else { None })
+            .collect();
+        if libraries.iter().any(|(_, dso)| dso.common_checked && !dso.needed.is_empty()) {
+            references
+                .iter()
+                .filter(|&&name| !native.defines(name, false))
+                .filter_map(|&name| {
+                    libraries.iter().find_map(|&(index, dso)| dso.definition(name).map(|_| (name, index)))
                 })
-            })
-            .collect()
-    } else {
-        Vec::new()
+                .collect()
+        } else {
+            Vec::new()
+        }
     };
     let demanded: FxHashSet<_> = providers.iter().map(|&(_, index)| index).collect();
     let mut needed = FxHashSet::default();
@@ -106,5 +107,12 @@ pub fn preserve<'link: 'names, 'names>(
             let RawInput::Dso(library) = &inputs[index] else { unreachable!() };
             facts.get_or_insert_with(Default::default).reload_undefined.push((name.to_vec(), library.name.clone()));
         }
+    }
+    if let Some(facts) = facts {
+        // These shared bindings are reopened, rather than settled original
+        // IR references. Both native codegen and surviving IR demand may
+        // now extract the archive provider skipped on the first read.
+        let reopened: FxHashSet<_> = facts.reload_undefined.iter().map(|(name, _)| name.as_slice()).collect();
+        facts.shared_definitions.retain(|name| !reopened.contains(name.as_slice()));
     }
 }

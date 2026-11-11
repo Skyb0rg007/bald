@@ -141,6 +141,6 @@ fn group_rescan_common_uses_its_load_rank_after_a_weak_dso() {
     native.dynamic.insert(b"f");
     prepare_commons(&claimed, &mut native);
     preserve_definitions_at(&inputs, &[1], Some(&[1, 0]), &claimed, &mut native);
-    assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Dynamic));
+    assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Ir(0, 0)));
     assert!(matches!(&native.common_bindings[0].provider, CommonProvider::Dynamic { .. }));
 }
