@@ -5,8 +5,9 @@ mod users;
 use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};
 use bald_elf_replace_index::{Global, Lookup, Symbols, name_hash};
+use bald_elf_replace_others::{Mapped, Others};
 use bald_elf_replace_state::State;
-use bald_elf_types::{ET_REL, SHN_UNDEF, SHT_SYMTAB, STB_LOCAL};
+use bald_elf_types::{SHN_UNDEF, SHT_SYMTAB, STB_LOCAL};
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_format::Loaded;
 use bald_input_cache_notes::DecodedCacheNotes;
@@ -34,10 +35,6 @@ pub struct Seen {
     pub incomplete: Option<String>,
     pub competing: FxHashSet<Vec<u8>>,
 }
-type Mapped<'a> = (String, Option<&'a [u8]>);
-fn mapped<'link>(context: &InputContext<'link>, path: &str) -> Mapped<'link> {
-    (path.to_owned(), bald_input_load::shared::read_raw(context, std::path::Path::new(path)).ok())
-}
 /// The relink's unchanged objects, mapped on first use.
 pub struct Shelf<'l, 'c, 'link> {
     loaded: &'l Loaded<'l>,
@@ -46,11 +43,8 @@ pub struct Shelf<'l, 'c, 'link> {
     keys: &'l bald_input_name::NameHashKeys,
     context: &'c InputContext<'link>,
     maps: OnceCell<Vec<Mapped<'link>>>,
-    /// With the paths of the relocatable objects among them, left unmapped.
-    others: OnceCell<(Vec<Mapped<'link>>, Vec<String>)>,
-    /// The image's `e_machine`, once known: the link passed over every
-    /// library of another machine that its search for a needed one met.
-    machine: Option<u16>,
+    /// The inputs the cache keeps no names of.
+    pub others: Others<'l, 'c, 'link>,
     /// The copies of the objects the patch reads in another form than
     /// their files', kept as long as the inputs.
     pub copies: bald_elf_replace_object::Copies,
@@ -150,11 +144,10 @@ struct Table<'a> {
 /// What one object says: names it uses, names it defines, and whether it
 /// is unreadable.
 type Found = (Vec<Vec<u8>>, Vec<(Vec<u8>, bool)>, bool);
-/// An unchanged object: the input holding it (an index into the shelf's
-/// files, then the changed inputs), its member name if in an archive, its
-/// bytes.
+/// An unchanged object: the path of the input holding it, its member name
+/// if in an archive, its bytes.
 struct Member<'a> {
-    input: usize,
+    path: String,
     name: Option<&'a str>,
     data: &'a [u8],
     /// The key the cache or the state records it under, if the link has it.
@@ -168,12 +161,12 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         keys: &'l bald_input_name::NameHashKeys,
         context: &'c InputContext<'link>,
     ) -> Self {
-        let (maps, others, copies) = (OnceCell::new(), OnceCell::new(), bald_elf_replace_object::Copies::default());
-        Self { loaded, changes, state, keys, context, maps, others, machine: None, copies }
+        let others = Others::new(loaded, changes, context);
+        Self { loaded, changes, state, keys, context, maps: OnceCell::new(), others, copies: Default::default() }
     }
     /// The shelf of a link whose output is `image`.
     pub fn of_image(mut self, image: &[u8]) -> Self {
-        self.machine = image.get(18..20).map(|field| u16::from_le_bytes([field[0], field[1]]));
+        self.others.machine = image.get(18..20).map(|field| u16::from_le_bytes([field[0], field[1]]));
         self
     }
     /// Whether an input of the cached link may use one of `names`: name it,
@@ -188,6 +181,28 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         let entries: Vec<_> = self.loaded.index.values().collect();
         let used = |m: &bald_input_types::GsymMeta| m.flags & 1 << 20 == 0 && wanted.contains(&(m.len, m.h, m.c));
         entries.into_par_iter().any(|entry| entry.meta.iter().any(used))
+    }
+    /// Those of `names` that an input of the cached link, or an object a
+    /// patch has placed, names at all, the objects with `keys` aside.
+    pub fn named(&self, names: &FxHashSet<Vec<u8>>, keys: &FxHashSet<String>) -> FxHashSet<Vec<u8>> {
+        let key = |n: &Vec<u8>| {
+            (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n))
+        };
+        let wanted: FxHashMap<(u32, u64, u64), &Vec<u8>> = names.iter().map(|name| (key(name), name)).collect();
+        let other =
+            |key: &[u8]| std::str::from_utf8(key).is_ok_and(|key| !keys.contains(&bald_elf_replace_old::stable(key)));
+        let entries: Vec<_> = self.loaded.index.iter().collect();
+        let mut named: FxHashSet<Vec<u8>> = (entries.into_par_iter())
+            .filter(|(key, _)| other(key))
+            .flat_map_iter(|(_, entry)| {
+                entry.meta.iter().filter_map(|m| wanted.get(&(m.len, m.h, m.c)).copied().cloned())
+            })
+            .collect();
+        for object in self.state.iter().flat_map(|state| &state.objects).filter(|object| !keys.contains(&object.key)) {
+            let all = object.undefined.iter().chain(object.names.iter().map(|name| &name.name));
+            named.extend(all.filter(|name| names.contains(*name)).cloned());
+        }
+        named
     }
     /// A cached name or a reference introduced by an earlier patch may bind.
     pub fn may_reference(&self, names: &FxHashSet<Vec<u8>>) -> bool {
@@ -207,7 +222,14 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     }
     /// The unchanged input files the cache records, mapped.
     fn maps(&self) -> &[Mapped<'link>] {
-        self.maps.get_or_init(|| {
+        self.maps.get_or_init(|| self.mapped(&|_, _| true))
+    }
+    /// Those of them whose records `keep` takes.
+    fn mapped(
+        &self,
+        keep: &(dyn Fn(&str, &bald_input_cache_format::EntryView<'_>) -> bool + Sync),
+    ) -> Vec<Mapped<'link>> {
+        {
             let mut changed: FxHashSet<&str> =
                 (self.changes.files.iter()).map(|input| input.cache_path.as_str()).collect();
             changed.extend((self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)));
@@ -223,8 +245,8 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                         .map(|note| note.path)
                         .collect()
                 });
-            let mut paths: Vec<String> = (self.loaded.index.keys())
-                .filter_map(|key| std::str::from_utf8(key).ok())
+            let mut paths: Vec<String> = (self.loaded.index.iter())
+                .filter_map(|(key, entry)| std::str::from_utf8(key).ok().filter(|key| keep(key, entry)))
                 .filter(|key| !key.ends_with(')') && !changed.contains(key))
                 .filter(|key| noted.as_ref().is_none_or(|noted| noted.contains(key)))
                 .map(str::to_owned)
@@ -243,14 +265,14 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                     (path, map)
                 })
                 .collect()
-        })
+        }
     }
-    /// Every unchanged object the link has or could select, and any unreadable input.
-    fn objects(&self) -> (Vec<Member<'_>>, Option<String>) {
-        let maps = self.maps();
+    /// Every unchanged object of `maps` the link has or could select, and
+    /// any unreadable input.
+    fn objects(&self, maps: &[Mapped<'link>]) -> (Vec<Member<'_>>, Option<String>) {
         let placed: FxHashSet<&str> = (self.state.iter().flat_map(|s| &s.objects)).map(|o| o.key.as_str()).collect();
         let keys = AllRecordedKeys::new(self.loaded);
-        let inputs: Vec<_> = (maps.iter().map(|(path, map)| (path.as_str(), map.as_deref())))
+        let inputs: Vec<_> = (maps.iter().map(|(path, map)| (path.as_str(), *map)))
             .chain((self.changes.files.iter()).map(|f| (f.cache_path.as_str(), Some(f.data))))
             .enumerate()
             .collect();
@@ -270,7 +292,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 };
                 if !data.starts_with(b"!<arch>\n") {
                     let objects = (input < maps.len()).then(|| Member {
-                        input,
+                        path: path.to_owned(),
                         name: None,
                         data,
                         recorded: Some(path.to_owned()),
@@ -288,7 +310,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                         let recorded = keys
                             .get(&key)
                             .or_else(|| placed.contains(bald_elf_replace_old::stable(&key).as_str()).then_some(key));
-                        Member { input, name: Some(name), data, recorded }
+                        Member { path: path.to_owned(), name: Some(name), data, recorded }
                     })
                     .collect();
                 (objects, None)
@@ -304,19 +326,44 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     }
     /// `member`'s key: `archive(member)`, or a file's path.
     fn key(&self, member: &Member<'_>) -> String {
-        let maps = self.maps();
-        let path = match member.input.checked_sub(maps.len()) {
-            Some(k) => &self.changes.files[k].cache_path,
-            None => &maps[member.input].0,
-        };
         match member.name {
-            Some(name) => format!("{path}({name})"),
-            None => path.clone(),
+            Some(name) => format!("{}({name})", member.path),
+            None => member.path.clone(),
         }
     }
     /// Every object's symbol tables.
     pub fn tables(&self) -> Tables<'_> {
-        let (objects, mut incomplete) = self.objects();
+        self.tables_of(self.maps())
+    }
+    /// As [`Self::tables`], of the objects that name one of `names` and of
+    /// those that hold others (an archive): what they say of `names` is all
+    /// that any says, and a large link's other objects are not read.
+    pub fn tables_for(&self, names: &FxHashSet<Vec<u8>>) -> Tables<'_> {
+        let key = |n: &Vec<u8>| {
+            (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n))
+        };
+        let wanted: FxHashSet<(u32, u64, u64)> = names.iter().map(key).collect();
+        // The record of an object a patch has placed is of what it was.
+        let placed: FxHashSet<&str> = (self.state.iter().flat_map(|s| &s.objects)).map(|o| o.key.as_str()).collect();
+        let names = |key: &str, entry: &bald_input_cache_format::EntryView<'_>| {
+            entry.meta.is_empty()
+                || entry.meta.iter().any(|m| wanted.contains(&(m.len, m.h, m.c)))
+                || placed.contains(bald_elf_replace_old::stable(key).as_str())
+        };
+        self.tables_of(&self.mapped(&names))
+    }
+    /// The tables to ask about `names`: every object's if they are read
+    /// (`tables`), else those of the objects that name one, in `narrowed`.
+    pub fn asked<'t, 's: 't>(
+        &'s self,
+        tables: &'t OnceCell<Tables<'s>>,
+        narrowed: &'t OnceCell<Tables<'s>>,
+        names: &FxHashSet<Vec<u8>>,
+    ) -> &'t Tables<'s> {
+        tables.get().unwrap_or_else(|| narrowed.get_or_init(|| self.tables_for(names)))
+    }
+    fn tables_of(&self, maps: &[Mapped<'link>]) -> Tables<'_> {
+        let (objects, mut incomplete) = self.objects(maps);
         let read: Vec<Result<Option<Table<'_>>, Member<'_>>> = (objects.into_par_iter())
             .map(|member| {
                 if let Some((symtab, strtab, first_global)) = bald_elf_replace_elf::symbol_tables(member.data) {
@@ -416,124 +463,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
 }
 #[cfg(test)]
 mod tests;
-impl<'link> Shelf<'_, '_, 'link> {
-    /// The link's inputs the cache keeps no names of (scripts, archives,
-    /// shared libraries, objects it loads only when asked for), each where
-    /// it is now and mapped. A large link has thousands: they are opened
-    /// together.
-    pub fn others(&self) -> Result<&[Mapped<'link>], String> {
-        if self.others.get().is_none() {
-            let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
-                .ok_or("the input manifest is unreadable")?;
-            // An input rustc renamed is where it is now; a codegen unit
-            // that went is no input.
-            let renamed: FxHashMap<&str, &str> = (self.changes.cache.rename.iter())
-                .flat_map(|rename| &rename.renamed)
-                .map(|(cached, now)| (cached.as_str(), now.as_str()))
-                .collect();
-            let gone: FxHashSet<&str> =
-                (self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)).collect();
-            let other = |note: &bald_input_cache_notes::CacheNoteView<'_>| {
-                note.size != bald_input_cache_notes::directory::SIZE
-                    && !gone.contains(note.path)
-                    && !self.loaded.index.contains_key(note.path.as_bytes())
-            };
-            let paths: Vec<&str> = notes
-                .into_notes()
-                .filter(other)
-                .map(|note| renamed.get(note.path).copied().unwrap_or(note.path))
-                .collect();
-            // A relocatable object among them (one between `--start-lib`
-            // and `--end-lib`) is told by its header and mapped only when
-            // asked for: mapping thousands at once held the address
-            // space's lock for a tenth of a second of a large patch.
-            let context = self.context;
-            let read = |path: &str| {
-                use std::io::Read;
-                let mut head = [0; 18];
-                let relocatable = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut head)).is_ok()
-                    && head.starts_with(b"\x7fELF")
-                    && head[16..] == ET_REL.to_le_bytes();
-                (!relocatable).then(|| mapped(context, path)).ok_or_else(|| path.to_owned())
-            };
-            let read: Vec<Result<Mapped<'link>, String>> = paths.into_par_iter().map(read).collect();
-            let (mut mapped, mut loose) = (Vec::new(), Vec::new());
-            read.into_iter().for_each(|one| match one {
-                Ok(one) => mapped.push(one),
-                Err(path) => loose.push(path),
-            });
-            let _ = self.others.set((mapped, loose));
-        }
-        Ok(self.others.get().map_or(&[], |(mapped, _)| mapped.as_slice()))
-    }
-    /// The relocatable objects among [`Self::others`], mapped.
-    pub fn loose(&self) -> Result<Vec<Mapped<'link>>, String> {
-        self.others()?;
-        let paths = self.others.get().map_or(&[][..], |(_, loose)| loose.as_slice());
-        let context = self.context;
-        Ok(paths.par_iter().map(|path| mapped(context, path)).collect())
-    }
-    /// Script definitions are conditional bindings, not object-owned pins.
-    pub fn script_names(&self) -> Result<FxHashSet<Vec<u8>>, String> {
-        let mut names = FxHashSet::default();
-        for (path, data) in self.others()? {
-            let data = data.ok_or_else(|| format!("script dependency {path} is unreadable"))?;
-            // Non-script dependencies (loader configuration, archives, DSOs)
-            // cannot introduce PROVIDE bindings. Avoid parsing their syntax.
-            if data.starts_with(b"\x7fELF")
-                || data.contains(&0)
-                || !data.windows(7).any(|w| w.eq_ignore_ascii_case(b"PROVIDE"))
-            {
-                continue;
-            }
-            let script = bald_input_script::parse(data, None).map_err(|e| format!("script dependency {path}: {e}"))?;
-            if let Some(sections) = script.and_then(|s| s.sections) {
-                names.extend(
-                    sections.symbols().into_iter().filter(|(_, provide, _)| *provide).map(|(name, ..)| name.to_vec()),
-                );
-            }
-        }
-        Ok(names)
-    }
-    /// Fail if a shared library uses one of `names`, which the image stops
-    /// exporting: a full link fails for it.
-    pub fn none_wanted(&self, names: &[Vec<u8>]) -> Result<(), String> {
-        if names.is_empty() {
-            return Ok(());
-        }
-        match self.dsos(&names.iter().cloned().collect())?.undefined.iter().next() {
-            Some(name) => Err(format!("a shared library uses {}, which goes", String::from_utf8_lossy(name))),
-            None => Ok(()),
-        }
-    }
-    /// DSOs already mapped for this link; malformed tables force a cold link.
-    pub fn dsos(&self, names: &FxHashSet<Vec<u8>>) -> Result<bald_elf_replace_dso::Facts, String> {
-        let mut facts = bald_elf_replace_dso::Facts::default();
-        for (path, data) in self.others()? {
-            let data = data.ok_or_else(|| format!("{path} is unreadable"))?;
-            // A cross link's search finds the host's libraries first.
-            if self.machine.is_some_and(|machine| data.get(18..20) != Some(&machine.to_le_bytes()[..])) {
-                continue;
-            }
-            if let Some(found) = bald_elf_replace_dso::scan(data, names)? {
-                for (name, version) in found.defined {
-                    if facts.defined.get(&name).is_some_and(|previous| previous != &version) {
-                        facts.alternatives.entry(name).or_default().push(version);
-                    } else {
-                        facts.defined.insert(name, version);
-                    }
-                }
-                facts.undefined.extend(found.undefined);
-                for (name, mut definers) in found.definers {
-                    // A library without a name of its own is needed by its file's.
-                    let file = path.rsplit('/').next().unwrap_or(path).as_bytes();
-                    definers.iter_mut().filter(|(library, _)| library.is_empty()).for_each(|d| d.0 = file.to_vec());
-                    facts.definers.entry(name).or_default().append(&mut definers);
-                }
-            }
-        }
-        Ok(facts)
-    }
+impl Shelf<'_, '_, '_> {
     /// Removing an old archive demand (or defining it in the edit) can unselect
     /// a member. Cached keyed name identities let ordinary body edits avoid
     /// reconstructing whole archive selection graphs.
@@ -612,7 +542,14 @@ impl<'link> Shelf<'_, '_, 'link> {
         tables: &std::cell::OnceCell<Tables<'s>>,
         provider_only: bool,
     ) -> Result<(), String> {
-        if risky.is_empty() {
+        // Only a member the link selected that defines one of them can go:
+        // the cache's records say whether there is one, with no input read.
+        let defines = |m: &bald_input_types::GsymMeta| m.flags & 1 << 20 != 0 && risky.contains(&m.c);
+        let member = |(key, entry): &(&&[u8], &bald_input_cache_format::EntryView<'_>)| {
+            key.ends_with(b")") && entry.meta.iter().any(defines)
+        };
+        let placed = self.state.is_some_and(|state| state.objects.iter().any(|object| object.key.ends_with(')')));
+        if risky.is_empty() || !placed && !self.loaded.index.iter().collect::<Vec<_>>().par_iter().any(member) {
             return Ok(());
         }
         let tables = tables.get_or_init(|| self.tables());

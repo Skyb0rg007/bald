@@ -110,6 +110,17 @@ pub fn unchanged(
     if !dropped.is_empty() && recorded.par_iter().any(|&(path, entry)| drops(entry) && asked_for(path)) {
         return Err("the edit no longer asks for a name that may have had an input loaded".into());
     }
+    // An object a patch has placed is recorded as it was: what it defines
+    // now is in the patches' own record, which does not say where. One the
+    // command line names outright is loaded whatever asks for it.
+    let held: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
+    let loaded_when_asked = |object: &&bald_elf_replace_state::Object| {
+        !held.contains(object.key.as_str()) && !eager.contains(object.key.as_str())
+    };
+    let placed = state.iter().flat_map(|state| &state.objects).filter(loaded_when_asked);
+    if placed.flat_map(|object| &object.names).any(|name| differing.contains(&key(&name.name))) {
+        return Err("the edit changes what it asks of an input a patch has placed".into());
+    }
     let ordered = ordered(image);
     if differing.is_empty() || ordered.is_empty() {
         return Ok(());
@@ -169,7 +180,7 @@ pub fn unchanged(
         Ok(Some((elf.sections.iter().enumerate().any(placed), symbols.iter().filter_map(visible).collect())))
     };
     for (placed, names) in
-        shelf.loose()?.par_iter().map(loose).collect::<Result<Vec<_>, String>>()?.into_iter().flatten()
+        shelf.others.loose()?.par_iter().map(loose).collect::<Result<Vec<_>, String>>()?.into_iter().flatten()
     {
         if placed {
             return Err(ORDERED.into());

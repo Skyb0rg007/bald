@@ -1226,14 +1226,15 @@ fn shared_mapping_aliases_defer_occurrence_sensitive_replacement_proofs() {
                 .replace("value(argc)", "value(argc) + observer()"),
             FLAGS,
         );
-        let observer = t.obj("observer.c", &format!("__attribute__((used,section(\".debug_padding\"))) static const char pad[{padding}] = {{}};\n__attribute__((weak)) int observer(void) {{ return 7; }}\n"), FLAGS);
+        let observer = t.obj("observer.c", &format!("__attribute__((used,section(\".debug_padding\"))) static const char pad[{padding}] = {{}};\n__attribute__((weak)) int maybe(void) {{ return 1; }}\n__attribute__((weak)) int observer(void) {{ return 7; }}\n"), FLAGS);
         let alias = t.path("alias.o");
         std::fs::hard_link(&observer, &alias).unwrap();
         let base = "int spare(void) { return 1; } int value(int x) { return x + 2; } const char *greet(void) { return \"hi\"; }\n";
         let lib = t.obj("lib.c", base, FLAGS);
         let inputs = [main, lib, observer, alias];
         assert_eq!(route(&link(&t, &inputs, false).1), "full");
-        // A name the edit newly uses may be one an unchanged input defines.
+        // A name the edit newly uses is one the two define, in a section
+        // the link dropped: they are read, and are one mapping.
         let uses = "__attribute__((weak)) int maybe(void); int value(int x) { return x + 2 + (maybe ? maybe() : 0); }";
         t.obj("lib.c", &base.replace("int value(int x) { return x + 2; }", uses), FLAGS);
         let (_, log) = link(&t, &inputs, false);

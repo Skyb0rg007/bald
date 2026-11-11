@@ -1,0 +1,22 @@
+[package]
+name = "bald-elf-replace-others"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-replace-dso = { path = "../bald-elf-replace-dso" }
+bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
+bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-notes = { path = "../bald-input-cache-notes" }
+bald-input-load = { path = "../bald-input-load" }
+bald-input-script = { path = "../bald-input-script" }
+rayon.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

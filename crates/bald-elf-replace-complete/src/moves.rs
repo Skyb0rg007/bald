@@ -25,7 +25,8 @@ pub fn dependents<'a>(
     tables: &std::cell::OnceCell<Tables<'a>>,
     names: &FxHashSet<Vec<u8>>,
 ) -> Result<(), String> {
-    let tables = tables.get_or_init(|| shelf.tables());
+    let narrowed = std::cell::OnceCell::new();
+    let tables = shelf.asked(tables, &narrowed, names);
     let users = tables.users(names).ok_or("data moves, and an input that may read it is unreadable")?;
     let held: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
     if users.iter().filter(|(recorded, _)| !held.contains(stable(recorded).as_str())).count() > MOST_OBJECTS {
