@@ -97,6 +97,8 @@ fn needed_duplicate_is_skipped_only_when_it_is_the_original_ir_provider() {
             let image = library_image();
             let mut parent = SharedObject::parse(&storage, "parent.so".into(), "parent.so", &image, false).unwrap();
             parent.defs.clear();
+            // retain_shared kept this originally as-needed library for IR demand.
+            parent.common_checked = true;
             if dependency {
                 parent.needed.push(b"child.so");
             }
@@ -120,5 +122,27 @@ fn needed_duplicate_is_skipped_only_when_it_is_the_original_ir_provider() {
                     .any(|input| matches!(input, RawInput::Dso(dso) if dso.defs.contains_key(b"target".as_slice())))
             );
         }
+    }
+}
+
+#[test]
+fn only_retained_conditional_libraries_acquired_a_dependency_before_reload() {
+    for (label, common_checked, as_needed, expected) in [
+        ("retained for IR demand", true, false, 1),
+        ("discarded as-needed", true, true, 0),
+        ("unconditional", false, false, 0),
+    ] {
+        let storage = LinkStorage::new();
+        let image = library_image();
+        let mut parent = SharedObject::parse(&storage, "parent.so".into(), "parent.so", &image, as_needed).unwrap();
+        parent.defs.clear();
+        parent.common_checked = common_checked;
+        parent.needed.push(b"child.so");
+        let child = SharedObject::parse(&storage, "child.so".into(), "child.so", &image, false).unwrap();
+        let mut inputs = [RawInput::Dso(Box::new(parent)), RawInput::Dso(Box::new(child))];
+        let mut native = NativeSymbols::default();
+        let mut facts = None;
+        preserve(&mut inputs, &[2, 3], &[claimed(LDPK_DEF, 1)], &[b"target"], &mut native, &mut facts);
+        assert_eq!(facts.as_ref().map_or(0, |facts| facts.reload_undefined.len()), expected, "{label}");
     }
 }

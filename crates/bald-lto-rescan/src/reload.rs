@@ -68,7 +68,12 @@ pub fn preserve<'link: 'names, 'names>(
                 }
             }
         }
-        needed.extend(dso.needed.iter().copied());
+        // Only a retained conditional input acquired its dependency during
+        // the provisional read. Unconditional libraries keep their original
+        // definitions; discarded as-needed inputs acquired no dependency.
+        if dso.common_checked && !dso.as_needed {
+            needed.extend(dso.needed.iter().copied());
+        }
     }
     if duplicate.is_empty() {
         return;
