@@ -48,7 +48,12 @@ pub struct Options<'a> {
     /// GOT, as GNU's RISC-V links do: whether the image's export of a
     /// name stands whatever the changed objects load now.
     pub export_stands: Option<Stands<'a>>,
+    /// Set for a link that collects unused sections, which imports a name
+    /// only for a section it keeps: asked, of the patch as planned, whether
+    /// its imports are those of the sections such a link would keep.
+    pub kept: Option<Kept<'a>>,
 }
+pub type Kept<'a> = &'a dyn Fn(&[(&Object<'_>, &Old)], &bald_elf_replace_plan::Plan) -> Result<(), Refused>;
 /// Whether the image's export of a name stands without the changed objects.
 pub type Stands<'a> = &'a dyn Fn(&[u8]) -> Result<bool, String>;
 /// Why a patch was not made.
@@ -62,6 +67,8 @@ pub enum Refused {
     /// template is laid out afresh with every object that has or reads
     /// thread-local data, which are not all among the changed ones.
     Template,
+    /// The caller asks for other imports: the patch is planned again.
+    Retry,
 }
 impl From<String> for Refused {
     fn from(reason: String) -> Self {
@@ -200,7 +207,7 @@ pub fn patch(
     let options_unimported = options.unimported.clone();
     let (hidden_form, localized, movable) = (options.hidden, options.localized.clone(), options.movable);
     let scripted = options.scripted.clone();
-    let options_stands = options.export_stands;
+    let (options_stands, kept) = (options.export_stands, options.kept);
     let provisional = bald_elf_replace_dynsym::imports::provisional(image);
     let numbered = |(n, import): (usize, &bald_elf_replace_dynsym::imports::NewImport)| {
         let index = provisional + n as u32;
@@ -240,6 +247,7 @@ pub fn patch(
         return Err(Refused::Template);
     }
     bald_elf_replace_resolve::resolve(image, &objects, &mut areas, &options, &mut plan)?;
+    kept.map_or(Ok(()), |kept| kept(&objects, &plan))?;
     if let Some(stands) = options_stands {
         bald_elf_replace_riscv::exports(image, &objects, &plan, stands)?;
     }

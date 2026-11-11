@@ -1,6 +1,7 @@
 //! What each symbol a changed object's live relocations use resolves to,
 //! with the stubs and GOT slots imports and unrelaxable loads need.
 mod bounds;
+pub mod kept;
 use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::Symbol;
 use bald_elf_replace_image::{Image, Import};

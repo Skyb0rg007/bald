@@ -987,6 +987,7 @@ int main(int argc, char **argv) {
             for args in [&[][..], &["a", "b"]] {
                 assert_eq!(stdout(&t.path("out"), args), stdout(&t.path("fresh"), args), "{model}");
             }
+            assert_loads_like(&t.path("out"), &t.path("fresh"));
             String::from_utf8_lossy(&out.stderr).into_owned()
         };
         t.obj(
@@ -1002,7 +1003,10 @@ int main(int argc, char **argv) {
         assert_eq!(route(&log), "replace", "{model}: {log}");
         t.obj(
             "lib.c",
-            &lib("extra += x; counter += x; return helped(counter) + extra;", "__thread int extra = 9;\n"),
+            &lib(
+                "extra += x; counter += x; zeroed += 1; return helped(counter) + extra + zeroed;",
+                "__thread int extra = 9;\n",
+            ),
             &flags,
         );
         // A thread-local more: the template is laid out afresh.
@@ -2792,4 +2796,78 @@ fn a_lazily_loaded_objects_uses_are_known_to_a_patch() {
     let log = relink(&t, "out");
     assert_eq!(route(&log), "full", "{log}");
     assert_eq!(stdout(&t.path("out"), &[]), "-1 2\n");
+}
+
+/// A link that collects unused sections imports a name only for a section
+/// it keeps, and gives each thread a block for the thread-local data it
+/// keeps. A patch keeps every definition the image has, used or not: what
+/// only code a full link drops refers to is not imported for it, and an
+/// edit that leaves an import or thread-local data with no other use links
+/// in full.
+#[test]
+fn a_collecting_links_imports_follow_the_sections_it_keeps() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    const PLAIN: &str = "int value(int x) { return x * 3 + 1; }\nint more(int x) { return x + 9; }\n";
+    const OTHER: &str = "int other(void) { return 1; }\n";
+    let cases = [
+        // A new function nothing calls names an import the image lacks.
+        (
+            "int value(int x) { return x * 3; }\n",
+            "int value(int x) { return x * 3; }\nint idle(void) { return getpgrp(); }\n",
+            OTHER,
+            "replace",
+        ),
+        // The last call to a function that uses an import goes, and the
+        // function stays.
+        (
+            "int helper(void) { return getpgrp() > 0; }\nint value(int x) { return x * 3 + helper(); }\n",
+            "int helper(void) { return getpgrp() > 0; }\nint value(int x) { return x * 3 + 1; }\nint more(int x) { return x + 9; }\n",
+            OTHER,
+            "full",
+        ),
+        // The only use left is in code of an unchanged object the link dropped.
+        (
+            "int value(int x) { return x * 3 + (getpgrp() > 0); }\n",
+            PLAIN,
+            "int other(void) { return 1; }\nint dropped(void) { return getpgrp(); }\n",
+            "full",
+        ),
+        // An unchanged object's kept code still uses it.
+        (
+            "int value(int x) { return x * 3 + (getpgrp() > 0); }\n",
+            PLAIN,
+            "int other(void) { return getpgrp() > 0; }\n",
+            "replace",
+        ),
+        // Thread-local data only an uncalled function reads.
+        (
+            "__thread int tv = 5;\nint helper(void) { return tv; }\nint value(int x) { return x * 3 + helper(); }\n",
+            "__thread int tv = 5;\nint helper(void) { return tv; }\nint value(int x) { return x * 3 + 1; }\nint more(int x) { return x + 9; }\n",
+            OTHER,
+            "full",
+        ),
+    ];
+    // The unchanged object is named outright, or is an archive's member.
+    for ((before, after, other, verdict), archived) in cases.into_iter().flat_map(|case| [(case, false), (case, true)])
+    {
+        let mut t = TestDir::new();
+        let main = t.obj(
+            "main.c",
+            "#include <stdio.h>\nint value(int); int other(void);\nint main(void) { printf(\"%d %d\\n\", value(2), other()); return 0; }\n",
+            FLAGS,
+        );
+        let unit = |text: &str| format!("#include <unistd.h>\n{text}");
+        let mut inputs = [main, t.obj("lib.c", &unit(before), FLAGS), t.obj("other.c", &unit(other), FLAGS)];
+        if archived {
+            let archive = t.path("libother.a");
+            output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(&inputs[2]), "pack the archive");
+            inputs[2] = archive;
+        }
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        t.obj("lib.c", &unit(after), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, verdict);
+    }
 }

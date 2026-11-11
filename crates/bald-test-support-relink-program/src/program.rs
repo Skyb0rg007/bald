@@ -75,6 +75,10 @@ pub struct Dialect {
     /// the hub walks from `__start_` to `__stop_`, whose members a
     /// collecting link keeps by what reaches them.
     pub table: Option<&'static str>,
+    /// Functions of the C library (`int f(void)`) that some generated
+    /// functions call, and some uncalled companions of theirs: a link that
+    /// collects unused sections imports each only for code it keeps.
+    pub imports: &'static [&'static str],
 }
 
 #[derive(Clone, Debug)]
@@ -273,7 +277,7 @@ impl Program {
         for global in &unit.globals {
             text.push_str(&definition(global));
         }
-        let table = dialect.table.filter(|_| unit.id % 3 == 0);
+        let table = dialect.table.filter(|_| unit.id.is_multiple_of(3));
         for (index, func) in unit.funcs.iter().enumerate() {
             if let Some(table) = table {
                 let member = format!("static volatile unsigned fuzz_member_{index}");
@@ -284,7 +288,22 @@ impl Program {
             // Forward declarations let a unit's functions call each other.
             text.push_str(&format!("unsigned {}(unsigned, int);\n", func.name));
         }
+        for name in dialect.imports {
+            text.push_str(&format!("int {name}(void);\n"));
+        }
+        // Chosen by a function's base, which an edit changes: the call it
+        // makes itself, and the one its companion makes, which the function
+        // calls only while it has an odd number of operations.
+        let import = |func: &Func, every: u32| {
+            let pick = dialect.imports.get((func.base / every) as usize % dialect.imports.len().max(1));
+            pick.filter(|_| func.base.is_multiple_of(every))
+        };
         for (index, func) in unit.funcs.iter().enumerate() {
+            let idle = format!("fuzz_idle_{}_{index}", unit.id);
+            if let Some(callee) = import(func, 3) {
+                let returns = format!("{{ return (unsigned){callee}(); }}");
+                text.push_str(&format!("__attribute__((noinline)) unsigned {idle}(void) {returns}\n"));
+            }
             text.push_str(&format!(
                 "{}__attribute__((noinline)) unsigned {}(unsigned x, int d) {{\n  unsigned a = x + {}u;\n",
                 attrs(func.weak, func.vis),
@@ -305,6 +324,12 @@ impl Program {
             }
             if table.is_some() {
                 text.push_str(&format!("  a += fuzz_member_{index};\n"));
+            }
+            if let Some(callee) = import(func, 7) {
+                text.push_str(&format!("  a += (unsigned)({callee}() < 0);\n"));
+            }
+            if import(func, 3).is_some() && func.ops.len() % 2 == 1 {
+                text.push_str(&format!("  a += {idle}() * 0u;\n"));
             }
             text.push_str("  return a;\n}\n");
         }

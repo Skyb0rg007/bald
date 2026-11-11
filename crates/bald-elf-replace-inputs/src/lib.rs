@@ -10,7 +10,6 @@ use bald_elf_replace_state::State;
 use bald_elf_types::{SHN_UNDEF, SHT_SYMTAB, STB_LOCAL};
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_format::Loaded;
-use bald_input_cache_notes::DecodedCacheNotes;
 use bald_input_load::InputContext;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -133,12 +132,8 @@ impl Tables<'_> {
         Some(used)
     }
 }
-/// Whether the file at `path` is a thin archive.
-fn thin(path: &std::path::Path) -> bool {
-    use std::io::Read as _;
-    let mut magic = [0; 8];
-    std::fs::File::open(path).is_ok_and(|mut file| file.read_exact(&mut magic).is_ok() && &magic == b"!<thin>\n")
-}
+/// What says whether an input's record is one to read the input for.
+type Keep<'a> = dyn Fn(&str, &bald_input_cache_format::EntryView<'_>) -> bool + Sync + 'a;
 /// An object's symbols: the object, its symbol and string tables, and the
 /// index of its first global.
 struct Table<'a> {
@@ -218,7 +213,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     }
     pub fn previously_named(&self, key: &str, name: &[u8]) -> bool {
         if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
-            return record.undefined.iter().any(|old| old == name);
+            return record.undefined.iter().chain(record.names.iter().map(|n| &n.name)).any(|old| old == name);
         }
         let hash = bald_input_name::name_bytes_hash(name);
         let confirm = bald_input_name::name_confirm(self.keys, name);
@@ -231,54 +226,45 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         self.maps.get_or_init(|| self.mapped(&|_, _| true))
     }
     /// Those of them whose records `keep` takes.
-    fn mapped(
-        &self,
-        keep: &(dyn Fn(&str, &bald_input_cache_format::EntryView<'_>) -> bool + Sync),
-    ) -> Vec<Mapped<'link>> {
-        {
-            let mut changed: FxHashSet<&str> =
-                (self.changes.files.iter()).map(|input| input.cache_path.as_str()).collect();
-            changed.extend((self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)));
-            // The cache keeps the records of codegen units a relink dropped:
-            // the link's inputs are the ones its manifest notes.
-            let noted: Option<FxHashSet<&str>> = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
-                .map(|notes| {
-                    notes
-                        .into_notes()
-                        // Directory listings were proved by the foreign probe;
-                        // they have no object bytes or symbol table to scan.
-                        .filter(|note| note.size != bald_input_cache_notes::directory::SIZE)
-                        .map(|note| note.path)
-                        .collect()
-                });
-            // A large link's records hold millions of names to ask `keep` of.
-            let entries: Vec<_> = self.loaded.index.iter().collect();
-            let mut paths: Vec<(String, bool)> = (entries.into_par_iter())
-                .filter_map(|(key, entry)| Some((std::str::from_utf8(key).ok().filter(|key| keep(key, entry))?, entry)))
-                .filter(|(key, _)| !key.ends_with(')') && !changed.contains(key))
-                .filter(|(key, _)| noted.as_ref().is_none_or(|noted| noted.contains(key)))
-                .map(|(key, entry)| (key.to_owned(), entry.meta.is_empty()))
-                .collect();
-            paths.sort_unstable();
-            // An input rustc renamed is where it is now.
-            let renamed: FxHashMap<&str, &str> = (self.changes.cache.rename.iter())
-                .flat_map(|rename| &rename.renamed)
-                .map(|(cached, now)| (cached.as_str(), now.as_str()))
-                .collect();
-            paths
-                .into_par_iter()
-                .filter_map(|(path, nameless)| {
-                    let now = renamed.get(path.as_str()).copied().unwrap_or(&path);
-                    // A thin archive holds no object: its members are
-                    // inputs of their own. A large link has thousands.
-                    if nameless && thin(std::path::Path::new(now)) {
-                        return None;
-                    }
-                    let map = bald_input_load::shared::read_raw(self.context, std::path::Path::new(now)).ok();
-                    Some((path, map))
-                })
-                .collect()
-        }
+    fn mapped(&self, keep: &Keep<'_>) -> Vec<Mapped<'link>> {
+        self.read(self.listed(keep))
+    }
+    /// Their paths, each with whether its record holds no name.
+    fn listed(&self, keep: &Keep<'_>) -> Vec<(String, bool)> {
+        let mut changed: FxHashSet<&str> = (self.changes.files.iter()).map(|input| input.cache_path.as_str()).collect();
+        changed.extend((self.changes.churn.iter()).flat_map(|c| c.removed.iter().map(String::as_str)));
+        // The link's inputs are the ones its manifest notes.
+        let noted = self.others.noted();
+        // A large link's records hold millions of names to ask `keep` of.
+        let entries: Vec<_> = self.loaded.index.iter().collect();
+        let mut paths: Vec<(String, bool)> = (entries.into_par_iter())
+            .filter_map(|(key, entry)| Some((std::str::from_utf8(key).ok().filter(|key| keep(key, entry))?, entry)))
+            .filter(|(key, _)| !key.ends_with(')') && !changed.contains(key))
+            .filter(|(key, _)| noted.is_none_or(|noted| noted.contains(key)))
+            .map(|(key, entry)| (key.to_owned(), entry.meta.is_empty()))
+            .collect();
+        paths.sort_unstable();
+        paths
+    }
+    fn read(&self, paths: Vec<(String, bool)>) -> Vec<Mapped<'link>> {
+        // An input rustc renamed is where it is now.
+        let renamed: FxHashMap<&str, &str> = (self.changes.cache.rename.iter())
+            .flat_map(|rename| &rename.renamed)
+            .map(|(cached, now)| (cached.as_str(), now.as_str()))
+            .collect();
+        paths
+            .into_par_iter()
+            .filter_map(|(path, nameless)| {
+                let now = renamed.get(path.as_str()).copied().unwrap_or(&path);
+                // A thin archive holds no object: its members are
+                // inputs of their own. A large link has thousands.
+                if nameless && bald_elf_replace_others::thin(std::path::Path::new(now)) {
+                    return None;
+                }
+                let map = bald_input_load::shared::read_raw(self.context, std::path::Path::new(now)).ok();
+                Some((path, map))
+            })
+            .collect()
     }
     /// Every unchanged object of `maps` the link has or could select, and
     /// any unreadable input.

@@ -88,6 +88,18 @@ impl Elf {
                 hub_tail: tail,
                 call_hook: None,
                 table: Some("fuzz_table"),
+                imports: &[
+                    "getpid",
+                    "getppid",
+                    "getpgrp",
+                    "rand",
+                    "getuid",
+                    "geteuid",
+                    "getgid",
+                    "getegid",
+                    "getpagesize",
+                    "getdtablesize",
+                ],
             },
             flags: COMMON_FLAGS,
         }

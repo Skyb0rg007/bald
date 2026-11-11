@@ -549,6 +549,7 @@ fn macho() -> Option<Macho> {
             hub_tail: MAIN,
             call_hook: None,
             table: None,
+            imports: &[],
         },
         sdk: sdk_path(),
     })

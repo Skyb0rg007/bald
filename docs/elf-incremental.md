@@ -252,8 +252,23 @@ reading them.
   required are taken out, so the image imports what a full link's would. An
   import the full link made may be bound through the procedure linkage
   table, which cannot lose an entry: dropping the image's last reference
-  to one links in full. So does adding
-  zero-filled data to an unchanged object: the cache
+  to one links in full.
+  A link that collects unused sections (`--gc-sections`) imports a name
+  only for a section it keeps, whatever the sections it drops name. A patch
+  keeps every definition the image has that a changed object still makes,
+  without knowing what uses it, so once it is planned it tells the sections
+  a full link would keep too: those reached from a definition another
+  input names or the link exports or refers to itself, from a section a
+  link always keeps, or from another changed object's such section. An
+  import the patch would add that none of them uses is not added. One of
+  the image's that a changed object names or named, and none of them uses,
+  stays if a kept section of an unchanged object uses it: the objects whose
+  records name it are read, a few at a time, until one is found. Otherwise
+  it goes if a patch added it, and the link runs in full if not. It runs
+  in full too where a section only the patch keeps is thread-local data
+  (each thread's block would be larger than a full link's) or is the only
+  user of an import. Adding
+  zero-filled data to an unchanged object links in full too: the cache
   records where the full link copied each input section, but not where it
   put zero-filled ones.
   Existing versioned COPY definitions resolve at their executable addresses,

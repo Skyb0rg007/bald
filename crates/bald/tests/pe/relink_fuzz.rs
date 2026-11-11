@@ -165,6 +165,7 @@ impl Pe {
                 hub_tail: ENTRY,
                 call_hook: Some("fuzz_walk"),
                 table: None,
+                imports: &[],
             },
             wine,
         })

@@ -357,6 +357,9 @@ pub fn run(
     let mut movable = rustc_hash::FxHashSet::default();
     let mut template = None;
     let mut round = 0;
+    // The imports no section the patch keeps turned out to use: those it
+    // would add, and those of earlier patches.
+    let settled = std::cell::RefCell::new((Vec::new(), Vec::new()));
     let (mut patched, bounds_unused) = loop {
         // Before the unchanged inputs are read: a full link is the answer.
         let grows = attempt.exports.as_ref().is_some_and(|policy| policy.grows);
@@ -402,8 +405,10 @@ pub fn run(
         )?;
         let known = state.as_ref().map(|s| s.bounds_unused);
         let removable = state.as_ref().map_or(&[][..], |s| &s.imports);
-        let complete::Bindings { bounds_unused, imports, unimported } =
+        let complete::Bindings { bounds_unused, mut imports, mut unimported } =
             complete::transitions(&parsed, &changed, &shelf, &tables, known, &wanted, removable, attempt.localizes)?;
+        imports.retain(|import| !settled.borrow().0.contains(&import.name));
+        unimported.extend(settled.borrow().1.iter().cloned());
         unused.retain(|name| !attempt.required.contains(name));
         if let Some(policy) = attempt.exports.as_ref().filter(|_| changed.len() > named) {
             exported.extend(policy.added(&parsed, &changed[named..])?);
@@ -446,6 +451,25 @@ pub fn run(
         let (hidden, localized) =
             exports::Policy::hidden(attempt.exports.as_deref(), attempt.lld, parsed.dynsym.is_some(), &changed);
         let scripted = exports::scripted(attempt.script.as_ref(), &changed);
+        let exported = exports.clone().unwrap_or_default();
+        let (added, gone): (Vec<_>, _) =
+            (imports.iter().map(|import| import.name.clone()).collect(), unimported.clone());
+        // A link that collects unused sections imports a name only for a
+        // section it keeps, which the patch knows once it is planned.
+        let kept = |objects: &[(&Object<'_>, &bald_elf_replace_plan::Old)], plan: &bald_elf_replace_plan::Plan| {
+            let roots = (&exported, &attempt.required);
+            let unnamed = bald_elf_replace_imports::kept::unnamed(&parsed, &changed, &shelf, roots);
+            let kept = bald_elf_replace_resolve::kept::names(objects, plan, &unnamed);
+            let names = (added.as_slice(), removable, gone.as_slice());
+            let found = bald_elf_replace_imports::kept::settle(&parsed, &changed, &shelf, &kept, names)?;
+            if found.dead.is_empty() && found.lost.is_empty() {
+                return Ok(());
+            }
+            let mut settled = settled.borrow_mut();
+            settled.0.extend(found.dead);
+            settled.1.extend(found.lost);
+            Err(Refused::Retry)
+        };
         let options = Options {
             hidden,
             localized: localized.into_iter().collect(),
@@ -462,6 +486,7 @@ pub fn run(
             template: template.as_ref(),
             shared: attempt.shared,
             export_stands: if loads { Some(&stands) } else { None },
+            kept: if gc { Some(&kept) } else { None },
         };
         // Data that must move is read by objects the relink did not change:
         // with those laid out again too, the patch is made.
@@ -485,6 +510,7 @@ pub fn run(
                 continue;
             }
             Err(Refused::Reason(reason)) => return Err(reason),
+            Err(Refused::Retry) => continue,
             Err(Refused::Moves(_)) if round == 3 => return Err("moved data keeps reaching more objects".into()),
             // The entry and the initializers are where the image's headers
             // say, and a `--defsym` alias where the link put it.

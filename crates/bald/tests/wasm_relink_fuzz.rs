@@ -56,6 +56,7 @@ impl Wasm {
                            { return fuzz_check(); }\n",
                 call_hook: None,
                 table: None,
+                imports: &[],
             },
             shared,
             node: available("node"),

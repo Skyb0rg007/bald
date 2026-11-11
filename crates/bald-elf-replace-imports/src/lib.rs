@@ -5,6 +5,7 @@ use bald_elf_replace_inputs::{Shelf, Tables};
 use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use rustc_hash::FxHashSet;
 use std::cell::OnceCell;
+pub mod kept;
 #[cfg(test)]
 mod tests;
 /// Undefined weak names resolved to zero may have no output symbol at all.
@@ -21,7 +22,7 @@ pub fn added<'s>(
     let skip = changed.iter().map(|c| c.object.identity).collect();
     let narrowed = OnceCell::new();
     let used = (shelf.asked(tables, &narrowed, names))
-        .live_references(names, &skip, shelf)
+        .live_references(names, &skip, (shelf, false))
         .ok_or("cannot prove new bindings")?;
     if let Some(name) = used.iter().next() {
         return Err(format!("{} was unresolved in unchanged code", String::from_utf8_lossy(name)));

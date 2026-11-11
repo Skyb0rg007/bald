@@ -18,6 +18,13 @@ pub fn mapped<'link>(context: &InputContext<'link>, path: &str) -> Mapped<'link>
     (path.to_owned(), bald_input_load::shared::read_raw(context, std::path::Path::new(path)).ok())
 }
 
+/// Whether the file at `path` is a thin archive.
+pub fn thin(path: &std::path::Path) -> bool {
+    use std::io::Read as _;
+    let mut magic = [0; 8];
+    std::fs::File::open(path).is_ok_and(|mut file| file.read_exact(&mut magic).is_ok() && &magic == b"!<thin>\n")
+}
+
 pub struct Others<'l, 'c, 'link> {
     pub loaded: &'l Loaded<'l>,
     pub changes: &'c ForeignChanges,
@@ -27,11 +34,30 @@ pub struct Others<'l, 'c, 'link> {
     pub machine: Option<u16>,
     /// With the paths of the relocatable objects among them, left unmapped.
     read: OnceCell<(Vec<Mapped<'link>>, Vec<String>)>,
+    noted: OnceCell<Option<FxHashSet<&'l str>>>,
 }
 
 impl<'l, 'c, 'link> Others<'l, 'c, 'link> {
     pub fn new(loaded: &'l Loaded<'l>, changes: &'c ForeignChanges, context: &'c InputContext<'link>) -> Self {
-        Self { loaded, changes, context, machine: None, read: OnceCell::new() }
+        Self { loaded, changes, context, machine: None, read: OnceCell::new(), noted: OnceCell::new() }
+    }
+}
+
+impl<'l> Others<'l, '_, '_> {
+    /// The paths of the link's inputs, which its manifest notes: the cache
+    /// keeps the records of codegen units a relink dropped too. `None`
+    /// where the manifest is unreadable. Decoded once: a large link's has
+    /// twenty thousand.
+    pub fn noted(&self) -> Option<&FxHashSet<&'l str>> {
+        // Directory listings were proved by the foreign probe; they have
+        // no object bytes or symbol table to scan.
+        let file =
+            |note: &bald_input_cache_notes::CacheNoteView<'l>| note.size != bald_input_cache_notes::directory::SIZE;
+        let decode = || {
+            let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)?;
+            Some(notes.into_notes().filter(file).map(|note| note.path).collect())
+        };
+        self.noted.get_or_init(decode).as_ref()
     }
 }
 
