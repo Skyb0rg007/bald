@@ -73,6 +73,29 @@ pub fn arm64(bytes: &[u8], mut relocated: impl FnMut(usize) -> bool) -> bool {
     })
 }
 
+/// Where AArch64 code that moves as a whole names its own addresses
+/// without a relocation: the offsets its ADRs compute (a jump table's
+/// base, a label), which then follow the code and not an entry left behind
+/// for it. `None` for an ADR out of the code, and for an ADRP, whose page
+/// no move keeps. A BL or B into the body runs what moved with it, and a
+/// literal load reads what did; they name nothing.
+pub fn arm64_references(bytes: &[u8], mut relocated: impl FnMut(usize) -> bool) -> Option<Vec<usize>> {
+    let mut targets = Vec::new();
+    for (i, word) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        let word = u32::from_le_bytes(*word);
+        if word & 0x1f00_0000 != 0x1000_0000 || relocated(i * 4) {
+            continue;
+        }
+        if word & 0x8000_0000 != 0 {
+            return None;
+        }
+        let encoded = (((word >> 5) & 0x7ffff) << 2) | ((word >> 29) & 3);
+        let delta = ((encoded as i64) << 43) >> 43;
+        targets.push((i * 4).checked_add_signed(delta as isize).filter(|&target| target <= bytes.len())?);
+    }
+    Some(targets)
+}
+
 /// Build the relocation index only when a capture candidate needs it. Scans
 /// query in source order, so even thousands of relocated LEAs take one walk
 /// over the sorted sites rather than one relocation search per instruction.

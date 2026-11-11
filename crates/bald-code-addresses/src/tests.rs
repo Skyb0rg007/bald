@@ -1,4 +1,4 @@
-use super::{arm64, relocation_sites, x86, x86_64_references};
+use super::{arm64, arm64_references, relocation_sites, x86, x86_64_references};
 
 #[test]
 fn moved_x86_64_code_names_only_what_its_leas_compute() {
@@ -61,4 +61,20 @@ fn relocation_cursor_handles_duplicate_unsorted_and_rewound_queries() {
     for query in [0, 1, 8, 19, 20, 32, 8, 1, 0, 32] {
         assert_eq!(contains(query), [1, 8, 19, 32].contains(&query));
     }
+}
+
+#[test]
+fn arm64_adrs_name_the_offsets_they_compute() {
+    let words = |words: &[u32]| words.iter().flat_map(|word| word.to_le_bytes()).collect::<Vec<u8>>();
+    // adr x1, .+8; nop; ret
+    let code = words(&[0x1000_0041, 0xd503_201f, 0xd65f_03c0]);
+    assert_eq!(arm64_references(&code, |_| false), Some(vec![8]));
+    // A relocated ADR names its symbol, not an offset.
+    assert_eq!(arm64_references(&code, |at| at == 0), Some(Vec::new()));
+    // adr x0, .-4 at the start names nothing of the section.
+    assert_eq!(arm64_references(&words(&[0x10ff_ffe0]), |_| false), None);
+    // adrp x0, . without a relocation: the page is the place's.
+    assert_eq!(arm64_references(&words(&[0x9000_0000]), |_| false), None);
+    // bl .+8 into the body moves with it.
+    assert_eq!(arm64_references(&words(&[0x9400_0002, 0xd503_201f, 0xd65f_03c0]), |_| false), Some(Vec::new()));
 }
