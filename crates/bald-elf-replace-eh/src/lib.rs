@@ -264,20 +264,23 @@ pub fn select(
     pic: bool,
 ) -> Result<Selected, String> {
     let frames = parse(data)?;
-    // `R_X86_64_NONE` relocates nothing.
-    let by_offset: FxHashMap<u64, &Rela> =
-        (relocations.iter()).filter(|r| r.kind != 0).map(|r| (r.offset, r)).collect();
+    // A relocation of type zero (`R_X86_64_NONE`) relocates nothing. A
+    // field may have several, which apply in the table's order: RISC-V
+    // gives a range as one label added and another subtracted.
+    let mut sorted: Vec<&Rela> = relocations.iter().filter(|r| r.kind != 0).collect();
+    sorted.sort_by_key(|r| r.offset);
+    let within = |start: usize, end: usize| {
+        let from = sorted.partition_point(|r| r.offset < start as u64);
+        &sorted[from..from + sorted[from..].partition_point(|r| r.offset < end as u64)]
+    };
     let mut selected =
         Selected { bytes: Vec::new(), relocations: Vec::new(), functions: Vec::new(), lsdas: Vec::new() };
     let mut placed_cies: FxHashMap<usize, usize> = FxHashMap::default();
     let copy = |selected: &mut Selected, start: usize, end: usize| -> usize {
         let at = selected.bytes.len();
         selected.bytes.extend_from_slice(&data[start..end]);
-        for offset in start..end {
-            if let Some(&&rela) = by_offset.get(&(offset as u64)) {
-                selected.relocations.push(Rela { offset: (at + offset - start) as u64, ..rela });
-            }
-        }
+        let moved = |&&rela: &&Rela| Rela { offset: rela.offset - start as u64 + at as u64, ..rela };
+        selected.relocations.extend(within(start, end).iter().map(moved));
         at
     };
     for fde in &frames.fdes {
@@ -286,7 +289,7 @@ pub fn select(
         }
         // A full link keeps an FDE whose initial location is a constant;
         // nothing ties it to a function a patch places.
-        let Some(rela) = by_offset.get(&(fde.begin as u64)) else {
+        let Some(rela) = within(fde.begin, fde.begin + 1).first() else {
             return Err("an FDE's initial location is not relocated".into());
         };
         let Some(function) = section_of(rela) else {
@@ -309,7 +312,7 @@ pub fn select(
         selected.bytes[at + 4..at + 8].copy_from_slice(&pointer.to_le_bytes());
         selected.functions.push(function);
         if let Some((lsda_at, _)) = fde.lsda
-            && let Some(lsda) = by_offset.get(&(lsda_at as u64)).and_then(|r| section_of(r))
+            && let Some(lsda) = within(lsda_at, lsda_at + 1).first().and_then(|r| section_of(r))
         {
             selected.lsdas.push(lsda);
         }
