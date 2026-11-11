@@ -32,6 +32,8 @@ pub struct Attempt {
     named_order: bool,
     /// The output is a shared library.
     shared: bool,
+    /// The link folds identical sections.
+    icf: bool,
     provided: rustc_hash::FxHashSet<Vec<u8>>,
     required: rustc_hash::FxHashSet<Vec<u8>>,
     exports: Option<std::sync::Arc<exports::Policy>>,
@@ -100,6 +102,7 @@ pub fn prepare(
         && !matches!(
             miss,
             FastRelinkMiss::PatchProofFailed
+                | FastRelinkMiss::FoldingInputsChanged
                 | FastRelinkMiss::InspectionBytePolicy { .. }
                 | FastRelinkMiss::InspectionFilePolicy { .. }
                 | FastRelinkMiss::ResizeCountPolicy { .. }
@@ -120,9 +123,8 @@ pub fn prepare(
         || elf.optimization.emit_relocs
         || elf.layout.content.zero_to_bss
         || args.common.map_file.is_some()
-        || args.common.icf != bald_args_common::IcfArg::None
     {
-        return Err(Some("its output kind, script, map or ICF is not re-placed".into()));
+        return Err(Some("its output kind, script or map is not re-placed".into()));
     }
     let script = elf.dynamic.version_script.clone().map(std::sync::Arc::new);
     let exports = exports::Policy::of(elf, script.clone()).map(std::sync::Arc::new);
@@ -162,6 +164,7 @@ pub fn prepare(
             || elf.dynamic.dynamic_list.is_some()
             || elf.dynamic.version_script.is_some(),
         shared,
+        icf: args.common.icf != bald_args_common::IcfArg::None,
         named_order: elf.layout.section_order == bald_args_elf::SectionOrder::SortByName,
         shuffled: matches!(
             elf.layout.section_order,
@@ -225,6 +228,12 @@ pub fn run(
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the output cannot be mapped")?;
     let image: &[u8] = &map;
     capacity::check(image, state.as_ref(), &attempt.changes, attempt.gc)?;
+    // What identical code folding put where, which the image does not show.
+    let folds = if attempt.icf {
+        bald_elf_replace_folds::Folds::read(cache_path, &loaded.generation)?.map(std::sync::Arc::new)
+    } else {
+        None
+    };
     let shelf = bald_elf_replace_inputs::Shelf::new(
         loaded,
         &attempt.changes,
@@ -240,8 +249,13 @@ pub fn run(
         cache.name_hash_keys().ok_or("no cache name keys")?,
         &tables,
     )?;
-    let (inputs, verified) =
-        bald_elf_replace_old::changed_objects(loaded, image, state.as_ref(), &attempt.changes, &remembered)?;
+    let (inputs, verified) = bald_elf_replace_old::changed_objects(
+        loaded,
+        (image, folds.as_ref()),
+        state.as_ref(),
+        &attempt.changes,
+        &remembered,
+    )?;
     let verified: Vec<_> = remembered.into_iter().chain(verified).collect();
     // A changed archive may contain no live edits. Preserve that null proof
     // even on an image without the tables a real re-placement requires.
@@ -291,6 +305,7 @@ pub fn run(
         }
     }
     let mut parsed = bald_elf_replace_image::Image::parse(image)?;
+    parsed.folds = folds;
     let moved =
         |name: &bald_elf_replace_state::Name| (name.body != name.address).then(|| (name.name.clone(), name.address));
     parsed.pinned =
@@ -391,6 +406,11 @@ pub fn run(
             Ok(patched) => break (patched, bounds_unused),
             Err(Refused::Reason(reason)) => return Err(reason),
             Err(Refused::Moves(_)) if round == 3 => return Err("moved data keeps reaching more objects".into()),
+            // The entry and the initializers are where the image's headers
+            // say, and a `--defsym` alias where the link put it.
+            Err(Refused::Moves(names)) if names.iter().any(|name| attempt.required.contains(name)) => {
+                return Err("a name the link itself refers to would move".into());
+            }
             Err(Refused::Moves(names)) => names,
             // The template is laid out afresh, with every object that has
             // or reads thread-local data; in the link's order, which one

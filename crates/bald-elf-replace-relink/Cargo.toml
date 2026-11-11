@@ -29,6 +29,7 @@ bald-elf-replace-old = { path = "../bald-elf-replace-old" }
 bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-replace-folds = { path = "../bald-elf-replace-folds" }
 bald-fast-relink-commit = { path = "../bald-fast-relink-commit" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }

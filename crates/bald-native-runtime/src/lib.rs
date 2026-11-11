@@ -527,10 +527,7 @@ fn run(
                 args_hash,
                 rename_args_hash,
                 churn_args_hash,
-                input_format == InputFormat::Elf
-                    && parsed.elf.linking.incremental
-                    && !parsed.common.relocatable
-                    && parsed.common.icf == Default::default(),
+                input_format == InputFormat::Elf && parsed.elf.linking.incremental && !parsed.common.relocatable,
             )
         } else {
             None

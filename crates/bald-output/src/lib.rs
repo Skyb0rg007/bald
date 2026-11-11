@@ -693,6 +693,24 @@ fn write_inner(
     if cache.is_enabled() && !strip {
         cache::record_symtab_base(cache, symtab_off);
         bald_output_build::symbol_metadata::record_slots(cache, files, &layout.symbols.symtab);
+        // And under `--icf`, what was folded into what, which the image
+        // does not show: a re-placing patch must leave those bytes be.
+        if let Some(path) = cache.read().cache_path() {
+            let sections = &layout.sections;
+            let unfolded = sections.icf_folded.is_empty();
+            let (held, symbols) = if unfolded {
+                Default::default()
+            } else {
+                bald_output_build::symbol_metadata::folds(
+                    files,
+                    &layout.symbols.symtab,
+                    &sections.placements,
+                    &sections.outsecs,
+                    &sections.icf_folded,
+                )
+            };
+            bald_elf_replace_folds::Folds::new(held, symbols).write(path, cache.next_generation());
+        }
     }
     let strtab_off = symtab_off + symtab_size;
     let symbol_count = symtab_size / sym_size(layout.target.arch);

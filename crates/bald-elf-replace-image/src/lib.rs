@@ -49,6 +49,8 @@ pub struct Image<'a> {
     /// `globals` answers with the address everything refers to.
     pub pinned: FxHashMap<Vec<u8>, u64>,
     imported: OnceLock<FxHashSet<&'a [u8]>>,
+    /// What the image's link folded, if it folded identical sections.
+    pub folds: Option<std::sync::Arc<bald_elf_replace_folds::Folds>>,
     /// What `localized` said of each name asked about.
     asked: std::sync::Mutex<FxHashMap<Vec<u8>, Option<Symbol>>>,
 }
@@ -148,6 +150,7 @@ impl<'a> Image<'a> {
             localized: None,
             pinned: FxHashMap::default(),
             imported: OnceLock::new(),
+            folds: None,
             asked: std::sync::Mutex::default(),
         })
     }

@@ -45,7 +45,7 @@ fn object(provider: bool) -> Changed<'static> {
 }
 
 fn pin() -> Pinned {
-    Pinned { address: 4096, room: 16, function: true, size: 16, weak: false }
+    Pinned { address: 4096, room: 16, function: true, size: 16, weak: false, shared: false }
 }
 
 #[test]

@@ -59,8 +59,8 @@ pub(crate) fn adopt<'a>(
         Some(old) => old,
         // As the full link placed it, section by section.
         None => {
-            let was = from_cache(loaded, image, state, recorded, Some(&object))?.present;
-            Old { was, ..from_cache(loaded, image, state, recorded, None)? }
+            let placed = from_cache(loaded, image, state, recorded, Some(&object))?;
+            Old { was: placed.present, folded: placed.folded, ..from_cache(loaded, image, state, recorded, None)? }
         }
     };
     let hash = bald_input_fingerprint::probe_hash(data);

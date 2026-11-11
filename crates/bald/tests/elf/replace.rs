@@ -2072,7 +2072,7 @@ fn grown_data_moves_with_the_objects_that_read_it() {
     assert_eq!(route(&relink(&t, "out", &alias)), "full");
     t.obj("data.c", &data(&[1, 2, 3, 4, 5, 6, 7, 8, 9], 8), FLAGS);
     let log = relink(&t, "out", &alias);
-    assert!(log.contains("alias names data that moves"), "{log}");
+    assert!(log.contains("a name the link itself refers to would move"), "{log}");
     assert_eq!(stdout(&t.path("out"), &[]), "45 90 3 2 1 1 1000\n");
 }
 
@@ -2402,4 +2402,58 @@ fn a_shared_library_is_re_placed_with_its_exports_interposable() {
     let log = relink(&t, "libuse.so");
     assert!(log.contains("a shared library's thread-local data needs a full link"), "{log}");
     assert_eq!(runs(&t), "64 130 4\n1001 2004 4\n", "{log}");
+}
+
+/// A link that folds identical sections is re-placed. The image does not
+/// show what was folded into what, so the full link records it. A changed
+/// function that others were folded into leaves its old bytes to them and
+/// goes elsewhere with no jump from there: the objects that name it are
+/// laid out again. The patch folds nothing anew, which `--icf=all` allows.
+#[test]
+fn a_folding_link_is_re_placed_around_what_it_folded() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint a1(int); int a2(int); int b1(int); int b2(int); int c1(int);\n\
+         int main(void) { printf(\"%d %d %d %d %d\\n\", a1(1), a2(2), b1(3), b2(4), c1(5)); return 0; }\n",
+        FLAGS,
+    );
+    // `b1` and `b2` are `a1` and `a2` again: one copy of each is kept.
+    let b = t.obj(
+        "b.c",
+        "int b1(int x) { return x * 7 + 1; }\nint b2(int x) { return x * 9 + 2; }\n\
+         int c1(int x) { return b1(x) + 100; }\n",
+        FLAGS,
+    );
+    let a = |add: i32, more: &str| {
+        format!("int a1(int x) {{ return x * 7 + {add}; }}\nint a2(int x) {{ return x * 9 + 2; }}\n{more}\n")
+    };
+    t.obj("a.c", &a(1, ""), FLAGS);
+    let inputs = [main, t.path("a.o"), b];
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(["-pie", "-Wl,--icf=all", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "out")), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "8 20 22 38 136\n");
+    for (add, more, says) in [
+        (5, "int extra(int x) { return a2(x) + 1; }", "12 20 22 38 136\n"),
+        (6, "int extra(int x) { return a1(x) + 2; }", "13 20 22 38 136\n"),
+        (1, "", "8 20 22 38 136\n"),
+    ] {
+        t.obj("a.c", &a(add, more), FLAGS);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), "replace", "{log}");
+        assert_eq!(stdout(&t.path("out"), &[]), says, "{log}");
+        relink(&t, "fresh");
+        assert_eq!(stdout(&t.path("fresh"), &[]), says);
+        bald_test_support_incremental::loader_view::loads_like_folded(&t.path("out"), &t.path("fresh")).unwrap();
+    }
 }

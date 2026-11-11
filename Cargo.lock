@@ -2884,6 +2884,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-folds"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-elf-replace-headers"
 version = "1.0.0"
 dependencies = [
@@ -2899,6 +2907,7 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-property-read",
  "bald-elf-replace-elf",
+ "bald-elf-replace-folds",
  "bald-elf-types",
  "bald-input-fingerprint",
  "bald-rayon",
@@ -2990,6 +2999,7 @@ dependencies = [
  "bald-elf-archive-patch",
  "bald-elf-archive-units",
  "bald-elf-replace-elf",
+ "bald-elf-replace-folds",
  "bald-elf-replace-image",
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
@@ -3039,6 +3049,7 @@ dependencies = [
  "bald-elf-replace-complete",
  "bald-elf-replace-demand",
  "bald-elf-replace-elf",
+ "bald-elf-replace-folds",
  "bald-elf-replace-image",
  "bald-elf-replace-imports",
  "bald-elf-replace-inputs",
@@ -9896,6 +9907,7 @@ dependencies = [
  "bald-arithmetic",
  "bald-build-id-ledger",
  "bald-cache-metadata-types",
+ "bald-elf-replace-folds",
  "bald-elf-reuse",
  "bald-elf-types",
  "bald-error",
