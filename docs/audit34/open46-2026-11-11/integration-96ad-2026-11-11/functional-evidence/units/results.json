@@ -1,0 +1,272 @@
+[
+  {
+    "package": "bald-input-scan",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-input-scan",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.748874301003525,
+    "log": "/dev/shm/open46-integration-units/bald-input-scan.log"
+  },
+  {
+    "package": "bald-input-cache-io",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-input-cache-io",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.8693413510045502,
+    "log": "/dev/shm/open46-integration-units/bald-input-cache-io.log"
+  },
+  {
+    "package": "bald-input-cache-fingerprint",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-input-cache-fingerprint",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 1.0929401140019763,
+    "log": "/dev/shm/open46-integration-units/bald-input-cache-fingerprint.log"
+  },
+  {
+    "package": "bald-input-cache-refresh",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-input-cache-refresh",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 1.3053588040056638,
+    "log": "/dev/shm/open46-integration-units/bald-input-cache-refresh.log"
+  },
+  {
+    "package": "bald-input-fingerprint",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-input-fingerprint",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.5298919799970463,
+    "log": "/dev/shm/open46-integration-units/bald-input-fingerprint.log"
+  },
+  {
+    "package": "bald-elf-replace-complete",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-complete",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 4.139287633006461,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-complete.log"
+  },
+  {
+    "package": "bald-elf-replace-dso",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-dso",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.4176697169896215,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-dso.log"
+  },
+  {
+    "package": "bald-elf-replace-image",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-image",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.7539899889961816,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-image.log"
+  },
+  {
+    "package": "bald-elf-replace-imports",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-imports",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.5314975990040693,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-imports.log"
+  },
+  {
+    "package": "bald-elf-replace-inputs",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-inputs",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.7539997089770623,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-inputs.log"
+  },
+  {
+    "package": "bald-elf-replace-localized",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-localized",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.5237071270239539,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-localized.log"
+  },
+  {
+    "package": "bald-elf-replace-object",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-object",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.5226131999806967,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-object.log"
+  },
+  {
+    "package": "bald-elf-replace-old",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-old",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.5567143470107112,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-old.log"
+  },
+  {
+    "package": "bald-elf-replace-plan",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-plan",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.9142412340152077,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-plan.log"
+  },
+  {
+    "package": "bald-elf-replace-relink",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-relink",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 5.6701171600143425,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-relink.log"
+  },
+  {
+    "package": "bald-elf-replace-state",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-state",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.5669452580041252,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-state.log"
+  },
+  {
+    "package": "bald-elf-replace-symtab",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace-symtab",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.868056865001563,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace-symtab.log"
+  },
+  {
+    "package": "bald-elf-replace",
+    "command": [
+      "cargo",
+      "test",
+      "-p",
+      "bald-elf-replace",
+      "--lib",
+      "--",
+      "--test-threads=1"
+    ],
+    "rc": 0,
+    "seconds": 0.7191016470023897,
+    "log": "/dev/shm/open46-integration-units/bald-elf-replace.log"
+  }
+]

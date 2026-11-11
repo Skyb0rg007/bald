@@ -1,0 +1,107 @@
+{
+  "status": "accepted",
+  "qualified_source_commit": "06c97906ed6a1e8153af8ac0056a4326b042c53d",
+  "baseline_source": "7aa9e89c49496ae2734298d1cfd0f4a5392d2de1",
+  "binary_sha256": {
+    "baseline": "a5b9895e7a7e45b17d4e0fda3bd90e84e61cb0f50449df8c6ea3fdc44926957d",
+    "candidate": "747fb9f03b7d79cb786f63f11f9a01c62790ddf68f4cb369a12367b1eed6ad88"
+  },
+  "functional_gates": {
+    "debug": "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/debug-functional-gate.json",
+    "optimized": "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/optimized-functional-gate.json"
+  },
+  "jobs": [
+    {
+      "label": "main38",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "1800s",
+        "python3",
+        "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/measure.py",
+        "/tmp/open46-baseline-7aa9-optimized-bald",
+        "/dev/shm/open46-integration-qualified-optimized-bald",
+        "/tmp/recent100-performance-controls-expanded",
+        "--output=/tmp/open46-integration-performance-pushed-06c979/main38"
+      ],
+      "returncode": 0,
+      "log_sha256": "7479e3ca0ba91b90cfc0deb59764f7dc6c694b33f4f2666aa6bda94bcbb7f536"
+    },
+    {
+      "label": "longname",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/run-extra-archive.py",
+        "/tmp/open53-longname-archive-diagnostic",
+        "/tmp/open46-integration-performance-pushed-06c979/longname"
+      ],
+      "returncode": 0,
+      "log_sha256": "9441ae0b005ace78a7cc0739f6e187b89ba9c563985de9e397d7e1dde33f11c7"
+    },
+    {
+      "label": "cpp",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/run-extra-archive.py",
+        "/tmp/open53-cpp-archive-diagnostic",
+        "/tmp/open46-integration-performance-pushed-06c979/cpp"
+      ],
+      "returncode": 0,
+      "log_sha256": "ba9a637830f5dda167d4d65ed7abf343da3068fb26b13007d3f085dd45e55a8d"
+    },
+    {
+      "label": "lto512",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/run-extra-archive.py",
+        "/tmp/open53-lto512-diagnostic",
+        "/tmp/open46-integration-performance-pushed-06c979/lto512"
+      ],
+      "returncode": 0,
+      "log_sha256": "9650233a609eda8f9d57c1006f7ee5480f562df2d3ae9111374bbfedc7cc7adf"
+    },
+    {
+      "label": "loong",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11/run-loong-got.py",
+        "/tmp/open53-loong-near-got-diagnostic",
+        "/tmp/open46-integration-performance-pushed-06c979/loong"
+      ],
+      "returncode": 0,
+      "log_sha256": "b05f219a0134fc567f9a1c78a8bdae1e9d6f31f2af4539a5b38d2ca09ee34115"
+    }
+  ],
+  "counter_attempts": 1,
+  "no_source_or_helper_mutation": true,
+  "started_utc": "2026-11-11T05:12:47.937076+00:00",
+  "controls_passed": 43,
+  "maximum_increase_percent": 0.6584081043105483
+}

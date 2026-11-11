@@ -1,6 +1,6 @@
 # Original 46 findings repaired
 
-All **46 previously confirmed findings** are fixed and verified at production source `038c3387f4e29f6426dde86b73facda174e71b7c`, against fixed pre-repair main `7aa9e89c49496ae2734298d1cfd0f4a5392d2de1`. Eleven specialist agents contributed. The final publication adds documentation and focused test corrections without changing the qualified production inputs.
+All **46 previously confirmed findings** are fixed and verified at production source `038c3387f4e29f6426dde86b73facda174e71b7c`, against fixed pre-repair main `7aa9e89c49496ae2734298d1cfd0f4a5392d2de1`. Eleven specialist agents contributed. The initial documentation commits preserve those qualified production inputs. The [pushed-main qualification](integration-96ad-2026-11-11/README.md) records the subsequent upstream integration and its full verification.
 
 | Original selection | Findings |
 |---|---:|
@@ -51,3 +51,8 @@ The metric is **Callgrind parent Ir**, one thread, no fork and no tracing of chi
 The cache-upgrade proof retains old wrong seed/NULL images and cache bytes, demonstrates an unforced new-binary rebuild to the correct layout, then verifies corrected NULL reuse. Native execution and the independent GNU oracle agree. Cache namespace v7 and layout proof21 invalidate stale facts; the proof does not attribute the repair to version changes alone.
 
 Verified raw archives preserve traces, output images, cache snapshots, source/build identities and helper snapshots: [43-control archive](accepted-candidate3-final/raw-archive.json), [replacement archive](accepted-candidate3-counter44/raw-archive.json), [COMMON/archive archive](accepted-candidate3-counter45/raw-archive.json). [Final source guards](final-source-guard.json) cover all 3,870 baseline and 3,880 candidate production inputs, including native adapters and build resources. [RUNBOOK.md](RUNBOOK.md) documents reproduction. CI was not dispatched.
+
+
+## Pushed-main closeout
+
+All 46 repairs are pushed at `06c97906ed`. The [merged-source qualification](integration-96ad-2026-11-11/README.md) passes both 74-method profiles and all 45 performance controls against the same fixed baseline. Its largest paired-median parent-instruction increase is **0.658408%**, within the unchanged strict 1% budget; all six images match for every control. The initial qualification above remains a historical snapshot.

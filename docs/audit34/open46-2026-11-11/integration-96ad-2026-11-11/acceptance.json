@@ -1,0 +1,283 @@
+{
+  "status": "accepted",
+  "qualified_production_source": "06c97906ed6a1e8153af8ac0056a4326b042c53d",
+  "original_selected_findings_fixed": 46,
+  "required_method_count": 49,
+  "primary_method_count": 47,
+  "duplicate_method_count": 2,
+  "preservation_methods_per_profile": 25,
+  "profiles": [
+    "debug",
+    "optimized"
+  ],
+  "total_profile_method_executions": 148,
+  "additional_modified_crate_checks_passed": 18,
+  "previous_repair_crate_checks_passed": 32,
+  "specialist_agents_used": 11,
+  "baseline_source": "7aa9e89c49496ae2734298d1cfd0f4a5392d2de1",
+  "binary_sha256": {
+    "baseline": "a5b9895e7a7e45b17d4e0fda3bd90e84e61cb0f50449df8c6ea3fdc44926957d",
+    "candidate": "747fb9f03b7d79cb786f63f11f9a01c62790ddf68f4cb369a12367b1eed6ad88"
+  },
+  "performance_control_count": 45,
+  "positive_counted_parent_profiles": 270,
+  "pairs_per_control": 3,
+  "pair_order": [
+    "AB",
+    "BA",
+    "AB"
+  ],
+  "strict_paired_median_budget_percent": 1.0,
+  "all_45_six_image_comparisons_byte_identical": true,
+  "all_independent_oracles_passed": true,
+  "maximum_increase": {
+    "name": "elf-symbols4000",
+    "paired_median_percent": 0.6584081043105483,
+    "record": "performance-results.json"
+  },
+  "controls": [
+    {
+      "name": "elf-cfi-partial-nonzero",
+      "paired_median_percent": 0.18389798390698875,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-symbols4000",
+      "paired_median_percent": 0.6584081043105483,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "geometry-ordering-fragment",
+      "paired_median_percent": 0.17974626031194152,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-relr4000",
+      "paired_median_percent": 0.11947961383609318,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-cfi-gnu",
+      "paired_median_percent": 0.20768644869437747,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-cfi-gc-gnu",
+      "paired_median_percent": 0.18103358221412957,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-cfi-lld",
+      "paired_median_percent": 0.19113416813301143,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "pe-coff-symtab1024",
+      "paired_median_percent": 0.11567262179033033,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-small",
+      "paired_median_percent": 0.1746569631825956,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-common64",
+      "paired_median_percent": 0.11361898435697793,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-common32",
+      "paired_median_percent": 0.10367558995558745,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-null-relink",
+      "paired_median_percent": 0.1767645057277667,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-icf-proof-reuse",
+      "paired_median_percent": 0.08043462468101392,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-script128",
+      "paired_median_percent": 0.07576221256528903,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-nocross4000",
+      "paired_median_percent": 0.11189742005139891,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf32-gotoff4000",
+      "paired_median_percent": 0.12850960229819908,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-aarch64-tls1024",
+      "paired_median_percent": 0.13086794556989023,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "pe-functions256",
+      "paired_median_percent": 0.062302181705020665,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "pe-cfg256",
+      "paired_median_percent": 0.048787100426550545,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "pe-commons512",
+      "paired_median_percent": 0.10860826457521622,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "pe-arm64-short4000",
+      "paired_median_percent": 0.17593005975278242,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "macho-got2000",
+      "paired_median_percent": -0.0012014455461395457,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "macho-objc-x64",
+      "paired_median_percent": 0.30847846970460946,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "macho-objc-arm64",
+      "paired_median_percent": 0.0947137168330503,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-native-archive4096",
+      "paired_median_percent": 0.4847576307006829,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "geometry-empty-positional",
+      "paired_median_percent": 0.15468501054507477,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "geometry-duplicate-text",
+      "paired_median_percent": 0.1560230434033416,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "geometry-removed-address",
+      "paired_median_percent": 0.1578803784414884,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-aarch64-adrp2048",
+      "paired_median_percent": 0.10104247927225085,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-arm32-calls2048",
+      "paired_median_percent": 0.08383827103524144,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-riscv-jal2048",
+      "paired_median_percent": 0.13216693700812687,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-ppc64-calls2048",
+      "paired_median_percent": 0.1379350680301039,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-script2048",
+      "paired_median_percent": 0.05465504781780872,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-unique2048-cached",
+      "paired_median_percent": 0.02279336787329722,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-excluded-archive512",
+      "paired_median_percent": 0.3600485449636537,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-dso512-object-first",
+      "paired_median_percent": 0.10081152565875051,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-dso512-library-first",
+      "paired_median_percent": 0.1018371610744584,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-i386-shared-ie1024",
+      "paired_median_percent": 0.14328004611441347,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "longname-archive4096",
+      "paired_median_percent": 0.3710956582070102,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "cpp-archive4096",
+      "paired_median_percent": 0.18415753342553298,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "lto512",
+      "paired_median_percent": 0.21128504787160107,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "loong-got-same-input-section",
+      "paired_median_percent": 0.31901821080360104,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "loong-got-cross-input-section",
+      "paired_median_percent": 0.319494385172181,
+      "record": "performance-results.json"
+    },
+    {
+      "name": "elf-safe-new-definition-replace-1000",
+      "paired_median_percent": 0.38862390113529877,
+      "record": "counter44-results.json"
+    },
+    {
+      "name": "elf-gcc-common64-unrelated-archive8192",
+      "paired_median_percent": 0.36849078426732795,
+      "record": "counter45-results.json"
+    }
+  ],
+  "cache_upgrade_status": "passed",
+  "v7_to_v8_metadata_migration": "passed; unforced rebuild then correct NULL reuse, all images equal",
+  "source_production_equivalence": "bbf49c25fe\u219206c97906ed: all3886 production inputs identical; only later tests merged",
+  "performance_boundary": "Callgrind parent process only, matching original38. Isolated LLVMgold codegen worker is untraced; targeted build_resolutions IR-provenance collection runs in the measured parent. No full plugin-worker instruction claim.",
+  "raw_functional_manifest": "functional-evidence/manifest.json",
+  "raw_counter_archives": [
+    "accepted-pushed-06c979/raw-archive.json",
+    "accepted-integration-counter44/raw-archive.json",
+    "accepted-integration-counter45/raw-archive.json"
+  ],
+  "additional_out_of_selection_checks": {
+    "total": 6,
+    "passed": 3,
+    "existing_fixture_compile_error": 1,
+    "preexisting_audit39_failures": 2,
+    "all_three_nonpassing_cases_reproduce_on_fixed_baseline": true
+  },
+  "later_audit38_39_findings_not_claimed": true
+}
