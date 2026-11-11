@@ -117,6 +117,7 @@ pub fn resolve(
                     continue;
                 }
                 if import.is_none()
+                    && machine.exported_thread_slots()
                     && object.symbols[index].binding() != STB_LOCAL
                     && (machine.initial_exec(rela.kind) || machine.general_dynamic(rela.kind))
                 {
