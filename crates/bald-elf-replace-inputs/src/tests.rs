@@ -28,7 +28,7 @@ fn fixture<'a>(symbols: &'a [u8], strings: &'a [u8]) -> Tables<'a> {
         .enumerate()
         .map(|(input, (data, selected))| Table {
             member: Member {
-                input,
+                path: input.to_string(),
                 name: Some("member.o"),
                 data,
                 recorded: selected.then(|| "archive(member.o)".into()),
@@ -120,7 +120,7 @@ fn unresolved_names_do_not_stop_archive_provider_selection() {
     tables.tables[0].member.name = None;
     tables.tables[1].symtab = &provider;
     tables.tables.push(Table {
-        member: Member { input: 2, name: Some("competitor.o"), data: b"another provider", recorded: None },
+        member: Member { path: String::new(), name: Some("competitor.o"), data: b"another provider", recorded: None },
         symtab: &provider,
         strtab: &strings,
         first_global: 1,

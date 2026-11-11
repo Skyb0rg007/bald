@@ -19,8 +19,8 @@ pub fn added<'s>(
         return Ok(());
     }
     let skip = changed.iter().map(|c| c.object.identity).collect();
-    let used = tables
-        .get_or_init(|| shelf.tables())
+    let narrowed = OnceCell::new();
+    let used = (shelf.asked(tables, &narrowed, names))
         .live_references(names, &skip, shelf)
         .ok_or("cannot prove new bindings")?;
     if let Some(name) = used.iter().next() {
@@ -100,9 +100,9 @@ pub fn prove<'s>(
         .collect();
     if !candidates.is_empty() {
         let skip = changed.iter().map(|c| c.object.identity).collect();
-        let remaining = tables
-            .get_or_init(|| shelf.tables())
-            .reference_strength(&with_spellings(&candidates, &versioned), &skip, true)
+        let (asked, narrowed) = (with_spellings(&candidates, &versioned), OnceCell::new());
+        let remaining = (shelf.asked(tables, &narrowed, &asked))
+            .reference_strength(&asked, &skip, true)
             .ok_or("cannot prove import reference strength")?;
         let remains = |name: &Vec<u8>| {
             remaining.contains(name) || spelled(name).is_some_and(|spelled| remaining.contains(spelled))
@@ -151,9 +151,9 @@ pub fn prove<'s>(
         .map(<[u8]>::to_vec)
         .collect();
     if !possibly_lost.is_empty() {
-        let tables = tables.get_or_init(|| shelf.tables());
         let skip = changed.iter().map(|c| c.object.identity).collect();
-        let asked = with_spellings(&possibly_lost, &versioned);
+        let (asked, narrowed) = (with_spellings(&possibly_lost, &versioned), OnceCell::new());
+        let tables = shelf.asked(tables, &narrowed, &asked);
         let used = tables.references(&asked, &skip).ok_or("cannot prove existing import references")?;
         let uses = |name: &Vec<u8>| used.contains(name) || spelled(name).is_some_and(|spelled| used.contains(spelled));
         let lost = possibly_lost.into_iter().filter(|name| !uses(name));
@@ -338,7 +338,7 @@ impl Visibility {
         // or is one a GNU link wrote local with its visibility cleared:
         // `kept` asks the other objects whether they hide it still.
         wanted.retain(|&(_, _, _, visibility)| !matches!(visibility, 1 | 2));
-        let dsos = shelf.dsos(&freed)?;
+        let dsos = shelf.others.dsos(&freed)?;
         if !wanted.is_empty() || !dsos.undefined.is_empty() || !dsos.defined.is_empty() {
             return Err(refused());
         }
@@ -402,7 +402,8 @@ impl Visibility {
             return Ok(());
         }
         let skip = changed.iter().map(|c| c.object.identity).collect();
-        let views = tables.get_or_init(|| shelf.tables()).views(&names, &skip);
+        let narrowed = OnceCell::new();
+        let views = shelf.asked(tables, &narrowed, &names).views(&names, &skip);
         let views = views.ok_or("cannot prove what a dropped hidden definition leaves")?;
         // A name only a reference hid, which no other object names, is a
         // `static` of that name: the reference was to nothing.

@@ -9,6 +9,8 @@ edition.workspace = true
 
 [dependencies]
 bald-input-cache-io = { path = "../bald-input-cache-io" }
+memmap2.workspace = true
+rayon.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

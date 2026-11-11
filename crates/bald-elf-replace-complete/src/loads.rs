@@ -40,11 +40,12 @@ pub fn stands<'a>(
         return Ok(true);
     }
     let wanted: FxHashSet<Vec<u8>> = [name.to_vec()].into_iter().collect();
-    if shelf.dsos(&wanted)?.undefined.contains(name) {
+    if shelf.others.dsos(&wanted)?.undefined.contains(name) {
         return Ok(true);
     }
     let machine = image.machine.ok_or("the image's machine is not re-placed")?;
-    let tables = tables.get_or_init(|| shelf.tables());
+    let narrowed = std::cell::OnceCell::new();
+    let tables = shelf.asked(tables, &narrowed, &wanted);
     let users = tables.users(&wanted).ok_or("an input that may load an exported name is unreadable")?;
     for (recorded, data) in users {
         let key = stable(&recorded);

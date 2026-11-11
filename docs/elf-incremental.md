@@ -621,6 +621,16 @@ that from the hashes the cache keeps of every input's global names, and reads
 the inputs only if one matches or the image exports a bound symbol; the state
 remembers the answer, and later patches check only the objects they change.
 
+Every such question is about a few names, and the cache's hashes say which
+inputs name them at all, as a definition or a use. A name that goes which
+none names is used by nothing, and no input is read. Otherwise the patch
+reads the inputs that name one of them, the archives (whose unselected
+members the cache has no record of) and the objects earlier patches placed
+(whose records are of what they were), and no others: of a large link's
+17,000 objects, a handful. Only a question about all of them (which
+archive members a full link would select, which objects have thread-local
+data) reads every input's table.
+
 The state a patch leaves (`<cache>.elf-replace`) names the re-placed objects'
 current placements and the moved tables' locations. It names its cache
 generation and the output identity it describes.

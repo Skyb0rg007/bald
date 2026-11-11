@@ -172,15 +172,23 @@ pub fn complete<'a>(
         }
         asked.extend(fresh.iter().cloned());
         let keys: FxHashSet<String> = changed.iter().map(|c| c.key.clone()).collect();
+        // Names that go which nothing else names, defined or not, are used
+        // by nothing: the cache's records say so, with no input read.
+        if needed.iter().all(|(name, _)| !fresh.contains(name)) && shelf.named(&fresh, &keys).is_empty() {
+            unused.extend(fresh);
+            continue;
+        }
         let skip: FxHashSet<usize> = changed.iter().map(|c| c.object.identity).collect();
-        let tables = tables.get_or_init(|| shelf.tables());
+        // Read for these names alone, unless every object's are read already.
+        let narrowed = std::cell::OnceCell::new();
+        let tables = shelf.asked(tables, &narrowed, &fresh);
         let (seen, held) = shelf.scan(tables, &fresh, &skip);
         let candidates: FxHashSet<Vec<u8>> =
             seen.defined.iter().filter(|(_, i)| !held[**i].selected).map(|(name, _)| name.clone()).collect();
         if candidates.iter().any(|name| seen.competing.contains(name)) {
             return Err("competing archive providers need command-line resolution".into());
         }
-        if !candidates.is_empty() && !shelf.dsos(&candidates)?.defined.is_empty() {
+        if !candidates.is_empty() && !shelf.others.dsos(&candidates)?.defined.is_empty() {
             return Err("archive and DSO providers need command-line resolution".into());
         }
         let mut pulled: Vec<usize> = Vec::new();
@@ -349,7 +357,8 @@ pub fn transitions<'s>(
     // object's own `__data_start` is no use of the linker's.
     let recorded = || !shelf.may_use(&queried);
     if !queried.is_empty() && !bounds_unused.unwrap_or_else(recorded) {
-        let tables = tables.get_or_init(|| shelf.tables());
+        let narrowed = std::cell::OnceCell::new();
+        let tables = shelf.asked(tables, &narrowed, &queried);
         let skip = changed.iter().map(|c| c.object.identity).collect();
         let used = tables.references(&queried, &skip).ok_or("an unchanged binding input is unreadable")?;
         if let Some(name) = used.iter().find(|n| queried.contains(*n)) {
@@ -359,7 +368,7 @@ pub fn transitions<'s>(
     if !new.is_empty()
         && let Some(table) = image.symtab
     {
-        for symbol in image.elf.symbols(table).ok_or("the image symbols are unreadable")? {
+        for &symbol in image.symbols().ok_or("the image symbols are unreadable")? {
             if symbol.shndx == u32::from(SHN_UNDEF)
                 && let Some(name) = image.elf.symbol_name(table, symbol)
                 && new.contains(name)
@@ -378,7 +387,7 @@ pub fn transitions<'s>(
     if queried.is_empty() {
         return Ok(Bindings { bounds_unused: unused, imports: Vec::new(), unimported });
     }
-    let dsos = shelf.dsos(&queried)?;
+    let dsos = shelf.others.dsos(&queried)?;
     let strong = |name: &[u8]| {
         changed.iter().filter(|c| c.old.present.is_none()).any(|c| {
             (c.object.symbols.iter().enumerate()).any(|(i, s)| {

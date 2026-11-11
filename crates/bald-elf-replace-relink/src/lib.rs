@@ -160,9 +160,12 @@ pub fn prepare(
     for (_, name) in &elf.dynamic.defsym_aliases {
         required.insert(name.as_bytes().to_vec());
     }
-    let outright = |input: &bald_args_common::Input<'_>| match &input.kind {
-        bald_args_common::InputKind::File(path) if !input.lazy => Some(bald_elf_replace_old::stable(path)),
-        _ => None,
+    let outright = |input: &bald_args_common::Input<'_>| {
+        use bald_args_common::InputKind::{File, Framework, Lib, NativeFile, ScriptFile};
+        match &input.kind {
+            File(path) if !input.lazy => Some(bald_elf_replace_old::stable(path)),
+            File(_) | NativeFile(_) | ScriptFile(_) | Lib(_) | Framework(_) => None,
+        }
     };
     let eager: rustc_hash::FxHashSet<String> = args.common.inputs.iter().filter_map(outright).collect();
     let attempt = |changes| Attempt {
@@ -272,13 +275,13 @@ pub fn run(
         cache.name_hash_keys().ok_or("no cache name keys")?,
         &tables,
     )?;
-    let (inputs, verified) = bald_elf_replace_old::changed_objects(
-        loaded,
-        (image, folds.as_ref(), kept.as_ref()),
-        state.as_ref(),
-        &attempt.changes,
-        &remembered,
-    )?;
+    // One reading of the image's tables serves finding what changed and
+    // placing it.
+    let mut parsed = bald_elf_replace_image::Image::parse(image)?;
+    parsed.folds = folds;
+    parsed.kept = kept;
+    let (inputs, verified) =
+        bald_elf_replace_old::changed_objects(loaded, &parsed, state.as_ref(), &attempt.changes, &remembered)?;
     let verified: Vec<_> = remembered.into_iter().chain(verified).collect();
     // A changed archive may contain no live edits. Preserve that null proof
     // even on an image without the tables a real re-placement requires.
@@ -287,6 +290,7 @@ pub fn run(
     }
     timer.phase("replace-inputs");
     if inputs.is_empty() {
+        drop(parsed);
         drop(map);
         commit(cache, &attempt.changes, &[]);
         if let Some(mut state) = state {
@@ -316,7 +320,7 @@ pub fn run(
         bald_elf_replace_imports::visibility(loaded, &input.key, &object, keys, &mut visibility);
         changed.push(Changed { key: input.key, hash: input.hash, object, old: input.old });
     }
-    let provided = shelf.script_names()?;
+    let provided = shelf.others.script_names()?;
     for c in &changed {
         for (i, symbol) in c.object.symbols.iter().enumerate() {
             let name = c.object.symbol_name(i);
@@ -327,9 +331,6 @@ pub fn run(
             }
         }
     }
-    let mut parsed = bald_elf_replace_image::Image::parse(image)?;
-    parsed.folds = folds;
-    parsed.kept = kept;
     // Under `--icf=safe` a function whose address is taken is folded with
     // nothing. One the link folded that a changed object now takes the
     // address of would be two functions at one address.
@@ -508,7 +509,7 @@ pub fn run(
         movable.extend(names);
         complete::moves::dependents(loaded, &parsed, state.as_ref(), &mut changed, &shelf, &tables, &movable)?;
     };
-    shelf.none_wanted(&patched.unexported)?;
+    shelf.others.none_wanted(&patched.unexported)?;
     if !attempt.lld {
         let ctf_inputs: Vec<_> = changed.iter().map(|input| (input.key.as_str(), input.object.elf.data)).collect();
         bald_elf_ctf::relink::replace(context, &parsed.elf, &ctf_inputs, &mut patched)

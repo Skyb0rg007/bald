@@ -369,7 +369,20 @@ impl<'a> Elf<'a> {
             Some(symbol)
         };
         // A debug image has most of a million symbols.
-        if count < 1 << 16 { (0..count).map(read).collect() } else { (0..count).into_par_iter().map(read).collect() }
+        if count < 1 << 16 {
+            return (0..count).map(read).collect();
+        }
+        // Each in its place, with no list of parts to join: a failure is
+        // noted aside.
+        let failed = std::sync::atomic::AtomicBool::new(false);
+        let or_note = |i: usize| {
+            read(i).unwrap_or_else(|| {
+                failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                Symbol::default()
+            })
+        };
+        let symbols: Vec<Symbol> = (0..count).into_par_iter().map(or_note).collect();
+        (!failed.into_inner()).then_some(symbols)
     }
 
     /// The name of `symbol` in table `index`.
@@ -388,7 +401,25 @@ impl<'a> Elf<'a> {
             };
             return Some(bald_elf_crel::decode(table).ok()?.into_iter().map(record).collect());
         }
-        (0..table.len() / RELA_SIZE).map(|i| Rela::read(table, i * RELA_SIZE)).collect()
+        use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
+        let count = table.len() / RELA_SIZE;
+        let read = |i: usize| Rela::read(table, i * RELA_SIZE);
+        // A position-independent image has millions of dynamic relocations.
+        if count < 1 << 16 {
+            return (0..count).map(read).collect();
+        }
+        // Every record is within the table.
+        Some((0..count).into_par_iter().map(|i| read(i).unwrap_or_default()).collect())
+    }
+
+    /// The records of `SHT_RELA` section `index` whose type is `kind`, in
+    /// their order, with no other decoded.
+    pub fn relas_of(&self, index: usize, kind: u32) -> Vec<Rela> {
+        use rayon::iter::ParallelIterator as _;
+        use rayon::slice::ParallelSlice as _;
+        let of_kind = |record: &&[u8]| record.get(8..12) == Some(&kind.to_le_bytes()[..]);
+        let table = self.bytes(index).unwrap_or_default();
+        table.par_chunks_exact(RELA_SIZE).filter(of_kind).filter_map(|record| Rela::read(record, 0)).collect()
     }
 
     /// The file offset of loaded address `vaddr`, if a `PT_LOAD` maps it

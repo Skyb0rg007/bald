@@ -2933,6 +2933,8 @@ name = "bald-elf-replace-folds"
 version = "1.0.0"
 dependencies = [
  "bald-input-cache-io",
+ "bald-rayon",
+ "memmap2",
  "tempfile",
 ]
 
@@ -2999,6 +3001,7 @@ dependencies = [
  "bald-elf-replace-index",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
+ "bald-elf-replace-others",
  "bald-elf-replace-state",
  "bald-elf-types",
  "bald-fast-relink-plan",
@@ -3083,6 +3086,22 @@ dependencies = [
  "bald-input-types",
  "bald-rayon",
  "bald-rustc-unit-name",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-others"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-dso",
+ "bald-elf-replace-elf",
+ "bald-elf-types",
+ "bald-fast-relink-plan",
+ "bald-input-cache-format",
+ "bald-input-cache-notes",
+ "bald-input-load",
+ "bald-input-script",
+ "bald-rayon",
  "rustc-hash",
 ]
 
