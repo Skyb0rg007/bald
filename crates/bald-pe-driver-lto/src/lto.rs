@@ -37,6 +37,8 @@ pub struct Lto<'ctx, 'link> {
     selected: Vec<Key>,
     /// Native inputs whose definitions participated in the last codegen.
     selected_native: Vec<usize>,
+    /// First selection order survives archive restarts after code generation.
+    input_positions: FxHashMap<usize, usize>,
     thin_datas: FxHashMap<PathBuf, &'link [u8]>,
     /// The link's inputs, whose bitcode decides which libLTO bald picks.
     link_inputs: Vec<&'link [u8]>,
@@ -206,6 +208,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             summaries: FxHashMap::default(),
             selected: Vec::new(),
             selected_native: Vec::new(),
+            input_positions: Default::default(),
             thin_datas: FxHashMap::default(),
             link_inputs: Vec::new(),
             wrap: Wrap::default(),
@@ -568,19 +571,23 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         let worker = compilation.adapter(self.worker.as_deref(), true, self.context.verbose(), |path| {
             bald_input_probe::record_file_probe(self.context, path)
         })?;
-        let mut native_positions = FxHashMap::default();
-        let mut module_positions = FxHashMap::default();
-        for (position, object) in objects.iter().enumerate() {
+        for object in objects {
             let address = object.data.as_ptr() as usize;
-            native_positions.entry(address).or_insert(position);
-            if let Some(&key) = self.summaries.get(&address) {
-                module_positions.entry(key).or_insert(position);
+            if self.generated_data.contains(&address) {
+                continue;
             }
+            let address =
+                self.summaries.get(&address).map_or(address, |key| self.inputs[key].summary.as_ptr() as usize);
+            let next = self.input_positions.len();
+            self.input_positions.entry(address).or_insert(next);
         }
         let native_positions: Vec<_> =
-            native_objects.iter().map(|object| native_positions[&(object.data.as_ptr() as usize)]).collect();
-        let module_positions: Vec<_> =
-            self.selected.iter().map(|key| module_positions.get(key).copied().unwrap_or(usize::MAX)).collect();
+            native_objects.iter().map(|object| self.input_positions[&(object.data.as_ptr() as usize)]).collect();
+        let module_positions: Vec<_> = self
+            .selected
+            .iter()
+            .map(|key| self.input_positions[&(self.inputs[key].summary.as_ptr() as usize)])
+            .collect();
         let mut generated = {
             let mut native = std::collections::BTreeSet::new();
             let mut native_weak = Vec::new();

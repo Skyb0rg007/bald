@@ -309,15 +309,18 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
             && matches!(&g, RawGroup::Script(_, _, scripts, _) if scripts.iter().any(|s| s.sections.is_some()))
         {
             g.defer_externs(before, &mut scripts);
-            deferred.push((index, g));
+            deferred.push((index, before, g));
             continue;
         }
         g.place(storage, &mut ranks[index], &mut renumber, &mut out, &mut scripts)?;
         group_ends.after(inputs[index].group, before, out.len());
     }
-    for (index, g) in deferred {
+    for (index, opening, g) in deferred {
         let before = out.len();
         g.place(storage, &mut ranks[index], &mut renumber, &mut out, &mut scripts)?;
+        // The script's layout replay stays deferred, but earlier explicit
+        // commands at this argument boundary still precede the next archive.
+        ranks[index] = u32::try_from(opening).context("too many expanded inputs")?;
         group_ends.after(inputs[index].group, before, out.len());
     }
     if !format_events.is_empty() {

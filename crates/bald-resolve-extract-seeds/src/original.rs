@@ -33,7 +33,12 @@ pub fn preserve(
         let names = !seed.names.is_empty();
         seed.queue.retain(|entry| {
             let bits = matched.get(&entry.entry.key()).copied().unwrap_or(0);
-            let shared = bits & 4 == 0 || !seed.dso && lazy.order().rescanned_at_end(entry.target());
+            // An original IR COMMON may disappear after a DSO prevails. Its
+            // native users still cannot extract another COMMON-only member.
+            let shared = bits & 4 == 0
+                || !seed.dso
+                    && lazy.order().rescanned_at_end(entry.target())
+                    && (lazy.order().is_lld() || entry.entry.state_and_members(lazy).2.is_some());
             let keep = bits & 1 == 0 && shared && (!seed.dso || bits & 2 == 0);
             if keep && names {
                 seed.names[kept] = seed.names[index];

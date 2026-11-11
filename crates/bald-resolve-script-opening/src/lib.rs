@@ -401,10 +401,10 @@ impl State {
                 || fact.member_weak_reference.is_some_and(|read| read < at);
             let defined = fact.definition.is_some_and(|p| p < provider.position)
                 || fact.member_definition.is_some_and(|read| read < at)
-                || self.active.get(&provider.key).is_some_and(|&p| p < provider.position);
+                || self.active.get(&provider.key).is_some_and(|&p| p <= provider.position);
             provider.accepted |= provider.provide && (strong || weak) && !defined;
             let mut ready = true;
-            if provider.accepted || !provider.provide && (strong || weak) {
+            if provider.accepted || !provider.provide {
                 for operand in &provider.operands {
                     let known = operand.ready(&self.names, |key| {
                         let fact = self.facts.get(&key).unwrap();
@@ -432,9 +432,7 @@ impl State {
                 if !provider.expression && (strong || defined || !weak) && !self.undefined.contains(name) {
                     self.undefined.push(name.clone());
                 }
-            } else if !provider.provide && !strong && !weak
-                || (!provider.provide || (strong || weak) && !defined) && ready
-            {
+            } else if (!provider.provide || (strong || weak) && !defined) && ready {
                 self.active.entry(provider.key).or_insert(provider.position);
             } else if provider.provide && provider.group && (strong || weak) && !defined {
                 self.pending.insert(self.next);

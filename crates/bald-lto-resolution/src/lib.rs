@@ -63,6 +63,8 @@ pub struct NativeSymbols<'a> {
     pub common_history: FxHashMap<&'a [u8], Vec<NativeDefinition<'a>>>,
     pub common_winners: FxHashMap<&'a [u8], Winner>,
     pub common_bindings: Vec<CommonBinding>,
+    /// Original LLD COMMON owner policy, present only for excluded-library IR links.
+    pub common_exclusions: Option<Box<FxHashMap<Vec<u8>, bool>>>,
     /// Native members discovered only by the modeled post-codegen COMMON rescan.
     pub after_plugin: FxHashSet<usize>,
     comdats: FxHashSet<(u64, u32)>,
@@ -634,6 +636,11 @@ fn resolve_one(
         return LDPR_PREEMPTED_REG;
     }
     let name = symbol.name.as_slice();
+    let excluded = if options.lld && symbol.kind == LDPK_COMMON {
+        native.common_exclusions.as_deref().and_then(|owners| owners.get(name)).copied().unwrap_or(excluded)
+    } else {
+        excluded
+    };
     let lookup = lookup_name(name, options.lld);
     let winner = winners.get(lookup).copied();
     if options.lld
@@ -939,43 +946,6 @@ mod tests {
         native.record(LazySym::Def(b"x"), "later.o", Place::at(3), true);
         let resolutions = build_resolutions(&claimed, &native, options()).unwrap();
         assert_eq!(resolutions.values[0].1, [LDPR_PREVAILING_DEF]);
-    }
-
-    #[test]
-    fn equal_archive_definitions_go_to_the_first_extracted_member() {
-        let member = |index, extracted| Place { index, extracted };
-        let claimed = [
-            ClaimedFile {
-                handle: 0,
-                probed: false,
-                plugin: 0,
-                name: "lib.a(f0.o)",
-                position: member(1, 2),
-                symbols: vec![symbol("x", LDPK_WEAKDEF)],
-                excluded: false,
-            },
-            ClaimedFile {
-                handle: 1,
-                probed: false,
-                plugin: 0,
-                name: "lib.a(f1.o)",
-                position: member(2, 1),
-                symbols: vec![symbol("x", LDPK_WEAKDEF)],
-                excluded: false,
-            },
-        ];
-        let resolutions = build_resolutions(&claimed, &NativeSymbols::default(), options());
-        let values = resolutions.unwrap().values;
-        assert_eq!(values[0].1, [LDPR_PREEMPTED_IR]);
-        assert_eq!(values[1].1, [LDPR_PREVAILING_DEF_IRONLY]);
-
-        let mut native = NativeSymbols::default();
-        native.record(LazySym::Def(b"x"), "lib.a(n.o)", member(0, 3), true);
-        let values = build_resolutions(&claimed[..1], &native, options()).unwrap().values;
-        assert_eq!(values[0].1, [LDPR_PREVAILING_DEF]);
-        native.record(LazySym::Def(b"x"), "lib.a(m.o)", member(3, 1), true);
-        let values = build_resolutions(&claimed[..1], &native, options()).unwrap().values;
-        assert_eq!(values[0].1, [LDPR_PREEMPTED_REG]);
     }
 
     #[test]

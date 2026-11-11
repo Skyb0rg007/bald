@@ -1,5 +1,6 @@
 //! Select archive IR before claiming and retain unclaimed native fat members.
 mod probes;
+pub mod wrapping;
 use anyhow::Result;
 use bald_input_load::InputContext;
 use bald_input_types::RawInput;

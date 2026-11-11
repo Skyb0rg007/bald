@@ -566,7 +566,7 @@ fn weak_definitions(
                 .collect()
         });
         for &id in ids {
-            first_weak.entry(id).or_insert(slot);
+            first_weak.entry(id).and_modify(|first| *first = (*first).min(slot)).or_insert(slot);
         }
     }
     if first_weak.is_empty() {

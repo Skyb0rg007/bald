@@ -491,6 +491,9 @@ pub fn run<'link: 'options, 'options>(
         return Ok(RunOutput::unchanged(raw, trace, history, version_definitions));
     }
     if reconstructed.is_none() {
+        if options.plugin.lld && !options.symbols.wrap.is_empty() {
+            plugin_wrap = bald_link_lto_select::wrapping::optimizer_names(&raw, &plugin_wrap, options.symbols.wrap);
+        }
         plugins = load_plugins(input_context, &raw, options.plugin, &plugin_wrap)?;
     }
     if plugins.is_empty() {
@@ -597,6 +600,24 @@ pub fn run<'link: 'options, 'options>(
             ir.get_or_insert_with(Default::default).common_bindings = std::mem::take(&mut native.common_bindings);
         }
     }
+    let common_exclusions = if options.symbols.extraction.ld_lld {
+        bald_lld_common_owners::exclusions(
+            &kept,
+            &kept_positions,
+            selection.as_ref().and_then(|s| s.index_order.as_deref()),
+            &claimed,
+            options.symbols.exclude_libs,
+            |name| {
+                options.symbols.exports_all
+                    && options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))
+            },
+        )
+    } else {
+        Vec::new()
+    };
+    if !common_exclusions.is_empty() {
+        native.common_exclusions = Some(Box::new(common_exclusions.iter().cloned().collect()));
+    }
     let mut resolutions = build_resolutions(
         &claimed,
         &native,
@@ -617,17 +638,6 @@ pub fn run<'link: 'options, 'options>(
             std::mem::take(&mut resolutions.plugin_definitions);
     }
     if options.symbols.extraction.ld_lld {
-        let common_exclusions = bald_lld_common_owners::exclusions(
-            &kept,
-            &kept_positions,
-            selection.as_ref().and_then(|s| s.index_order.as_deref()),
-            &claimed,
-            options.symbols.exclude_libs,
-            |name| {
-                options.symbols.exports_all
-                    && options.symbols.version_script.is_some_and(|script| script.overrides_archive_exclusion(name))
-            },
-        );
         if !common_exclusions.is_empty() {
             ir.get_or_insert_with(Default::default).common_exclusions = common_exclusions;
         }

@@ -75,6 +75,11 @@ pub fn compile<'a>(
                 .flat_map(|probe| probe.preserved.take().into_iter().map(|name| (probe.module, name)))
                 .collect();
             drop(probes);
+            // The format selector uses extraction order, which can differ
+            // from module order. Its kept facts supersede only speculative
+            // ANY-group rejections; explicit rejected choices are added next.
+            let selected: BTreeSet<_> = kept.iter().map(|(module, name)| (*module, name.as_slice())).collect();
+            rejected.retain(|(module, name)| !selected.contains(&(*module, name.as_slice())));
             inputs.preserve(&kept)?;
             rejected.extend(chosen);
         }
