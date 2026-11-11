@@ -315,11 +315,11 @@ impl GsymMeta {
         } else if section == 0 {
             u32::from(other & 3) << 9
         } else {
-            u32::from(other & 3) << 17 | u32::from(info >> 4 == 2) << 19
+            u32::from(other & 3) << 17 | u32::from(info >> 4 == 2) << 19 | 1 << 20
         }
     }
     pub const DEFINITION_VISIBILITY: u32 = 3 << 17;
-    /// Visibility: bits 9-10 of an undefined reference, 17-18 of a section definition (bit 19: weak).
+    /// Visibility: bits 9-10 of an undefined reference, 17-18 of a section definition (19: weak, 20: set).
     pub const REFERENCE_VISIBILITY: u32 = 3 << 9;
     /// A hidden, internal or protected global declaration or definition.
     pub const LOCAL_REFERENCE: u32 = 2;

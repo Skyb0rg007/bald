@@ -2329,3 +2329,77 @@ fn thread_locals_come_and_go_with_a_template_laid_out_afresh() {
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
     }
 }
+
+/// A shared library is re-placed. Its default-visibility exports may be
+/// defined by whatever is loaded before it, so its own references to them
+/// go through slots and procedure linkage entries the loader binds: a
+/// patch keeps to that, for the exports the image has and the ones it adds.
+#[test]
+fn a_shared_library_is_re_placed_with_its_exports_interposable() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let pic = [FLAGS, &["-fPIC"]].concat();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint api(int); int twice(int); extern int counter; int added(int) __attribute__((weak));\n\
+         int main(void) { counter += 1; printf(\"%d %d %d\\n\", api(1), twice(2), added ? added(3) : -1); return 0; }\n",
+        FLAGS,
+    );
+    let first = t.obj("first.c", "int api(int x) { return 1000 + x; }\n", &pic);
+    output_ok(driver(&t, "cc").arg("-shared").arg("-o").arg(t.path("libfirst.so")).arg(&first), "library");
+    let lib = |add: i32, more: &str, length: usize| {
+        format!(
+            "int counter = 3; static int own = 4; int table[{length}] = {{5}};\n\
+             __attribute__((visibility(\"hidden\"))) int helper(int x) {{ return x + own + table[0]; }}\n\
+             int api(int x) {{ return helper(x) + counter + {add}; }}\nint twice(int x) {{ return api(x) * 2; }}\n{more}\n"
+        )
+    };
+    t.obj("lib.c", &lib(0, "", 1), &pic);
+    let inputs = [t.path("lib.o")];
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "libuse.so")), "full");
+    let mut program = driver(&t, "cc");
+    program.arg("-o").arg(t.path("program")).arg(&main).arg(t.path("libuse.so")).arg("-Wl,-rpath,$ORIGIN");
+    output_ok(&mut program, "program");
+    // Alone, and with a library loaded first that defines `api`.
+    let runs = |t: &TestDir| {
+        let alone = stdout(&t.path("program"), &[]);
+        let preloaded = Command::new(t.path("program")).env("LD_PRELOAD", t.path("libfirst.so")).output().unwrap();
+        format!("{alone}{}", String::from_utf8_lossy(&preloaded.stdout))
+    };
+    assert_eq!(runs(&t), "14 30 -1\n1001 2004 -1\n");
+    for (add, more, length, says) in [
+        (10, "", 1, "24 50 -1\n1001 2004 -1\n"),
+        // A new export that calls old ones, new data, a pointer to an export.
+        (
+            20,
+            "int added(int x) { return twice(x) + counter + helper(x); }\nint fresh = 9; int *to = &counter;",
+            1,
+            "34 70 88\n1001 2004 2022\n",
+        ),
+        // The new export goes, and exported data grows out of its place.
+        (30, "", 9, "44 90 -1\n1001 2004 -1\n"),
+        (40, "int added(int x) { return twice(x); }", 9, "54 110 112\n1001 2004 2006\n"),
+    ] {
+        t.obj("lib.c", &lib(add, more, length), &pic);
+        let log = relink(&t, "libuse.so");
+        assert_eq!(route(&log), "replace", "{log}");
+        assert_eq!(runs(&t), says, "{log}");
+        relink(&t, "fresh.so");
+        assert_loads_like(&t.path("libuse.so"), &t.path("fresh.so"));
+    }
+    // Its thread-locals are found by module and offset: a full link's.
+    t.obj("lib.c", &lib(50, "__thread int each = 1; int added(int x) { return each + x; }", 9), &pic);
+    let log = relink(&t, "libuse.so");
+    assert!(log.contains("a shared library's thread-local data needs a full link"), "{log}");
+    assert_eq!(runs(&t), "64 130 4\n1001 2004 4\n", "{log}");
+}

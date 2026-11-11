@@ -239,6 +239,10 @@ pub fn record(
             ranges.push((pinned.address, pinned.room, pinned.function));
         }
     }
+    // So are the stubs and slots the patch made for it.
+    let (from, to) = (k.checked_sub(1).map_or((0, 0), |before| plan.owned[before]), plan.owned[k]);
+    ranges.extend(plan.stubs[from.0..to.0].iter().map(|&(at, _)| (at, 8, true)));
+    ranges.extend(plan.slots[from.1..to.1].iter().map(|&(at, _)| (at, 8, false)));
     let names = plan.defined[k]
         .iter()
         .map(|(name, pinned)| Name {

@@ -18,7 +18,15 @@ pub fn resolve(
     options: &Options,
     plan: &mut Plan,
 ) -> Result<(), String> {
-    let (image_globals, imports) = (std::mem::take(&mut plan.globals), std::mem::take(&mut plan.imports));
+    let (image_globals, mut imports) = (std::mem::take(&mut plan.globals), std::mem::take(&mut plan.imports));
+    // A slot an earlier patch made for one of these objects goes with the
+    // object's old layout: it is not one to read again.
+    let gone = bald_elf_replace_plan::replaced(objects, false);
+    for import in imports.values_mut().chain(plan.preemptible.values_mut()) {
+        for slot in [&mut import.got, &mut import.plt_got, &mut import.thread_got] {
+            *slot = slot.filter(|&at| !gone.contains(at));
+        }
+    }
     let (image_globals, imports) = (&image_globals, &imports);
     let context = Context {
         pie: options.pie,
@@ -26,14 +34,15 @@ pub fn resolve(
         lld: options.lld,
         tls_end: plan.template.map(|t| t.end()).or(image.tls.map(|tls| tls.end)),
     };
-    // Shared across objects: one stub and one slot per import or name.
     let escaped_data = std::cell::OnceCell::new();
     // A GNU link reads a thread-local its dynamic image exports through
     // a slot the loader fills, wherever the access allows one.
     let exported = if options.lld { FxHashMap::default() } else { exported_thread_locals(image, objects) };
-    let mut stubs: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
-    let mut slots: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
     for (k, (object, _)) in objects.iter().enumerate() {
+        // An object's stubs and slots are its own: laid out again, it
+        // leaves none behind that another object reads.
+        let mut stubs: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
+        let mut slots: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
         let mut targets: Vec<Option<Target>> = vec![None; object.symbols.len()];
         let laid = &plan.objects[k];
         let mut used: Vec<(usize, Vec<bald_elf_replace_elf::Rela>)> = (0..object.elf.sections.len())
@@ -66,7 +75,9 @@ pub fn resolve(
                 let Some(target) = targets[index].as_mut() else {
                     continue;
                 };
-                let import = target.import.and_then(|_| imports.get(&name));
+                let import = target.import.and_then(|_| imports.get(&name).or_else(|| plan.preemptible.get(&name)));
+                let import = import.copied();
+                let import = import.as_ref();
                 if let Some(import) = import
                     && matches!(rela.kind, R_X86_64_PLT32 | R_X86_64_PC32)
                 {
@@ -127,11 +138,11 @@ pub fn resolve(
                     if let Some((sym, slot)) = known {
                         let key = [name.as_slice(), b"@tpoff"].concat();
                         target.got = Some(match slot {
-                            Some(slot) => {
+                            Some(slot) if !gone.contains(slot) => {
                                 plan.thread_slots.insert(slot);
                                 slot
                             }
-                            None => slot_for(&mut slots, &key, areas, plan, Slot::ThreadImport(sym))?,
+                            _ => slot_for(&mut slots, &key, areas, plan, Slot::ThreadImport(sym))?,
                         });
                         continue;
                     }
@@ -155,6 +166,7 @@ pub fn resolve(
             }
         }
         plan.objects[k].targets = targets;
+        plan.owned.push((plan.stubs.len(), plan.slots.len()));
     }
     Ok(())
 }
@@ -247,6 +259,18 @@ fn symbol_target(
             format!("a live reference to {} is to a section the patch drops", String::from_utf8_lossy(name))
         })?;
         return Ok(defined(address + symbol.value, symbol.size));
+    }
+    // A shared library's export is whatever the loader binds the name to:
+    // its own definition's address serves only what describes the
+    // definition itself.
+    if let Some(import) = plan.preemptible.get(name) {
+        let own = plan.defined.iter().find_map(|defined_by| defined_by.get(name)).map(|pinned| pinned.address);
+        return Ok(Target {
+            address: own.unwrap_or(import.address),
+            got: import.got.or(import.plt_got),
+            import: Some(import.index),
+            ..Target::default()
+        });
     }
     // A global: the changed objects' own definitions first, then the image's.
     for defined_by in &plan.defined {

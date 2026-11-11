@@ -39,6 +39,8 @@ pub struct Options<'a> {
     /// The data names the patch may move: every object that names one is
     /// among the changed ones.
     pub movable: &'a rustc_hash::FxHashSet<Vec<u8>>,
+    /// The output is a shared library.
+    pub shared: bool,
     /// Set to lay the thread-local template out afresh: the place in the
     /// link's order of each object that has thread-local data, by its key.
     pub template: Option<&'a rustc_hash::FxHashMap<String, u64>>,
@@ -156,7 +158,25 @@ pub fn patch(
         let index = provisional + n as u32;
         (import.name.clone(), bald_elf_replace_image::Import { index, weak: import.weak, ..Default::default() })
     };
+    // A shared library's new exports are numbered after the new imports,
+    // in the order of their names, until the table is rebuilt.
+    // A name some object sees protected binds directly, as a hidden one.
+    let guarded: rustc_hash::FxHashSet<&[u8]> = (changed.iter())
+        .flat_map(|c| (0..c.object.symbols.len()).map(move |i| (&c.object, i)))
+        .filter(|(object, i)| object.symbols[*i].binding() != 0 && object.symbols[*i].visibility() != 0)
+        .map(|(object, i)| object.symbol_name(i))
+        .collect();
+    let mut added: Vec<&Vec<u8>> =
+        exports.into_iter().flatten().filter(|name| !guarded.contains(name.as_slice())).collect();
+    added.sort_unstable();
+    let added: Vec<Vec<u8>> = added.into_iter().cloned().collect();
+    let past = provisional + imports.len() as u32;
+    let export = |(n, name): (usize, &Vec<u8>)| {
+        (name.clone(), bald_elf_replace_image::Import { index: past + n as u32, ..Default::default() })
+    };
+    let shared = options.shared.then(|| added.iter().enumerate().map(export).collect());
     let options = bald_elf_replace_plan::Options {
+        shared,
         imports: imports.iter().enumerate().map(numbered).collect(),
         exports: exports.cloned(),
         gc: options.gc,
@@ -200,6 +220,7 @@ pub fn patch(
             added: exports,
             unused: &options.unused,
             lld: options.lld,
+            numbered: if options.shared.is_some() { &added } else { &[] },
         },
         (imports, &options_unimported),
         &mut writes,

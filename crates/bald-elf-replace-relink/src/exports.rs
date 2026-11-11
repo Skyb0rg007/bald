@@ -41,12 +41,17 @@ pub struct Policy {
 
 impl Policy {
     pub fn of(elf: &bald_args_elf::ElfArgs, script: Option<Arc<bald_version_script::VersionScript>>) -> Option<Self> {
-        let names =
-            if elf.linking.export_dynamic { Names::All } else { Names::Listed(elf.dynamic.dynamic_list.clone()?) };
+        // A shared library exports every default-visibility definition.
+        let shared = elf.output_kind == bald_args_elf::OutputKind::Shared;
+        let names = if elf.linking.export_dynamic || shared {
+            Names::All
+        } else {
+            Names::Listed(elf.dynamic.dynamic_list.clone()?)
+        };
         // A script without named versions only says which names stay
         // global, and every export is of the base version.
         let plain = script.as_ref().is_none_or(|script| {
-            elf.linking.export_dynamic && elf.dynamic.dynamic_list.is_none() && !script.has_named_version()
+            (elf.linking.export_dynamic || shared) && elf.dynamic.dynamic_list.is_none() && !script.has_named_version()
         });
         let grows = plain && elf.dynamic.exclude_libs.is_empty();
         Some(Self { names, script, grows })

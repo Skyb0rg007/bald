@@ -42,6 +42,24 @@ list, or `--exclude-libs`, which may hide what the policy exports; an image whos
 `.dynsym` has a SysV `.hash` table or no `.gnu.hash`; and an export that goes
 while a shared library of the link still uses it.
 
+A shared library is re-placed too. Its default-visibility exports are
+interposable: whatever is loaded before the library may define them, so the
+library's own references to them go through the loader, as its references
+to imports do. A patch finds each such export in `.dynsym` with the slots
+and procedure linkage entries the image binds it through, and binds the
+changed objects' references the same way: a call through the image's entry
+or a stub of the patch's, a load through a `GLOB_DAT` slot, a pointer by a
+symbolic relocation. An export the patch adds is numbered past the image's
+entries until the table is rebuilt, as a new import is. Hidden and
+protected definitions bind directly. The stubs and slots a patch makes are
+each object's own, recorded with it: laid out again, the object leaves none
+behind, and an export's last reference takes its binding with it, as a full
+link would (where an unchanged object may still refer to its own export,
+which the inputs' symbol tables do not show, the link runs in full). Four
+things link in full: `-Bsymbolic` in any form and a dynamic list, which bind
+some references directly; thread-local data, which a library reaches by
+module and offset; and a version script that names versions.
+
 Re-placement requires a complete global symbol table: links using
 `--retain-symbols-file` fall back to a full link when in-place patching fails.
 GC images containing link-order sections or allocated identifier-named tables

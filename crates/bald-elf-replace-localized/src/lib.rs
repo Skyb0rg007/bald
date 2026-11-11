@@ -56,7 +56,10 @@ pub fn resolver<'a>(
         let recorded: Vec<(Vec<u8>, u64)> = entries
             .into_par_iter()
             .flat_map_iter(|(key, entry)| {
+                // `GsymMeta::replace_flags` marks a section definition: a name
+                // every object uses is asked of the few that define it.
                 let hits: Vec<(usize, &[u8])> = (entry.meta.iter().enumerate())
+                    .filter(|(_, m)| m.flags & (1 << 20) != 0)
                     .filter_map(|(j, m)| Some((j, *hashes.get(&(m.len, m.h, m.c))?)))
                     .collect();
                 let key = String::from_utf8_lossy(key);

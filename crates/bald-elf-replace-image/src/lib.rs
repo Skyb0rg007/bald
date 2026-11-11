@@ -48,6 +48,7 @@ pub struct Image<'a> {
     /// address, where a jump to its body is. `.symtab` names the body;
     /// `globals` answers with the address everything refers to.
     pub pinned: FxHashMap<Vec<u8>, u64>,
+    imported: OnceLock<FxHashSet<&'a [u8]>>,
     /// What `localized` said of each name asked about.
     asked: std::sync::Mutex<FxHashMap<Vec<u8>, Option<Symbol>>>,
 }
@@ -146,6 +147,7 @@ impl<'a> Image<'a> {
             copied: OnceLock::new(),
             localized: None,
             pinned: FxHashMap::default(),
+            imported: OnceLock::new(),
             asked: std::sync::Mutex::default(),
         })
     }
@@ -196,8 +198,11 @@ impl<'a> Image<'a> {
             return;
         };
         let mut asked = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let fresh: Vec<&[u8]> =
-            names.iter().copied().filter(|name| !found.contains_key(*name) && !asked.contains_key(*name)).collect();
+        // A name the image imports is no definition of its own.
+        let imported = self.imported.get_or_init(|| self.import_names());
+        let fresh: Vec<&[u8]> = (names.iter().copied())
+            .filter(|name| !found.contains_key(*name) && !asked.contains_key(*name) && !imported.contains(name))
+            .collect();
         if !fresh.is_empty() {
             asked.extend(fresh.iter().map(|name| (name.to_vec(), None)));
             let mut places: FxHashMap<u64, Vec<Vec<u8>>> = FxHashMap::default();
@@ -290,8 +295,35 @@ impl<'a> Image<'a> {
             .collect()
     }
 
+    /// The names of the definitions `.dynsym` exports that a dynamic
+    /// relocation binds: a shared library's own references to them. A
+    /// relocation at an address `gone` takes does not count.
+    pub fn bound_exports(&self, gone: &dyn Fn(u64) -> bool) -> FxHashSet<&'a [u8]> {
+        let Some(table) = self.dynsym else {
+            return FxHashSet::default();
+        };
+        let symbols = self.elf.symbols(table).unwrap_or_default();
+        let defined = |sym: u32| symbols.get(sym as usize).filter(|s| sym != 0 && s.shndx != u32::from(SHN_UNDEF));
+        (self.dynamic_relocations().iter())
+            .filter(|rela| rela.sym != 0 && !gone(rela.offset))
+            .filter_map(|rela| self.elf.symbol_name(table, *defined(rela.sym)?))
+            .collect()
+    }
+
     /// The imports among `names`, with their GOT slots.
     pub fn imports(&self, names: &FxHashSet<&[u8]>) -> FxHashMap<Vec<u8>, Import> {
+        self.bound(names, false)
+    }
+
+    /// The names among `names` that a shared library defines and exports
+    /// at default visibility: whatever is loaded before it may define them
+    /// instead, so its own references to them go through the slots and
+    /// procedure linkage entries the loader binds, as those to imports do.
+    pub fn preemptible(&self, names: &FxHashSet<&[u8]>) -> FxHashMap<Vec<u8>, Import> {
+        self.bound(names, true)
+    }
+
+    fn bound(&self, names: &FxHashSet<&[u8]>, defined: bool) -> FxHashMap<Vec<u8>, Import> {
         let mut found: FxHashMap<Vec<u8>, Import> = FxHashMap::default();
         if names.is_empty() {
             return found;
@@ -304,7 +336,10 @@ impl<'a> Image<'a> {
         };
         let mut by_index = FxHashMap::default();
         for (index, symbol) in symbols.iter().enumerate().skip(1) {
-            if symbol.shndx != u32::from(SHN_UNDEF) {
+            let exported = symbol.visibility() == STV_DEFAULT
+                && symbol.binding() != STB_LOCAL
+                && !matches!(symbol.kind(), bald_elf_types::STT_TLS | bald_elf_types::STT_SECTION);
+            if (symbol.shndx != u32::from(SHN_UNDEF)) != defined || defined && !exported {
                 continue;
             }
             let Some(name) = self.elf.symbol_name(table, *symbol) else {

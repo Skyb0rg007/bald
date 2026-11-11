@@ -134,6 +134,10 @@ pub struct Options {
     pub imports: Vec<(Vec<u8>, bald_elf_replace_image::Import)>,
     /// Globals the changed objects may stop defining: nothing else uses them.
     pub unused: FxHashSet<Vec<u8>>,
+    /// The output is a shared library: its default-visibility exports may
+    /// be defined by whatever is loaded before it. With the names the
+    /// patch newly exports, as it numbers them.
+    pub shared: Option<Vec<(Vec<u8>, bald_elf_replace_image::Import)>>,
     /// Set to lay the thread-local template out afresh: each object's place
     /// in the link's order, for those that have thread-local data. Every
     /// object of the link that has or reads such data is among `objects`.
@@ -168,6 +172,9 @@ pub struct Plan {
     /// `jmp *slot(%rip)` stubs for direct calls to imports: (at, slot).
     pub stubs: Vec<(u64, u64)>,
     pub slots: Vec<(u64, Slot)>,
+    /// How many of `stubs` and `slots` each object and those before it
+    /// have: each object's are its own, and go when it is laid out again.
+    pub owned: Vec<(usize, usize)>,
     /// The old loaded ranges no section uses any more.
     pub freed: Vec<(u64, u64, bool)>,
     /// The names each object defines, for the next patch's pinning.
@@ -188,6 +195,9 @@ pub struct Plan {
     /// The image's slots for exported thread-locals that the objects read.
     pub thread_slots: FxHashSet<u64>,
     pub globals: FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
+    /// A shared library's exports that its own references bind to through
+    /// the loader, the ones the patch adds among them.
+    pub preemptible: FxHashMap<Vec<u8>, bald_elf_replace_image::Import>,
     pub imports: FxHashMap<Vec<u8>, bald_elf_replace_image::Import>,
 }
 /// Lay out `objects` (each with where it is now) in `areas`.
@@ -370,6 +380,7 @@ pub fn plan(
         thunks: Vec::new(),
         stubs: Vec::new(),
         slots: Vec::new(),
+        owned: Vec::new(),
         freed: Vec::new(),
         defined: Vec::new(),
         moved: Vec::new(),
@@ -378,6 +389,7 @@ pub fn plan(
         thread_local: FxHashMap::default(),
         thread_slots: FxHashSet::default(),
         globals: FxHashMap::default(),
+        preemptible: FxHashMap::default(),
         imports: FxHashMap::default(),
     };
     let mut definitions = Vec::with_capacity(objects.len());
@@ -419,6 +431,10 @@ pub fn plan(
                 plan.freed.push((start, size, executable));
             }
         }
+    }
+    if let Some(added) = &options.shared {
+        plan.preemptible = image.preemptible(&names);
+        plan.preemptible.extend(added.iter().cloned());
     }
     (plan.globals, plan.imports) = (image_globals, imports);
     Ok(plan)

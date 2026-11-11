@@ -80,11 +80,37 @@ pub fn prove<'s>(
         }
     }
     let mut unimported = Vec::new();
+    // A shared library binds its own exports as it does imports: the
+    // last reference to one takes its slot with it.
+    // A binding in a changed object's own slots goes with them.
+    let own = |at: u64| {
+        let within = |&(start, size, _): &(u64, u64, bool)| start <= at && at - start < size.max(1);
+        changed.iter().any(|c| c.old.replaced().iter().any(within))
+    };
+    let bound = image.bound_exports(&own);
+    // One of them the objects define is referred to where a relocation
+    // of theirs names it.
+    let mut referred: FxHashSet<&[u8]> = FxHashSet::default();
+    for c in changed.iter().filter(|_| !bound.is_empty()) {
+        for section in 0..c.object.elf.sections.len() {
+            referred.extend(c.object.relocations_of(section).iter().map(|r| c.object.symbol_name(r.sym as usize)));
+        }
+    }
     let possibly_lost: FxHashSet<Vec<u8>> = image
         .import_names()
         .into_iter()
+        .chain(bound)
         .filter(|name| {
-            !undefined.contains(*name)
+            // An export the objects no longer define goes, bindings and all.
+            let defines = |c: &Changed<'_>| {
+                let defined =
+                    |(i, s): (usize, &bald_elf_replace_elf::Symbol)| s.in_section() && c.object.symbol_name(i) == *name;
+                c.object.symbols.iter().enumerate().any(defined)
+            };
+            let went = changed.iter().any(|c| c.old.globals.contains_key(*name)) && !changed.iter().any(defines);
+            !went
+                && !referred.contains(*name)
+                && !undefined.contains(*name)
                 && changed.iter().any(|c| c.old.present.is_none() && shelf.previously_named(&c.key, name))
         })
         .map(<[u8]>::to_vec)

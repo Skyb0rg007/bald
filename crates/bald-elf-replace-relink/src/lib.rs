@@ -30,6 +30,8 @@ pub struct Attempt {
     localizes: bool,
     /// The link orders input sections by name, thread-local ones too.
     named_order: bool,
+    /// The output is a shared library.
+    shared: bool,
     provided: rustc_hash::FxHashSet<Vec<u8>>,
     required: rustc_hash::FxHashSet<Vec<u8>>,
     exports: Option<std::sync::Arc<exports::Policy>>,
@@ -105,7 +107,14 @@ pub fn prepare(
     {
         return Err(Some(format!("the relink needs a full link ({miss:?})")));
     }
-    if !matches!(elf.output_kind, OutputKind::Executable | OutputKind::Pie)
+    // A shared library whose own references bind through the loader, as
+    // they do by default: `-Bsymbolic` and a dynamic list bind some of
+    // them directly, which the image does not show.
+    let shared = elf.output_kind == OutputKind::Shared;
+    if shared && (elf.dynamic.bsymbolic != bald_args_elf::Bsymbolic::Off || elf.dynamic.dynamic_list.is_some()) {
+        return Err(Some("a shared library that binds symbolically is not re-placed".into()));
+    }
+    if !matches!(elf.output_kind, OutputKind::Executable | OutputKind::Pie | OutputKind::Shared)
         || elf.script.script_sections.is_some()
         || !elf.dynamic.wrap.is_empty()
         || elf.optimization.emit_relocs
@@ -148,9 +157,11 @@ pub fn prepare(
         miss: *miss,
         stats: args.common.stats,
         localizes: elf.linking.ld_lld
+            || shared
             || elf.linking.export_dynamic
             || elf.dynamic.dynamic_list.is_some()
             || elf.dynamic.version_script.is_some(),
+        shared,
         named_order: elf.layout.section_order == bald_args_elf::SectionOrder::SortByName,
         shuffled: matches!(
             elf.layout.section_order,
@@ -315,6 +326,15 @@ pub fn run(
         changed = all;
         bald_elf_replace_imports::defined(&hidden, &changed)?;
         visibility.kept(&parsed, keys, &changed, &shelf, &tables)?;
+        // A shared library's thread-locals are found through the loader
+        // (a module and an offset), which a patch does not write.
+        let reads = |c: &Changed<'_>| {
+            c.object.symbols.iter().any(|s| s.kind() == bald_elf_types::STT_TLS)
+                || c.object.elf.sections.iter().any(|s| s.flags & bald_elf_types::SHF_TLS != 0)
+        };
+        if attempt.shared && changed.iter().any(reads) {
+            return Err("a shared library's thread-local data needs a full link".into());
+        }
         // The section's name is not among what the cache keeps of it.
         let thread_local = |c: &Changed<'_>| {
             c.old.present.is_none() && c.object.elf.sections.iter().any(|s| s.flags & bald_elf_types::SHF_TLS != 0)
@@ -363,6 +383,7 @@ pub fn run(
             unimported,
             movable: &movable,
             template: template.as_ref(),
+            shared: attempt.shared,
         };
         // Data that must move is read by objects the relink did not change:
         // with those laid out again too, the patch is made.

@@ -219,6 +219,11 @@ fn rela_dyn(
     records.extend_from_slice(&applied.dynamic);
     // Each names its symbol where the patch put it: an export among the
     // others again, an import the patch adds after the image's.
+    // A slot that bound an export the patch removes goes with it: nothing
+    // refers to the name any more.
+    let removed =
+        |sym: u32| renumbered.and_then(|index| index.get(sym as usize)) == Some(&bald_elf_replace_dynsym::GONE);
+    records.retain(|record| !removed(record.sym));
     for record in records.iter_mut().filter(|_| renumbered.is_some()) {
         record.sym = bald_elf_replace_dynsym::renumbered(renumbered.unwrap_or_default(), record.sym)?;
     }

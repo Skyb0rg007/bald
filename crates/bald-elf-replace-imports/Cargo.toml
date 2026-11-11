@@ -17,6 +17,7 @@ bald-elf-replace = { path = "../bald-elf-replace" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
 bald-elf-replace-inputs = { path = "../bald-elf-replace-inputs" }
 bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 rustc-hash.workspace = true
 
 [lints]

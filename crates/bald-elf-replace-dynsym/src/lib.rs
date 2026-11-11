@@ -42,6 +42,9 @@ pub struct Exports<'a> {
     pub unused: &'a FxHashSet<Vec<u8>>,
     /// The link is LLD's, which marks a version only weak imports need.
     pub lld: bool,
+    /// The names of `added` that relocations name already, by numbers past
+    /// the image's entries and the new imports', in this order.
+    pub numbered: &'a [Vec<u8>],
 }
 
 /// A moved section: its name, then its address, file offset and size.
@@ -60,6 +63,8 @@ pub struct Rebuilt {
 }
 
 struct Entry {
+    /// For a name of `Exports::numbered`, its place there.
+    numbered: Option<usize>,
     old: Option<usize>,
     symbol: Symbol,
     hash: u32,
@@ -124,7 +129,7 @@ pub fn rewrite(
                 None => {}
             }
         }
-        entries.push(Entry { old: Some(i), symbol, hash: hash::of(name) });
+        entries.push(Entry { numbered: None, old: Some(i), symbol, hash: hash::of(name) });
     }
     let kept = entries.len();
     let mut appended = Vec::new();
@@ -133,7 +138,8 @@ pub fn rewrite(
             let at = u32::try_from(names.len() + appended.len()).map_err(|_| ".dynstr is too large")?;
             appended.extend_from_slice(name);
             appended.push(0);
-            entries.push(Entry { old: None, symbol: Symbol { name: at, ..*symbol }, hash: hash::of(name) });
+            let numbered = exports.numbered.iter().position(|numbered| numbered == name);
+            entries.push(Entry { numbered, old: None, symbol: Symbol { name: at, ..*symbol }, hash: hash::of(name) });
         }
     }
     if removed.is_empty() && entries.len() == kept && imports.is_empty() && gone.is_empty() {
@@ -175,6 +181,14 @@ pub fn rewrite(
         }
     }
     index.extend((stay.len()..exported).map(|at| at as u32));
+    // A numbered name the patch does not export after all is gone.
+    let mut numbered = vec![GONE; exports.numbered.len()];
+    for (n, entry) in entries.iter().enumerate() {
+        if let Some(place) = entry.numbered {
+            numbered[place] = u32::try_from(exported + n).map_err(|_| "too many dynamic symbols")?;
+        }
+    }
+    index.extend(numbered);
     let mut dynsym: Vec<u8> = stay.iter().flat_map(|&i| symbols[i].encode()).collect();
     dynsym.extend(imported.iter().flat_map(|(symbol, _)| symbol.encode()));
     dynsym.extend(entries.iter().flat_map(|entry| entry.symbol.encode()));
