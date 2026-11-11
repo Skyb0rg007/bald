@@ -188,6 +188,10 @@ name = "elf_replace"
 path = "tests/elf/replace.rs"
 
 [[test]]
+name = "elf_replace_aarch64"
+path = "tests/elf/replace_aarch64.rs"
+
+[[test]]
 name = "elf_fast_relink_safety"
 path = "tests/elf/fast_relink_safety.rs"
 
