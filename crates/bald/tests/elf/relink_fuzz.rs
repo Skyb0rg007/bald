@@ -108,9 +108,9 @@ impl Elf {
         let mut command = self.gcc();
         command.arg(format!("-B{}/", spec.aux.display()));
         command.args(["-Wl,--no-fork", "-Wl,--stats"]);
-        // The AArch64 driver asks for no unwind search table in a static
-        // link, and an image without one is never re-placed.
-        if self.prefix == "aarch64-linux-gnu-" && self.shape == Shape::Static {
+        // The AArch64 and RISC-V drivers ask for no unwind search table in
+        // a static link, and an image without one is never re-placed.
+        if self.qemu.is_some() && self.shape == Shape::Static {
             command.arg("-Wl,--eh-frame-hdr");
         }
         for flag in spec.flags(self.flags) {

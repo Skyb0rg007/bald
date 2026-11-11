@@ -83,7 +83,8 @@ pub fn loader_view(image: &Path) -> Vec<String> {
             view.push("note build ID".to_owned());
         }
     }
-    let relocation = |kind: &str| kind.starts_with("R_X86_64_") || kind.starts_with("R_AARCH64_");
+    let relocation =
+        |kind: &str| ["R_X86_64_", "R_AARCH64_", "R_RISCV_"].iter().any(|machine| kind.starts_with(machine));
     for line in readelf(image, &["-r"]).lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
         if let [_, _, kind, _, name, ..] = fields[..]
@@ -91,7 +92,7 @@ pub fn loader_view(image: &Path) -> Vec<String> {
         {
             let copies = if kind.ends_with("_COPY") { " by copy" } else { "" };
             view.push(format!("relocation binds {name}{copies}"));
-        } else if let [_, _, "R_X86_64_IRELATIVE" | "R_AARCH64_IRELATIVE", ..] = fields[..] {
+        } else if let [_, _, "R_X86_64_IRELATIVE" | "R_AARCH64_IRELATIVE" | "R_RISCV_IRELATIVE", ..] = fields[..] {
             view.push("relocation resolves an indirect function".to_owned());
         }
     }

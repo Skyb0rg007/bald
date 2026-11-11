@@ -1,0 +1,429 @@
+#![cfg(not(windows))]
+
+//! ELF end-to-end tests: the re-placing patch on RISC-V
+//! (`docs/elf-incremental.md`), cross-compiled with GCC and run under
+//! qemu-user.
+
+use bald_test_support_base::elf_core::TestDir;
+use bald_test_support_base::elf_libc::bald_as_ld;
+use bald_test_support_base::elf_tools::{available, read_at_va, readelf_stdout};
+use bald_test_support_elf::elf_harness::assert_success;
+use bald_test_support_incremental::loader_view::assert_loads_like;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const GCC: &str = "riscv64-linux-gnu-gcc";
+const GXX: &str = "riscv64-linux-gnu-g++";
+const QEMU: &str = "qemu-riscv64-static";
+const SYSROOT: &str = "/usr/riscv64-linux-gnu";
+
+fn cross() -> bool {
+    let found = available(GCC) && available(QEMU) && Path::new(SYSROOT).join("lib/libc.so.6").exists();
+    if !found {
+        eprintln!("skipping: needs {GCC}, its glibc and {QEMU}");
+    }
+    found
+}
+
+fn compile(t: &TestDir, name: &str, source: &str, flags: &[&str]) -> PathBuf {
+    let file = t.path(name);
+    std::fs::write(&file, source).unwrap();
+    let object = file.with_extension("o");
+    let out = Command::new(GCC).arg("-c").args(flags).arg(&file).arg("-o").arg(&object).output().unwrap();
+    assert_success(&out);
+    object
+}
+
+/// Link `inputs` into `image` through the GCC driver (the C++ one for a
+/// directory with `main.cc`), with bald as `ld` or as `ld.lld`; cached
+/// unless the image is `fresh`. Returns stderr.
+fn link(t: &TestDir, lld: bool, image: &str, flags: &[&str], inputs: &[PathBuf]) -> String {
+    let tools = bald_as_ld(t);
+    let mut command = Command::new(if t.path("main.cc").exists() { GXX } else { GCC });
+    command.arg(format!("-B{}/", tools.display()));
+    if lld {
+        let _ = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_bald"), tools.join("ld.lld"));
+        command.arg("-fuse-ld=lld");
+    }
+    command.args(["-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"]).args(flags);
+    command.arg("-o").arg(t.path(image)).args(inputs);
+    command.env("BALD_CACHE", if image == "fresh" { "0".into() } else { t.path("cache") });
+    let out = command.output().unwrap();
+    assert_success(&out);
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+fn run(t: &TestDir, image: &str) -> (Option<i32>, String) {
+    let mut command = Command::new(QEMU);
+    command.args(["-L", SYSROOT, "-E"]).arg(format!("LD_LIBRARY_PATH={}", t.dir.path().display()));
+    let out = command.arg(t.path(image)).output().unwrap();
+    (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn replaced(log: &str) -> bool {
+    log.contains("replace-link")
+}
+
+/// Relink `image` after an edit: the patch is made, the image looks to the
+/// loader as a full link of the same inputs does, and runs as it does.
+#[track_caller]
+fn relink(t: &TestDir, lld: bool, flags: &[&str], inputs: &[PathBuf]) -> (Option<i32>, String) {
+    let log = link(t, lld, "out", flags, inputs);
+    assert!(replaced(&log), "{flags:?}: {log}");
+    link(t, lld, "fresh", flags, inputs);
+    assert_loads_like(&t.path("out"), &t.path("fresh"));
+    let ran = run(t, "out");
+    assert_eq!(ran, run(t, "fresh"), "{flags:?}: {log}");
+    ran
+}
+
+const LIBRARY: &str = "__thread int lib_tls = 40;\nint lib_var = 9;\n\
+    int lib_fn(int x) { return x + lib_var + lib_tls; }\nint lib_other(int x) { return x * 5; }\n";
+
+const MAIN: &str = "#include <stdio.h>\n__thread int tl_b = 7;\nint g_b = 11;\nextern int g_a;\n\
+    typedef int (*fn)(int);\nfn get_fa(void);\nint fa(int), sw(int);\n\
+    int fb(int x) { return x + g_a + tl_b; }\n\
+    int main(int argc, char **argv) {\n    (void)argv;\n    fn f = get_fa();\n\
+    printf(\"%d %d %d %d\\n\", fa(argc), f(2), f == fa, sw(argc + 2));\n    return 0;\n}\n";
+
+/// The edited unit: `first` as the full link has it, and then with calls
+/// to new imports, a new weak reference, a library's variable and
+/// thread-local, a new function, a larger jump table, and thread-local
+/// data of another shape.
+fn unit(first: bool) -> String {
+    let (more, grown, cases, data) = if first {
+        ("", "", "", "")
+    } else {
+        (
+            " + (int)strtol(\"12\", 0, 10) + tl_b + lib_tls + lib_other(x) + lib_var + (int)tl_new",
+            "x += extra(x); puts(\"edited\"); if (wk2) x += wk2(x); tl_new += x;",
+            "case 7: return 77; case 8: return 85; case 9: return 93;",
+            "__thread long tl_new __attribute__((aligned(32))) = 1000;\n\
+             int extra(int y) { return y * 77 + tl_a; }\n",
+        )
+    };
+    format!(
+        "#include <stdio.h>\n#include <stdlib.h>\n__thread int tl_a = 5;\nstatic __thread int tl_s;\n\
+         extern __thread int tl_b;\nextern __thread int lib_tls;\nextern int g_b, lib_var;\nint g_a = 3;\n\
+         int fa(int x);\nint fb(int x);\nint lib_fn(int);\nint lib_other(int);\n\
+         __attribute__((weak)) int wk(int);\n__attribute__((weak)) int wk2(int);\n{data}\
+         __attribute__((noinline)) static int loc(int x) {{ return x * 3 + g_b{more}; }}\n\
+         typedef int (*fn)(int);\nfn fp = fb;\nfn get_fa(void) {{ return fa; }}\n\
+         int fa(int x) {{ tl_s += x; {grown} tl_a += tl_b; if (wk) x += wk(1);\n\
+         return loc(x) + fb(x) + tl_a + tl_s + lib_fn(x); }}\n\
+         int sw(int v) {{ switch (v) {{ case 1: return 11; case 2: return 27; case 3: return 31;\n\
+         case 4: return 47; case 5: return 59; case 6: return 61; {cases} default: return 0; }} }}\n"
+    )
+}
+
+/// A link's relaxation shortens code by what its own layout decides, and
+/// with it the size of each function the image exports: of `main`, and of
+/// every function another object loads the address of, in a GNU link. So
+/// the image is re-placed where the link relaxes nothing, where the
+/// objects leave it nothing to relax, or where it exports no function.
+#[test]
+fn a_riscv64_pie_is_re_placed_as_a_full_link_lays_it_out() {
+    if !cross() {
+        return;
+    }
+    let cases: [(bool, &[&str], &[&str]); 4] = [
+        (false, &["-fPIE"], &["-pie", "-Wl,--no-relax"]),
+        (false, &["-fPIE", "-mno-relax"], &["-pie"]),
+        (true, &["-fPIE"], &["-pie"]),
+        (true, &["-fPIE", "-ffunction-sections", "-falign-functions=16"], &["-pie", "-Wl,--gc-sections"]),
+    ];
+    for (lld, compiled, linked) in cases {
+        let t = TestDir::new();
+        let flags = [compiled, &["-O2", "-g"]].concat();
+        let library = compile(&t, "lib.c", LIBRARY, &["-fPIC", "-O2"]);
+        let mut shared = Command::new(GCC);
+        shared.args(["-shared", "-Wl,-soname,libt.so", "-o"]).arg(t.path("libt.so")).arg(library);
+        assert_success(&shared.output().unwrap());
+        let inputs = [compile(&t, "main.c", MAIN, &flags), t.path("unit.o"), t.path("libt.so")];
+        let source = unit;
+        compile(&t, "unit.c", &source(true), &flags);
+        assert!(!replaced(&link(&t, lld, "out", linked, &inputs)));
+        assert_eq!(run(&t, "out"), (Some(0), "88 102 1 31\n".to_owned()));
+        compile(&t, "unit.c", &source(false), &flags);
+        let ran = relink(&t, lld, linked, &inputs);
+        assert_eq!(ran.0, Some(0));
+        assert!(ran.1.starts_with("edited\nedited\n"), "{ran:?}");
+        // The patched image is patched again.
+        compile(&t, "unit.c", &source(false).replace("return 93;", "return 94;"), &flags);
+        relink(&t, lld, linked, &inputs);
+    }
+}
+
+/// A static executable exports nothing, so the image is re-placed though
+/// its link relaxes: with code that asks for alignments, whose padding a
+/// link trims, and with code that leaves a link nothing to relax.
+#[test]
+fn a_static_riscv64_executable_is_re_placed_though_its_link_relaxes() {
+    if !cross() {
+        return;
+    }
+    let cases: [&[&str]; 3] = [
+        &["-fno-pic"],
+        &["-fno-pic", "-ffunction-sections", "-falign-functions=16", "-falign-loops=8"],
+        &["-fPIE", "-mno-relax"],
+    ];
+    for compiled in cases {
+        let t = TestDir::new();
+        let flags = [compiled, &["-O2", "-g"]].concat();
+        let inputs = [compile(&t, "main.c", MAIN, &flags), t.path("unit.o"), compile(&t, "lib.c", LIBRARY, &flags)];
+        compile(&t, "unit.c", &unit(true), &flags);
+        assert!(!replaced(&link(&t, false, "out", &["-static", "-Wl,--eh-frame-hdr"], &inputs)));
+        assert_eq!(run(&t, "out"), (Some(0), "88 102 1 31\n".to_owned()));
+        // A static program's library reads thread-local data in more
+        // objects than a template is laid out afresh for: the edit leaves
+        // the template as it is.
+        let edited = unit(false)
+            .replace("__thread long tl_new __attribute__((aligned(32))) = 1000;\n", "")
+            .replace(" + (int)tl_new", "")
+            .replace(" tl_new += x;", "");
+        compile(&t, "unit.c", &edited, &flags);
+        let ran = relink(&t, false, &["-static", "-Wl,--eh-frame-hdr"], &inputs);
+        assert_eq!(ran.0, Some(0), "{compiled:?}");
+        assert!(ran.1.starts_with("edited\nedited\n"), "{ran:?}");
+        compile(&t, "unit.c", &edited.replace("return 93;", "return 94;"), &flags);
+        relink(&t, false, &["-static", "-Wl,--eh-frame-hdr"], &inputs);
+    }
+}
+
+/// The unit of a shared library, and then with a function grown, a new
+/// export and a call to a new import.
+fn library_unit(first: bool) -> String {
+    let (more, grown, cases, data) = if first {
+        ("", "", "", "")
+    } else {
+        (
+            " + (int)strtol(\"12\", 0, 10)",
+            "x += extra(x); puts(\"edited\");",
+            "case 7: return 77; case 8: return 85; case 9: return 93;",
+            "int extra(int y) { return y * 77 + g_a; }\n",
+        )
+    };
+    format!(
+        "#include <stdio.h>\n#include <stdlib.h>\nextern int g_b;\nint g_a = 3;\nint fa(int x);\nint fb(int x);\n{data}\
+         __attribute__((noinline)) static int loc(int x) {{ return x * 3 + g_b + atoi(\"0\"){more}; }}\n\
+         typedef int (*fn)(int);\nfn fp = fb;\nfn get_fa(void) {{ return fa; }}\n\
+         int fa(int x) {{ {grown} return loc(x) + fb(x); }}\n\
+         int sw(int v) {{ switch (v) {{ case 1: return 11; case 2: return 27; case 3: return 31;\n\
+         case 4: return 47; case 5: return 59; case 6: return 61; {cases} default: return 0; }} }}\n"
+    )
+}
+
+/// A shared library's exports are sized by their code, so it is re-placed
+/// where its link relaxes nothing; the program that uses it runs as with
+/// a full link's.
+#[test]
+fn a_riscv64_shared_library_is_re_placed_for_the_program_that_uses_it() {
+    if !cross() {
+        return;
+    }
+    let main = "#include <stdio.h>\nint g_b = 11;\nextern int g_a;\ntypedef int (*fn)(int);\nfn get_fa(void);\n\
+        int fa(int), sw(int);\nint fb(int x) { return x + g_a; }\n\
+        int main(int argc, char **argv) {\n    (void)argv;\n    fn f = get_fa();\n\
+        printf(\"%d %d %d %d\\n\", fa(argc), f(2), f == fa, sw(argc + 2));\n    return 0;\n}\n";
+    for linked in [&["-Wl,--no-relax"][..], &["-Wl,--no-relax", "-Wl,--gc-sections", "-Wl,-z,now"]] {
+        let t = TestDir::new();
+        let flags = ["-fPIC", "-O2", "-g", "-ffunction-sections"];
+        let linked = [&["-shared", "-Wl,-soname,libu.so"], linked].concat();
+        let inputs = [t.path("unit.o")];
+        compile(&t, "unit.c", &library_unit(true), &flags);
+        assert!(!replaced(&link(&t, false, "libu.so", &linked, &inputs)));
+        let program = compile(&t, "main.c", main, &["-fPIE", "-O2"]);
+        let mut driver = Command::new(GCC);
+        driver.arg(program).arg(t.path("libu.so")).arg("-o").arg(t.path("prog"));
+        assert_success(&driver.output().unwrap());
+        assert_eq!(run(&t, "prog"), (Some(0), "18 22 1 31\n".to_owned()));
+        for edit in ["return 93;", "return 94;"] {
+            compile(&t, "unit.c", &library_unit(false).replace("return 93;", edit), &flags);
+            let log = link(&t, false, "libu.so", &linked, &inputs);
+            assert!(replaced(&log), "{linked:?}: {log}");
+            link(&t, false, "fresh", &linked, &inputs);
+            assert_loads_like(&t.path("libu.so"), &t.path("fresh"));
+            let ran = run(&t, "prog");
+            assert!(ran.1.starts_with("edited\nedited\n"), "{ran:?}: {log}");
+            // The same program with the full link's library.
+            std::fs::create_dir_all(t.path("full")).unwrap();
+            std::fs::copy(t.path("fresh"), t.path("full/libu.so")).unwrap();
+            let mut command = Command::new(QEMU);
+            command.args(["-L", SYSROOT, "-E"]).arg(format!("LD_LIBRARY_PATH={}", t.path("full").display()));
+            let out = command.arg(t.path("prog")).output().unwrap();
+            assert_eq!(ran, (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned()));
+        }
+    }
+}
+
+/// `_start` for a program without a C library: the global pointer a
+/// relaxing link addresses data from, then `main`, then `exit`.
+const START: &str = "\t.text\n\t.globl _start\n\t.type _start, @function\n_start:\n\t.option push\n\
+    \t.option norelax\n\tla gp, __global_pointer$\n\t.option pop\n\tcall main\n\tli a7, 93\n\tecall\n\
+    \t.size _start, .-_start\n";
+
+fn symbol(image: &Path, name: &str) -> u64 {
+    let table = readelf_stdout(&["-s", "-W"], image);
+    let line = table.lines().find(|line| line.split_whitespace().nth(7) == Some(name)).expect("no such symbol");
+    u64::from_str_radix(line.split_whitespace().nth(1).unwrap(), 16).unwrap()
+}
+
+/// A function that outgrows its place moves, and its old address, which
+/// another object holds and calls through, jumps to it: by a `jal` where
+/// that reaches, which changes no register, and farther through `t3`.
+#[test]
+fn a_moved_riscv64_function_leaves_a_jump_to_its_body() {
+    if !cross() {
+        return;
+    }
+    for (arch, far) in [("-march=rv64gc", false), ("-march=rv64g", false), ("-march=rv64gc", true)] {
+        let t = TestDir::new();
+        let flags = [arch, "-mabi=lp64d", "-O2", "-ffreestanding", "-fno-pic", "-ffunction-sections"];
+        // With four megabytes of data, the patch's code is out of a `jal`'s reach.
+        let (big, read) = if far { ("char big[4 << 20];\n", " + big[77]") } else { ("", "") };
+        let main = format!(
+            "typedef int (*fn)(int);\nint f(int), g(int);\nvolatile fn fp = f;\nvolatile fn gq = g;\n{big}\
+             int main(void) {{ return fp(4) + gq(5) + (fp == f){read}; }}\n"
+        );
+        let small = "int ga = 3;\nint f(int x) { return x + ga; }\nint g(int x) { return x * 2; }\n";
+        let large = "int ga = 3;\nint gb = 100;\nint f(int x) { if (x > 100) return x * ga + gb;\n\
+            if (x < -5) return x - gb * ga; return x + ga + gb / 50 + (x & 1) * gb; }\n\
+            int g(int x) { return x * 2; }\n";
+        let inputs = [compile(&t, "start.S", START, &flags), t.path("unit.o"), compile(&t, "main.c", &main, &flags)];
+        let link_flags = ["-nostdlib", "-static", "-Wl,--eh-frame-hdr"];
+        compile(&t, "unit.c", small, &flags);
+        assert!(!replaced(&link(&t, false, "out", &link_flags, &inputs)));
+        assert_eq!(run(&t, "out").0, Some(18));
+        let was = symbol(&t.path("out"), "f");
+        compile(&t, "unit.c", large, &flags);
+        // The pointer the other object holds is the function's still.
+        assert_eq!(relink(&t, false, &link_flags, &inputs).0, Some(20), "{arch} {far}");
+        let body = symbol(&t.path("out"), "f");
+        assert_ne!(body, was);
+        let jump = read_at_va(&t.path("out"), was, 8);
+        let words: Vec<u32> = jump.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect();
+        let distance = body.wrapping_sub(was) as i64;
+        if far {
+            // auipc t3, %pcrel_hi(body); jalr zero, %pcrel_lo(body)(t3)
+            assert!(distance >= 1 << 20);
+            let high = (distance + 0x800) >> 12;
+            let low = (distance - (high << 12)) as u32 & 0xfff;
+            assert_eq!(words, [0x0000_0e17 | (high as u32) << 12, 0x000e_0067 | low << 20]);
+        } else {
+            // jal zero, body
+            let offset = distance as u32;
+            let jal = 0x6f
+                | ((offset >> 20) & 1) << 31
+                | ((offset >> 1) & 0x3ff) << 21
+                | ((offset >> 11) & 1) << 20
+                | ((offset >> 12) & 0xff) << 12;
+            assert_eq!(words, [jal, 0]);
+        }
+    }
+}
+
+/// Data that grows moves, and the unchanged object that reads it is laid
+/// out again: its code as the compiler wrote it, which the image has
+/// relaxed.
+#[test]
+fn riscv64_data_that_grows_moves_with_the_code_that_reads_it() {
+    if !cross() {
+        return;
+    }
+    let main = "#include <stdio.h>\nextern int table[];\nextern int count;\nint sum(void);\n\
+        long first[4] = {5, 6, 7, 8};\n\
+        int main(void) {\n    int s = 0;\n    for (int i = 0; i < count; i++) s += table[i];\n\
+        printf(\"%d %d\\n\", s, sum() + (int)first[1] - 6);\n    return 0;\n}\n";
+    let first = "int table[4] = {1, 2, 3, 4};\nint count = 4;\nint sum(void) { return table[0] + table[3]; }\n";
+    let edited = "int table[40] = {1, 2, 3, 4, [39] = 100};\nint count = 40;\n\
+        int sum(void) { return table[0] + table[39]; }\n";
+    let t = TestDir::new();
+    let flags = ["-fno-pic", "-O2"];
+    let inputs = [compile(&t, "main.c", main, &flags), t.path("unit.o")];
+    compile(&t, "unit.c", first, &flags);
+    assert!(!replaced(&link(&t, false, "out", &["-static", "-Wl,--eh-frame-hdr"], &inputs)));
+    assert_eq!(run(&t, "out"), (Some(0), "10 5\n".to_owned()));
+    compile(&t, "unit.c", edited, &flags);
+    assert_eq!(relink(&t, false, &["-static", "-Wl,--eh-frame-hdr"], &inputs), (Some(0), "110 101\n".to_owned()));
+}
+
+/// Exceptions unwind through re-placed code: its new frame descriptions,
+/// whose ranges and advances RISC-V gives as pairs of labels, its landing
+/// pads and its tables.
+#[test]
+fn exceptions_unwind_through_re_placed_riscv64_code() {
+    if !cross() || !available(GXX) {
+        return;
+    }
+    let main = "#include <cstdio>\nint middle(int, int *);\nint depth(int x) { return x * 2; }\n\
+        int main(int argc, char **) {\n    int count = 0, sum = 0;\n    for (int i = 0; i < 6; i++) {\n\
+        try { sum += middle(i + argc - 1, &count); }\n\
+        catch (int e) { std::printf(\"caught %d\\n\", e); sum += 100; }\n\
+        catch (long e) { std::printf(\"long %ld\\n\", e); sum += 1000; }\n    }\n\
+        std::printf(\"%d %d\\n\", sum, count);\n    return 0;\n}\n";
+    let head = "int depth(int x);\nstruct Guard { int *p; ~Guard() { ++*p; } };\n";
+    let first = "int thrower(int x) { if (x > 2) throw x; return x; }\n\
+        int middle(int x, int *count) { Guard g{count}; return thrower(x) + depth(x); }\n";
+    // A new function that throws, and a handler that throws again.
+    let edited = "static int inner(int x) { if (x == 4) throw 44L; return x * 3; }\n\
+        int thrower(int x) { if (x > 4) throw x * 3; return x + inner(x); }\n\
+        int middle(int x, int *count) {\n    Guard g{count};\n\
+        try { return thrower(x) + depth(x); } catch (long e) { ++*count; throw e + 1; }\n}\n";
+    for (pic, shape) in [("-fno-pic", "-static"), ("-fPIE", "-pie")] {
+        let t = TestDir::new();
+        let flags = [pic, "-O2", "-g", "-ffunction-sections"];
+        let inputs = [compile(&t, "main.cc", main, &flags), t.path("unit.o")];
+        let link_flags = [shape, "-Wl,--eh-frame-hdr"];
+        compile(&t, "unit.cc", &format!("{head}{first}"), &flags);
+        assert!(!replaced(&link(&t, false, "out", &link_flags, &inputs)));
+        assert_eq!(run(&t, "out"), (Some(0), "caught 3\ncaught 4\ncaught 5\n309 6\n".to_owned()));
+        compile(&t, "unit.cc", &format!("{head}{edited}"), &flags);
+        let ran = relink(&t, false, &link_flags, &inputs);
+        assert_eq!(ran, (Some(0), "long 45\ncaught 15\n1136 7\n".to_owned()), "{shape}");
+    }
+}
+
+/// Where a patch cannot leave what a full link would, the link runs in
+/// full, and says why.
+#[test]
+fn what_a_riscv64_patch_cannot_match_links_in_full() {
+    if !cross() {
+        return;
+    }
+    // A GNU link exports `fa`, whose address another object loads, and
+    // relaxation decides the size of its code.
+    let t = TestDir::new();
+    let flags = ["-fPIE", "-O2"];
+    let library = compile(&t, "lib.c", LIBRARY, &["-fPIC", "-O2"]);
+    let mut shared = Command::new(GCC);
+    shared.args(["-shared", "-Wl,-soname,libt.so", "-o"]).arg(t.path("libt.so")).arg(library);
+    assert_success(&shared.output().unwrap());
+    let inputs = [compile(&t, "main.c", MAIN, &flags), t.path("unit.o"), t.path("libt.so")];
+    compile(&t, "unit.c", &unit(true), &flags);
+    link(&t, false, "out", &["-pie"], &inputs);
+    compile(&t, "unit.c", &unit(false), &flags);
+    let log = link(&t, false, "out", &["-pie"], &inputs);
+    assert!(!replaced(&log) && log.contains("whose size a link's relaxation decides"), "{log}");
+    link(&t, false, "fresh", &["-pie"], &inputs);
+    assert_eq!(run(&t, "out"), run(&t, "fresh"));
+    // A GNU link exports what code loads through the GOT, as code that
+    // may be in a shared library loads its own globals.
+    let t = TestDir::new();
+    let flags = ["-fPIC", "-O2"];
+    let main = "int twice(int);\nint main(void) { return twice(4); }\n";
+    let inputs = [compile(&t, "main.c", main, &flags), t.path("unit.o")];
+    let linked = ["-pie", "-Wl,--no-relax"];
+    compile(&t, "unit.c", "int a = 1;\nint twice(int x) { return 2 * x + a; }\n", &flags);
+    link(&t, false, "out", &linked, &inputs);
+    assert_eq!(run(&t, "out").0, Some(9));
+    // A new global that is loaded so would be exported.
+    compile(&t, "unit.c", "int a = 1;\nint b = 2;\nint twice(int x) { return 2 * x + a + b; }\n", &flags);
+    let log = link(&t, false, "out", &linked, &inputs);
+    assert!(!replaced(&log) && log.contains("a load of b through the GOT would export it"), "{log}");
+    assert_eq!(run(&t, "out").0, Some(11));
+    // And one that is loaded no longer may be exported no longer.
+    compile(&t, "unit.c", "int a = 1;\nint b = 2;\nint twice(int x) { return 2 * x + a; }\n", &flags);
+    let log = link(&t, false, "out", &linked, &inputs);
+    assert!(!replaced(&log) && log.contains("export of b may have been for a load through the GOT"), "{log}");
+    assert_eq!(run(&t, "out").0, Some(9));
+}

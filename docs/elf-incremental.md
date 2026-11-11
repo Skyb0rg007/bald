@@ -23,9 +23,9 @@ records of debug sections are most of a debug build's relocations (5 GB of
 an 8 GB cache for a 6 GB Clang), and an edit that changes only those is
 re-placed or links in full.
 
-The re-placing patch is made of x86-64 and AArch64 images
-([AArch64](#aarch64) below says what differs there); a link for any other
-machine runs in full.
+The re-placing patch is made of x86-64, AArch64 and 64-bit RISC-V images
+([AArch64](#aarch64) and [RISC-V](#risc-v) below say what differs
+there); a link for any other machine runs in full.
 
 A relink tries the in-place patch first. When that declines, it tries the
 re-placing patch. When both decline, it links in full, which lays out a fresh
@@ -508,6 +508,95 @@ relocation arithmetic. What differs:
 * GCC's AArch64 driver asks for `.eh_frame_hdr` only in a dynamic link. A
   static image without one has no unwind search table to rebuild and links
   in full; `-Wl,--eh-frame-hdr` gives it one.
+
+## RISC-V
+
+A 64-bit RISC-V image is patched as an x86-64 one is. A full link relaxes
+(a `call` becomes a `jal`, an address a `gp`-relative one, and the bytes
+saved are deleted); a patch relaxes nothing. The code as the compiler
+wrote it is correct wherever it is, so what differs is layout, with the
+exceptions below. What else differs:
+
+* **Alignment padding.** Where code asks for an alignment the assembler
+  writes as many `nop`s as it can ever take, with an `R_RISCV_ALIGN`
+  relocation, and every link, relaxing or not, deletes the ones that prove
+  too many. How many stay depends only on where the padding is in its
+  section, which is placed as the section's own alignment asks. So a
+  patch lays such an object out from a copy that is as a link leaves it:
+  the padding cut down and written anew, what follows moved up, and the
+  section's symbols, relocations and the addends that name places in it
+  following. Padding that needs no trimming is checked where it is
+  applied. Padding wider than its section's alignment, a relocation
+  inside padding that goes, and padding in an object with compact
+  relocation tables link in full.
+* **Paired relocations.** A low part (`PCREL_LO12`) names the instruction
+  of its high part, whose value it takes: a section's high parts are
+  computed first. A distance between two labels is one label set or added
+  to a field and the other subtracted (`ADD`, `SUB`, `SET`, and their
+  ULEB128 forms): frame descriptions give ranges and advances so, and
+  exception tables and debug sections their offsets. `.eh_frame` records
+  keep every relocation of a field, in order.
+* **A moved function** leaves at its old address a `jal` to its body,
+  which changes no register; farther than one megabyte, `auipc t3` and
+  `jalr`, as a procedure linkage entry jumps. Only code compiled with the
+  function may expect it to leave `t3` alone, so the moved function's own
+  object calls and jumps to the body itself; everything else, and every
+  pointer, keeps the old address. A function with less than eight bytes
+  of room links in full.
+* **A call to an import** goes through the image's own procedure linkage
+  entry where it has one (its slot is bound on the first call, by where
+  the entry is in the table, so no stub may jump through it), and
+  otherwise through a stub of the patch's that jumps through a slot the
+  loader fills at once. RISC-V has no relocation type of its own for a
+  GOT slot (`R_RISCV_64` fills one): an image's slot is one in `.got`.
+* **Thread-locals.** The thread pointer is the template's start.
+  Local-exec accesses are applied. No link relaxes an initial-exec access:
+  the image's own variable has a slot too, which holds its offset, and a
+  shared library's one the loader fills (`R_RISCV_TLS_TPREL64`). The
+  general-dynamic form and descriptors link in full, and with them
+  position-independent code (`-fPIC`) that has thread-local data.
+* **Direct references to an import** (an `auipc` or `lui` pair that is not
+  a GOT load, a branch or `jal`) link in full, as do a PC-relative
+  reference to a weak name nothing defines and `PLT32`, `GOT32_PCREL`
+  and compressed `lui` relocations.
+* **Sizes of exported functions.** A function's size is its code's, and a
+  link's relaxation shortens code by what its own layout decides. The
+  loader sees the size of a function the image exports: a changed object
+  that defines one with something in it to relax links in full, unless
+  the link relaxes nothing (`--no-relax`) or the object was compiled to
+  leave it nothing (`-mno-relax`).
+* **Exports that follow the GOT.** GNU ld's RISC-V links export, from an
+  executable the loader binds, every definition that live code loads
+  through the GOT: `main`, a function whose address another object
+  takes, a variable position-independent code reads. bald as `ld` does
+  too (as `ld.lld` it does not). So what the image exports follows what
+  its objects load: a load of a definition the image does not export
+  links in full, and so does a patch after which an export may stand for
+  nothing. An export stands while a changed object loads it, or no
+  changed object named it before, or a shared library uses it, or an
+  unchanged object loads it from a section the image has: the unchanged
+  objects that name it are read to tell. A new definition is exported
+  only so.
+* **Attributes and flags.** A link merges `.riscv.attributes` from every
+  object. Where each changed object's alone give the image's, they are
+  the image's still; otherwise those of every object the link has are
+  merged as the link merges them, and must be the image's. A changed
+  object's header flags (compressed code, the floating-point calling
+  convention) must be the image's.
+* **Unchanged objects laid out again** (for moved data, or a new
+  thread-local template) are laid out as the compiler wrote them, which
+  the image has relaxed: a function that no longer fits moves, with a
+  jump. Where the image has such an object's section as its link relaxed
+  it and the patch would only add to the object, or write a section
+  whose place is its meaning where it is, the link runs in full.
+* Images marked for landing pads or a shadow stack
+  (`GNU_PROPERTY_RISCV_FEATURE_1_AND`), symbols of a variant calling
+  convention, and indirect functions link in full.
+* GCC's RISC-V driver asks for `.eh_frame_hdr` only in a dynamic link, as
+  its AArch64 one does: a static image links in full without
+  `-Wl,--eh-frame-hdr`.
+* The bounds a RISC-V link defines (`__DATA_BEGIN__`, `__SDATA_BEGIN__`,
+  `__BSS_END__`) are treated as `_edata` and `_end` are.
 
 ## What a patch reads
 
