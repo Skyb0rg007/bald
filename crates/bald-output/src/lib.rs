@@ -695,7 +695,9 @@ fn write_inner(
         bald_output_build::symbol_metadata::record_slots(cache, files, &layout.symbols.symtab);
         // And under `--icf`, what was folded into what, which the image
         // does not show: a re-placing patch must leave those bytes be.
-        if let Some(path) = cache.read().cache_path() {
+        if bald_input_cache_state::incremental_enabled(cache.read())
+            && let Some(path) = cache.read().cache_path()
+        {
             let sections = &layout.sections;
             let unfolded = sections.icf_folded.is_empty();
             let (held, symbols) = if unfolded {
