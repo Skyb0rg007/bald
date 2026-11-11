@@ -1,0 +1,253 @@
+{
+  "status": "Frozen original25 selection; root fixes still required",
+  "count": 25,
+  "selection_source": "223b8073f40013f68dfb50854dcf211f314755b2",
+  "fixed_baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "findings": [
+    {
+      "id": "audit40_arch::gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data",
+      "suite": "audit40_arch",
+      "methods": [
+        "gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_arch::gnu_insert_of_an_empty_writable_section_does_not_make_code_writable",
+      "suite": "audit40_arch",
+      "methods": [
+        "gnu_insert_of_an_empty_writable_section_does_not_make_code_writable"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_gnures::gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand",
+      "suite": "audit40_gnures",
+      "methods": [
+        "gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_gnures::gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference",
+      "suite": "audit40_gnures",
+      "methods": [
+        "gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_gnures::gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition",
+      "suite": "audit40_gnures",
+      "methods": [
+        "gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_gnures::gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand",
+      "suite": "audit40_gnures",
+      "methods": [
+        "gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_gnures::gnu_static_empty_insert_section_with_an_align_after_rodata_settles",
+      "suite": "audit40_gnures",
+      "methods": [
+        "gnu_static_empty_insert_section_with_an_align_after_rodata_settles"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_lldres::lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library",
+      "suite": "audit40_lldres",
+      "methods": [
+        "lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_lldres::lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper",
+      "suite": "audit40_lldres",
+      "methods": [
+        "lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_lldres::lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library",
+      "suite": "audit40_lldres",
+      "methods": [
+        "lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_lldres::lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic",
+      "suite": "audit40_lldres",
+      "methods": [
+        "lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_nonelf::lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share",
+      "suite": "audit40_nonelf",
+      "methods": [
+        "lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_projects::gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default",
+      "suite": "audit40_projects",
+      "methods": [
+        "gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit40_projects::gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing",
+      "suite": "audit40_projects",
+      "methods": [
+        "gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_empty::gnu_empty_relro_insert_section_with_a_leading_align_links",
+      "suite": "audit41_empty",
+      "methods": [
+        "gnu_empty_relro_insert_section_with_a_leading_align_links"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_empty::gnu_orphan_joins_the_insert_section_of_its_own_name",
+      "suite": "audit41_empty",
+      "methods": [
+        "gnu_orphan_joins_the_insert_section_of_its_own_name"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_empty::gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check",
+      "suite": "audit41_empty",
+      "methods": [
+        "gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_gnures::gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition",
+      "suite": "audit41_gnures",
+      "methods": [
+        "gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_gnures::gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library",
+      "suite": "audit41_gnures",
+      "methods": [
+        "gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_gnures::gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines",
+      "suite": "audit41_gnures",
+      "methods": [
+        "gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_gnures::gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition",
+      "suite": "audit41_gnures",
+      "methods": [
+        "gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_gnures::gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member",
+      "suite": "audit41_gnures",
+      "methods": [
+        "gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_lldlink::lld_link_guard_cf_aligns_address_taken_delay_load_thunks",
+      "suite": "audit41_lldlink",
+      "methods": [
+        "lld_link_guard_cf_aligns_address_taken_delay_load_thunks"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_lldlink::lld_link_pdb_module_names_resolve_parent_directory_components",
+      "suite": "audit41_lldlink",
+      "methods": [
+        "lld_link_pdb_module_names_resolve_parent_directory_components"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    },
+    {
+      "id": "audit41_lldlink::lld_link_lto_pdb_modules_are_the_lto_objects_lld_names",
+      "suite": "audit41_lldlink",
+      "methods": [
+        "lld_link_lto_pdb_modules_are_the_lto_objects_lld_names"
+      ],
+      "verification_kind": "exact_rust_test_method",
+      "confirmation": "Confirmed product failure at223 with genuine reference prerequisite; GCC13 selected for the declared hidden-COMMON case."
+    }
+  ],
+  "required_primary_method_count": 25,
+  "duplicate_witnesses": [],
+  "not_claimed_repaired": [
+    {
+      "suite": "audit40_replace",
+      "method": "gnu_patch_exports_a_function_that_was_hidden",
+      "reason": "Already passing at223; preservation only."
+    },
+    {
+      "suite": "audit41_replace",
+      "method": "patch_follows_the_archive_member_load_order_an_edit_changes",
+      "reason": "Already passing at223; preservation only."
+    },
+    {
+      "suite": "audit41_replace",
+      "method": "lld_icf_patch_repoints_a_table_at_a_changed_function_others_were_folded_into",
+      "reason": "Already passing at223; preservation only."
+    }
+  ],
+  "canonical_method_policy": "Every original exact method and its unchanged full-suite/inline fixture bytes remain required. Genuine SDK/path adapters only; no skip or alternative variant credit."
+}

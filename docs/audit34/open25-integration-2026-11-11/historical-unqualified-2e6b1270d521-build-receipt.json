@@ -1,0 +1,6 @@
+{
+  "candidate_build_status": "not-built",
+  "baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "qualified_source_commit": null,
+  "status": "Any previous candidate-build attempt shares an invalidated baseline context; new clean-baseline prepare/build/capture required. Raw attempted logs retained in rejected-baseline-cache-contamination."
+}

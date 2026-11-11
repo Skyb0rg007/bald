@@ -1,0 +1,111 @@
+{
+  "status": "rejected unmeasured cache geometry; no counter or candidate acceptance",
+  "recorded_utc": "2026-11-11T17:46:55.283520+00:00",
+  "fixed_baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "baseline_binary_sha256": "5b3ff7edc661beee48a188267e5324b2330e483b36aa6eede8f0cb9635120bfe",
+  "original_preflight": "/dev/shm/open25-cache-fixture-preflight-b2-clean",
+  "observed_baseline_exit_status": -11,
+  "observed_wrong_data_delta": 57344,
+  "root_diagnosis": "The buggy first data section uses a noncongruent LOAD file offset/vaddr, so Linux rejects execution with SIGSEGV before the intended wrong-address exit1. The wrong data address still reproduces the selected bug; this attempt does not satisfy the strict runtime0/1 cache proof.",
+  "allowed_fixture_correction": "Append exactly .p2align12 after _start size inside.text. This pads only the new unmeasured witness text to one page so the old wrong data LOAD becomes congruent, while GNU correct data remains _start+0x1000 and baseline data remains wrong. Keep strict runtime0/1 and all45 measured contracts unchanged.",
+  "all_original_files_retained": true,
+  "manifest": [
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/cache-upgrade-fixture.json",
+      "snapshot": "cache-upgrade-fixture-before-padding.json",
+      "kind": "file",
+      "sha256": "94300bed6c0a873cdeb29df1f5d870162b22931c7ef8ba54c904212723c0b5ca",
+      "bytes": 2002
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/cross_version_cache.py",
+      "snapshot": "cross_version_cache.py",
+      "kind": "file",
+      "sha256": "c13978300f6e41f2dffe3c7b1d002c7f085dbd433e2a68ca35ded8a00d96387b",
+      "bytes": 11379
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/baseline-fresh-wrong.log",
+      "snapshot": "raw-failed-preflight/baseline-fresh-wrong.log",
+      "kind": "file",
+      "sha256": "e0a453e4d6e7eda02a7f8a7c147e7b9ccdd890fb00100c3dc98fddde34989c00",
+      "bytes": 907
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/image",
+      "snapshot": "raw-failed-preflight/image",
+      "kind": "file",
+      "sha256": "f4c4559cff5b3b668c28a4f22f20f1a0fd7c91a040b1f975566456c6841a02ce",
+      "bytes": 8976
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/images/baseline-fresh-wrong",
+      "snapshot": "raw-failed-preflight/images/baseline-fresh-wrong",
+      "kind": "file",
+      "sha256": "f4c4559cff5b3b668c28a4f22f20f1a0fd7c91a040b1f975566456c6841a02ce",
+      "bytes": 8976
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/insert.ld",
+      "snapshot": "raw-failed-preflight/insert.ld",
+      "kind": "file",
+      "sha256": "6f315c1a28da4d3b94076ad5cd7dd1994c8c28b434fe1c85b1c01ece5f0392c7",
+      "bytes": 72
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/ld",
+      "snapshot": "raw-failed-preflight/ld",
+      "kind": "symlink",
+      "target": "/dev/shm/open25-baseline-b2a585-clean-optimized-bald"
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/phases.json",
+      "snapshot": "raw-failed-preflight/phases.json",
+      "kind": "file",
+      "sha256": "8154a058ba4ee0a992f410573dc169f18340790b26cdc075a138dd49a02f41a7",
+      "bytes": 2322
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/reference",
+      "snapshot": "raw-failed-preflight/reference",
+      "kind": "file",
+      "sha256": "a5bfed3eeadf02331e7631d3a1eac37e521c62e207bd03488a054273b16377c2",
+      "bytes": 8936
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/reference-link.log",
+      "snapshot": "raw-failed-preflight/reference-link.log",
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/reference-readelf.log",
+      "snapshot": "raw-failed-preflight/reference-readelf.log",
+      "kind": "file",
+      "sha256": "dabeb146d802c62cee39df395a2ae36d0e0a82d270d65937266314c6a2f3d554",
+      "bytes": 3837
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/start.o",
+      "snapshot": "raw-failed-preflight/start.o",
+      "kind": "file",
+      "sha256": "63754d0a52cbaac5289e6afa8ca077e9883e62774f9f8596d79ecd33d22db66d",
+      "bytes": 1016
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2-clean/start.s",
+      "snapshot": "raw-failed-preflight/start.s",
+      "kind": "file",
+      "sha256": "ffebd4b633278eec7abcc61cf4d5379d2c171ef6f60bc66e5db71bdb9584a792",
+      "bytes": 531
+    },
+    {
+      "original_path": "/tmp/open25-cache-fixture-preflight-b2-clean.log",
+      "snapshot": "raw-failed-preflight-parent.log",
+      "kind": "file",
+      "sha256": "8895266d556531ead85f88edf726c618e78bab45ddd6a63e2c667373c4c6c3ff",
+      "bytes": 412
+    }
+  ]
+}

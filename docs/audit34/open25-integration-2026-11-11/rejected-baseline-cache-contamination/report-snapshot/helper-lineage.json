@@ -1,0 +1,194 @@
+{
+  "status": "Preparation only; parent report immutable",
+  "parent_report": "/workspace/bald/docs/audit34/open35-2026-11-11",
+  "parent_plan_sha256": "264059e575fa44c4193d60629ff523f7437dc817c3de82951e9b7cd6473d351e",
+  "helpers": [
+    {
+      "name": "archive-performance-attempt.py",
+      "parent_sha256": "6c55c7cea931c7344b87eb2fa66a5bcb9528f4c57725f830485b5a1b60482022",
+      "ported_sha256": "fb1f07e85f1b406ff952138f6d771baa4e1323829ab0cb10b15845fb30763783",
+      "changed": true
+    },
+    {
+      "name": "baseline-tagged-supplemental-preflight.py",
+      "parent_sha256": "f19912bd49961e7dc6e35790f9dcff0d374ec5481d300dba8cc78b10ab5389bd",
+      "ported_sha256": "a0884778626243b6ffbc7c249d6c1b2e0d18ee8d58b84895caf5154550b3420f",
+      "changed": true
+    },
+    {
+      "name": "bind-baseline-build.py",
+      "parent_sha256": "ee71d36e36693a11793818b9d94883bf2d1856a0607b6cf017676367c3012bb7",
+      "ported_sha256": "866f50af3e410b797ecd69d76d0591eb8b5d223a6ca20fc0f3280ec1927551a8",
+      "changed": true
+    },
+    {
+      "name": "bounded-run.py",
+      "parent_sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "ported_sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "changed": false
+    },
+    {
+      "name": "capture-candidate-build.py",
+      "parent_sha256": "317f6e75fedf8f99df03226140f15e084c3d3efdca5216be31b92867ac9277f0",
+      "ported_sha256": "317f6e75fedf8f99df03226140f15e084c3d3efdca5216be31b92867ac9277f0",
+      "changed": false
+    },
+    {
+      "name": "common-archive-fixture.py",
+      "parent_sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "ported_sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "changed": false
+    },
+    {
+      "name": "common-archive-prepare.py",
+      "parent_sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "ported_sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "changed": false
+    },
+    {
+      "name": "common-link-wrapper.py",
+      "parent_sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "ported_sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "changed": false
+    },
+    {
+      "name": "cross_version_cache.py",
+      "parent_sha256": "bb9e7ab4fb20413ef0acc5eacee1bf6690bd9b0dfbf826195fcdcf94f74085a4",
+      "ported_sha256": "c13978300f6e41f2dffe3c7b1d002c7f085dbd433e2a68ca35ded8a00d96387b",
+      "changed": true
+    },
+    {
+      "name": "elf_oracles.py",
+      "parent_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "ported_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "changed": false
+    },
+    {
+      "name": "freeze-performance-plan.py",
+      "parent_sha256": "13f4d0afb6c0e8b3df4b8682420356630eb4040cdc4f1324c93adc6365beb7fc",
+      "ported_sha256": "860040929ee38b07982bdad76ad6697957a6e4cd66c66b36b3ec6c28884bf323",
+      "changed": true
+    },
+    {
+      "name": "group-functional-results.py",
+      "parent_sha256": "c4befa0da31477334265e5e8918cc61c56a2ed6f76b8213dadfd65a587ca9975",
+      "ported_sha256": "3eed2fac8911948954ba50f57941a1e0f950979fd86eee5d7ad6a8635fc585e2",
+      "changed": true
+    },
+    {
+      "name": "incremental-fixture.py",
+      "parent_sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "ported_sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "changed": false
+    },
+    {
+      "name": "loong_got_oracle.py",
+      "parent_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "ported_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "changed": false
+    },
+    {
+      "name": "lto_oracle.py",
+      "parent_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "ported_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "changed": false
+    },
+    {
+      "name": "macho_oracles.py",
+      "parent_sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "ported_sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "changed": false
+    },
+    {
+      "name": "measure-common-archive.py",
+      "parent_sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "ported_sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "changed": false
+    },
+    {
+      "name": "measure-incremental.py",
+      "parent_sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "ported_sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "changed": false
+    },
+    {
+      "name": "measure.py",
+      "parent_sha256": "bc1edae641f5cb1e077b69f28c91e52d618cf8524d96c9a4c6fff2a29e2ed88f",
+      "ported_sha256": "35cc1ea6e645d6e5cfe46839f22d37dafc6c57ad9d2f112ae590c9021a6d70ee",
+      "changed": true
+    },
+    {
+      "name": "preflight-common-archive.py",
+      "parent_sha256": "9c2ea55af2e13cc840fcfefc504df9d8b8bd5b2cb57224c430c2668639190238",
+      "ported_sha256": "7eecd3fcd05cdb328c2b7253d402a8bcaed2e75872b8a9110190001e58e7fa45",
+      "changed": true
+    },
+    {
+      "name": "preflight-incremental.py",
+      "parent_sha256": "0c4b4cf432cbe1cc7da402aed2aeb3da54fe25af7a8da35d0bda08be406b4ae4",
+      "ported_sha256": "914c357f279f67754f0f55c0d96cacc4ded6f293b70332a1f2d7aa569fa2ca60",
+      "changed": true
+    },
+    {
+      "name": "prepare-candidate-build.py",
+      "parent_sha256": "304986e407b75f4027031a3a7f21556f80a0a350332bec28d45273a97b68bfe0",
+      "ported_sha256": "304986e407b75f4027031a3a7f21556f80a0a350332bec28d45273a97b68bfe0",
+      "changed": false
+    },
+    {
+      "name": "refresh-performance-plan.py",
+      "parent_sha256": "9f393fc81875eed89533daaaf993431723b1971ec6238b3c30a6c811706f896f",
+      "ported_sha256": "9f393fc81875eed89533daaaf993431723b1971ec6238b3c30a6c811706f896f",
+      "changed": false
+    },
+    {
+      "name": "restore-historical-cli.py",
+      "parent_sha256": "0b63a2a5483a89f9801ea68cdf978c2ecd2529f452149c65918b643b30fbe2ff",
+      "ported_sha256": "0fcd8117245e3fbcdbc5a1c385aeda77d27cb995b54deed92969098935c8fd86",
+      "changed": true
+    },
+    {
+      "name": "run-extra-archive.py",
+      "parent_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "ported_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "changed": false
+    },
+    {
+      "name": "run-loong-got.py",
+      "parent_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "ported_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "changed": false
+    },
+    {
+      "name": "run-packet.py",
+      "parent_sha256": "4affe433b3390ba131a27efeac1b70b7d84db50afcfb100c8c1a1f2399332a98",
+      "ported_sha256": "4affe433b3390ba131a27efeac1b70b7d84db50afcfb100c8c1a1f2399332a98",
+      "changed": false
+    },
+    {
+      "name": "run-performance-qualification.py",
+      "parent_sha256": "750182ad337df51fc4fb40d52c3dfa3a28542a556143311f9ac59484f759e13b",
+      "ported_sha256": "8d1bb5bb2297e19557b83be52b95fee5bd329b6d486149f4c23f700735d2106f",
+      "changed": true
+    },
+    {
+      "name": "run-selected.py",
+      "parent_sha256": "203514aa6043fd6fa4c860596a04ab92bd766c901514a412fce202b70f566021",
+      "ported_sha256": "6db01b0f44e94669db2293bbf39859f969ebdc2c91c81f5c721ad4c412027fc7",
+      "changed": true
+    },
+    {
+      "name": "verify-publication.py",
+      "parent_sha256": "d3aa47476f63f23a704ce7509e484f79073ec626327ffa687b5a320b56a9ac37",
+      "ported_sha256": "d3aa47476f63f23a704ce7509e484f79073ec626327ffa687b5a320b56a9ac37",
+      "changed": false
+    }
+  ],
+  "contract": "Inherited45 kernels, fixtures, measured clientargv and reference/oracle contracts unchanged. New selected25 count/gates, task namespace and task-start b2 baseline. Cross-version proof is a new unmeasured selected25 fixture, not a measured workload replacement.",
+  "documented_protocol_adaptations": [
+    "Namespace and fixed task-start b2 baseline identity; count gates25 selected/115preservation/140total.",
+    "Mixed original harness per-file commits34cbab+10at223; exact original full-suite hashes and original assertions unchanged.",
+    "New unmeasured selected empty-label-before-data cache-upgrade witness; all45 measured kernels/input/argv/oracles unchanged.",
+    "Raw pipeline root moves from/tmp to/dev/shm only; measured clientargv/cwd unchanged. Baseline cache-proof raw archival searches both tmp locations."
+  ]
+}

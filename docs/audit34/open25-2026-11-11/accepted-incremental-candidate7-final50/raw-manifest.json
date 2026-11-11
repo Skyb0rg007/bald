@@ -1,0 +1,1317 @@
+{
+  "source_root": "/dev/shm/open25-incremental-candidate7-final50",
+  "recorded_utc": "2026-11-11T19:20:20.641513+00:00",
+  "files": {
+    "attempt/pair0-baseline/changed-after.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/changed-before.o": {
+      "kind": "file",
+      "sha256": "1adcfe65ed8d0a88f92d389108660f40dbb68fb5549a01320224fb3e6d259ae4",
+      "size": 1088,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/changed.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/fresh-warmup-no-collection.cg": {
+      "kind": "file",
+      "sha256": "98db1e856f53b3d51482c064e162339209ead6b4e2c8c18b8297f7c9ac58eac7",
+      "size": 1174,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/fresh-warmup-runtime.stdout": {
+      "kind": "file",
+      "sha256": "55e21832ae8f17c68d729e0922a4e0189bd80c0079a3d11d71fcd0da280f6da0",
+      "size": 22,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/fresh-warmup.stderr": {
+      "kind": "file",
+      "sha256": "2d166387f771222f607feffe2a5645e502a3d120952aa0d163ef12d8db30d4c9",
+      "size": 2341,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/fresh-warmup.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/gnu-reference": {
+      "kind": "file",
+      "sha256": "26d7eb24b55c15f147a5d0a47b9a796138b5155e20332a396fa424ecf706322c",
+      "size": 86592,
+      "mode": "0o700"
+    },
+    "attempt/pair0-baseline/gnu-reference-link.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/gnu-reference-link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/gnu-reference-runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/instructions.cg": {
+      "kind": "file",
+      "sha256": "60fae631dd115582b9e1c1fc53cb7622e1c8779efb173ef8e442bdcb8702684d",
+      "size": 451595,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/link.stderr": {
+      "kind": "file",
+      "sha256": "7a5b718dcd04dbcf6eedfd2f4ce1c737a4b0491ee4f3d1103269a8d873500eff",
+      "size": 1963,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/main.o": {
+      "kind": "file",
+      "sha256": "0cd1d01d99b5e96615ec8df7631a29e8dc40d61bb96a22f6c3fc89fe0def25bb",
+      "size": 1544,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/metadata.o": {
+      "kind": "file",
+      "sha256": "23e2159330f3900a7dc28adcc749c31fe0541850f17b8016c2fa2a0cf71663ef",
+      "size": 89504,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/oracle-proof.json": {
+      "kind": "file",
+      "sha256": "8d14746ea647bc8e756787a7a55c5872196a1de25e92f39915c07685771206ae",
+      "size": 89596,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/out": {
+      "kind": "file",
+      "sha256": "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e",
+      "size": 4680744,
+      "mode": "0o700"
+    },
+    "attempt/pair0-baseline/out.bald-cache": {
+      "kind": "file",
+      "sha256": "7f55a71f6bb57a8581d6f9282f6848db94e16e7ade4c83b16270c01937e3211b",
+      "size": 72136,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/out.bald-cache.build-id": {
+      "kind": "file",
+      "sha256": "17c0c0d47dd993b0dd0178bb964d8b4ee142c7adcbd3099ea2ed5e04236ed2df",
+      "size": 656,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/out.bald-cache.elf-archives-reuse": {
+      "kind": "file",
+      "sha256": "94009ae5f28656573c6ee13185e6d1df856b6306c660aa261fb802123b53d01f",
+      "size": 6164,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/out.bald-cache.elf-churn": {
+      "kind": "file",
+      "sha256": "d387dde5599b50940ce3e15f853aa55b6479a85704d964f13f8cd45a07b672c3",
+      "size": 16,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/out.bald-cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "39031abb389cde203edb644a3ee74cc6f7779c405ea24fad319da6f9d98c07dc",
+      "size": 4770,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/out.bald-cache.elf-replace": {
+      "kind": "file",
+      "sha256": "881b42d04ae1a0065835bb5dd9a6045237a145ec218fdb5944761cd2c82090b7",
+      "size": 1032,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/prepared.json": {
+      "kind": "file",
+      "sha256": "d39e9e87e8ac46f9749e85ecfd2f73589a4106021e91a6910feed5c16e94df43",
+      "size": 3939,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/runtime.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair0-baseline/runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/changed-after.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/changed-before.o": {
+      "kind": "file",
+      "sha256": "1adcfe65ed8d0a88f92d389108660f40dbb68fb5549a01320224fb3e6d259ae4",
+      "size": 1088,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/changed.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/fresh-warmup-no-collection.cg": {
+      "kind": "file",
+      "sha256": "7139c05ff84aa60c6b0ea95eb6823ace165fb51a3441abde3c3107a097d9e782",
+      "size": 1163,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/fresh-warmup-runtime.stdout": {
+      "kind": "file",
+      "sha256": "55e21832ae8f17c68d729e0922a4e0189bd80c0079a3d11d71fcd0da280f6da0",
+      "size": 22,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/fresh-warmup.stderr": {
+      "kind": "file",
+      "sha256": "295e859fd5c06028e7f55a3369b7d81cd3394b7ec7edccdb43106e0228e5499e",
+      "size": 2330,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/fresh-warmup.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/gnu-reference": {
+      "kind": "file",
+      "sha256": "26d7eb24b55c15f147a5d0a47b9a796138b5155e20332a396fa424ecf706322c",
+      "size": 86592,
+      "mode": "0o700"
+    },
+    "attempt/pair0-candidate/gnu-reference-link.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/gnu-reference-link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/gnu-reference-runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/instructions.cg": {
+      "kind": "file",
+      "sha256": "22b2e6db2a125c5992baa2bc35deb43bcb7bfd2ca2611a04d9f05efee7222837",
+      "size": 460298,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/link.stderr": {
+      "kind": "file",
+      "sha256": "fb5a5fdcda55226a21d8e503f284e5e5037fd56663cae1d722aab3447cc6e101",
+      "size": 1952,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/main.o": {
+      "kind": "file",
+      "sha256": "0cd1d01d99b5e96615ec8df7631a29e8dc40d61bb96a22f6c3fc89fe0def25bb",
+      "size": 1544,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/metadata.o": {
+      "kind": "file",
+      "sha256": "23e2159330f3900a7dc28adcc749c31fe0541850f17b8016c2fa2a0cf71663ef",
+      "size": 89504,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/oracle-proof.json": {
+      "kind": "file",
+      "sha256": "eb9d102633a727c35bf3497f2ae678e1e5c3a5b46d4f1e5d87740a090d6316fa",
+      "size": 89596,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/out": {
+      "kind": "file",
+      "sha256": "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e",
+      "size": 4680744,
+      "mode": "0o700"
+    },
+    "attempt/pair0-candidate/out.bald-cache": {
+      "kind": "file",
+      "sha256": "8aebaf3dba0783874bf8a0e546a07658eacbac48956b4ac3cfa16a28eba96e20",
+      "size": 72136,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/out.bald-cache.build-id": {
+      "kind": "file",
+      "sha256": "17c0c0d47dd993b0dd0178bb964d8b4ee142c7adcbd3099ea2ed5e04236ed2df",
+      "size": 656,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/out.bald-cache.elf-archives-reuse": {
+      "kind": "file",
+      "sha256": "01b41e4e9f85fa2a89879b4c7af519a71cf099192660a5bb9aa77e6cb2cbb9c5",
+      "size": 6164,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/out.bald-cache.elf-churn": {
+      "kind": "file",
+      "sha256": "4c279eb713b4ede0f51fd0037c16f23c9dbbf1f24c48730fda3b7a5a05f68f4b",
+      "size": 16,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/out.bald-cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "b0321aa21c3ba9ccf69e994e1b65553c2becbe33d8c9e53e1e47b5b37c6938e2",
+      "size": 4770,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/out.bald-cache.elf-replace": {
+      "kind": "file",
+      "sha256": "515afd2b47889a0bafa826eee5cfe9a981aaa28a68feff86a4a411dc518a3305",
+      "size": 1032,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/prepared.json": {
+      "kind": "file",
+      "sha256": "3d5cf5526797af908b17176376872adfb6bba5bda25f4c29fceb46f2510a1dda",
+      "size": 3920,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/runtime.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair0-candidate/runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/changed-after.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/changed-before.o": {
+      "kind": "file",
+      "sha256": "1adcfe65ed8d0a88f92d389108660f40dbb68fb5549a01320224fb3e6d259ae4",
+      "size": 1088,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/changed.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/fresh-warmup-no-collection.cg": {
+      "kind": "file",
+      "sha256": "ee972ebcacabf1b5caf54c0bb59f98c9c7aae81eb23359f51d1de40a37a19b9d",
+      "size": 1174,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/fresh-warmup-runtime.stdout": {
+      "kind": "file",
+      "sha256": "55e21832ae8f17c68d729e0922a4e0189bd80c0079a3d11d71fcd0da280f6da0",
+      "size": 22,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/fresh-warmup.stderr": {
+      "kind": "file",
+      "sha256": "148c4f2d1c177b98c63e5b7da464a1f5824aef5db14efcdc1c383f36dde6b4fb",
+      "size": 2341,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/fresh-warmup.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/gnu-reference": {
+      "kind": "file",
+      "sha256": "26d7eb24b55c15f147a5d0a47b9a796138b5155e20332a396fa424ecf706322c",
+      "size": 86592,
+      "mode": "0o700"
+    },
+    "attempt/pair1-baseline/gnu-reference-link.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/gnu-reference-link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/gnu-reference-runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/instructions.cg": {
+      "kind": "file",
+      "sha256": "d1b76c5cdcdb1e573e02b2465863b5647ef746ae4a0fc037b116aaca61801185",
+      "size": 451317,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/link.stderr": {
+      "kind": "file",
+      "sha256": "13b348c2fec77a7b1afc4b4d631d29ea015effbd7ab5c2952cd249ba34dfdfa5",
+      "size": 1963,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/main.o": {
+      "kind": "file",
+      "sha256": "0cd1d01d99b5e96615ec8df7631a29e8dc40d61bb96a22f6c3fc89fe0def25bb",
+      "size": 1544,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/metadata.o": {
+      "kind": "file",
+      "sha256": "23e2159330f3900a7dc28adcc749c31fe0541850f17b8016c2fa2a0cf71663ef",
+      "size": 89504,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/oracle-proof.json": {
+      "kind": "file",
+      "sha256": "1fbbf5bdb010466a6d6219d06bf510aebaac5c1eaef51e7d975fb24f93a68d6f",
+      "size": 89596,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/out": {
+      "kind": "file",
+      "sha256": "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e",
+      "size": 4680744,
+      "mode": "0o700"
+    },
+    "attempt/pair1-baseline/out.bald-cache": {
+      "kind": "file",
+      "sha256": "a242e6105b4cc235d5e0de6af08eaface902c4bcf4afb9fe63c97579ef9646db",
+      "size": 72136,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/out.bald-cache.build-id": {
+      "kind": "file",
+      "sha256": "17c0c0d47dd993b0dd0178bb964d8b4ee142c7adcbd3099ea2ed5e04236ed2df",
+      "size": 656,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/out.bald-cache.elf-archives-reuse": {
+      "kind": "file",
+      "sha256": "a583a13350b8412d6e2ac378afd8a7107685d52591fa7a4f8b3a2f60b31cf3f3",
+      "size": 6164,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/out.bald-cache.elf-churn": {
+      "kind": "file",
+      "sha256": "0f552cfac22a054a47b621c757472525722ae7bf4e096d2abafb41a7adafc5a7",
+      "size": 16,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/out.bald-cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "39031abb389cde203edb644a3ee74cc6f7779c405ea24fad319da6f9d98c07dc",
+      "size": 4770,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/out.bald-cache.elf-replace": {
+      "kind": "file",
+      "sha256": "9a9efaadc63e5234a473d85ed2474653696e8bd96c1f3e533f84c43bc8cf6dc0",
+      "size": 1032,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/prepared.json": {
+      "kind": "file",
+      "sha256": "eccdbc5440bbb9c57cc7a1062f653f1d465f3c8b5c3e8fb9b890c1abc2932dd5",
+      "size": 3939,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/runtime.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair1-baseline/runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/changed-after.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/changed-before.o": {
+      "kind": "file",
+      "sha256": "1adcfe65ed8d0a88f92d389108660f40dbb68fb5549a01320224fb3e6d259ae4",
+      "size": 1088,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/changed.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/fresh-warmup-no-collection.cg": {
+      "kind": "file",
+      "sha256": "ff681f417368b5b1acd9604834c51c6a4deddf71f0096255a0455abe1beb597a",
+      "size": 1163,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/fresh-warmup-runtime.stdout": {
+      "kind": "file",
+      "sha256": "55e21832ae8f17c68d729e0922a4e0189bd80c0079a3d11d71fcd0da280f6da0",
+      "size": 22,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/fresh-warmup.stderr": {
+      "kind": "file",
+      "sha256": "063df5be0ef8104432b66bd0c74d6ddfe4022f3435b36b3b871b3a3441a9a3c3",
+      "size": 2330,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/fresh-warmup.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/gnu-reference": {
+      "kind": "file",
+      "sha256": "26d7eb24b55c15f147a5d0a47b9a796138b5155e20332a396fa424ecf706322c",
+      "size": 86592,
+      "mode": "0o700"
+    },
+    "attempt/pair1-candidate/gnu-reference-link.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/gnu-reference-link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/gnu-reference-runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/instructions.cg": {
+      "kind": "file",
+      "sha256": "155f2e9f787cc9c5365ca5c15917ebd64ffe3fdcc30d86c2635fba5774c93057",
+      "size": 460214,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/link.stderr": {
+      "kind": "file",
+      "sha256": "928a9944400950998747f1a6c3fec530dc32693fdcc41be73a8a9f41b874e377",
+      "size": 1952,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/main.o": {
+      "kind": "file",
+      "sha256": "0cd1d01d99b5e96615ec8df7631a29e8dc40d61bb96a22f6c3fc89fe0def25bb",
+      "size": 1544,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/metadata.o": {
+      "kind": "file",
+      "sha256": "23e2159330f3900a7dc28adcc749c31fe0541850f17b8016c2fa2a0cf71663ef",
+      "size": 89504,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/oracle-proof.json": {
+      "kind": "file",
+      "sha256": "17b90e1b7e85218f2fbb55f82c43659520dc9ab27fbfe8cdaec2b5518f8f44e7",
+      "size": 89596,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/out": {
+      "kind": "file",
+      "sha256": "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e",
+      "size": 4680744,
+      "mode": "0o700"
+    },
+    "attempt/pair1-candidate/out.bald-cache": {
+      "kind": "file",
+      "sha256": "1bbdcb23848608ef66b9bc21780c0c327ee0a43f11479cf85e443f1231545874",
+      "size": 72136,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/out.bald-cache.build-id": {
+      "kind": "file",
+      "sha256": "17c0c0d47dd993b0dd0178bb964d8b4ee142c7adcbd3099ea2ed5e04236ed2df",
+      "size": 656,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/out.bald-cache.elf-archives-reuse": {
+      "kind": "file",
+      "sha256": "144e73ed1ee3c9a7373ab0f943d7e25638059fc2a770733543ad9c2535d323c7",
+      "size": 6164,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/out.bald-cache.elf-churn": {
+      "kind": "file",
+      "sha256": "af14393df11f2175f970e631cea22d4e99fc7ef98c8ca8e563ad8941327afb4f",
+      "size": 16,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/out.bald-cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "b0321aa21c3ba9ccf69e994e1b65553c2becbe33d8c9e53e1e47b5b37c6938e2",
+      "size": 4770,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/out.bald-cache.elf-replace": {
+      "kind": "file",
+      "sha256": "7e11266e968ea0dd7ded95e7ea3388fdabf0a4298bac5aa0184227a20d505b3c",
+      "size": 1032,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/prepared.json": {
+      "kind": "file",
+      "sha256": "39cce367e0182c9e9238cec4565657f069ae76decfb3bc59a806fc0e9fcb4cbb",
+      "size": 3920,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/runtime.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair1-candidate/runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/changed-after.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/changed-before.o": {
+      "kind": "file",
+      "sha256": "1adcfe65ed8d0a88f92d389108660f40dbb68fb5549a01320224fb3e6d259ae4",
+      "size": 1088,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/changed.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/fresh-warmup-no-collection.cg": {
+      "kind": "file",
+      "sha256": "a46835e7d2a50413ae497a950296a0aab5202a02d2c13fbe927b2ae498c7f572",
+      "size": 1174,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/fresh-warmup-runtime.stdout": {
+      "kind": "file",
+      "sha256": "55e21832ae8f17c68d729e0922a4e0189bd80c0079a3d11d71fcd0da280f6da0",
+      "size": 22,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/fresh-warmup.stderr": {
+      "kind": "file",
+      "sha256": "b0c29bb24fb4d0d40371695e48ad63d08b0a28c8cad2547eb24ee728734dccaa",
+      "size": 2341,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/fresh-warmup.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/gnu-reference": {
+      "kind": "file",
+      "sha256": "26d7eb24b55c15f147a5d0a47b9a796138b5155e20332a396fa424ecf706322c",
+      "size": 86592,
+      "mode": "0o700"
+    },
+    "attempt/pair2-baseline/gnu-reference-link.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/gnu-reference-link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/gnu-reference-runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/instructions.cg": {
+      "kind": "file",
+      "sha256": "966f587771993a5a537cf83c1d66a455a30bd39ce7fdae37f6665aca7203f0e9",
+      "size": 451272,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/link.stderr": {
+      "kind": "file",
+      "sha256": "1a9dc863e48ce4964d51537acd5d241d84599515a792499e1f93a1ee9c07b5c6",
+      "size": 1963,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/main.o": {
+      "kind": "file",
+      "sha256": "0cd1d01d99b5e96615ec8df7631a29e8dc40d61bb96a22f6c3fc89fe0def25bb",
+      "size": 1544,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/metadata.o": {
+      "kind": "file",
+      "sha256": "23e2159330f3900a7dc28adcc749c31fe0541850f17b8016c2fa2a0cf71663ef",
+      "size": 89504,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/oracle-proof.json": {
+      "kind": "file",
+      "sha256": "505099cb868749095fd14e1dbfa577c1f4ffcf6758ee0828c135c9a9ca3eaa9f",
+      "size": 89596,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/out": {
+      "kind": "file",
+      "sha256": "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e",
+      "size": 4680744,
+      "mode": "0o700"
+    },
+    "attempt/pair2-baseline/out.bald-cache": {
+      "kind": "file",
+      "sha256": "80371e7f2f0bba0891ce91337f47fa9ac34339df2df307c96689736a244774e4",
+      "size": 72136,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/out.bald-cache.build-id": {
+      "kind": "file",
+      "sha256": "17c0c0d47dd993b0dd0178bb964d8b4ee142c7adcbd3099ea2ed5e04236ed2df",
+      "size": 656,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/out.bald-cache.elf-archives-reuse": {
+      "kind": "file",
+      "sha256": "8aad4ec3899406de766442542666f2b450bd58ffc43b9c339d2fa0cd93310124",
+      "size": 6164,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/out.bald-cache.elf-churn": {
+      "kind": "file",
+      "sha256": "80e37e08a507c42c4d6ee6b265b49db0d232f8dffe08bd23471280ca266a279e",
+      "size": 16,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/out.bald-cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "39031abb389cde203edb644a3ee74cc6f7779c405ea24fad319da6f9d98c07dc",
+      "size": 4770,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/out.bald-cache.elf-replace": {
+      "kind": "file",
+      "sha256": "76ea70d47cf633fb83e59df3bd4b47b852fd5431d017cdd7edf4ae8c1587e15a",
+      "size": 1032,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/prepared.json": {
+      "kind": "file",
+      "sha256": "da3e778042d4bb6cc6ba5d3707812df4caf139b98183407a5cbfe78cc6e869b1",
+      "size": 3939,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/runtime.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair2-baseline/runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/changed-after.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/changed-before.o": {
+      "kind": "file",
+      "sha256": "1adcfe65ed8d0a88f92d389108660f40dbb68fb5549a01320224fb3e6d259ae4",
+      "size": 1088,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/changed.o": {
+      "kind": "file",
+      "sha256": "13a49d5bda9362875ed9398ad4e9216d2728781ecedced13e2fcc4311c2d50e5",
+      "size": 1280,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/fresh-warmup-no-collection.cg": {
+      "kind": "file",
+      "sha256": "8b2bbb40fc6662e2a89f2b588b18a28ddda86298eec8fd6a97c1b8bb7fc95f34",
+      "size": 1163,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/fresh-warmup-runtime.stdout": {
+      "kind": "file",
+      "sha256": "55e21832ae8f17c68d729e0922a4e0189bd80c0079a3d11d71fcd0da280f6da0",
+      "size": 22,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/fresh-warmup.stderr": {
+      "kind": "file",
+      "sha256": "9faffb3e3b4f15d44698dbeaec627363dc54a900e783d3294f986ec660fe77d7",
+      "size": 2330,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/fresh-warmup.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/gnu-reference": {
+      "kind": "file",
+      "sha256": "26d7eb24b55c15f147a5d0a47b9a796138b5155e20332a396fa424ecf706322c",
+      "size": 86592,
+      "mode": "0o700"
+    },
+    "attempt/pair2-candidate/gnu-reference-link.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/gnu-reference-link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/gnu-reference-runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/instructions.cg": {
+      "kind": "file",
+      "sha256": "f739a2d5b5c7865659795f358293c91ea9b050afe592f0e4ace2f02ba77ced90",
+      "size": 460283,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/link.stderr": {
+      "kind": "file",
+      "sha256": "6548df7b2fb6a0da5e06ad02437c4d6f2f044015f2359a71731f02e9e6752882",
+      "size": 1952,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/link.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/main.o": {
+      "kind": "file",
+      "sha256": "0cd1d01d99b5e96615ec8df7631a29e8dc40d61bb96a22f6c3fc89fe0def25bb",
+      "size": 1544,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/metadata.o": {
+      "kind": "file",
+      "sha256": "23e2159330f3900a7dc28adcc749c31fe0541850f17b8016c2fa2a0cf71663ef",
+      "size": 89504,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/oracle-proof.json": {
+      "kind": "file",
+      "sha256": "5b58b74f108ecc29b68f4c30f784b5909933ee4a8f6668d590e2d0fc32fbdd7f",
+      "size": 89596,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/out": {
+      "kind": "file",
+      "sha256": "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e",
+      "size": 4680744,
+      "mode": "0o700"
+    },
+    "attempt/pair2-candidate/out.bald-cache": {
+      "kind": "file",
+      "sha256": "a4d356f2f0cf841eaae25801fae9afbcd6acdd63710d5107fcc909372d10c563",
+      "size": 72136,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/out.bald-cache.build-id": {
+      "kind": "file",
+      "sha256": "17c0c0d47dd993b0dd0178bb964d8b4ee142c7adcbd3099ea2ed5e04236ed2df",
+      "size": 656,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/out.bald-cache.elf-archives-reuse": {
+      "kind": "file",
+      "sha256": "710f75be6a8549d1be0cd0ee867f11c829dd9fad0e99182c297f832ec61efa9e",
+      "size": 6164,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/out.bald-cache.elf-churn": {
+      "kind": "file",
+      "sha256": "8a5d2bc19f7a7d8bb22838aaa82913244e1d72d14925ed39acc73600293d0642",
+      "size": 16,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/out.bald-cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "b0321aa21c3ba9ccf69e994e1b65553c2becbe33d8c9e53e1e47b5b37c6938e2",
+      "size": 4770,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/out.bald-cache.elf-replace": {
+      "kind": "file",
+      "sha256": "26b98a9049b8970376506fa60057d037b3ff0648fae7f25bd6b63a1ea4c45d64",
+      "size": 1032,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/prepared.json": {
+      "kind": "file",
+      "sha256": "be2f0b47208ce3abacc584aa28a59d9566512f10f09c24b4898b4b88a4347efb",
+      "size": 3920,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/runtime.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/pair2-candidate/runtime.stdout": {
+      "kind": "file",
+      "sha256": "4d73e1c37346b68fb5e0bf362d72f37829c849291133640c5e25acae8200f0f8",
+      "size": 24,
+      "mode": "0o600"
+    },
+    "attempt/report.json": {
+      "kind": "file",
+      "sha256": "119122d4c62d17eb402aad5c2569d18065dd33ab67baace329b0b4fdf835ee61",
+      "size": 46306,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/baseline-fresh-wrong.log": {
+      "kind": "file",
+      "sha256": "8c5ccc874e3667641b9d35ddc4d116ffc54ea0abfb16661f273bc45629c875a8",
+      "size": 907,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/baseline-null-reuses-wrong-output.log": {
+      "kind": "file",
+      "sha256": "5b995c36c751dff16f47073d916ec5696ab2d2326bdb0ceea0e968853d9cd8cd",
+      "size": 80,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/baseline-seeds-wrong-output.log": {
+      "kind": "file",
+      "sha256": "cdbdd873cab156cb0fd4f29006b9bbe804f79c96268e0f297636da8d30b7344d",
+      "size": 904,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/cache": {
+      "kind": "file",
+      "sha256": "cffc0c11abc372443c9c2026efcab4780747819260d4952270f3a7c727ccb79d",
+      "size": 9040,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/cache-snapshots/baseline-null-reuses-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "cffc0c11abc372443c9c2026efcab4780747819260d4952270f3a7c727ccb79d",
+      "size": 9040,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/cache-snapshots/baseline-null-reuses-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "7d026cf8808011199fc01a7f2624e4efebc872bb290d00870ad86e5884b21846",
+      "size": 926,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/cache-snapshots/baseline-seeds-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "b766a017eeac8a3b385223f5088ae732d3e721464a3bfd6be51d349b183f03d2",
+      "size": 9040,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/cache-snapshots/baseline-seeds-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "7d026cf8808011199fc01a7f2624e4efebc872bb290d00870ad86e5884b21846",
+      "size": 926,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "7d026cf8808011199fc01a7f2624e4efebc872bb290d00870ad86e5884b21846",
+      "size": 926,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/image": {
+      "kind": "file",
+      "sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "size": 8976,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/images/baseline-fresh-wrong": {
+      "kind": "file",
+      "sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "size": 8976,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/images/baseline-null-reuses-wrong-output": {
+      "kind": "file",
+      "sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "size": 8976,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/images/baseline-seeds-wrong-output": {
+      "kind": "file",
+      "sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "size": 8976,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/insert.ld": {
+      "kind": "file",
+      "sha256": "6f315c1a28da4d3b94076ad5cd7dd1994c8c28b434fe1c85b1c01ece5f0392c7",
+      "size": 72,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/ld": {
+      "kind": "symlink",
+      "target": "/dev/shm/open25-baseline-b2a585-optimized-bald",
+      "sha256": "0425eab9dc85f537939b4d32cc312d32923aa7c7160a372f073b6ce6d435443c",
+      "size": 46,
+      "mode": "0o777"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/phases.json": {
+      "kind": "file",
+      "sha256": "7a09190b07307123d1883aa2dd7d36cff3f143307be66dea6dc5c913607bde56",
+      "size": 6770,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/reference": {
+      "kind": "file",
+      "sha256": "a5bfed3eeadf02331e7631d3a1eac37e521c62e207bd03488a054273b16377c2",
+      "size": 8936,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/reference-link.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/reference-readelf.log": {
+      "kind": "file",
+      "sha256": "dabeb146d802c62cee39df395a2ae36d0e0a82d270d65937266314c6a2f3d554",
+      "size": 3837,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/report.json": {
+      "kind": "file",
+      "sha256": "8b156dd859a0a73c1e5e0f0636af18dfe339bc21d065eb7980382b359fc9f08b",
+      "size": 9885,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/start.o": {
+      "kind": "file",
+      "sha256": "63754d0a52cbaac5289e6afa8ca077e9883e62774f9f8596d79ecd33d22db66d",
+      "size": 1016,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2/start.s": {
+      "kind": "file",
+      "sha256": "ffebd4b633278eec7abcc61cf4d5379d2c171ef6f60bc66e5db71bdb9584a792",
+      "size": 531,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/baseline-fresh-wrong.log": {
+      "kind": "file",
+      "sha256": "e0a453e4d6e7eda02a7f8a7c147e7b9ccdd890fb00100c3dc98fddde34989c00",
+      "size": 907,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/image": {
+      "kind": "file",
+      "sha256": "f4c4559cff5b3b668c28a4f22f20f1a0fd7c91a040b1f975566456c6841a02ce",
+      "size": 8976,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/images/baseline-fresh-wrong": {
+      "kind": "file",
+      "sha256": "f4c4559cff5b3b668c28a4f22f20f1a0fd7c91a040b1f975566456c6841a02ce",
+      "size": 8976,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/insert.ld": {
+      "kind": "file",
+      "sha256": "6f315c1a28da4d3b94076ad5cd7dd1994c8c28b434fe1c85b1c01ece5f0392c7",
+      "size": 72,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/ld": {
+      "kind": "symlink",
+      "target": "/dev/shm/open25-baseline-b2a585-clean-optimized-bald",
+      "sha256": "079db6a8251d19a9ad6fca4291512ed584ada6cdd07c9f22b7bcc0de9578bf57",
+      "size": 52,
+      "mode": "0o777"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/phases.json": {
+      "kind": "file",
+      "sha256": "8154a058ba4ee0a992f410573dc169f18340790b26cdc075a138dd49a02f41a7",
+      "size": 2322,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/reference": {
+      "kind": "file",
+      "sha256": "a5bfed3eeadf02331e7631d3a1eac37e521c62e207bd03488a054273b16377c2",
+      "size": 8936,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/reference-link.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/reference-readelf.log": {
+      "kind": "file",
+      "sha256": "dabeb146d802c62cee39df395a2ae36d0e0a82d270d65937266314c6a2f3d554",
+      "size": 3837,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/start.o": {
+      "kind": "file",
+      "sha256": "63754d0a52cbaac5289e6afa8ca077e9883e62774f9f8596d79ecd33d22db66d",
+      "size": 1016,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean/start.s": {
+      "kind": "file",
+      "sha256": "ffebd4b633278eec7abcc61cf4d5379d2c171ef6f60bc66e5db71bdb9584a792",
+      "size": 531,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/baseline-fresh-wrong.log": {
+      "kind": "file",
+      "sha256": "b21203e83131292c2e2382cfe3cb210d2c887c504fe530a1971f3d6248822a49",
+      "size": 907,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/baseline-null-reuses-wrong-output.log": {
+      "kind": "file",
+      "sha256": "ed53b11969d4c9d516ebee294140052972cd0e1d1134b826f286a1aa8af3f7a6",
+      "size": 80,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/baseline-seeds-wrong-output.log": {
+      "kind": "file",
+      "sha256": "d14420d6c12349d065bed639940eb2445036e5a579c1acfef26f6f06243f3328",
+      "size": 904,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/cache": {
+      "kind": "file",
+      "sha256": "16b768e0dbf8e9a1f92c74bc373ea615a03d760b46ebc7ffffc267c5a6da3cbb",
+      "size": 9040,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/cache-snapshots/baseline-null-reuses-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "16b768e0dbf8e9a1f92c74bc373ea615a03d760b46ebc7ffffc267c5a6da3cbb",
+      "size": 9040,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/cache-snapshots/baseline-null-reuses-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "3ba45337823f7a31e42413b03f6497bec93b13f1bd7771283dba963020d90d48",
+      "size": 934,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/cache-snapshots/baseline-seeds-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "d95a8ebf4badc8df9962d0ffbc6f65dded4d6aefa9c7e5d39d28ccdcf0cd594e",
+      "size": 9040,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/cache-snapshots/baseline-seeds-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "3ba45337823f7a31e42413b03f6497bec93b13f1bd7771283dba963020d90d48",
+      "size": 934,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "3ba45337823f7a31e42413b03f6497bec93b13f1bd7771283dba963020d90d48",
+      "size": 934,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/image": {
+      "kind": "file",
+      "sha256": "78dcbb0554dd8afa647b6a8605f739f45f7bf50807c4856fa7acadbaa1a23c8c",
+      "size": 8944,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/images/baseline-fresh-wrong": {
+      "kind": "file",
+      "sha256": "78dcbb0554dd8afa647b6a8605f739f45f7bf50807c4856fa7acadbaa1a23c8c",
+      "size": 8944,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/images/baseline-null-reuses-wrong-output": {
+      "kind": "file",
+      "sha256": "78dcbb0554dd8afa647b6a8605f739f45f7bf50807c4856fa7acadbaa1a23c8c",
+      "size": 8944,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/images/baseline-seeds-wrong-output": {
+      "kind": "file",
+      "sha256": "78dcbb0554dd8afa647b6a8605f739f45f7bf50807c4856fa7acadbaa1a23c8c",
+      "size": 8944,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/insert.ld": {
+      "kind": "file",
+      "sha256": "6f315c1a28da4d3b94076ad5cd7dd1994c8c28b434fe1c85b1c01ece5f0392c7",
+      "size": 72,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/ld": {
+      "kind": "symlink",
+      "target": "/dev/shm/open25-baseline-b2a585-clean-optimized-bald",
+      "sha256": "079db6a8251d19a9ad6fca4291512ed584ada6cdd07c9f22b7bcc0de9578bf57",
+      "size": 52,
+      "mode": "0o777"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/phases.json": {
+      "kind": "file",
+      "sha256": "b09ed2d39ca6d7e698c6a4fb9ce812c3fa84c88e82861aa64efbeb914a39ae8f",
+      "size": 6910,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/reference": {
+      "kind": "file",
+      "sha256": "4bc2b38d7a7086dc3614f35f1298ede154d5594ddbd1f6014c58404742c39008",
+      "size": 8936,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/reference-link.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/reference-readelf.log": {
+      "kind": "file",
+      "sha256": "a1bec90acfaf4f39a84e66014d02c42b01db75ba788f93ae8e8378ecad62b262",
+      "size": 3840,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/report.json": {
+      "kind": "file",
+      "sha256": "9754a95baa646333942058998cd4a1cc34086a0999b32cb06496ab510c1489df",
+      "size": 10025,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/start.o": {
+      "kind": "file",
+      "sha256": "515eeeb7cd989eac8dcb7ef394cdc681a7ee07e316f846b458f4927887f9522f",
+      "size": 5080,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open25-cache-fixture-preflight-b2-clean-text-page/start.s": {
+      "kind": "file",
+      "sha256": "4b48ca921ab8eccfa3336afb30e9e941358e605658a7904a695cafa592cde244",
+      "size": 543,
+      "mode": "0o600"
+    }
+  }
+}

@@ -1,0 +1,968 @@
+{
+  "status": "rejected; baseline artifact provenance invalidated before any performance counters",
+  "recorded_utc": "2026-11-11T17:31:53.082825+00:00",
+  "fixed_baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "rejected_baseline_binary": "/dev/shm/open25-baseline-b2a585-optimized-bald",
+  "rejected_baseline_binary_sha256": "ea1a82c1b4f0590f73377ef3675a4a5c360794538b23ea7715d88c645368de45",
+  "rejected_baseline_binary_bytes": 102489344,
+  "rejected_baseline_binary_stat": {
+    "device": 26,
+    "inode": 435060,
+    "mode": 33133,
+    "nlink": 1,
+    "mtime_ns": 1794417225113660963,
+    "ctime_ns": 1794417225291642302
+  },
+  "private_binary_bytes_retained": true,
+  "raw_logs_and_preflight_outputs_retained": true,
+  "performance_counter_runs": 0,
+  "performance_acceptance": false,
+  "reason": "An interrupted wrong-prefix Cargo invocation compiled first-party layout crates from the mutable working root into the shared target. The subsequent declared b2-prefix build reported those same artifact filenames fresh:true despite changed source prefixes. Its source-file and private-binary guards did not prove the reused library bytes came from b2. The attempt is conservatively rejected rather than counted as baseline or acceptance.",
+  "artifact_reuse_evidence": [
+    {
+      "crate": "bald_layout_builtin_segments",
+      "wrong_prefix_artifact": {
+        "reason": "compiler-artifact",
+        "package_id": "path+file:///workspace/bald/crates/bald-layout-builtin-segments#1.0.0",
+        "manifest_path": "/workspace/bald/crates/bald-layout-builtin-segments/Cargo.toml",
+        "target": {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "bald_layout_builtin_segments",
+          "src_path": "/workspace/bald/crates/bald-layout-builtin-segments/src/lib.rs",
+          "edition": "2024",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        "profile": {
+          "opt_level": "3",
+          "debuginfo": 0,
+          "debug_assertions": false,
+          "overflow_checks": false,
+          "test": false
+        },
+        "features": [],
+        "filenames": [
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_builtin_segments-68ead9bc3cd41136.rlib",
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_builtin_segments-68ead9bc3cd41136.rmeta"
+        ],
+        "executable": null,
+        "fresh": false
+      },
+      "declared_b2_producer_artifact": {
+        "reason": "compiler-artifact",
+        "package_id": "path+file:///tmp/open46-debug-build/crates/bald-layout-builtin-segments#1.0.0",
+        "manifest_path": "/tmp/open46-debug-build/crates/bald-layout-builtin-segments/Cargo.toml",
+        "target": {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "bald_layout_builtin_segments",
+          "src_path": "/tmp/open46-debug-build/crates/bald-layout-builtin-segments/src/lib.rs",
+          "edition": "2024",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        "profile": {
+          "opt_level": "3",
+          "debuginfo": 0,
+          "debug_assertions": false,
+          "overflow_checks": false,
+          "test": false
+        },
+        "features": [],
+        "filenames": [
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_builtin_segments-68ead9bc3cd41136.rlib",
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_builtin_segments-68ead9bc3cd41136.rmeta"
+        ],
+        "executable": null,
+        "fresh": true
+      },
+      "observation": "Same artifact filenames are reported freshly compiled under the mutable working-root prefix, then fresh:true under the immutable b2 producer prefix. This does not establish clean b2 artifact provenance."
+    },
+    {
+      "crate": "bald_layout_segments",
+      "wrong_prefix_artifact": {
+        "reason": "compiler-artifact",
+        "package_id": "path+file:///workspace/bald/crates/bald-layout-segments#1.0.0",
+        "manifest_path": "/workspace/bald/crates/bald-layout-segments/Cargo.toml",
+        "target": {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "bald_layout_segments",
+          "src_path": "/workspace/bald/crates/bald-layout-segments/src/lib.rs",
+          "edition": "2024",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        "profile": {
+          "opt_level": "3",
+          "debuginfo": 0,
+          "debug_assertions": false,
+          "overflow_checks": false,
+          "test": false
+        },
+        "features": [],
+        "filenames": [
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_segments-d4d1717d785d730e.rlib",
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_segments-d4d1717d785d730e.rmeta"
+        ],
+        "executable": null,
+        "fresh": false
+      },
+      "declared_b2_producer_artifact": {
+        "reason": "compiler-artifact",
+        "package_id": "path+file:///tmp/open46-debug-build/crates/bald-layout-segments#1.0.0",
+        "manifest_path": "/tmp/open46-debug-build/crates/bald-layout-segments/Cargo.toml",
+        "target": {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "bald_layout_segments",
+          "src_path": "/tmp/open46-debug-build/crates/bald-layout-segments/src/lib.rs",
+          "edition": "2024",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        "profile": {
+          "opt_level": "3",
+          "debuginfo": 0,
+          "debug_assertions": false,
+          "overflow_checks": false,
+          "test": false
+        },
+        "features": [],
+        "filenames": [
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_segments-d4d1717d785d730e.rlib",
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_segments-d4d1717d785d730e.rmeta"
+        ],
+        "executable": null,
+        "fresh": true
+      },
+      "observation": "Same artifact filenames are reported freshly compiled under the mutable working-root prefix, then fresh:true under the immutable b2 producer prefix. This does not establish clean b2 artifact provenance."
+    },
+    {
+      "crate": "bald_layout_script_segments",
+      "wrong_prefix_artifact": {
+        "reason": "compiler-artifact",
+        "package_id": "path+file:///workspace/bald/crates/bald-layout-script-segments#1.0.0",
+        "manifest_path": "/workspace/bald/crates/bald-layout-script-segments/Cargo.toml",
+        "target": {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "bald_layout_script_segments",
+          "src_path": "/workspace/bald/crates/bald-layout-script-segments/src/lib.rs",
+          "edition": "2024",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        "profile": {
+          "opt_level": "3",
+          "debuginfo": 0,
+          "debug_assertions": false,
+          "overflow_checks": false,
+          "test": false
+        },
+        "features": [],
+        "filenames": [
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_script_segments-8cba6f32ea42afe2.rlib",
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_script_segments-8cba6f32ea42afe2.rmeta"
+        ],
+        "executable": null,
+        "fresh": false
+      },
+      "declared_b2_producer_artifact": {
+        "reason": "compiler-artifact",
+        "package_id": "path+file:///tmp/open46-debug-build/crates/bald-layout-script-segments#1.0.0",
+        "manifest_path": "/tmp/open46-debug-build/crates/bald-layout-script-segments/Cargo.toml",
+        "target": {
+          "kind": [
+            "lib"
+          ],
+          "crate_types": [
+            "lib"
+          ],
+          "name": "bald_layout_script_segments",
+          "src_path": "/tmp/open46-debug-build/crates/bald-layout-script-segments/src/lib.rs",
+          "edition": "2024",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        "profile": {
+          "opt_level": "3",
+          "debuginfo": 0,
+          "debug_assertions": false,
+          "overflow_checks": false,
+          "test": false
+        },
+        "features": [],
+        "filenames": [
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_script_segments-8cba6f32ea42afe2.rlib",
+          "/dev/shm/open46-optimized-target/ci-test/deps/libbald_layout_script_segments-8cba6f32ea42afe2.rmeta"
+        ],
+        "executable": null,
+        "fresh": true
+      },
+      "observation": "Same artifact filenames are reported freshly compiled under the mutable working-root prefix, then fresh:true under the immutable b2 producer prefix. This does not establish clean b2 artifact provenance."
+    }
+  ],
+  "additional_root_observation": {
+    "method": "gnu_insert_of_an_empty_writable_section_does_not_make_code_writable",
+    "raw_result": {
+      "id": "audit40_arch::gnu_insert_of_an_empty_writable_section_does_not_make_code_writable",
+      "suite": "audit40_arch",
+      "method": "gnu_insert_of_an_empty_writable_section_does_not_make_code_writable",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.061414511990733445,
+      "command": [
+        "/dev/shm/open46-optimized-target/ci-test/deps/audit40_arch-585b9b31aee8da59",
+        "gnu_insert_of_an_empty_writable_section_does_not_make_code_writable",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/dev/shm/open25-baseline-selected/audit40_arch::gnu_insert_of_an_empty_writable_section_does_not_make_code_writable-gnu_insert_of_an_empty_writable_section_does_not_make_code_writable.log",
+      "log_sha256": "3a7ae6891d59995198e355dee9cd17d63f5e1b65f36eb87aaf08bc45ea7a6bc8",
+      "explicit_skip_notices": [],
+      "case_environment_override": {},
+      "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+    },
+    "meaning": "This selected baseline case unexpectedly passed; its working-root fix may have entered a reused artifact. The original223 reproduction and this output are retained, not reclassified as a repaired task finding."
+  },
+  "recovery": "Keep exact fixed b2 source and all45 unchanged contracts. Stop builds, purge derivable optimized cache/fingerprints with the guarded cleanup and retain its receipt. Rebuild in the b2 producer prefix, verify fresh compilation of these layout crates and all first-party artifact source prefixes, capture a unique clean private binary, then rebind with explicit recovery provenance and rerun every fresh baseline/cache preflight.",
+  "preserved_files": [
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/README.md",
+      "snapshot_path": "report-snapshot/README.md",
+      "sha256": "d2a8225c7fe2a7a2192979387959e1df1b3aaf78290cd0277fd61c7e3c383ccf",
+      "bytes": 5589
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/archive-performance-attempt.py",
+      "snapshot_path": "report-snapshot/archive-performance-attempt.py",
+      "sha256": "fb1f07e85f1b406ff952138f6d771baa4e1323829ab0cb10b15845fb30763783",
+      "bytes": 5930
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/baseline-build-inputs-extension.json",
+      "snapshot_path": "report-snapshot/baseline-build-inputs-extension.json",
+      "sha256": "7c7931089baad0ddb2633cd2e155cee3cb63135d74cbe39f86d103b5313c5564",
+      "bytes": 454553
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/baseline-build-receipt.json",
+      "snapshot_path": "report-snapshot/baseline-build-receipt.json",
+      "sha256": "71055011ee2956ee33b9e30632b5772ca60007dc77b9d52d273d52fa0161674d",
+      "bytes": 456362
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/baseline-source-manifest.json",
+      "snapshot_path": "report-snapshot/baseline-source-manifest.json",
+      "sha256": "373e80bc5c78a5629914cdf2ae5a0b55de55107e82dc8a9b56e104becf542499",
+      "bytes": 454665
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/baseline-tagged-supplemental-preflight.py",
+      "snapshot_path": "report-snapshot/baseline-tagged-supplemental-preflight.py",
+      "sha256": "a0884778626243b6ffbc7c249d6c1b2e0d18ee8d58b84895caf5154550b3420f",
+      "bytes": 4611
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/bind-baseline-build.py",
+      "snapshot_path": "report-snapshot/bind-baseline-build.py",
+      "sha256": "866f50af3e410b797ecd69d76d0591eb8b5d223a6ca20fc0f3280ec1927551a8",
+      "bytes": 6508
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/bounded-run.py",
+      "snapshot_path": "report-snapshot/bounded-run.py",
+      "sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "bytes": 954
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/cache-upgrade-fixture.json",
+      "snapshot_path": "report-snapshot/cache-upgrade-fixture.json",
+      "sha256": "a260ae2976b3cc31ee24da347726353a295869a2a54e6f9767ff02328527b5c0",
+      "bytes": 3570
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/candidate-build-receipt.json",
+      "snapshot_path": "report-snapshot/candidate-build-receipt.json",
+      "sha256": "2c33b64b98eff08c6aa79ea71e26fd2d9f026e8de2d8ed10071039c7a45bd9c3",
+      "bytes": 204
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/canonical-artifact-map.json",
+      "snapshot_path": "report-snapshot/canonical-artifact-map.json",
+      "sha256": "49837f0863f8d5e3dd2bd012e5ffa3f0dcd026f93c69585498e3a392ecadcf35",
+      "bytes": 9317
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/canonical-harness-source-manifest.json",
+      "snapshot_path": "report-snapshot/canonical-harness-source-manifest.json",
+      "sha256": "4f8ae7450be822c09957831b40916cb47a15f4ecd8bce7b9f45a5ebba360ef69",
+      "bytes": 9287
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/capture-candidate-build.py",
+      "snapshot_path": "report-snapshot/capture-candidate-build.py",
+      "sha256": "317f6e75fedf8f99df03226140f15e084c3d3efdca5216be31b92867ac9277f0",
+      "bytes": 2379
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/coff-input-timestamps.json",
+      "snapshot_path": "report-snapshot/coff-input-timestamps.json",
+      "sha256": "2966c39568c4ad298e14a31b6cdd2f42030b4947e6daf83e0a2efe7dd9ce9988",
+      "bytes": 195
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/common-archive-fixture.py",
+      "snapshot_path": "report-snapshot/common-archive-fixture.py",
+      "sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "bytes": 7201
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/common-archive-performance-plan.json",
+      "snapshot_path": "report-snapshot/common-archive-performance-plan.json",
+      "sha256": "b5c64c8743225211d3d74a7d978210b1330f0aa4a0fccdd96ab2d4bb6a03abf2",
+      "bytes": 54971
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/common-archive-prepare.py",
+      "snapshot_path": "report-snapshot/common-archive-prepare.py",
+      "sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "bytes": 3405
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/common-link-wrapper.py",
+      "snapshot_path": "report-snapshot/common-link-wrapper.py",
+      "sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "bytes": 839
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/cross_version_cache.py",
+      "snapshot_path": "report-snapshot/cross_version_cache.py",
+      "sha256": "c13978300f6e41f2dffe3c7b1d002c7f085dbd433e2a68ca35ded8a00d96387b",
+      "bytes": 11379
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/elf_oracles.py",
+      "snapshot_path": "report-snapshot/elf_oracles.py",
+      "sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "bytes": 4998
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/freeze-performance-plan.py",
+      "snapshot_path": "report-snapshot/freeze-performance-plan.py",
+      "sha256": "860040929ee38b07982bdad76ad6697957a6e4cd66c66b36b3ec6c28884bf323",
+      "bytes": 10560
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/functional-case-environment.json",
+      "snapshot_path": "report-snapshot/functional-case-environment.json",
+      "sha256": "fbd9ac399dbcb98acb31472ab45033ab2bcb73fda9c35ac5e781e65757571cbd",
+      "bytes": 703
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/functional-plan.json",
+      "snapshot_path": "report-snapshot/functional-plan.json",
+      "sha256": "38832f3a3bda044e9f310d046b05a2318b399783cfda97c4d38198fef80d6510",
+      "bytes": 19044
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/group-functional-results.py",
+      "snapshot_path": "report-snapshot/group-functional-results.py",
+      "sha256": "3eed2fac8911948954ba50f57941a1e0f950979fd86eee5d7ad6a8635fc585e2",
+      "bytes": 9151
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/helper-lineage.json",
+      "snapshot_path": "report-snapshot/helper-lineage.json",
+      "sha256": "b456dd0e889d81ed8ad13db36352e55eab472c14d6e0bff327bf2c6ba12243f0",
+      "bytes": 8821
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/historical-cli-resource-preservation.json",
+      "snapshot_path": "report-snapshot/historical-cli-resource-preservation.json",
+      "sha256": "ec82cdedf2a9923a277b57a039dd930fe7d900551ae1f291bebfed088d16451d",
+      "bytes": 4457
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/incremental-fixture.py",
+      "snapshot_path": "report-snapshot/incremental-fixture.py",
+      "sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "bytes": 8389
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/incremental-performance-plan.json",
+      "snapshot_path": "report-snapshot/incremental-performance-plan.json",
+      "sha256": "c0ea7b80f5c071f41da8ed8a23303a4ce6dde3ad7474ccc3c1a32745293b10e1",
+      "bytes": 6625
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/loong-input-receipt.json",
+      "snapshot_path": "report-snapshot/loong-input-receipt.json",
+      "sha256": "67617591800939a589def584362ef1baa050993649c57f513b6885dbf0e0112e",
+      "bytes": 4423
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/loong_got_oracle.py",
+      "snapshot_path": "report-snapshot/loong_got_oracle.py",
+      "sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "bytes": 2248
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/lto_oracle.py",
+      "snapshot_path": "report-snapshot/lto_oracle.py",
+      "sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "bytes": 2041
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/macho_oracles.py",
+      "snapshot_path": "report-snapshot/macho_oracles.py",
+      "sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "bytes": 3003
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/measure-common-archive.py",
+      "snapshot_path": "report-snapshot/measure-common-archive.py",
+      "sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "bytes": 6755
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/measure-incremental.py",
+      "snapshot_path": "report-snapshot/measure-incremental.py",
+      "sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "bytes": 9242
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/measure.py",
+      "snapshot_path": "report-snapshot/measure.py",
+      "sha256": "35cc1ea6e645d6e5cfe46839f22d37dafc6c57ad9d2f112ae590c9021a6d70ee",
+      "bytes": 43717
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/open53-cpp-archive-diagnostic-input-receipt.json",
+      "snapshot_path": "report-snapshot/open53-cpp-archive-diagnostic-input-receipt.json",
+      "sha256": "7f5ce46c4698223b470ffa6765efb450de86139c758701a85bda08cd6efc17d5",
+      "bytes": 13062
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/open53-longname-archive-diagnostic-input-receipt.json",
+      "snapshot_path": "report-snapshot/open53-longname-archive-diagnostic-input-receipt.json",
+      "sha256": "d338fad6d4488521ecd9aa839967c8bb52d8671850eac828e425da035727d013",
+      "bytes": 12942
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/open53-lto512-diagnostic-input-receipt.json",
+      "snapshot_path": "report-snapshot/open53-lto512-diagnostic-input-receipt.json",
+      "sha256": "89f380b83608d0af5075b34d763c2b9ba0aa10a46b950429cf370c5f06fefd8f",
+      "bytes": 3542
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/performance-plan.json",
+      "snapshot_path": "report-snapshot/performance-plan.json",
+      "sha256": "e3d306a80033c92136ef9f434d23215a739d6986649913296dc5ec842f0ee91d",
+      "bytes": 202915
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/preflight-common-archive.py",
+      "snapshot_path": "report-snapshot/preflight-common-archive.py",
+      "sha256": "7eecd3fcd05cdb328c2b7253d402a8bcaed2e75872b8a9110190001e58e7fa45",
+      "bytes": 6824
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/preflight-incremental.py",
+      "snapshot_path": "report-snapshot/preflight-incremental.py",
+      "sha256": "914c357f279f67754f0f55c0d96cacc4ded6f293b70332a1f2d7aa569fa2ca60",
+      "bytes": 6028
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/preparation-validation.json",
+      "snapshot_path": "report-snapshot/preparation-validation.json",
+      "sha256": "71dcdc14b2a23bc356a0006cd6d2634c45e59e5f42a90801c90c571d6d30d3f0",
+      "bytes": 47782
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/prepare-candidate-build.py",
+      "snapshot_path": "report-snapshot/prepare-candidate-build.py",
+      "sha256": "304986e407b75f4027031a3a7f21556f80a0a350332bec28d45273a97b68bfe0",
+      "bytes": 6608
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/prerequisite-evidence.json",
+      "snapshot_path": "report-snapshot/prerequisite-evidence.json",
+      "sha256": "b60c4612631ee67bba65747dffb306a525fbdc30716cf81cc7e0fedd764a5ad2",
+      "bytes": 1014
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/preservation-plan.json",
+      "snapshot_path": "report-snapshot/preservation-plan.json",
+      "sha256": "86158bab2776d9438ade8d0c312a57b54573e66622daaf7f54fe3b5f6e410f59",
+      "bytes": 15660
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/refresh-performance-plan.py",
+      "snapshot_path": "report-snapshot/refresh-performance-plan.py",
+      "sha256": "9f393fc81875eed89533daaaf993431723b1971ec6238b3c30a6c811706f896f",
+      "bytes": 2292
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/restore-historical-cli.py",
+      "snapshot_path": "report-snapshot/restore-historical-cli.py",
+      "sha256": "0fcd8117245e3fbcdbc5a1c385aeda77d27cb995b54deed92969098935c8fd86",
+      "bytes": 1520
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/run-extra-archive.py",
+      "snapshot_path": "report-snapshot/run-extra-archive.py",
+      "sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "bytes": 5191
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/run-loong-got.py",
+      "snapshot_path": "report-snapshot/run-loong-got.py",
+      "sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "bytes": 5670
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/run-packet.py",
+      "snapshot_path": "report-snapshot/run-packet.py",
+      "sha256": "4affe433b3390ba131a27efeac1b70b7d84db50afcfb100c8c1a1f2399332a98",
+      "bytes": 4937
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/run-performance-qualification.py",
+      "snapshot_path": "report-snapshot/run-performance-qualification.py",
+      "sha256": "8d1bb5bb2297e19557b83be52b95fee5bd329b6d486149f4c23f700735d2106f",
+      "bytes": 18378
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/run-selected.py",
+      "snapshot_path": "report-snapshot/run-selected.py",
+      "sha256": "6db01b0f44e94669db2293bbf39859f969ebdc2c91c81f5c721ad4c412027fc7",
+      "bytes": 8605
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/scope.json",
+      "snapshot_path": "report-snapshot/scope.json",
+      "sha256": "81bfd18de7acb2c70cea4f7a637906e8b13fd347a50d7deca838367a55994245",
+      "bytes": 12496
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open25-2026-11-11/verify-publication.py",
+      "snapshot_path": "report-snapshot/verify-publication.py",
+      "sha256": "d3aa47476f63f23a704ce7509e484f79073ec626327ffa687b5a320b56a9ac37",
+      "bytes": 3356
+    },
+    {
+      "original_path": "/tmp/open25-baseline-build-facts.json",
+      "snapshot_path": "raw-build-and-inventory/open25-baseline-build-facts.json",
+      "sha256": "cc466695bf460e7c0ae9f9e7e84b6d9280a1194bc9cd85e91dc586c883db8d0a",
+      "bytes": 1062
+    },
+    {
+      "original_path": "/tmp/open25-baseline-production-manifest.json",
+      "snapshot_path": "raw-build-and-inventory/open25-baseline-production-manifest.json",
+      "sha256": "724d031a590868890fd2219c1e5e79689308fa488cb99e0208104c529ba5b7f1",
+      "bytes": 454319
+    },
+    {
+      "original_path": "/tmp/open25-baseline-build.jsonl",
+      "snapshot_path": "raw-build-and-inventory/open25-baseline-build.jsonl",
+      "sha256": "5a83e665212197a4b04797ee36a1f6e1c4405a8b29dee371bdc9c36476a62a97",
+      "bytes": 983912
+    },
+    {
+      "original_path": "/tmp/open25-baseline-wrong-prefix-rejected-build.jsonl",
+      "snapshot_path": "raw-build-and-inventory/open25-baseline-wrong-prefix-rejected-build.jsonl",
+      "sha256": "d721728f0db7de18524eb7173ca0d14d213afdb07fc2a1d04fde0ecf610f3cd7",
+      "bytes": 755164
+    },
+    {
+      "original_path": "/tmp/open25-baseline-build.log",
+      "snapshot_path": "raw-build-and-inventory/open25-baseline-build.log",
+      "sha256": "c9fa681fd6a426c941ad70c60d8372804c82945d4d7e76f9ce962fc683fa1636",
+      "bytes": 561351
+    },
+    {
+      "original_path": "/tmp/open25-baseline-selected.log",
+      "snapshot_path": "raw-build-and-inventory/open25-baseline-selected.log",
+      "sha256": "4f22c3246e422d08b301ceffba58dc1923f4eeed2d2f28b69bd1677d83bed1b5",
+      "bytes": 4143
+    },
+    {
+      "original_path": "/tmp/open25-baseline-wrong-prefix-rejected-build.log",
+      "snapshot_path": "raw-build-and-inventory/open25-baseline-wrong-prefix-rejected-build.log",
+      "sha256": "f6c068bffd5c35e72408db1f06cca6be3576b53bf66bce3b59cd17c64761255a",
+      "bytes": 545318
+    },
+    {
+      "original_path": "/tmp/open25-cache-fixture-preflight-b2.log",
+      "snapshot_path": "raw-build-and-inventory/open25-cache-fixture-preflight-b2.log",
+      "sha256": "b6bff5172f2b0f48effd1d5b18e0f367d0ba7d2f2bec36842dff96ae98fe9f9f",
+      "bytes": 73
+    },
+    {
+      "original_path": "/tmp/open25-candidate1-optimized-build.jsonl",
+      "snapshot_path": "raw-build-and-inventory/open25-candidate1-optimized-build.jsonl",
+      "sha256": "8a0342ada272e9b710f32b4471c1327be858dfe70fc8841ff65441edacf4898b",
+      "bytes": 540540
+    },
+    {
+      "original_path": "/tmp/open25-candidate1-commit.log",
+      "snapshot_path": "raw-build-and-inventory/open25-candidate1-commit.log",
+      "sha256": "cce2bd27a694cc3ab5f403664e4634067d8c2247a4a8d4acd88c3402f745453c",
+      "bytes": 360
+    },
+    {
+      "original_path": "/tmp/open25-candidate1-crate-size.log",
+      "snapshot_path": "raw-build-and-inventory/open25-candidate1-crate-size.log",
+      "sha256": "8e223757d678d3a4b472abe1097c765cdedd8491ad249b3e491805613187badb",
+      "bytes": 59
+    },
+    {
+      "original_path": "/tmp/open25-candidate1-frozen-crate-size.log",
+      "snapshot_path": "raw-build-and-inventory/open25-candidate1-frozen-crate-size.log",
+      "sha256": "af2c7ebee57c7066325622f7f6777e2a53deb04d3dad9dffc8d9d4ec4409a140",
+      "bytes": 41
+    },
+    {
+      "original_path": "/tmp/open25-candidate1-lock.log",
+      "snapshot_path": "raw-build-and-inventory/open25-candidate1-lock.log",
+      "sha256": "d963a6602eaa6bf823521110283819e30e8d129e4df98a99d39167e688bbe33a",
+      "bytes": 118
+    },
+    {
+      "original_path": "/tmp/open25-candidate1-optimized-build.log",
+      "snapshot_path": "raw-build-and-inventory/open25-candidate1-optimized-build.log",
+      "sha256": "40b4301627959aefe657e309a09b2ba3feb9e85800ddc492af58c5986f3a2dad",
+      "bytes": 540639
+    },
+    {
+      "original_path": "/tmp/open25-selected-case-env.json",
+      "snapshot_path": "raw-build-and-inventory/open25-selected-case-env.json",
+      "sha256": "fd3a3adb2b1d86f44d64a3636143ae31e65ee5efbcdd3edf11739f847a49962a",
+      "bytes": 185
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_arch::gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data-gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_arch::gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data-gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data.log",
+      "sha256": "e7f8281d89a582c25482b51452337612a58666cc4e68f37dd455ed0e794925d9",
+      "bytes": 793
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_arch::gnu_insert_of_an_empty_writable_section_does_not_make_code_writable-gnu_insert_of_an_empty_writable_section_does_not_make_code_writable.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_arch::gnu_insert_of_an_empty_writable_section_does_not_make_code_writable-gnu_insert_of_an_empty_writable_section_does_not_make_code_writable.log",
+      "sha256": "3a7ae6891d59995198e355dee9cd17d63f5e1b65f36eb87aaf08bc45ea7a6bc8",
+      "bytes": 288
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_gnures::gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition-gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_gnures::gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition-gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition.log",
+      "sha256": "62a827f182093fc5ce151a26299f51ac8dc74b2884bdbbee3b19dc0573c6dff7",
+      "bytes": 784
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_gnures::gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand-gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_gnures::gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand-gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand.log",
+      "sha256": "958abf482341433e43f1dbc2bf4397c0b76f6fe5678980a6fab14f4c2e559159",
+      "bytes": 977
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_gnures::gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference-gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_gnures::gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference-gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference.log",
+      "sha256": "8e8dfec9b57fa4939d197685c9612c949a508de3bc8dad16cf5b069d12e44622",
+      "bytes": 857
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_gnures::gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand-gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_gnures::gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand-gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand.log",
+      "sha256": "ff1f4a2cbe1448c9db30c0704cc03f0a629c003809cb3d245c8830b37fe710bd",
+      "bytes": 844
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_gnures::gnu_static_empty_insert_section_with_an_align_after_rodata_settles-gnu_static_empty_insert_section_with_an_align_after_rodata_settles.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_gnures::gnu_static_empty_insert_section_with_an_align_after_rodata_settles-gnu_static_empty_insert_section_with_an_align_after_rodata_settles.log",
+      "sha256": "f4bc400d74acdd0909d38cff844b1e3659fdca9a83f0bc5468d0629b77d0cc93",
+      "bytes": 923
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_lldres::lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library-lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_lldres::lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library-lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library.log",
+      "sha256": "07d416b8a50000f7d2621aaab08664f55810c91cd23462014a848192d5fc7fbf",
+      "bytes": 981
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_lldres::lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic-lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_lldres::lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic-lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic.log",
+      "sha256": "a0956711e1e4ca87b3d67c6dc2a20d6958bcc0482d4675f05c8aa05be095c544",
+      "bytes": 790
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_lldres::lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper-lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_lldres::lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper-lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper.log",
+      "sha256": "607b1a5d0e970724fe8c8a6ad0de4483c0ad4de2c2d98838993ce9552f65fed8",
+      "bytes": 905
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_lldres::lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library-lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_lldres::lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library-lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library.log",
+      "sha256": "732e04aae8dbae7c90172a7445e82150ee2092a43ba33954c705e5d8672ff7ee",
+      "bytes": 942
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_nonelf::lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share-lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_nonelf::lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share-lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share.log",
+      "sha256": "557aecf21e0df3f4433010fa3c79847cce8fe972425b3623b238dda951aad39d",
+      "bytes": 741
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_projects::gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing-gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_projects::gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing-gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing.log",
+      "sha256": "14e1192c14479e75f9176525fa4e017f41426ec7ec6a3595058b87d7ce40d8e7",
+      "bytes": 821
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit40_projects::gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default-gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit40_projects::gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default-gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default.log",
+      "sha256": "f13c3a6bed173688cab80e7ade98146e416d3db1836fba21274622546d0d80e0",
+      "bytes": 848
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_empty::gnu_empty_relro_insert_section_with_a_leading_align_links-gnu_empty_relro_insert_section_with_a_leading_align_links.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_empty::gnu_empty_relro_insert_section_with_a_leading_align_links-gnu_empty_relro_insert_section_with_a_leading_align_links.log",
+      "sha256": "97022731eb107b9820adc0ddb1ef72dca4ec625ccbdbbfb96618f049a7151e47",
+      "bytes": 995
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_empty::gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check-gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_empty::gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check-gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check.log",
+      "sha256": "df4a80e93a42149c5abf4cd8f3aeaa34a8a303f02e70a1e2204ac7e3e28a2718",
+      "bytes": 1334
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_empty::gnu_orphan_joins_the_insert_section_of_its_own_name-gnu_orphan_joins_the_insert_section_of_its_own_name.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_empty::gnu_orphan_joins_the_insert_section_of_its_own_name-gnu_orphan_joins_the_insert_section_of_its_own_name.log",
+      "sha256": "3579f9c8a08b0f63c1f8d22fb28319b50b82d533a9889356892ceb066118d500",
+      "bytes": 811
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_gnures::gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition-gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_gnures::gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition-gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition.log",
+      "sha256": "8f0d039edd1cca1e4674b32ee01f4d40a8cfc9282ba8fdb812154aa4b708fc2c",
+      "bytes": 1153
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_gnures::gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member-gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_gnures::gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member-gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member.log",
+      "sha256": "877c2f47ae519a127fd0e9fc94da65ec83de434c970e4a978d8013ae2cdd1865",
+      "bytes": 877
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_gnures::gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library-gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_gnures::gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library-gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library.log",
+      "sha256": "bd3064e1abcd61fb1e8509f07baf52773e842c071e693f93a7fbc39ac688377d",
+      "bytes": 1058
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_gnures::gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines-gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_gnures::gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines-gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines.log",
+      "sha256": "4c9bc23c0060a04f39dc28414e47865f839325c251480d6c159722dd557b8bdb",
+      "bytes": 1474
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_gnures::gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition-gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_gnures::gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition-gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition.log",
+      "sha256": "8365d85c97a1a6104a5e691541697cf4329a902abbc3f8ab3ba3b5d3613fc45f",
+      "bytes": 1040
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_lldlink::lld_link_guard_cf_aligns_address_taken_delay_load_thunks-lld_link_guard_cf_aligns_address_taken_delay_load_thunks.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_lldlink::lld_link_guard_cf_aligns_address_taken_delay_load_thunks-lld_link_guard_cf_aligns_address_taken_delay_load_thunks.log",
+      "sha256": "0bd897f98cdf2d6fce85a349bebd2581e69b7fc2ccf5ca6836cc4e07c5d1fb86",
+      "bytes": 736
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_lldlink::lld_link_lto_pdb_modules_are_the_lto_objects_lld_names-lld_link_lto_pdb_modules_are_the_lto_objects_lld_names.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_lldlink::lld_link_lto_pdb_modules_are_the_lto_objects_lld_names-lld_link_lto_pdb_modules_are_the_lto_objects_lld_names.log",
+      "sha256": "5fa6653e7a761767cd9062821af808ea5a8ca969bf36e04d575a39180b45e26a",
+      "bytes": 895
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/audit41_lldlink::lld_link_pdb_module_names_resolve_parent_directory_components-lld_link_pdb_module_names_resolve_parent_directory_components.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/audit41_lldlink::lld_link_pdb_module_names_resolve_parent_directory_components-lld_link_pdb_module_names_resolve_parent_directory_components.log",
+      "sha256": "6a1dadb85c5f596ed0904c926d1eeb2abc19588a63855bd65ce81ca33844b7f6",
+      "bytes": 1224
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/results.json",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/results.json",
+      "sha256": "ca4be9a2916ba6a61f2653e1baf16685ee07b7c5eb7fa16a7a39513f7d12875a",
+      "bytes": 47460
+    },
+    {
+      "original_path": "/dev/shm/open25-baseline-selected/summary.json",
+      "snapshot_path": "raw-attempts/dev-shm-open25-baseline-selected/summary.json",
+      "sha256": "348c7b917d7da8a311bb2582de68d38766839b85c44beafdf0c30f14092f421a",
+      "bytes": 59655
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/baseline-fresh-wrong.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/baseline-fresh-wrong.log",
+      "sha256": "8c5ccc874e3667641b9d35ddc4d116ffc54ea0abfb16661f273bc45629c875a8",
+      "bytes": 907
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/baseline-null-reuses-wrong-output.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/baseline-null-reuses-wrong-output.log",
+      "sha256": "5b995c36c751dff16f47073d916ec5696ab2d2326bdb0ceea0e968853d9cd8cd",
+      "bytes": 80
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/baseline-seeds-wrong-output.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/baseline-seeds-wrong-output.log",
+      "sha256": "cdbdd873cab156cb0fd4f29006b9bbe804f79c96268e0f297636da8d30b7344d",
+      "bytes": 904
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/cache",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/cache",
+      "sha256": "cffc0c11abc372443c9c2026efcab4780747819260d4952270f3a7c727ccb79d",
+      "bytes": 9040
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/cache-snapshots/baseline-null-reuses-wrong-output/cache",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/cache-snapshots/baseline-null-reuses-wrong-output/cache",
+      "sha256": "cffc0c11abc372443c9c2026efcab4780747819260d4952270f3a7c727ccb79d",
+      "bytes": 9040
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/cache-snapshots/baseline-null-reuses-wrong-output/cache.elf-layout-reuse",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/cache-snapshots/baseline-null-reuses-wrong-output/cache.elf-layout-reuse",
+      "sha256": "7d026cf8808011199fc01a7f2624e4efebc872bb290d00870ad86e5884b21846",
+      "bytes": 926
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/cache-snapshots/baseline-seeds-wrong-output/cache",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/cache-snapshots/baseline-seeds-wrong-output/cache",
+      "sha256": "b766a017eeac8a3b385223f5088ae732d3e721464a3bfd6be51d349b183f03d2",
+      "bytes": 9040
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/cache-snapshots/baseline-seeds-wrong-output/cache.elf-layout-reuse",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/cache-snapshots/baseline-seeds-wrong-output/cache.elf-layout-reuse",
+      "sha256": "7d026cf8808011199fc01a7f2624e4efebc872bb290d00870ad86e5884b21846",
+      "bytes": 926
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/cache.elf-layout-reuse",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/cache.elf-layout-reuse",
+      "sha256": "7d026cf8808011199fc01a7f2624e4efebc872bb290d00870ad86e5884b21846",
+      "bytes": 926
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/image",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/image",
+      "sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "bytes": 8976
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/images/baseline-fresh-wrong",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/images/baseline-fresh-wrong",
+      "sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "bytes": 8976
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/images/baseline-null-reuses-wrong-output",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/images/baseline-null-reuses-wrong-output",
+      "sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "bytes": 8976
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/images/baseline-seeds-wrong-output",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/images/baseline-seeds-wrong-output",
+      "sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "bytes": 8976
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/insert.ld",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/insert.ld",
+      "sha256": "6f315c1a28da4d3b94076ad5cd7dd1994c8c28b434fe1c85b1c01ece5f0392c7",
+      "bytes": 72
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/ld",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/ld",
+      "kind": "symlink",
+      "target": "/dev/shm/open25-baseline-b2a585-optimized-bald"
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/phases.json",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/phases.json",
+      "sha256": "7a09190b07307123d1883aa2dd7d36cff3f143307be66dea6dc5c913607bde56",
+      "bytes": 6770
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/reference",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/reference",
+      "sha256": "a5bfed3eeadf02331e7631d3a1eac37e521c62e207bd03488a054273b16377c2",
+      "bytes": 8936
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/reference-link.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/reference-link.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/reference-readelf.log",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/reference-readelf.log",
+      "sha256": "dabeb146d802c62cee39df395a2ae36d0e0a82d270d65937266314c6a2f3d554",
+      "bytes": 3837
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/report.json",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/report.json",
+      "sha256": "8b156dd859a0a73c1e5e0f0636af18dfe339bc21d065eb7980382b359fc9f08b",
+      "bytes": 9885
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/start.o",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/start.o",
+      "sha256": "63754d0a52cbaac5289e6afa8ca077e9883e62774f9f8596d79ecd33d22db66d",
+      "bytes": 1016
+    },
+    {
+      "original_path": "/dev/shm/open25-cache-fixture-preflight-b2/start.s",
+      "snapshot_path": "raw-attempts/dev-shm-open25-cache-fixture-preflight-b2/start.s",
+      "sha256": "ffebd4b633278eec7abcc61cf4d5379d2c171ef6f60bc66e5db71bdb9584a792",
+      "bytes": 531
+    }
+  ]
+}

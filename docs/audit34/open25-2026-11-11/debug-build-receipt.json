@@ -1,0 +1,36 @@
+{
+  "source": "50ca9c89dea6ec0e1bdab12146a9fcdae79f400f",
+  "profile": "dev",
+  "binary": "/dev/shm/open25-candidate7-debug-bald",
+  "binary_sha256": "94b6fbd0f5d2f828b1f9648f38cc79e160d2dfe1f1dc499bd4f0510042fcb1eb",
+  "binary_bytes": 424269424,
+  "build_log": "/tmp/open25-candidate7-debug-build.log",
+  "build_log_sha256": "85d3e9e57d7e375bdfa20929f9b24e76c15a7913b19979960e1a98decce2f47f",
+  "build_jsonl": "/tmp/open25-candidate7-debug-build.jsonl",
+  "build_jsonl_sha256": "961b3c7d6c6d05ced7b0f59c8150ee53adbb16303c301922eca01fae3c77c0f8",
+  "worktree": "/tmp/open46-debug-build",
+  "cargo_target_dir": "/dev/shm/open46-debug-target",
+  "environment_script": "/tmp/round14-final5-env.sh",
+  "build_command": [
+    "cargo",
+    "build",
+    "-p",
+    "bald",
+    "--message-format=json"
+  ],
+  "build_environment": {
+    "CARGO_BUILD_JOBS": "6",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0",
+    "TMPDIR": "/dev/shm"
+  },
+  "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
+  "cargo": "cargo 1.99.0 (5f94df478 2026-08-27)",
+  "exclusive_inode_capture": true,
+  "generated_hardlinks_removed": [
+    "/dev/shm/open46-debug-target/debug/bald",
+    "/dev/shm/open46-debug-target/debug/deps/bald-039b326b443f9b64"
+  ],
+  "production_source_matches_optimized_receipt": true,
+  "recorded_utc": "2026-11-11T19:04:34.578827+00:00"
+}

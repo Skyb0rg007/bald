@@ -1,0 +1,68 @@
+{
+  "status": "baseline cold/seed/null-wrong proven; exact new fixture frozen before candidate proof",
+  "selected_finding": "audit40_arch::gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data",
+  "expected_data_delta": 0,
+  "reference_binary": "/usr/bin/ld",
+  "reference_binary_sha256": "d2766988b6a1b1d1518cdc09242e726d1f24e151e16410ada3092b11ffd9081b",
+  "assembler_binary": "/usr/bin/as",
+  "assembler_binary_sha256": "07dd8551ea0aa065975e4dddb8e1bb7dc308d12d54eca22c3858db79467c7cb9",
+  "sources": {
+    "start.s": ".text\n.globl _start\n.type _start,@function\n_start:\n leaq _start(%rip), %rax\n addq $0x1000, %rax\n leaq counter(%rip), %rdx\n xorl %edi, %edi\n cmpq %rdx, %rax\n setne %dil\n movl $60, %eax\n syscall\n.size _start,.-_start\n.data\n.balign 4\n.globl counter\n.type counter,@object\n.size counter,4\ncounter: .long 7\n.bss\n.balign 32\n.globl buffer\n.type buffer,@object\n.size buffer,32\nbuffer: .zero 32\n.section .hooks,\"a\",@progbits\n.globl hooks_start\n.type hooks_start,@object\n.size hooks_start,0\nhooks_start:\n.section .note.GNU-stack,\"\",@progbits\n",
+    "insert.ld": "SECTIONS { .hooks : ALIGN(0x10000) { *(.hooks) } } INSERT BEFORE .data;\n"
+  },
+  "link_arguments": [
+    "-static",
+    "-e",
+    "_start",
+    "start.o",
+    "-T",
+    "insert.ld",
+    "-o",
+    "image"
+  ],
+  "fixture_contract": "Unmeasured native freestanding x86-64 cache-upgrade witness for the selected empty aligned label section before.data. GNU keeps counter at _start+0x1000 and the removed hooks label independently aligned; baseline moves actual data to the empty section alignment. Root must independently prove GNU projection/runtime0 and baseline wrong/runtime1 for cold,seed,NULL; candidate fresh/unforced upgrade/NULL correct with identical input/argv/cache paths. This supplements, never replaces, the original exact Rust method; it does not alter any of the45 measured controls.",
+  "baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "baseline_binary_sha256": "ea1a82c1b4f0590f73377ef3675a4a5c360794538b23ea7715d88c645368de45",
+  "input_sha256": {
+    "start.s": "ffebd4b633278eec7abcc61cf4d5379d2c171ef6f60bc66e5db71bdb9584a792",
+    "start.o": "63754d0a52cbaac5289e6afa8ca077e9883e62774f9f8596d79ecd33d22db66d",
+    "insert.ld": "6f315c1a28da4d3b94076ad5cd7dd1994c8c28b434fe1c85b1c01ece5f0392c7"
+  },
+  "script_sha256": "c13978300f6e41f2dffe3c7b1d002c7f085dbd433e2a68ca35ded8a00d96387b",
+  "reference_sha256": "a5bfed3eeadf02331e7631d3a1eac37e521c62e207bd03488a054273b16377c2",
+  "reference_tool": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty.",
+  "reference_elf_projection": {
+    "symbols": {
+      "counter": {
+        "value": 4202496,
+        "size": 4,
+        "section": ".data",
+        "type": 1,
+        "bind": 1
+      },
+      "buffer": {
+        "value": 4202528,
+        "size": 32,
+        "section": ".bss",
+        "type": 1,
+        "bind": 1
+      },
+      "hooks_start": {
+        "value": 4259840,
+        "size": 0,
+        "section": ".text",
+        "type": 1,
+        "bind": 1
+      },
+      "_start": {
+        "value": 4198400,
+        "size": 36,
+        "section": ".text",
+        "type": 2,
+        "bind": 1
+      }
+    },
+    "data_delta": 0
+  },
+  "baseline_preflight_directory": "/dev/shm/open25-cache-fixture-preflight-b2"
+}

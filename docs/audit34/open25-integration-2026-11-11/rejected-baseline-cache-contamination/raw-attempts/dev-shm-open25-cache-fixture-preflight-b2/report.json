@@ -1,0 +1,264 @@
+{
+  "status": "baseline-wrong cache seed validated; no candidate/performance acceptance",
+  "selected_finding": "audit40_arch::gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data",
+  "baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "baseline_binary_sha256": "ea1a82c1b4f0590f73377ef3675a4a5c360794538b23ea7715d88c645368de45",
+  "input_sha256": {
+    "start.s": "ffebd4b633278eec7abcc61cf4d5379d2c171ef6f60bc66e5db71bdb9584a792",
+    "start.o": "63754d0a52cbaac5289e6afa8ca077e9883e62774f9f8596d79ecd33d22db66d",
+    "insert.ld": "6f315c1a28da4d3b94076ad5cd7dd1994c8c28b434fe1c85b1c01ece5f0392c7"
+  },
+  "script_sha256": "c13978300f6e41f2dffe3c7b1d002c7f085dbd433e2a68ca35ded8a00d96387b",
+  "reference_tool": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty.",
+  "reference_binary_sha256": "d2766988b6a1b1d1518cdc09242e726d1f24e151e16410ada3092b11ffd9081b",
+  "reference_sha256": "a5bfed3eeadf02331e7631d3a1eac37e521c62e207bd03488a054273b16377c2",
+  "reference_exit_status": 0,
+  "reference_elf_projection": {
+    "symbols": {
+      "counter": {
+        "value": 4202496,
+        "size": 4,
+        "section": ".data",
+        "type": 1,
+        "bind": 1
+      },
+      "buffer": {
+        "value": 4202528,
+        "size": 32,
+        "section": ".bss",
+        "type": 1,
+        "bind": 1
+      },
+      "hooks_start": {
+        "value": 4259840,
+        "size": 0,
+        "section": ".text",
+        "type": 1,
+        "bind": 1
+      },
+      "_start": {
+        "value": 4198400,
+        "size": 36,
+        "section": ".text",
+        "type": 2,
+        "bind": 1
+      }
+    },
+    "data_delta": 0
+  },
+  "execution": "native x86-64 freestanding; counter-(_start+0x1000) address and runtime oracle; empty hooks label remains independent",
+  "phases": [
+    {
+      "phase": "baseline-fresh-wrong",
+      "binary_sha256": "ea1a82c1b4f0590f73377ef3675a4a5c360794538b23ea7715d88c645368de45",
+      "argv": [
+        "/dev/shm/open25-cache-fixture-preflight-b2/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "-T",
+        "insert.ld",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "0",
+      "output_sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "null_link_reported": false,
+      "exit_status": 1,
+      "elf_projection": {
+        "symbols": {
+          "counter": {
+            "value": 4202532,
+            "size": 4,
+            "section": ".data",
+            "type": 1,
+            "bind": 1
+          },
+          "buffer": {
+            "value": 4202560,
+            "size": 32,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "hooks_start": {
+            "value": 4259840,
+            "size": 0,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "_start": {
+            "value": 4198400,
+            "size": 36,
+            "section": ".text",
+            "type": 2,
+            "bind": 1
+          }
+        },
+        "data_delta": 36
+      },
+      "stats": "bald: fast relink declined: state: the cache is disabled for this link\nbald:  startup:    0.549 ms  x4.75 cpus     773 flt  +  0.0MB (total 0.549 ms)\nbald:   expand:    0.876 ms  x0.56 cpus      31 flt  +  0.0MB (total 1.425 ms)\nbald:      lto:    1.152 ms  x1.00 cpus      13 flt  +  0.0MB (total 2.577 ms)\nbald:    parse:    0.030 ms  x0.98 cpus       1 flt  +  0.0MB (total 2.607 ms)\nbald:  extract:    0.036 ms  x1.04 cpus       6 flt  +  0.0MB (total 2.643 ms)\nbald:  resolve:    0.294 ms  x1.00 cpus      31 flt  +  0.0MB (total 2.936 ms)\nbald:       gc:    0.048 ms  x1.00 cpus       6 flt  +  0.0MB (total 2.984 ms)\nbald:   layout:    0.664 ms  x1.00 cpus     124 flt  +  0.0MB (total 3.648 ms)\nbald: compress-debug:    0.034 ms  x0.98 cpus       2 flt  +  0.0MB (total 3.682 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.215 ms  x1.00 cpus      29 flt  +  0.0MB (total 3.897 ms)\n",
+      "cache_files": {},
+      "preserved_image": "/dev/shm/open25-cache-fixture-preflight-b2/images/baseline-fresh-wrong"
+    },
+    {
+      "phase": "baseline-seeds-wrong-output",
+      "binary_sha256": "ea1a82c1b4f0590f73377ef3675a4a5c360794538b23ea7715d88c645368de45",
+      "argv": [
+        "/dev/shm/open25-cache-fixture-preflight-b2/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "-T",
+        "insert.ld",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/dev/shm/open25-cache-fixture-preflight-b2/cache",
+      "output_sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "null_link_reported": false,
+      "exit_status": 1,
+      "elf_projection": {
+        "symbols": {
+          "counter": {
+            "value": 4202532,
+            "size": 4,
+            "section": ".data",
+            "type": 1,
+            "bind": 1
+          },
+          "buffer": {
+            "value": 4202560,
+            "size": 32,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "hooks_start": {
+            "value": 4259840,
+            "size": 0,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "_start": {
+            "value": 4198400,
+            "size": 36,
+            "section": ".text",
+            "type": 2,
+            "bind": 1
+          }
+        },
+        "data_delta": 36
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    0.678 ms  x4.32 cpus     793 flt  +  0.0MB (total 0.678 ms)\nbald:   expand:    0.633 ms  x1.00 cpus      17 flt  +  0.0MB (total 1.310 ms)\nbald:      lto:    0.074 ms  x0.99 cpus      11 flt  +  0.0MB (total 1.384 ms)\nbald:    parse:    0.021 ms  x1.00 cpus       2 flt  +  0.0MB (total 1.405 ms)\nbald:  extract:    0.060 ms  x1.01 cpus       9 flt  +  0.0MB (total 1.465 ms)\nbald:  resolve:    0.312 ms  x1.00 cpus      33 flt  +  0.0MB (total 1.778 ms)\nbald:       gc:    0.050 ms  x1.01 cpus       6 flt  +  0.0MB (total 1.828 ms)\nbald:   layout:    0.828 ms  x1.00 cpus     124 flt  +  0.0MB (total 2.656 ms)\nbald: compress-debug:    0.169 ms  x1.00 cpus       2 flt  +  0.0MB (total 2.825 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.245 ms  x1.00 cpus      35 flt  +  0.0MB (total 3.071 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "b766a017eeac8a3b385223f5088ae732d3e721464a3bfd6be51d349b183f03d2",
+          "size": 9040
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "7d026cf8808011199fc01a7f2624e4efebc872bb290d00870ad86e5884b21846",
+          "size": 926
+        }
+      },
+      "preserved_image": "/dev/shm/open25-cache-fixture-preflight-b2/images/baseline-seeds-wrong-output"
+    },
+    {
+      "phase": "baseline-null-reuses-wrong-output",
+      "binary_sha256": "ea1a82c1b4f0590f73377ef3675a4a5c360794538b23ea7715d88c645368de45",
+      "argv": [
+        "/dev/shm/open25-cache-fixture-preflight-b2/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "-T",
+        "insert.ld",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/dev/shm/open25-cache-fixture-preflight-b2/cache",
+      "output_sha256": "4303db18fcc3e7f7d08da387d151c18ca0bdbca772eb1866a787e95a45d47b4e",
+      "null_link_reported": true,
+      "exit_status": 1,
+      "elf_projection": {
+        "symbols": {
+          "counter": {
+            "value": 4202532,
+            "size": 4,
+            "section": ".data",
+            "type": 1,
+            "bind": 1
+          },
+          "buffer": {
+            "value": 4202560,
+            "size": 32,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "hooks_start": {
+            "value": 4259840,
+            "size": 0,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "_start": {
+            "value": 4198400,
+            "size": 36,
+            "section": ".text",
+            "type": 2,
+            "bind": 1
+          }
+        },
+        "data_delta": 36
+      },
+      "stats": "bald: null-link:    0.755 ms  x4.05 cpus     794 flt  +  0.0MB (total 0.755 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "cffc0c11abc372443c9c2026efcab4780747819260d4952270f3a7c727ccb79d",
+          "size": 9040
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "7d026cf8808011199fc01a7f2624e4efebc872bb290d00870ad86e5884b21846",
+          "size": 926
+        }
+      },
+      "preserved_image": "/dev/shm/open25-cache-fixture-preflight-b2/images/baseline-null-reuses-wrong-output"
+    }
+  ],
+  "instrumented": false,
+  "required_acceptance_exit_statuses": [
+    0,
+    1,
+    1,
+    0,
+    0
+  ],
+  "required_acceptance_null_reuse": [
+    false,
+    false,
+    true,
+    false,
+    true
+  ],
+  "baseline_finding_reproduced": true,
+  "old_and_new_cache_shards_preserved_per_phase": true,
+  "all_retained_cache_snapshot_sizes_and_hashes_verified_at_end": true,
+  "boundary": "Same fixture bytes/driver/argv/output/cache path in every phase. No cache deletion, forced relink or mutation between upgrades. Binary identity and namespace guards may both reject stale proofs; no salt-only cause claim. Outside43 performance counters.",
+  "recorded_utc": "2026-11-11T17:24:58.662115+00:00"
+}

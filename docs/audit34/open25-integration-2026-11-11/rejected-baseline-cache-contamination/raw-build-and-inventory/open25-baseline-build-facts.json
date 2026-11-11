@@ -1,0 +1,31 @@
+{
+  "source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "binary": "/dev/shm/open25-baseline-b2a585-optimized-bald",
+  "binary_sha256": "ea1a82c1b4f0590f73377ef3675a4a5c360794538b23ea7715d88c645368de45",
+  "binary_bytes": 102489344,
+  "build_log": "/tmp/open25-baseline-build.log",
+  "build_log_sha256": "c9fa681fd6a426c941ad70c60d8372804c82945d4d7e76f9ce962fc683fa1636",
+  "build_status": "passed",
+  "worktree": "/tmp/open46-debug-build",
+  "immutable_worktree": "/dev/shm/open25-baseline-source",
+  "profile": "ci-test",
+  "cargo_target_dir": "/dev/shm/open46-optimized-target",
+  "environment_script": "/tmp/round14-final5-env.sh",
+  "compiler": "rustc 1.99.0 (b940084d7 2026-09-28)",
+  "cargo": "cargo 1.99.0 (5f94df478 2026-08-27)",
+  "build_command": [
+    "cargo",
+    "build",
+    "-p",
+    "bald",
+    "--profile",
+    "ci-test"
+  ],
+  "build_environment": {
+    "CARGO_TARGET_DIR": "/dev/shm/open46-optimized-target",
+    "CARGO_PROFILE_CI_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0",
+    "CARGO_BUILD_JOBS": "6",
+    "TMPDIR": "/dev/shm"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "status": "rejected-or-interrupted",
+  "qualified_source_commit": "a9c7da5817d2b7276933fd118bb840daaeb39604",
+  "baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "binary_sha256": {
+    "baseline": "5b3ff7edc661beee48a188267e5324b2330e483b36aa6eede8f0cb9635120bfe",
+    "candidate": "3967fbe55089d50c09ac8996ee578a81f36aac7f3aa6ab4b4fc85e1e469e87ee"
+  },
+  "functional_gates": {
+    "debug": "docs/audit34/open25-integration-2026-11-11/debug-qualification.json",
+    "optimized": "docs/audit34/open25-integration-2026-11-11/optimized-qualification.json"
+  },
+  "jobs": [
+    {
+      "label": "main38",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open25-integration-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "1800s",
+        "python3",
+        "/workspace/bald/docs/audit34/open25-integration-2026-11-11/measure.py",
+        "/dev/shm/open25-baseline-b2a585-clean-optimized-bald",
+        "/dev/shm/open25-candidate9-optimized-bald",
+        "/tmp/recent100-performance-controls-expanded",
+        "--output=/dev/shm/open25-performance-candidate9-finala9/main38"
+      ],
+      "returncode": 241,
+      "log_sha256": "0f5a40fb75023667177c530852131271b7547b313f832dacb290dd2e0cd2c77d"
+    }
+  ],
+  "counter_attempts": 1,
+  "no_source_or_helper_mutation": true,
+  "started_utc": "2026-11-11T19:58:24.913280+00:00",
+  "error": "AssertionError(('main38', 241, '/dev/shm/open25-performance-candidate9-finala9/main38.log'))",
+  "traceback": "Traceback (most recent call last):\n  File \"/workspace/bald/docs/audit34/open25-integration-2026-11-11/run-performance-qualification.py\", line 279, in <module>\n    run(label, command, 1800 if label == 'main38' else 900)\n  File \"/workspace/bald/docs/audit34/open25-integration-2026-11-11/run-performance-qualification.py\", line 158, in run\n    assert code == 0, (label, code, str(log))\n           ^^^^^^^^^\nAssertionError: ('main38', 241, '/dev/shm/open25-performance-candidate9-finala9/main38.log')\n"
+}

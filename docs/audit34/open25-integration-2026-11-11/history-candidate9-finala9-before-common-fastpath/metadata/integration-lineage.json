@@ -1,0 +1,20 @@
+{
+  "status": "preparation only",
+  "original_report": "/workspace/bald/docs/audit34/open25-2026-11-11",
+  "original_source": "50ca9c89dea6ec0e1bdab12146a9fcdae79f400f",
+  "original_performance45_sha256": "bfc17faa70c3dcfaa0cbce6d859d37c9122757e4e13e3e6c62e8b207a524f72f",
+  "original_support_manifest_sha256": "6beffe86fe6fb41dead50bbcf34906dff526e6ff2d6fcee59bed0a96afb43bd8",
+  "new_source": "a9c7da5817d2b7276933fd118bb840daaeb39604",
+  "upstream": "6528512361",
+  "baseline_unchanged": true,
+  "contracts_unchanged": true,
+  "symlinks_preserved": true,
+  "recorded_utc": "2026-11-11T19:28:29.953009+00:00",
+  "intermediate_source": "bdefcfe7e92b2fa50cfd1c06c15e17ba2e9c4a5a",
+  "additional_upstream": "3e9113ef7d",
+  "source50_performance_acceptance_remains_separate": true,
+  "final_optimized_functional": "passed all140",
+  "final_focused_targets": 169,
+  "final_focused_status": "passed",
+  "final_debug_and_performance": "pending; no acceptance inferred"
+}

@@ -1,0 +1,249 @@
+{
+  "archive_directory": "/workspace/bald/docs/audit34/open25-integration-2026-11-11/rejected-candidate9-finala9",
+  "helpers": {
+    "archive-performance-attempt.py": {
+      "sha256": "fb1f07e85f1b406ff952138f6d771baa4e1323829ab0cb10b15845fb30763783",
+      "raw_archive_member": "attempt/helper-snapshots/archive-performance-attempt.py"
+    },
+    "baseline-tagged-supplemental-preflight.py": {
+      "sha256": "a0884778626243b6ffbc7c249d6c1b2e0d18ee8d58b84895caf5154550b3420f",
+      "raw_archive_member": "attempt/helper-snapshots/baseline-tagged-supplemental-preflight.py"
+    },
+    "bind-baseline-build.py": {
+      "sha256": "b989e9c558357a00fc774d29a2e02e8b00607623568e32eeb6ca3e72b3e36a62",
+      "raw_archive_member": "attempt/helper-snapshots/bind-baseline-build.py"
+    },
+    "bounded-run.py": {
+      "sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "raw_archive_member": "attempt/helper-snapshots/bounded-run.py"
+    },
+    "capture-candidate-build.py": {
+      "sha256": "317f6e75fedf8f99df03226140f15e084c3d3efdca5216be31b92867ac9277f0",
+      "raw_archive_member": "attempt/helper-snapshots/capture-candidate-build.py"
+    },
+    "common-archive-fixture.py": {
+      "sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "raw_archive_member": "attempt/helper-snapshots/common-archive-fixture.py"
+    },
+    "common-archive-prepare.py": {
+      "sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "raw_archive_member": "attempt/helper-snapshots/common-archive-prepare.py"
+    },
+    "common-link-wrapper.py": {
+      "sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "raw_archive_member": "attempt/helper-snapshots/common-link-wrapper.py"
+    },
+    "cross_version_cache.py": {
+      "sha256": "c13978300f6e41f2dffe3c7b1d002c7f085dbd433e2a68ca35ded8a00d96387b",
+      "raw_archive_member": "attempt/helper-snapshots/cross_version_cache.py"
+    },
+    "elf_oracles.py": {
+      "sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "raw_archive_member": "attempt/helper-snapshots/elf_oracles.py"
+    },
+    "freeze-performance-plan.py": {
+      "sha256": "21ac821a27299b1d46038ef532c07ab32a9cac2e9f5151a4fb69a7de4b3c1331",
+      "raw_archive_member": "attempt/helper-snapshots/freeze-performance-plan.py"
+    },
+    "group-functional-results.py": {
+      "sha256": "3eed2fac8911948954ba50f57941a1e0f950979fd86eee5d7ad6a8635fc585e2",
+      "raw_archive_member": "attempt/helper-snapshots/group-functional-results.py"
+    },
+    "incremental-fixture.py": {
+      "sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "raw_archive_member": "attempt/helper-snapshots/incremental-fixture.py"
+    },
+    "loong_got_oracle.py": {
+      "sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "raw_archive_member": "attempt/helper-snapshots/loong_got_oracle.py"
+    },
+    "lto_oracle.py": {
+      "sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "raw_archive_member": "attempt/helper-snapshots/lto_oracle.py"
+    },
+    "macho_oracles.py": {
+      "sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "raw_archive_member": "attempt/helper-snapshots/macho_oracles.py"
+    },
+    "measure-common-archive.py": {
+      "sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "raw_archive_member": "attempt/helper-snapshots/measure-common-archive.py"
+    },
+    "measure-incremental.py": {
+      "sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "raw_archive_member": "attempt/helper-snapshots/measure-incremental.py"
+    },
+    "measure.py": {
+      "sha256": "35cc1ea6e645d6e5cfe46839f22d37dafc6c57ad9d2f112ae590c9021a6d70ee",
+      "raw_archive_member": "attempt/helper-snapshots/measure.py"
+    },
+    "preflight-common-archive.py": {
+      "sha256": "7eecd3fcd05cdb328c2b7253d402a8bcaed2e75872b8a9110190001e58e7fa45",
+      "raw_archive_member": "attempt/helper-snapshots/preflight-common-archive.py"
+    },
+    "preflight-incremental.py": {
+      "sha256": "914c357f279f67754f0f55c0d96cacc4ded6f293b70332a1f2d7aa569fa2ca60",
+      "raw_archive_member": "attempt/helper-snapshots/preflight-incremental.py"
+    },
+    "prepare-candidate-build.py": {
+      "sha256": "3919b4c4d05d0e81e10bd7396b442bec3ed2f36fcd6eee32f4c13977901d5030",
+      "raw_archive_member": "attempt/helper-snapshots/prepare-candidate-build.py"
+    },
+    "refresh-performance-plan.py": {
+      "sha256": "212b19641bf4e34ba8ae5c989336d6ea6fe06b37122b8fad35d13f6a995ffc6e",
+      "raw_archive_member": "attempt/helper-snapshots/refresh-performance-plan.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/archive-performance-attempt.py": {
+      "sha256": "fb1f07e85f1b406ff952138f6d771baa4e1323829ab0cb10b15845fb30763783",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/archive-performance-attempt.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/baseline-tagged-supplemental-preflight.py": {
+      "sha256": "a0884778626243b6ffbc7c249d6c1b2e0d18ee8d58b84895caf5154550b3420f",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/baseline-tagged-supplemental-preflight.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/bind-baseline-build.py": {
+      "sha256": "866f50af3e410b797ecd69d76d0591eb8b5d223a6ca20fc0f3280ec1927551a8",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/bind-baseline-build.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/bounded-run.py": {
+      "sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/bounded-run.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/capture-candidate-build.py": {
+      "sha256": "317f6e75fedf8f99df03226140f15e084c3d3efdca5216be31b92867ac9277f0",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/capture-candidate-build.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/common-archive-fixture.py": {
+      "sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/common-archive-fixture.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/common-archive-prepare.py": {
+      "sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/common-archive-prepare.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/common-link-wrapper.py": {
+      "sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/common-link-wrapper.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/cross_version_cache.py": {
+      "sha256": "c13978300f6e41f2dffe3c7b1d002c7f085dbd433e2a68ca35ded8a00d96387b",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/cross_version_cache.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/elf_oracles.py": {
+      "sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/elf_oracles.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/freeze-performance-plan.py": {
+      "sha256": "860040929ee38b07982bdad76ad6697957a6e4cd66c66b36b3ec6c28884bf323",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/freeze-performance-plan.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/group-functional-results.py": {
+      "sha256": "3eed2fac8911948954ba50f57941a1e0f950979fd86eee5d7ad6a8635fc585e2",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/group-functional-results.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/incremental-fixture.py": {
+      "sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/incremental-fixture.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/loong_got_oracle.py": {
+      "sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/loong_got_oracle.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/lto_oracle.py": {
+      "sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/lto_oracle.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/macho_oracles.py": {
+      "sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/macho_oracles.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/measure-common-archive.py": {
+      "sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/measure-common-archive.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/measure-incremental.py": {
+      "sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/measure-incremental.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/measure.py": {
+      "sha256": "35cc1ea6e645d6e5cfe46839f22d37dafc6c57ad9d2f112ae590c9021a6d70ee",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/measure.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/preflight-common-archive.py": {
+      "sha256": "7eecd3fcd05cdb328c2b7253d402a8bcaed2e75872b8a9110190001e58e7fa45",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/preflight-common-archive.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/preflight-incremental.py": {
+      "sha256": "914c357f279f67754f0f55c0d96cacc4ded6f293b70332a1f2d7aa569fa2ca60",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/preflight-incremental.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/prepare-candidate-build.py": {
+      "sha256": "304986e407b75f4027031a3a7f21556f80a0a350332bec28d45273a97b68bfe0",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/prepare-candidate-build.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/refresh-performance-plan.py": {
+      "sha256": "9f393fc81875eed89533daaaf993431723b1971ec6238b3c30a6c811706f896f",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/refresh-performance-plan.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/restore-historical-cli.py": {
+      "sha256": "0fcd8117245e3fbcdbc5a1c385aeda77d27cb995b54deed92969098935c8fd86",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/restore-historical-cli.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/run-extra-archive.py": {
+      "sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/run-extra-archive.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/run-loong-got.py": {
+      "sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/run-loong-got.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/run-packet.py": {
+      "sha256": "4affe433b3390ba131a27efeac1b70b7d84db50afcfb100c8c1a1f2399332a98",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/run-packet.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/run-performance-qualification.py": {
+      "sha256": "8d1bb5bb2297e19557b83be52b95fee5bd329b6d486149f4c23f700735d2106f",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/run-performance-qualification.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/run-selected.py": {
+      "sha256": "6db01b0f44e94669db2293bbf39859f969ebdc2c91c81f5c721ad4c412027fc7",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/run-selected.py"
+    },
+    "rejected-baseline-cache-contamination/report-snapshot/verify-publication.py": {
+      "sha256": "d3aa47476f63f23a704ce7509e484f79073ec626327ffa687b5a320b56a9ac37",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-baseline-cache-contamination/report-snapshot/verify-publication.py"
+    },
+    "rejected-cache-geometry-noncongruent-data-load/cross_version_cache.py": {
+      "sha256": "c13978300f6e41f2dffe3c7b1d002c7f085dbd433e2a68ca35ded8a00d96387b",
+      "raw_archive_member": "attempt/helper-snapshots/rejected-cache-geometry-noncongruent-data-load/cross_version_cache.py"
+    },
+    "restore-historical-cli.py": {
+      "sha256": "0fcd8117245e3fbcdbc5a1c385aeda77d27cb995b54deed92969098935c8fd86",
+      "raw_archive_member": "attempt/helper-snapshots/restore-historical-cli.py"
+    },
+    "run-extra-archive.py": {
+      "sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "raw_archive_member": "attempt/helper-snapshots/run-extra-archive.py"
+    },
+    "run-loong-got.py": {
+      "sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "raw_archive_member": "attempt/helper-snapshots/run-loong-got.py"
+    },
+    "run-packet.py": {
+      "sha256": "4affe433b3390ba131a27efeac1b70b7d84db50afcfb100c8c1a1f2399332a98",
+      "raw_archive_member": "attempt/helper-snapshots/run-packet.py"
+    },
+    "run-performance-qualification.py": {
+      "sha256": "8d1bb5bb2297e19557b83be52b95fee5bd329b6d486149f4c23f700735d2106f",
+      "raw_archive_member": "attempt/helper-snapshots/run-performance-qualification.py"
+    },
+    "run-selected.py": {
+      "sha256": "6db01b0f44e94669db2293bbf39859f969ebdc2c91c81f5c721ad4c412027fc7",
+      "raw_archive_member": "attempt/helper-snapshots/run-selected.py"
+    },
+    "verify-publication.py": {
+      "sha256": "d3aa47476f63f23a704ce7509e484f79073ec626327ffa687b5a320b56a9ac37",
+      "raw_archive_member": "attempt/helper-snapshots/verify-publication.py"
+    }
+  }
+}

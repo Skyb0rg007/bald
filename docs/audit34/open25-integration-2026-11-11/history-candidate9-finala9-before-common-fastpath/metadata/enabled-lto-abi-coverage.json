@@ -1,0 +1,111 @@
+{
+  "status": "passed and source-equivalent",
+  "qualified_source": "a9c7da5817d2b7276933fd118bb840daaeb39604",
+  "tested_source": "17bd5743867d320820884650b03ad43a4a99d5e1",
+  "source_identity": "Actual tested source supplied explicitly by root; never inferred from filenames or mtimes.",
+  "actual_test": "independent_plugin_abi_descriptors_and_failure_cleanup",
+  "passed": 1,
+  "failed": 0,
+  "ignored": 0,
+  "actual_enabled_features": [
+    "default",
+    "lto"
+  ],
+  "profile": {
+    "opt_level": "3",
+    "debuginfo": 0,
+    "debug_assertions": false,
+    "overflow_checks": false,
+    "test": true
+  },
+  "actual_artifact": {
+    "reason": "compiler-artifact",
+    "package_id": "path+file:///tmp/open46-debug-build/crates/bald-lto#1.0.0",
+    "manifest_path": "/tmp/open46-debug-build/crates/bald-lto/Cargo.toml",
+    "target": {
+      "kind": [
+        "test"
+      ],
+      "crate_types": [
+        "bin"
+      ],
+      "name": "plugin",
+      "src_path": "/tmp/open46-debug-build/crates/bald-lto/tests/plugin.rs",
+      "edition": "2024",
+      "doc": false,
+      "doctest": false,
+      "test": true
+    },
+    "profile": {
+      "opt_level": "3",
+      "debuginfo": 0,
+      "debug_assertions": false,
+      "overflow_checks": false,
+      "test": true
+    },
+    "features": [
+      "default",
+      "lto"
+    ],
+    "filenames": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/plugin-4cafc77533d652ec"
+    ],
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/plugin-4cafc77533d652ec",
+    "fresh": false
+  },
+  "stdout": {
+    "path": "/tmp/open25-candidate6-enabled-lto-abi.jsonl",
+    "sha256": "dff8bf41206d5aeedbf5d875ad11fb43e2ea9992f01b0d7a0d5036c654db2dc1"
+  },
+  "stderr": {
+    "path": "/tmp/open25-candidate6-enabled-lto-abi.log",
+    "sha256": "08c9e350cc881138374222b1e08e4df9e1d3e57267a248e5296f61dae56424df"
+  },
+  "metadata": {
+    "path": "/tmp/open25-candidate9-cargo-metadata.json",
+    "sha256": "97313201b88b39331613d31fdd2da2cf62df603ddcaf1d5d8c68076b87eab77a"
+  },
+  "unchanged_normal_build_dev_optional_dependency_closure": [
+    "bald-ar",
+    "bald-binary-read",
+    "bald-bitcode-blob",
+    "bald-dynamic-library",
+    "bald-error",
+    "bald-execution",
+    "bald-input-file-name",
+    "bald-lld-lto-options",
+    "bald-llvm-irsymtab",
+    "bald-llvm-locate",
+    "bald-llvm-lto-adapter",
+    "bald-llvm-lto-bridge",
+    "bald-llvm-lto-core",
+    "bald-llvm-lto-output",
+    "bald-llvm-lto-policy",
+    "bald-llvm-lto-types",
+    "bald-lto",
+    "bald-lto-abi",
+    "bald-lto-build-lib",
+    "bald-lto-built",
+    "bald-lto-input-fd",
+    "bald-lto-profile",
+    "bald-lto-request",
+    "bald-lto-section-metadata",
+    "bald-memory-advice",
+    "bald-rayon",
+    "bald-rayon-core",
+    "bald-sha256",
+    "bald-test-support-bitcode",
+    "bald-test-support-lto",
+    "bald-x86-features"
+  ],
+  "changed_dependency_packages": [],
+  "changed_global_inputs": [],
+  "all_package_files_including_test_fixtures_compared": true,
+  "external_lock_entries_exact": true,
+  "driver": {
+    "path": "/tmp/open25-check-enabled-abi-reuse.py",
+    "sha256": "2d3cdb8d908b78135d9cede17304d0a744f09979c19fb328b0c7ec0b28b77524"
+  },
+  "boundary": "Only reuse of this actual enabled independent-plugin ABI result is proved. Default-feature zero-test plugin targets never satisfy it; this check executes no Cargo, plugin, compiler, runtime fixture or counter.",
+  "recorded_utc": "2026-11-11T19:43:05.856045+00:00"
+}

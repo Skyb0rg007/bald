@@ -1,0 +1,25 @@
+{
+  "status": "same-report preparation reopened safely; no build/test/counter/acceptance",
+  "fixed_baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "baseline_binary_sha256": "5b3ff7edc661beee48a188267e5324b2330e483b36aa6eede8f0cb9635120bfe",
+  "retained_candidate_source": "a9c7da5817d2b7276933fd118bb840daaeb39604",
+  "history": "/workspace/bald/docs/audit34/open25-integration-2026-11-11/history-candidate9-finala9-before-common-fastpath",
+  "retention_sha256": "0dbbbf6837ce2aa830a94962c5d93bb210ce2a1cdf4795b30a7a0a08d8df2008",
+  "active_candidate_metadata_copies_removed_after_verified_retention": [
+    "43-matched-warm-context-preflight.json",
+    "common-archive-candidate-preflight.json",
+    "debug-qualification.json",
+    "focused-unit-coverage.json",
+    "incremental-baseline-preflight.json",
+    "optimized-qualification.json",
+    "performance-results.json"
+  ],
+  "all61_frozen_helper_bytes_retained_and_reverified_in_archive": true,
+  "all45_contracts_and_baseline_unchanged": true,
+  "required_next_steps": [
+    "Root adds report_directory to candidate preparation and makes measure.verify_snapshot read that field with the historical original-report fallback; archive already preserves the old61 helper bytes.",
+    "Refresh helper/metadata hashes, formally prepare/capture fresh candidate10, then refresh again.",
+    "After all heavy work stops, a fresh retained direct measure.py --only=elf-common64,elf-common32 diagnostic can collect unchanged3AB/BA/AB pairs/6images. It cannot claim final45 acceptance.",
+    "Run full selected25+115 gates in both profiles, focused closure checks, route/ABI/cache and all matched preflights; freeze and execute fresh full45 serial controls under the same strict1% budget."
+  ]
+}

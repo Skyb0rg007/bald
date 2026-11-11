@@ -1,0 +1,107 @@
+{
+  "status": "accepted",
+  "qualified_source_commit": "50ca9c89dea6ec0e1bdab12146a9fcdae79f400f",
+  "baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "binary_sha256": {
+    "baseline": "5b3ff7edc661beee48a188267e5324b2330e483b36aa6eede8f0cb9635120bfe",
+    "candidate": "f60cd78e23dfd101d11dbbbccbf49d56ad4d23044777904b625d46459df23152"
+  },
+  "functional_gates": {
+    "debug": "docs/audit34/open25-2026-11-11/debug-qualification.json",
+    "optimized": "docs/audit34/open25-2026-11-11/optimized-qualification.json"
+  },
+  "jobs": [
+    {
+      "label": "main38",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open25-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "1800s",
+        "python3",
+        "/workspace/bald/docs/audit34/open25-2026-11-11/measure.py",
+        "/dev/shm/open25-baseline-b2a585-clean-optimized-bald",
+        "/dev/shm/open25-candidate7-optimized-bald",
+        "/tmp/recent100-performance-controls-expanded",
+        "--output=/dev/shm/open25-performance-candidate7-final50/main38"
+      ],
+      "returncode": 0,
+      "log_sha256": "0127eaab43769941128b1f3e830d1b1848afd9ecf97e6879d9279d8d4fbb25ee"
+    },
+    {
+      "label": "longname",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open25-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/open25-2026-11-11/run-extra-archive.py",
+        "/tmp/open53-longname-archive-diagnostic",
+        "/dev/shm/open25-performance-candidate7-final50/longname"
+      ],
+      "returncode": 0,
+      "log_sha256": "91fb34f69185524ec8df5ca8bf7b5c8e882f06824d426762452746acb001443e"
+    },
+    {
+      "label": "cpp",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open25-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/open25-2026-11-11/run-extra-archive.py",
+        "/tmp/open53-cpp-archive-diagnostic",
+        "/dev/shm/open25-performance-candidate7-final50/cpp"
+      ],
+      "returncode": 0,
+      "log_sha256": "8736917586b89c3875c1a23d7c0b97babbad575117e49509b975771b43e0700d"
+    },
+    {
+      "label": "lto512",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open25-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/open25-2026-11-11/run-extra-archive.py",
+        "/tmp/open53-lto512-diagnostic",
+        "/dev/shm/open25-performance-candidate7-final50/lto512"
+      ],
+      "returncode": 0,
+      "log_sha256": "04f4f3abeebee557ab429815528f67633aa0bd2e82b14f1743db6ef0f3b9b18e"
+    },
+    {
+      "label": "loong",
+      "command": [
+        "python3",
+        "/workspace/bald/docs/audit34/open25-2026-11-11/bounded-run.py",
+        "timeout",
+        "--signal=TERM",
+        "--kill-after=10s",
+        "900s",
+        "python3",
+        "/workspace/bald/docs/audit34/open25-2026-11-11/run-loong-got.py",
+        "/tmp/open53-loong-near-got-diagnostic",
+        "/dev/shm/open25-performance-candidate7-final50/loong"
+      ],
+      "returncode": 0,
+      "log_sha256": "d52cc96e0c871cae038c1e58e84c81357eabd0f3d0e46ac1be5ac23fd72422e9"
+    }
+  ],
+  "counter_attempts": 1,
+  "no_source_or_helper_mutation": true,
+  "started_utc": "2026-11-11T19:10:16.459836+00:00",
+  "controls_passed": 43,
+  "maximum_increase_percent": 0.9039950433946897
+}

@@ -1,0 +1,34 @@
+{
+  "source": "50ca9c89dea6ec0e1bdab12146a9fcdae79f400f",
+  "original_path": "/tmp/open46-debug-build/crates/bald/tests/elf/replace_riscv64.rs",
+  "original_sha256": "c02c4cb2df977fe41ea5eadacf19a5cb6d98dc8b7ec394519e8db3a27264452d",
+  "adapted_sha256": "4d98fadf6b03acd73f7a1637fd2a53cd69e30dd2085fd9e54d39f7dc3121d24e",
+  "adapter": "Only genuine installed SYSROOT path; all assertions/flags/inlinefixtures unchanged",
+  "command": [
+    "cargo",
+    "test",
+    "--profile",
+    "ci-test",
+    "-p",
+    "bald",
+    "--test",
+    "elf_replace_riscv64",
+    "--no-run",
+    "--message-format=json"
+  ],
+  "private_candidate": "/dev/shm/open25-candidate7-optimized-bald",
+  "private_sha256": "f60cd78e23dfd101d11dbbbccbf49d56ad4d23044777904b625d46459df23152",
+  "status": "passed build; runtime pending",
+  "returncode": 0,
+  "artifact": {
+    "suite": "elf_replace_riscv64",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/elf_replace_riscv64-3d61ae9365812071",
+    "sha256": "c54d1ee79f4165e6f32b574e4d7d92c73f0854a5e38ac493fa2f15375452cb81"
+  },
+  "generated_cli_hardlinks_removed": [
+    "/dev/shm/open46-optimized-target/ci-test/bald",
+    "/dev/shm/open46-optimized-target/ci-test/deps/bald-3a86f44713077d17"
+  ],
+  "source_restored_exactly": true,
+  "private_cli_unchanged": true
+}

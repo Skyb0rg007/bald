@@ -1,0 +1,15 @@
+{
+  "status": "passed",
+  "recorded_utc": "2026-11-11T20:46:49.105014+00:00",
+  "qualified_source_commit": "4b65180d3cb190e510a8232546bcac4f2759c16f",
+  "checked_head_before_guard_record_commit": "4b65180d3cb190e510a8232546bcac4f2759c16f",
+  "observed_origin_main": "a3cdc780fdf309a22a090995b4802811026a01c9",
+  "full_production_path_count": 3930,
+  "production_delta_path_count": 84,
+  "production_delta_manifest_sha256": "c9f8c5bc3e1d03ed4d86099e51152762a4dc10069390655a4021d20ac3ddfede",
+  "full_production_manifest_sha256": "4aff5338f69371926ad08985c4d4fbf55a2e8e2f230b63bb989432dedd3eaa00",
+  "qualified_and_publication_git_blobs_identical": true,
+  "workspace_file_hashes_match_qualified_inputs": true,
+  "candidate_binary_sha256": "493bfd73007bea0567a9d54b9b94d20c6a7df708211a9430fda81fd52b340488",
+  "boundary": "This record is added afterward under docs; it does not alter any qualified production input."
+}

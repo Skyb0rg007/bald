@@ -1,0 +1,222 @@
+[
+  {
+    "suite": "audit34_crossrand",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit34_crossrand-5ced8352041ad3e4",
+    "sha256": "23acf98b68c496f74f93a9484a2b8008ad6f2cdcf84fb26f05e8e6a4aa1278e5"
+  },
+  {
+    "suite": "audit34_fixregress15",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit34_fixregress15-175b150eaf8ff1a6",
+    "sha256": "0a90915a035f95fb715eeb676f5e85efa59f5ff58609dd288161bc92a0c05a1a"
+  },
+  {
+    "suite": "audit34_lldltores",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit34_lldltores-7a57b1bb4760ac4b",
+    "sha256": "5098cc6e1a805f47b7f4999dd260a5794e2221ccba59b8b2751d01874085cedf"
+  },
+  {
+    "suite": "audit34_relocatablerun",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit34_relocatablerun-a2e2d5ea83298f62",
+    "sha256": "076c457542127a5157935f13596fb8e4e44eb19ed3c88df40eab905afd837b26"
+  },
+  {
+    "suite": "audit34_wasmrand",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit34_wasmrand-e0d61881460e497c",
+    "sha256": "e7bcc8700e03318b2870a60c4507c278804df286e224d33112fc98c52b08b459"
+  },
+  {
+    "suite": "audit35_a64",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit35_a64-3400691e65bc6def",
+    "sha256": "acce8e6208efd7225ab8c179c366e27e87f0ed38ad50ab4ac8f7cb17f808ba5a"
+  },
+  {
+    "suite": "audit35_async",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit35_async-268ccd16e3ed6396",
+    "sha256": "9d33eb8ce0ac1c32b8ad60db1ca1bd75941eaa98badcf09f54789967a880470f"
+  },
+  {
+    "suite": "audit35_gnures",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit35_gnures-d3b8d3500221457f",
+    "sha256": "7fa49b3ffa63581e9d49863b6984e1c7ae1ed51903e6f49c616e398af6eca133"
+  },
+  {
+    "suite": "audit35_incr",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit35_incr-52405fffd3348fb3",
+    "sha256": "0d69504339db99dd8b843f2afa09a3ee70de0cf13df5abf8238bdd354e0b5e0c"
+  },
+  {
+    "suite": "audit35_nonelf",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit35_nonelf-480f0b58270be780",
+    "sha256": "edeaa4ba7e942bf13220a7c337e98c31b88d44ee63f167b7ccf48a32b0b440eb"
+  },
+  {
+    "suite": "audit35_script",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit35_script-aef24288e998f899",
+    "sha256": "2b86128cf9495735f5733687fd5592bbdb2105e2009487af1e320d0d3dda8d68"
+  },
+  {
+    "suite": "audit36_gnures",
+    "executable": "/dev/shm/open46-candidate2-path-harnesses/audit36_gnures",
+    "sha256": "7cbdf42a0930d025343fb3a56b1e0c26d468296050fea61a2d8824fc27eacfba"
+  },
+  {
+    "suite": "audit36_lldres",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit36_lldres-6723394b6486fedb",
+    "sha256": "aff44ae6a50b795c293ffdb91227cfc1e3ca5b1b57e4830814a5898924d78a69"
+  },
+  {
+    "suite": "audit36_machoincr",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit36_machoincr-100536868c8e04fc",
+    "sha256": "8d148cce29fc488ea7026a0572b0816d3bbf49d1dd6b61d2b3d344e155d8c104"
+  },
+  {
+    "suite": "audit36_mingwexp",
+    "executable": "/dev/shm/open46-candidate2-nativegnu-mingw/test",
+    "sha256": "6881b8b53daaaa17bb84a58255d3b30c3c5067ad000288039eab1811f9c74f1e"
+  },
+  {
+    "suite": "audit36_mix",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit36_mix-9192d7a8b2d20a48",
+    "sha256": "39226eec099a77de312f3e1c32c96f7bdc511363b94c710914fa76f4f0371453"
+  },
+  {
+    "suite": "audit36_script",
+    "executable": "/dev/shm/open46-candidate2-path-harnesses/audit36_script",
+    "sha256": "5bf5639d5005407089760d97defbca03120a3e59bf83fa0bb9b6c3df1423ebce"
+  },
+  {
+    "suite": "audit37_chrono",
+    "executable": "/dev/shm/open46-candidate2-fullpath-harnesses/audit37_chrono",
+    "sha256": "f1bf6a8ea4b5c0dccccaf2e7058b56bfa7180cb95e7322b618caf613e7ebea34"
+  },
+  {
+    "suite": "audit37_lldres",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit37_lldres-f608052887e2761a",
+    "sha256": "13cc7ea64bc199c5480e0fcec9ec42397dac9c4dc8b38a4c9dd0a13bd3cf3a99"
+  },
+  {
+    "suite": "audit37_machoincr",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit37_machoincr-358f7ce565d650aa",
+    "sha256": "0d39dc5c6685fe90d77e829183d8d0c233081747ee7b92581cf95fefa6463610"
+  },
+  {
+    "suite": "audit37_misc",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit37_misc-11af56c2ce9b70e4",
+    "sha256": "f97be9fd3f7915411515b136235840ae1b6b80c862d7499fa7684c0490e43016"
+  },
+  {
+    "suite": "audit37_mix",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit37_mix-82c874385a5228ac",
+    "sha256": "1830caa34241d51724784901bbb25297004384195c3d3db2276bdb4579061f02"
+  },
+  {
+    "suite": "audit37_replace",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit37_replace-f2cc4a7ef256ab12",
+    "sha256": "0eac6e2bd455d54f499bf20280a6ea9402907be527509d2908297db2900f19ef"
+  },
+  {
+    "suite": "audit38_gnures",
+    "executable": "/dev/shm/open-count-cdc-paths/audit38_gnures",
+    "sha256": "0d8cfa86944d42cc178a4d399a7da48cdaf55878b8bd421f2b9ef367b00f2239"
+  },
+  {
+    "suite": "audit38_lldres",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit38_lldres-3ce3d336219b411f",
+    "sha256": "0365558438ca277d3635e8072b9d9c8a6731dc301571a36550f0d05774531be6"
+  },
+  {
+    "suite": "audit38_mix",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit38_mix-ca3b981bd62d16fc",
+    "sha256": "3a7f942c61e1d57aaa7e61a3e742c329eb94e635ef0d83dc653e4e6e8b634a62"
+  },
+  {
+    "suite": "audit38_replace",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit38_replace-5f8f926433ec21af",
+    "sha256": "67ab27784311b0418fe75b561f611904d776d345685e767a73005728d3f28d48"
+  },
+  {
+    "suite": "audit38_script",
+    "executable": "/dev/shm/open-count-cdc-paths/audit38_script",
+    "sha256": "548baef2a737ed5a4e55336fc482ffbc297754720881332bbb51f7d454eaf2f2"
+  },
+  {
+    "suite": "audit39_gnures",
+    "executable": "/dev/shm/open-count-cdc-paths/audit39_gnures",
+    "sha256": "343222e969b8d66de626ecbf932677b183c36c739ff49dc815e13be5fab4ed0b"
+  },
+  {
+    "suite": "audit39_lldscript",
+    "executable": "/dev/shm/open-count-cdc-paths/audit39_lldscript",
+    "sha256": "123e2e305e69d199f746900200436c7f3f2842f4d2b1480c2f163e6504052d28"
+  },
+  {
+    "suite": "audit39_macho",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit39_macho-6c0638547ec52445",
+    "sha256": "735b013ccaa99589ff608f0f1769b388f1dadcbb0731fa985ad1368b69235a5d"
+  },
+  {
+    "suite": "audit39_projects",
+    "executable": "/dev/shm/open-count-cdc-paths/audit39_projects",
+    "sha256": "ec16e131a804f1164fe29dc04a0c9cbe975051039736dd5e89205119fe9c81f6"
+  },
+  {
+    "suite": "audit39_replace",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit39_replace-9af0574cdd3003a9",
+    "sha256": "d1dba4fb6c9c061cc2e0701f1419f839bc70c316243aba30269ac1d2c724859a"
+  },
+  {
+    "suite": "audit39_wasm",
+    "executable": "/dev/shm/open46-debug-target/debug/deps/audit39_wasm-54920501b91a0a48",
+    "sha256": "9b937e2d94d7cccf6bd1059bedd1625bf28742100ad68069255ad40af0abfd7b"
+  },
+  {
+    "suite": "audit40_arch",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/audit40_arch-585b9b31aee8da59",
+    "sha256": "21d2da63fe908cee9754d56556add4a23c059dbf58398fcb9cba70bafc127e73"
+  },
+  {
+    "suite": "audit40_gnures",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/audit40_gnures-84af4b920c723ddd",
+    "sha256": "24100e59d642d31de034e8ccef05959779c324f34d32242013b6119076aea075"
+  },
+  {
+    "suite": "audit40_lldres",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/audit40_lldres-dcbed9b593815783",
+    "sha256": "39d5e23bcdb7eb9d72d77251f4d220ae55e1e5e005fedb88fcde70a0978e079f"
+  },
+  {
+    "suite": "audit40_nonelf",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/audit40_nonelf-ff5bcd0ab1d08c47",
+    "sha256": "7c549a7cfd516ce23bbbdc4b0593b37700c8d534313bfff46ecc112ba0e2526b"
+  },
+  {
+    "suite": "audit40_projects",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/audit40_projects-f3fa6dbfef9698e5",
+    "sha256": "cc0c9938a152922b98f4dd43027c8c08abc43d90c342ffda62c1401921cbaa46"
+  },
+  {
+    "suite": "audit40_replace",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/audit40_replace-57d8654f4de5b504",
+    "sha256": "016d649b23570fcbbaec3676efc40e3e249157b9aab081c67c2542b3c6a390f2"
+  },
+  {
+    "suite": "audit41_empty",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/audit41_empty-2e6dccc585744519",
+    "sha256": "0b2ca4a37b40e8c20c8aafdfaf33f0aabfbfde9bbcaf9b47bed0b4407dc2b4e0"
+  },
+  {
+    "suite": "audit41_gnures",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/audit41_gnures-8feb79bbec10984d",
+    "sha256": "3de07982cff50bc7e4ca0a924adb2548db7a2d671344f46480046f778585e4c5"
+  },
+  {
+    "suite": "audit41_lldlink",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/audit41_lldlink-5a5e41151bed04b6",
+    "sha256": "35888c7668d74d840b12a0cd92de8d325e2653bda2e0c80664a84be0e0c06f88"
+  },
+  {
+    "suite": "audit41_replace",
+    "executable": "/dev/shm/open46-optimized-target/ci-test/deps/audit41_replace-b77fc2d4dc2c63a0",
+    "sha256": "460ec8847acfbbe9b75a4f8009cea3259e61abefa5d614a49e17fb3519f3ebb6"
+  }
+]

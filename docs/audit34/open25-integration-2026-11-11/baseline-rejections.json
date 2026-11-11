@@ -1,0 +1,13 @@
+{
+  "status": "Known rejected baseline bytes; never eligible for binding",
+  "fixed_baseline_source": "b2a585f2c796e052d0532d468a6ed53a03a2511e",
+  "rejections": [
+    {
+      "binary": "/dev/shm/open25-baseline-b2a585-optimized-bald",
+      "binary_sha256": "ea1a82c1b4f0590f73377ef3675a4a5c360794538b23ea7715d88c645368de45",
+      "reason": "An interrupted wrong-prefix Cargo invocation compiled first-party layout crates from the mutable working root into the shared target. The subsequent declared b2-prefix build reported those same artifact filenames fresh:true despite changed source prefixes. Its source-file and private-binary guards did not prove the reused library bytes came from b2. The attempt is conservatively rejected rather than counted as baseline or acceptance.",
+      "receipt": "/workspace/bald/docs/audit34/open25-2026-11-11/rejected-baseline-cache-contamination/rejection.json",
+      "receipt_sha256": "3c05cdb2e0e42c0eb4ba7e7fa81ac1d508b1924e7c96872c8ac232b138cd7ea1"
+    }
+  ]
+}

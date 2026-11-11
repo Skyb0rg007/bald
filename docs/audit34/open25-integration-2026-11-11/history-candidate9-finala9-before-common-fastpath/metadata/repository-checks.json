@@ -1,0 +1,11 @@
+{
+  "source": "a9c7da5817d2b7276933fd118bb840daaeb39604",
+  "official_crate_size": {
+    "status": "passed",
+    "crates": 1186,
+    "limit": 1000
+  },
+  "path_attributes": "passed",
+  "wildcard_imports": "passed",
+  "ci_dispatched": false
+}

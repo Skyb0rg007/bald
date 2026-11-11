@@ -1,0 +1,506 @@
+[
+  {
+    "id": "audit40_arch::gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data",
+    "suite": "audit40_arch",
+    "method": "gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.0614171460038051,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_arch-585b9b31aee8da59",
+      "gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_arch::gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data-gnu_insert_before_data_of_an_empty_aligned_label_section_does_not_move_data.log",
+    "log_sha256": "e7f8281d89a582c25482b51452337612a58666cc4e68f37dd455ed0e794925d9",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_arch::gnu_insert_of_an_empty_writable_section_does_not_make_code_writable",
+    "suite": "audit40_arch",
+    "method": "gnu_insert_of_an_empty_writable_section_does_not_make_code_writable",
+    "status": "passed",
+    "rc": 0,
+    "elapsed_seconds": 0.061414511990733445,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_arch-585b9b31aee8da59",
+      "gnu_insert_of_an_empty_writable_section_does_not_make_code_writable",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_arch::gnu_insert_of_an_empty_writable_section_does_not_make_code_writable-gnu_insert_of_an_empty_writable_section_does_not_make_code_writable.log",
+    "log_sha256": "3a7ae6891d59995198e355dee9cd17d63f5e1b65f36eb87aaf08bc45ea7a6bc8",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_gnures::gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand",
+    "suite": "audit40_gnures",
+    "method": "gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.1681825589912478,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_gnures-84af4b920c723ddd",
+      "gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_gnures::gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand-gnu_output_section_expressions_other_than_symbol_assignments_are_not_archive_demand.log",
+    "log_sha256": "ff1f4a2cbe1448c9db30c0704cc03f0a629c003809cb3d245c8830b37fe710bd",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_gnures::gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference",
+    "suite": "audit40_gnures",
+    "method": "gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.20903173397528008,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_gnures-84af4b920c723ddd",
+      "gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_gnures::gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference-gnu_lto_rescan_does_not_revisit_an_as_needed_library_for_a_later_shared_library_reference.log",
+    "log_sha256": "8e8dfec9b57fa4939d197685c9612c949a508de3bc8dad16cf5b069d12e44622",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_gnures::gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition",
+    "suite": "audit40_gnures",
+    "method": "gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.19186354498378932,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_gnures-84af4b920c723ddd",
+      "gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_gnures::gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition-gnu_earlier_archive_is_not_reopened_for_a_symver_default_definition.log",
+    "log_sha256": "62a827f182093fc5ce151a26299f51ac8dc74b2884bdbbee3b19dc0573c6dff7",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_gnures::gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand",
+    "suite": "audit40_gnures",
+    "method": "gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.1414858810021542,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_gnures-84af4b920c723ddd",
+      "gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_gnures::gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand-gnu_insert_fragment_provide_before_a_full_script_default_is_archive_demand.log",
+    "log_sha256": "958abf482341433e43f1dbc2bf4397c0b76f6fe5678980a6fab14f4c2e559159",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_gnures::gnu_static_empty_insert_section_with_an_align_after_rodata_settles",
+    "suite": "audit40_gnures",
+    "method": "gnu_static_empty_insert_section_with_an_align_after_rodata_settles",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.17339587199967355,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_gnures-84af4b920c723ddd",
+      "gnu_static_empty_insert_section_with_an_align_after_rodata_settles",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_gnures::gnu_static_empty_insert_section_with_an_align_after_rodata_settles-gnu_static_empty_insert_section_with_an_align_after_rodata_settles.log",
+    "log_sha256": "f4bc400d74acdd0909d38cff844b1e3659fdca9a83f0bc5468d0629b77d0cc93",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_lldres::lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library",
+    "suite": "audit40_lldres",
+    "method": "lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.5174527159833815,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_lldres-dcbed9b593815783",
+      "lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_lldres::lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library-lld_lto_wrapped_reference_binds_to_a_wrapper_in_a_shared_library.log",
+    "log_sha256": "732e04aae8dbae7c90172a7445e82150ee2092a43ba33954c705e5d8672ff7ee",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_lldres::lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper",
+    "suite": "audit40_lldres",
+    "method": "lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.37074068398214877,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_lldres-dcbed9b593815783",
+      "lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_lldres::lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper-lld_lto_weak_wrapped_reference_keeps_its_same_module_wrapper.log",
+    "log_sha256": "607b1a5d0e970724fe8c8a6ad0de4483c0ad4de2c2d98838993ce9552f65fed8",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_lldres::lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library",
+    "suite": "audit40_lldres",
+    "method": "lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.3316774549894035,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_lldres-dcbed9b593815783",
+      "lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_lldres::lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library-lld_forced_root_over_a_weak_reference_keeps_an_as_needed_weak_definition_library.log",
+    "log_sha256": "07d416b8a50000f7d2621aaab08664f55810c91cd23462014a848192d5fc7fbf",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_lldres::lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic",
+    "suite": "audit40_lldres",
+    "method": "lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.46382822102168575,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_lldres-dcbed9b593815783",
+      "lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_lldres::lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic-lld_lto_excluded_member_is_exported_by_an_anonymous_version_script_and_export_dynamic.log",
+    "log_sha256": "a0956711e1e4ca87b3d67c6dc2a20d6958bcc0482d4675f05c8aa05be095c544",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_nonelf::lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share",
+    "suite": "audit40_nonelf",
+    "method": "lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.48281077199499123,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_nonelf-ff5bcd0ab1d08c47",
+      "lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_nonelf::lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share-lld_link_full_lto_internalizes_vftables_two_bitcode_modules_share.log",
+    "log_sha256": "557aecf21e0df3f4433010fa3c79847cce8fe972425b3623b238dda951aad39d",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_projects::gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default",
+    "suite": "audit40_projects",
+    "method": "gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.5569750750146341,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_projects-f3fa6dbfef9698e5",
+      "gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_projects::gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default-gnu_thinlto_reload_needs_an_as_needed_library_defining_a_weak_ir_default.log",
+    "log_sha256": "f13c3a6bed173688cab80e7ade98146e416d3db1836fba21274622546d0d80e0",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit40_projects::gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing",
+    "suite": "audit40_projects",
+    "method": "gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.1682270570017863,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit40_projects-f3fa6dbfef9698e5",
+      "gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit40_projects::gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing-gnu_backward_archive_reference_only_from_garbage_collected_code_extracts_nothing.log",
+    "log_sha256": "14e1192c14479e75f9176525fa4e017f41426ec7ec6a3595058b87d7ce40d8e7",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_empty::gnu_empty_relro_insert_section_with_a_leading_align_links",
+    "suite": "audit41_empty",
+    "method": "gnu_empty_relro_insert_section_with_a_leading_align_links",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.29790566000156105,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_empty-2e6dccc585744519",
+      "gnu_empty_relro_insert_section_with_a_leading_align_links",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_empty::gnu_empty_relro_insert_section_with_a_leading_align_links-gnu_empty_relro_insert_section_with_a_leading_align_links.log",
+    "log_sha256": "97022731eb107b9820adc0ddb1ef72dca4ec625ccbdbbfb96618f049a7151e47",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_empty::gnu_orphan_joins_the_insert_section_of_its_own_name",
+    "suite": "audit41_empty",
+    "method": "gnu_orphan_joins_the_insert_section_of_its_own_name",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.32150232497951947,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_empty-2e6dccc585744519",
+      "gnu_orphan_joins_the_insert_section_of_its_own_name",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_empty::gnu_orphan_joins_the_insert_section_of_its_own_name-gnu_orphan_joins_the_insert_section_of_its_own_name.log",
+    "log_sha256": "3579f9c8a08b0f63c1f8d22fb28319b50b82d533a9889356892ceb066118d500",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_empty::gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check",
+    "suite": "audit41_empty",
+    "method": "gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.27671043801819906,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_empty-2e6dccc585744519",
+      "gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_empty::gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check-gnu_empty_tls_script_section_is_removed_before_the_tls_adjacency_check.log",
+    "log_sha256": "df4a80e93a42149c5abf4cd8f3aeaa34a8a303f02e70a1e2204ac7e3e28a2718",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_gnures::gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition",
+    "suite": "audit41_gnures",
+    "method": "gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.7830679830221925,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_gnures-8feb79bbec10984d",
+      "gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_gnures::gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition-gnu_clang_lto_ir_common_is_displaced_by_a_shared_definition.log",
+    "log_sha256": "8f0d039edd1cca1e4674b32ee01f4d40a8cfc9282ba8fdb812154aa4b708fc2c",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_gnures::gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library",
+    "suite": "audit41_gnures",
+    "method": "gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.25494411200634204,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_gnures-8feb79bbec10984d",
+      "gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_gnures::gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library-gnu_gcc_lto_protected_ir_reference_extracts_an_archive_definition_despite_a_library.log",
+    "log_sha256": "bd3064e1abcd61fb1e8509f07baf52773e842c071e693f93a7fbc39ac688377d",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_gnures::gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines",
+    "suite": "audit41_gnures",
+    "method": "gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.7152706600027159,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_gnures-8feb79bbec10984d",
+      "gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_gnures::gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines-gnu_lto_reload_does_not_need_an_as_needed_library_for_a_name_a_later_versioned_library_defines.log",
+    "log_sha256": "4c9bc23c0060a04f39dc28414e47865f839325c251480d6c159722dd557b8bdb",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_gnures::gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition",
+    "suite": "audit41_gnures",
+    "method": "gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.503081506001763,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_gnures-8feb79bbec10984d",
+      "gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_gnures::gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition-gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition.log",
+    "log_sha256": "8365d85c97a1a6104a5e691541697cf4329a902abbc3f8ab3ba3b5d3613fc45f",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_gnures::gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member",
+    "suite": "audit41_gnures",
+    "method": "gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.2519516730098985,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_gnures-8feb79bbec10984d",
+      "gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_gnures::gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member-gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member.log",
+    "log_sha256": "877c2f47ae519a127fd0e9fc94da65ec83de434c970e4a978d8013ae2cdd1865",
+    "explicit_skip_notices": [],
+    "case_environment_override": {
+      "path_prefix": [
+        "/dev/shm/open35-reference-sdk/bin-gcc13"
+      ]
+    },
+    "effective_path": "/dev/shm/open35-reference-sdk/bin-gcc13:/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_lldlink::lld_link_guard_cf_aligns_address_taken_delay_load_thunks",
+    "suite": "audit41_lldlink",
+    "method": "lld_link_guard_cf_aligns_address_taken_delay_load_thunks",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.36176510600489564,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_lldlink-5a5e41151bed04b6",
+      "lld_link_guard_cf_aligns_address_taken_delay_load_thunks",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_lldlink::lld_link_guard_cf_aligns_address_taken_delay_load_thunks-lld_link_guard_cf_aligns_address_taken_delay_load_thunks.log",
+    "log_sha256": "0bd897f98cdf2d6fce85a349bebd2581e69b7fc2ccf5ca6836cc4e07c5d1fb86",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_lldlink::lld_link_pdb_module_names_resolve_parent_directory_components",
+    "suite": "audit41_lldlink",
+    "method": "lld_link_pdb_module_names_resolve_parent_directory_components",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.2794037689745892,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_lldlink-5a5e41151bed04b6",
+      "lld_link_pdb_module_names_resolve_parent_directory_components",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_lldlink::lld_link_pdb_module_names_resolve_parent_directory_components-lld_link_pdb_module_names_resolve_parent_directory_components.log",
+    "log_sha256": "6a1dadb85c5f596ed0904c926d1eeb2abc19588a63855bd65ce81ca33844b7f6",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  },
+  {
+    "id": "audit41_lldlink::lld_link_lto_pdb_modules_are_the_lto_objects_lld_names",
+    "suite": "audit41_lldlink",
+    "method": "lld_link_lto_pdb_modules_are_the_lto_objects_lld_names",
+    "status": "failed",
+    "rc": 101,
+    "elapsed_seconds": 0.39298265997786075,
+    "command": [
+      "/dev/shm/open46-optimized-target/ci-test/deps/audit41_lldlink-5a5e41151bed04b6",
+      "lld_link_lto_pdb_modules_are_the_lto_objects_lld_names",
+      "--exact",
+      "--show-output",
+      "--test-threads=1"
+    ],
+    "log": "/dev/shm/open25-baseline-selected/audit41_lldlink::lld_link_lto_pdb_modules_are_the_lto_objects_lld_names-lld_link_lto_pdb_modules_are_the_lto_objects_lld_names.log",
+    "log_sha256": "5fa6653e7a761767cd9062821af808ea5a8ca969bf36e04d575a39180b45e26a",
+    "explicit_skip_notices": [],
+    "case_environment_override": {},
+    "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+  }
+]
