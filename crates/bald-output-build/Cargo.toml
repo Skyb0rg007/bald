@@ -29,6 +29,7 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-types = { path = "../bald-layout-types" }
+bald-elf-replace-folds = { path = "../bald-elf-replace-folds" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-output-apply = { path = "../bald-output-apply" }
 bald-output-apply-types = { path = "../bald-output-apply-types" }

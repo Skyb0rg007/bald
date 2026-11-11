@@ -72,7 +72,7 @@ pub fn from_state(state: &State, key: &str) -> Option<Old> {
                 size: 0,
                 weak: name.weak,
                 visibility: Some(name.visibility),
-                shared: false,
+                shared: name.shared,
             },
         );
     }
@@ -87,6 +87,7 @@ pub fn from_cache(
     state: Option<&State>,
     key: &str,
     unchanged: Option<&Object<'_>>,
+    now: &[u8],
 ) -> Result<Old, String> {
     let entry = loaded.index.get(key.as_bytes()).ok_or("a changed object is not one the cache recorded")?;
     if unchanged.is_none() && entry.meta.iter().any(|m| m.flags & bald_input_types::GsymMeta::REPLACE_FULL_LINK != 0) {
@@ -159,9 +160,50 @@ pub fn from_cache(
     };
     let symtab = span(image.elf.data, symtab_at, symtab_size).ok_or("the full link's .symtab is gone")?;
     let strtab = span(image.elf.data, strtab_at, strtab_size).ok_or("the full link's .strtab is gone")?;
+    // The globals of its folded sections, which the symbol table leaves
+    // out: the fold record tells an object by where its locals start.
+    let locals = blob.sym_slots.iter().filter(|(input, _)| input.index() < entry.first_global as usize);
+    let owner = locals.map(|(_, slot)| slot.index()).min().and_then(|first| u32::try_from(first).ok());
+    let own: FxHashMap<bald_elf_replace_folds::Key, &bald_elf_replace_folds::Named> =
+        (folds.zip(owner).into_iter()).flat_map(|(folds, owner)| folds.of(owner)).map(|n| (n.key, n)).collect();
+    // The record keeps hashes of their names, which the object as it is
+    // now spells out: `places` is each one's section here, and its address.
+    let mut places: Vec<(usize, u64)> = Vec::new();
+    if !own.is_empty() {
+        let parsed;
+        let object = match unchanged {
+            Some(object) => object,
+            None => {
+                parsed = Object::parse(now)?;
+                &parsed
+            }
+        };
+        for (i, symbol) in object.symbols.iter().enumerate() {
+            let name = object.symbol_name(i);
+            let global = symbol.binding() != bald_elf_types::STB_LOCAL && symbol.in_section();
+            let Some(named) = own.get(&bald_elf_replace_folds::key(name)).filter(|_| global) else {
+                continue;
+            };
+            let (function, weak) = (named.info & 0xf == STT_FUNC, named.info >> 4 == bald_elf_types::STB_WEAK);
+            let visibility = Some(named.other & 3);
+            let pin =
+                Pinned { address: named.address, room: 0, function, size: named.size, weak, visibility, shared: true };
+            old.globals.insert(name.to_vec(), pin);
+            places.push((symbol.shndx as usize, named.address.wrapping_sub(symbol.value)));
+        }
+        // One it no longer defines cannot be named, to see what still uses it.
+        if old.globals.len() != own.len() {
+            return Err("a changed object no longer defines a name the link folded".into());
+        }
+    }
     // Zero-filled sections have no bytes to copy: their symbols say where
     // they went.
     if let Some(object) = unchanged {
+        // An unchanged object's folded sections stay where their globals are.
+        for (section, address) in places {
+            old.folded.insert(section, address);
+            present.insert(section, address);
+        }
         for (&input, &slot) in &blob.sym_slots {
             let Some(symbol) = object.symbols.get(input.index()).filter(|s| s.in_section()) else {
                 continue;
@@ -296,7 +338,7 @@ fn removed(
         if now.contains(&unit) || !seen.insert(unit.clone()) {
             continue;
         }
-        gone.push((unit, from_cache(loaded, image, state, key, None)?));
+        gone.push((unit, from_cache(loaded, image, state, key, None, bald_elf_replace_object::empty())?));
     }
     Ok(gone
         .into_iter()
@@ -353,7 +395,7 @@ pub fn changed_objects<'a>(
         let key = stable(path);
         let old = match state.and_then(|s| from_state(s, &key)) {
             Some(old) => old,
-            None => from_cache(loaded, &image, state, path, None)?,
+            None => from_cache(loaded, &image, state, path, None, bald_elf_replace_object::empty())?,
         };
         found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old) });
     }
@@ -367,7 +409,7 @@ pub fn changed_objects<'a>(
             let old = match state.and_then(|s| from_state(s, &key)) {
                 Some(old) => changed(old),
                 None if added.contains(&input.cache_path) => Old::default(),
-                None => from_cache(loaded, &image, state, &input.cache_path, None)?,
+                None => from_cache(loaded, &image, state, &input.cache_path, None, bytes)?,
             };
             found.push(Input { key, hash: hash(bytes), data: bytes, old });
             continue;
@@ -452,7 +494,7 @@ pub fn changed_objects<'a>(
         for (key, digest, member, origin) in changes {
             let old = match origin {
                 Origin::Placed(key) => changed(from_state(state.ok_or("no state")?, &key).ok_or("no state record")?),
-                Origin::Recorded(key) => from_cache(loaded, &image, state, &key, None)?,
+                Origin::Recorded(key) => from_cache(loaded, &image, state, &key, None, member)?,
             };
             found.push(Input { key, hash: digest, data: member, old });
         }

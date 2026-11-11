@@ -1233,7 +1233,9 @@ fn shared_mapping_aliases_defer_occurrence_sensitive_replacement_proofs() {
         let lib = t.obj("lib.c", base, FLAGS);
         let inputs = [main, lib, observer, alias];
         assert_eq!(route(&link(&t, &inputs, false).1), "full");
-        t.obj("lib.c", &base.replace("int spare(void) { return 1; } ", ""), FLAGS);
+        // A name the edit newly uses may be one an unchanged input defines.
+        let uses = "__attribute__((weak)) int maybe(void); int value(int x) { return x + 2 + (maybe ? maybe() : 0); }";
+        t.obj("lib.c", &base.replace("int value(int x) { return x + 2; }", uses), FLAGS);
         let (_, log) = link(&t, &inputs, false);
         assert!(log.contains("shares an input mapping"), "{log}");
         assert_runs_like_fresh(&t, &inputs, &log, "full");
@@ -2495,6 +2497,87 @@ fn a_folding_link_is_re_placed_around_what_it_folded() {
         assert_eq!(stdout(&t.path("out"), &[]), says, "{log}");
         relink(&t, "fresh");
         assert_eq!(stdout(&t.path("fresh"), &[]), says);
+        bald_test_support_incremental::loader_view::loads_like_folded(&t.path("out"), &t.path("fresh")).unwrap();
+    }
+}
+
+/// An object whose relocation tables are compact (`SHT_CREL`, as Chromium's
+/// are) is re-placed by them, as it is by `SHT_RELA` ones: read as no
+/// relocations at all, its code would be placed as the assembler left it.
+#[test]
+fn an_object_with_compact_relocation_tables_is_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let lib = |extra: &str, body: &str| {
+        format!(
+            "extern int printf(const char *, ...);\nstatic int twice(int x) {{ return x * 2; }}\n{extra}\n\
+             int value(int x) {{ return {body}; }}\nconst char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    for unwind in ["-fasynchronous-unwind-tables", "-fno-asynchronous-unwind-tables"] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", MAIN, FLAGS);
+        let flags = ["-O0", "-fPIE", "-ffunction-sections", unwind];
+        let compact = |t: &mut TestDir, source: &str| {
+            let object = t.obj("lib.c", source, &flags);
+            bald_test_support_incremental::crel::rela_to_crel(&object);
+            object
+        };
+        let inputs = [main, compact(&mut t, &lib("", "twice(x) + 1"))];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        for (extra, body) in [
+            ("int added(int x) { return twice(x) * 3 + (printf(\"\") != 0); }", "added(x) + twice(x + 4) + 1"),
+            ("", "twice(x) + 7"),
+        ] {
+            compact(&mut t, &lib(extra, body));
+            let (_, log) = link(&t, &inputs, false);
+            assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        }
+    }
+}
+
+/// A function the link folded into another object's stays folded while it
+/// is what the image has there, though the patch places the string it
+/// returns again: the two are still one function, as a full link has them.
+#[test]
+fn a_folded_function_that_reads_a_constant_stays_folded() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    // Optimized, the compiler puts the text where equal ones are merged.
+    let flags = ["-O1", "-fPIE", "-fasynchronous-unwind-tables", "-ffunction-sections", "-fdata-sections"];
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nconst char *a1(void); const char *b1(void); int a2(int);\n\
+         const char *(*volatile first)(void) = a1, *(*volatile second)(void) = b1;\n\
+         int main(void) { printf(\"%s %d %d\\n\", a1(), first == second, a2(2)); return 0; }\n",
+        &flags,
+    );
+    // The first of the two is the one kept: `a1` is folded into `b1`.
+    let b = t.obj("b.c", "const char *b1(void) { return \"one folded text\"; }\n", &flags);
+    let a = |add: i32| {
+        format!("const char *a1(void) {{ return \"one folded text\"; }}\nint a2(int x) {{ return x + {add}; }}\n")
+    };
+    t.obj("a.c", &a(1), &flags);
+    let inputs = [main, b, t.path("a.o")];
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(["-pie", "-Wl,--icf=all", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "out")), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "one folded text 1 3\n");
+    for add in [5, 9] {
+        t.obj("a.c", &a(add), &flags);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), "replace", "{log}");
+        assert_eq!(stdout(&t.path("out"), &[]), format!("one folded text 1 {}\n", 2 + add), "{log}");
+        relink(&t, "fresh");
         bald_test_support_incremental::loader_view::loads_like_folded(&t.path("out"), &t.path("fresh")).unwrap();
     }
 }

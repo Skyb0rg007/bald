@@ -52,6 +52,8 @@ pub struct Name {
     pub weak: bool,
     /// The definition's visibility (`st_other & 3`).
     pub visibility: u8,
+    /// Its address is other sections' too (identical code folding).
+    pub shared: bool,
     /// Where `.symtab` names it: the body of a function a patch moved,
     /// whose `address` then holds a jump there.
     pub body: u64,
@@ -162,7 +164,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x11";
+const MAGIC: &[u8; 8] = b"BALDERP\x12";
 
 struct Writer(Vec<u8>);
 
@@ -293,7 +295,12 @@ impl State {
                 w.bytes(&name.name);
                 w.u64(name.address);
                 w.u64(name.room);
-                w.u64(u64::from(name.function) | u64::from(name.weak) << 1 | u64::from(name.visibility & 3) << 2);
+                w.u64(
+                    u64::from(name.function)
+                        | u64::from(name.weak) << 1
+                        | u64::from(name.visibility & 3) << 2
+                        | u64::from(name.shared) << 4,
+                );
                 w.u64(name.body);
             }
             w.u64(object.undefined.len() as u64);
@@ -376,8 +383,8 @@ impl State {
             for _ in 0..r.count()? {
                 let (name, address, room, kind) = (r.bytes()?.to_vec(), r.u64()?, r.u64()?, r.u64()?);
                 let (function, weak, body) = (kind & 1 != 0, kind & 2 != 0, r.u64()?);
-                let visibility = (kind >> 2) as u8 & 3;
-                object.names.push(Name { name, address, room, function, weak, visibility, body });
+                let (visibility, shared) = ((kind >> 2) as u8 & 3, kind & 16 != 0);
+                object.names.push(Name { name, address, room, function, weak, visibility, shared, body });
             }
             for _ in 0..r.count()? {
                 object.undefined.push(r.bytes()?.to_vec());
@@ -487,6 +494,7 @@ mod tests {
                     function: true,
                     weak: true,
                     visibility: 2,
+                    shared: true,
                     body: 0x9000,
                 }],
                 undefined: vec![b"archive_function".to_vec()],

@@ -27,6 +27,10 @@ pub fn dependents<'a>(
 ) -> Result<(), String> {
     let tables = tables.get_or_init(|| shelf.tables());
     let users = tables.users(names).ok_or("data moves, and an input that may read it is unreadable")?;
+    let held: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
+    if users.iter().filter(|(recorded, _)| !held.contains(stable(recorded).as_str())).count() > MOST_OBJECTS {
+        return Err(format!("an edit that lays more than {MOST_OBJECTS} objects out again needs a full link"));
+    }
     for (recorded, data) in users {
         adopt(loaded, image, state, changed, &recorded, data)?;
     }
@@ -59,8 +63,12 @@ pub(crate) fn adopt<'a>(
         Some(old) => old,
         // As the full link placed it, section by section.
         None => {
-            let placed = from_cache(loaded, image, state, recorded, Some(&object))?;
-            Old { was: placed.present, folded: placed.folded, ..from_cache(loaded, image, state, recorded, None)? }
+            let placed = from_cache(loaded, image, state, recorded, Some(&object), data)?;
+            Old {
+                was: placed.present,
+                folded: placed.folded,
+                ..from_cache(loaded, image, state, recorded, None, data)?
+            }
         }
     };
     let hash = bald_input_fingerprint::probe_hash(data);

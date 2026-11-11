@@ -151,6 +151,9 @@ pub struct Options {
     /// be defined by whatever is loaded before it. With the names the
     /// patch newly exports, as it numbers them.
     pub shared: Option<Vec<(Vec<u8>, bald_elf_replace_image::Import)>>,
+    /// Names at addresses folding made other sections' too whose
+    /// definitions are known to differ from what is there: they move.
+    pub unfold: FxHashSet<Vec<u8>>,
     /// Set to lay the thread-local template out afresh: each object's place
     /// in the link's order, for those that have thread-local data. Every
     /// object of the link that has or reads such data is among `objects`.
@@ -166,6 +169,10 @@ pub struct Laid {
     /// The object's `.eh_frame` records for its live functions.
     pub eh: Option<Selected>,
     pub eh_section: Option<usize>,
+    /// Sections at an address folding made other sections' too, taken to be
+    /// what they were: nothing is written there, and the patch holds only
+    /// if their bytes, relocated, are the image's.
+    pub verify: Vec<usize>,
 }
 /// A GOT slot a patch adds, and what it holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +214,8 @@ pub struct Plan {
     pub thread_local: FxHashMap<(usize, usize), u64>,
     /// The image's slots for exported thread-locals that the objects read.
     pub thread_slots: FxHashSet<u64>,
+    /// `Options::unfold`, for the layout.
+    pub unfold: FxHashSet<Vec<u8>>,
     pub globals: FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
     /// A shared library's exports that its own references bind to through
     /// the loader, the ones the patch adds among them.
@@ -348,7 +357,10 @@ pub fn plan(
             if !group.comdat {
                 continue;
             }
-            let elsewhere = image_globals.get(group.signature).is_some_and(|symbol| !in_old(symbol.value));
+            // A signature folded into another object's twin is this object's
+            // still: the fold record names it at the twin's address.
+            let elsewhere = !old.globals.contains_key(group.signature)
+                && image_globals.get(group.signature).is_some_and(|symbol| !in_old(symbol.value));
             let lost = group.members.iter().any(|&member| dropped(member));
             if lost || elsewhere || *kept_groups.entry(group.signature).or_insert(k) != k {
                 for &member in &group.members {
@@ -404,6 +416,7 @@ pub fn plan(
         template: None,
         thread_local: FxHashMap::default(),
         thread_slots: FxHashSet::default(),
+        unfold: options.unfold.clone(),
         globals: FxHashMap::default(),
         preemptible: FxHashMap::default(),
         imports: FxHashMap::default(),
@@ -672,18 +685,7 @@ fn live_from(
         return Ok((live, None));
     };
     loop {
-        let data = object.elf.bytes(eh_index).ok_or("a bad .eh_frame")?;
-        let section_of = |rela: &bald_elf_replace_elf::Rela| {
-            let symbol = object.symbols.get(rela.sym as usize)?;
-            symbol.in_section().then_some(symbol.shndx as usize)
-        };
-        let selected = bald_elf_replace_eh::select(
-            data,
-            &object.relocations_of(eh_index),
-            &section_of,
-            &|section| live.get(section).copied().unwrap_or(false),
-            pic,
-        )?;
+        let selected = select(object, eh_index, &|section| live.get(section).copied().unwrap_or(false), pic)?;
         let missing: Vec<usize> = (selected.lsdas.iter().copied()).filter(|&lsda| !live[lsda]).collect();
         if missing.is_empty() {
             return Ok((live, Some(selected)));
@@ -691,6 +693,15 @@ fn live_from(
         let roots: Vec<usize> = (0..sections).filter(|&i| live[i]).chain(missing).collect();
         live = object.live(roots, &skip);
     }
+}
+/// The object's unwind records for the functions of the sections `live` takes.
+fn select(object: &Object<'_>, eh_index: usize, live: &dyn Fn(usize) -> bool, pic: bool) -> Result<Selected, String> {
+    let data = object.elf.bytes(eh_index).ok_or("a bad .eh_frame")?;
+    let section_of = |rela: &bald_elf_replace_elf::Rela| {
+        let symbol = object.symbols.get(rela.sym as usize)?;
+        symbol.in_section().then_some(symbol.shndx as usize)
+    };
+    bald_elf_replace_eh::select(data, &object.relocations_of(eh_index), &section_of, live, pic)
 }
 /// Live sections, including definitions used by other changed objects' live sections.
 fn liveness(
@@ -793,6 +804,7 @@ fn lay_out(
         plan.retemplate |= bald_elf_replace_tls::same_template(object, &live, &owned, image, old.tls_shape).is_err();
     }
     let mut address = vec![None; sections];
+    let mut verify = Vec::new();
     let mut moved = vec![false; sections];
     for i in 0..sections {
         // What an unchanged object has in the image stays as it is, and so
@@ -864,6 +876,19 @@ fn lay_out(
             return Err("writable executable sections need a full link".into());
         }
         let shared = pinned_in[i].iter().any(|(_, pinned)| pinned.shared);
+        // A definition folding put at an address that is other sections'
+        // too is most often what it was: then it stays there, unwritten,
+        // and the patch is checked to have the image's bytes for it.
+        if let Some(&(value, pinned)) = pinned_in[i].first().filter(|_| shared) {
+            let base = pinned.address.wrapping_sub(value);
+            let consistent = pinned_in[i].iter().all(|&(v, p)| p.shared && p.address == base.wrapping_add(v));
+            let unfolded = defined.iter().any(|(name, &(at, ..))| at == i && plan.unfold.contains(name));
+            if consistent && !unfolded && section.kind != SHT_NOBITS {
+                address[i] = Some(base);
+                verify.push(i);
+                continue;
+            }
+        }
         if let Some(&(value, pinned)) = pinned_in[i].first().filter(|_| !shared) {
             let base = pinned.address.wrapping_sub(value);
             let consistent = pinned_in[i].iter().all(|&(v, p)| p.address == base.wrapping_add(v));
@@ -937,8 +962,14 @@ fn lay_out(
         let (address, room) = pin
             .filter(|_| !moved[section] && !afresh)
             .map_or((base + value, object.elf.sections[section].size.saturating_sub(value)), |p| (p.address, p.room));
-        names.insert(name, Pinned { address, room, function, size, weak, visibility: Some(visibility), shared: false });
+        let shared = pin.is_some_and(|pin| pin.shared) && !moved[section] && !afresh;
+        names.insert(name, Pinned { address, room, function, size, weak, visibility: Some(visibility), shared });
     }
     plan.defined.push(names);
-    Ok(Laid { live, address, targets: Vec::new(), eh, eh_section })
+    // Their unwind records are the image's already.
+    let eh = match eh_section.filter(|_| !verify.is_empty() && eh.is_some()) {
+        Some(index) => Some(select(object, index, &|section| live[section] && !verify.contains(&section), image.pie)?),
+        None => eh,
+    };
+    Ok(Laid { live, address, targets: Vec::new(), eh, eh_section, verify })
 }

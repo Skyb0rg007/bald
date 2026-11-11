@@ -1,5 +1,6 @@
 //! Shared tool invocation and scratch-link checks for incremental integration tests.
 
+pub mod crel;
 pub mod loader_view;
 
 use std::ffi::OsString;

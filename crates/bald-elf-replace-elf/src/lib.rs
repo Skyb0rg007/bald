@@ -378,9 +378,16 @@ impl<'a> Elf<'a> {
         string(strings, symbol.name)
     }
 
-    /// The records of `SHT_RELA` section `index`.
+    /// The records of `SHT_RELA` or `SHT_CREL` section `index`.
     pub fn relas(&self, index: usize) -> Option<Vec<Rela>> {
         let table = self.bytes(index)?;
+        if self.sections.get(index)?.kind == bald_elf_types::SHT_CREL {
+            let record = |r: bald_elf_abi::Rela| {
+                let (offset, info, addend) = (r.r_offset, r.r_info, r.r_addend);
+                Rela { offset, sym: (info >> 32) as u32, kind: info as u32, addend }
+            };
+            return Some(bald_elf_crel::decode(table).ok()?.into_iter().map(record).collect());
+        }
         (0..table.len() / RELA_SIZE).map(|i| Rela::read(table, i * RELA_SIZE)).collect()
     }
 

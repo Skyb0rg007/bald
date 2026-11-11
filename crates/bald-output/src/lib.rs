@@ -698,7 +698,7 @@ fn write_inner(
         if let Some(path) = cache.read().cache_path() {
             let sections = &layout.sections;
             let unfolded = sections.icf_folded.is_empty();
-            let (held, symbols) = if unfolded {
+            let (held, symbols, names) = if unfolded {
                 Default::default()
             } else {
                 bald_output_build::symbol_metadata::folds(
@@ -709,7 +709,7 @@ fn write_inner(
                     &sections.icf_folded,
                 )
             };
-            bald_elf_replace_folds::Folds::new(held, symbols).write(path, cache.next_generation());
+            bald_elf_replace_folds::Folds::new(held, symbols, names).write(path, cache.next_generation());
         }
     }
     let strtab_off = symtab_off + symtab_size;

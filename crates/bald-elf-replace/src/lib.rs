@@ -217,6 +217,7 @@ pub fn patch(
         relax: options.relax,
         lld: options.lld,
         unused: options.unused.clone(),
+        unfold: movable.clone(),
         template: options.template.map(|order| changed.iter().map(|c| order.get(&c.key).copied()).collect()),
     };
     let mut plan = bald_elf_replace_plan::plan(image, &objects, &mut areas, &options)?;
@@ -239,6 +240,24 @@ pub fn patch(
     state.shared_ownership |= plan.shared_ownership;
     let mut writes = Writes::default();
     let applied = apply::apply(image, &state, &objects, &plan, &areas, &options, &mut writes)?;
+    // A definition that is no longer what its folded address holds moves:
+    // the caller lays out what names it, and asks again.
+    if !applied.unfolded.is_empty() {
+        let names = applied.unfolded.iter().flat_map(|&(k, section)| {
+            let object = objects[k].0;
+            let defined = move |(i, symbol): (usize, &bald_elf_replace_elf::Symbol)| {
+                (symbol.binding() != 0 && symbol.shndx as usize == section).then(|| object.symbol_name(i).to_vec())
+            };
+            object.symbols.iter().enumerate().filter_map(defined)
+        });
+        return Err(Refused::Moves(names.collect()));
+    }
+    // What stays folded is not laid out: the image has it.
+    for laid in &mut plan.objects {
+        for &section in &laid.verify {
+            laid.live[section] = false;
+        }
+    }
     state.code.used = areas.code.next - state.code.vaddr;
     state.rodata.used = areas.rodata.next - state.rodata.vaddr;
     state.data.used = areas.data.next - state.data.vaddr;
