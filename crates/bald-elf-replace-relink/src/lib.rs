@@ -4,6 +4,7 @@ mod capacity;
 use bald_elf_replace_complete as complete;
 mod ctf;
 mod exports;
+mod properties;
 pub mod verified;
 use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options, Refused};
@@ -34,6 +35,7 @@ pub struct Attempt {
     shared: bool,
     /// The link folds identical sections.
     icf: bool,
+    property_options: properties::Options,
     provided: rustc_hash::FxHashSet<Vec<u8>>,
     required: rustc_hash::FxHashSet<Vec<u8>>,
     exports: Option<std::sync::Arc<exports::Policy>>,
@@ -165,6 +167,7 @@ pub fn prepare(
             || elf.dynamic.version_script.is_some(),
         shared,
         icf: args.common.icf != bald_args_common::IcfArg::None,
+        property_options: properties::Options::of(elf),
         named_order: elf.layout.section_order == bald_args_elf::SectionOrder::SortByName,
         shuffled: matches!(
             elf.layout.section_order,
@@ -404,6 +407,12 @@ pub fn run(
         // with those laid out again too, the patch is made.
         let names = match bald_elf_replace::patch(&parsed, state.clone(), &changed, &options, loaded.generation) {
             Ok(patched) => break (patched, bounds_unused),
+            Err(Refused::Reason(reason))
+                if reason == "changed GNU properties need a full link" && !parsed.properties_verified =>
+            {
+                properties::verify(&mut parsed, &changed, &shelf, context, &attempt.property_options, attempt.lld)?;
+                continue;
+            }
             Err(Refused::Reason(reason)) => return Err(reason),
             Err(Refused::Moves(_)) if round == 3 => return Err("moved data keeps reaching more objects".into()),
             // The entry and the initializers are where the image's headers

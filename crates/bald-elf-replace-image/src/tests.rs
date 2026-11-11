@@ -212,3 +212,20 @@ fn replacing_the_only_restricting_and_or_contributing_or_input_remerges_properti
         assert!(old.check_metadata(&new.elf, None).is_ok());
     }
 }
+
+#[test]
+fn an_equal_full_population_proof_preserves_the_original_contribution_check() {
+    for (kind, aggregate, changed) in [(0xc000_0002, 1u32, 3u32), (0xc000_8002, 7, 1)] {
+        let bytes = property_image(kind, aggregate);
+        let edited = property_image(kind, changed);
+        let mut image = Image::parse(&bytes).unwrap();
+        let object = Image::parse(&edited).unwrap();
+        assert!(image.verify_properties(&[(kind, changed.to_le_bytes().to_vec())]).is_err());
+        assert!(!image.properties_verified);
+        image.verify_properties(&[(kind, aggregate.to_le_bytes().to_vec())]).unwrap();
+        assert!(image.check_metadata(&object.elf, Some(super::notes(&image.elf))).is_ok());
+        let restrictive = property_image(kind, if kind == 0xc000_0002 { 0 } else { 15 });
+        let restrictive = Image::parse(&restrictive).unwrap();
+        assert!(image.check_metadata(&restrictive.elf, Some(super::notes(&image.elf))).is_err());
+    }
+}

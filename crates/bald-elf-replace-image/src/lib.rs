@@ -51,6 +51,8 @@ pub struct Image<'a> {
     imported: OnceLock<FxHashSet<&'a [u8]>>,
     /// What the image's link folded, if it folded identical sections.
     pub folds: Option<std::sync::Arc<bald_elf_replace_folds::Folds>>,
+    /// A sparse proof remerged the current inputs to these same properties.
+    pub properties_verified: bool,
     /// What `localized` said of each name asked about.
     asked: std::sync::Mutex<FxHashMap<Vec<u8>, Option<Symbol>>>,
 }
@@ -151,6 +153,7 @@ impl<'a> Image<'a> {
             pinned: FxHashMap::default(),
             imported: OnceLock::new(),
             folds: None,
+            properties_verified: false,
             asked: std::sync::Mutex::default(),
         })
     }
@@ -465,9 +468,10 @@ impl<'a> Image<'a> {
         if had != Some(notes(object)) {
             // The aggregate cannot undo an old contribution: replacing the
             // only restrictive AND input can add bits, and dropping the
-            // only OR contributor can remove them. Only a new input can be
-            // checked by merging it into the aggregate we already have.
-            if had.is_some() || !merges_into(&properties(object)?, &properties(&self.elf)?) {
+            // only OR contributor can remove them. A changed old input also
+            // needs the sparse, complete-population proof from the caller.
+            if !merges_into(&properties(object)?, &properties(&self.elf)?) || had.is_some() && !self.properties_verified
+            {
                 return Err("changed GNU properties need a full link".into());
             }
         }
@@ -479,6 +483,18 @@ impl<'a> Image<'a> {
             return Ok(());
         }
         Err("changed stack policy needs a full link".into())
+    }
+
+    /// Accept a remerge only when every property payload is unchanged.
+    pub fn verify_properties(&mut self, merged: &[(u32, Vec<u8>)]) -> Result<(), String> {
+        let old = properties(&self.elf)?;
+        if old.len() != merged.len()
+            || merged.iter().any(|(kind, data)| old.get(kind).copied() != Some(data.as_slice()))
+        {
+            return Err("changed GNU properties need a full link".into());
+        }
+        self.properties_verified = true;
+        Ok(())
     }
 
     /// The names among `names` that `.dynsym` defines: the image exports them.
