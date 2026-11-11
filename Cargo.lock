@@ -1645,6 +1645,7 @@ dependencies = [
  "bald-elf-archive-reuse",
  "bald-elf-driver-inputs",
  "bald-elf-driver-state",
+ "bald-elf-gc-backrefs",
  "bald-elf-reports",
  "bald-gc-pre",
  "bald-input-cache-state",
@@ -2184,6 +2185,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-gc-backrefs"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-elf-types",
+ "bald-gc-edges",
+ "bald-gc-pre",
+ "bald-input-cache-state",
+ "bald-input-materialize",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-resolve-extract",
+ "bald-resolve-extract-types",
+ "bald-resolve-scan-order",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-hash"
 version = "1.0.0"
 
@@ -2629,6 +2649,7 @@ dependencies = [
  "bald-elf-driver-state",
  "bald-elf-expression-demand",
  "bald-elf-extraction-dependencies",
+ "bald-elf-gc-backrefs",
  "bald-elf-needed",
  "bald-elf-provide-facts",
  "bald-elf-reports",
@@ -15278,6 +15299,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-reserved-symbols",
  "bald-elf-types",
+ "bald-input-storage",
  "bald-input-types",
  "bald-resolve-section-names",
  "bald-resolve-shard-state",
