@@ -5823,6 +5823,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-rayon",
  "bald-resolve-types",
  "bald-script-sections",
  "bald-section-class",

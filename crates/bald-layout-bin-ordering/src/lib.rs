@@ -635,11 +635,22 @@ pub fn apply_link_order(
                 })
                 .collect();
             let mut size = 0u64;
+            let mut offsets: Vec<(InputSectionId, u64)> = Vec::with_capacity(keyed.len());
             for (&(_, _, section), (sec_size, align)) in keyed.iter().zip(geometry) {
                 size = bald_arithmetic::align_up_pow2(size, align);
-                placements[section.file().index()][section.section().index()].offset = size;
+                offsets.push((section, size));
                 size += sec_size;
             }
+            // Store the offsets file by file in parallel: XRay's hundreds of
+            // thousands of scattered placement writes would otherwise run alone.
+            offsets.par_sort_unstable_by_key(|&(section, _)| (section.file().index(), section.section().index()));
+            placements.par_iter_mut().enumerate().for_each(|(file, rows)| {
+                let start = offsets.partition_point(|(section, _)| section.file().index() < file);
+                let end = start + offsets[start..].partition_point(|(section, _)| section.file().index() == file);
+                for &(section, offset) in &offsets[start..end] {
+                    rows[section.section().index()].offset = offset;
+                }
+            });
             outsecs[out_idx].size = size;
         }
     }
