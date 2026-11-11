@@ -83,14 +83,15 @@ pub fn loader_view(image: &Path) -> Vec<String> {
             view.push("note build ID".to_owned());
         }
     }
+    let relocation = |kind: &str| kind.starts_with("R_X86_64_") || kind.starts_with("R_AARCH64_");
     for line in readelf(image, &["-r"]).lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
         if let [_, _, kind, _, name, ..] = fields[..]
-            && kind.starts_with("R_X86_64_")
+            && relocation(kind)
         {
-            let copies = if kind == "R_X86_64_COPY" { " by copy" } else { "" };
+            let copies = if kind.ends_with("_COPY") { " by copy" } else { "" };
             view.push(format!("relocation binds {name}{copies}"));
-        } else if let [_, _, "R_X86_64_IRELATIVE", ..] = fields[..] {
+        } else if let [_, _, "R_X86_64_IRELATIVE" | "R_AARCH64_IRELATIVE", ..] = fields[..] {
             view.push("relocation resolves an indirect function".to_owned());
         }
     }
