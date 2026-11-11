@@ -258,6 +258,19 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
     }
 }
 
+/// Runs a re-placing patch on as many workers as the image has megabytes.
+/// The process's own pool has one for every core, and starting those cost
+/// a small link's patch 8 ms of its 12, more than its full link takes.
+fn sized<R: Send>(output: &std::path::Path, run: impl FnOnce() -> R + Send) -> R {
+    let megabytes = std::fs::metadata(output).map_or(usize::MAX, |file| (file.len() >> 20) as usize);
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let few = megabytes < cores && rayon::current_thread_index().is_none();
+    match few.then(|| rayon::ThreadPoolBuilder::new().num_threads(megabytes.max(1)).build().ok()).flatten() {
+        Some(pool) => pool.install(run),
+        None => run(),
+    }
+}
+
 #[expect(clippy::too_many_arguments, reason = "Completes the fast-relink inputs with optional map output")]
 pub fn complete(
     context: &InputContext<'_>,
@@ -294,7 +307,7 @@ pub fn complete(
         }
     }
     if let Some(attempt) = &plan.replace {
-        match bald_elf_replace_relink::run(attempt, context, cache, output, transaction, timer) {
+        match sized(output, || bald_elf_replace_relink::run(attempt, context, cache, output, transaction, timer)) {
             Ok(()) => return Some(Ok(())),
             Err(reason) => {
                 // What the attempt cost before the full link.

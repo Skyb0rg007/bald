@@ -418,8 +418,18 @@ impl<'a> Elf<'a> {
         use rayon::iter::ParallelIterator as _;
         use rayon::slice::ParallelSlice as _;
         let of_kind = |record: &&[u8]| record.get(8..12) == Some(&kind.to_le_bytes()[..]);
+        let read = |record: &[u8]| Rela::read(record, 0);
         let table = self.bytes(index).unwrap_or_default();
-        table.par_chunks_exact(RELA_SIZE).filter(of_kind).filter_map(|record| Rela::read(record, 0)).collect()
+        if table.len() < RELA_SIZE << 16 {
+            return table
+                .as_chunks::<RELA_SIZE>()
+                .0
+                .iter()
+                .filter(|r| of_kind(&&r[..]))
+                .filter_map(|r| read(r))
+                .collect();
+        }
+        table.par_chunks_exact(RELA_SIZE).filter(of_kind).filter_map(read).collect()
     }
 
     /// The file offset of loaded address `vaddr`, if a `PT_LOAD` maps it
