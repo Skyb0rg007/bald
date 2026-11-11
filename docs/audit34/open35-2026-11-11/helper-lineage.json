@@ -1,0 +1,258 @@
+{
+  "status": "Preparation only; inherited frozen report untouched",
+  "parent_report": "/workspace/bald/docs/audit34/open46-2026-11-11/integration-96ad-2026-11-11",
+  "parent_plan_sha256": "d157ee39556eb6c2b3fbcd1104f90d0c66aaa405fb10d134665a71078bfd80e6",
+  "helpers": [
+    {
+      "name": "archive-performance-attempt.py",
+      "parent_sha256": "2c4fb1fa608da5751b264c1764fdc70b4cd0a8bf16610b44f61830445d441f55",
+      "ported_sha256": "6c55c7cea931c7344b87eb2fa66a5bcb9528f4c57725f830485b5a1b60482022",
+      "changed": true
+    },
+    {
+      "name": "baseline-tagged-supplemental-preflight.py",
+      "parent_sha256": "af2af0423c0b5926078f640fff760b85947e0a0a92c007c82c000b790b2351df",
+      "ported_sha256": "f19912bd49961e7dc6e35790f9dcff0d374ec5481d300dba8cc78b10ab5389bd",
+      "changed": true
+    },
+    {
+      "name": "bounded-run.py",
+      "parent_sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "ported_sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "changed": false
+    },
+    {
+      "name": "capture-candidate-build.py",
+      "parent_sha256": "317f6e75fedf8f99df03226140f15e084c3d3efdca5216be31b92867ac9277f0",
+      "ported_sha256": "317f6e75fedf8f99df03226140f15e084c3d3efdca5216be31b92867ac9277f0",
+      "changed": false
+    },
+    {
+      "name": "common-archive-fixture.py",
+      "parent_sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "ported_sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "changed": false
+    },
+    {
+      "name": "common-archive-prepare.py",
+      "parent_sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "ported_sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "changed": false
+    },
+    {
+      "name": "common-link-wrapper.py",
+      "parent_sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "ported_sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "changed": false
+    },
+    {
+      "name": "cross_version_cache.py",
+      "parent_sha256": "ecd014a9d747302c94083beb047f2d428f48e450a9a0a0db4b1940ee99b59c84",
+      "ported_sha256": "bb9e7ab4fb20413ef0acc5eacee1bf6690bd9b0dfbf826195fcdcf94f74085a4",
+      "changed": true
+    },
+    {
+      "name": "elf_oracles.py",
+      "parent_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "ported_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "changed": false
+    },
+    {
+      "name": "freeze-performance-plan.py",
+      "parent_sha256": "bda0d171f21e9fd0f70c97c0c51a9abf81e96abce02c9cb551cb5a65362835e1",
+      "ported_sha256": "13f4d0afb6c0e8b3df4b8682420356630eb4040cdc4f1324c93adc6365beb7fc",
+      "changed": true
+    },
+    {
+      "name": "group-functional-results.py",
+      "parent_sha256": "1369c855178c22f67aa7de092ca19148f6c2f0b7dd3ef2dc0c3c850b49d4c985",
+      "ported_sha256": "c4befa0da31477334265e5e8918cc61c56a2ed6f76b8213dadfd65a587ca9975",
+      "changed": true
+    },
+    {
+      "name": "incremental-fixture.py",
+      "parent_sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "ported_sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "changed": false
+    },
+    {
+      "name": "loong_got_oracle.py",
+      "parent_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "ported_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "changed": false
+    },
+    {
+      "name": "lto_oracle.py",
+      "parent_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "ported_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "changed": false
+    },
+    {
+      "name": "macho_oracles.py",
+      "parent_sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "ported_sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "changed": false
+    },
+    {
+      "name": "measure-common-archive.py",
+      "parent_sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "ported_sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "changed": false
+    },
+    {
+      "name": "measure-incremental.py",
+      "parent_sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "ported_sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "changed": false
+    },
+    {
+      "name": "measure.py",
+      "parent_sha256": "e53299b802269cf3f7082587528e78dbda022036464c65d4a569f3a4a1c62456",
+      "ported_sha256": "bc1edae641f5cb1e077b69f28c91e52d618cf8524d96c9a4c6fff2a29e2ed88f",
+      "changed": true
+    },
+    {
+      "name": "preflight-common-archive.py",
+      "parent_sha256": "be8296d304b2813879a6d3828bf8d2ec15e510f629f5536f5eac9264767df500",
+      "ported_sha256": "9c2ea55af2e13cc840fcfefc504df9d8b8bd5b2cb57224c430c2668639190238",
+      "changed": true
+    },
+    {
+      "name": "preflight-incremental.py",
+      "parent_sha256": "828f55b639ba6022defe88ab30533500365c6654af6ccd5d7275dbcc80e67501",
+      "ported_sha256": "0c4b4cf432cbe1cc7da402aed2aeb3da54fe25af7a8da35d0bda08be406b4ae4",
+      "changed": true
+    },
+    {
+      "name": "prepare-candidate-build.py",
+      "parent_sha256": "304986e407b75f4027031a3a7f21556f80a0a350332bec28d45273a97b68bfe0",
+      "ported_sha256": "304986e407b75f4027031a3a7f21556f80a0a350332bec28d45273a97b68bfe0",
+      "changed": false
+    },
+    {
+      "name": "refresh-performance-plan.py",
+      "parent_sha256": "fdd244f0455d966fa5244d6385adbb84095f04b9d4285a1a39545f93125e83fe",
+      "ported_sha256": "9f393fc81875eed89533daaaf993431723b1971ec6238b3c30a6c811706f896f",
+      "changed": true
+    },
+    {
+      "name": "run-extra-archive.py",
+      "parent_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "ported_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "changed": false
+    },
+    {
+      "name": "run-loong-got.py",
+      "parent_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "ported_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "changed": false
+    },
+    {
+      "name": "run-packet.py",
+      "parent_sha256": "1ca1ed8b8b753919e820fdc4764adee08d55d4e9d6e6df78badf1996a7a96243",
+      "ported_sha256": "4affe433b3390ba131a27efeac1b70b7d84db50afcfb100c8c1a1f2399332a98",
+      "changed": true
+    },
+    {
+      "name": "run-performance-qualification.py",
+      "parent_sha256": "7940b247951a837e381cb247bad1a3e4d52d14c5f145e68e7f773533a07cec23",
+      "ported_sha256": "750182ad337df51fc4fb40d52c3dfa3a28542a556143311f9ac59484f759e13b",
+      "changed": true
+    },
+    {
+      "name": "run-selected.py",
+      "parent_sha256": "e80fc1e73826b6a7db70def1eac8dbf60c3c1a55cba31f861191b931e2fdb51e",
+      "ported_sha256": "203514aa6043fd6fa4c860596a04ab92bd766c901514a412fce202b70f566021",
+      "changed": true
+    },
+    {
+      "name": "verify-publication.py",
+      "parent_sha256": "d3aa47476f63f23a704ce7509e484f79073ec626327ffa687b5a320b56a9ac37",
+      "ported_sha256": "d3aa47476f63f23a704ce7509e484f79073ec626327ffa687b5a320b56a9ac37",
+      "changed": false
+    }
+  ],
+  "original_helper_sha256": {
+    "archive-performance-attempt.py": "2c4fb1fa608da5751b264c1764fdc70b4cd0a8bf16610b44f61830445d441f55",
+    "baseline-tagged-supplemental-preflight.py": "af2af0423c0b5926078f640fff760b85947e0a0a92c007c82c000b790b2351df",
+    "bounded-run.py": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+    "capture-candidate-build.py": "317f6e75fedf8f99df03226140f15e084c3d3efdca5216be31b92867ac9277f0",
+    "common-archive-fixture.py": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+    "common-archive-prepare.py": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+    "common-link-wrapper.py": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+    "cross_version_cache.py": "ecd014a9d747302c94083beb047f2d428f48e450a9a0a0db4b1940ee99b59c84",
+    "elf_oracles.py": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+    "freeze-performance-plan.py": "bda0d171f21e9fd0f70c97c0c51a9abf81e96abce02c9cb551cb5a65362835e1",
+    "group-functional-results.py": "1369c855178c22f67aa7de092ca19148f6c2f0b7dd3ef2dc0c3c850b49d4c985",
+    "incremental-fixture.py": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+    "loong_got_oracle.py": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+    "lto_oracle.py": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+    "macho_oracles.py": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+    "measure-common-archive.py": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+    "measure-incremental.py": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+    "measure.py": "e53299b802269cf3f7082587528e78dbda022036464c65d4a569f3a4a1c62456",
+    "preflight-common-archive.py": "be8296d304b2813879a6d3828bf8d2ec15e510f629f5536f5eac9264767df500",
+    "preflight-incremental.py": "828f55b639ba6022defe88ab30533500365c6654af6ccd5d7275dbcc80e67501",
+    "prepare-candidate-build.py": "304986e407b75f4027031a3a7f21556f80a0a350332bec28d45273a97b68bfe0",
+    "refresh-performance-plan.py": "fdd244f0455d966fa5244d6385adbb84095f04b9d4285a1a39545f93125e83fe",
+    "run-extra-archive.py": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+    "run-loong-got.py": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+    "run-packet.py": "1ca1ed8b8b753919e820fdc4764adee08d55d4e9d6e6df78badf1996a7a96243",
+    "run-performance-qualification.py": "7940b247951a837e381cb247bad1a3e4d52d14c5f145e68e7f773533a07cec23",
+    "run-selected.py": "e80fc1e73826b6a7db70def1eac8dbf60c3c1a55cba31f861191b931e2fdb51e",
+    "verify-publication.py": "d3aa47476f63f23a704ce7509e484f79073ec626327ffa687b5a320b56a9ac37"
+  },
+  "original_metadata_sha256": {
+    "common-archive-candidate-preflight.json": "9a304b243d74ee9cbb964fa80d95649e4fbcc3e3788fec67cb728d5646f54b28",
+    "baseline-source-manifest.json": "33b9a47daeb4b541a81bb9579669128863f2e451ea1f3461a75322ff22e8e925",
+    "scope.json": "68803762016f681bf739333299836e4c7a0021de6cc43268bbd0ad5f302cd0b7",
+    "coff-input-timestamps.json": "bc4d8aeb170d00c05858ed4be9cd78e704c4ae6bf5c9baf44f61243ad61042a2",
+    "loong-input-receipt.json": "6269d10f9a1823c4b0908471975f130a8fa1373ab76a0a8e74ef3afd23a45530",
+    "open53-longname-archive-diagnostic-input-receipt.json": "230b7192cf3f5e795c6b1c41ac76567361c522e4e0e3324a619cafec6219bf96",
+    "open53-cpp-archive-diagnostic-input-receipt.json": "4ede6d64488396826d286688f76465666755b4e018e73ea67b62aa41eef1641d",
+    "open53-lto512-diagnostic-input-receipt.json": "dd9f53ff1615fd40babefc3234691edfadd05f387955e2af874e749fc67601b9",
+    "baseline38-preflight.json": "02a496853506e3b628a9f70641d22ecd393ffaee64d212cdcb54bbceeccc6303",
+    "supplemental-baseline-preflight.json": "d896bf517769916319e711ff0e2a636278ee52df22bdfb0d90609a50d44e136c",
+    "43-matched-warm-context-preflight.json": "891d1decf9351bb5121dc8edcfddc41cedbecf3687c04eb890d4655ca052a9d3",
+    "cache-upgrade-fixture.json": "af5b0f25b2a8d65861032d4ee36ea47d84eabdd6d4033b8463780413ec149655",
+    "incremental-performance-plan.json": "4344796d5811ed0f717585b5fc0ab3145a2d05c10bf9d16a3d88bc22cbffdfe9",
+    "incremental-baseline-preflight.json": "dac03a4f54bdae4e8155066705d66f0e163d1c042ec7148b21d664aef531eded",
+    "common-archive-performance-plan.json": "9a3772514aa23fddfa1bf0345a18ef26bbcb418102dbf15b2f93722ede4d0db8",
+    "common-archive-baseline-preflight.json": "27f48dc8b1a4ea75e647b1a43b155e6fddcf1c16518f7c4970158b2084f654e0"
+  },
+  "contract": "45 counted kernels preserve workload/argv/input/oracle/pair/budget; new selected cache proof is unmeasured and requires fresh root declaration validation.",
+  "new_helpers": [
+    {
+      "name": "bind-baseline-build.py",
+      "sha256": "ee71d36e36693a11793818b9d94883bf2d1856a0607b6cf017676367c3012bb7"
+    },
+    {
+      "name": "restore-historical-cli.py",
+      "sha256": "0b63a2a5483a89f9801ea68cdf978c2ecd2529f452149c65918b643b30fbe2ff"
+    }
+  ],
+  "namespace_baseline_only_inherited_helpers": [
+    "archive-performance-attempt.py",
+    "baseline-tagged-supplemental-preflight.py",
+    "bounded-run.py",
+    "capture-candidate-build.py",
+    "common-archive-fixture.py",
+    "common-archive-prepare.py",
+    "common-link-wrapper.py",
+    "elf_oracles.py",
+    "incremental-fixture.py",
+    "loong_got_oracle.py",
+    "lto_oracle.py",
+    "macho_oracles.py",
+    "measure-common-archive.py",
+    "measure-incremental.py",
+    "measure.py",
+    "preflight-common-archive.py",
+    "preflight-incremental.py",
+    "prepare-candidate-build.py",
+    "run-extra-archive.py",
+    "run-loong-got.py"
+  ],
+  "baseline_provenance_adaptation": "Binding accepts a separate immutable_worktree while honestly retaining the actual historical producer prefix; both must verify against all fixed cbab production hashes at binding. Continuing baseline guards remain unchanged.",
+  "case_environment_adaptation": "Explicit three-method authentic SDK PATH prefixes only; original exact test argv/assertions/log/skip policy retained. Summary and importer bind manifest path/hash/content and actual row prefixes/effective PATH; importer requires hashed SDK provenance receipts."
+}

@@ -1,0 +1,323 @@
+{
+  "status": "passed",
+  "qualified_source": "7cf257e0adb8b227a14862995116fc939482f25e",
+  "selection_source": "cdc006de084c090548f82a31e80f1d58ababcc90",
+  "findings": [
+    {
+      "id": "audit38_gnures::gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order",
+      "suite": "audit38_gnures",
+      "methods": [
+        "gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_gnures::gnu_clang_lto_common_probe_member_contributes_its_constructor",
+      "suite": "audit38_gnures",
+      "methods": [
+        "gnu_clang_lto_common_probe_member_contributes_its_constructor"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_gnures::gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol",
+      "suite": "audit38_gnures",
+      "methods": [
+        "gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_gnures::gnu_gcc_lto_shared_definition_ends_the_common_archive_probe",
+      "suite": "audit38_gnures",
+      "methods": [
+        "gnu_gcc_lto_shared_definition_ends_the_common_archive_probe"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_gnures::gnu_as_needed_shared_override_then_hidden_reference_extracts_a_weak_archive_definition",
+      "suite": "audit38_gnures",
+      "methods": [
+        "gnu_as_needed_shared_override_then_hidden_reference_extracts_a_weak_archive_definition"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_gnures::gnu_gcc_lto_group_rescan_common_follows_an_earlier_weak_shared_definition",
+      "suite": "audit38_gnures",
+      "methods": [
+        "gnu_gcc_lto_group_rescan_common_follows_an_earlier_weak_shared_definition"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_lldres::lld_relocatable_thin_lto_commons_keep_the_largest_size",
+      "suite": "audit38_lldres",
+      "methods": [
+        "lld_relocatable_thin_lto_commons_keep_the_largest_size"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_lldres::lld_provide_over_a_shared_definition_survives_a_lazy_bitcode_member_and_a_version_script",
+      "suite": "audit38_lldres",
+      "methods": [
+        "lld_provide_over_a_shared_definition_survives_a_lazy_bitcode_member_and_a_version_script"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_lldres::lld_defsym_over_an_excluded_archive_definition_stays_exported_with_an_insert_script",
+      "suite": "audit38_lldres",
+      "methods": [
+        "lld_defsym_over_an_excluded_archive_definition_stays_exported_with_an_insert_script"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_lldres::lld_lto_default_version_definition_is_the_definition_of_its_plain_name",
+      "suite": "audit38_lldres",
+      "methods": [
+        "lld_lto_default_version_definition_is_the_definition_of_its_plain_name"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_mix::ld64_lto_weak_tls_init_alias_beside_a_native_strong_alias_links",
+      "suite": "audit38_mix",
+      "methods": [
+        "ld64_lto_weak_tls_init_alias_beside_a_native_strong_alias_links"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_mix::ld64_dead_strip_dylibs_keeps_a_dylib_only_a_coalesced_weak_default_used",
+      "suite": "audit38_mix",
+      "methods": [
+        "ld64_dead_strip_dylibs_keeps_a_dylib_only_a_coalesced_weak_default_used"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_mix::lld_optional_include_already_defined_by_a_bitcode_member_loads_nothing",
+      "suite": "audit38_mix",
+      "methods": [
+        "lld_optional_include_already_defined_by_a_bitcode_member_loads_nothing"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_script::gnu_relro_insert_with_an_align_after_its_inputs_settles",
+      "suite": "audit38_script",
+      "methods": [
+        "gnu_relro_insert_with_an_align_after_its_inputs_settles"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_script::gnu_insert_after_bss_of_an_empty_marker_section_keeps_the_marker_at_the_end_of_bss",
+      "suite": "audit38_script",
+      "methods": [
+        "gnu_insert_after_bss_of_an_empty_marker_section_keeps_the_marker_at_the_end_of_bss"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit38_script::gnu_defined_of_a_symbol_only_an_unneeded_as_needed_library_defines_is_false_for_archive_demand",
+      "suite": "audit38_script",
+      "methods": [
+        "gnu_defined_of_a_symbol_only_an_unneeded_as_needed_library_defines_is_false_for_archive_demand"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_gnures::gnu_lto_weak_ir_definition_in_a_group_stops_the_rescan_extracting_a_strong_member",
+      "suite": "audit39_gnures",
+      "methods": [
+        "gnu_lto_weak_ir_definition_in_a_group_stops_the_rescan_extracting_a_strong_member"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_gnures::gnu_lto_post_plugin_library_reload_displaces_a_later_native_common",
+      "suite": "audit39_gnures",
+      "methods": [
+        "gnu_lto_post_plugin_library_reload_displaces_a_later_native_common"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_gnures::gnu_unextracted_earlier_provider_does_not_let_an_archive_upgrade_a_common_a_library_displaced",
+      "suite": "audit39_gnures",
+      "methods": [
+        "gnu_unextracted_earlier_provider_does_not_let_an_archive_upgrade_a_common_a_library_displaced"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_gnures::gnu_lto_reference_binds_to_an_as_needed_library_sharing_the_later_librarys_version",
+      "suite": "audit39_gnures",
+      "methods": [
+        "gnu_lto_reference_binds_to_an_as_needed_library_sharing_the_later_librarys_version"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_gnures::gnu_lto_symver_default_definition_keeps_an_as_needed_library_unneeded",
+      "suite": "audit39_gnures",
+      "methods": [
+        "gnu_lto_symver_default_definition_keeps_an_as_needed_library_unneeded"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_gnures::gnu_as_needed_library_read_before_a_symver_default_definition_stays_needed",
+      "suite": "audit39_gnures",
+      "methods": [
+        "gnu_as_needed_library_read_before_a_symver_default_definition_stays_needed"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_lldscript::lld_riscv_orphan_sbss_is_placed_before_bss_and_below_end",
+      "suite": "audit39_lldscript",
+      "methods": [
+        "lld_riscv_orphan_sbss_is_placed_before_bss_and_below_end"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_lldscript::lld_empty_bss_with_a_no_op_align_stays_allocated",
+      "suite": "audit39_lldscript",
+      "methods": [
+        "lld_empty_bss_with_a_no_op_align_stays_allocated"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_lldscript::lld_nmagic_script_page_size_constants_are_one",
+      "suite": "audit39_lldscript",
+      "methods": [
+        "lld_nmagic_script_page_size_constants_are_one"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_macho::ld64_repeated_framework_keeps_later_library_options_on_their_own_libraries",
+      "suite": "audit39_macho",
+      "methods": [
+        "ld64_repeated_framework_keeps_later_library_options_on_their_own_libraries"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_macho::ld64_later_weak_occurrence_weak_imports_symbols_of_a_reexported_public_library",
+      "suite": "audit39_macho",
+      "methods": [
+        "ld64_later_weak_occurrence_weak_imports_symbols_of_a_reexported_public_library"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_projects::gnu_archive_member_for_a_shared_library_reference_keeps_index_order",
+      "suite": "audit39_projects",
+      "methods": [
+        "gnu_archive_member_for_a_shared_library_reference_keeps_index_order"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_projects::gnu_lto_reload_extracts_a_member_for_a_name_a_dt_needed_library_on_the_line_defines",
+      "suite": "audit39_projects",
+      "methods": [
+        "gnu_lto_reload_extracts_a_member_for_a_name_a_dt_needed_library_on_the_line_defines"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_projects::gnu_lto_ir_definition_only_a_dt_needed_library_defines_is_not_exported",
+      "suite": "audit39_projects",
+      "methods": [
+        "gnu_lto_ir_definition_only_a_dt_needed_library_defines_is_not_exported"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_replace::gnu_patch_drops_a_version_only_a_symver_reference_required",
+      "suite": "audit39_replace",
+      "methods": [
+        "gnu_patch_drops_a_version_only_a_symver_reference_required"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_replace::patch_merges_cet_properties_again_when_the_restricting_object_changes",
+      "suite": "audit39_replace",
+      "methods": [
+        "patch_merges_cet_properties_again_when_the_restricting_object_changes"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_wasm::export_if_defined_bounds_of_a_collected_section_are_dropped",
+      "suite": "audit39_wasm",
+      "methods": [
+        "export_if_defined_bounds_of_a_collected_section_are_dropped"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_wasm::section_bound_exports_follow_segment_order",
+      "suite": "audit39_wasm",
+      "methods": [
+        "section_bound_exports_follow_segment_order"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    },
+    {
+      "id": "audit39_wasm::linker_made_exported_table_follows_optional_linker_symbols",
+      "suite": "audit39_wasm",
+      "methods": [
+        "linker_made_exported_table_follows_optional_linker_symbols"
+      ],
+      "debug": "passed",
+      "optimized": "passed"
+    }
+  ],
+  "not_claimed_repaired": "Later audit additions and already fixed findings are outside this original35 selection."
+}

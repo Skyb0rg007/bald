@@ -1,0 +1,11 @@
+{
+  "audit38_gnures::gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order": {
+    "path_prefix": ["/dev/shm/open35-reference-sdk/bin-gcc13"]
+  },
+  "audit38_gnures::gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol": {
+    "path_prefix": ["/dev/shm/open35-reference-sdk/bin-gcc13"]
+  },
+  "audit39_replace::patch_merges_cet_properties_again_when_the_restricting_object_changes": {
+    "path_prefix": ["/dev/shm/open35-reference-sdk/bin-cet-gcc14"]
+  }
+}

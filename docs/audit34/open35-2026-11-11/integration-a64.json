@@ -1,0 +1,55 @@
+{
+  "binary": "/tmp/open35-candidate12-optimized-bald",
+  "binary_sha256": "efab3406a7c9244630777fe811f2a4cde9be5381c2103c996335fd5a6b3ccbf0",
+  "artifacts": [
+    {
+      "suite": "elf_replace_aarch64",
+      "path": "/dev/shm/open46-optimized-target/ci-test/deps/elf_replace_aarch64-5d06f0dc73843732",
+      "sha256": "c43cc1098e34988cffbb64e71e75451a6ef90e635f51378015e17a3979366560"
+    }
+  ],
+  "cases": [
+    {
+      "id": "elf_replace_aarch64-an_aarch64_pie_is_re_placed_as_a_full_link_lays_it_out",
+      "suite": "elf_replace_aarch64",
+      "method": "an_aarch64_pie_is_re_placed_as_a_full_link_lays_it_out",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 1.5792085569992196,
+      "command": [
+        "/dev/shm/open46-optimized-target/ci-test/deps/elf_replace_aarch64-5d06f0dc73843732",
+        "an_aarch64_pie_is_re_placed_as_a_full_link_lays_it_out",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/dev/shm/open35-a64-routes-candidate12/elf_replace_aarch64-an_aarch64_pie_is_re_placed_as_a_full_link_lays_it_out-an_aarch64_pie_is_re_placed_as_a_full_link_lays_it_out.log",
+      "log_sha256": "77ad225b869f936184b599cc661f3f7b895dfdbdf4d7c3a350210617bf7b56d4",
+      "explicit_skip_notices": [],
+      "case_environment_override": {},
+      "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+    },
+    {
+      "id": "elf_replace_aarch64-a_moved_aarch64_function_leaves_a_landing_pad_and_a_branch",
+      "suite": "elf_replace_aarch64",
+      "method": "a_moved_aarch64_function_leaves_a_landing_pad_and_a_branch",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.4061116330267396,
+      "command": [
+        "/dev/shm/open46-optimized-target/ci-test/deps/elf_replace_aarch64-5d06f0dc73843732",
+        "a_moved_aarch64_function_leaves_a_landing_pad_and_a_branch",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/dev/shm/open35-a64-routes-candidate12/elf_replace_aarch64-a_moved_aarch64_function_leaves_a_landing_pad_and_a_branch-a_moved_aarch64_function_leaves_a_landing_pad_and_a_branch.log",
+      "log_sha256": "6637cd9042fac9cca166004da958f99b82b8fbd3c8dafa1b134fa78099b38537",
+      "explicit_skip_notices": [],
+      "case_environment_override": {},
+      "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+    }
+  ],
+  "binary_and_artifact_guards": true,
+  "case_environment": null
+}

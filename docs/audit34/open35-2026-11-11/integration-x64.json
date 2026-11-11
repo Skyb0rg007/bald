@@ -1,0 +1,95 @@
+{
+  "binary": "/tmp/open35-candidate12-optimized-bald",
+  "binary_sha256": "efab3406a7c9244630777fe811f2a4cde9be5381c2103c996335fd5a6b3ccbf0",
+  "artifacts": [
+    {
+      "suite": "elf_replace",
+      "path": "/dev/shm/open46-optimized-target/ci-test/deps/elf_replace-5380b44a21906071",
+      "sha256": "73698b0bec2e646afed210ac8212c7dfe468b3b718a0f16cbde859fa77f97b91"
+    }
+  ],
+  "cases": [
+    {
+      "id": "elf_replace-a_folding_link_is_re_placed_around_what_it_folded",
+      "suite": "elf_replace",
+      "method": "a_folding_link_is_re_placed_around_what_it_folded",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.29890576799516566,
+      "command": [
+        "/dev/shm/open46-optimized-target/ci-test/deps/elf_replace-5380b44a21906071",
+        "a_folding_link_is_re_placed_around_what_it_folded",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/dev/shm/open35-integration-routes-candidate12/elf_replace-a_folding_link_is_re_placed_around_what_it_folded-a_folding_link_is_re_placed_around_what_it_folded.log",
+      "log_sha256": "2f7098c214f5b75d6c29c8aea4d048f5304e12b18622e6fbfaf5f10f2cadaac2",
+      "explicit_skip_notices": [],
+      "case_environment_override": {},
+      "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+    },
+    {
+      "id": "elf_replace-grown_data_moves_with_the_objects_that_read_it",
+      "suite": "elf_replace",
+      "method": "grown_data_moves_with_the_objects_that_read_it",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.4547713469946757,
+      "command": [
+        "/dev/shm/open46-optimized-target/ci-test/deps/elf_replace-5380b44a21906071",
+        "grown_data_moves_with_the_objects_that_read_it",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/dev/shm/open35-integration-routes-candidate12/elf_replace-grown_data_moves_with_the_objects_that_read_it-grown_data_moves_with_the_objects_that_read_it.log",
+      "log_sha256": "532a23a310e30199e63a95eb6b28cd8a3b9052e943e5dd68aeebb69181d90a32",
+      "explicit_skip_notices": [],
+      "case_environment_override": {},
+      "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+    },
+    {
+      "id": "elf_replace-an_unchanged_property_note_merges_as_it_did",
+      "suite": "elf_replace",
+      "method": "an_unchanged_property_note_merges_as_it_did",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.3473559579870198,
+      "command": [
+        "/dev/shm/open46-optimized-target/ci-test/deps/elf_replace-5380b44a21906071",
+        "an_unchanged_property_note_merges_as_it_did",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/dev/shm/open35-integration-routes-candidate12/elf_replace-an_unchanged_property_note_merges_as_it_did-an_unchanged_property_note_merges_as_it_did.log",
+      "log_sha256": "6448ba1b5d15816241dd9163b8a49183b5afb8403acfcc1b2df06cf01ed0763a",
+      "explicit_skip_notices": [],
+      "case_environment_override": {},
+      "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+    },
+    {
+      "id": "elf_replace-a_patch_imports_what_its_objects_newly_use",
+      "suite": "elf_replace",
+      "method": "a_patch_imports_what_its_objects_newly_use",
+      "status": "passed",
+      "rc": 0,
+      "elapsed_seconds": 0.5865278500132263,
+      "command": [
+        "/dev/shm/open46-optimized-target/ci-test/deps/elf_replace-5380b44a21906071",
+        "a_patch_imports_what_its_objects_newly_use",
+        "--exact",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "log": "/dev/shm/open35-integration-routes-candidate12/elf_replace-a_patch_imports_what_its_objects_newly_use-a_patch_imports_what_its_objects_newly_use.log",
+      "log_sha256": "e1e93ed6464479e98c79d2407894148db6e6a06b78d3bbbad4b0e125051d2ce0",
+      "explicit_skip_notices": [],
+      "case_environment_override": {},
+      "effective_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback"
+    }
+  ],
+  "binary_and_artifact_guards": true,
+  "case_environment": null
+}

@@ -1,0 +1,43 @@
+{
+  "status": "passed",
+  "qualified_source_commit": "7cf257e0adb8b227a14862995116fc939482f25e",
+  "full_baseline_production_paths": 3888,
+  "production_delta_paths": 121,
+  "full_candidate_production_paths": 3907,
+  "binary_sha256": {
+    "baseline": "f79e7caf91046715afacc0df6759e8d221711a64f9f8f3dd3b7e6601f9d47a4c",
+    "candidate": "efab3406a7c9244630777fe811f2a4cde9be5381c2103c996335fd5a6b3ccbf0"
+  },
+  "helper_sha256": {
+    "archive-performance-attempt.py": "6c55c7cea931c7344b87eb2fa66a5bcb9528f4c57725f830485b5a1b60482022",
+    "baseline-tagged-supplemental-preflight.py": "f19912bd49961e7dc6e35790f9dcff0d374ec5481d300dba8cc78b10ab5389bd",
+    "bind-baseline-build.py": "ee71d36e36693a11793818b9d94883bf2d1856a0607b6cf017676367c3012bb7",
+    "bounded-run.py": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+    "capture-candidate-build.py": "317f6e75fedf8f99df03226140f15e084c3d3efdca5216be31b92867ac9277f0",
+    "common-archive-fixture.py": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+    "common-archive-prepare.py": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+    "common-link-wrapper.py": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+    "cross_version_cache.py": "bb9e7ab4fb20413ef0acc5eacee1bf6690bd9b0dfbf826195fcdcf94f74085a4",
+    "elf_oracles.py": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+    "freeze-performance-plan.py": "13f4d0afb6c0e8b3df4b8682420356630eb4040cdc4f1324c93adc6365beb7fc",
+    "group-functional-results.py": "c4befa0da31477334265e5e8918cc61c56a2ed6f76b8213dadfd65a587ca9975",
+    "incremental-fixture.py": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+    "loong_got_oracle.py": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+    "lto_oracle.py": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+    "macho_oracles.py": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+    "measure-common-archive.py": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+    "measure-incremental.py": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+    "measure.py": "bc1edae641f5cb1e077b69f28c91e52d618cf8524d96c9a4c6fff2a29e2ed88f",
+    "preflight-common-archive.py": "9c2ea55af2e13cc840fcfefc504df9d8b8bd5b2cb57224c430c2668639190238",
+    "preflight-incremental.py": "0c4b4cf432cbe1cc7da402aed2aeb3da54fe25af7a8da35d0bda08be406b4ae4",
+    "prepare-candidate-build.py": "304986e407b75f4027031a3a7f21556f80a0a350332bec28d45273a97b68bfe0",
+    "refresh-performance-plan.py": "9f393fc81875eed89533daaaf993431723b1971ec6238b3c30a6c811706f896f",
+    "restore-historical-cli.py": "0b63a2a5483a89f9801ea68cdf978c2ecd2529f452149c65918b643b30fbe2ff",
+    "run-extra-archive.py": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+    "run-loong-got.py": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+    "run-packet.py": "4affe433b3390ba131a27efeac1b70b7d84db50afcfb100c8c1a1f2399332a98",
+    "run-performance-qualification.py": "750182ad337df51fc4fb40d52c3dfa3a28542a556143311f9ac59484f759e13b",
+    "run-selected.py": "203514aa6043fd6fa4c860596a04ab92bd766c901514a412fce202b70f566021",
+    "verify-publication.py": "d3aa47476f63f23a704ce7509e484f79073ec626327ffa687b5a320b56a9ac37"
+  }
+}

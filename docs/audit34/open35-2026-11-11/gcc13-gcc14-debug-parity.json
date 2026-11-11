@@ -1,0 +1,567 @@
+{
+  "source": "7cf257e0adb8b227a14862995116fc939482f25e",
+  "profile": "debug",
+  "candidate": "/dev/shm/open35-candidate12-debug-bald",
+  "candidate_sha256": "d8224297a7b5a7f0dc970e9e7e35bf323a72e81704ef119ea9d1993572afa118",
+  "input_provenance_receipts": [
+    "/dev/shm/open35-probe-candidate5-parity/report.json",
+    "/dev/shm/open35-reference-sdk/gnu13-reference-results.json",
+    "/dev/shm/open35-reference-sdk/sdk-receipt.json"
+  ],
+  "versions": {
+    "gcc13": {
+      "compiler_argv": [
+        "/dev/shm/open35-reference-sdk/bin-gcc13/gcc",
+        "--version"
+      ],
+      "compiler_version": "x86_64-linux-gnu-gcc-13 (Ubuntu 13.2.0-23ubuntu4) 13.2.0",
+      "plugin": "/dev/shm/open35-reference-sdk/sdk/usr/lib/gcc/x86_64-linux-gnu/13/liblto_plugin.so",
+      "plugin_realpath": "/dev/shm/open35-reference-sdk/sdk/usr/libexec/gcc/x86_64-linux-gnu/13/liblto_plugin.so",
+      "plugin_sha256": "917874484c968a1d201afb0fdbaa281d7da78b6c20ef7fe9c0e808ed1d542813"
+    },
+    "gcc14": {
+      "compiler_argv": [
+        "/usr/bin/gcc",
+        "--version"
+      ],
+      "compiler_version": "gcc (Debian 14.2.0-19) 14.2.0",
+      "plugin": "/usr/lib/gcc/x86_64-linux-gnu/14/liblto_plugin.so",
+      "plugin_realpath": "/usr/libexec/gcc/x86_64-linux-gnu/14/liblto_plugin.so",
+      "plugin_sha256": "1160335db754d964f3560d403aa58e21380b2284439fe75317ffe5652e8bd839"
+    },
+    "gnu": {
+      "argv": [
+        "/usr/bin/ld",
+        "--version"
+      ],
+      "version": "GNU ld (GNU Binutils for Debian) 2.44",
+      "realpath": "/usr/bin/x86_64-linux-gnu-ld.bfd",
+      "sha256": "d2766988b6a1b1d1518cdc09242e726d1f24e151e16410ada3092b11ffd9081b"
+    }
+  },
+  "links": [
+    {
+      "compiler": "gcc13",
+      "case": "insertion",
+      "linker": "gnu",
+      "argv": [
+        "/dev/shm/open35-reference-sdk/bin-gcc13/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-gnu/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-gnu",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-gnu/plugin.res",
+        "m.o",
+        "libb.a",
+        "x.o",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-gnu",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-gnu/link.log",
+      "input_sha256": {
+        "m.o": "6cb231d2dab66e2ff22db713b7aaff02cb79b634e130573492e5e7983a0bca20",
+        "libb.a": "4a9b7e6a4c5b2df0a094823cfbbc08c474d2645fab57f9a4b111700e5ad03a86",
+        "x.o": "1829939b4bcc37d3e091d12161313947c4844d2a5211ea21856bed673fa0a70d"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-gnu/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-gnu/program"
+        ],
+        "returncode": 0,
+        "stdout": "ctor m\nctor x\nctor b\n0 2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc13",
+      "case": "insertion",
+      "linker": "bald",
+      "argv": [
+        "/dev/shm/open35-reference-sdk/bin-gcc13/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-bald/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-bald",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-bald/plugin.res",
+        "m.o",
+        "libb.a",
+        "x.o",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-bald",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-bald/link.log",
+      "input_sha256": {
+        "m.o": "6cb231d2dab66e2ff22db713b7aaff02cb79b634e130573492e5e7983a0bca20",
+        "libb.a": "4a9b7e6a4c5b2df0a094823cfbbc08c474d2645fab57f9a4b111700e5ad03a86",
+        "x.o": "1829939b4bcc37d3e091d12161313947c4844d2a5211ea21856bed673fa0a70d"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-bald/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-insertion-bald/program"
+        ],
+        "returncode": 0,
+        "stdout": "ctor m\nctor x\nctor b\n0 2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc13",
+      "case": "claim_order",
+      "linker": "gnu",
+      "argv": [
+        "/dev/shm/open35-reference-sdk/bin-gcc13/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-gnu/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-gnu",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-gnu/plugin.res",
+        "mi.o",
+        "liba.a",
+        "libb.a",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-gnu",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-gnu/link.log",
+      "input_sha256": {
+        "mi.o": "07d46a53f6ae403bec9f50237457b8cecd9f735cf96e76993e4b0503a8340576",
+        "liba.a": "9125df57b79b14f549f3381501a0317fdf2f0a130f17acf3b62ab397742d40e4",
+        "libb.a": "4a9b7e6a4c5b2df0a094823cfbbc08c474d2645fab57f9a4b111700e5ad03a86"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-gnu/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-gnu/program"
+        ],
+        "returncode": 0,
+        "stdout": "ctor b\nctor m\nctor a\n0 2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc13",
+      "case": "claim_order",
+      "linker": "bald",
+      "argv": [
+        "/dev/shm/open35-reference-sdk/bin-gcc13/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-bald/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-bald",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-bald/plugin.res",
+        "mi.o",
+        "liba.a",
+        "libb.a",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-bald",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-bald/link.log",
+      "input_sha256": {
+        "mi.o": "07d46a53f6ae403bec9f50237457b8cecd9f735cf96e76993e4b0503a8340576",
+        "liba.a": "9125df57b79b14f549f3381501a0317fdf2f0a130f17acf3b62ab397742d40e4",
+        "libb.a": "4a9b7e6a4c5b2df0a094823cfbbc08c474d2645fab57f9a4b111700e5ad03a86"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-bald/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-claim_order-bald/program"
+        ],
+        "returncode": 0,
+        "stdout": "ctor b\nctor m\nctor a\n0 2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc13",
+      "case": "hidden",
+      "linker": "gnu",
+      "argv": [
+        "/dev/shm/open35-reference-sdk/bin-gcc13/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-gnu/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-gnu",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-gnu/plugin.res",
+        "-pie",
+        "-Wl,--no-as-needed",
+        "c_ir.o",
+        "libh.a",
+        "m.o",
+        "-ld",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-gnu",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-gnu/link.log",
+      "input_sha256": {
+        "c_ir.o": "0208c4e7bbdecb5288d491c1f55bba712ee5944c1a73cdd8e37321815a08c168",
+        "libh.a": "193412700e9779c1ecc274f27a3afb8513616ac0763c82121ecb01fae92fa700",
+        "m.o": "09505786ec3f356c78fe070bd61f88e79425d465c8015e017d4901ff8958dd13",
+        "libd.so": "0f581cbf2054eec0cc1671c8d87b43b34a2547b1866c914502369296ed67953e"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-gnu/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-gnu/program"
+        ],
+        "returncode": 0,
+        "stdout": "5 5 5\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc13",
+      "case": "hidden",
+      "linker": "bald",
+      "argv": [
+        "/dev/shm/open35-reference-sdk/bin-gcc13/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-bald/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-bald",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-bald/plugin.res",
+        "-pie",
+        "-Wl,--no-as-needed",
+        "c_ir.o",
+        "libh.a",
+        "m.o",
+        "-ld",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-bald",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-bald/link.log",
+      "input_sha256": {
+        "c_ir.o": "0208c4e7bbdecb5288d491c1f55bba712ee5944c1a73cdd8e37321815a08c168",
+        "libh.a": "193412700e9779c1ecc274f27a3afb8513616ac0763c82121ecb01fae92fa700",
+        "m.o": "09505786ec3f356c78fe070bd61f88e79425d465c8015e017d4901ff8958dd13",
+        "libd.so": "0f581cbf2054eec0cc1671c8d87b43b34a2547b1866c914502369296ed67953e"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-bald/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc13-hidden-bald/program"
+        ],
+        "returncode": 0,
+        "stdout": "5 5 5\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc14",
+      "case": "insertion",
+      "linker": "gnu",
+      "argv": [
+        "/usr/bin/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-gnu/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-gnu",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-gnu/plugin.res",
+        "m.o",
+        "libb.a",
+        "x.o",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-gnu",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-gnu/link.log",
+      "input_sha256": {
+        "m.o": "0f5cb1131adc12b51755d12a952c60d83738384695bc2e235115ecc7c38b7144",
+        "libb.a": "b4e7825d6453ab87a58b0f87569a5632dab6fac167d594eceecc653937614e48",
+        "x.o": "8b5696c2f1c42dcac189f1323cd76ce1550f60fe77263f54ec16a3e174e4c786"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-gnu/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-gnu/program"
+        ],
+        "returncode": 0,
+        "stdout": "ctor m\nctor x\n0 -1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc14",
+      "case": "insertion",
+      "linker": "bald",
+      "argv": [
+        "/usr/bin/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-bald/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-bald",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-bald/plugin.res",
+        "m.o",
+        "libb.a",
+        "x.o",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-bald",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-bald/link.log",
+      "input_sha256": {
+        "m.o": "0f5cb1131adc12b51755d12a952c60d83738384695bc2e235115ecc7c38b7144",
+        "libb.a": "b4e7825d6453ab87a58b0f87569a5632dab6fac167d594eceecc653937614e48",
+        "x.o": "8b5696c2f1c42dcac189f1323cd76ce1550f60fe77263f54ec16a3e174e4c786"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-bald/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-insertion-bald/program"
+        ],
+        "returncode": 0,
+        "stdout": "ctor m\nctor x\n0 -1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc14",
+      "case": "claim_order",
+      "linker": "gnu",
+      "argv": [
+        "/usr/bin/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-gnu/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-gnu",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-gnu/plugin.res",
+        "mi.o",
+        "liba.a",
+        "libb.a",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-gnu",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-gnu/link.log",
+      "input_sha256": {
+        "mi.o": "a930713ecf773ca87331c8e7d21ee8ac29e8d0e25face5e1cffe7a147ff5bcb8",
+        "liba.a": "3108a176f80bf87754aeb9837837a12f5111048190ee13de35b1fa2b683b6fb3",
+        "libb.a": "b4e7825d6453ab87a58b0f87569a5632dab6fac167d594eceecc653937614e48"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-gnu/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-gnu/program"
+        ],
+        "returncode": 0,
+        "stdout": "ctor m\nctor a\n0 -1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc14",
+      "case": "claim_order",
+      "linker": "bald",
+      "argv": [
+        "/usr/bin/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-bald/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-bald",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-bald/plugin.res",
+        "mi.o",
+        "liba.a",
+        "libb.a",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-bald",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-bald/link.log",
+      "input_sha256": {
+        "mi.o": "a930713ecf773ca87331c8e7d21ee8ac29e8d0e25face5e1cffe7a147ff5bcb8",
+        "liba.a": "3108a176f80bf87754aeb9837837a12f5111048190ee13de35b1fa2b683b6fb3",
+        "libb.a": "b4e7825d6453ab87a58b0f87569a5632dab6fac167d594eceecc653937614e48"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-bald/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-claim_order-bald/program"
+        ],
+        "returncode": 0,
+        "stdout": "ctor m\nctor a\n0 -1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc14",
+      "case": "hidden",
+      "linker": "gnu",
+      "argv": [
+        "/usr/bin/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-gnu/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-gnu",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-gnu/plugin.res",
+        "-pie",
+        "-Wl,--no-as-needed",
+        "c_ir.o",
+        "libh.a",
+        "m.o",
+        "-ld",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-gnu",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-gnu/link.log",
+      "input_sha256": {
+        "c_ir.o": "a9fa2ff188ef0baa6f6796a44efa89e686d0f17b1afc6ff132cdb6c514b43a64",
+        "libh.a": "232ed02e6ee8f08acc9a45b97bd44bdc11eac6cd7a10e89692160b81e65b52c1",
+        "m.o": "28461438dd3d77863bbfb5ac671410134e89e0c1914ec9c4e4d9be5e45bbf4e5",
+        "libd.so": "3e6f639782ddfe4629f229ec31ad240c2af3d4cc9284ccd624d5c73e1ace33cb"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-gnu/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-gnu/program"
+        ],
+        "returncode": 0,
+        "stdout": "5 5 -1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "compiler": "gcc14",
+      "case": "hidden",
+      "linker": "bald",
+      "argv": [
+        "/usr/bin/gcc",
+        "-B/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-bald/bin/",
+        "-v",
+        "-save-temps",
+        "-flto",
+        "-L.",
+        "-Wl,-rpath,/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-bald",
+        "-Wl,-plugin-opt=-debug",
+        "-Wl,-plugin-opt=-fresolution=/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-bald/plugin.res",
+        "-pie",
+        "-Wl,--no-as-needed",
+        "c_ir.o",
+        "libh.a",
+        "m.o",
+        "-ld",
+        "-o",
+        "program"
+      ],
+      "cwd": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-bald",
+      "returncode": 0,
+      "log": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-bald/link.log",
+      "input_sha256": {
+        "c_ir.o": "a9fa2ff188ef0baa6f6796a44efa89e686d0f17b1afc6ff132cdb6c514b43a64",
+        "libh.a": "232ed02e6ee8f08acc9a45b97bd44bdc11eac6cd7a10e89692160b81e65b52c1",
+        "m.o": "28461438dd3d77863bbfb5ac671410134e89e0c1914ec9c4e4d9be5e45bbf4e5",
+        "libd.so": "3e6f639782ddfe4629f229ec31ad240c2af3d4cc9284ccd624d5c73e1ace33cb"
+      },
+      "plugin_res": "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-bald/plugin.res",
+      "execution": {
+        "argv": [
+          "/dev/shm/open35-probe-candidate12-debug-parity/gcc14-hidden-bald/program"
+        ],
+        "returncode": 0,
+        "stdout": "5 5 -1\n",
+        "stderr": ""
+      }
+    }
+  ],
+  "results": [
+    {
+      "compiler": "gcc13",
+      "case": "insertion",
+      "identical_inputs": true,
+      "match": true,
+      "gnu_stdout": "ctor m\nctor x\nctor b\n0 2\n",
+      "bald_stdout": "ctor m\nctor x\nctor b\n0 2\n"
+    },
+    {
+      "compiler": "gcc13",
+      "case": "claim_order",
+      "identical_inputs": true,
+      "match": true,
+      "gnu_stdout": "ctor b\nctor m\nctor a\n0 2\n",
+      "bald_stdout": "ctor b\nctor m\nctor a\n0 2\n"
+    },
+    {
+      "compiler": "gcc13",
+      "case": "hidden",
+      "identical_inputs": true,
+      "match": true,
+      "gnu_stdout": "5 5 5\n",
+      "bald_stdout": "5 5 5\n"
+    },
+    {
+      "compiler": "gcc14",
+      "case": "insertion",
+      "identical_inputs": true,
+      "match": true,
+      "gnu_stdout": "ctor m\nctor x\n0 -1\n",
+      "bald_stdout": "ctor m\nctor x\n0 -1\n"
+    },
+    {
+      "compiler": "gcc14",
+      "case": "claim_order",
+      "identical_inputs": true,
+      "match": true,
+      "gnu_stdout": "ctor m\nctor a\n0 -1\n",
+      "bald_stdout": "ctor m\nctor a\n0 -1\n"
+    },
+    {
+      "compiler": "gcc14",
+      "case": "hidden",
+      "identical_inputs": true,
+      "match": true,
+      "gnu_stdout": "5 5 -1\n",
+      "bald_stdout": "5 5 -1\n"
+    }
+  ],
+  "all_matched": true
+}

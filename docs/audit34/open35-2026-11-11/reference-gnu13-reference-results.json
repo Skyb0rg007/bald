@@ -1,0 +1,242 @@
+[
+  {
+    "case": "insertion",
+    "output": "ctor m\nctor x\nctor b\n0 2\n",
+    "claim_order": "ctor b\nctor m\nctor a\n0 2\n",
+    "commands": [
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/sdk/usr/bin/x86_64-linux-gnu-gcc-13",
+          "-B/dev/shm/open35-reference-sdk/sdk/usr/lib/x86_64-linux-gnu/",
+          "-O1",
+          "-fcommon",
+          "-c",
+          "m.c",
+          "a.c",
+          "x.c"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/sdk/usr/bin/x86_64-linux-gnu-gcc-13",
+          "-B/dev/shm/open35-reference-sdk/sdk/usr/lib/x86_64-linux-gnu/",
+          "-O1",
+          "-fcommon",
+          "-flto",
+          "-c",
+          "mi.c",
+          "b.c"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/usr/bin/ar",
+          "--plugin=/dev/shm/open35-reference-sdk/sdk/usr/lib/gcc/x86_64-linux-gnu/13/liblto_plugin.so",
+          "rcs",
+          "liba.a",
+          "a.o"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/usr/bin/ar",
+          "--plugin=/dev/shm/open35-reference-sdk/sdk/usr/lib/gcc/x86_64-linux-gnu/13/liblto_plugin.so",
+          "rcs",
+          "libb.a",
+          "b.o"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/sdk/usr/bin/x86_64-linux-gnu-gcc-13",
+          "-B/dev/shm/open35-reference-sdk/sdk/usr/lib/x86_64-linux-gnu/",
+          "-flto",
+          "m.o",
+          "libb.a",
+          "x.o",
+          "-o",
+          "insertion"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/probes/insertion/insertion"
+        ],
+        "returncode": 0,
+        "stdout": "ctor m\nctor x\nctor b\n0 2\n",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/sdk/usr/bin/x86_64-linux-gnu-gcc-13",
+          "-B/dev/shm/open35-reference-sdk/sdk/usr/lib/x86_64-linux-gnu/",
+          "-flto",
+          "mi.o",
+          "liba.a",
+          "libb.a",
+          "-o",
+          "claim_order"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/probes/insertion/claim_order"
+        ],
+        "returncode": 0,
+        "stdout": "ctor b\nctor m\nctor a\n0 2\n",
+        "stderr": ""
+      }
+    ],
+    "input_sha256": {
+      "libb.a": "4a9b7e6a4c5b2df0a094823cfbbc08c474d2645fab57f9a4b111700e5ad03a86",
+      "liba.a": "9125df57b79b14f549f3381501a0317fdf2f0a130f17acf3b62ab397742d40e4",
+      "b.o": "6f2d8b87fd9dc44b2dc5240f557d41b589b3f6d371ce2fdc2c86fa67b62496a4",
+      "mi.o": "07d46a53f6ae403bec9f50237457b8cecd9f735cf96e76993e4b0503a8340576",
+      "x.o": "1829939b4bcc37d3e091d12161313947c4844d2a5211ea21856bed673fa0a70d",
+      "a.o": "2839de296daaeca29f0d6c1bc8021d7f4c52bb39863c2e455471f43917048367",
+      "m.o": "6cb231d2dab66e2ff22db713b7aaff02cb79b634e130573492e5e7983a0bca20",
+      "a.c": "62b6e0f42910a6a71b999acd9a81ee9cffd63cf7ca9a7f10f511d94a3797fd6a",
+      "mi.c": "1d5d98f6da836c9987c601f217c76cc451b23e6240303335a17cca6ee941b9f0",
+      "x.c": "fe9d394a3b3ed486cbf8f40487e60bdcaea80e954668894537d49ba82897783b",
+      "b.c": "10655c688ef49f76fbd03111cf971dbfd060bac7001141b205605c5939b2a032",
+      "m.c": "c1549ba978257feb88075ff014d83023a549065a9c619ade29d3ae9ca1aefdb5"
+    }
+  },
+  {
+    "case": "hidden",
+    "output": "5 5 5\n",
+    "claim_order": null,
+    "commands": [
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/sdk/usr/bin/x86_64-linux-gnu-gcc-13",
+          "-B/dev/shm/open35-reference-sdk/sdk/usr/lib/x86_64-linux-gnu/",
+          "-O1",
+          "-fPIC",
+          "-shared",
+          "d.c",
+          "-o",
+          "libd.so"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/sdk/usr/bin/x86_64-linux-gnu-gcc-13",
+          "-B/dev/shm/open35-reference-sdk/sdk/usr/lib/x86_64-linux-gnu/",
+          "-O1",
+          "-fPIE",
+          "-fcommon",
+          "-c",
+          "m.c"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/sdk/usr/bin/x86_64-linux-gnu-gcc-13",
+          "-B/dev/shm/open35-reference-sdk/sdk/usr/lib/x86_64-linux-gnu/",
+          "-O1",
+          "-fPIE",
+          "-fcommon",
+          "-flto",
+          "-c",
+          "c.c",
+          "-o",
+          "c_ir.o"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/sdk/usr/bin/x86_64-linux-gnu-gcc-13",
+          "-B/dev/shm/open35-reference-sdk/sdk/usr/lib/x86_64-linux-gnu/",
+          "-O1",
+          "-fPIE",
+          "-fcommon",
+          "-flto",
+          "-c",
+          "h.c"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/usr/bin/ar",
+          "--plugin=/dev/shm/open35-reference-sdk/sdk/usr/lib/gcc/x86_64-linux-gnu/13/liblto_plugin.so",
+          "rcs",
+          "libh.a",
+          "h.o"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/sdk/usr/bin/x86_64-linux-gnu-gcc-13",
+          "-B/dev/shm/open35-reference-sdk/sdk/usr/lib/x86_64-linux-gnu/",
+          "-L.",
+          "-flto",
+          "-pie",
+          "-Wl,--no-as-needed",
+          "c_ir.o",
+          "libh.a",
+          "m.o",
+          "-ld",
+          "-Wl,-rpath,/dev/shm/open35-reference-sdk/probes/hidden",
+          "-o",
+          "probe"
+        ],
+        "returncode": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "argv": [
+          "/dev/shm/open35-reference-sdk/probes/hidden/probe"
+        ],
+        "returncode": 0,
+        "stdout": "5 5 5\n",
+        "stderr": ""
+      }
+    ],
+    "input_sha256": {
+      "libh.a": "193412700e9779c1ecc274f27a3afb8513616ac0763c82121ecb01fae92fa700",
+      "h.o": "e156a6a3ed8f4e99be94a501f7f4ddfe0642e65cacdbee46320a41de35060438",
+      "c_ir.o": "0208c4e7bbdecb5288d491c1f55bba712ee5944c1a73cdd8e37321815a08c168",
+      "m.o": "09505786ec3f356c78fe070bd61f88e79425d465c8015e017d4901ff8958dd13",
+      "libd.so": "0f581cbf2054eec0cc1671c8d87b43b34a2547b1866c914502369296ed67953e",
+      "m.c": "972b262d1b49cbbe3fada53b2dce2b60fdf267c49609bb6df64ec01a53174e10",
+      "h.c": "154984cd62e502982e8397dcd47479f043c7ff088e4eb3838ebca8ac247371c7",
+      "c.c": "bbc6b3c4f43cb002352ef66dbffac51a6ee30bd0173aa661f191fac2c25ba4ab",
+      "d.c": "385695fdbc579f941c914648ed8ea67f4050e222946cf024eabdbbd709734f4a"
+    }
+  }
+]
