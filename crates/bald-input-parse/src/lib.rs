@@ -412,7 +412,7 @@ fn global_symbol_metadata<'link>(
         let (nm, h, c) = c_str_hash2(name_hash_keys, symbols.strtab, sym.st_name);
         m[i] = GsymMeta {
             len: nm.len() as u32,
-            flags: GsymMeta::replace_flags(u32::from(sym.st_shndx), sym.st_other),
+            flags: GsymMeta::replace_flags(u32::from(sym.st_shndx), sym.st_info, sym.st_other),
             h,
             c,
         };

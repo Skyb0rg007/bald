@@ -16,6 +16,7 @@ bald-elf-archive-units = { path = "../bald-elf-archive-units" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-elf-replace = { path = "../bald-elf-replace" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-replace-dso = { path = "../bald-elf-replace-dso" }
 bald-elf-replace-old = { path = "../bald-elf-replace-old" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 bald-elf-types = { path = "../bald-elf-types" }

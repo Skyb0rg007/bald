@@ -15,6 +15,8 @@ pub struct Bindings<'a> {
     pub hidden: Hidden,
     /// Hidden names a dynamic list asks for, which GNU links make local.
     pub localized: &'a rustc_hash::FxHashSet<Vec<u8>>,
+    /// Names a version script makes local, whatever their visibility.
+    pub scripted: &'a rustc_hash::FxHashSet<Vec<u8>>,
     pub imports: &'a [bald_elf_replace_dynsym::imports::NewImport],
     pub unimported: &'a [Vec<u8>],
 }
@@ -94,6 +96,21 @@ pub fn rewrite(
                 }
             }
     };
+    // A global the image holds as a local at its pinned address stays one,
+    // with the visibility the link wrote: its script made it local, or
+    // another object's view of the name hides it.
+    let pins: rustc_hash::FxHashMap<&[u8], u64> = (objects.iter())
+        .flat_map(|(_, old)| old.globals.iter().map(|(name, pin)| (name.as_slice(), pin.address)))
+        .collect();
+    let pinned: rustc_hash::FxHashSet<u64> = pins.values().copied().collect();
+    let mut was_local: rustc_hash::FxHashMap<&[u8], u8> = rustc_hash::FxHashMap::default();
+    for symbol in old.iter().take(first_global).filter(|symbol| symbol.in_section()) {
+        let at = image.addressed(*symbol).value;
+        let name = if pinned.contains(&at) { string(strings, symbol.name).unwrap_or_default() } else { continue };
+        if pins.get(name) == Some(&at) {
+            was_local.insert(name, symbol.other);
+        }
+    }
     let section_of = headers::section_of(image, state);
     let mut locals: Vec<Symbol> = Vec::with_capacity(old.len());
     let mut globals: Vec<Symbol> = Vec::with_capacity(old.len());
@@ -111,6 +128,15 @@ pub fn rewrite(
             }
         }
         let mut kept = *symbol;
+        // A name another input gave data the patch moves (a script's or
+        // `--defsym`'s alias) would be left behind.
+        let left = |&(_, at, room): &(Vec<u8>, u64, u64)| at <= kept.value && kept.value - at < room;
+        if i >= first_global && kept.in_section() && kept.kind() != STT_TLS && plan.moved.iter().any(left) {
+            let name = string(strings, symbol.name).unwrap_or_default();
+            if !bald_elf_reserved_symbols::is_linker_defined(name) {
+                return Err(format!("{} names data that moves", String::from_utf8_lossy(name)));
+            }
+        }
         // A thread-local symbol's value is an offset in the template.
         if kept.in_section() && kept.kind() != STT_TLS {
             // Padding after an output section can legitimately own symbols.
@@ -193,7 +219,13 @@ pub fn rewrite(
             // A hidden global as the image's link writes one. A protected
             // one stays global, and exported where the link exports.
             let form = if bindings.localized.contains(name) { Hidden::LocalDefault } else { bindings.hidden };
-            if !local && matches!(symbol.visibility(), 1 | 2) && form == Hidden::Global {
+            let kept = was_local.get(name).copied().filter(|_| !local);
+            if kept.is_some() || (!local && bindings.scripted.contains(name)) {
+                entry.info = (STB_LOCAL << 4) | symbol.kind();
+                entry.other =
+                    kept.unwrap_or(if bindings.hidden == Hidden::Local { entry.other } else { entry.other & !3 });
+                locals.push(entry);
+            } else if !local && matches!(symbol.visibility(), 1 | 2) && form == Hidden::Global {
                 globals.push(entry);
             } else if !local && matches!(symbol.visibility(), 1 | 2) {
                 entry.info = (STB_LOCAL << 4) | symbol.kind();

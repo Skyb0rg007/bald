@@ -102,7 +102,9 @@ impl<'a> PatchBlobPlan<'a> {
 
         let mut snapshot_len = 0usize;
         if incremental {
-            for rela in fp.secs.iter().filter(|section| section.eligible).filter_map(|section| section.rela.as_ref()) {
+            for rela in
+                fp.secs.iter().filter(|section| snapshotted(section)).filter_map(|section| section.rela.as_ref())
+            {
                 let len = rela.bytes(data)?.len();
                 u32::try_from(len).ok()?;
                 snapshot_len = snapshot_len.checked_add(len.checked_next_multiple_of(8)?)?;
@@ -163,6 +165,7 @@ impl<'a> PatchBlobPlan<'a> {
             aggregate_hash: fp.aggregate_hash,
             branch_hash: fp.branch_hash,
             tls_shape: fp.tls_shape,
+            notes: fp.notes,
         };
         Some(Self {
             input,
@@ -295,7 +298,7 @@ impl<'a> PatchBlobPlan<'a> {
         }
         let mut snapshot_offset = self.layout.snapshots;
         for (i, s) in fp.secs.iter().enumerate() {
-            let (ro, rl) = match (incremental && s.eligible, &s.rela) {
+            let (ro, rl) = match (incremental && snapshotted(s), &s.rela) {
                 (true, Some(rela)) => {
                     let records = rela.bytes(data)?;
                     write(buf, snapshot_offset, records)?;
@@ -333,6 +336,8 @@ pub struct PatchBlobView<'a> {
     pub branch_hash: u64,
     /// The object's thread-local sections' types, sizes and alignments.
     pub tls_shape: u64,
+    /// A hash of the object's loaded note sections.
+    pub notes: u64,
     pub arch: Arch,
     pub shdr_hash: u64,
     pub strtab_hash: u64,
@@ -428,6 +433,15 @@ impl PatchBlobView<'_> {
         let bytes = bald_binary_read::slice(self.blob, offset, len as usize)?;
         Some(PatchBlobSpan { offset, bytes })
     }
+}
+
+/// Whether an `--incremental` cache keeps the section's relocation records
+/// as they were: a patch reads them to carry a resized section's fields
+/// over, or to find the records an edit changed. Both are for loaded
+/// sections. Debug sections' records, most of a debug build's, are not
+/// kept: an edit that changes only those links in full or is re-placed.
+fn snapshotted(section: &bald_input_fingerprint::SecFp) -> bool {
+    section.eligible && section.alloc
 }
 
 /// Flag bits 3-5: the section's `SectionCheck`, all clear for `Hashed`.
@@ -591,6 +605,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         aggregate_hash: header.aggregate_hash,
         branch_hash: header.branch_hash,
         tls_shape: header.tls_shape,
+        notes: header.notes,
         arch: header.arch,
         shdr_hash: header.shdr_hash,
         strtab_hash: header.strtab_hash,

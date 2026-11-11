@@ -46,12 +46,13 @@ pub fn from_state(state: &State, key: &str) -> Option<Old> {
         debug: record.debug.clone(),
         present: (record.present.as_ref()).map(|present| present.iter().map(|&(i, a)| (i as usize, a)).collect()),
         tls_shape: Some(record.tls_shape),
+        notes: Some(record.notes),
         ..Old::default()
     };
     for name in &record.names {
         old.globals.insert(
             name.name.clone(),
-            Pinned { address: name.address, room: name.room, function: name.function, size: 0 },
+            Pinned { address: name.address, room: name.room, function: name.function, size: 0, weak: name.weak },
         );
     }
     Some(old)
@@ -72,7 +73,7 @@ pub fn from_cache(
     }
     let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)
         .ok_or("a changed object's cache record is unreadable")?;
-    let mut old = Old { tls_shape: Some(blob.tls_shape), ..Old::default() };
+    let mut old = Old { tls_shape: Some(blob.tls_shape), notes: Some(blob.notes), ..Old::default() };
     // The full link's debug sections, where it put them.
     let debug: Vec<(&[u8], u64, u64)> = bald_elf_replace_state::EMPTIED
         .into_iter()
@@ -190,9 +191,12 @@ pub fn from_cache(
             continue;
         };
         let room = start + size - symbol.value;
+        // `GsymMeta::replace_flags` marks a weak section definition.
+        let meta = (input.index().checked_sub(entry.first_global as usize)).and_then(|at| entry.meta.get(at));
+        let weak = meta.is_some_and(|meta| meta.flags & (1 << 19) != 0);
         old.globals.insert(
             name.to_vec(),
-            Pinned { address: symbol.value, room, function: symbol.kind() == STT_FUNC, size: symbol.size },
+            Pinned { address: symbol.value, room, function: symbol.kind() == STT_FUNC, size: symbol.size, weak },
         );
     }
     Ok(old)

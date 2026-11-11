@@ -1,7 +1,7 @@
 //! Unchanged objects' references and definitions for names affected by a relink.
-pub mod dso;
 mod live;
 mod selection;
+mod users;
 use bald_elf_archive_units::AllRecordedKeys;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string};
 use bald_elf_replace_index::{Global, Lookup, Symbols, name_hash};
@@ -451,8 +451,8 @@ impl Shelf<'_, '_, '_> {
         }
     }
     /// DSOs already mapped for this link; malformed tables force a cold link.
-    pub fn dsos(&self, names: &FxHashSet<Vec<u8>>) -> Result<dso::Facts, String> {
-        let mut facts = dso::Facts::default();
+    pub fn dsos(&self, names: &FxHashSet<Vec<u8>>) -> Result<bald_elf_replace_dso::Facts, String> {
+        let mut facts = bald_elf_replace_dso::Facts::default();
         let notes = DecodedCacheNotes::decode(self.loaded.notes, self.loaded.notes_off)
             .ok_or("the DSO input manifest is unreadable")?;
         // An input rustc renamed is where it is now; a codegen unit that
@@ -470,15 +470,13 @@ impl Shelf<'_, '_, '_> {
             let path = renamed.get(note.path).copied().unwrap_or(note.path);
             let data = bald_input_load::shared::read_raw(self.context, std::path::Path::new(path))
                 .map_err(|_| format!("{path} is unreadable"))?;
-            if let Some(found) = dso::scan(data, names)? {
+            if let Some(found) = bald_elf_replace_dso::scan(data, names)? {
                 for (name, version) in found.defined {
                     if facts.defined.get(&name).is_some_and(|previous| previous != &version) {
-                        return Err(format!(
-                            "{} has competing shared-library default versions",
-                            String::from_utf8_lossy(&name)
-                        ));
+                        facts.alternatives.entry(name).or_default().push(version);
+                    } else {
+                        facts.defined.insert(name, version);
                     }
-                    facts.defined.insert(name, version);
                 }
                 facts.undefined.extend(found.undefined);
                 for (name, mut definers) in found.definers {

@@ -12,6 +12,9 @@ pub struct Facts {
     /// The libraries that define each plain name, by `DT_SONAME` (empty
     /// for a library without one), with the symbol type there.
     pub definers: FxHashMap<Vec<u8>, Vec<(Vec<u8>, u8)>>,
+    /// The other default versions later libraries give a name: which one
+    /// binds is the order of the link's.
+    pub alternatives: FxHashMap<Vec<u8>, Vec<Option<Vec<u8>>>>,
 }
 
 pub fn scan(data: &[u8], names: &FxHashSet<Vec<u8>>) -> Result<Option<Facts>, String> {

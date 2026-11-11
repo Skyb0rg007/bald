@@ -33,6 +33,30 @@ pub struct Options<'a> {
     /// hidden names its dynamic list makes local.
     pub hidden: bald_elf_replace_symtab::Hidden,
     pub localized: rustc_hash::FxHashSet<Vec<u8>>,
+    /// The names the changed objects define that the link's version script
+    /// makes local.
+    pub scripted: rustc_hash::FxHashSet<Vec<u8>>,
+    /// The data names the patch may move: every object that names one is
+    /// among the changed ones.
+    pub movable: &'a rustc_hash::FxHashSet<Vec<u8>>,
+}
+/// Why a patch was not made.
+pub enum Refused {
+    /// The link must run in full.
+    Reason(String),
+    /// Data with these names must move, and the objects that name them
+    /// are not all laid out again.
+    Moves(Vec<Vec<u8>>),
+}
+impl From<String> for Refused {
+    fn from(reason: String) -> Self {
+        Refused::Reason(reason)
+    }
+}
+impl From<&str> for Refused {
+    fn from(reason: &str) -> Self {
+        Refused::Reason(reason.into())
+    }
 }
 pub struct Patched {
     pub writes: Writes,
@@ -82,7 +106,7 @@ pub fn patch(
     changed: &[Changed<'_>],
     options: &Options<'_>,
     generation: [u8; 16],
-) -> Result<Patched, String> {
+) -> Result<Patched, Refused> {
     let data = image.elf.data;
     if image.elf.header.machine != EM_X86_64 {
         return Err("only x86-64 images are re-placed".into());
@@ -118,7 +142,8 @@ pub fn patch(
     let exports = options.exports.as_ref();
     let imports = &options.imports;
     let options_unimported = options.unimported.clone();
-    let (hidden_form, localized) = (options.hidden, options.localized.clone());
+    let (hidden_form, localized, movable) = (options.hidden, options.localized.clone(), options.movable);
+    let scripted = options.scripted.clone();
     let provisional = bald_elf_replace_dynsym::imports::provisional(image);
     let numbered = |(n, import): (usize, &bald_elf_replace_dynsym::imports::NewImport)| {
         let index = provisional + n as u32;
@@ -134,6 +159,11 @@ pub fn patch(
         unused: options.unused.clone(),
     };
     let plan = bald_elf_replace_plan::plan(image, &objects, &mut areas, &options)?;
+    let mut moves: Vec<Vec<u8>> = plan.moved.iter().map(|(name, ..)| name.clone()).collect();
+    moves.retain(|name| !movable.contains(name));
+    if !moves.is_empty() {
+        return Err(Refused::Moves(moves));
+    }
     state.shared_ownership |= plan.shared_ownership;
     let mut writes = Writes::default();
     let applied = apply::apply(image, &state, &objects, &plan, &areas, &options, &mut writes)?;
@@ -143,6 +173,7 @@ pub fn patch(
     let bindings = bald_elf_replace_symtab::Bindings {
         hidden: hidden_form,
         localized: &localized,
+        scripted: &scripted,
         imports,
         unimported: &options_unimported,
     };

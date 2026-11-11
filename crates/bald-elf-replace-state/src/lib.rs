@@ -49,6 +49,7 @@ pub struct Name {
     pub address: u64,
     pub room: u64,
     pub function: bool,
+    pub weak: bool,
 }
 
 /// An object a patch re-placed.
@@ -74,6 +75,8 @@ pub struct Object {
     /// (`bald_input_fingerprint::tls_shape`): what it adds to the block each
     /// thread gets.
     pub tls_shape: u64,
+    /// A hash of its loaded note sections (`bald_input_fingerprint::notes`).
+    pub notes: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -154,7 +157,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x0e";
+const MAGIC: &[u8; 8] = b"BALDERP\x0f";
 
 struct Writer(Vec<u8>);
 
@@ -285,7 +288,7 @@ impl State {
                 w.bytes(&name.name);
                 w.u64(name.address);
                 w.u64(name.room);
-                w.u64(u64::from(name.function));
+                w.u64(u64::from(name.function) | u64::from(name.weak) << 1);
             }
             w.u64(object.undefined.len() as u64);
             for name in &object.undefined {
@@ -308,6 +311,7 @@ impl State {
                 None => w.u64(u64::MAX),
             }
             w.u64(object.tls_shape);
+            w.u64(object.notes);
         }
         w.u64(self.unchanged.len() as u64);
         for (key, hash) in &self.unchanged {
@@ -364,12 +368,8 @@ impl State {
                 object.locals.push(r.bytes()?.to_vec());
             }
             for _ in 0..r.count()? {
-                object.names.push(Name {
-                    name: r.bytes()?.to_vec(),
-                    address: r.u64()?,
-                    room: r.u64()?,
-                    function: r.u64()? != 0,
-                });
+                let (name, address, room, kind) = (r.bytes()?.to_vec(), r.u64()?, r.u64()?, r.u64()?);
+                object.names.push(Name { name, address, room, function: kind & 1 != 0, weak: kind & 2 != 0 });
             }
             for _ in 0..r.count()? {
                 object.undefined.push(r.bytes()?.to_vec());
@@ -386,6 +386,7 @@ impl State {
                 object.present = Some(entries);
             }
             object.tls_shape = r.u64()?;
+            object.notes = r.u64()?;
             state.objects.push(object);
         }
         for _ in 0..r.count()? {
@@ -471,11 +472,12 @@ mod tests {
                 ranges: vec![(0x1000, 16, true)],
                 tls: vec![(0x8000, 4)],
                 locals: vec![b"old_helper".to_vec()],
-                names: vec![Name { name: b"f".to_vec(), address: 0x1000, room: 16, function: true }],
+                names: vec![Name { name: b"f".to_vec(), address: 0x1000, room: 16, function: true, weak: true }],
                 undefined: vec![b"archive_function".to_vec()],
                 debug: vec![(b".debug_info".to_vec(), 6, 7)],
                 present: Some(vec![(3, 0x9000)]),
                 tls_shape: 7,
+                notes: 9,
             }],
             empty_abbreviations: Some(8),
             dynamic: [Area { vaddr: 0x100, offset: 0x200, used: 0x10, capacity: 0x100 }; 5],

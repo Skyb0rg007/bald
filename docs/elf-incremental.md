@@ -14,6 +14,15 @@ place. There are two patches.
   ([macho-incremental.md](macho-incremental.md),
   [pe-incremental.md](pe-incremental.md)).
 
+The in-place patch never applies a relocation: it copies a changed
+section's bytes and keeps the values the full link wrote in its relocated
+fields. Where a section changes size within its slot, or only its records
+change, it reads the records the section had, which the cache keeps beside
+each object's other facts. It keeps them for loaded sections only. The
+records of debug sections are most of a debug build's relocations (5 GB of
+an 8 GB cache for a 6 GB Clang), and an edit that changes only those is
+re-placed or links in full.
+
 A relink tries the in-place patch first. When that declines, it tries the
 re-placing patch. When both decline, it links in full, which lays out a fresh
 image. After a re-placing patch only the re-placing patch applies until the
@@ -25,8 +34,11 @@ A link that exports by policy (`--export-dynamic`, a dynamic list,
 stay exported or not, as they were. A global the image lacks, which a changed
 or pulled-in object defines and the policy exports, is added to what the
 image exports, and an exported name that goes is removed (see the dynamic
-symbol tables below). Three cases link in full: a version script or
-`--exclude-libs`, which may hide what the policy exports; an image whose
+symbol tables below). A version script without named versions only says
+which names stay global: the policy then exports the ones the script keeps,
+and the rest are written local again. Three cases link in full: a version
+script that names versions (each export gets one), a script beside a dynamic
+list, or `--exclude-libs`, which may hide what the policy exports; an image whose
 `.dynsym` has a SysV `.hash` table or no `.gnu.hash`; and an export that goes
 while a shared library of the link still uses it.
 
@@ -83,10 +95,20 @@ reading them.
   sign their output; `-fno-ident` leaves it unsigned). Code without that
   mark is taken for assembly, which may read a return address and compute
   from it: there any such call or `lea` in a section that moves links in
-  full. Pinned data that would
-  move links in full. A name
+  full. A name
   keeps its address when it moves to another changed object, as rustc moves
   generic instantiations between codegen units.
+* Pinned data that no longer fits where it was (a table that grew, a
+  variable that became read-only) moves, and nothing forwards a read of
+  its old address. So every unchanged object that names it is laid out
+  again with the changed ones, as if it had been edited: its relocations
+  are applied afresh, its pointers to the data get new dynamic
+  relocations, and its debug information is rewritten. A shared library
+  finds the data by name, through the export, whose value follows. The
+  link runs in full where that set cannot be had exactly: an input that
+  cannot be read, an object an earlier patch placed only in part, another
+  name the link gave the same data (`--defsym`, a script), more than 2,048
+  objects, or data in a section that also holds a function.
 * A section whose place in the image is its meaning does not move.
   `.init_array`, `.fini_array` and `.preinit_array` run in link order: a
   changed object's entries are written where its old ones are, when it has
@@ -194,11 +216,38 @@ tell that it leaves these so, it links in full:
   the image holds as a local), may lose to another weak one earlier in the
   link. A name an edit newly reaches binds to the strong definition among
   the unchanged objects', or the first weak one.
-* A link that writes hidden definitions as locals (LLD's, one that exports
-  dynamically, one with a version script or dynamic list) leaves no global
-  of such a name. Where a changed object defines a name the image has only
-  as a local outside that object, another object's definition may be the
-  link's choice, and the link runs in full.
+* A link may write a global definition as a plain local: a name its
+  version script makes local, or a hidden one where a GNU link exports
+  dynamically (LLD's keeps its visibility, which marks it). The symbol
+  table does not tell such a definition from a `static` of the same name.
+  The link's records do: the state names what each placed object defines
+  and where, and the cache keeps for every object the hash of each global
+  name and the symbol table entry each winning definition got. A patch
+  asks them for the names its objects mention that the table lacks, and
+  takes the answer where the image has a local of that name at that
+  address. So a call to another object's local-made function binds to it,
+  and a COMDAT copy of one loses to it as in a full link.
+* What the image shows of such a definition is less than the link knew.
+  Its strength is recorded instead (the cache and the state mark a weak
+  definition): a pinned definition that turns weak or strong links in
+  full, and a new weak definition of a name the image holds local links
+  in full unless it is a group's or byte-identical. Its form stays: a
+  global the image holds as a local at its pinned address is written local
+  again, with the visibility bits the link gave it.
+* Where a changed object defines a name the image has only as a local
+  that the records do not account for, another object's definition may be
+  the link's choice, and the link runs in full.
+* The image's GNU properties are merged from every object's note. A
+  changed object whose loaded notes hash as they did (the cache and the
+  state record the hash) leaves the result what it is. Otherwise its note
+  must merge into the image's without changing it; an object that gains
+  a feature the image lacks may have been the last one without it, and
+  links in full.
+* An object's hidden definition of a name hides it for the whole link,
+  even where another object's definition wins. When a changed object no
+  longer has that view, the name stays as the image has it only while
+  another object still hides it; otherwise the link runs in full. The cache
+  records each definition's visibility for this.
 * A protected name the image exports is exported at the strictest
   visibility any object gives it. A changed object that no longer mentions
   it, or defines it default, links in full.

@@ -18,6 +18,8 @@ pub struct Pinned {
     pub room: u64,
     pub function: bool,
     pub size: u64,
+    /// Its definition is weak: one of several a link chooses among.
+    pub weak: bool,
 }
 /// Where a changed object is in the image now.
 #[derive(Default)]
@@ -39,6 +41,8 @@ pub struct Old {
     /// Its thread-local sections' shape (`bald_input_fingerprint::tls_shape`)
     /// as the image has them, where the cache or the last patch recorded it.
     pub tls_shape: Option<u64>,
+    /// Its loaded note sections' hash, likewise.
+    pub notes: Option<u64>,
 }
 impl Old {
     /// The loaded ranges a patch rewrites: an unchanged object's stay.
@@ -162,6 +166,10 @@ pub struct Plan {
     pub freed: Vec<(u64, u64, bool)>,
     /// The names each object defines, for the next patch's pinning.
     pub defined: Vec<FxHashMap<Vec<u8>, Pinned>>,
+    /// Pinned data the patch moves, which no thunk forwards: each name,
+    /// with the address and room it had. Whatever refers to one must be
+    /// laid out again.
+    pub moved: Vec<(Vec<u8>, u64, u64)>,
 }
 /// Lay out `objects` (each with where it is now) in `areas`.
 pub fn plan(
@@ -182,7 +190,7 @@ pub fn plan(
             {
                 return Err("versioned definitions need a full binding rebuild".into());
             }
-            image.check_metadata(&object.elf)?;
+            image.check_metadata(&object.elf, old.notes)?;
             for (i, section) in image.elf.sections.iter().enumerate() {
                 let name = image.elf.section_name(i).unwrap_or_default();
                 let identifier = !name.is_empty()
@@ -226,7 +234,7 @@ pub fn plan(
         image_globals.insert(name, symbol);
     }
     for (object, old) in objects {
-        let owned = |name: &[u8]| old.globals.contains_key(name);
+        let owned = |name: &[u8]| old.globals.get(name).map(|pin| pin.weak);
         bald_elf_replace_object::identity::visibility(object, &image_globals, &owned)?;
     }
     image_globals.retain(|name, _| !options.unused.contains(name));
@@ -305,6 +313,7 @@ pub fn plan(
         slots: Vec::new(),
         freed: Vec::new(),
         defined: Vec::new(),
+        moved: Vec::new(),
     };
     let mut definitions = Vec::with_capacity(objects.len());
     let mut claimed = FxHashSet::default();
@@ -361,7 +370,7 @@ fn names_of<'a>(objects: &[(&Object<'a>, &Old)]) -> FxHashSet<&'a [u8]> {
 /// Pinned section names and provided globals (section, value, function).
 struct Definitions {
     pinned_in: Vec<Vec<(u64, Pinned)>>,
-    defined: FxHashMap<Vec<u8>, (usize, u64, bool, u64)>,
+    defined: FxHashMap<Vec<u8>, (usize, u64, (bool, bool), u64)>,
 }
 type ImageNames<'m> = (
     &'m FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
@@ -395,7 +404,10 @@ fn definitions_of<'o>(
         if let Some(&base) = present.and_then(|p| p.get(&section)) {
             let at = base.wrapping_add(symbol.value);
             if image_globals.get(name).is_none_or(|g| g.value == at) && claimed.insert(name) {
-                defined.insert(name.to_vec(), (section, symbol.value, symbol.kind() == STT_FUNC, symbol.size));
+                defined.insert(
+                    name.to_vec(),
+                    (section, symbol.value, (symbol.kind() == STT_FUNC, symbol.binding() == STB_WEAK), symbol.size),
+                );
             }
             continue;
         }
@@ -407,7 +419,7 @@ fn definitions_of<'o>(
             continue;
         }
         if let Some(&pinned) = pinned.get(name) {
-            bald_elf_replace_object::identity::binding(*symbol, image_globals.get(name))?;
+            bald_elf_replace_object::identity::binding(*symbol, image_globals.get(name), pinned.weak)?;
             pinned_in[section].push((symbol.value, pinned));
         } else if let Some(other) = image_globals.get(name) {
             if !in_old(other.value) {
@@ -433,7 +445,8 @@ fn definitions_of<'o>(
                         && mine == theirs
                         && object.relocations_of(section).is_empty()
                 };
-                if other.binding() == STB_WEAK && !grouped && !identical() {
+                // A definition the image holds as a local does not show its strength.
+                if matches!(other.binding(), STB_WEAK | bald_elf_types::STB_LOCAL) && !grouped && !identical() {
                     return Err(format!(
                         "a new weak definition of {} may change input-order resolution",
                         String::from_utf8_lossy(name)
@@ -448,7 +461,10 @@ fn definitions_of<'o>(
                 String::from_utf8_lossy(name)
             ));
         }
-        defined.insert(name.to_vec(), (section, symbol.value, symbol.kind() == STT_FUNC, symbol.size));
+        defined.insert(
+            name.to_vec(),
+            (section, symbol.value, (symbol.kind() == STT_FUNC, symbol.binding() == STB_WEAK), symbol.size),
+        );
     }
     let mut aliases = FxHashMap::default();
     for (section, names) in pinned_in.iter().enumerate() {
@@ -600,6 +616,7 @@ fn lay_out(
         bald_elf_replace_tls::same_template(object, &live, &owned, image, old.tls_shape)?;
     }
     let mut address = vec![None; sections];
+    let mut moved = vec![false; sections];
     for i in 0..sections {
         // What an unchanged object has in the image stays as it is.
         if let Some(&at) = old.present.as_ref().and_then(|p| p.get(&i)) {
@@ -684,7 +701,9 @@ fn lay_out(
         };
         let at = area.take(section.size, section.align)?;
         address[i] = Some(at);
-        for &(value, pinned) in &pinned_in[i] {
+        // Data has its new address, which the caller answers for.
+        moved[i] = !executable && !pinned_in[i].is_empty() && pinned_in[i].iter().all(|(_, pinned)| !pinned.function);
+        for &(value, pinned) in pinned_in[i].iter().filter(|_| !moved[i]) {
             if pinned.address.wrapping_sub(value) % section.align.max(1) != 0 {
                 return Err("a pinned function's alignment changed".into());
             }
@@ -703,15 +722,20 @@ fn lay_out(
         }
     }
     let mut names = FxHashMap::default();
-    for (name, (section, value, function, size)) in defined {
+    for (name, (section, value, (function, weak), size)) in defined {
         let Some(base) = address.get(section).copied().flatten() else {
             continue;
         };
-        // Pinned names keep their address and room; new names follow their section.
-        let (address, room) = pinned
-            .get(&name)
+        // Pinned names keep their address and room; new names, and moved
+        // data's, follow their section.
+        let pin = pinned.get(&name);
+        if let Some(pin) = pin.filter(|_| moved[section]) {
+            plan.moved.push((name.clone(), pin.address, pin.room));
+        }
+        let (address, room) = pin
+            .filter(|_| !moved[section])
             .map_or((base + value, object.elf.sections[section].size.saturating_sub(value)), |p| (p.address, p.room));
-        names.insert(name, Pinned { address, room, function, size });
+        names.insert(name, Pinned { address, room, function, size, weak });
     }
     plan.defined.push(names);
     Ok(Laid { live, address, targets: Vec::new(), eh, eh_section })

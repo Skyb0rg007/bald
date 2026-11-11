@@ -42,6 +42,7 @@ bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-name = { path = "../bald-input-name" }
 bald-version-script = { path = "../bald-version-script" }
+bald-elf-replace-localized = { path = "../bald-elf-replace-localized" }
 bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
