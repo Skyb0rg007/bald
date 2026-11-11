@@ -16,6 +16,9 @@ pub struct Symbols {
     pub names_kept: u64,
     pub names_added: Vec<u8>,
     pub first_global: u32,
+    /// For a GNU link: whether the table has a symbol only the GNU ABI
+    /// describes (a unique one, an indirect function), which marks the image.
+    pub gnu_abi: Option<bool>,
     /// The changed objects' global definitions, as the table has them.
     pub defined: Vec<(Vec<u8>, bald_elf_replace_elf::Symbol)>,
 }
@@ -104,6 +107,14 @@ pub fn rewrite(
     symbols: Symbols,
     writes: &mut Writes,
 ) -> Result<Headers, String> {
+    // GNU links mark the image by what its symbols need (`EI_OSABI`).
+    match (symbols.gnu_abi, image.elf.data.get(7)) {
+        (Some(true), Some(0)) => writes.put(7, vec![bald_elf_types::ELFOSABI_GNU]),
+        (Some(false), Some(&bald_elf_types::ELFOSABI_GNU)) => {
+            return Err("the image's GNU ABI mark may go with its last unique symbol".into());
+        }
+        _ => {}
+    }
     let mut sections = image.elf.sections.clone();
     let shstrndx = image.elf.header.shstrndx;
     let mut set = |name: &[u8], (addr, offset, size): (u64, u64, u64)| {

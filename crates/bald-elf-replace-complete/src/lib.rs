@@ -267,6 +267,7 @@ pub fn transitions<'s>(
     bounds_unused: Option<bool>,
     wanted: &FxHashSet<Vec<u8>>,
     removable: &[Vec<u8>],
+    localizes: bool,
 ) -> Result<Bindings, String> {
     let old_names = changed.iter().flat_map(|c| c.old.globals.keys().map(Vec::as_slice)).collect();
     if image.globals(&old_names).values().any(|s| s.is_some_and(|s| s.kind() == bald_elf_types::STT_GNU_IFUNC)) {
@@ -289,9 +290,13 @@ pub fn transitions<'s>(
         }
     }
     let unimported = bald_elf_replace_imports::prove(image, changed, shelf, tables, &undefined, removable)?;
+    weak::copies_still_read(image, changed, &|key, name| shelf.previously_named(key, name))?;
     let known =
         if new.is_empty() { FxHashMap::default() } else { image.globals(&new.iter().map(Vec::as_slice).collect()) };
     new.retain(|name| !known.contains_key(name));
+    if localizes {
+        weak::shadowed(image, changed, &new)?;
+    }
     visible.retain(|name| new.contains(name));
     bald_elf_replace_imports::added(&new, changed, shelf, tables)?;
     let bounds: FxHashSet<&[u8]> = [

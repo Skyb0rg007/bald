@@ -183,8 +183,10 @@ one's written as the image's link writes them (global for GNU links, local
 for LLD's and for GNU links that export dynamically). Where a patch cannot
 tell that it leaves these so, it links in full:
 
-* A changed object's thread-local sections must be, in size and number, the
-  ones the image has of it: each thread's block is the template's size. A
+* A changed object's thread-local sections must be, in size, alignment and
+  number, the ones the image has of it: each thread's block is the
+  template's size and alignment. The cache records a hash of them with each
+  object (`tls_shape`), and the patch state after it. A
   link that shuffles sections orders the template afresh, and is not
   re-placed where the image has one.
 * A definition the image has from a changed object, which is weak there now
@@ -192,9 +194,25 @@ tell that it leaves these so, it links in full:
   the image holds as a local), may lose to another weak one earlier in the
   link. A name an edit newly reaches binds to the strong definition among
   the unchanged objects', or the first weak one.
+* A link that writes hidden definitions as locals (LLD's, one that exports
+  dynamically, one with a version script or dynamic list) leaves no global
+  of such a name. Where a changed object defines a name the image has only
+  as a local outside that object, another object's definition may be the
+  link's choice, and the link runs in full.
 * A protected name the image exports is exported at the strictest
   visibility any object gives it. A changed object that no longer mentions
   it, or defines it default, links in full.
+* A link copies a shared library's variable into the image only while some
+  object reads it without the GOT. A changed object that named such a
+  variable and does not read it so now links in full: it may have held the
+  last such read.
+* A GNU link marks the image for the GNU ABI (`EI_OSABI`) when a symbol
+  needs it, as a unique one does. A patch sets the mark with the first such
+  symbol; where the last may have gone, it links in full.
+
+LLD marks a version weak that only weak imports need, and the loader then
+tolerates a library without it. A patch that changes the imports marks the
+versions again.
 
 What differs is layout: addresses, the order and size of tables, dead code
 and data a full link would have collected, and whether an import is bound

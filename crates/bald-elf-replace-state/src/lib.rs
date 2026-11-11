@@ -70,6 +70,10 @@ pub struct Object {
     /// For an object no relink changed, which patches only added sections
     /// to: where each of its sections the image has is (index, address).
     pub present: Option<Vec<(u64, u64)>>,
+    /// A hash of its thread-local sections' types, sizes and alignments
+    /// (`bald_input_fingerprint::tls_shape`): what it adds to the block each
+    /// thread gets.
+    pub tls_shape: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -150,7 +154,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x0d";
+const MAGIC: &[u8; 8] = b"BALDERP\x0e";
 
 struct Writer(Vec<u8>);
 
@@ -303,6 +307,7 @@ impl State {
                 }
                 None => w.u64(u64::MAX),
             }
+            w.u64(object.tls_shape);
         }
         w.u64(self.unchanged.len() as u64);
         for (key, hash) in &self.unchanged {
@@ -380,6 +385,7 @@ impl State {
                 }
                 object.present = Some(entries);
             }
+            object.tls_shape = r.u64()?;
             state.objects.push(object);
         }
         for _ in 0..r.count()? {
@@ -469,6 +475,7 @@ mod tests {
                 undefined: vec![b"archive_function".to_vec()],
                 debug: vec![(b".debug_info".to_vec(), 6, 7)],
                 present: Some(vec![(3, 0x9000)]),
+                tls_shape: 7,
             }],
             empty_abbreviations: Some(8),
             dynamic: [Area { vaddr: 0x100, offset: 0x200, used: 0x10, capacity: 0x100 }; 5],

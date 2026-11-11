@@ -279,6 +279,18 @@ pub struct Fingerprint {
     pub rela_target: Vec<Option<SectionId>>,
     /// `aggregate_hash` over the `SectionCheck::Aggregate` sections.
     pub aggregate_hash: u64,
+    /// [`tls_shape`] of its thread-local sections.
+    pub tls_shape: u64,
+}
+
+/// A hash of an object's thread-local sections, each by its type, size and
+/// alignment, in their order: what an object adds to the block every thread
+/// gets, whose size and alignment the loader reads from the image.
+pub fn tls_shape(sections: impl Iterator<Item = (u32, u64, u64)>) -> u64 {
+    sections.fold(FNV_OFFSET, |hash, (kind, size, align)| {
+        let hash = mix_bytes(hash, &kind.to_le_bytes());
+        mix_bytes(mix_bytes(hash, &size.to_le_bytes()), &align.to_le_bytes())
+    })
 }
 
 /// One hash over the sections `member` selects: their indices, sizes and
@@ -660,7 +672,12 @@ fn fingerprint_keeping(
         eh = None; // multiple .eh_frame sections: treat as opaque
     }
     let aggregate_hash = aggregate_hash(&secs, |i| secs[i].check == SectionCheck::Aggregate);
+    let thread_local = (view.section_table_bytes().as_chunks::<64>().0.iter())
+        .filter(|e| rd_u64(&e[..], 8).is_some_and(|flags| flags & bald_elf_types::SHF_TLS != 0))
+        .filter_map(|e| Some((u32::from_le_bytes([e[4], e[5], e[6], e[7]]), rd_u64(&e[..], 32)?, rd_u64(&e[..], 48)?)));
+    let tls_shape = tls_shape(thread_local);
     Some(Fingerprint {
+        tls_shape,
         size_relocations,
         branch_hash: mix_bytes(branch_hash, &[u8::from(branch_target)]),
         aggregate_hash,

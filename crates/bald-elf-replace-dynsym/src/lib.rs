@@ -40,6 +40,8 @@ pub struct Exports<'a> {
     pub added: Option<&'a FxHashSet<Vec<u8>>>,
     /// The names the changed objects may stop defining.
     pub unused: &'a FxHashSet<Vec<u8>>,
+    /// The link is LLD's, which marks a version only weak imports need.
+    pub lld: bool,
 }
 
 /// A moved section: its name, then its address, file offset and size.
@@ -197,6 +199,14 @@ pub fn rewrite(
     // moves when a patch changes it, and not otherwise.
     if !gone.is_empty() && !versions.is_empty() {
         requirements.keep(&versions.as_chunks::<2>().0.iter().map(|v| u16::from_le_bytes(*v) & 0x7fff).collect());
+    }
+    if exports.lld && !versions.is_empty() {
+        // The versions a strong import has: the loader insists on those.
+        let bound = stay.iter().map(|&i| symbols[i]).chain(imported.iter().map(|&(symbol, _)| symbol));
+        let strong = (bound.zip(versions.as_chunks::<2>().0))
+            .filter(|(symbol, _)| symbol.binding() != bald_elf_types::STB_WEAK)
+            .map(|(_, version)| u16::from_le_bytes(*version) & 0x7fff);
+        requirements.weaken(&strong.collect());
     }
     let (required, versioned) = if requirements.changed { requirements.encode() } else { (Vec::new(), 0) };
     let hashes: Vec<u32> = entries.iter().map(|entry| entry.hash).collect();

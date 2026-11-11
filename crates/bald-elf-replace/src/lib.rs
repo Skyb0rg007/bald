@@ -153,6 +153,7 @@ pub fn patch(
             defined: &symbols.defined,
             added: exports,
             unused: &options.unused,
+            lld: options.lld,
         },
         (imports, &options_unimported),
         &mut writes,

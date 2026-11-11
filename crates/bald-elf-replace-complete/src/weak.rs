@@ -1,6 +1,8 @@
-//! Whether the image's link leaves a weak reference nothing defines to the
-//! loader, with a dynamic symbol, or binds it to zero itself. The options
-//! and the target decide; the image shows which they chose.
+//! What only the image can say of how its link binds a name: whether it
+//! leaves a weak reference nothing defines to the loader, with a dynamic
+//! symbol, or binds it to zero itself (the options and the target decide;
+//! the image shows which they chose), and which shared-library variables
+//! it holds copies of.
 use bald_elf_replace::Changed;
 use bald_elf_replace_elf::Symbol;
 use bald_elf_replace_image::Image;
@@ -8,6 +10,62 @@ use bald_elf_types::{
     R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_PLT32, R_X86_64_REX_GOTPCRELX, SHN_UNDEF, STB_WEAK,
 };
 use rustc_hash::FxHashSet;
+
+/// Fail where a changed object named a variable the image holds a copy of
+/// and no longer reads it directly. A link copies a shared library's
+/// variable into the image only while some object reads it without the
+/// GOT: without its last such read a full link imports the variable
+/// instead, and what the object read before the cache does not say.
+pub(crate) fn copies_still_read(
+    image: &Image<'_>,
+    changed: &[Changed<'_>],
+    named: &dyn Fn(&str, &[u8]) -> bool,
+) -> Result<(), String> {
+    use bald_elf_types::{R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_PC32, SHF_WRITE};
+    for name in image.copied_names()? {
+        for c in changed.iter().filter(|c| c.old.present.is_none() && named(&c.key, name)) {
+            let reads = (0..c.object.elf.sections.len()).any(|section| {
+                let writable = c.object.elf.sections[section].flags & SHF_WRITE != 0;
+                c.object.applied_relocations_of(section).iter().any(|rela| {
+                    c.object.symbol_name(rela.sym as usize) == name
+                        && (matches!(rela.kind, R_X86_64_PC32 | R_X86_64_32 | R_X86_64_32S | 24)
+                            || rela.kind == R_X86_64_64 && !writable)
+                })
+            });
+            if !reads {
+                let name = String::from_utf8_lossy(name);
+                return Err(format!("the last direct read of {name} may have gone, and its copy with it"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Fail where a name the changed objects newly define is one the image
+/// holds as a local outside them. A link that makes hidden definitions
+/// local (LLD's, one that exports dynamically, one with a version script)
+/// leaves another object's definition of the name so: a strong one that
+/// wins over the changed object's weak one, which a full link finds.
+pub(crate) fn shadowed(image: &Image<'_>, changed: &[Changed<'_>], new: &FxHashSet<Vec<u8>>) -> Result<(), String> {
+    let Some(table) = image.symtab.filter(|_| !new.is_empty()) else {
+        return Ok(());
+    };
+    let own = |address: u64| {
+        let within = |&(at, size, _): &(u64, u64, bool)| at <= address && address < at.saturating_add(size.max(1));
+        changed.iter().any(|c| c.old.ranges.iter().any(within))
+    };
+    for symbol in image.symbols().ok_or("the image symbols are unreadable")? {
+        if symbol.binding() != bald_elf_types::STB_LOCAL || !symbol.in_section() || matches!(symbol.kind(), 3 | 4) {
+            continue;
+        }
+        let name = image.elf.symbol_name(table, *symbol).unwrap_or_default();
+        if new.contains(name) && !(symbol.kind() != bald_elf_types::STT_TLS && own(symbol.value)) {
+            let name = String::from_utf8_lossy(name);
+            return Err(format!("{name} is also a local of the image, which a full link may choose"));
+        }
+    }
+    Ok(())
+}
 
 /// Whether the names of `unbound`, which the changed objects refer to
 /// weakly and nothing defines, become weak imports. An image whose own

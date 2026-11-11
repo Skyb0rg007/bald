@@ -225,6 +225,8 @@ pub fn rewrite(
         let kind = if import.kind == bald_elf_types::STT_GNU_IFUNC { bald_elf_types::STT_FUNC } else { import.kind };
         globals.push(Symbol { name: offset, info: (binding << 4) | kind, ..Symbol::default() });
     }
+    let gnu = |symbol: &Symbol| symbol.binding() == bald_elf_types::STB_GNU_UNIQUE || symbol.kind() == 10;
+    let gnu_abi = (bindings.hidden != Hidden::Local).then(|| locals.iter().chain(&globals).any(gnu));
     let first = u32::try_from(locals.len() + 1).map_err(|_| "too many symbols")?;
     let mut symtab = Vec::with_capacity((1 + locals.len() + globals.len()) * Symbol::default().encode().len());
     symtab.extend_from_slice(&Symbol::default().encode());
@@ -232,5 +234,6 @@ pub fn rewrite(
         symtab.extend_from_slice(&symbol.encode());
     }
     let _ = string;
-    Ok(Symbols { symtab, names_kept: strings.len() as u64, names_added: added, first_global: first, defined })
+    let (names_kept, names_added) = (strings.len() as u64, added);
+    Ok(Symbols { symtab, names_kept, names_added, first_global: first, defined, gnu_abi })
 }

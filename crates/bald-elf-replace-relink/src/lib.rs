@@ -26,6 +26,8 @@ pub struct Attempt {
     /// The link shuffles its input sections: where each lands, a full link
     /// decides from all of them.
     shuffled: bool,
+    /// The link may write a global definition to `.symtab` as a local.
+    localizes: bool,
     provided: rustc_hash::FxHashSet<Vec<u8>>,
     required: rustc_hash::FxHashSet<Vec<u8>>,
     exports: Option<std::sync::Arc<exports::Policy>>,
@@ -139,6 +141,10 @@ pub fn prepare(
         dead_reloc: elf.linking.z_flags.dead_reloc.clone(),
         miss: *miss,
         stats: args.common.stats,
+        localizes: elf.linking.ld_lld
+            || elf.linking.export_dynamic
+            || elf.dynamic.dynamic_list.is_some()
+            || elf.dynamic.version_script.is_some(),
         shuffled: matches!(
             elf.layout.section_order,
             bald_args_elf::SectionOrder::Shuffle(_) | bald_args_elf::SectionOrder::ShuffleMatching(_)
@@ -287,7 +293,7 @@ pub fn run(
     let known = state.as_ref().map(|s| s.bounds_unused);
     let removable = state.as_ref().map_or(&[][..], |s| &s.imports);
     let complete::Bindings { bounds_unused, imports, unimported } =
-        complete::transitions(&parsed, &changed, &shelf, &tables, known, &wanted, removable)?;
+        complete::transitions(&parsed, &changed, &shelf, &tables, known, &wanted, removable, attempt.localizes)?;
     unused.retain(|name| !attempt.required.contains(name));
     if let Some(policy) = attempt.exports.as_ref().filter(|_| changed.len() > named) {
         exported.extend(policy.added(&parsed, &changed[named..])?);

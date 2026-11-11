@@ -162,6 +162,7 @@ impl<'a> PatchBlobPlan<'a> {
             out_dynsym_off: dynsym_off,
             aggregate_hash: fp.aggregate_hash,
             branch_hash: fp.branch_hash,
+            tls_shape: fp.tls_shape,
         };
         Some(Self {
             input,
@@ -330,6 +331,8 @@ pub struct PatchBlobView<'a> {
     /// `aggregate_hash` of the sections whose check is `Aggregate`.
     pub aggregate_hash: u64,
     pub branch_hash: u64,
+    /// The object's thread-local sections' types, sizes and alignments.
+    pub tls_shape: u64,
     pub arch: Arch,
     pub shdr_hash: u64,
     pub strtab_hash: u64,
@@ -587,6 +590,7 @@ pub fn decode_patch_blob(blob: &[u8]) -> Option<PatchBlobView<'_>> {
         window_proofs,
         aggregate_hash: header.aggregate_hash,
         branch_hash: header.branch_hash,
+        tls_shape: header.tls_shape,
         arch: header.arch,
         shdr_hash: header.shdr_hash,
         strtab_hash: header.strtab_hash,

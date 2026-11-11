@@ -4,16 +4,28 @@ use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_types::{SHT_NOBITS, STT_TLS};
 
+/// An object's thread-local sections, each by its type, size and alignment.
+pub fn shape(object: &Object<'_>) -> u64 {
+    let thread_local = object.elf.sections.iter().filter(|section| section.flags & bald_elf_types::SHF_TLS != 0);
+    bald_input_fingerprint::tls_shape(thread_local.map(|section| (section.kind, section.size, section.align)))
+}
+
 /// Fail unless the changed object's live thread-local sections are, in
-/// size and number, the ones `ranges` says the image has of it. Every
-/// thread's block is the template's size, which the loader reads from the
-/// image: one a full link would lay out smaller or larger is its to write.
+/// size and number, the ones `ranges` says the image has of it, and its
+/// thread-local sections have the sizes and alignments `had` records.
+/// Every thread's block is the template's size and alignment, which the
+/// loader reads from the image: one a full link would lay out otherwise is
+/// its to write.
 pub fn same_template(
     object: &Object<'_>,
     live: &[bool],
     ranges: &[(u64, u64, bool)],
     image: &Image<'_>,
+    had: Option<u64>,
 ) -> Result<(), String> {
+    if had.is_some_and(|had| had != shape(object)) {
+        return Err("a changed object's thread-local data changes each thread's block".into());
+    }
     let within = |&&(at, size, _): &&(u64, u64, bool)| {
         size != 0 && image.tls.is_some_and(|tls| tls.start <= at && at.saturating_add(size) <= tls.end)
     };

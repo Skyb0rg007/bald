@@ -4,7 +4,7 @@ use bald_input_types::SectionId;
 /// Patch blob: header, section flags, sizes and hashes, incremental relocation
 /// snapshots, symbol/FDE placements, copy jobs and RISC-V deletions. All tables
 /// are 8-aligned; sizes are mutable and track the last committed input bodies.
-pub const PATCH_BLOB_HEADER_LEN: usize = 96;
+pub const PATCH_BLOB_HEADER_LEN: usize = 104;
 /// Optional immutable window-proof suffix, after all legacy tables/snapshots.
 pub const PATCH_WINDOW_PROOFS: u8 = 4;
 pub const PATCH_MODE_OFFSET: usize = 24;
@@ -31,6 +31,8 @@ pub struct PatchBlobHeader {
     pub out_dynsym_off: u64,
     pub aggregate_hash: u64,
     pub branch_hash: u64,
+    /// The object's thread-local sections' types, sizes and alignments.
+    pub tls_shape: u64,
 }
 
 impl PatchBlobHeader {
@@ -74,7 +76,9 @@ impl PatchBlobHeader {
         let out_dynsym_off = cursor.read_u64_le()?;
         let aggregate_hash = cursor.read_u64_le()?;
         let branch_hash = cursor.read_u64_le()?;
+        let tls_shape = cursor.read_u64_le()?;
         cursor.is_done().then_some(Self {
+            tls_shape,
             section_count,
             job_count,
             shdr_hash,
@@ -139,6 +143,7 @@ impl PatchBlobHeader {
         put!(self.out_dynsym_off);
         put!(self.aggregate_hash);
         put!(self.branch_hash);
+        put!(self.tls_shape);
         debug_assert_eq!(offset, PATCH_BLOB_HEADER_LEN);
         bytes
     }

@@ -132,6 +132,16 @@ impl Requirements {
         self.changed |= before != self.libraries.iter().map(|library| library.versions.len()).sum::<usize>();
     }
 
+    /// Mark each version weak that no import in `strong` has, as LLD
+    /// does: the loader then only warns where a library lacks it.
+    pub(crate) fn weaken(&mut self, strong: &rustc_hash::FxHashSet<u16>) {
+        for version in self.libraries.iter_mut().flat_map(|library| &mut library.versions) {
+            let flags = if strong.contains(&(version.index & 0x7fff)) { version.flags & !2 } else { version.flags | 2 };
+            self.changed |= flags != version.flags;
+            version.flags = flags;
+        }
+    }
+
     /// The section, and how many libraries it names.
     pub(crate) fn encode(&self) -> (Vec<u8>, u32) {
         let mut bytes = Vec::new();

@@ -52,6 +52,11 @@ impl<'a> Image<'a> {
             .map_err(Clone::clone)
     }
 
+    /// The names of the shared-library variables the image holds copies of.
+    pub fn copied_names(&self) -> Result<Vec<&'a [u8]>, String> {
+        Ok(self.copy_definitions()?.iter().map(|definition| definition.name).collect())
+    }
+
     /// These definitions still import DSO data: retain version and last-use
     /// checks even though their relocation targets are executable addresses.
     pub fn copied_imports(&self, names: &FxHashSet<&[u8]>) -> Result<FxHashMap<Vec<u8>, Import>, String> {

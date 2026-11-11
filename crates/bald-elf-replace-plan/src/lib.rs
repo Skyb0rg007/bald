@@ -36,6 +36,9 @@ pub struct Old {
     /// Where it has entries in an initializer array that a priority, or a
     /// section name the cache does not show, may have ordered.
     pub prioritized: Vec<u64>,
+    /// Its thread-local sections' shape (`bald_input_fingerprint::tls_shape`)
+    /// as the image has them, where the cache or the last patch recorded it.
+    pub tls_shape: Option<u64>,
 }
 impl Old {
     /// The loaded ranges a patch rewrites: an unchanged object's stay.
@@ -594,7 +597,7 @@ fn lay_out(
     if old.present.is_none() {
         let owned: Vec<(u64, u64, bool)> =
             (old.ranges.iter().copied()).chain(old.tls.iter().map(|&(at, size)| (at, size, false))).collect();
-        bald_elf_replace_tls::same_template(object, &live, &owned, image)?;
+        bald_elf_replace_tls::same_template(object, &live, &owned, image, old.tls_shape)?;
     }
     let mut address = vec![None; sections];
     for i in 0..sections {

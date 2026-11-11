@@ -44,7 +44,13 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
     // A later dynamic-table rewrite takes room from the constants' tail.
     // Ordinary patches keep the original segment sizes and file geometry.
     let dynamic = bald_elf_replace_dynsym::NAMES.map(|_| at.take(0, 16));
-    let constants = at.take((section_size(image, b".rodata") / 4).max(MIB), 16);
+    // The reserve holds them beside the constants where they are small. A
+    // program that exports every name has megabytes of them: its reserve
+    // is larger by twice their size, as a rewrite asks for each.
+    let reserve = (section_size(image, b".rodata") / 4).max(MIB);
+    let sizes = bald_elf_replace_dynsym::NAMES.map(|name| section_size(image, name));
+    let tables: u64 = sizes.iter().filter(|&&size| size != 0).map(|size| size * 2 + MIB / 8).sum();
+    let constants = at.take(if tables > reserve / 2 { reserve + tables } else { reserve }, 16);
     let read_only = align(at.0 - start.0, page);
     at = At(start.0 + read_only, start.1 + read_only);
     let data = at.take((section_size(image, b".data") / 4).max(MIB / 4), page);

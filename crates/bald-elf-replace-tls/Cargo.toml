@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
 bald-elf-replace-object = { path = "../bald-elf-replace-object" }
 bald-elf-types = { path = "../bald-elf-types" }

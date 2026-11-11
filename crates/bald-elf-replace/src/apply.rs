@@ -245,6 +245,7 @@ pub fn record(
         })
         .collect();
     bald_elf_replace_state::Object {
+        tls_shape: bald_elf_replace_tls::shape(object),
         key: changed.key.clone(),
         hash: changed.hash,
         ranges,

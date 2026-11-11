@@ -24,6 +24,7 @@ fn patch_blob_header_round_trips_typed_fields() {
         out_dynsym_off: 43,
         aggregate_hash: 47,
         branch_hash: 53,
+        tls_shape: 61,
     };
     let bytes = header.encode();
     assert_eq!(bytes.len(), PATCH_BLOB_HEADER_LEN);
@@ -52,6 +53,7 @@ fn patch_blob_plan_couples_validation_size_and_encoding() {
         size_relocations: false,
         branch_hash: 59,
         aggregate_hash: 53,
+        tls_shape: 67,
         arch,
         shdr_hash: 11,
         strtab_hash: 13,

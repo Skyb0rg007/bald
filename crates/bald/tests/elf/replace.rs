@@ -1912,3 +1912,86 @@ fn a_newly_used_name_binds_to_the_definition_a_link_chooses() {
     assert_eq!(stdout(&t.path("out"), &[]), "hi 21\n", "{log}");
     assert_loads_like(&t.path("out"), &t.path("fresh"));
 }
+
+#[test]
+fn a_thread_locals_alignment_is_the_blocks() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    // The same sixteen bytes, aligned to 4, to 64 and to 4 again: the
+    // loader aligns each thread's block as the image says, and pads it.
+    let lib = |aligned: &str, add: i32| {
+        format!(
+            "{aligned} __thread int counter[4] = {{1, 2, 3, 4}};\n\
+             int value(int x) {{ return counter[x & 3] + {add} + (int)((unsigned long)counter & 63); }}\n\
+             const char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib("", 0), FLAGS);
+    let inputs = [main, t.path("lib.o")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    // Only the code changes: the block is what it was.
+    t.obj("lib.c", &lib("", 100), FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert_ne!(route(&log), "full", "{log}");
+    for (aligned, add) in [("_Alignas(64)", 200), ("", 300)] {
+        t.obj("lib.c", &lib(aligned, add), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert!(log.contains("thread-local data changes each thread's block"), "{log}");
+        assert_runs_like_fresh(&t, &inputs, &log, "full");
+    }
+    let aligned = Command::new(t.path("out")).output().unwrap();
+    assert!(aligned.status.success());
+}
+
+#[test]
+fn a_changed_objects_weak_hidden_copy_yields_to_the_strong_one() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    // The changed object holds the weak hidden `pick` itself. An exporting
+    // link wrote the strong one as a local, so the image has no global of
+    // the name: the patch must not take the changed object's copy for it.
+    // Each change adds a function, which re-places the object.
+    let weak = |add: i32| {
+        let extra = if add == 0 { "" } else { "int extra_weak(int x) { return pick(x) * 3; }\n" };
+        format!(
+            "__attribute__((weak, visibility(\"hidden\"), noinline)) int pick(int x) {{ return x + 10; }}\n\
+             int through_weak(int x) {{ return pick(x) + {add}; }}\n{extra}"
+        )
+    };
+    t.obj("weak.c", &weak(0), FLAGS);
+    let strong = t.obj("strong.c", "__attribute__((noinline)) int pick(int x) { return x + 20; }\n", FLAGS);
+    // Another changed object calls it by name.
+    let lib = |add: i32| {
+        let extra = if add == 0 { "" } else { "int extra_lib(int x) { return pick(x) * 5; }\n" };
+        format!(
+            "int through_weak(int);\nint pick(int);\n\
+             int value(int x) {{ return through_weak(x) + pick(x) + {add}; }}\n\
+             const char *greet(void) {{ return \"hi\"; }}\n{extra}"
+        )
+    };
+    t.obj("lib.c", &lib(0), FLAGS);
+    let inputs = [main, t.path("lib.o"), t.path("weak.o"), strong];
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(["-pie", "-rdynamic", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "out")), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 42\n");
+    t.obj("weak.c", &weak(100), FLAGS);
+    t.obj("lib.c", &lib(1000), FLAGS);
+    let log = relink(&t, "out");
+    relink(&t, "fresh");
+    assert_eq!(stdout(&t.path("fresh"), &[]), "hi 1142\n");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 1142\n", "{log}");
+    assert_loads_like(&t.path("out"), &t.path("fresh"));
+}

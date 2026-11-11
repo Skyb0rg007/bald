@@ -45,6 +45,7 @@ pub fn from_state(state: &State, key: &str) -> Option<Old> {
         locals: record.locals.clone(),
         debug: record.debug.clone(),
         present: (record.present.as_ref()).map(|present| present.iter().map(|&(i, a)| (i as usize, a)).collect()),
+        tls_shape: Some(record.tls_shape),
         ..Old::default()
     };
     for name in &record.names {
@@ -71,7 +72,7 @@ pub fn from_cache(
     }
     let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)
         .ok_or("a changed object's cache record is unreadable")?;
-    let mut old = Old::default();
+    let mut old = Old { tls_shape: Some(blob.tls_shape), ..Old::default() };
     // The full link's debug sections, where it put them.
     let debug: Vec<(&[u8], u64, u64)> = bald_elf_replace_state::EMPTIED
         .into_iter()

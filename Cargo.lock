@@ -2761,6 +2761,7 @@ dependencies = [
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
  "bald-elf-replace-state",
+ "bald-elf-replace-tls",
  "bald-elf-types",
  "rustc-hash",
 ]
@@ -3061,6 +3062,7 @@ dependencies = [
  "bald-elf-replace-image",
  "bald-elf-replace-object",
  "bald-elf-types",
+ "bald-input-fingerprint",
 ]
 
 [[package]]
