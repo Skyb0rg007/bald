@@ -335,6 +335,52 @@ pub fn constrained_inputs(script: &Sections, files: &[FileRef], live: Option<&Re
     met
 }
 
+/// Ordinary and thread-local COMMONs, in global-id order. Small namespaces
+/// retain the serial single-pass partition; large ones scan over the pool.
+pub fn definitions(resolution: &Resolution<'_>) -> (Vec<Common>, Vec<Common>) {
+    let mut tls = Vec::new();
+    if resolution.globals.len() < 16_384 {
+        let ordinary = resolution
+            .globals
+            .iter()
+            .enumerate()
+            .filter_map(|(index, global)| {
+                let Definition::Common { size, align, .. } = global.def else {
+                    return None;
+                };
+                let common = (GlobalId::from_usize_unchecked(index), size, align);
+                if global.tls & bald_resolve_types::TLS_COMMON == 0 {
+                    Some(common)
+                } else {
+                    tls.push(common);
+                    None
+                }
+            })
+            .collect();
+        return (ordinary, tls);
+    }
+    use rayon::prelude::*;
+    let all: Vec<(GlobalId, u64, u64, bool)> = resolution
+        .globals
+        .par_iter()
+        .enumerate()
+        .filter_map(|(index, global)| {
+            let Definition::Common { size, align, .. } = global.def else {
+                return None;
+            };
+            Some((GlobalId::from_usize_unchecked(index), size, align, global.tls & bald_resolve_types::TLS_COMMON != 0))
+        })
+        .collect();
+    let mut ordinary = Vec::with_capacity(all.len());
+    for (global, size, align, is_tls) in all {
+        if is_tls { &mut tls } else { &mut ordinary }.push((global, size, align));
+    }
+    (ordinary, tls)
+}
+
+/// A COMMON definition's id, size and alignment.
+pub type Common = (GlobalId, u64, u64);
+
 /// Allocate the default COMMON block; LLD puts it before ordinary BSS inputs.
 pub fn allocate_block(
     commons: &[(GlobalId, u64, u64)],
@@ -356,12 +402,17 @@ pub fn allocate_block(
     if input_size != 0 {
         let shift = align_up(output.size, input_align);
         output.size = shift + input_size;
-        use rayon::prelude::*;
-        placements.par_iter_mut().for_each(|table| {
+        let shift_table = |table: &mut &mut [bald_layout_placement::Placement]| {
             for placement in table.iter_mut().filter(|p| p.out_sec.output_section() == Some(section)) {
                 placement.offset += shift;
             }
-        });
+        };
+        if placements.iter().map(|table| table.len()).sum::<usize>() < 16_384 {
+            placements.iter_mut().for_each(shift_table);
+        } else {
+            use rayon::prelude::*;
+            placements.par_iter_mut().for_each(shift_table);
+        }
     }
 }
 
