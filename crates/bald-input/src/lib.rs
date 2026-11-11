@@ -137,29 +137,30 @@ fn expand_inputs_mode<'arg: 'link, 'link>(
                 .collect(),
         )
     });
-    let mut groups: Vec<Result<RawGroup<'link>>> = inputs
-        .par_iter()
-        .zip(&ranks)
-        .enumerate()
-        .map(|(index, input)| {
-            if let InputKind::ScriptFile(file) = &input.0.kind
-                && file.producer
-            {
-                return Ok(RawGroup::producer(file, input.0, *input.1));
-            }
-            let input = resolve(input, &libraries, index)?;
-            let context = ExpansionContext {
-                dependency_group: (context.dependency_group.0, index),
-                remap_position: index,
-                ..context
-            };
-            if input.binary {
-                input_context.note_dependency_order(input.path.as_path(), context.dependency_group);
-                return binary_input(input_context, input.path, input.rank, index);
-            }
-            expand_path(input, &context, 0, &mut { input.rank })
-        })
-        .collect();
+    let expand_one = |index: usize| -> Result<RawGroup<'link>> {
+        let input = (&inputs[index], &ranks[index]);
+        if let InputKind::ScriptFile(file) = &input.0.kind
+            && file.producer
+        {
+            return Ok(RawGroup::producer(file, input.0, *input.1));
+        }
+        let input = resolve(input, &libraries, index)?;
+        let context = ExpansionContext {
+            dependency_group: (context.dependency_group.0, index),
+            remap_position: index,
+            ..context
+        };
+        if input.binary {
+            input_context.note_dependency_order(input.path.as_path(), context.dependency_group);
+            return binary_input(input_context, input.path, input.rank, index);
+        }
+        expand_path(input, &context, 0, &mut { input.rank })
+    };
+    let mut groups: Vec<Result<RawGroup<'link>>> = if inputs.len() >= LARGEST_FIRST_INPUTS {
+        largest_first(inputs, &expand_one)
+    } else {
+        (0..inputs.len()).into_par_iter().map(expand_one).collect()
+    };
     let mut script_dirs = input_context.script_search_dirs();
     let mut memory = context.memory.cloned();
     let mut memory_cursor = 0;
@@ -814,4 +815,47 @@ fn expand_path<'link>(
             expand_input_script(input, data, &context, depth, cursor)
         }
     }
+}
+
+/// Start the largest inputs first. In command-line order, one huge library
+/// (Blender's libusd_ms.so: 106k exported symbols, one serial name map) can
+/// start last and finish alone; the many small inputs keep their order.
+const LARGEST_FIRST_INPUTS: usize = 64;
+const LARGE_INPUT_BYTES: u64 = 16 << 20;
+fn largest_first<'link, F>(inputs: &[Input], expand_one: &F) -> Vec<Result<RawGroup<'link>>>
+where
+    F: Fn(usize) -> Result<RawGroup<'link>> + Sync,
+{
+    let size = |input: &Input| match &input.kind {
+        InputKind::File(path) => std::fs::metadata(&**path).map_or(0, |meta| meta.len()),
+        InputKind::NativeFile(_) | InputKind::ScriptFile(_) | InputKind::Lib(_) | InputKind::Framework(_) => 0,
+    };
+    let mut large: Vec<(u64, usize)> = (inputs.par_iter().enumerate())
+        .filter_map(|(index, input)| Some((size(input), index)).filter(|&(size, _)| size >= LARGE_INPUT_BYTES))
+        .collect();
+    if large.is_empty() {
+        return (0..inputs.len()).into_par_iter().map(expand_one).collect();
+    }
+    large.sort_unstable_by_key(|&(size, index)| (std::cmp::Reverse(size), index));
+    large.truncate(32);
+    let slots: Vec<std::sync::OnceLock<Result<RawGroup<'link>>>> =
+        (0..inputs.len()).map(|_| std::sync::OnceLock::new()).collect();
+    let mut early = vec![false; inputs.len()];
+    for &(_, index) in &large {
+        early[index] = true;
+    }
+    let (cells, early) = (&slots, &early);
+    rayon::scope_fifo(|scope| {
+        for &(_, index) in &large {
+            scope.spawn_fifo(move |_| {
+                let _ = cells[index].set(expand_one(index));
+            });
+        }
+        scope.spawn_fifo(move |_| {
+            (0..inputs.len()).into_par_iter().filter(|&index| !early[index]).for_each(|index| {
+                let _ = cells[index].set(expand_one(index));
+            });
+        });
+    });
+    slots.into_iter().map(|slot| slot.into_inner().expect("every input expands")).collect()
 }
