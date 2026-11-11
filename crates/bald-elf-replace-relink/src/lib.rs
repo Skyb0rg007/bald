@@ -275,13 +275,13 @@ pub fn run(
         cache.name_hash_keys().ok_or("no cache name keys")?,
         &tables,
     )?;
-    let (inputs, verified) = bald_elf_replace_old::changed_objects(
-        loaded,
-        (image, folds.as_ref(), kept.as_ref()),
-        state.as_ref(),
-        &attempt.changes,
-        &remembered,
-    )?;
+    // One reading of the image's tables serves finding what changed and
+    // placing it.
+    let mut parsed = bald_elf_replace_image::Image::parse(image)?;
+    parsed.folds = folds;
+    parsed.kept = kept;
+    let (inputs, verified) =
+        bald_elf_replace_old::changed_objects(loaded, &parsed, state.as_ref(), &attempt.changes, &remembered)?;
     let verified: Vec<_> = remembered.into_iter().chain(verified).collect();
     // A changed archive may contain no live edits. Preserve that null proof
     // even on an image without the tables a real re-placement requires.
@@ -290,6 +290,7 @@ pub fn run(
     }
     timer.phase("replace-inputs");
     if inputs.is_empty() {
+        drop(parsed);
         drop(map);
         commit(cache, &attempt.changes, &[]);
         if let Some(mut state) = state {
@@ -330,9 +331,6 @@ pub fn run(
             }
         }
     }
-    let mut parsed = bald_elf_replace_image::Image::parse(image)?;
-    parsed.folds = folds;
-    parsed.kept = kept;
     // Under `--icf=safe` a function whose address is taken is folded with
     // nothing. One the link folded that a changed object now takes the
     // address of would be two functions at one address.

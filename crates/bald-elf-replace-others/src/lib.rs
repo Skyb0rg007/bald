@@ -67,15 +67,19 @@ impl<'link> Others<'_, '_, 'link> {
             // asked for: mapping thousands at once held the address
             // space's lock for a tenth of a second of a large patch.
             let context = self.context;
+            // A thin archive, of which a large link has thousands, holds
+            // nothing itself: its members are inputs of their own.
             let read = |path: &str| {
                 use std::io::Read;
                 let mut head = [0; 18];
-                let relocatable = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut head)).is_ok()
-                    && head.starts_with(b"\x7fELF")
-                    && head[16..] == ET_REL.to_le_bytes();
-                (!relocatable).then(|| mapped(context, path)).ok_or_else(|| path.to_owned())
+                let whole = std::fs::File::open(path).and_then(|mut file| file.read_exact(&mut head)).is_ok();
+                if whole && head.starts_with(b"!<thin>\n") {
+                    return None;
+                }
+                let relocatable = whole && head.starts_with(b"\x7fELF") && head[16..] == ET_REL.to_le_bytes();
+                Some((!relocatable).then(|| mapped(context, path)).ok_or_else(|| path.to_owned()))
             };
-            let read: Vec<Result<Mapped<'link>, String>> = paths.into_par_iter().map(read).collect();
+            let read: Vec<Result<Mapped<'link>, String>> = paths.into_par_iter().filter_map(read).collect();
             let (mut mapped, mut loose) = (Vec::new(), Vec::new());
             read.into_iter().for_each(|one| match one {
                 Ok(one) => mapped.push(one),
@@ -85,12 +89,17 @@ impl<'link> Others<'_, '_, 'link> {
         }
         Ok(self.read.get().map_or(&[], |(mapped, _)| mapped.as_slice()))
     }
-    /// The relocatable objects among [`Self::all`], mapped.
-    pub fn loose(&self) -> Result<Vec<Mapped<'link>>, String> {
+    /// The relocatable objects among [`Self::all`], mapped, without those
+    /// that surely define no name `defines` holds of: a large link has
+    /// thousands it never loaded, and each is asked through its symbol
+    /// table alone, read from its file.
+    pub fn loose_defining(&self, defines: &(dyn Fn(&[u8]) -> bool + Sync)) -> Result<Vec<Mapped<'link>>, String> {
         self.all()?;
         let paths = self.read.get().map_or(&[][..], |(_, loose)| loose.as_slice());
         let context = self.context;
-        Ok(paths.par_iter().map(|path| mapped(context, path)).collect())
+        let machine = self.machine;
+        let may = |path: &&String| defines_none(path, machine, defines) != Some(true);
+        Ok(paths.par_iter().filter(may).map(|path| mapped(context, path)).collect())
     }
     /// Script definitions are conditional bindings, not object-owned pins.
     pub fn script_names(&self) -> Result<FxHashSet<Vec<u8>>, String> {
@@ -153,4 +162,40 @@ impl<'link> Others<'_, '_, 'link> {
         }
         Ok(facts)
     }
+}
+
+/// Whether the relocatable object at `path` surely defines no global that
+/// `defines` holds of (or is another machine's than `machine`); `None`
+/// where reading its symbol table alone does not tell.
+fn defines_none(path: &str, machine: Option<u16>, defines: &dyn Fn(&[u8]) -> bool) -> Option<bool> {
+    use bald_elf_replace_elf::{SECTION_SIZE, SYMBOL_SIZE, Section, Symbol, string};
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut read = |at: u64, size: usize| {
+        let mut bytes = vec![0; size];
+        file.seek(SeekFrom::Start(at)).ok()?;
+        file.read_exact(&mut bytes).ok().map(|()| bytes)
+    };
+    let head = read(0, 64)?;
+    if head[..6] != *b"\x7fELF\x02\x01" {
+        return None;
+    }
+    if machine.is_some_and(|machine| head[18..20] != machine.to_le_bytes()) {
+        return Some(true);
+    }
+    let count = usize::from(u16::from_le_bytes([head[60], head[61]]));
+    let headers = read(u64::from_le_bytes(head[40..48].try_into().ok()?), count * SECTION_SIZE)?;
+    let section = |i: usize| Section::read(&headers, i.checked_mul(SECTION_SIZE)?);
+    let symtab = (0..count).filter_map(section).find(|section| section.kind == bald_elf_types::SHT_SYMTAB)?;
+    let strtab = section(usize::try_from(symtab.link).ok()?)?;
+    // Past this, the object is mapped and read as any other.
+    let small = |size: u64| usize::try_from(size).ok().filter(|&size| size <= 1 << 28);
+    let symbols = read(symtab.offset, small(symtab.size)?)?;
+    let strings = read(strtab.offset, small(strtab.size)?)?;
+    let defined = |i: usize| {
+        let symbol = Symbol::read(&symbols, i * SYMBOL_SIZE)?;
+        let global = symbol.binding() != bald_elf_types::STB_LOCAL && symbol.in_section();
+        Some(global && defines(string(&strings, symbol.name).unwrap_or_default()))
+    };
+    Some(!(0..symbols.len() / SYMBOL_SIZE).any(|i| defined(i) != Some(false)))
 }

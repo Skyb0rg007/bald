@@ -179,9 +179,9 @@ pub fn unchanged(
         };
         Ok(Some((elf.sections.iter().enumerate().any(placed), symbols.iter().filter_map(visible).collect())))
     };
-    for (placed, names) in
-        shelf.others.loose()?.par_iter().map(loose).collect::<Result<Vec<_>, String>>()?.into_iter().flatten()
-    {
+    let named = |name: &[u8]| lengths.contains(&(name.len() as u32)) && differing.contains(&key(name));
+    let unloaded = shelf.others.loose_defining(&named)?;
+    for (placed, names) in unloaded.par_iter().map(loose).collect::<Result<Vec<_>, String>>()?.into_iter().flatten() {
         if placed {
             return Err(ORDERED.into());
         }

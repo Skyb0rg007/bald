@@ -152,7 +152,13 @@ impl Folds {
             other: record[41],
             owner: half(record, 36),
         };
-        let names = records.0.iter().map(named).collect();
+        // A large link's record is tens of megabytes.
+        let names = if count < 1 << 14 {
+            records.0.iter().map(named).collect()
+        } else {
+            use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
+            records.0.par_iter().map(named).collect()
+        };
         Some(Self { held, folded, names })
     }
 
@@ -174,13 +180,15 @@ impl Folds {
     /// that folded nothing left none; `Err` if what is there is another
     /// link's or unreadable.
     pub fn read(cache: &Path, generation: &[u8; 16]) -> Result<Option<Self>, String> {
-        match std::fs::read(path(cache)) {
-            Ok(bytes) => {
-                Self::decode(&bytes, generation).map(Some).ok_or_else(|| "the fold record is another link's".into())
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(_) => Err("the fold record is unreadable".into()),
-        }
+        let file = match std::fs::File::open(path(cache)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("the fold record is unreadable".into()),
+        };
+        // SAFETY: a link replaces the record by renaming a new file over
+        // it, so the bytes mapped here stay those of the file opened.
+        let bytes = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the fold record is unreadable")?;
+        Self::decode(&bytes, generation).map(Some).ok_or_else(|| "the fold record is another link's".into())
     }
 }
 

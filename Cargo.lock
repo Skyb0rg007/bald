@@ -2933,6 +2933,8 @@ name = "bald-elf-replace-folds"
 version = "1.0.0"
 dependencies = [
  "bald-input-cache-io",
+ "bald-rayon",
+ "memmap2",
  "tempfile",
 ]
 
@@ -3092,6 +3094,7 @@ name = "bald-elf-replace-others"
 version = "1.0.0"
 dependencies = [
  "bald-elf-replace-dso",
+ "bald-elf-replace-elf",
  "bald-elf-types",
  "bald-fast-relink-plan",
  "bald-input-cache-format",

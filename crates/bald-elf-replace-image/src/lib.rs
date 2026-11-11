@@ -16,6 +16,11 @@ mod copied;
 #[cfg(test)]
 mod tests;
 
+/// Whether `.symtab`'s `symbol` was a global definition in its object.
+fn eligible(symbol: &Symbol) -> bool {
+    !(symbol.binding() == STB_LOCAL && symbol.visibility() == STV_DEFAULT) && symbol.shndx != u32::from(SHN_UNDEF)
+}
+
 /// A symbol table's entries with their names.
 type Named<'a> = Vec<(&'a [u8], Symbol)>;
 
@@ -192,19 +197,31 @@ impl<'a> Image<'a> {
         if names.is_empty() {
             return found;
         }
-        let Some(named) = self.named.get_or_init(|| self.name_globals()).as_ref() else {
+        let table = self.symtab.and_then(|table| self.elf.sections.get(table));
+        let strings = table.and_then(|table| self.elf.bytes(usize::try_from(table.link).ok()?));
+        let (Some(symbols), Some(strings)) = (self.symbols(), strings) else {
             return found;
         };
-        // Few names are asked for: most symbols differ from all of them in
-        // length, which is checked without hashing the name.
-        let mut lengths = [0u64; 64];
-        for name in names {
-            lengths[name.len() % 4096 / 64] |= 1 << (name.len() % 64);
-        }
-        for &(name, symbol) in named {
-            if lengths[name.len() % 4096 / 64] & (1 << (name.len() % 64)) != 0 && names.contains(name) {
-                found.entry(name.to_vec()).and_modify(|seen| *seen = None).or_insert(Some(symbol));
-            }
+        // A large image has a million symbols and few are asked for: each
+        // is told from all of them by the first bytes of its name, with no
+        // name measured or hashed.
+        let named = names.iter().copied().filter(|name| !name.contains(&0));
+        let (long, short): (Vec<&[u8]>, Vec<&[u8]>) = named.partition(|name| name.len() >= 8);
+        let mut headed: FxHashMap<&[u8], Vec<&[u8]>> = FxHashMap::default();
+        long.into_iter().for_each(|name| headed.entry(&name[..8]).or_default().push(name));
+        let hit = |symbol: &Symbol| {
+            let rest = strings.get(symbol.name as usize..).filter(|_| eligible(symbol))?;
+            let is = |name: &&&[u8]| rest.get(name.len()) == Some(&0) && rest.starts_with(name);
+            let long = rest.get(..8).and_then(|head| headed.get(head)).into_iter().flatten().find(is);
+            long.or_else(|| short.iter().find(is)).map(|name| (*name, self.addressed(*symbol)))
+        };
+        let hits: Vec<(&[u8], Symbol)> = if symbols.len() < 1 << 16 {
+            symbols.iter().filter_map(hit).collect()
+        } else {
+            symbols.par_iter().filter_map(hit).collect()
+        };
+        for (name, symbol) in hits {
+            found.entry(name.to_vec()).and_modify(|seen| *seen = None).or_insert(Some(symbol));
         }
         self.add_copied_globals(names, &mut found);
         self.add_folded(names, &mut found);
@@ -264,7 +281,8 @@ impl<'a> Image<'a> {
             for (name, address) in resolve(&fresh) {
                 places.entry(address).or_default().push(name);
             }
-            for symbol in symbols.iter().filter(|s| s.binding() == STB_LOCAL && s.shndx != u32::from(SHN_UNDEF)) {
+            let local = |s: &&Symbol| !places.is_empty() && s.binding() == STB_LOCAL && s.shndx != u32::from(SHN_UNDEF);
+            for symbol in symbols.iter().filter(local) {
                 let symbol = self.addressed(*symbol);
                 let name = places.get(&symbol.value).and_then(|wanted| {
                     let name = self.elf.symbol_name(table, symbol)?;
@@ -290,16 +308,8 @@ impl<'a> Image<'a> {
     fn name_globals(&self) -> Option<Named<'a>> {
         let symbols = self.symbols()?;
         let strings = self.elf.bytes(usize::try_from(self.elf.sections.get(self.symtab?)?.link).ok()?)?;
-        let eligible = |symbol: &&Symbol| {
-            !(symbol.binding() == STB_LOCAL && symbol.visibility() == STV_DEFAULT)
-                && symbol.shndx != u32::from(SHN_UNDEF)
-        };
         let name = |symbol: &Symbol| Some((string(strings, symbol.name)?, self.addressed(*symbol)));
-        Some(if symbols.len() < 1 << 16 {
-            symbols.iter().filter(eligible).filter_map(name).collect()
-        } else {
-            symbols.par_iter().filter(eligible).filter_map(name).collect()
-        })
+        Some(symbols.par_iter().filter(|symbol| eligible(symbol)).filter_map(name).collect())
     }
 
     /// `symbol` with a thread-local one's value its address.

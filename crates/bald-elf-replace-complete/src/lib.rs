@@ -368,7 +368,7 @@ pub fn transitions<'s>(
     if !new.is_empty()
         && let Some(table) = image.symtab
     {
-        for symbol in image.elf.symbols(table).ok_or("the image symbols are unreadable")? {
+        for &symbol in image.symbols().ok_or("the image symbols are unreadable")? {
             if symbol.shndx == u32::from(SHN_UNDEF)
                 && let Some(name) = image.elf.symbol_name(table, symbol)
                 && new.contains(name)

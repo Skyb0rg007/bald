@@ -7,6 +7,7 @@ use bald_elf_replace::Changed;
 use bald_elf_replace_elf::Symbol;
 use bald_elf_replace_image::Image;
 use bald_elf_types::{SHF_WRITE, SHN_UNDEF, STB_WEAK};
+use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 
 /// Fail where a changed object named a variable the image holds a copy of
@@ -50,17 +51,22 @@ pub(crate) fn shadowed(image: &Image<'_>, changed: &[Changed<'_>], new: &FxHashS
         let within = |&(at, size, _): &(u64, u64, bool)| at <= address && address < at.saturating_add(size.max(1));
         changed.iter().any(|c| c.old.ranges.iter().any(within))
     };
-    for symbol in image.symbols().ok_or("the image symbols are unreadable")? {
+    // A large image has a million symbols to name.
+    let shadow = |symbol: &&Symbol| {
         if symbol.binding() != bald_elf_types::STB_LOCAL || !symbol.in_section() || matches!(symbol.kind(), 3 | 4) {
-            continue;
+            return false;
         }
-        let name = image.elf.symbol_name(table, *symbol).unwrap_or_default();
-        if new.contains(name) && !(symbol.kind() != bald_elf_types::STT_TLS && own(symbol.value)) {
-            let name = String::from_utf8_lossy(name);
-            return Err(format!("{name} is also a local of the image, which a full link may choose"));
+        let name = image.elf.symbol_name(table, **symbol).unwrap_or_default();
+        new.contains(name) && !(symbol.kind() != bald_elf_types::STT_TLS && own(symbol.value))
+    };
+    let symbols = image.symbols().ok_or("the image symbols are unreadable")?;
+    match symbols.par_iter().find_first(shadow) {
+        Some(symbol) => {
+            let name = String::from_utf8_lossy(image.elf.symbol_name(table, *symbol).unwrap_or_default());
+            Err(format!("{name} is also a local of the image, which a full link may choose"))
         }
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Whether the names of `unbound`, which the changed objects refer to

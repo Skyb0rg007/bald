@@ -15,7 +15,6 @@ use bald_input_cache_format::Loaded;
 use bald_input_cache_patch::PatchCandidate;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::Arc;
 
 /// The changed objects, and the members found unchanged with their hashes.
 pub type Found<'a> = (Vec<Input<'a>>, Vec<(String, u64)>);
@@ -386,18 +385,11 @@ fn candidate(input: &ChangedInput) -> PatchCandidate<'_> {
 /// archive members found to hold what the image has, with their hashes.
 pub fn changed_objects<'a>(
     loaded: &Loaded<'_>,
-    (data, folds, kept): (
-        &[u8],
-        Option<&Arc<bald_elf_replace_folds::Folds>>,
-        Option<&Arc<bald_elf_replace_kept::Kept>>,
-    ),
+    image: &Image<'_>,
     state: Option<&State>,
     changes: &'a ForeignChanges,
     remembered: &[(String, u64)],
 ) -> Result<Found<'a>, String> {
-    let mut image = Image::parse(data)?;
-    image.folds = folds.cloned();
-    image.kept = kept.cloned();
     let mut found = Vec::new();
     let imports = image.import_names();
     let known: FxHashMap<&str, u64> =
@@ -416,9 +408,9 @@ pub fn changed_objects<'a>(
         let key = stable(path);
         let old = match state.and_then(|s| from_state(s, &key)) {
             Some(old) => old,
-            None => from_cache(loaded, &image, state, path, None, bald_elf_replace_object::empty())?,
+            None => from_cache(loaded, image, state, path, None, bald_elf_replace_object::empty())?,
         };
-        found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old, &image)? });
+        found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old, image)? });
     }
     // All rebuilt archives share the same cache index. Recover renamed member
     // keys in one pass, rather than rescanning every path for each archive.
@@ -428,9 +420,9 @@ pub fn changed_objects<'a>(
         if !bytes.starts_with(b"!<arch>\n") {
             let key = stable(&input.cache_path);
             let old = match state.and_then(|s| from_state(s, &key)) {
-                Some(old) => changed(old, &image)?,
+                Some(old) => changed(old, image)?,
                 None if added.contains(&input.cache_path) => Old::default(),
-                None => from_cache(loaded, &image, state, &input.cache_path, None, bytes)?,
+                None => from_cache(loaded, image, state, &input.cache_path, None, bytes)?,
             };
             found.push(Input { key, hash: hash(bytes), data: bytes, old });
             continue;
@@ -441,7 +433,7 @@ pub fn changed_objects<'a>(
         // rlib's members may come and go. A member that went defines
         // nothing now; one that came is selected when something needs it.
         if members.iter().any(|&(name, _)| name == "lib.rmeta") {
-            found.extend(removed(loaded, &image, state, &input.cache_path, &members, keys)?);
+            found.extend(removed(loaded, image, state, &input.cache_path, &members, keys)?);
             // A member the link did not select is selected for a name the
             // image takes from a shared library, if it now defines one.
             let unselected =
@@ -498,7 +490,7 @@ pub fn changed_objects<'a>(
                 if known.get(key.as_str()) == Some(&digest) {
                     return Verdict::Same;
                 }
-                if member_unchanged(loaded, data, &candidate, &recorded, member) {
+                if member_unchanged(loaded, image.elf.data, &candidate, &recorded, member) {
                     return Verdict::Unchanged(key, digest);
                 }
                 Verdict::Changed(key, digest, member, Origin::Recorded(recorded))
@@ -515,9 +507,9 @@ pub fn changed_objects<'a>(
         for (key, digest, member, origin) in changes {
             let old = match origin {
                 Origin::Placed(key) => {
-                    changed(from_state(state.ok_or("no state")?, &key).ok_or("no state record")?, &image)?
+                    changed(from_state(state.ok_or("no state")?, &key).ok_or("no state record")?, image)?
                 }
-                Origin::Recorded(key) => from_cache(loaded, &image, state, &key, None, member)?,
+                Origin::Recorded(key) => from_cache(loaded, image, state, &key, None, member)?,
             };
             found.push(Input { key, hash: digest, data: member, old });
         }

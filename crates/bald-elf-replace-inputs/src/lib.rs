@@ -133,6 +133,12 @@ impl Tables<'_> {
         Some(used)
     }
 }
+/// Whether the file at `path` is a thin archive.
+fn thin(path: &std::path::Path) -> bool {
+    use std::io::Read as _;
+    let mut magic = [0; 8];
+    std::fs::File::open(path).is_ok_and(|mut file| file.read_exact(&mut magic).is_ok() && &magic == b"!<thin>\n")
+}
 /// An object's symbols: the object, its symbol and string tables, and the
 /// index of its first global.
 struct Table<'a> {
@@ -245,11 +251,13 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                         .map(|note| note.path)
                         .collect()
                 });
-            let mut paths: Vec<String> = (self.loaded.index.iter())
-                .filter_map(|(key, entry)| std::str::from_utf8(key).ok().filter(|key| keep(key, entry)))
-                .filter(|key| !key.ends_with(')') && !changed.contains(key))
-                .filter(|key| noted.as_ref().is_none_or(|noted| noted.contains(key)))
-                .map(str::to_owned)
+            // A large link's records hold millions of names to ask `keep` of.
+            let entries: Vec<_> = self.loaded.index.iter().collect();
+            let mut paths: Vec<(String, bool)> = (entries.into_par_iter())
+                .filter_map(|(key, entry)| Some((std::str::from_utf8(key).ok().filter(|key| keep(key, entry))?, entry)))
+                .filter(|(key, _)| !key.ends_with(')') && !changed.contains(key))
+                .filter(|(key, _)| noted.as_ref().is_none_or(|noted| noted.contains(key)))
+                .map(|(key, entry)| (key.to_owned(), entry.meta.is_empty()))
                 .collect();
             paths.sort_unstable();
             // An input rustc renamed is where it is now.
@@ -259,10 +267,15 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 .collect();
             paths
                 .into_par_iter()
-                .map(|path| {
+                .filter_map(|(path, nameless)| {
                     let now = renamed.get(path.as_str()).copied().unwrap_or(&path);
+                    // A thin archive holds no object: its members are
+                    // inputs of their own. A large link has thousands.
+                    if nameless && thin(std::path::Path::new(now)) {
+                        return None;
+                    }
                     let map = bald_input_load::shared::read_raw(self.context, std::path::Path::new(now)).ok();
-                    (path, map)
+                    Some((path, map))
                 })
                 .collect()
         }
