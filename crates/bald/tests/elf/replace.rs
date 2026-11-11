@@ -2707,7 +2707,7 @@ fn an_edit_that_stops_asking_for_a_lazily_loaded_object_links_in_full() {
     assert_eq!(stdout(&t.path("out"), &[]), "init lazy\nmain 10\n");
     t.obj("main.c", &main("3", 3), FLAGS);
     let log = relink(&t, "out");
-    assert!(log.contains("orders its initializers"), "{log}");
+    assert_eq!(route(&log), "full", "{log}");
     assert_eq!(stdout(&t.path("out"), &[]), "main 7\n");
 }
 
@@ -2749,4 +2749,46 @@ fn an_imports_address_is_not_read_from_a_slot_bound_on_the_first_call() {
         relink(&t, "fresh");
         assert_loads_like(&t.path("out"), &t.path("fresh"));
     }
+}
+
+/// An object between `--start-lib` and `--end-lib` that the link loaded
+/// is recorded as any object is. A patch then knows what it uses: a
+/// definition it reads that an edit drops is not taken from under it, and
+/// it is itself re-placed when it changes.
+#[test]
+fn a_lazily_loaded_objects_uses_are_known_to_a_patch() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint lz(void); int f(void);\nint main(void) { printf(\"%d %d\\n\", lz(), f()); return 0; }\n",
+        FLAGS,
+    );
+    let lazy =
+        |other: &str| format!("__attribute__((weak)) int g(void);\n{other}\nint lz(void) {{ return g ? g() : -1; }}\n");
+    t.obj("lazy.c", &lazy(""), FLAGS);
+    t.obj("lib.c", "int g(void) { return 5; }\nint f(void) { return 1; }\n", FLAGS);
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(LINK).arg("-o").arg(t.path(image)).arg(&main).arg(t.path("lib.o"));
+        command.arg("-Wl,--start-lib").arg(t.path("lazy.o")).arg("-Wl,--end-lib");
+        let out =
+            command.env("BALD_CACHE", if image == "out" { t.path("cache") } else { "0".into() }).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "out")), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "5 1\n");
+    // The lazily loaded object changes: it is laid out again.
+    t.obj("lazy.c", &lazy("int more(int x) { return x + 1; }"), FLAGS);
+    let log = relink(&t, "out");
+    assert_eq!(route(&log), "replace", "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "5 1\n");
+    // What it reads goes: a patch that freed it would leave a trap there.
+    t.obj("lib.c", "int f(void) { return 2; }\nint added(int x) { return x * 3; }\n", FLAGS);
+    let log = relink(&t, "out");
+    assert_eq!(route(&log), "full", "{log}");
+    assert_eq!(stdout(&t.path("out"), &[]), "-1 2\n");
 }

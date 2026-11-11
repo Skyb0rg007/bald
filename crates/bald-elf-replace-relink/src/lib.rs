@@ -34,9 +34,14 @@ pub struct Attempt {
     shared: bool,
     /// The link folds identical sections.
     icf: bool,
+    /// Only those no symbol of which has its address taken (`--icf=safe`).
+    icf_safe: bool,
     property_options: bald_elf_replace_properties::Options,
     provided: rustc_hash::FxHashSet<Vec<u8>>,
     required: rustc_hash::FxHashSet<Vec<u8>>,
+    /// The object files the command line names outright, which the link
+    /// loads whatever asks for them: by their keys.
+    eager: rustc_hash::FxHashSet<String>,
     exports: Option<std::sync::Arc<exports::Policy>>,
     /// The link's version script, which makes the names it does not keep
     /// global local.
@@ -155,6 +160,11 @@ pub fn prepare(
     for (_, name) in &elf.dynamic.defsym_aliases {
         required.insert(name.as_bytes().to_vec());
     }
+    let outright = |input: &bald_args_common::Input<'_>| match &input.kind {
+        bald_args_common::InputKind::File(path) if !input.lazy => Some(bald_elf_replace_old::stable(path)),
+        _ => None,
+    };
+    let eager: rustc_hash::FxHashSet<String> = args.common.inputs.iter().filter_map(outright).collect();
     let attempt = |changes| Attempt {
         changes,
         gc: elf.layout.gc_sections,
@@ -170,6 +180,7 @@ pub fn prepare(
             || elf.dynamic.version_script.is_some(),
         shared,
         icf: args.common.icf != bald_args_common::IcfArg::None,
+        icf_safe: args.common.icf == bald_args_common::IcfArg::Safe,
         property_options: bald_elf_replace_properties::Options::of(elf),
         named_order: elf.layout.section_order == bald_args_elf::SectionOrder::SortByName,
         shuffled: matches!(
@@ -177,6 +188,7 @@ pub fn prepare(
             bald_args_elf::SectionOrder::Shuffle(_) | bald_args_elf::SectionOrder::ShuffleMatching(_)
         ),
         required: required.clone(),
+        eager: eager.clone(),
         exports: exports.clone(),
         script: script.clone(),
         provided: elf
@@ -318,6 +330,16 @@ pub fn run(
     let mut parsed = bald_elf_replace_image::Image::parse(image)?;
     parsed.folds = folds;
     parsed.kept = kept;
+    // Under `--icf=safe` a function whose address is taken is folded with
+    // nothing. One the link folded that a changed object now takes the
+    // address of would be two functions at one address.
+    if let Some(folds) = parsed.folds.as_deref().filter(|_| attempt.icf_safe) {
+        let taken =
+            |c: &Changed<'_>| c.old.present.is_none() && significant(&c.object).any(|name| folds.named(name).is_some());
+        if changed.iter().any(taken) {
+            return Err("an edit takes the address of a function the link folded".into());
+        }
+    }
     let moved =
         |name: &bald_elf_replace_state::Name| (name.body != name.address).then(|| (name.name.clone(), name.address));
     parsed.pinned =
@@ -370,7 +392,13 @@ pub fn run(
             return Err("a link that sorts sections by name places a changed object's thread-local data afresh".into());
         }
         bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
-        bald_elf_replace_demand::order::unchanged((loaded, &shelf), &parsed, state.as_ref(), &changed, keys)?;
+        bald_elf_replace_demand::order::unchanged(
+            (loaded, &shelf),
+            &parsed,
+            state.as_ref(),
+            &changed,
+            (keys, &attempt.eager),
+        )?;
         let known = state.as_ref().map(|s| s.bounds_unused);
         let removable = state.as_ref().map_or(&[][..], |s| &s.imports);
         let complete::Bindings { bounds_unused, imports, unimported } =
@@ -540,4 +568,32 @@ pub fn run(
     bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
     timer.phase("replace-link");
     Ok(())
+}
+
+/// The global names `object` marks address-significant: those its
+/// `.llvm_addrsig` lists, or every one it names if it has no such table.
+fn significant<'a>(object: &'a Object<'_>) -> Box<dyn Iterator<Item = &'a [u8]> + 'a> {
+    let global = move |index: usize| {
+        let named = object.symbols.get(index).filter(|symbol| symbol.binding() != bald_elf_types::STB_LOCAL);
+        named.map(|_| object.symbol_name(index))
+    };
+    let table =
+        (0..object.elf.sections.len()).find(|&i| object.elf.sections[i].kind == bald_elf_types::SHT_LLVM_ADDRSIG);
+    let Some(mut bytes) = table.and_then(|table| object.elf.bytes(table)) else {
+        return Box::new((0..object.symbols.len()).filter_map(global));
+    };
+    let mut indices = Vec::new();
+    while !bytes.is_empty() {
+        let (mut value, mut shift) = (0usize, 0);
+        while let [byte, rest @ ..] = bytes {
+            bytes = rest;
+            value |= usize::from(byte & 0x7f) << shift.min(56);
+            shift += 7;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        indices.push(value);
+    }
+    Box::new(indices.into_iter().filter_map(global))
 }

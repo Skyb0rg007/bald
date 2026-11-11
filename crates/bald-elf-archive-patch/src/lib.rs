@@ -414,12 +414,21 @@ fn record_enabled_members<'a>(
     cache: bald_input_cache_state::CacheRecorder<'a>,
     files: &mut [bald_input_types::FileRef<'a>],
 ) {
+    // An object between `--start-lib` and `--end-lib` is parsed when the
+    // link comes to load it, as a member is, and is recorded with them:
+    // without a record a patch knew nothing of what it uses or defines.
+    let loose = |file: &bald_input_types::FileRef<'a>| {
+        file.origin.archive_name_len() == 0 && file.symbols.len() > file.first_global
+    };
+    let unrecorded = files.iter_mut().filter(|file| file.cache_record.is_none());
     let mut members: Vec<&mut bald_input_types::FileRef<'a>> =
-        files.iter_mut().filter(|file| file.cache_record.is_none() && file.origin.archive_name_len() != 0).collect();
+        unrecorded.filter(|file| file.origin.archive_name_len() != 0 || loose(file)).collect();
     if members.is_empty() {
         return;
     }
-    let sources = thin::sources(cache, storage);
+    let sources = thin::sources(cache, storage, members.iter().any(|file| loose(file)));
+    // One that is no input file of its own (a generated object) has none.
+    members.retain(|file| !loose(file) || sources.get(file, cache, storage).is_some());
     let records: Vec<Record<'a>> = members
         .par_iter()
         .map(|file| {
