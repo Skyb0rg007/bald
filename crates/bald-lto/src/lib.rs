@@ -61,6 +61,8 @@ use bald_lto_abi::plugin::{
 
 #[derive(Default)]
 struct Claims {
+    /// Actual-use claims require output; symbol-table-only v2 probes do not.
+    known_used: usize,
     /// Per claimed handle: the symbols the plugin reported.
     syms: Vec<Vec<PluginSym>>,
     comdat_keys: Vec<Vec<(usize, Vec<u8>)>>,
@@ -707,6 +709,7 @@ impl<'link> LtoPlugin<'link> {
         // a bitcode module with no externally visible symbols without calling
         // add_symbols, and still rereads it during all_symbols_read.
         let is_claimed = claimed != 0;
+        self.claims.known_used += usize::from(is_claimed && (known_used || v2.is_none()));
         if !known_used && v2.is_some() {
             self.claims.syms[idx].clear();
             self.claims.comdat_keys[idx].clear();
@@ -810,7 +813,7 @@ impl<'link> LtoPlugin<'link> {
         if rc != LDPS_OK {
             bail!("LTO plugin compilation failed ({rc})");
         }
-        if self.added_inputs.files.is_empty() {
+        if self.added_inputs.files.is_empty() && self.claims.known_used != 0 {
             bail!("LTO plugin produced no object files");
         }
         Ok(GeneratedInputs {

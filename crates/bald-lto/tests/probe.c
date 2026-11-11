@@ -42,6 +42,8 @@ static int claim_v2(const struct file *f, int *claimed, int known_used) {
   return status;
 }
 static int finish(void) {
+  if(mode==8) return count==0 ? 0 : 3;
+  if(mode==9) return count!=0 ? 0 : 3;
   for(int i=0;i<count;i++) {
     struct sym s={.name="probe"};
     for(int v=0;v<3;v++) {
@@ -94,6 +96,6 @@ int onload(struct tv *t) {
   if(!regclaim||!regall||!regclean||!add||!get[0]||!get[1]||!get[2]||
      !addfile||!input||!release||!addlib||!addpath||!view||!output) return 3;
   if(mode==5) return 3;
-  if(mode==7 && (!regclaim2 || regclaim2(claim_v2))) return 3;
+  if((mode==7 || mode==8 || mode==9) && (!regclaim2 || regclaim2(claim_v2))) return 3;
   return regclaim(claim) || regall(finish) || regclean(cleanup);
 }
