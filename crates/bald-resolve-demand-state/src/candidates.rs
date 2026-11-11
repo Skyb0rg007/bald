@@ -1,6 +1,6 @@
 //! Filter immutable first-read facts without changing demand-query publication order.
 use crate::FirstSeen;
-use bald_dynamic::SharedObject;
+use bald_dynamic::{DsoSym, SharedObject};
 use rustc_hash::FxHashMap;
 
 pub struct Candidates<'link> {
