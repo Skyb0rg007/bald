@@ -1744,6 +1744,7 @@ dependencies = [
  "bald-layout-common-storage",
  "bald-layout-dyn-select",
  "bald-layout-options",
+ "bald-lld-common-owners",
  "bald-rayon",
  "bald-resolve-types",
  "bald-script-name",
@@ -4884,6 +4885,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-records",
  "bald-layout-types",
+ "bald-ppc64-save-restore",
  "bald-resolve-types",
  "rustc-hash",
 ]
@@ -7241,6 +7243,7 @@ dependencies = [
  "bald-link-lto-generated",
  "bald-link-lto-plugin",
  "bald-link-lto-select",
+ "bald-lld-common-owners",
  "bald-llvm-irsymtab",
  "bald-lto",
  "bald-lto-abi",
@@ -7372,6 +7375,20 @@ dependencies = [
  "bald-special-output",
  "bald-subprocess",
  "bald-timing",
+]
+
+[[package]]
+name = "bald-lld-common-owners"
+version = "1.0.0"
+dependencies = [
+ "bald-dynamic",
+ "bald-elf-types",
+ "bald-input-origin",
+ "bald-input-types",
+ "bald-lto-abi",
+ "bald-lto-resolution",
+ "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -9076,6 +9093,7 @@ dependencies = [
  "bald-args-macho",
  "bald-error",
  "bald-llvm-lto",
+ "bald-macho-core",
  "bald-macho-input",
  "bald-macho-types",
  "bald-name-table",
@@ -11046,6 +11064,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-merge-types",
  "bald-layout-types",
+ "bald-ppc64-save-restore",
  "bytemuck",
 ]
 
@@ -14913,6 +14932,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-types",
  "bald-output-plt-ppc64",
+ "bald-ppc64-save-restore",
  "bald-rayon",
  "bald-reloc-records",
  "bald-reloc-scan",

@@ -62,7 +62,8 @@ impl Selection {
                                 || symbol.section_number == IMAGE_SYM_ABSOLUTE
                                 || symbol.common_size().is_some())
                     })
-                    .map(|symbol| object.symbol_name(symbol)),
+                    .map(|symbol| object.symbol_name(symbol))
+                    .filter(|name| names.contains(*name)),
             );
             for (index, symbol) in object.symbols.iter().enumerate() {
                 let name = object.symbol_name(symbol);

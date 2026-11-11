@@ -39,6 +39,9 @@ impl Compiler {
 }
 impl Inputs<'_> {
     pub fn preserve(&mut self, kept: &[(usize, Vec<u8>)]) -> Result<()> {
+        if kept.is_empty() {
+            return Ok(());
+        }
         ensure!(kept.iter().all(|(module, _)| *module < self.files.len()), "invalid kept COMDAT module");
         self.policy.preserve(kept);
         self.policy.annotate(&mut self.files);
