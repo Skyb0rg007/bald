@@ -65,6 +65,31 @@ pub struct Laid {
     pub relro: Option<bald_layout_script_state::RelroBounds>,
 }
 
+/// Simple INSERT fragments retain built-in geometry; collect all their final RELRO runs too.
+pub fn insert_relro(
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    script: &Sections,
+    now: bool,
+    page: u64,
+) -> Option<bald_layout_script_state::RelroBounds> {
+    let mut run = relro::Run::default();
+    let got = relro::got_host(outputs, script);
+    let commands = script.relro_commands();
+    for &id in order {
+        let section = &outputs[id];
+        if section.flags & SHF_ALLOC != 0 && section.size != 0 {
+            run.step(
+                section,
+                now,
+                got == Some(id.index()) || section.script_index().is_some_and(|command| commands.contains(&command)),
+                Some(page),
+            );
+        }
+    }
+    run.bounds()
+}
+
 /// Lay out the LOAD segments, giving every allocated section its file
 /// offset.
 pub fn layout(
@@ -168,9 +193,12 @@ fn layout_retained(
             padding = None;
         }
         let relro_end = match lld_relro {
-            Some(now) => {
-                relro.step(o, now, got_host == Some(s) || o.script_index().is_some_and(|i| script_relro.contains(&i)))
-            }
+            Some(now) => relro.step(
+                o,
+                now,
+                got_host == Some(s) || o.script_index().is_some_and(|i| script_relro.contains(&i)),
+                Some(page),
+            ),
             None => false,
         };
         let new_segment = match last {

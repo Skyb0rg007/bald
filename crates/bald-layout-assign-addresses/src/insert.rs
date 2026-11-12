@@ -259,6 +259,7 @@ pub(super) fn assign(
         }
         let effective_relro = bald_layout_script_output::pass::insert_relro_region(
             &laid.segments,
+            outputs,
             laid.relro,
             (relro_start, relro_end),
             input.page,

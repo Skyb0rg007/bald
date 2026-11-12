@@ -176,6 +176,17 @@ pub fn lld_end_section(
         b"__init_array_end" => b".init_array".as_slice(),
         b"__fini_array_end" => b".fini_array".as_slice(),
         b"__preinit_array_end" => b".preinit_array".as_slice(),
+        b"_end" | b"end" => {
+            return order
+                .iter()
+                .rev()
+                .find(|&&id| {
+                    let output = &outsecs[id];
+                    output.flags & bald_elf_types::SHF_ALLOC != 0
+                        && !(output.flags & bald_elf_types::SHF_TLS != 0 && output.is_nobits())
+                })
+                .and_then(|id| indices.get(id.index()).copied());
+        }
         b"_edata" | b"edata" => {
             return order
                 .iter()

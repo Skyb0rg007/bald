@@ -91,8 +91,12 @@ fn order_sections(
                 osec.rank = 34;
             }
         }
+        // AArch64 small-PIC loads reach only 32 KiB from Page(GOT).
+        // IRELATIVE slots are filled eagerly, even with lazy PLT binding,
+        // so keep them beside the ordinary GOT rather than across the
+        // writable segment's 64 KiB page boundary.
         if !opts.lld
-            && opts.now
+            && (opts.now || opts.arch.is_aarch64())
             && osec.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC | SHF_WRITE
             && matches!(osec.name.as_ref(), b".igot" | b".igot.plt" | b".iplt")
         {
@@ -876,7 +880,8 @@ pub fn prepare<'link>(
         && let Some(tls) = &mut tls
         && let Some(&last) = order.iter().rfind(|&&section| outsecs[section].flags & SHF_TLS != 0)
     {
-        tls.filesz = bald_layout_segments::tls_file_size(&outsecs, &order, last, tls.vaddr, tls.vaddr + tls.memsz);
+        tls.filesz =
+            bald_layout_segments::tls_file_size(&outsecs, &order, last, tls.vaddr, tls.vaddr + tls.memsz, tls.offset);
     }
     let note_runs: Vec<_> =
         (note_groups.iter()).map(|&(first, last, align)| (order[first], order[last], align)).collect();

@@ -4,7 +4,7 @@ use bald_arithmetic::{align_up_pow2 as align_up, checked_align_up_pow2 as checke
 use bald_elf_types::{Arch, PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_insert_contract as insert_contract;
-use bald_layout_insert_contract::{DATA_START_ORDER, default_order, inserted_position};
+use bald_layout_insert_contract::{DATA_START_ORDER, default_order};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
@@ -115,7 +115,7 @@ pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
         && !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (is_relro(&section.name, section.flags, now)
             || !lld && section.rank == 34 && matches!(section.name.as_ref(), b".opd" | b".toc1")
-            || !lld && now && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
+            || !lld && (now || section.rank == 34) && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
             || !lld && section.name.as_ref() == b".got.plt" && !section.inputs.lazy_binding_slots()
             || lld
                 && (matches!(
@@ -570,6 +570,12 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 if relative(&outsecs[sec])
                     && let Some(address) = script_addresses.and_then(|addresses| addresses[sec.index()])
                 {
+                    if prev_relro
+                        && *relro_end == *vaddr
+                        && gnu_insert.is_some_and(|script| insert_relro(script, &outsecs[sec], (now, arch), outsecs))
+                    {
+                        *relro_end = (*vaddr).max(address);
+                    }
                     *off += address.saturating_sub(*vaddr);
                     *vaddr = (*vaddr).max(address);
                 }
@@ -675,7 +681,11 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 })?;
                 section.align = alignment;
                 if !control.ld_lld && section.flags & SHF_TLS != 0 && section.is_nobits() {
-                    *vaddr = align_up(*vaddr, if exact { 1 } else { alignment });
+                    let aligned = align_up(*vaddr, if exact { 1 } else { alignment });
+                    if prev_relro && *relro_end == *vaddr {
+                        *relro_end = aligned;
+                    }
+                    *vaddr = aligned;
                 }
                 if prefix_contiguous {
                     relro_start.get_or_insert(section.addr);
@@ -814,7 +824,7 @@ pub fn in_ld_relro(section: &OutputSection, now: bool) -> bool {
         && (now || !section.inputs.lazy_binding_slots())
         && (is_ld_relro(&section.name, section.flags, now)
             || section.rank == 34 && matches!(section.name.as_ref(), b".opd" | b".toc1")
-            || now && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
+            || (now || section.rank == 34) && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
             || section.name.as_ref() == b".got.plt" && !section.inputs.lazy_binding_slots())
 }
 fn lazy_header(section: &OutputSection, header: u64) -> u64 {
@@ -907,17 +917,7 @@ pub fn insert_position(
     section: &OutputSection,
     outsecs: &[OutputSection],
 ) -> (u16, bool) {
-    section
-        .script_index()
-        .and_then(|ci| {
-            inserted_position(script, ci, |name| {
-                outsecs
-                    .iter()
-                    .find(|output| output.script_index().is_none() && output.name.as_ref() == name)
-                    .map(|output| default_order(&output.name, output.flags, output.sh_type))
-            })
-        })
-        .unwrap_or_else(|| (default_order(&section.name, section.flags, section.sh_type), true))
+    insert_contract::output_position(script, section, outsecs)
 }
 fn insert_relro(
     script: &bald_script_sections::Sections,

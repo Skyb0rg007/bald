@@ -38,8 +38,26 @@ fn section(name: &[u8]) -> OutputSection {
 fn lld_end_section_without_a_symbol_table_has_no_index() {
     let outsecs = vec![section(b".init_array")];
     let order = vec![OutputSectionId::from_usize_unchecked(0)];
-    for name in [b"__init_array_end".as_slice(), b"_edata"] {
+    for name in [b"__init_array_end".as_slice(), b"_edata", b"_end"] {
         assert_eq!(lld_end_section(name, &outsecs, &order, &[]), None);
         assert_eq!(lld_end_section(name, &outsecs, &order, &[5]), Some(5));
+    }
+}
+
+#[test]
+fn lld_end_keeps_an_empty_trailing_marker_as_owner_after_a_segment_gap() {
+    use bald_elf_types::{SHF_TLS, SHT_NOBITS, SHT_PROGBITS};
+    let mut sections = vec![section(b".bss"), section(b".image_end"), section(b".tbss"), section(b".comment")];
+    sections[0].sh_type = SHT_NOBITS;
+    sections[1].sh_type = SHT_PROGBITS;
+    sections[1].addr = 0x3000;
+    sections[1].size = 0;
+    sections[2].flags |= SHF_TLS;
+    sections[2].sh_type = SHT_NOBITS;
+    sections[3].flags = 0;
+    let order: Vec<_> = (0..4).map(OutputSectionId::from_usize_unchecked).collect();
+    for name in [b"_end".as_slice(), b"end"] {
+        assert_eq!(lld_end_section(name, &sections, &order, &[5, 6, 7, 8]), Some(6));
+        assert_eq!(lld_end_section(name, &sections, &order, &[]), None);
     }
 }

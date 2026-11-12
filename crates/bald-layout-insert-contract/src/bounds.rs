@@ -55,6 +55,7 @@ pub fn evaluate(
         rank(b".bss") * 4 + 3,
     ];
     let mut previous: [Option<(u32, OutputSectionId)>; 5] = [None; 5];
+    let mut owners = [None; 5];
     let mut values = [base; 5];
     let mut next_bss: Option<(u32, u64)> = None;
     // The final order omits dropped .bss, but its input alignment remains
@@ -62,9 +63,20 @@ pub fn evaluate(
     let bss_alignment = if arch == Arch::S390x { bss_alignment.max(2) } else { 1 };
     // Compute every statement cursor together. Each output's INSERT ancestry
     // is resolved once, with no temporary event allocation or repeated scans.
-    for &id in order {
+    let addressed = if script.has_output_addresses()
+        || script.commands().iter().any(|c| c.output().is_some_and(|o| o.align.is_some()))
+    {
+        outputs
+    } else {
+        &[]
+    };
+    let removed_addresses = addressed.iter().enumerate().filter_map(|(index, output)| {
+        let id = OutputSectionId::from_usize_unchecked(index);
+        (empty_address(script, output) && !order.contains(&id)).then_some((id, true))
+    });
+    for (id, removed) in order.iter().copied().map(|id| (id, false)).chain(removed_addresses) {
         let output = &outputs[id];
-        if output.flags & SHF_ALLOC == 0
+        if output.flags & SHF_ALLOC == 0 && !empty_address(script, output)
             || !contributes_cursor(script, output)
             || output.flags & SHF_TLS != 0 && output.is_nobits()
         {
@@ -82,8 +94,15 @@ pub fn evaluate(
             })
             .map_or_else(|| output_key(output, arch), |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 });
         for i in 0..cutoffs.len() {
-            if key < cutoffs[i] && previous[i].is_none_or(|(last, _)| key >= last) {
+            if key < cutoffs[i]
+                && previous[i].is_none_or(|(last, owner)| {
+                    key >= last && (!removed || key != last || !earlier_in_group(script, output, &outputs[owner]))
+                })
+            {
                 previous[i] = Some((key, id));
+                if !removed {
+                    owners[i] = Some(id);
+                }
                 values[i] = output.addr + output.size;
             }
         }
@@ -110,7 +129,7 @@ pub fn evaluate(
         image: values[2],
         sdata: values[3],
         bss_end: values[4],
-        owners: previous.map(|entry| entry.map(|(_, id)| id)),
+        owners,
     }))
 }
 
@@ -261,5 +280,26 @@ fn output_key(output: &OutputSection, arch: Arch) -> u32 {
 // Kept zero-sized inputs still align dot. Removed GNU labels only acquire
 // an address and must not advance the default assignments' logical cursor.
 fn contributes_cursor(script: &Sections, output: &OutputSection) -> bool {
-    output.size != 0 || output.inputs.any() && !crate::empty_label(Some(script), output)
+    output.size != 0
+        || output.inputs.any() && !crate::empty_label(Some(script), output)
+        || empty_address(script, output)
+}
+
+// An empty addressed description can disappear from the section table while
+// its evaluated address still advances the default script's counter.
+fn empty_address(script: &Sections, output: &OutputSection) -> bool {
+    output.size == 0
+        && output.script_index().is_some_and(|command| {
+            script.commands()[command].output().is_some_and(|description| {
+                (description.addr.is_some() || description.align.is_some())
+                    && description
+                        .body
+                        .iter()
+                        .any(|item| matches!(item, bald_script_sections::SecCommand::Assign(a) if !a.is_dot()))
+            })
+        })
+}
+fn earlier_in_group(script: &Sections, output: &OutputSection, previous: &OutputSection) -> bool {
+    let (Some(command), Some(previous)) = (output.script_index(), previous.script_index()) else { return false };
+    command < previous && script.insert_groups().any(|(_, range)| range.contains(&command) && range.contains(&previous))
 }

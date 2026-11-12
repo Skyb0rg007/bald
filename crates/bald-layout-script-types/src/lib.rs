@@ -742,6 +742,21 @@ pub fn update_output_size(
     script: &bald_script_sections::Sections,
     synthetic_padding: u64,
 ) {
+    // Inputless GNU INSERT alignment bodies describe a cursor, not storage.
+    // Replaying ALIGN can produce padding here; it must not create a writable
+    // allocated section between the surrounding read-only descriptions.
+    let size = if size != 0
+        && !script.lld
+        && script.insert().is_some()
+        && !output.inputs.any()
+        && plan.items.iter().all(ScriptItem::alignment_only)
+        && plan.items.iter().any(|item| matches!(item, ScriptItem::Align(_)))
+        && !made.iter().any(|input| input.id == Some(plan.out_sec) && input.size != 0)
+    {
+        0
+    } else {
+        size
+    };
     output.size = size;
     output.inputs.set_cleared(plan.zero_contents);
     if (!script.lld
@@ -915,4 +930,10 @@ pub fn update_output(
     if lld {
         lld_empty_header(plan, outsecs, made, script, order);
     }
+}
+
+/// LLD emits descriptions containing ordinary assignments even without inputs.
+pub fn retains_empty_header(description: &bald_script_sections::OutputSection) -> bool {
+    description.overlay_lead
+        || description.body.iter().any(|item| matches!(item, bald_script_sections::SecCommand::Assign(a) if !a.provide))
 }
