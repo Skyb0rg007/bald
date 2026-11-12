@@ -15,7 +15,9 @@ use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::Shelf;
 use bald_elf_replace_old::stable;
 use bald_elf_replace_state::State;
-use bald_elf_types::{ET_REL, SHF_ALLOC, SHN_UNDEF, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY, STB_LOCAL};
+use bald_elf_types::{
+    ET_REL, SHF_ALLOC, SHN_UNDEF, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY, STB_LOCAL, STB_WEAK,
+};
 use bald_input_cache_format::Loaded;
 use bald_input_name::{NameHashKeys, name_bytes_hash, name_confirm};
 use bald_input_types::GsymMeta;
@@ -69,14 +71,14 @@ pub fn unchanged(
     let mut dropped: FxHashSet<Key> = FxHashSet::default();
     for c in changed.iter().filter(|c| c.old.present.is_none()) {
         let asks = |(i, symbol): (usize, &bald_elf_replace_elf::Symbol)| {
-            (symbol.binding() != STB_LOCAL && symbol.shndx == u32::from(SHN_UNDEF))
+            (symbol.binding() != STB_LOCAL && symbol.binding() != STB_WEAK && symbol.shndx == u32::from(SHN_UNDEF))
                 .then(|| key(c.object.symbol_name(i)))
         };
         let now: Vec<Key> = c.object.symbols.iter().enumerate().filter_map(asks).collect();
-        let defined = 1 << 20 | GsymMeta::REPLACE_FULL_LINK;
+        let defined = 1 << 19 | 1 << 20 | GsymMeta::REPLACE_FULL_LINK;
         let placed = state.and_then(|state| state.objects.iter().find(|object| object.key == c.key));
         let was: Vec<Key> = match (placed, entries.get(&c.key)) {
-            (Some(object), _) => object.undefined.iter().map(|name| key(name)).collect(),
+            (Some(object), _) => strong_requests(object, &key),
             (None, Some(entry)) => {
                 (entry.meta.iter()).filter(|m| m.flags & defined == 0).map(|m| (m.len, m.h, m.c)).collect()
             }
@@ -284,4 +286,49 @@ fn asked_before(
                 .is_some_and(|name| defined.contains(&key(name)))
         })
     })
+}
+
+/// Extraction follows strong requests; a weak name becoming strong is new.
+fn strong_requests(object: &bald_elf_replace_state::Object, key: &dyn Fn(&[u8]) -> Key) -> Vec<Key> {
+    let weak: FxHashSet<&[u8]> = object.weak_undefined.iter().map(Vec::as_slice).collect();
+    object.undefined.iter().filter(|name| !weak.contains(name.as_slice())).map(|name| key(name)).collect()
+}
+
+/// The first occurrence controls whether an unchanged earlier object must
+/// already have loaded a member. A later repeated archive cannot prove it.
+pub fn eager_positions(inputs: impl Iterator<Item = (String, usize)>) -> FxHashMap<String, usize> {
+    let mut positions = FxHashMap::default();
+    for (name, at) in inputs {
+        positions.entry(name).or_insert(at);
+    }
+    positions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{eager_positions, strong_requests};
+    use bald_elf_replace_state::{Object, State};
+
+    #[test]
+    fn reference_strength_changes_survive_state_and_affect_request_order() {
+        let object = Object {
+            undefined: vec![b"f".to_vec(), b"g".to_vec()],
+            weak_undefined: vec![b"f".to_vec()],
+            ..Object::default()
+        };
+        let state = State { objects: vec![object], ..State::default() };
+        let mut state = State::decode(&state.encode()).unwrap();
+        let key = |name: &[u8]| (name.len() as u32, u64::from(name[0]), 0);
+        assert_eq!(strong_requests(&state.objects[0], &key), [key(b"g")]);
+        state.objects[0].weak_undefined.clear();
+        assert_eq!(strong_requests(&state.objects[0], &key), [key(b"f"), key(b"g")]);
+    }
+
+    #[test]
+    fn repeated_archives_keep_the_first_position_not_the_last() {
+        let inputs = [("main.o", 0), ("libp.a", 2), ("user.o", 4), ("libp.a", 5)];
+        let positions = eager_positions(inputs.into_iter().map(|(name, at)| (name.to_owned(), at)));
+        assert_eq!(positions["libp.a"], 2);
+        assert!(positions["user.o"] > positions["libp.a"]);
+    }
 }

@@ -167,8 +167,8 @@ pub fn prepare(
             File(_) | NativeFile(_) | ScriptFile(_) | Lib(_) | Framework(_) => None,
         }
     };
-    let eager: rustc_hash::FxHashMap<String, usize> =
-        args.common.inputs.iter().enumerate().filter_map(outright).collect();
+    let inputs = args.common.inputs.iter().enumerate().filter_map(outright);
+    let eager = bald_elf_replace_demand::order::eager_positions(inputs);
     let attempt = |changes| Attempt {
         changes,
         gc: elf.layout.gc_sections,
