@@ -56,7 +56,7 @@ pub fn build_elf_args(
         rosegment,
         eh_frame_hdr,
         no_ld_generated_unwind_info,
-        eh_frame_hdr_explicit: _,
+        eh_frame_hdr_explicit,
         hash_style,
         compress_debug,
         section_start,
@@ -250,7 +250,10 @@ pub fn build_elf_args(
             package_metadata,
             build_id,
             relro,
-            eh_frame_hdr,
+            // A patch finds the unwind records of the code it adds a place
+            // only through the search table: an incremental link makes one
+            // unless told not to, as a static link's driver does not ask.
+            eh_frame_hdr: eh_frame_hdr || incremental && !eh_frame_hdr_explicit && !output_kind.is_relocatable(),
             no_ld_generated_unwind_info,
             now: z.now,
             pack_relative_relocs: z.pack_relative_relocs || z.pack_dyn_relr,
