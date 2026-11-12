@@ -210,9 +210,17 @@ pub fn settle(
     let again = shelf.state.iter().flat_map(|state| &state.objects).filter(|object| object.present.is_none());
     let moved: FxHashSet<u32> = again.map(|object| object.owner).chain(whole.iter().map(|c| owner(&c.key))).collect();
     let owners = std::cell::RefCell::new(rustc_hash::FxHashMap::<String, u32>::default());
+    // An unchanged object is asked of by its key in the cache, which finds
+    // its record at once: by a codegen unit's stable name every record is
+    // looked through, and a Rust program's edit asks of thousands.
+    let recorded = |key: &str| {
+        let stable = bald_elf_replace_old::stable(key);
+        let record = shelf.state.and_then(|state| state.objects.iter().find(|object| object.key == stable));
+        let order = || bald_elf_replace_old::order(shelf.loaded, key).and_then(|order| u32::try_from(order).ok());
+        record.map_or_else(order, |record| Some(record.owner)).unwrap_or(u32::MAX)
+    };
     let held = |key: &str, section: usize| {
-        let owner =
-            *owners.borrow_mut().entry(key.to_owned()).or_insert_with(|| owner(&bald_elf_replace_old::stable(key)));
+        let owner = *owners.borrow_mut().entry(key.to_owned()).or_insert_with(|| recorded(key));
         let reach = reach.filter(|_| !moved.contains(&u32::MAX));
         reach.is_some_and(|reach| reach.holds(owner, section, &|other| moved.contains(&other)))
     };

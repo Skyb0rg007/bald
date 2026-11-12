@@ -3140,6 +3140,7 @@ dependencies = [
  "bald-input-script",
  "bald-rayon",
  "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]

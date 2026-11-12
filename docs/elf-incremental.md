@@ -243,7 +243,11 @@ reading them.
   the image has of it where it is; the patch adds only the sections the
   changed objects reach, and what they reach in turn. A name an archive
   member the link did not select defines selects it, laid out whole, as a
-  full link would; a weak reference selects nothing. An archive member, or
+  full link would; a weak reference selects nothing. A first strong
+  reference to a name the image defines weak stands while no member of
+  the link's archives that it did not take, and no object it loads when
+  asked, defines the name: a full link would take that one for a reference
+  that comes before the weak definition, and bind to it. An archive member, or
   an object between `--start-lib` and `--end-lib`, is loaded when a name it
   defines is first asked for, and the order they are loaded in is the
   order of their initializers and of their entries in a table the program

@@ -60,6 +60,8 @@ pub fn write(cache: &Path, generation: [u8; 16], owners: &[u32], base: &[u32], p
 pub struct Reach {
     map: memmap2::Mmap,
     files: usize,
+    /// The first file of each owner: a patch asks of thousands of sections.
+    by_owner: std::collections::HashMap<u32, usize>,
 }
 
 impl Reach {
@@ -72,7 +74,16 @@ impl Reach {
         let map = unsafe { memmap2::Mmap::map(&file) }.ok()?;
         let files = usize::try_from(u64::from_le_bytes(map.get(24..32)?.try_into().ok()?)).ok()?;
         let sound = map.get(..8)? == MAGIC && map.get(8..24)? == generation && map.len() % 4 == 0;
-        (sound && map.len() >= 32 + (files * 2 + 1) * 4).then_some(Self { map, files })
+        let mut reach = (sound && map.len() >= 32 + (files * 2 + 1) * 4).then_some(Self {
+            map,
+            files,
+            by_owner: std::collections::HashMap::new(),
+        })?;
+        for file in (0..files).rev() {
+            let owner = reach.owner(file)?;
+            reach.by_owner.insert(owner, file);
+        }
+        Some(reach)
     }
 
     fn word(&self, index: usize) -> Option<u32> {
@@ -108,7 +119,7 @@ impl Reach {
     /// through no object `changed` holds of (by that entry too), the
     /// section's own aside.
     pub fn holds(&self, owner: u32, section: usize, changed: &dyn Fn(u32) -> bool) -> bool {
-        let file = (0..self.files).find(|&file| self.owner(file) == Some(owner)).filter(|_| owner != u32::MAX);
+        let file = self.by_owner.get(&owner).copied().filter(|_| owner != u32::MAX);
         let start = file.and_then(|file| {
             let (first, next) = (self.base(file)?, self.base(file + 1)?);
             u32::try_from(section).ok().map(|within| first + within).filter(|&at| at < next)

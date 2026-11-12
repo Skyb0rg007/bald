@@ -20,5 +20,8 @@ bald-input-script = { path = "../bald-input-script" }
 rayon.workspace = true
 rustc-hash.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

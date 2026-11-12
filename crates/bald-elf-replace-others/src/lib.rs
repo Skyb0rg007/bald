@@ -217,7 +217,12 @@ fn defines_none(path: &str, machine: Option<u16>, defines: &dyn Fn(&[u8]) -> boo
     let count = usize::from(u16::from_le_bytes([head[60], head[61]]));
     let headers = read(u64::from_le_bytes(head[40..48].try_into().ok()?), count * SECTION_SIZE)?;
     let section = |i: usize| Section::read(&headers, i.checked_mul(SECTION_SIZE)?);
-    let symtab = (0..count).filter_map(section).find(|section| section.kind == bald_elf_types::SHT_SYMTAB)?;
+    // An object with no symbol table (`crtn.o`) defines nothing. One with
+    // more sections than the header counts says so in none of these.
+    let sections: Vec<Section> = (0..count).map(section).collect::<Option<_>>().filter(|_| count != 0)?;
+    let Some(symtab) = sections.iter().find(|section| section.kind == bald_elf_types::SHT_SYMTAB) else {
+        return Some(true);
+    };
     let strtab = section(usize::try_from(symtab.link).ok()?)?;
     // Past this, the object is mapped and read as any other.
     let small = |size: u64| usize::try_from(size).ok().filter(|&size| size <= 1 << 28);
@@ -229,4 +234,25 @@ fn defines_none(path: &str, machine: Option<u16>, defines: &dyn Fn(&[u8]) -> boo
         Some(global && defines(string(&strings, symbol.name).unwrap_or_default()))
     };
     Some(!(0..symbols.len() / SYMBOL_SIZE).any(|i| defined(i) != Some(false)))
+}
+
+#[test]
+fn an_object_with_no_symbol_table_defines_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("crtn.o");
+    // A header, and one section header that is no symbol table.
+    let mut object = vec![0u8; 128];
+    object[..6].copy_from_slice(b"\x7fELF\x02\x01");
+    object[16] = 1;
+    object[18] = 62;
+    object[40] = 64;
+    object[58] = 64;
+    object[60] = 1;
+    std::fs::write(&path, &object).unwrap();
+    let path = path.to_str().unwrap();
+    assert_eq!(defines_none(path, Some(62), &|_| true), Some(true));
+    // One whose header does not count its sections may have one.
+    object[60] = 0;
+    std::fs::write(path, &object).unwrap();
+    assert_eq!(defines_none(path, Some(62), &|_| true), None);
 }
