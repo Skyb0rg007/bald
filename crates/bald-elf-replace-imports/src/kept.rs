@@ -59,9 +59,7 @@ fn before(shelf: &Shelf<'_, '_, '_>, c: &Changed<'_>, key: &dyn Fn(&[u8]) -> Key
     if record.is_some_and(|record| record.present.is_none()) {
         return Some(keys);
     }
-    let index = &shelf.loaded.index;
-    let same = |(name, _): &(&&[u8], _)| bald_elf_replace_old::stable(&String::from_utf8_lossy(name)) == c.key;
-    let entry = index.get(c.key.as_bytes()).or_else(|| index.iter().find(same).map(|(_, entry)| entry))?;
+    let entry = bald_elf_replace_old::recorded(shelf.loaded, &c.key)?;
     let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch).filter(|blob| blob.incremental)?;
     for &section in blob.jobs.keys() {
         for record in blob.relocation_snapshot(section)?.bytes.as_chunks::<24>().0 {
