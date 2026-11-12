@@ -3,8 +3,67 @@ use crate::FirstSeen;
 use bald_dynamic::{DsoSym, SharedObject};
 use rustc_hash::FxHashMap;
 
-/// Strongly referenced names and their shared referrers, in input order.
-pub type ReferrerIndex = FxHashMap<Box<[u8]>, Vec<usize>>;
+/// One link's strong-referrer index over the DSOs `indexed` covers: each
+/// strongly referenced name's id, and each id's referrers in input order.
+pub struct Referrers {
+    pub files: usize,
+    pub indexed: Vec<usize>,
+    ids: FxHashMap<Box<[u8]>, u32>,
+    lists: Vec<Vec<usize>>,
+    /// A library asked about again keeps its referenced definitions as
+    /// (position in `defs` order, id); `None` after its first query.
+    by_library: std::sync::Mutex<FxHashMap<usize, Option<std::sync::Arc<Vec<(u32, u32)>>>>>,
+}
+impl Referrers {
+    pub fn new(files: usize, indexed: Vec<usize>, (ids, lists): (FxHashMap<Box<[u8]>, u32>, Vec<Vec<usize>>)) -> Self {
+        Self { files, indexed, ids, lists, by_library: Default::default() }
+    }
+    /// The referrers of `library`'s definitions whose slot `keep` accepts, in `defs` order.
+    fn collect(
+        &self,
+        (library, dso, slots): (usize, &SharedObject<'_>, &[usize]),
+        lookup: &impl Fn(&[u8]) -> Option<usize>,
+        keep: impl Fn(usize) -> bool,
+    ) -> Vec<usize> {
+        let lock = || self.by_library.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cached = match lock().entry(library) {
+            std::collections::hash_map::Entry::Occupied(entry) => Some(entry.get().clone()),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(None);
+                None
+            }
+        };
+        let definitions = match cached {
+            // A large library with few referenced names: probe it per name.
+            None if self.ids.len() < dso.defs.len() => {
+                return (self.ids.iter())
+                    .filter(|&(name, _)| dso.defs.contains_key(&**name) && lookup(name).is_some_and(&keep))
+                    .flat_map(|(_, &id)| self.lists[id as usize].iter().copied())
+                    .collect();
+            }
+            None => {
+                return (dso.defs.keys().zip(slots))
+                    .filter(|&(_, &slot)| keep(slot))
+                    .filter_map(|(name, _)| self.ids.get(*name))
+                    .flat_map(|&id| self.lists[id as usize].iter().copied())
+                    .collect();
+            }
+            Some(Some(definitions)) => definitions,
+            Some(None) => {
+                let found: Vec<(u32, u32)> = (dso.defs.keys().enumerate())
+                    .filter_map(|(at, name)| Some((at as u32, *self.ids.get(*name)?)))
+                    .collect();
+                let found = std::sync::Arc::new(found);
+                lock().insert(library, Some(found.clone()));
+                found
+            }
+        };
+        (definitions.iter())
+            .filter(|&&(at, _)| keep(slots[at as usize]))
+            .flat_map(|&(_, id)| self.lists[id as usize].iter().copied())
+            .collect()
+    }
+}
 
 pub struct Candidates<'link> {
     /// Definitions in table order whose positions allow reference or COMMON demand.
@@ -14,7 +73,7 @@ pub struct Candidates<'link> {
 impl<'link> Candidates<'link> {
     pub fn of(
         seen: &FirstSeen,
-        (index, visible): (&ReferrerIndex, &[usize]),
+        (referrers, visible): (&Referrers, &[usize]),
         lookup: impl Fn(&[u8]) -> Option<usize>,
         (library, boundary, referrer_boundary, common_boundary): (usize, usize, usize, usize),
         dso: &SharedObject<'link>,
@@ -23,7 +82,7 @@ impl<'link> Candidates<'link> {
         if seen.plugin_reference.is_empty() {
             Self::of_impl::<false>(
                 seen,
-                (index, visible),
+                (referrers, visible),
                 &lookup,
                 (library, boundary, referrer_boundary, common_boundary),
                 dso,
@@ -32,7 +91,7 @@ impl<'link> Candidates<'link> {
         } else {
             Self::of_impl::<true>(
                 seen,
-                (index, visible),
+                (referrers, visible),
                 &lookup,
                 (library, boundary, referrer_boundary, common_boundary),
                 dso,
@@ -42,7 +101,7 @@ impl<'link> Candidates<'link> {
     }
     fn of_impl<const PLUGIN: bool>(
         seen: &FirstSeen,
-        (index, visible): (&ReferrerIndex, &[usize]),
+        (referrers, visible): (&Referrers, &[usize]),
         lookup: &impl Fn(&[u8]) -> Option<usize>,
         (library, boundary, referrer_boundary, common_boundary): (usize, usize, usize, usize),
         dso: &SharedObject<'link>,
@@ -62,27 +121,11 @@ impl<'link> Candidates<'link> {
             })
             .map(|((&name, &symbol), &slot)| (name, symbol, slot))
             .collect();
-        let mut referrers: Vec<usize> = if index.len() < dso.defs.len() {
-            let mut referrers = Vec::new();
-            for (name, libraries) in index {
-                let name = &**name;
-                // Raw names recover the same Interest slots without replaying wraps.
-                if dso.defs.contains_key(name) && lookup(name).is_some_and(|slot| seen.definition[slot] >= library) {
-                    referrers.extend(libraries.iter().copied().filter(|&other| {
-                        other < referrer_boundary && other != library && visible.binary_search(&other).is_ok()
-                    }));
-                }
-            }
-            referrers
-        } else {
-            (dso.defs.keys().zip(slots))
-                .filter(|&(_, &slot)| seen.definition[slot] >= library)
-                .filter_map(|(name, _)| index.get(*name))
-                .flatten()
-                .copied()
-                .filter(|&other| other < referrer_boundary && other != library && visible.binary_search(&other).is_ok())
-                .collect()
-        };
+        let mut referrers: Vec<usize> = (referrers
+            .collect((library, dso, slots), lookup, |slot| seen.definition[slot] >= library))
+        .into_iter()
+        .filter(|&other| other < referrer_boundary && other != library && visible.binary_search(&other).is_ok())
+        .collect();
         referrers.sort_unstable();
         referrers.dedup();
         Self { guarded, referrers }

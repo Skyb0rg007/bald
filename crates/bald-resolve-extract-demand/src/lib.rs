@@ -4,12 +4,10 @@ use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_demand_preparation as preparation;
-use bald_resolve_demand_state::candidates::Candidates;
+use bald_resolve_demand_state::candidates::{Candidates, Referrers};
 use bald_resolve_demand_state::catalog::Names;
 use bald_resolve_demand_state::{FirstSeen, PluginRescan};
-use bald_resolve_extract_types::demand::{
-    Kind as DemandKind, StrongReferrers, group_limit, plugin_references, settled_shared,
-};
+use bald_resolve_extract_types::demand::{Kind as DemandKind, group_limit, plugin_references, settled_shared};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::name_confirm;
@@ -120,7 +118,7 @@ pub struct DemandScan {
     kept: Vec<usize>,
     plugin_rescan: Option<Arc<PluginRescan>>,
     /// The strong-referrer index, with the input count and DSOs it covers.
-    referrers: Option<Arc<(usize, Vec<usize>, StrongReferrers)>>,
+    referrers: Option<Arc<Referrers>>,
 }
 pub struct DemandCatalog {
     scan: DemandScan,
@@ -659,16 +657,16 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         // Queries share one index of every DSO seen so far; each filters it by
         // the DSOs it sees. It grows only when a query sees a new one.
         let previous =
-            (cache.as_ref().and_then(|scan| scan.referrers.clone())).filter(|index| index.0 == self.files.len());
+            (cache.as_ref().and_then(|scan| scan.referrers.clone())).filter(|index| index.files == self.files.len());
         let referrers = match previous {
-            Some(index) if self.shared.iter().all(|dso| index.1.binary_search(dso).is_ok()) => index,
+            Some(index) if self.shared.iter().all(|dso| index.indexed.binary_search(dso).is_ok()) => index,
             previous => {
-                let mut indexed = previous.map(|index| index.1.clone()).unwrap_or_default();
+                let mut indexed = previous.map(|index| index.indexed.clone()).unwrap_or_default();
                 indexed.extend_from_slice(&self.shared);
                 indexed.sort_unstable();
                 indexed.dedup();
                 let index = bald_resolve_extract_types::demand::strong_referrers(self.files, &indexed);
-                Arc::new((self.files.len(), indexed, index))
+                Arc::new(Referrers::new(self.files.len(), indexed, index))
             }
         };
         match cache {
@@ -710,7 +708,6 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         let keys = self.name_hash_keys;
         let plugin_boundary = self.plugin_rescan.as_ref().map(|p| p.boundary);
         let files = self.files;
-        let referrers = &referrers.2;
         let candidates: Vec<Option<Candidates<'link>>> = {
             use rayon::prelude::*;
             (asked.par_iter().zip(&dsos).zip(&boundaries))
@@ -719,7 +716,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                     let original = if plugin_boundary.is_some() { group_limit(files, library) } else { boundary };
                     Some(Candidates::of(
                         &scan.seen,
-                        (referrers, &self.shared),
+                        (&referrers, &self.shared),
                         |name| scan.interest.names.find(name_confirm(keys, name), name.len()),
                         (library, boundary, original, original),
                         dso,
