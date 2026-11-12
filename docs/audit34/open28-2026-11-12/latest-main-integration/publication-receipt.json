@@ -1,8 +1,8 @@
 {
   "status": "passed",
-  "qualified_source_commit": "0f849cf890231356580a4bc9b6498f0ac047dca6",
-  "checked_publication_head": "fd09b9bb37bb18a18199b8c22c7cf9c02526fc13",
-  "observed_origin_main": "945b6fb25b3e1ab368a8551c9f80acecbb102380",
+  "qualified_source_commit": "e2cb1bf0ae4bb60491a774eb7e1629be86631f79",
+  "checked_publication_head": "c19839dd98740db8f824328ba69f2c2033f28428",
+  "observed_origin_main": "98fd98c1457b16fc3290c5015bd9c3236350b490",
   "full_production_path_count": 3953,
   "complete_production_Git_blobs_types_and_modes_identical": true,
   "workspace_production_hashes_verified": true,
@@ -10,14 +10,52 @@
   "original59_source_hashes_preserved": true,
   "raw_helper_source_adapters": 0,
   "post_run_helper_oracle_corrections": 0,
-  "candidate_private_binary_sha256": "8f3b7fd161f2f90626c725c50b376963fba742af1df868d01ca92956e0a1068a",
+  "current_functional_profile": "optimized",
+  "current_exact_audit_methods": 205,
+  "current_affected_coverage": {
+    "report": {
+      "path": "/dev/shm/open28-postmerge-affected/report.json",
+      "sha256": "9715090bd513bfdf0cfd0c0403caedf85aa732e7cf4ca137663db7ab8f468278"
+    },
+    "source_commit": "e2cb1bf0ae4bb60491a774eb7e1629be86631f79",
+    "current_optimized_private_binary_sha256": "47a86237ae8365e24f3eada12774d7b6eff8db24932e22a55c5aca953d16abe9",
+    "build_batches": 3,
+    "unique_compiled_test_executables": 10,
+    "actual_target_invocations": 12,
+    "library_targets": 7,
+    "integration_targets": 2,
+    "exact_cli_methods": [
+      "first_null_member_proofs_survive_without_activating_replacement_geometry",
+      "ordinary_null_after_a_patch_does_not_revive_stale_member_proofs",
+      "ordinary_nulls_preserve_member_proofs_with_and_without_output_restoration"
+    ],
+    "assertions_passed": 19,
+    "ignored_tests": 0,
+    "empty_targets": 2,
+    "scope": "Current optimized205 plus exactly the seven affected libraries, two integration targets and three archive-proof CLI cases. No current debug or full1293-target claim."
+  },
+  "prior_qualification": {
+    "evidence": {
+      "path": "/dev/shm/open28-final3-accepted47-attempt3/final-evidence.json",
+      "sha256": "5bb75e085fd5c7f0bc86e9a481a3218e0de47b000e35c52f73e783901cd4ff33"
+    },
+    "results": {
+      "path": "/dev/shm/open28-final3-accepted47-attempt3/performance47-results.json",
+      "sha256": "860c7b1373f8b0614c2e50ee7e6b969b83e2d7002b04721373469165c6d31713"
+    },
+    "source_commit": "0f849cf890231356580a4bc9b6498f0ac047dca6",
+    "debug_and_optimized205_and_full1293_historical_only": true,
+    "production_changed_since_prior": true,
+    "boundary": "No debug/full-helper qualification transfers to changed current production. Current qualification is explicitly optimized205, affected-only execution and fresh47 controls."
+  },
+  "candidate_private_binary_sha256": "47a86237ae8365e24f3eada12774d7b6eff8db24932e22a55c5aca953d16abe9",
   "accepted47_evidence": {
-    "path": "/dev/shm/open28-final3-accepted47-attempt3/final-evidence.json",
-    "sha256": "5bb75e085fd5c7f0bc86e9a481a3218e0de47b000e35c52f73e783901cd4ff33"
+    "path": "/dev/shm/open28-postmerge-accepted47/final-evidence.json",
+    "sha256": "db455ed0ab9868b65a48dd65e09cc614589954bfd78879cb3fc9a671f03be805"
   },
   "accepted47_results": {
-    "path": "/dev/shm/open28-final3-accepted47-attempt3/performance47-results.json",
-    "sha256": "860c7b1373f8b0614c2e50ee7e6b969b83e2d7002b04721373469165c6d31713"
+    "path": "/dev/shm/open28-postmerge-accepted47/performance47-results.json",
+    "sha256": "57503bb677c6994ef5385b00192517b560e0b938f2bca1b2b866d1dea15001f3"
   },
   "canonical_source_proof": {
     "original_source_bytes_preserved_and_verified": true,
@@ -138,10 +176,10 @@
     }
   },
   "verifier": {
-    "path": "/workspace/bald/docs/audit34/open28-2026-11-12/verify-publication47.py",
-    "sha256": "a8a43c2cb03c7d52d3b9f9b9eb9b78c69ec1db2ec2430bdd1e4429c3312ec155"
+    "path": "/workspace/bald/docs/audit34/open28-2026-11-12/latest-main-integration/verify-accepted-postmerge-publication47.py",
+    "sha256": "5cb18c5273f5961af79bec27f1fb6e9904d57603e240e538368e6e23f5618707"
   },
   "ci_dispatched": false,
-  "recorded_utc": "2026-11-12T14:14:28.202808+00:00",
-  "boundary": "A descendant with identical complete productionGitblobs/modes/files and the exact canonical58/1 contract may publish this source qualification. Any additional upstream production or canonical change closes equivalence; it requires separately scoped qualification. This receipt performs no merge/push and makes no zero-open-bug or broader latest-main claim."
+  "recorded_utc": "2026-11-12T15:12:27.263996+00:00",
+  "boundary": "A descendant with identical complete productionGitblobs/modes/files and the exact canonical58/1 contract may publish this source qualification. Any additional upstream production or canonical change closes equivalence; it requires separately scoped qualification. Current changed production has optimized205 plus scoped affected coverage and fresh47 controls; priorQ0F debug/full1293 are historical only and do not transfer. This receipt performs no merge/push and makes no zero-open-bug or broader latest-main claim."
 }

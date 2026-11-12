@@ -1,0 +1,7 @@
+{
+  "reason": "Avoid global summary variable shadowing by an individual affected-test summary; preserve all intended exact functional/affected/prior comparisons.",
+  "before_sha256": "a0e456ecfcbbd881763aa60df80d9f5032ce058755f7e880d0dfd79739282bd9",
+  "after_sha256": "5cb18c5273f5961af79bec27f1fb6e9904d57603e240e538368e6e23f5618707",
+  "no_source_or_counter_changes": true,
+  "second_scope_fix": "Use expected_local for affected-test command/target comparisons, preserving the outer complete production hash map for its final recheck."
+}

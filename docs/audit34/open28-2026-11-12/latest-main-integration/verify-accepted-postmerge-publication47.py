@@ -120,15 +120,15 @@ for batch in affected['build_batches']:
         assert source.read_bytes()==body==(Path('/workspace/bald')/relative).read_bytes()
         if batch['name']=='libraries':assert target['kind']==['lib'] and target['name']==package.replace('-','_')
         else:assert target['kind']==['test']
-    expected={(p,p.replace('-','_')) for p in libraries} if batch['name']=='libraries' else integrations if batch['name']=='integrations' else {('bald','elf_replace')}
-    assert actual==expected
+    expected_local={(p,p.replace('-','_')) for p in libraries} if batch['name']=='libraries' else integrations if batch['name']=='integrations' else {('bald','elf_replace')}
+    assert actual==expected_local
 assert len(compiled)==10 and len(affected['results'])==12
 for row in affected['results']:
     key=(row['batch'],row['package'],row['target_name']);artifact=compiled[key];identity=(*key,row['method']);assert identity not in seen;seen.add(identity)
     assert row['returncode']==0 and Path(row['cwd']).resolve()==Path(artifact['manifest_path']).parent
     executable=Path(row['executable']).resolve(strict=True);assert sha(executable)==row['executable_sha256'] and sha(artifact['executable'])==row['executable_sha256']
-    expected=[str(row['executable']),'--test-threads=1'] if row['method'] is None else [str(row['executable']),row['method'],'--exact','--test-threads=1']
-    assert row['command']==expected
+    expected_local=[str(row['executable']),'--test-threads=1'] if row['method'] is None else [str(row['executable']),row['method'],'--exact','--test-threads=1']
+    assert row['command']==expected_local
     if row['batch']=='cli':assert row['method'] in cli_methods
     else:assert row['method'] is None
     for stream in ['stdout','stderr']:
@@ -136,11 +136,11 @@ for row in affected['results']:
     text=Path(row['stdout']).read_text();error=Path(row['stderr']).read_text()
     assert not re.search(r'\bskipp(?:ing|ed)\b|^skip:|No space left on device|command not found|error while loading shared libraries|failed to (?:spawn|execute)',text+'\n'+error,re.I|re.M)
     summaries=[dict(status=m[0],passed=int(m[1]),failed=int(m[2]),ignored=int(m[3]),measured=int(m[4]),filtered=int(m[5])) for m in re.findall(r'^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out;',text,re.M)]
-    assert summaries==row['summaries'] and len(summaries)==1;summary=summaries[0]
-    assert summary['status']=='ok' and summary['failed']==summary['measured']==0
-    if row['method'] is None:assert summary['filtered']==0
-    else:assert summary['passed']==1 and summary['ignored']==0 and 'test '+row['method']+' ... ok' in text
-    affected_assertions+=summary['passed'];affected_ignored+=summary['ignored'];affected_empty+=summary['passed']==0
+    assert summaries==row['summaries'] and len(summaries)==1;test_summary=summaries[0]
+    assert test_summary['status']=='ok' and test_summary['failed']==test_summary['measured']==0
+    if row['method'] is None:assert test_summary['filtered']==0
+    else:assert test_summary['passed']==1 and test_summary['ignored']==0 and 'test '+row['method']+' ... ok' in text
+    affected_assertions+=test_summary['passed'];affected_ignored+=test_summary['ignored'];affected_empty+=test_summary['passed']==0
 expected_rows={('libraries',p,p.replace('-','_'),None) for p in libraries}|{('integrations',p,t,None) for p,t in integrations}|{('cli','bald','elf_replace',m) for m in cli_methods}
 assert seen==expected_rows
 required_logs[args.affected_report.resolve()]=sha(args.affected_report)
