@@ -23,20 +23,28 @@ fn defsym_keeps_common_extraction_and_dso_demand_while_an_input_assignment_stays
     let context = NameHashContext::default();
     let keys = context.keys();
     let common = [LazySym::Common(b"hook")];
+    let undefined = [LazySym::StrongUndef(b"hook")];
     let fallback = [LazySym::StrongDef(b"fallback")];
     let archive = [LazySym::StrongDef(b"hook")];
     let metadata = [GsymMeta { h: name_bytes_hash(b"hook"), c: name_confirm(keys, b"hook"), len: 4, flags: 0 }];
-    let files = [
-        Input { symbols: &fallback, metadata: &[], lazy: false },
-        Input { symbols: &common, metadata: &[], lazy: false },
-        Input { symbols: &archive, metadata: &metadata, lazy: true },
-    ];
-    let definitions = [(b"hook".to_vec(), 0, false)];
-    let reads = [Read { name: "fallback".into(), guard: None, position: 0, scan_position: 0 }];
-    let values = [Provide { name: "hook".into(), position: 0, unconditional: true, reads: reads.to_vec() }];
-    for command in [true, false] {
-        let lazy = build_lazy_table(keys, &files, &[(&metadata, 1)]);
-        let positions = [Position { index: 0, start: 0, order: u64::from(!command), group: false, deferred: false }];
+    // The RHS is known before the assignment; COMMON/undefined demand and
+    // the archive arrive after it. A forward RHS would leave State unready.
+    let definitions = [(b"hook".to_vec(), 1, false)];
+    let reads = [Read { name: "fallback".into(), guard: None, position: 1, scan_position: 1 }];
+    let values = [Provide { name: "hook".into(), position: 1, unconditional: true, reads: reads.to_vec() }];
+    for (tentative, command) in [(true, true), (true, false), (false, true), (false, false)] {
+        let files = [
+            Input { symbols: &fallback, metadata: &[], lazy: false },
+            Input { symbols: if tentative { &common } else { &undefined }, metadata: &[], lazy: false },
+            Input { symbols: &archive, metadata: &metadata, lazy: true },
+        ];
+        // Metadata is indexed by every input, including eager inputs with no
+        // lazy definitions. The provider belongs to the third input.
+        let lazy = build_lazy_table(keys, &files, &[(&[], 0), (&[], 0), (&metadata, 1)]);
+        let entry = lazy.entry_by_name(keys, b"hook").expect("the archive's hook definition is indexed");
+        assert_eq!(entry.as_match(&lazy).member.index(), 2);
+        let positions =
+            [Position { index: 0, start: 1, order: 2 + u64::from(!command), group: false, deferred: false }];
         let mut state = State::new(
             keys,
             &files,
@@ -47,20 +55,23 @@ fn defsym_keeps_common_extraction_and_dso_demand_while_an_input_assignment_stays
             |_| None,
         )
         .unwrap();
-        let events = state.retention(lazy.order());
+        let defines_hook = state.retention(lazy.order()).iter().any(|&(name, _, defined)| name == b"hook" && defined);
+        assert!(state.is_ready(b"hook"), "the preceding RHS definition makes the assignment active");
         assert_eq!(
-            events.iter().any(|&(name, _, defined)| name == b"hook" && defined),
-            !command,
-            "only an input-script assignment becomes a strong definition during library selection"
+            defines_hook,
+            !tentative || !command,
+            "only COMMON demand defers a command-line assignment's strong definition during library selection"
         );
-        let entry = lazy.entry_by_name(keys, b"hook").unwrap();
-        let common = QueueEntry::new(&lazy, entry, true);
-        let ordinary = QueueEntry::new(&lazy, entry, false);
-        assert_eq!(
-            state.allows(lazy.order(), &common, None),
-            command,
-            "a command-line assignment must not hide an archive's COMMON upgrade"
-        );
-        assert!(!state.allows(lazy.order(), &ordinary, None), "ordinary undefineds still bind to the assignment");
+        if tentative {
+            let upgrade = QueueEntry::new(&lazy, entry, true);
+            assert_eq!(
+                state.allows(lazy.order(), &upgrade, None),
+                command,
+                "a command-line assignment must not hide an archive's COMMON upgrade"
+            );
+        } else {
+            let ordinary = QueueEntry::reference_from(&lazy, entry, 1);
+            assert!(!state.allows(lazy.order(), &ordinary, None), "ordinary undefineds still bind to the assignment");
+        }
     }
 }
