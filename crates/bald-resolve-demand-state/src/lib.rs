@@ -1,5 +1,6 @@
 pub mod candidates;
 pub mod catalog;
+pub mod hits;
 
 use bald_dynamic::DsoSym;
 

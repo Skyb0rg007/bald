@@ -1,11 +1,11 @@
 //! GNU --as-needed retention with cached first-read facts and DT_NEEDED-aware DSO references.
 use bald_dynamic::{DsoRef, DsoRefKind, SharedObject};
-use bald_elf_types::STB_WEAK;
 use bald_input_name::NameHashKeys;
 use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_demand_preparation as preparation;
 use bald_resolve_demand_state::candidates::{Candidates, Referrers};
 use bald_resolve_demand_state::catalog::Names;
+use bald_resolve_demand_state::hits::HitCache;
 use bald_resolve_demand_state::{FirstSeen, PluginRescan};
 use bald_resolve_extract_types::demand::{Kind as DemandKind, group_limit, plugin_references, settled_shared};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
@@ -85,6 +85,8 @@ pub fn at_group_read<'link, T: ExtractionInput<'link>>(
 struct Interest {
     names: Arc<Names>,
     renames: FxHashMap<(u64, usize), (u64, usize)>,
+    /// Each input's matches against these names and renames.
+    hits: Arc<HitCache<(usize, DemandKind)>>,
 }
 impl Interest {
     fn new(keys: &NameHashKeys, dsos: &[&SharedObject<'_>], weak: bool) -> (Self, Vec<Vec<usize>>) {
@@ -102,7 +104,7 @@ impl Interest {
                 .map(|dso| dso.defs.keys().map(|name| names.insert(name_confirm(keys, name), name.len())).collect())
                 .collect()
         };
-        (Self { names: Arc::new(names), renames: FxHashMap::default() }, by_library)
+        (Self { names: Arc::new(names), renames: FxHashMap::default(), hits: Arc::default() }, by_library)
     }
 }
 /// Cached --as-needed names and facts; later queries scan only new live inputs.
@@ -179,6 +181,7 @@ impl DemandScan {
             .iter()
             .map(|(from, to)| ((name_confirm(keys, from), from.len()), (name_confirm(keys, to), to.len())))
             .collect();
+        scan.interest.hits = Arc::default();
     }
     pub fn omit_ir_reference(&mut self, keys: &NameHashKeys, name: &[u8]) {
         if let Some(slot) = self.interest.names.find(name_confirm(keys, name), name.len())
@@ -235,6 +238,7 @@ impl DemandScan {
         let total = libraries.iter().map(|(_, dso)| dso.defs.len()).sum::<usize>();
         let largest = libraries.iter().map(|(_, dso)| dso.defs.len()).max().unwrap_or(0);
         let bits = (total * 16).next_power_of_two().max(64);
+        scan.interest.hits = Arc::default();
         let names = Arc::make_mut(&mut scan.interest.names);
         names.track_weak |= demand.track_weak;
         names.slots.reserve(largest.saturating_sub(names.slots.len()));
@@ -486,7 +490,7 @@ impl DemandScan {
         object: &ObjectFile<'_>,
         hits: &mut Vec<(usize, DemandKind)>,
     ) {
-        scan_object(name_hash_keys, object, &self.interest, hits);
+        preparation::object::scan_object(name_hash_keys, object, (&self.interest.names, &self.interest.renames), hits);
     }
     pub fn note_summary<const PLUGIN: bool>(
         &self,
@@ -752,13 +756,26 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             .zip(scanned)
             .enumerate()
             .map(|(index, ((file, &live), &scanned))| {
-                let mut hits = Vec::new();
-                if live && !scanned {
-                    let plugin = file.is_plugin_input()
-                        || self.plugin_rescan.as_ref().is_some_and(|policy| policy.inputs.contains(&index));
+                if !live || scanned {
+                    return Vec::new();
+                }
+                let plugin = file.is_plugin_input()
+                    || self.plugin_rescan.as_ref().is_some_and(|policy| policy.inputs.contains(&index));
+                let identity = match file.extraction_view() {
+                    ExtractionView::Object(object) => std::ptr::from_ref(object) as usize,
+                    ExtractionView::Summary { syms, .. } => syms.as_ptr() as usize,
+                    ExtractionView::Dso(_) => 0,
+                };
+                interest.hits.get_or_scan((self.files.len(), index), (plugin, identity), || {
+                    let mut hits = Vec::new();
                     match file.extraction_view() {
                         ExtractionView::Object(object) => {
-                            scan_object(self.name_hash_keys, object, interest, &mut hits);
+                            preparation::object::scan_object(
+                                self.name_hash_keys,
+                                object,
+                                (&interest.names, &interest.renames),
+                                &mut hits,
+                            );
                             if plugin {
                                 plugin_references(&mut hits);
                             }
@@ -786,8 +803,8 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                         }
                         ExtractionView::Dso(_) => {}
                     }
-                }
-                hits
+                    hits
+                })
             })
             .collect()
     }
@@ -914,78 +931,5 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                 .names
                 .find(name_confirm(self.name_hash_keys, reference.name), reference.name.len())
                 .is_none_or(|slot| seen.definition[slot] >= library)
-    }
-}
-fn scan_object(
-    name_hash_keys: &NameHashKeys,
-    object: &ObjectFile<'_>,
-    interest: &Interest,
-    hits: &mut Vec<(usize, DemandKind)>,
-) {
-    let first_global = object.first_global.min(object.symbols.len());
-    let globals = object.symbols.len() - first_global;
-    let metadata = object.gsym_meta_all();
-    let mut note = |index: usize, slot: usize| {
-        let symbol = &object.symbols[index];
-        let kind = if symbol.is_undef() {
-            if symbol.st_other & 3 != 0 {
-                // This name already requires a regular provider at this read.
-                DemandKind::StrongDefinition
-            } else if symbol.binding() == STB_WEAK {
-                if !interest.names.track_weak {
-                    return;
-                }
-                DemandKind::WeakReference
-            } else {
-                DemandKind::Reference
-            }
-        } else if symbol.is_common() {
-            if symbol.st_other & 3 != 0 { DemandKind::StrongDefinition } else { DemandKind::Common }
-        } else if symbol.binding() == STB_WEAK {
-            DemandKind::WeakDefinition
-        } else {
-            DemandKind::StrongDefinition
-        };
-        hits.push((slot, kind));
-    };
-    if object.versioned_globals {
-        for index in first_global..object.symbols.len() {
-            if object.symbols[index].is_undef() || object.symbols[index].is_common() {
-                continue;
-            }
-            let name = object.sym_name(&object.symbols[index]);
-            if let Some(at) = name.windows(2).position(|pair| pair == b"@@")
-                && let Some(slot) = interest.names.find(name_confirm(name_hash_keys, &name[..at]), at)
-            {
-                note(index, slot);
-            }
-        }
-    }
-    if metadata.len() >= globals {
-        for (offset, meta) in metadata[..globals].iter().enumerate() {
-            let raw = (meta.c, meta.len as usize);
-            let (confirm, len) = if !interest.renames.is_empty() && object.symbols[first_global + offset].is_undef() {
-                interest.renames.get(&raw).copied().unwrap_or(raw)
-            } else {
-                raw
-            };
-            if interest.names.may_contain(confirm)
-                && let Some(slot) = interest.names.find(confirm, len)
-            {
-                note(first_global + offset, slot);
-            }
-        }
-        return;
-    }
-    for index in first_global..object.symbols.len() {
-        let (name, _, confirm) = object.sym_name_hashed2_at(name_hash_keys, index);
-        let (confirm, len) = if object.symbols[index].is_undef() {
-            interest.renames.get(&(confirm, name.len())).copied().unwrap_or((confirm, name.len()))
-        } else {
-            (confirm, name.len())
-        };
-        if let Some(slot) = interest.names.find(confirm, len) {
-            note(index, slot);
-        }
     }
 }

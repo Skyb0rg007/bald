@@ -1,4 +1,5 @@
 //! Resource-bounded hashing of shared-library demand catalogs.
+pub mod object;
 pub mod summary;
 use bald_dynamic::SharedObject;
 use bald_input_name::NameHashKeys;
