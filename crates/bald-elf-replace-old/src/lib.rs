@@ -360,19 +360,35 @@ fn removed(
         }
         gone.push((unit, from_cache(loaded, image, state, key, None, bald_elf_replace_object::empty())?));
     }
-    let input =
-        |(key, old)| Ok(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old, image)? });
+    let input = |(key, old): (String, Old)| {
+        let old = changed(old, image, loaded, &key)?;
+        Ok(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old })
+    };
     gone.into_iter().map(input).collect()
 }
 
-/// `old` for an object that changed: it is laid out again in full.
-/// One patches added sections to may keep a table's member, which the
-/// link's record tells by where the object was.
-fn changed(old: Old, image: &Image<'_>) -> Result<Old, String> {
-    if image.kept.is_some() && old.present.is_some() {
-        return Err("an object placed in part changes in an image with tables".into());
+/// `old` for the object `key` that changed: it is laid out again in full.
+/// One patches added sections to was never asked whether it keeps a
+/// table's member: the link's record tells by where the object was, and by
+/// its place in the link.
+fn changed(old: Old, image: &Image<'_>, loaded: &Loaded<'_>, key: &str) -> Result<Old, String> {
+    if let Some(kept) = image.kept.as_deref().filter(|_| old.present.is_some()) {
+        let owner = order(loaded, key).and_then(|first| u32::try_from(first).ok());
+        if owner.is_none_or(|owner| kept.owns(owner))
+            || old.ranges.iter().any(|&(start, size, _)| kept.holds(start, size))
+        {
+            return Err("a changed object keeps a table's member in the image".into());
+        }
     }
     Ok(Old { present: None, ..old })
+}
+
+/// `old` for an object placed in part that is laid out again whole though
+/// it did not change (it names something that moves): where each section
+/// it has is stays on record, for those whose place is their meaning.
+pub fn whole(old: Old, image: &Image<'_>, loaded: &Loaded<'_>, key: &str) -> Result<Old, String> {
+    let was = old.present.clone();
+    Ok(Old { was, ..changed(old, image, loaded, key)? })
 }
 
 fn candidate(input: &ChangedInput) -> PatchCandidate<'_> {
@@ -441,14 +457,15 @@ pub fn changed_objects<'a>(
             Some(old) => old,
             None => from_cache(loaded, image, state, path, None, bald_elf_replace_object::empty())?,
         };
-        found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old, image)? });
+        let old = changed(old, image, loaded, &key)?;
+        found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old });
     }
     for input in &changes.files {
         let bytes: &'static [u8] = input.data;
         if !bytes.starts_with(b"!<arch>\n") {
             let key = stable(&input.cache_path);
             let old = match state.and_then(|s| from_state(s, &key)) {
-                Some(old) => changed(old, image)?,
+                Some(old) => changed(old, image, loaded, &key)?,
                 None if added.contains(&input.cache_path) => Old::default(),
                 None => from_cache(loaded, image, state, &input.cache_path, None, bytes)?,
             };
@@ -535,7 +552,8 @@ pub fn changed_objects<'a>(
         for (key, digest, member, origin) in changes {
             let old = match origin {
                 Origin::Placed(key) => {
-                    changed(from_state(state.ok_or("no state")?, &key).ok_or("no state record")?, image)?
+                    let old = from_state(state.ok_or("no state")?, &key).ok_or("no state record")?;
+                    changed(old, image, loaded, &key)?
                 }
                 Origin::Recorded(key) => from_cache(loaded, image, state, &key, None, member)?,
             };

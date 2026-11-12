@@ -10,8 +10,6 @@ use bald_elf_replace_state::State;
 use bald_input_cache_format::Loaded;
 use rustc_hash::FxHashSet;
 
-const PART: &str = "an object placed in part would be laid out again";
-
 /// Add to `changed` the unchanged objects that name one of `names`, data
 /// the patch moves: nothing forwards a read of data's old address, so each
 /// is laid out again, as an edited object is, and reads it where it is.
@@ -51,29 +49,34 @@ pub(crate) fn adopt<'a>(
     copies: &'a bald_elf_replace_object::Copies,
 ) -> Result<(), String> {
     let key = stable(recorded);
-    match changed.iter().find(|c| c.key == key).map(|c| c.old.present.is_some()) {
-        Some(true) => return Err(PART.into()),
-        Some(false) => return Ok(()),
-        None => {}
+    // One a patch placed in part, or adds to now, is laid out whole too.
+    let at = changed.iter().position(|c| c.key == key);
+    if at.is_some_and(|at| changed[at].old.present.is_none()) {
+        return Ok(());
     }
     if data.get(16..18) != Some(&bald_elf_types::ET_REL.to_le_bytes()) {
         return Ok(());
     }
-    let object = Object::parse_in(data, copies)?;
-    let old = match state.and_then(|s| from_state(s, &key)) {
-        Some(old) if old.present.is_some() => return Err(PART.into()),
-        Some(old) => old,
+    let whole = |object: &Object<'a>| match state.and_then(|s| from_state(s, &key)) {
+        Some(old) if old.present.is_some() => bald_elf_replace_old::whole(old, image, loaded, &key),
+        Some(old) => Ok(old),
         // As the full link placed it, section by section.
         None => {
-            let placed = from_cache(loaded, image, state, recorded, Some(&object), data)?;
-            Old {
+            let placed = from_cache(loaded, image, state, recorded, Some(object), data)?;
+            Ok(Old {
                 was: placed.present,
                 folded: placed.folded,
                 shrunk: placed.shrunk,
                 ..from_cache(loaded, image, state, recorded, None, data)?
-            }
+            })
         }
     };
+    if let Some(at) = at {
+        changed[at].old = whole(&changed[at].object)?;
+        return Ok(());
+    }
+    let object = Object::parse_in(data, copies)?;
+    let old = whole(&object)?;
     let hash = bald_input_fingerprint::probe_hash(data);
     changed.push(Changed { key, hash, object, old });
     if changed.len() > MOST_OBJECTS {

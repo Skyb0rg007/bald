@@ -122,7 +122,21 @@ pub fn unchanged(
     let loaded_when_asked = |object: &&bald_elf_replace_state::Object| {
         !held.contains(object.key.as_str()) && !eager.contains_key(object.key.as_str())
     };
-    let placed = state.iter().flat_map(|state| &state.objects).filter(loaded_when_asked);
+    // A regular archive's member is followed through the selection the
+    // link made, as one no patch has placed is: what the edit asks of it
+    // matters only if it has a part in an ordered section, which is where
+    // the patch that placed it left it.
+    let sections = image.elf.sections.iter().enumerate();
+    let tables: Vec<(u64, u64)> = sections
+        .filter(|&(i, section)| by_place(image.elf.section_name(i).unwrap_or_default(), section))
+        .map(|(_, section)| (section.addr, section.size))
+        .collect();
+    let in_table = |&(at, size, _): &(u64, u64, bool)| {
+        tables.iter().any(|&(start, length)| at < start + length && start < at + size.max(1))
+    };
+    let ordered_or_loose =
+        |object: &&bald_elf_replace_state::Object| !object.key.ends_with(')') || object.ranges.iter().any(in_table);
+    let placed = state.iter().flat_map(|state| &state.objects).filter(loaded_when_asked).filter(ordered_or_loose);
     if placed.flat_map(|object| &object.names).any(|name| differing.contains(&key(&name.name))) {
         return Err("the edit changes what it asks of an input a patch has placed".into());
     }

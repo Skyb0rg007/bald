@@ -1811,13 +1811,14 @@ fn a_patch_imports_what_its_objects_newly_use() {
 }
 
 #[test]
-fn assembly_that_may_read_where_it_runs_is_not_moved() {
+fn assembly_that_may_read_where_it_runs_leaves_no_jump_behind() {
     if !elf_x86_64_host() {
         return;
     }
     // `value` calls a local routine the assembler binds without a
-    // relocation. Compiled code may do that and move; assembly may be
-    // using the return address, so its section stays or the link is full.
+    // relocation. Compiled code may do that and leave a jump where it was;
+    // assembly may be using the return address, so its section moves whole
+    // and what calls it is laid out again, to call it where it is.
     let assembly = |pad: usize, add: i32| {
         format!(
             ".text\n.globl value\n.type value,@function\nvalue:\n  endbr64\n  call helper\n  add ${add}, %eax\n{}  ret\n\
@@ -1840,8 +1841,9 @@ fn assembly_that_may_read_where_it_runs_is_not_moved() {
     // Grown past its place, `value` would have to move.
     assemble(&t, &assembly(64, 5));
     let (_, log) = link(&t, &inputs, false);
-    assert!(log.contains("a moved entry has an implicit code address"), "{log}");
-    assert_runs_like_fresh(&t, &inputs, &log, "full");
+    assert!(log.contains("1 added from unchanged inputs"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    assert_eq!(stdout(&t.path("out"), &[]), "hi 6\n");
 }
 
 #[test]
@@ -3171,5 +3173,125 @@ fn the_first_patch_knows_a_rebuilt_archives_unchanged_members_by_hash() {
         assert_runs_like_fresh(&t, &inputs, &log, if n == 0 { "full" } else { "replace" });
         // The first patch has the link's hashes; the second has its own state.
         assert_eq!(log.contains("archive member hashes: 2 noted by the link"), n == 1, "{log}");
+    }
+}
+
+/// A function too short to hold a jump (rustc's empty functions are one
+/// `ret`) that grows has nowhere to leave one: it moves as data does, and
+/// the objects that call it are laid out again.
+#[test]
+fn a_function_with_no_room_for_a_jump_moves_with_its_callers() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = "#include <stdio.h>\nint tiny(int);\nint (*taken)(int) = tiny;\n\
+                int main(int argc, char **argv) { printf(\"%d %d\\n\", tiny(argc), taken(4)); return 0; }\n";
+    let inputs = [
+        t.obj("main.c", main, FLAGS),
+        t.obj("lib.c", "__attribute__((naked)) int tiny(int x) { __asm__(\"ret\"); }\n", FLAGS),
+    ];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    t.obj("lib.c", "int tiny(int x) { return x * 3 + 1; }\n", FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert!(log.contains("1 added from unchanged inputs"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    assert_eq!(stdout(&t.path("out"), &[]), "4 13\n");
+}
+
+/// An unchanged object a patch added a section to (one the link had
+/// collected, which an edit elsewhere came to use) is laid out again whole
+/// when it changes itself, unless the link's record says it keeps a
+/// table's member: it linked in full whenever the link collected sections.
+#[test]
+fn an_object_placed_in_part_is_laid_out_again_when_it_changes() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let util = |n: u32| format!("int one(int x) {{ return x + {n}; }}\nint two(int x) {{ return x * 2 + {n}; }}\n");
+    let greet = "const char *greet(void) { return \"hi\"; }\n";
+    let lib = |body: &str| format!("int one(int), two(int);\nint value(int x) {{ return {body}; }}\n{greet}");
+    let inputs = [main, t.obj("lib.c", &lib("one(x)"), FLAGS), t.obj("util.c", &util(1), FLAGS)];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    t.obj("lib.c", &lib("one(x) + two(x)"), FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert!(log.contains("1 added from unchanged inputs"), "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    for n in [300, 70_000] {
+        t.obj("util.c", &util(n), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    }
+}
+
+/// An edit that asks an archive's member for another name is re-placed
+/// though a patch has placed the member since the link, as when none has:
+/// only a member with a part in a section ordered by place (an
+/// initializer) is one whose loading the request could move.
+#[test]
+fn asking_more_of_a_member_a_patch_has_placed_is_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for (constructor, verdict) in
+        [("", "replace"), ("__attribute__((constructor)) static void init(void) {}\n", "full")]
+    {
+        let mut t = TestDir::new();
+        let main = "#include <stdio.h>\nint value(int);\n\
+                    int main(int argc, char **argv) { printf(\"%d\\n\", value(argc)); return 0; }\n";
+        let member = |more: &str| {
+            // The member uses the other name itself: it has that section already.
+            format!("{constructor}int g1(int x) {{ return x * 3; }}\nint f1(int x) {{ return g1(x) + {more}; }}\n")
+        };
+        let lib = |body: &str| format!("int f1(int), g1(int);\nint value(int x) {{ return {body}; }}\n");
+        let archive = t.path("libu.a");
+        let pack = |t: &mut TestDir, more: &str| {
+            let member = t.obj("m1.c", &member(more), FLAGS);
+            let _ = std::fs::remove_file(&archive);
+            output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(member), "pack the archive");
+        };
+        pack(&mut t, "2");
+        let inputs = [t.obj("main.c", main, FLAGS), t.obj("lib.c", &lib("f1(x)"), FLAGS), archive.clone()];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        // A patch places the member.
+        pack(&mut t, "(x > 3 ? g1(x + 1) : 7) + 9");
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        t.obj("lib.c", &lib("f1(x) + g1(x)"), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, verdict);
+    }
+}
+
+/// A function that moves takes the objects that call it with it, one a
+/// patch placed in part among them (an unchanged object given a section
+/// the link had collected), in an earlier patch or in this one: it is laid
+/// out again whole.
+#[test]
+fn what_moves_takes_an_object_placed_in_part_with_it() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for together in [false, true] {
+        let mut t = TestDir::new();
+        let main = t.obj("main.c", MAIN, FLAGS);
+        let util = "int tiny(int);\nint one(int x) { return tiny(x) + 1; }\nint two(int x) { return tiny(x) * 2; }\n";
+        let greet = "const char *greet(void) { return \"hi\"; }\n";
+        let lib = |body: &str| format!("int one(int), two(int);\nint value(int x) {{ return {body}; }}\n{greet}");
+        let short = "__attribute__((naked)) int tiny(int x) { __asm__(\"mov %edi, %eax; ret\"); }\n";
+        let inputs =
+            [main, t.obj("lib.c", &lib("one(x)"), FLAGS), t.obj("util.c", util, FLAGS), t.obj("tiny.c", short, FLAGS)];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        t.obj("lib.c", &lib("one(x) + two(x)"), FLAGS);
+        if !together {
+            let (_, log) = link(&t, &inputs, false);
+            assert!(log.contains("1 added from unchanged inputs"), "{log}");
+            assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        }
+        t.obj("tiny.c", "int tiny(int x) { return x * 5 + 3; }\n", FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
     }
 }

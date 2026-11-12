@@ -184,14 +184,21 @@ reading them.
   References, the changed object's own included, keep the old address, so
   function identity holds. Code can also name an address without a
   relocation, where the assembler knew the distance: a moved function that a
-  RIP-relative `lea` in its own section names that way links in full, as
-  does a section with a `call` to its next instruction, which reads the PC
-  itself. A call the assembler bound (a recursion, a call to a local
-  function of the section) moves with what it calls. That holds for code a
-  compiler wrote, which the object's `.comment` says (GCC, Clang and rustc
-  sign their output; `-fno-ident` leaves it unsigned). Code without that
-  mark is taken for assembly, which may read a return address and compute
-  from it: there any such call or `lea` in a section that moves links in
+  RIP-relative `lea` in its own section names that way would then have two
+  addresses, as would a section with a `call` to its next instruction, which
+  reads the PC itself. A call the assembler bound (a recursion, a call to a
+  local function of the section) moves with what it calls. That holds for
+  code a compiler wrote, which the object's `.comment` says (GCC, Clang and
+  rustc sign their output; `-fno-ident` leaves it unsigned). Code without
+  that mark is taken for assembly, which may read a return address and
+  compute from it.
+* A function that cannot leave such a jump moves as data does, with no
+  jump: one whose address is named in those ways, one with no room for a
+  jump where it was (a function that was a single `ret`, as rustc's empty
+  ones are), one whose jump another's would overlap. Every unchanged
+  object that names it is laid out again and calls it where it is, so it
+  has one address still. What that reaches is held to the limit an edit
+  is: more than a forty-eighth of the image's size in objects links in
   full. A name
   keeps its address when it moves to another changed object, as rustc moves
   generic instantiations between codegen units.
@@ -204,8 +211,9 @@ reading them.
   finds the data by name, through the export, whose value follows. The
   link runs in full where that set cannot be had exactly: an input that
   cannot be read, an object an earlier patch placed only in part, another
-  name the link gave the same data (`--defsym`, a script), more than 2,048
-  objects, or data in a section that also holds a function.
+  name the link gave the same data (`--defsym`, a script), or more than
+  2,048 objects. Data in a section that also holds a function moves with
+  it, and no jump is left.
 * A section whose place in the image is its meaning does not move.
   `.init_array`, `.fini_array` and `.preinit_array` run in link order: a
   changed object's entries are written where its old ones are, when it has
@@ -259,7 +267,11 @@ reading them.
   then not load it, and a weak reference to what it defines would find
   nothing (a regular archive's members are followed through the
   selection the link made, and such an edit links in full only where the
-  member would go). An object the link loaded from between `--start-lib`
+  member would go). A member a patch has placed since the link is such
+  an input by where the patch left it, in an ordered section or not; a
+  thin archive's member or a `--start-lib` object that a patch has placed
+  links in full when an edit asks otherwise for a name it defines, since
+  its record is of what it was. An object the link loaded from between `--start-lib`
   and `--end-lib` is recorded in the cache as any object is: a patch
   knows what it uses, and lays it out again when it changes.
   A name no object
@@ -550,7 +562,7 @@ relocation arithmetic. What differs:
 * **A moved function** leaves a `b` at its old address; in an image marked
   for branch target identification (BTI), a `bti c` and then the `b`, since
   the address may be called through a pointer. A function too small for
-  that links in full. Code that an `adr` names without a relocation follows
+  that moves without one, with the objects that name it. Code that an `adr` names without a relocation follows
   the body, as a jump table's base does; an `adrp` without one, whose page
   no move keeps, links in full, and so does assembly with any such `adr` or
   `bl`.
@@ -738,7 +750,7 @@ stay.
 A patch is worth making while the edit is small beside the program. Laying
 a megabyte of objects out again takes some thirty times as long as a full
 link takes to write a megabyte of the image, so an edit that rebuilds more
-than a thirty-second of the image's size in objects (and more than 16 MiB)
+than a forty-eighth of the image's size in objects (and more than 16 MiB)
 links in full, as does one that reaches more than 2,048 objects. A debug
 build of a Rust program whose generic library changes is the common case:
 one line rebuilds most of the program's code.

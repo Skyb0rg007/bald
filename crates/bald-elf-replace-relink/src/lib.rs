@@ -322,7 +322,7 @@ pub fn run(
     // a full link writes one of the image: an edit that rebuilds more than
     // this of it is linked sooner in full.
     let bytes: usize = inputs.iter().map(|input| input.data.len()).sum();
-    if bytes > (image.len() / 32).max(16 << 20) {
+    if bytes > (image.len() / 48).max(16 << 20) {
         return Err(format!(
             "the edit changes {} MiB of objects in an image of {} MiB, which a full link places sooner",
             bytes >> 20,
@@ -553,6 +553,10 @@ pub fn run(
         round += 1;
         movable.extend(names);
         complete::moves::dependents(loaded, &parsed, state.as_ref(), &mut changed, &shelf, &tables, &movable)?;
+        let bytes: usize = changed.iter().map(|c| c.object.elf.data.len()).sum();
+        if bytes > (image.len() / 48).max(16 << 20) {
+            return Err(format!("what moves reaches {} MiB of objects, which a full link places sooner", bytes >> 20));
+        }
     };
     shelf.others.none_wanted(&patched.unexported)?;
     if !attempt.lld {

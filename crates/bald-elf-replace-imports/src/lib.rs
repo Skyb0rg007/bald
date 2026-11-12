@@ -382,6 +382,18 @@ impl Visibility {
                 !edited.contains(key.as_str()) && !placed.contains(key.as_str())
             })
         };
+        // What a placed object defines now, and how, is in the patches' record.
+        let lengths: FxHashSet<u32> = referred.iter().map(|&(_, _, length)| length).collect();
+        for object in shelf.state.iter().flat_map(|s| &s.objects).filter(|o| !edited.contains(o.key.as_str())) {
+            let names = object.names.iter().filter(|n| n.visibility == 2 && lengths.contains(&(n.name.len() as u32)));
+            hidden.extend(names.map(|n| {
+                (
+                    bald_input_name::name_bytes_hash(&n.name),
+                    bald_input_name::name_confirm(keys, &n.name),
+                    n.name.len() as u32,
+                )
+            }));
+        }
         let (defined, referenced) =
             (bald_input_types::GsymMeta::DEFINITION_VISIBILITY, bald_input_types::GsymMeta::REFERENCE_VISIBILITY);
         let hides = |m: &bald_input_types::GsymMeta| (m.flags & defined) >> 17 == 2 || (m.flags & referenced) >> 9 == 2;

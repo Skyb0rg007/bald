@@ -429,3 +429,24 @@ fn what_a_riscv64_patch_cannot_match_links_in_full() {
     assert!(!replaced(&log) && log.contains("export of b may have been for a load through the GOT"), "{log}");
     assert_eq!(run(&t, "out").0, Some(9));
 }
+
+/// A function shorter than a jump (a compressed `ret`) that grows leaves
+/// none where it was: it moves, and the object that calls it and takes its
+/// address is laid out again, though the link had relaxed its call.
+#[test]
+fn a_riscv64_function_with_no_room_for_a_jump_moves_with_its_callers() {
+    if !cross() {
+        return;
+    }
+    let main = "#include <stdio.h>\nint tiny(int);\nint (*taken)(int) = tiny;\n\
+        int main(void) { printf(\"%d %d\\n\", tiny(3), taken(4)); return 0; }\n";
+    let t = TestDir::new();
+    let flags = ["-fno-pic", "-O1", "-ffunction-sections"];
+    let linked = ["-static", "-Wl,--eh-frame-hdr"];
+    let inputs = [compile(&t, "main.c", main, &flags), t.path("unit.o")];
+    compile(&t, "unit.c", "__attribute__((naked)) int tiny(int x) { __asm__(\"ret\"); }\n", &flags);
+    assert!(!replaced(&link(&t, false, "out", &linked, &inputs)));
+    assert_eq!(run(&t, "out"), (Some(0), "3 4\n".to_owned()));
+    compile(&t, "unit.c", "int tiny(int x) { return x * 3 + 1; }\n", &flags);
+    assert_eq!(relink(&t, false, &linked, &inputs), (Some(0), "10 13\n".to_owned()));
+}

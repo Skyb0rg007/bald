@@ -944,23 +944,22 @@ fn lay_out(
             reused.push((at, section.size));
         }
         address[i] = Some(at);
-        // Data has its new address, which the caller answers for; so has
-        // what is folded no longer.
-        moved[i] = shared
-            || old.folded.contains_key(&i)
-            || !executable && !pinned_in[i].is_empty() && pinned_in[i].iter().all(|(_, pinned)| !pinned.function);
+        // A function leaves a jump where it was. One that cannot (it had no
+        // room for one, or its address is known otherwise than by its
+        // name) has its new address as data does, which the caller answers
+        // for: what names it is laid out again. So has what is folded no
+        // longer.
+        let (thunk_size, mut jumps) = (image.thunk_size(), Vec::new());
+        let mut jump = |&(value, pinned): &(u64, Pinned)| {
+            let clear = !reused.meets(pinned.address, thunk_size)
+                && jumps.iter().all(|&at: &u64| at.abs_diff(pinned.address) >= thunk_size);
+            jumps.push(pinned.address);
+            (pinned.function && executable && pinned.room >= thunk_size && clear)
+                && pinned.address.wrapping_sub(value) % section.align.max(1) == 0
+                && identity.prove(object, i, value).is_ok()
+        };
+        moved[i] = shared || old.folded.contains_key(&i) || !pinned_in[i].iter().all(&mut jump);
         for &(value, pinned) in pinned_in[i].iter().filter(|_| !moved[i]) {
-            if pinned.address.wrapping_sub(value) % section.align.max(1) != 0 {
-                return Err("a pinned function's alignment changed".into());
-            }
-            let thunk_size = image.thunk_size();
-            if !(pinned.function && executable) || pinned.room < thunk_size {
-                return Err("a changed object's data moved, and something may refer to it".into());
-            }
-            if reused.meets(pinned.address, thunk_size) {
-                return Err("a pinned function has no room for a disjoint thunk".into());
-            }
-            identity.prove(object, i, value)?;
             plan.thunks.push((pinned.address, at + value));
             reused.push((pinned.address, thunk_size));
         }
