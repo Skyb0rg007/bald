@@ -388,7 +388,13 @@ pub fn pdb_working_path(path: &str) -> String {
                 normalized.pop();
             }
             Component::ParentDir if normalized.has_root() => {}
-            other => normalized.push(other.as_os_str()),
+            other @ (Component::Prefix(_)
+            | Component::RootDir
+            | Component::CurDir
+            | Component::ParentDir
+            | Component::Normal(_)) => {
+                normalized.push(other.as_os_str());
+            }
         }
     }
     bald_input_file_name::of_path(&normalized).into_owned()

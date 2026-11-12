@@ -125,7 +125,11 @@ fn lld_link_lto_selectany_data_yields_to_a_native_definition() {
                 codes.push(exit_code(&image));
             }
             if let [Some(reference), Some(actual)] = &codes[..] {
-                assert_eq!(*reference, Some(if order == "native first" { 101 } else { 102 }), "{lto}, {order}: LLD keeps the first COMDAT for s");
+                assert_eq!(
+                    *reference,
+                    Some(if order == "native first" { 101 } else { 102 }),
+                    "{lto}, {order}: LLD keeps the first COMDAT for s"
+                );
                 assert_eq!(actual, reference, "{lto}, {order}: bald binds s to the native definition");
             }
         }
