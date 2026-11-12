@@ -486,11 +486,30 @@ impl Shelf<'_, '_, '_> {
             return Err(format!("an archive selection input is unreadable: {input}"));
         }
         // A member a name the edit stops demanding selected stays when a
-        // full link would still select it for something else.
+        // full link would still select it for something else. So must one
+        // that defined such a name as the link or a patch had it, and
+        // defines it no longer: the name was what selected it.
+        let stable = bald_elf_replace_old::stable;
+        let recorded = self.loaded.index.iter().filter(member);
+        let mut defined: FxHashSet<String> =
+            recorded.filter_map(|(key, _)| std::str::from_utf8(key).ok().map(stable)).collect();
+        let named = |object: &&bald_elf_replace_state::Object| {
+            object.names.iter().any(|name| risky.contains(&bald_input_name::name_confirm(self.keys, &name.name)))
+        };
+        defined
+            .extend(self.state.iter().flat_map(|state| &state.objects).filter(named).map(|object| object.key.clone()));
         let mut selected = None;
         for (k, table) in tables.tables.iter().enumerate() {
             if table.member.name.is_none() || table.member.recorded.is_none() {
                 continue;
+            }
+            if table.member.recorded.as_deref().is_some_and(|key| defined.contains(&stable(key))) {
+                if selected.is_none() {
+                    selected = Some(selection::selected(tables, changed, provider_only)?);
+                }
+                if selected.as_ref().is_some_and(|s| !s.contains(&k)) {
+                    return Err("a name that goes no longer demands its selected archive member".into());
+                }
             }
             for at in (table.first_global * SYMBOL_SIZE..table.symtab.len()).step_by(SYMBOL_SIZE) {
                 let symbol = Symbol::read(table.symtab, at).ok_or("an archive symbol table is unreadable")?;

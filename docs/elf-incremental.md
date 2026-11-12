@@ -468,6 +468,15 @@ tell that it leaves these so, it links in full:
 * A protected name the image exports is exported at the strictest
   visibility any object gives it. A changed object that no longer mentions
   it, or defines it default, links in full.
+* A link that takes shared libraries only as needed (`--as-needed`, which
+  some compiler drivers ask of every library) names one in `DT_NEEDED`
+  while an object refers strongly to a name it defines, in a section the
+  link keeps or not: the reference need not be an import the image has.
+  A changed object that drops such a reference is re-placed only while
+  the image keeps a strong import that library alone defines; otherwise a
+  full link may leave the library out, with the versions its names give
+  weak references, and the link runs in full. So does one that adds a
+  strong reference to a library the image does not name.
 * A link copies a shared library's variable into the image only while some
   object reads it without the GOT. A changed object that named such a
   variable and does not read it so now links in full: it may have held the

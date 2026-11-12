@@ -549,6 +549,7 @@ pub fn run(
         }
     };
     shelf.others.none_wanted(&patched.unexported)?;
+    bald_elf_replace_needed::unchanged(&parsed, &shelf, &changed)?;
     if !attempt.lld {
         let ctf_inputs: Vec<_> = changed.iter().map(|input| (input.key.as_str(), input.object.elf.data)).collect();
         bald_elf_ctf::relink::replace(context, &parsed.elf, &ctf_inputs, &mut patched)

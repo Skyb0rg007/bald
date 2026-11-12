@@ -3384,3 +3384,77 @@ fn relocated_data_a_patch_moves_stays_protected() {
     let (fresh, _) = link(&t, &inputs, true);
     assert!(std::fs::read(t.path("out")).unwrap() == std::fs::read(fresh).unwrap(), "a patch's bytes stay in the room");
 }
+
+/// A link that takes a shared library only as needed names it while an
+/// object refers strongly to a name it defines. An edit that drops the
+/// last such reference, or adds the first, changes the libraries a full
+/// link names: it is linked in full, and re-placed while another strong
+/// import of the library stays.
+#[test]
+fn an_edit_that_changes_the_libraries_a_link_needs_links_in_full() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for (other, verdict) in [("0", "full"), ("xother()", "replace")] {
+        let mut t = TestDir::new();
+        let library = t.obj("x.c", "int xvalue(void) { return 40; }\nint xother(void) { return 2; }\n", &["-fPIC"]);
+        output_ok(Command::new("cc").arg("-shared").arg("-o").arg(t.path("libx.so")).arg(library), "link the library");
+        let main = format!(
+            "#include <stdio.h>\nint value(void), xother(void);\n\
+             int main(void) {{ printf(\"%d %d\\n\", value(), {other}); return 0; }}\n"
+        );
+        // The reference is in code the link collects: it imports nothing
+        // for it, and still takes the library for it.
+        let lib = |body: &str| {
+            format!("int xvalue(void);\nint unused(void) {{ return {body}; }}\nint value(void) {{ return 7; }}\n")
+        };
+        let inputs = [
+            t.obj("main.c", &main, FLAGS),
+            t.obj("lib.c", &lib("xvalue()"), FLAGS),
+            "-Wl,--as-needed".into(),
+            t.path("libx.so"),
+            format!("-Wl,-rpath,{}", t.dir.path().display()).into(),
+        ];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        // The last reference goes, and then comes again.
+        for body in ["7", "xvalue()"] {
+            t.obj("lib.c", &lib(body), FLAGS);
+            let (_, log) = link(&t, &inputs, false);
+            assert_runs_like_fresh(&t, &inputs, &log, verdict);
+        }
+    }
+}
+
+/// An archive's member goes when the one name that selected it does: the
+/// edit that removes a function from the member and its call from the
+/// program leaves nothing a link would take the member for, though no
+/// member defines the name any more to say which it was.
+#[test]
+fn a_member_whose_selecting_name_is_removed_is_selected_no_longer() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = |call: &str| {
+        format!(
+            "#include <stdio.h>\nint sel(void);\nvoid p_rep(void) __attribute__((weak));\n\
+             int main(void) {{ printf(\"%d\\n\", {call}); if (p_rep) p_rep(); return 0; }}\n"
+        )
+    };
+    let member = |sel: &str| format!("#include <stdio.h>\n{sel}void p_rep(void) {{ puts(\"p linked\"); }}\n");
+    let archive = t.path("libp.a");
+    let pack = |t: &mut TestDir, sel: &str| {
+        let member = t.obj("p.c", &member(sel), FLAGS);
+        let _ = std::fs::remove_file(&archive);
+        output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(member), "pack the archive");
+    };
+    pack(&mut t, "int sel(void) { return 5; }\n");
+    let inputs = [t.obj("main.c", &main("sel()"), FLAGS), archive.clone()];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "5\np linked\n");
+    pack(&mut t, "");
+    t.obj("main.c", &main("0"), FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "0\n");
+}

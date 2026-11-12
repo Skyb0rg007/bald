@@ -3088,6 +3088,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-needed"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-inputs",
+ "bald-elf-replace-old",
+ "bald-elf-types",
+ "bald-input-name",
+ "bald-input-types",
+ "bald-rayon",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-notes"
 version = "1.0.0"
 dependencies = [
@@ -3240,6 +3256,7 @@ dependencies = [
  "bald-elf-replace-inputs",
  "bald-elf-replace-kept",
  "bald-elf-replace-localized",
+ "bald-elf-replace-needed",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
  "bald-elf-replace-plan",
