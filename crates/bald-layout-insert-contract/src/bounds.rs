@@ -98,7 +98,7 @@ pub fn evaluate(
             continue;
         }
         let id = OutputSectionId::from_usize_unchecked(index);
-        if order.contains(&id) {
+        if output.flags & SHF_ALLOC != 0 && order.contains(&id) {
             continue;
         }
         let Some((rank, after)) =
