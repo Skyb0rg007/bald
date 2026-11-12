@@ -39,6 +39,7 @@ fn resolution<'a>(keys: &'a NameHashKeys, storage: &'a LinkStorage) -> Resolutio
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,
+        gc_parents: None,
     }
 }
 

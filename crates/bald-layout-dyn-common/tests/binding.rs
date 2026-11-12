@@ -47,6 +47,7 @@ fn resolution<'a>(keys: &'a NameHashKeys, definition: Definition, visibility: u8
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,
+        gc_parents: None,
     }
 }
 fn policy(lld: bool, excluded: &FxHashSet<Vec<u8>>) -> BindingPolicy<'_> {

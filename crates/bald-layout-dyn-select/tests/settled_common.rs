@@ -40,6 +40,7 @@ fn resolution<'a>(storage: &'a LinkStorage) -> Resolution<'a> {
         undefined_assigned: Vec::new(),
         script_sections: None,
         cross_ref_sections: None,
+        gc_parents: None,
     }
 }
 
