@@ -1,0 +1,12 @@
+{
+  "baseline_commit": "0e4fb7783f1aa23ed6c04cba4d1b7b683e836047",
+  "candidate_commit": "87d0ba38d1",
+  "build_command": "scripts/build-release.sh -p bald --bin bald -j4",
+  "same_source_directory": "/tmp/oldest20-base-src",
+  "profile": "committed plain release: ThinLTO, codegen-units=1; debug sections stripped from independent copies before freezing",
+  "baseline_sha256": "53a646bb06689da508bc08face97aa8015294e141c18df19b70f091cada1f83d",
+  "candidate_sha256": "92dfcd758a3eff8ec25c91b0cf74cddf2dcaeb9564f53986bb7b2c74971598e0",
+  "source_overlay_sha256": "b4bde68960e8daf07ef41340213849c0909d2b9e926db77c594d17c8cd8b4878",
+  "toolchain": "Rust/Cargo 1.99.0, LLVM/Clang 18.1.8, genuine GNU ld 2.44 and LLD 23.1.1 references",
+  "agents": 10
+}

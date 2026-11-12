@@ -1,0 +1,127 @@
+{
+  "chronology-0": {
+    "files": [
+      "liblocal.a",
+      "consumer.o",
+      "libdata.a"
+    ],
+    "expected_import_s": true,
+    "linked": true,
+    "import_s": true,
+    "passed": true,
+    "stderr": ""
+  },
+  "chronology-1": {
+    "files": [
+      "consumer.o",
+      "libdata.a",
+      "liblocal.a"
+    ],
+    "expected_import_s": true,
+    "linked": true,
+    "import_s": true,
+    "passed": true,
+    "stderr": ""
+  },
+  "chronology-2": {
+    "files": [
+      "consumer.o",
+      "liblocal.a",
+      "libdata.a"
+    ],
+    "expected_import_s": false,
+    "linked": true,
+    "import_s": false,
+    "passed": true,
+    "stderr": ""
+  },
+  "separate": {
+    "linked": true,
+    "stderr": "",
+    "passed": true,
+    "sections": {
+      ".text": "0x60000060",
+      ".data": "0xc0000040",
+      ".didata": "0xc0000040",
+      ".rdata": "0x40000040",
+      ".pdata": "0x40000040",
+      ".xdata": "0x40000040",
+      ".bss": "0xc0000080",
+      ".idata": "0x40000040",
+      ".tls": "0xc0000040",
+      ".reloc": "0x42000040",
+      "/4": "0x42000040",
+      "/19": "0x42000040",
+      "/31": "0x42000040",
+      "/45": "0x42000040",
+      "/57": "0x42000040",
+      "/70": "0x42000040",
+      "/81": "0x42000040",
+      "/97": "0x42000040",
+      "/113": "0x42000040"
+    },
+    "exit": 42,
+    "idata_read_only": true,
+    "didata_writable": true,
+    "runtime_stderr": "error: XDG_RUNTIME_DIR is invalid or not set in the environment.\n"
+  },
+  "merged": {
+    "linked": true,
+    "stderr": "",
+    "passed": true,
+    "sections": {
+      ".text": "0x60000060",
+      ".data": "0xc0000040",
+      ".didata": "0xc0000040",
+      ".rdata": "0x40000040",
+      ".pdata": "0x40000040",
+      ".xdata": "0x40000040",
+      ".bss": "0xc0000080",
+      ".idata": "0x40000040",
+      ".tls": "0xc0000040",
+      ".reloc": "0x42000040",
+      "/4": "0x42000040",
+      "/19": "0x42000040",
+      "/31": "0x42000040",
+      "/45": "0x42000040",
+      "/57": "0x42000040",
+      "/70": "0x42000040",
+      "/81": "0x42000040",
+      "/97": "0x42000040",
+      "/113": "0x42000040"
+    },
+    "exit": 42,
+    "idata_read_only": true,
+    "didata_writable": true,
+    "runtime_stderr": "error: XDG_RUNTIME_DIR is invalid or not set in the environment.\n"
+  },
+  "normal": {
+    "linked": true,
+    "stderr": "",
+    "passed": true,
+    "sections": {
+      ".text": "0x60000020",
+      ".data": "0xc0000040",
+      ".rdata": "0x40000040",
+      ".pdata": "0x40000040",
+      ".xdata": "0x40000040",
+      ".bss": "0xc0000080",
+      ".idata": "0x40000040",
+      ".tls": "0xc0000040",
+      ".reloc": "0x42000040",
+      "/4": "0x42000040",
+      "/19": "0x42000040",
+      "/31": "0x42000040",
+      "/45": "0x42000040",
+      "/57": "0x42000040",
+      "/70": "0x42000040",
+      "/81": "0x42000040",
+      "/97": "0x42000040",
+      "/113": "0x42000040"
+    },
+    "exit": 42,
+    "idata_read_only": true,
+    "didata_writable": false,
+    "runtime_stderr": "error: XDG_RUNTIME_DIR is invalid or not set in the environment.\n"
+  }
+}

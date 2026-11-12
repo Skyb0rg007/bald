@@ -1,0 +1,108 @@
+{
+  "root": "/tmp/oldest20-perf/corpus",
+  "rows": [
+    {
+      "name": "elf-many",
+      "flavor": "ld",
+      "args": [
+        "-e",
+        "_start",
+        "start.o",
+        "many.o"
+      ],
+      "check": "elf",
+      "same_bytes": true
+    },
+    {
+      "name": "elf-archive",
+      "flavor": "ld",
+      "args": [
+        "-e",
+        "_start",
+        "start.o",
+        "archive.o",
+        "libmany.a"
+      ],
+      "check": "elf",
+      "same_bytes": true
+    },
+    {
+      "name": "gnu-partial",
+      "flavor": "ld",
+      "args": [
+        "-r",
+        "many.o"
+      ],
+      "check": "partial",
+      "same_bytes": true
+    },
+    {
+      "name": "lld-partial",
+      "flavor": "ld.lld",
+      "args": [
+        "-r",
+        "many.o"
+      ],
+      "check": "partial",
+      "same_bytes": false,
+      "note": "The fixed symbol insertion order intentionally changes the partial bytes; both final links must run77 and have the same symbols."
+    },
+    {
+      "name": "gnu-insert",
+      "flavor": "ld",
+      "args": [
+        "-e",
+        "_start",
+        "start.o",
+        "script.o",
+        "many-aux.o",
+        "-T",
+        "normal.ld"
+      ],
+      "check": "elf",
+      "same_bytes": true
+    },
+    {
+      "name": "lld-insert-align",
+      "flavor": "ld.lld",
+      "args": [
+        "-e",
+        "_start",
+        "start.o",
+        "script.o",
+        "many-aux.o",
+        "-T",
+        "aligned.ld"
+      ],
+      "check": "elf",
+      "same_bytes": true
+    },
+    {
+      "name": "gnu-pe-import",
+      "flavor": "x86_64-w64-mingw32-ld",
+      "args": [
+        "-e",
+        "mainCRTStartup",
+        "pe-gnu.o",
+        "libperf.a"
+      ],
+      "check": "pe",
+      "same_bytes": false,
+      "note": "GNU 2.44 independently requires .idata characteristics 0x40000040; baseline emits 0xc0000000. Verify original PE checksums and normalize only that audited header plus its derived checksum. All remaining bytes must match."
+    },
+    {
+      "name": "msvc-optional-import",
+      "flavor": "lld-link",
+      "args": [
+        "/entry:mainCRTStartup",
+        "/subsystem:console",
+        "/nodefaultlib",
+        "/includeoptional:__imp_ext",
+        "pe-msvc.obj",
+        "perf-msvc.lib"
+      ],
+      "check": "pe",
+      "same_bytes": true
+    }
+  ]
+}

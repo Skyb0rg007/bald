@@ -1,0 +1,386 @@
+[
+  {
+    "row": "elf-many",
+    "file": "elf-many-base-aa0.cg",
+    "instructions": 13628016,
+    "sha256": "137f2bdfc1e3bfa1b3c8b417353063b13e9a4ffe0a586978a134cd63dbbc765a"
+  },
+  {
+    "row": "elf-many",
+    "file": "elf-many-base-aa1.cg",
+    "instructions": 13628041,
+    "sha256": "9c69db519a00b5184eebe0b4a2fdd45e2261995b6462dd9f9708d5e4938d22b4"
+  },
+  {
+    "row": "elf-many",
+    "file": "elf-many-base-r0.cg",
+    "instructions": 13627216,
+    "sha256": "81bcd3c5a236d1dfdf7f6323595ed7af523b0dda6a904c7a6fc6e453705775c9"
+  },
+  {
+    "row": "elf-many",
+    "file": "elf-many-cand-r0.cg",
+    "instructions": 13714088,
+    "sha256": "1dee385de149f96f3047931625e5c5d32ca39dd37836db30c755efa86ff4056b"
+  },
+  {
+    "row": "elf-many",
+    "file": "elf-many-base-r1.cg",
+    "instructions": 13628375,
+    "sha256": "3183ffcdb069839495f1961ad7fb7b97e8836d14bca54611cfe5d8f14e15f0cc"
+  },
+  {
+    "row": "elf-many",
+    "file": "elf-many-cand-r1.cg",
+    "instructions": 13713193,
+    "sha256": "431be817fe6da83ffb5b18f63314d7d33a12062f1cf10152e4f2f7f2f2409301"
+  },
+  {
+    "row": "elf-many",
+    "file": "elf-many-base-r2.cg",
+    "instructions": 13627780,
+    "sha256": "b482e417e369ac6c8bfa5ec46572b1305eeaf17349f83fb557430dd1a7d5180c"
+  },
+  {
+    "row": "elf-many",
+    "file": "elf-many-cand-r2.cg",
+    "instructions": 13712729,
+    "sha256": "0dcd1c64ab245510981ba82f9bf7f1cf01c79ceafe0453fdb47badf3da6d8dbe"
+  },
+  {
+    "row": "elf-archive",
+    "file": "elf-archive-base-aa0.cg",
+    "instructions": 5762606,
+    "sha256": "fc2b077f913520e87dec54931917d4e95e0b474d955a78b904281fe6e75e3288"
+  },
+  {
+    "row": "elf-archive",
+    "file": "elf-archive-base-aa1.cg",
+    "instructions": 5762610,
+    "sha256": "fc9717c288fcc5b2a24243e8a21d890e408ee70239fb6f0013d3af053cf55b33"
+  },
+  {
+    "row": "elf-archive",
+    "file": "elf-archive-base-r0.cg",
+    "instructions": 5763176,
+    "sha256": "5e3e1517c0d2be0dfed00ba5466fb855dcfe8e89bf4b3ef73dcb9378c046cfbd"
+  },
+  {
+    "row": "elf-archive",
+    "file": "elf-archive-cand-r0.cg",
+    "instructions": 5763676,
+    "sha256": "5b3c3a10470119eecb4a506062f565ed20a47c6335eabda504bae1a8d84ae7cc"
+  },
+  {
+    "row": "elf-archive",
+    "file": "elf-archive-base-r1.cg",
+    "instructions": 5762455,
+    "sha256": "b7388ac915dfaad545e8bc82178c36850c4879e32032b70109b1fa3399661977"
+  },
+  {
+    "row": "elf-archive",
+    "file": "elf-archive-cand-r1.cg",
+    "instructions": 5764312,
+    "sha256": "728407583925670ec620f18716c9705d7edbcadd7fc4d4ac0195f46b467db395"
+  },
+  {
+    "row": "elf-archive",
+    "file": "elf-archive-base-r2.cg",
+    "instructions": 5763056,
+    "sha256": "71ebff8affc995eefa18abf7e245dcb2c9def91f1a9b51751aae289e564f2874"
+  },
+  {
+    "row": "elf-archive",
+    "file": "elf-archive-cand-r2.cg",
+    "instructions": 5763516,
+    "sha256": "80642f32fe69e6d9f8e634dcae4806d6791e39447a3fa892ad02647c539a0371"
+  },
+  {
+    "row": "gnu-partial",
+    "file": "gnu-partial-base-aa0.cg",
+    "instructions": 12294286,
+    "sha256": "fce2288923099093e06ad0246857a739211ea29f48206c0b3c86aa139880ba31"
+  },
+  {
+    "row": "gnu-partial",
+    "file": "gnu-partial-base-aa1.cg",
+    "instructions": 12295963,
+    "sha256": "b7fd97f6597350fb43b320c2ec17c3b7f14bb0c8862ce5bda247493ced5c7226"
+  },
+  {
+    "row": "gnu-partial",
+    "file": "gnu-partial-base-r0.cg",
+    "instructions": 12294921,
+    "sha256": "af04c61be56b3ae99cc636437d10f6c847320ee1636750b05498727053c2d25f"
+  },
+  {
+    "row": "gnu-partial",
+    "file": "gnu-partial-cand-r0.cg",
+    "instructions": 12311409,
+    "sha256": "89c4f6b53d247575dd3a45bb5ae19931cc63469949acc63688c7fff4c7c3978f"
+  },
+  {
+    "row": "gnu-partial",
+    "file": "gnu-partial-base-r1.cg",
+    "instructions": 12294117,
+    "sha256": "724bd3ee7bc43d8f22554c48c7c0a7f882fb35a039fca2cd0ecf47cfea2fa80e"
+  },
+  {
+    "row": "gnu-partial",
+    "file": "gnu-partial-cand-r1.cg",
+    "instructions": 12310907,
+    "sha256": "55faeca8847017af9a95062dc98136d3b711eba728ab17684df154f9367bc29d"
+  },
+  {
+    "row": "gnu-partial",
+    "file": "gnu-partial-base-r2.cg",
+    "instructions": 12301677,
+    "sha256": "65ae3ca32fbb0d40f6bb827a8b7a8a9fd55abf9fcf6504f1a586ba38e36498fd"
+  },
+  {
+    "row": "gnu-partial",
+    "file": "gnu-partial-cand-r2.cg",
+    "instructions": 12311097,
+    "sha256": "7e559c31a66448055b2f7588f157f7851a537992ca765f79b7952dee8d78a32a"
+  },
+  {
+    "row": "lld-partial",
+    "file": "lld-partial-base-aa0.cg",
+    "instructions": 13867094,
+    "sha256": "4bcf566a1f5000a63169cb88a604bd90f306d8dc32bb7564997e1ed461d2e420"
+  },
+  {
+    "row": "lld-partial",
+    "file": "lld-partial-base-aa1.cg",
+    "instructions": 13867369,
+    "sha256": "d81b2284d4073913b925ceba50d7b45bc7061723259069a91ec3060460f4ab98"
+  },
+  {
+    "row": "lld-partial",
+    "file": "lld-partial-base-r0.cg",
+    "instructions": 13866815,
+    "sha256": "e324488926baffbb1b87bbbf3592f03de74502b639751ca2435914665c412223"
+  },
+  {
+    "row": "lld-partial",
+    "file": "lld-partial-cand-r0.cg",
+    "instructions": 13935859,
+    "sha256": "9b65797740feabfcbd3d3514fc4ae557fb3d139c5d9627648f3232c4b98a1119"
+  },
+  {
+    "row": "lld-partial",
+    "file": "lld-partial-base-r1.cg",
+    "instructions": 13866926,
+    "sha256": "8a10b7eb6c1637c90ea8c492b82150919e1dfe2acb1399c111c548d1699f8c40"
+  },
+  {
+    "row": "lld-partial",
+    "file": "lld-partial-cand-r1.cg",
+    "instructions": 13934635,
+    "sha256": "c21eb85fa583a426d0e196d940feadc755b8b6307b5082267699072ed2d3b321"
+  },
+  {
+    "row": "lld-partial",
+    "file": "lld-partial-base-r2.cg",
+    "instructions": 13868058,
+    "sha256": "fd6d0aa57bc106762c9df64343c24571f27e10b7dc1e6c37d68234d9f6ceb2f3"
+  },
+  {
+    "row": "lld-partial",
+    "file": "lld-partial-cand-r2.cg",
+    "instructions": 13937702,
+    "sha256": "81a27494a41aca1fd90d654670408af81d55ad8b95196908a28319d6fdb5866e"
+  },
+  {
+    "row": "gnu-insert",
+    "file": "gnu-insert-base-aa0.cg",
+    "instructions": 42706967,
+    "sha256": "7d500ba1a8b4f0e55e2e9e7caaaf676d90f76ae191428f589bc172ba7e958641"
+  },
+  {
+    "row": "gnu-insert",
+    "file": "gnu-insert-base-aa1.cg",
+    "instructions": 42706288,
+    "sha256": "8315934bb54caea4d7247e8a95251534d3dff831acd03e974c377a0e613cecc6"
+  },
+  {
+    "row": "gnu-insert",
+    "file": "gnu-insert-base-r0.cg",
+    "instructions": 42707848,
+    "sha256": "743312d38e6fa422496fdaf8dc6ca0f4c3a68137ac229a70f77d7ecddf4d6b77"
+  },
+  {
+    "row": "gnu-insert",
+    "file": "gnu-insert-cand-r0.cg",
+    "instructions": 43007289,
+    "sha256": "9926b0eeda5457d4846916aa9910ef586059d5ed0cb0ec5d8f972597a88107f1"
+  },
+  {
+    "row": "gnu-insert",
+    "file": "gnu-insert-base-r1.cg",
+    "instructions": 42707391,
+    "sha256": "de6caf35759ae3dcd50dfbd8d68875ccb9891009813d7997a1e544af0484e856"
+  },
+  {
+    "row": "gnu-insert",
+    "file": "gnu-insert-cand-r1.cg",
+    "instructions": 43007915,
+    "sha256": "c60baa83d0a042871363b82d80a7b09133bfcda13b57ca9d6a1e77fdde441a14"
+  },
+  {
+    "row": "gnu-insert",
+    "file": "gnu-insert-base-r2.cg",
+    "instructions": 42707210,
+    "sha256": "dfa3680ba9b351ecfa6fac80b08a7b3fdfa53e034944606787c9235fbefe9036"
+  },
+  {
+    "row": "gnu-insert",
+    "file": "gnu-insert-cand-r2.cg",
+    "instructions": 43006843,
+    "sha256": "f056211992a5ac214c3e7379118a64af85879b79150428d22cc58943304353b6"
+  },
+  {
+    "row": "lld-insert-align",
+    "file": "lld-insert-align-base-aa0.cg",
+    "instructions": 31298591,
+    "sha256": "4d5f11b8a87627d40b6a5e4b65051046d8256947a676d45432351eb108a21e94"
+  },
+  {
+    "row": "lld-insert-align",
+    "file": "lld-insert-align-base-aa1.cg",
+    "instructions": 31298599,
+    "sha256": "42c4644011527195fa12c2b72b092199f70c7cfcb50ac255bad09c72a8bf1cbd"
+  },
+  {
+    "row": "lld-insert-align",
+    "file": "lld-insert-align-base-r0.cg",
+    "instructions": 31298755,
+    "sha256": "b19d11529c7f14603ccf6102344a1035fe3ed1d030ed2b7674824e88469a6bf4"
+  },
+  {
+    "row": "lld-insert-align",
+    "file": "lld-insert-align-cand-r0.cg",
+    "instructions": 31601061,
+    "sha256": "bdf502ed94b9ddc0d56b16d0f0a0d0a2be56c37a6628cf8bf1277ecbdefdeca8"
+  },
+  {
+    "row": "lld-insert-align",
+    "file": "lld-insert-align-base-r1.cg",
+    "instructions": 31297873,
+    "sha256": "7ac4bbf264e424a28ed3548d565b249f02fa2abad14dd5df1a4015e44f9992bb"
+  },
+  {
+    "row": "lld-insert-align",
+    "file": "lld-insert-align-cand-r1.cg",
+    "instructions": 31600372,
+    "sha256": "faef2aa71a81e7a6345f5e2049b98c0bca6e4eb2eaa400971a84fc08384be4da"
+  },
+  {
+    "row": "lld-insert-align",
+    "file": "lld-insert-align-base-r2.cg",
+    "instructions": 31301093,
+    "sha256": "bb0016a594ca0eb5702cb25c806d8dd1bc91f50fa7e52e5e86998dc8e78e7982"
+  },
+  {
+    "row": "lld-insert-align",
+    "file": "lld-insert-align-cand-r2.cg",
+    "instructions": 31603554,
+    "sha256": "fb282f1b7e69d211eaaef495374ae6d921a9a00f52a1a6d66e978413709fbed2"
+  },
+  {
+    "row": "gnu-pe-import",
+    "file": "gnu-pe-import-base-aa0.cg",
+    "instructions": 11243280,
+    "sha256": "755b2db38ba41efc204e78f5770a21755fafebfcccb63cf8b0b7f5cbf851ab24"
+  },
+  {
+    "row": "gnu-pe-import",
+    "file": "gnu-pe-import-base-aa1.cg",
+    "instructions": 11243279,
+    "sha256": "833a7aa0295f9538f4fe22219f1b4ead2633b96188004b98cebdbfdcfc371a61"
+  },
+  {
+    "row": "gnu-pe-import",
+    "file": "gnu-pe-import-base-r0.cg",
+    "instructions": 11243275,
+    "sha256": "6dced57c9cccd13f3316f5fe19c4e6a84d319c87ae151afd54a531ad5518a26f"
+  },
+  {
+    "row": "gnu-pe-import",
+    "file": "gnu-pe-import-cand-r0.cg",
+    "instructions": 11312545,
+    "sha256": "0c24cf4d8106fa38771a07a22deb757e1321f6a1b138e90d54b3fddf56e692c4"
+  },
+  {
+    "row": "gnu-pe-import",
+    "file": "gnu-pe-import-base-r1.cg",
+    "instructions": 11243279,
+    "sha256": "9214b40f7eec9d8bac61fa961b41fbe29e15e304d16b1aff8d3bfe1d4353f704"
+  },
+  {
+    "row": "gnu-pe-import",
+    "file": "gnu-pe-import-cand-r1.cg",
+    "instructions": 11312545,
+    "sha256": "dd798cc3ec7ff83ad8e859ae40fc3330625e81ea96dbdd1c42950f0e492232b1"
+  },
+  {
+    "row": "gnu-pe-import",
+    "file": "gnu-pe-import-base-r2.cg",
+    "instructions": 11243279,
+    "sha256": "3ffeba1e0042c045891af6df12ece65045b5753e00c289f13fbf1410486d5901"
+  },
+  {
+    "row": "gnu-pe-import",
+    "file": "gnu-pe-import-cand-r2.cg",
+    "instructions": 11312545,
+    "sha256": "61c9a93abfcd32922253ae006cb2563b4b755cca0c8acce08ecec2f901b0130a"
+  },
+  {
+    "row": "msvc-optional-import",
+    "file": "msvc-optional-import-base-aa0.cg",
+    "instructions": 3239228,
+    "sha256": "42f3bc6c41a92e7ba9bd814fbf15ba43daef39201d2bfdccf7c310910e2c90be"
+  },
+  {
+    "row": "msvc-optional-import",
+    "file": "msvc-optional-import-base-aa1.cg",
+    "instructions": 3239221,
+    "sha256": "20d1389dc4cebb3d23fcc80959f800f2f845dc678d0cb979798f27e62ac18fb4"
+  },
+  {
+    "row": "msvc-optional-import",
+    "file": "msvc-optional-import-base-r0.cg",
+    "instructions": 3239223,
+    "sha256": "04ab5682d855a3dad42d6b801f6a9e8e7858b5d5cad908a2036683322effcfc9"
+  },
+  {
+    "row": "msvc-optional-import",
+    "file": "msvc-optional-import-cand-r0.cg",
+    "instructions": 3238339,
+    "sha256": "87b0ced671c7adb7b1097f741452fe2c869da10019af1a7d180dd6974e67be5a"
+  },
+  {
+    "row": "msvc-optional-import",
+    "file": "msvc-optional-import-base-r1.cg",
+    "instructions": 3239217,
+    "sha256": "8c9ef917af3f92cecc834ef7167cd9217c2a74ab299a326bcaaa208391a94397"
+  },
+  {
+    "row": "msvc-optional-import",
+    "file": "msvc-optional-import-cand-r1.cg",
+    "instructions": 3238340,
+    "sha256": "49c2c84933d90e28cd7e165cadd4eed04f4f3769b630919354739072921738b5"
+  },
+  {
+    "row": "msvc-optional-import",
+    "file": "msvc-optional-import-base-r2.cg",
+    "instructions": 3239223,
+    "sha256": "5adedc7a6b9b5d30a3888e9642ce3960b70e937db41144d6d17b89a1587f119a"
+  },
+  {
+    "row": "msvc-optional-import",
+    "file": "msvc-optional-import-cand-r2.cg",
+    "instructions": 3238339,
+    "sha256": "5db9c9e0d90e0a7c41214ebcd31ecd64957a59bcabe8e9c7251202a5912ee014"
+  }
+]
