@@ -1,0 +1,31 @@
+{
+  "upstream_commit": "1ec2533ab675bcb8f15f16f2c0f8592ab16da53a",
+  "preserved": [
+    "Incoming GNU aligned/explicit empty descriptions are materialized during binning, including colon ALIGN.",
+    "Incoming INSERT bounds evaluator replaces the earlier duplicate own removed-marker pass and preserves emitted ownership and group chronology.",
+    "Incoming missing default-anchor fallback stops before nonallocated metadata suffix.",
+    "Incoming explicit dot-marker distinction, LLD typed reservation flags, broad RELRO collection, empty-header rules, and final LLD end ownership remain.",
+    "Own cached-geometry namespace changes, plain-assignment retention, positional cursor handling, and absent-header fallback remain."
+  ],
+  "corrected_production_rule": {
+    "path": "crates/bald-layout-script-types/src/lib.rs",
+    "function": "update_output_size",
+    "old_upstream": "Discard every nonzero inputless GNU INSERT alignment-only replay size as zero.",
+    "merged": "Preserve measured replay size; retain actual alignment padding and its allocation flags."
+  },
+  "helper_oracle_correction": {
+    "path": "crates/bald-layout-script-types/tests/empty_headers.rs",
+    "old_test": "gnu_inputless_insert_alignment_is_a_cursor_while_reservations_allocate",
+    "new_test": "gnu_inputless_insert_alignment_keeps_real_padding_and_reservations_allocate",
+    "old_align64_case": "Pass replayed size16 but require output size0/nonallocated.",
+    "new_align64_case": "Pass replayed size16 and require size16/allocated; reservation16 unchanged.",
+    "genuine_reference_evidence": "script-alignment-oracle/reference-controls.json: GNU ld2.44 pad16/pad48 controls produce32 bytes NOBITS/WA, merge readonly LOAD as writable, dropGNU_RELRO, and still run ro0. Original/pad1/pad32 have zero allocation and RELRO. Dynamic and RELRO INSERT contexts likewise retain actual padding."
+  },
+  "canonical_audit_tests": "Unchanged. Original static-ALIGN test remains classified as an invalid unconditional layout oracle.",
+  "own_helper_oracle_correction": {
+    "path": "crates/bald-layout-insert-contract/tests/empty_input_cursor.rs",
+    "old": "An inputless . = ALIGN(64) body was included in unconditional empty_label=true cases using its provisional size0.",
+    "new": "Plain unmatched KEEP with named labels and zero-size Advance forms still require true. Body ALIGN is a separate negative classification control, preserving possible later padding.",
+    "reference": "GNU2.44 pad16/pad48 and dynamic/RELRO controls in script-alignment-oracle prove nonzero padding can exist. No canonical audit assertions changed."
+  }
+}

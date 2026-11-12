@@ -1,0 +1,124 @@
+{
+  "kind": "independent read-only inspection of existing GNU control binaries",
+  "inspector": "wasm subagent",
+  "reference_version": "GNU ld (GNU Binutils for Debian) 2.44",
+  "compiler_version": "gcc (Debian 14.2.0-19) 14.2.0",
+  "script_path": "/tmp/script46-native/table.ld",
+  "script_sha256": "601b441be2b09d9ae44e4cfbb074cf460f4af7b6707f15b203bcf6d3c0a20efd",
+  "script": "SECTIONS { .tbl : { . = ALIGN(64); __tbl_start = .; KEEP(*(.tbl)) __tbl_end = .; } } INSERT AFTER .rodata;\n",
+  "controls": [
+    {
+      "constant_size": 1,
+      "source_path": "/tmp/script46-native/pad1.c",
+      "source_sha256": "3162c88e57dbd6fbc2147557116da6b912c87ba0657b4f73644de1c94a8c0f89",
+      "image_path": "/tmp/script46-native/pad1",
+      "image_sha256": "33fdab9bbaab9cae6d348f1651c6484e048361e7fd21a966420d7dccb98b1604",
+      "rodata_and_table_sections": [
+        "  [ 8] .rodata           PROGBITS        0000000000476000 076000 01bbd4 00   A  0   0 32",
+        "  [10] .tbl              PROGBITS        0000000000491c40 0a3ab0 000000 00   W  0   0  1"
+      ],
+      "load_and_relro_segments": [
+        "  LOAD           0x000000 0x0000000000400000 0x0000000000400000 0x000500 0x000500 R   0x1000",
+        "  LOAD           0x001000 0x0000000000401000 0x0000000000401000 0x074ec5 0x074ec5 R E 0x1000",
+        "  LOAD           0x076000 0x0000000000476000 0x0000000000476000 0x027518 0x027518 R   0x1000",
+        "  LOAD           0x09de30 0x000000000049ee30 0x000000000049ee30 0x005c80 0x00b498 RW  0x1000",
+        "  GNU_RELRO      0x09de30 0x000000000049ee30 0x000000000049ee30 0x0041d0 0x0041d0 R   0x1"
+      ],
+      "all_program_headers": "\nElf file type is EXEC (Executable file)\nEntry point 0x4015c0\nThere are 11 program headers, starting at offset 64\n\nProgram Headers:\n  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align\n  LOAD           0x000000 0x0000000000400000 0x0000000000400000 0x000500 0x000500 R   0x1000\n  LOAD           0x001000 0x0000000000401000 0x0000000000401000 0x074ec5 0x074ec5 R E 0x1000\n  LOAD           0x076000 0x0000000000476000 0x0000000000476000 0x027518 0x027518 R   0x1000\n  LOAD           0x09de30 0x000000000049ee30 0x000000000049ee30 0x005c80 0x00b498 RW  0x1000\n  NOTE           0x0002a8 0x00000000004002a8 0x00000000004002a8 0x000020 0x000020 R   0x8\n  NOTE           0x0002c8 0x00000000004002c8 0x00000000004002c8 0x000024 0x000024 R   0x4\n  NOTE           0x09d4f8 0x000000000049d4f8 0x000000000049d4f8 0x000020 0x000020 R   0x4\n  TLS            0x09de30 0x000000000049ee30 0x000000000049ee30 0x000030 0x000058 R   0x8\n  GNU_PROPERTY   0x0002a8 0x00000000004002a8 0x00000000004002a8 0x000020 0x000020 R   0x8\n  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x10\n  GNU_RELRO      0x09de30 0x000000000049ee30 0x000000000049ee30 0x0041d0 0x0041d0 R   0x1\n\n Section to Segment mapping:\n  Segment Sections...\n   00     .note.gnu.property .note.gnu.build-id .rela.plt \n   01     .init .plt .text .fini \n   02     .rodata rodata.cst32 .eh_frame .gcc_except_table .note.ABI-tag \n   03     .tdata .init_array .fini_array .data.rel.ro .got .got.plt .data .bss \n   04     .note.gnu.property \n   05     .note.gnu.build-id \n   06     .note.ABI-tag \n   07     .tdata .tbss \n   08     .note.gnu.property \n   09     \n   10     .tdata .init_array .fini_array .data.rel.ro .got \n",
+      "runtime_exit": 0,
+      "runtime_stdout": "ro 0\n",
+      "reproduction_command": [
+        "/usr/bin/gcc",
+        "-static",
+        "/tmp/script46-native/pad1.c",
+        "-Wl,-T,/tmp/script46-native/table.ld",
+        "-o",
+        "/tmp/script46-native/pad1"
+      ]
+    },
+    {
+      "constant_size": 16,
+      "source_path": "/tmp/script46-native/pad16.c",
+      "source_sha256": "0e5b26ce0773d07f85f872299fe362de0b5516e8644150d64b1fe3e94deee4db",
+      "image_path": "/tmp/script46-native/pad16",
+      "image_sha256": "06500e7eafe662186ee2b964755f9777d7160224220397a251138a83c3cea5cd",
+      "rodata_and_table_sections": [
+        "  [ 8] .rodata           PROGBITS        0000000000476000 076000 01bbf4 00   A  0   0 32",
+        "  [10] .tbl              NOBITS          0000000000491c60 091c60 000020 00  WA  0   0  1"
+      ],
+      "load_and_relro_segments": [
+        "  LOAD           0x000000 0x0000000000400000 0x0000000000400000 0x000490 0x000490 R   0x1000",
+        "  LOAD           0x001000 0x0000000000401000 0x0000000000401000 0x074ec5 0x074ec5 R E 0x1000",
+        "  LOAD           0x076000 0x0000000000476000 0x0000000000476000 0x02eab0 0x0342c8 RW  0x1000"
+      ],
+      "all_program_headers": "\nElf file type is EXEC (Executable file)\nEntry point 0x4015c0\nThere are 9 program headers, starting at offset 64\n\nProgram Headers:\n  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align\n  LOAD           0x000000 0x0000000000400000 0x0000000000400000 0x000490 0x000490 R   0x1000\n  LOAD           0x001000 0x0000000000401000 0x0000000000401000 0x074ec5 0x074ec5 R E 0x1000\n  LOAD           0x076000 0x0000000000476000 0x0000000000476000 0x02eab0 0x0342c8 RW  0x1000\n  NOTE           0x000238 0x0000000000400238 0x0000000000400238 0x000020 0x000020 R   0x8\n  NOTE           0x000258 0x0000000000400258 0x0000000000400258 0x000024 0x000024 R   0x4\n  NOTE           0x09d538 0x000000000049d538 0x000000000049d538 0x000020 0x000020 R   0x4\n  TLS            0x09ee30 0x000000000049ee30 0x000000000049ee30 0x000030 0x000058 R   0x8\n  GNU_PROPERTY   0x000238 0x0000000000400238 0x0000000000400238 0x000020 0x000020 R   0x8\n  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x10\n\n Section to Segment mapping:\n  Segment Sections...\n   00     .note.gnu.property .note.gnu.build-id .rela.plt \n   01     .init .plt .text .fini \n   02     .rodata rodata.cst32 .tbl .eh_frame .gcc_except_table .note.ABI-tag .tdata .init_array .fini_array .data.rel.ro .got .got.plt .data .bss \n   03     .note.gnu.property \n   04     .note.gnu.build-id \n   05     .note.ABI-tag \n   06     .tdata .tbss \n   07     .note.gnu.property \n   08     \n",
+      "runtime_exit": 0,
+      "runtime_stdout": "ro 0\n",
+      "reproduction_command": [
+        "/usr/bin/gcc",
+        "-static",
+        "/tmp/script46-native/pad16.c",
+        "-Wl,-T,/tmp/script46-native/table.ld",
+        "-o",
+        "/tmp/script46-native/pad16"
+      ]
+    },
+    {
+      "constant_size": 32,
+      "source_path": "/tmp/script46-native/pad32.c",
+      "source_sha256": "c8ac9887cbc1e5276cd5b43f6b936dd3aa8b610f090f40924400234b95fbd0f8",
+      "image_path": "/tmp/script46-native/pad32",
+      "image_sha256": "16ad34f9bf68ce93de24f30925c3b9dbf661c99da7cb06806b4e74ae914e3195",
+      "rodata_and_table_sections": [
+        "  [ 8] .rodata           PROGBITS        0000000000476000 076000 01bc14 00   A  0   0 32",
+        "  [10] .tbl              PROGBITS        0000000000491c80 0a3ab0 000000 00   W  0   0  1"
+      ],
+      "load_and_relro_segments": [
+        "  LOAD           0x000000 0x0000000000400000 0x0000000000400000 0x000500 0x000500 R   0x1000",
+        "  LOAD           0x001000 0x0000000000401000 0x0000000000401000 0x074ec5 0x074ec5 R E 0x1000",
+        "  LOAD           0x076000 0x0000000000476000 0x0000000000476000 0x027558 0x027558 R   0x1000",
+        "  LOAD           0x09de30 0x000000000049ee30 0x000000000049ee30 0x005c80 0x00b498 RW  0x1000",
+        "  GNU_RELRO      0x09de30 0x000000000049ee30 0x000000000049ee30 0x0041d0 0x0041d0 R   0x1"
+      ],
+      "all_program_headers": "\nElf file type is EXEC (Executable file)\nEntry point 0x4015c0\nThere are 11 program headers, starting at offset 64\n\nProgram Headers:\n  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align\n  LOAD           0x000000 0x0000000000400000 0x0000000000400000 0x000500 0x000500 R   0x1000\n  LOAD           0x001000 0x0000000000401000 0x0000000000401000 0x074ec5 0x074ec5 R E 0x1000\n  LOAD           0x076000 0x0000000000476000 0x0000000000476000 0x027558 0x027558 R   0x1000\n  LOAD           0x09de30 0x000000000049ee30 0x000000000049ee30 0x005c80 0x00b498 RW  0x1000\n  NOTE           0x0002a8 0x00000000004002a8 0x00000000004002a8 0x000020 0x000020 R   0x8\n  NOTE           0x0002c8 0x00000000004002c8 0x00000000004002c8 0x000024 0x000024 R   0x4\n  NOTE           0x09d538 0x000000000049d538 0x000000000049d538 0x000020 0x000020 R   0x4\n  TLS            0x09de30 0x000000000049ee30 0x000000000049ee30 0x000030 0x000058 R   0x8\n  GNU_PROPERTY   0x0002a8 0x00000000004002a8 0x00000000004002a8 0x000020 0x000020 R   0x8\n  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x10\n  GNU_RELRO      0x09de30 0x000000000049ee30 0x000000000049ee30 0x0041d0 0x0041d0 R   0x1\n\n Section to Segment mapping:\n  Segment Sections...\n   00     .note.gnu.property .note.gnu.build-id .rela.plt \n   01     .init .plt .text .fini \n   02     .rodata rodata.cst32 .eh_frame .gcc_except_table .note.ABI-tag \n   03     .tdata .init_array .fini_array .data.rel.ro .got .got.plt .data .bss \n   04     .note.gnu.property \n   05     .note.gnu.build-id \n   06     .note.ABI-tag \n   07     .tdata .tbss \n   08     .note.gnu.property \n   09     \n   10     .tdata .init_array .fini_array .data.rel.ro .got \n",
+      "runtime_exit": 0,
+      "runtime_stdout": "ro 0\n",
+      "reproduction_command": [
+        "/usr/bin/gcc",
+        "-static",
+        "/tmp/script46-native/pad32.c",
+        "-Wl,-T,/tmp/script46-native/table.ld",
+        "-o",
+        "/tmp/script46-native/pad32"
+      ]
+    },
+    {
+      "constant_size": 48,
+      "source_path": "/tmp/script46-native/pad48.c",
+      "source_sha256": "711ed2244d398870093023b76d46a1d6569d2f69f028277e1e1ea0362ed62a3e",
+      "image_path": "/tmp/script46-native/pad48",
+      "image_sha256": "f6b38024952fb3496d9fe61e7cdafab428a83b154f52e7464211c0594fa0b377",
+      "rodata_and_table_sections": [
+        "  [ 8] .rodata           PROGBITS        0000000000476000 076000 01bc34 00   A  0   0 32",
+        "  [10] .tbl              NOBITS          0000000000491ca0 091ca0 000020 00  WA  0   0  1"
+      ],
+      "load_and_relro_segments": [
+        "  LOAD           0x000000 0x0000000000400000 0x0000000000400000 0x000490 0x000490 R   0x1000",
+        "  LOAD           0x001000 0x0000000000401000 0x0000000000401000 0x074ec5 0x074ec5 R E 0x1000",
+        "  LOAD           0x076000 0x0000000000476000 0x0000000000476000 0x02eab0 0x0342c8 RW  0x1000"
+      ],
+      "all_program_headers": "\nElf file type is EXEC (Executable file)\nEntry point 0x4015c0\nThere are 9 program headers, starting at offset 64\n\nProgram Headers:\n  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align\n  LOAD           0x000000 0x0000000000400000 0x0000000000400000 0x000490 0x000490 R   0x1000\n  LOAD           0x001000 0x0000000000401000 0x0000000000401000 0x074ec5 0x074ec5 R E 0x1000\n  LOAD           0x076000 0x0000000000476000 0x0000000000476000 0x02eab0 0x0342c8 RW  0x1000\n  NOTE           0x000238 0x0000000000400238 0x0000000000400238 0x000020 0x000020 R   0x8\n  NOTE           0x000258 0x0000000000400258 0x0000000000400258 0x000024 0x000024 R   0x4\n  NOTE           0x09d578 0x000000000049d578 0x000000000049d578 0x000020 0x000020 R   0x4\n  TLS            0x09ee30 0x000000000049ee30 0x000000000049ee30 0x000030 0x000058 R   0x8\n  GNU_PROPERTY   0x000238 0x0000000000400238 0x0000000000400238 0x000020 0x000020 R   0x8\n  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0x10\n\n Section to Segment mapping:\n  Segment Sections...\n   00     .note.gnu.property .note.gnu.build-id .rela.plt \n   01     .init .plt .text .fini \n   02     .rodata rodata.cst32 .tbl .eh_frame .gcc_except_table .note.ABI-tag .tdata .init_array .fini_array .data.rel.ro .got .got.plt .data .bss \n   03     .note.gnu.property \n   04     .note.gnu.build-id \n   05     .note.ABI-tag \n   06     .tdata .tbss \n   07     .note.gnu.property \n   08     \n",
+      "runtime_exit": 0,
+      "runtime_stdout": "ro 0\n",
+      "reproduction_command": [
+        "/usr/bin/gcc",
+        "-static",
+        "/tmp/script46-native/pad48.c",
+        "-Wl,-T,/tmp/script46-native/table.ld",
+        "-o",
+        "/tmp/script46-native/pad48"
+      ]
+    }
+  ],
+  "conclusion": "The original table body has no input contribution, but ALIGN can still create nonzero writable NOBITS padding. GNU 2.44 itself then emits a writable rodata LOAD and no GNU_RELRO; all controls keep the same ro 0 runtime. The unconditional permission assertion depends on preceding layout phase and does not establish a GNU semantic rule. Original selected test source and its failure remain preserved, with no pass or repair credit."
+}

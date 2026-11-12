@@ -1,0 +1,10 @@
+{
+  "source": "b5ea201e87f392c22bef55756c0f0655b346f566",
+  "packages": 49,
+  "summaries": 183,
+  "passed": 267,
+  "failed": 0,
+  "ignored": 1,
+  "ignored_test": "facts::bench_owner_facts (manual input supplied by bench-weak-owner.py)",
+  "skip_messages": false
+}

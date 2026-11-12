@@ -1,0 +1,230 @@
+{
+  "status": "rejected",
+  "baseline_source": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+  "candidate_source": "78a72d7e870c129da15056646ce2bf1d3dd22974",
+  "binary": {
+    "baseline": {
+      "path": "/workspace/newest20-artifacts/baseline-opt",
+      "sha256": "0cb4505c1e322e54a83e0a7a50e789a25e85225b26b4d7f02a2102331f410916"
+    },
+    "candidate": {
+      "path": "/workspace/newest20-artifacts/candidate-78a72-opt",
+      "sha256": "6afd979439f24d0345793fafb852ac68375985d9f3fe53c333491baf9f722162"
+    }
+  },
+  "primary_control_count": 21,
+  "primary_positive_trace_count": 126,
+  "supplemental_control_count": 1,
+  "supplemental_positive_trace_count": 6,
+  "strict_per_control_instruction_increase_limit_percent": 1,
+  "all_output_oracles_passed": true,
+  "failed_controls": [
+    "elf-partial-symbols4000",
+    "gnu-pe-symbols4000-data-imports1",
+    "gnu-pe-symbols4000-data-imports128"
+  ],
+  "primary_cases": {
+    "elf-small-gnu": {
+      "median_instruction_change_percent": 0.05370535224320516,
+      "paired_instruction_changes_percent": [
+        0.0536565735399952,
+        0.05370535224320516,
+        0.05375415716701859
+      ],
+      "passed": true
+    },
+    "elf-small-lld": {
+      "median_instruction_change_percent": 0.06264559345312559,
+      "paired_instruction_changes_percent": [
+        0.06264559345312559,
+        0.06259661331751154,
+        0.06264559345312559
+      ],
+      "passed": true
+    },
+    "elf-warm-static": {
+      "median_instruction_change_percent": 0.045754441314316274,
+      "paired_instruction_changes_percent": [
+        0.045754441314316274,
+        0.04906663840535952,
+        -0.15863782983448482
+      ],
+      "passed": true
+    },
+    "elf-symbols4000": {
+      "median_instruction_change_percent": 0.019305515176681887,
+      "paired_instruction_changes_percent": [
+        0.0161131486564825,
+        0.019305515176681887,
+        0.02687959625962133
+      ],
+      "passed": true
+    },
+    "elf-partial-symbols4000": {
+      "median_instruction_change_percent": 2.1455892597921356,
+      "paired_instruction_changes_percent": [
+        2.1277781085406566,
+        2.1477163647173114,
+        2.1455892597921356
+      ],
+      "passed": false
+    },
+    "elf-script256": {
+      "median_instruction_change_percent": 0.06395293095589061,
+      "paired_instruction_changes_percent": [
+        0.06367371041291481,
+        0.06395293095589061,
+        0.06497972122996298
+      ],
+      "passed": true
+    },
+    "elf-unique256": {
+      "median_instruction_change_percent": 0.7334434690210001,
+      "paired_instruction_changes_percent": [
+        0.7334434690210001,
+        0.7335121413860834,
+        0.7334434690210001
+      ],
+      "passed": true
+    },
+    "elf-insert256": {
+      "median_instruction_change_percent": 0.7684919956965297,
+      "paired_instruction_changes_percent": [
+        0.7684919956965297,
+        0.7684919956965297,
+        0.7684919956965297
+      ],
+      "passed": true
+    },
+    "elf-cached-layout256": {
+      "median_instruction_change_percent": 0.5625751586602945,
+      "paired_instruction_changes_percent": [
+        0.5646147345749863,
+        0.5625751586602945,
+        0.25657725538570375
+      ],
+      "passed": true
+    },
+    "elf-aarch64-got1024": {
+      "median_instruction_change_percent": 0.037258673181050916,
+      "paired_instruction_changes_percent": [
+        0.0372301879568937,
+        0.037258673181050916,
+        0.03725868379427233
+      ],
+      "passed": true
+    },
+    "elf-ppc64-calls1024": {
+      "median_instruction_change_percent": 0.04136675767354436,
+      "paired_instruction_changes_percent": [
+        0.04314422238351767,
+        0.040169965105119054,
+        0.04136675767354436
+      ],
+      "passed": true
+    },
+    "pe-exports512": {
+      "median_instruction_change_percent": 0.00749849167609451,
+      "paired_instruction_changes_percent": [
+        0.021315187318271533,
+        0.00270272539377725,
+        0.00749849167609451
+      ],
+      "passed": true
+    },
+    "pe-symbols512": {
+      "median_instruction_change_percent": 0.06970829205952267,
+      "paired_instruction_changes_percent": [
+        0.06948035528380192,
+        0.06970829205952267,
+        0.06989818253335667
+      ],
+      "passed": true
+    },
+    "pe-archive32": {
+      "median_instruction_change_percent": 0.10221791319666718,
+      "paired_instruction_changes_percent": [
+        0.10231021578126498,
+        0.09777969889024352,
+        0.10221791319666718
+      ],
+      "passed": true
+    },
+    "gnu-pe-sections4000-no-imports": {
+      "median_instruction_change_percent": 0.10885057804563836,
+      "paired_instruction_changes_percent": [
+        0.10885057804563836,
+        0.12092996001835665,
+        0.09454039035321493
+      ],
+      "passed": true
+    },
+    "gnu-pe-symbols4000-data-imports1": {
+      "median_instruction_change_percent": 1.1354843089994793,
+      "paired_instruction_changes_percent": [
+        1.136186734197131,
+        1.1354843089994793,
+        1.1069342851945496
+      ],
+      "passed": false
+    },
+    "gnu-pe-symbols4000-data-imports128": {
+      "median_instruction_change_percent": 1.5646930273635506,
+      "paired_instruction_changes_percent": [
+        1.5646930273635506,
+        1.5598018202978237,
+        1.587530026632078
+      ],
+      "passed": false
+    },
+    "wasm-native": {
+      "median_instruction_change_percent": 0.05438331585787548,
+      "paired_instruction_changes_percent": [
+        0.05438331585787548,
+        0.054434843243611475,
+        0.05433178852523035
+      ],
+      "passed": true
+    },
+    "wasm-lto": {
+      "median_instruction_change_percent": -0.02465356544127939,
+      "paired_instruction_changes_percent": [
+        -0.04314203609584455,
+        -0.02465356544127939,
+        0.017494394966899307
+      ],
+      "passed": true
+    },
+    "wasm-archive32": {
+      "median_instruction_change_percent": 0.0499304385049637,
+      "paired_instruction_changes_percent": [
+        0.04899337836934414,
+        0.05170229643809421,
+        0.0499304385049637
+      ],
+      "passed": true
+    },
+    "elf-commons1024": {
+      "median_instruction_change_percent": 0.030705358301252872,
+      "paired_instruction_changes_percent": [
+        0.030705358301252872,
+        0.04786519776256437,
+        0.02952396356903364
+      ],
+      "passed": true
+    }
+  },
+  "supplemental": {
+    "control": "gnu-partial-symbols4000",
+    "median_instruction_change_percent": 0.7310811522245775,
+    "paired_instruction_changes_percent": [
+      0.6548033708642986,
+      0.7486893698593677,
+      0.7310811522245775
+    ],
+    "passed": true
+  },
+  "raw_archive": "performance-attempt1-78a-raw.tar.gz",
+  "raw_archive_sha256": "75f1d61098cd48d635b884fe1a8751b7dc0082a9e04e3ced1c429127048e55c3",
+  "budgets_unchanged": true
+}

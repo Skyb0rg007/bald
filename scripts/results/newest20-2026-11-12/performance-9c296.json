@@ -1,0 +1,471 @@
+{
+  "status": "passed",
+  "scope": "qualified source snapshot; later integrations require their own verification",
+  "source_commits": {
+    "baseline": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+    "candidate": "9c296c35757d070f31da7a16b431a70ff3cd8f6a"
+  },
+  "binary": {
+    "baseline": {
+      "path": "/workspace/newest20-artifacts/baseline-opt",
+      "sha256": "0cb4505c1e322e54a83e0a7a50e789a25e85225b26b4d7f02a2102331f410916"
+    },
+    "candidate": {
+      "path": "/workspace/newest20-artifacts/candidate-9c296-opt",
+      "sha256": "75d208611b59907aff8d5be3b823b27ae9e5f2bc905665949e5404b08e95e9df"
+    }
+  },
+  "primary_control_count": 21,
+  "primary_positive_trace_count": 126,
+  "supplemental_control_count": 1,
+  "supplemental_positive_trace_count": 6,
+  "total_control_count": 22,
+  "total_positive_trace_count": 132,
+  "exact_frozen_primary_keys": true,
+  "strict_instruction_increase_limit_percent": 1,
+  "all_controls_strictly_below_budget": true,
+  "all_output_oracles_passed": true,
+  "measurement_policy": {
+    "pairs": [
+      "AB",
+      "BA",
+      "AB"
+    ],
+    "instruction_increase_limit_percent": 1,
+    "strict_less_than": true,
+    "parent_instructions_only": true,
+    "runtime_threads": 1,
+    "caches": "disabled except two explicit warm controls",
+    "focused_controls": true
+  },
+  "primary_cases": {
+    "elf-small-gnu": {
+      "passed": true,
+      "baseline_ir": [
+        2053426,
+        2053427,
+        2053427
+      ],
+      "candidate_ir": [
+        2054967,
+        2054968,
+        2054968
+      ],
+      "paired_instruction_changes_percent": [
+        0.07504531451341112,
+        0.07504527796702298,
+        0.07504527796702298
+      ],
+      "median_instruction_change_percent": 0.07504527796702298
+    },
+    "elf-small-lld": {
+      "passed": true,
+      "baseline_ir": [
+        2045070,
+        2045069,
+        2045069
+      ],
+      "candidate_ir": [
+        2046613,
+        2046613,
+        2046613
+      ],
+      "paired_instruction_changes_percent": [
+        0.07544974010669225,
+        0.07549867510583397,
+        0.07549867510583397
+      ],
+      "median_instruction_change_percent": 0.07549867510583397
+    },
+    "elf-warm-static": {
+      "passed": true,
+      "baseline_ir": [
+        1962845,
+        1962883,
+        1962768
+      ],
+      "candidate_ir": [
+        1964080,
+        1964167,
+        1968043
+      ],
+      "paired_instruction_changes_percent": [
+        0.06291887540788021,
+        0.06541398544894772,
+        0.2687531078558347
+      ],
+      "median_instruction_change_percent": 0.06541398544894772
+    },
+    "elf-symbols4000": {
+      "passed": true,
+      "baseline_ir": [
+        6116374,
+        6115818,
+        6115271
+      ],
+      "candidate_ir": [
+        6115187,
+        6120031,
+        6117333
+      ],
+      "paired_instruction_changes_percent": [
+        -0.01940692312144554,
+        0.06888694202475953,
+        0.03371886544356606
+      ],
+      "median_instruction_change_percent": 0.03371886544356606
+    },
+    "elf-partial-symbols4000": {
+      "passed": true,
+      "baseline_ir": [
+        6540392,
+        6539260,
+        6539653
+      ],
+      "candidate_ir": [
+        6354386,
+        6355163,
+        6353943
+      ],
+      "paired_instruction_changes_percent": [
+        -2.8439579768307466,
+        -2.8152573838630013,
+        -2.839753118399402
+      ],
+      "median_instruction_change_percent": -2.839753118399402
+    },
+    "elf-script256": {
+      "passed": true,
+      "baseline_ir": [
+        20447205,
+        20447955,
+        20447360
+      ],
+      "candidate_ir": [
+        20450355,
+        20450582,
+        20450585
+      ],
+      "paired_instruction_changes_percent": [
+        0.015405528530676449,
+        0.012847250495218177,
+        0.01577220726782791
+      ],
+      "median_instruction_change_percent": 0.015405528530676449
+    },
+    "elf-unique256": {
+      "passed": true,
+      "baseline_ir": [
+        2926405,
+        2926404,
+        2926405
+      ],
+      "candidate_ir": [
+        2948333,
+        2948331,
+        2948333
+      ],
+      "paired_instruction_changes_percent": [
+        0.7493152861616892,
+        0.7492813705831436,
+        0.7493152861616892
+      ],
+      "median_instruction_change_percent": 0.7493152861616892
+    },
+    "elf-insert256": {
+      "passed": true,
+      "baseline_ir": [
+        7764232,
+        7764232,
+        7764232
+      ],
+      "candidate_ir": [
+        7816255,
+        7816255,
+        7816255
+      ],
+      "paired_instruction_changes_percent": [
+        0.6700340742007649,
+        0.6700340742007649,
+        0.6700340742007649
+      ],
+      "median_instruction_change_percent": 0.6700340742007649
+    },
+    "elf-cached-layout256": {
+      "passed": true,
+      "baseline_ir": [
+        3476226,
+        3473851,
+        3478196
+      ],
+      "candidate_ir": [
+        3491846,
+        3493821,
+        3494941
+      ],
+      "paired_instruction_changes_percent": [
+        0.44933787388967694,
+        0.5748663370996665,
+        0.48142772862713734
+      ],
+      "median_instruction_change_percent": 0.48142772862713734
+    },
+    "elf-aarch64-got1024": {
+      "passed": true,
+      "baseline_ir": [
+        3513948,
+        3513948,
+        3513949
+      ],
+      "candidate_ir": [
+        3515523,
+        3515524,
+        3515523
+      ],
+      "paired_instruction_changes_percent": [
+        0.044821380396076194,
+        0.04484983841537282,
+        0.044792909629598476
+      ],
+      "median_instruction_change_percent": 0.044821380396076194
+    },
+    "elf-ppc64-calls1024": {
+      "passed": true,
+      "baseline_ir": [
+        2928375,
+        2928410,
+        2928360
+      ],
+      "candidate_ir": [
+        2929869,
+        2929978,
+        2929868
+      ],
+      "paired_instruction_changes_percent": [
+        0.05101805608913601,
+        0.053544414887252145,
+        0.0514964007157559
+      ],
+      "median_instruction_change_percent": 0.0514964007157559
+    },
+    "pe-exports512": {
+      "passed": true,
+      "baseline_ir": [
+        8702505,
+        8703853,
+        8703627
+      ],
+      "candidate_ir": [
+        8704255,
+        8706018,
+        8704940
+      ],
+      "paired_instruction_changes_percent": [
+        0.020109152479652614,
+        0.024874041415912096,
+        0.015085664861325121
+      ],
+      "median_instruction_change_percent": 0.020109152479652614
+    },
+    "pe-symbols512": {
+      "passed": true,
+      "baseline_ir": [
+        2639788,
+        2639783,
+        2639778
+      ],
+      "candidate_ir": [
+        2642123,
+        2642096,
+        2642096
+      ],
+      "paired_instruction_changes_percent": [
+        0.08845407282707107,
+        0.08762083853104397,
+        0.08781041436061177
+      ],
+      "median_instruction_change_percent": 0.08781041436061177
+    },
+    "pe-archive32": {
+      "passed": true,
+      "baseline_ir": [
+        3251767,
+        3251709,
+        3251720
+      ],
+      "candidate_ir": [
+        3256138,
+        3256111,
+        3256055
+      ],
+      "paired_instruction_changes_percent": [
+        0.13441922499366488,
+        0.13537496744020494,
+        0.13331406148131553
+      ],
+      "median_instruction_change_percent": 0.13441922499366488
+    },
+    "gnu-pe-sections4000-no-imports": {
+      "passed": true,
+      "baseline_ir": [
+        20178310,
+        20178311,
+        20178305
+      ],
+      "candidate_ir": [
+        20200416,
+        20200416,
+        20200416
+      ],
+      "paired_instruction_changes_percent": [
+        0.10955327775219459,
+        0.10954831650675789,
+        0.10957808398672775
+      ],
+      "median_instruction_change_percent": 0.10955327775219459
+    },
+    "gnu-pe-symbols4000-data-imports1": {
+      "passed": true,
+      "baseline_ir": [
+        10315504,
+        10315505,
+        10315504
+      ],
+      "candidate_ir": [
+        10399977,
+        10400018,
+        10399982
+      ],
+      "paired_instruction_changes_percent": [
+        0.8188935799937624,
+        0.8192812664043148,
+        0.8189420507228817
+      ],
+      "median_instruction_change_percent": 0.8189420507228817
+    },
+    "gnu-pe-symbols4000-data-imports128": {
+      "passed": true,
+      "baseline_ir": [
+        12036173,
+        12036167,
+        12039242
+      ],
+      "candidate_ir": [
+        12152235,
+        12152228,
+        12152227
+      ],
+      "paired_instruction_changes_percent": [
+        0.9642766018733706,
+        0.9642687742700717,
+        0.9384727045107955
+      ],
+      "median_instruction_change_percent": 0.9642687742700717
+    },
+    "wasm-native": {
+      "passed": true,
+      "baseline_ir": [
+        1942377,
+        1942377,
+        1942377
+      ],
+      "candidate_ir": [
+        1943742,
+        1943742,
+        1943742
+      ],
+      "paired_instruction_changes_percent": [
+        0.07027472009810687,
+        0.07027472009810687,
+        0.07027472009810687
+      ],
+      "median_instruction_change_percent": 0.07027472009810687
+    },
+    "wasm-lto": {
+      "passed": true,
+      "baseline_ir": [
+        46660375,
+        46657893,
+        46660771
+      ],
+      "candidate_ir": [
+        46659075,
+        46641140,
+        46655779
+      ],
+      "paired_instruction_changes_percent": [
+        -0.0027860899103338,
+        -0.03590603630557743,
+        -0.010698494459082664
+      ],
+      "median_instruction_change_percent": -0.010698494459082664
+    },
+    "wasm-archive32": {
+      "passed": true,
+      "baseline_ir": [
+        2992165,
+        2992081,
+        2992084
+      ],
+      "candidate_ir": [
+        2992973,
+        2992998,
+        2992957
+      ],
+      "paired_instruction_changes_percent": [
+        0.0270038584102128,
+        0.03064756602511043,
+        0.029176988346590882
+      ],
+      "median_instruction_change_percent": 0.029176988346590882
+    },
+    "elf-commons1024": {
+      "passed": true,
+      "baseline_ir": [
+        3471338,
+        3471639,
+        3471370
+      ],
+      "candidate_ir": [
+        3472980,
+        3473531,
+        3474049
+      ],
+      "paired_instruction_changes_percent": [
+        0.0473016456478792,
+        0.05449875404672788,
+        0.07717414162131675
+      ],
+      "median_instruction_change_percent": 0.05449875404672788
+    }
+  },
+  "supplemental": {
+    "passed": true,
+    "baseline_ir": [
+      6135524,
+      6137068,
+      6136781
+    ],
+    "candidate_ir": [
+      6152271,
+      6153688,
+      6153530
+    ],
+    "paired_instruction_changes_percent": [
+      0.2729514219160345,
+      0.2708133590828776,
+      0.27292810351224883
+    ],
+    "median_instruction_change_percent": 0.27292810351224883
+  },
+  "supplemental_name": "gnu-partial-symbols4000",
+  "worst_control": "gnu-pe-symbols4000-data-imports128",
+  "worst_median_instruction_change_percent": 0.9642687742700717,
+  "raw_archive": "performance-9c296-raw.tar.gz",
+  "raw_archive_sha256": "c3cd0e9c1da63ccacae13d1c571d100e0cf5907959220705d4dbdb69bf809556",
+  "raw_archive_index": "performance-9c296-archive.json",
+  "primary_results_member": "primary21/results.json",
+  "supplemental_results_member": "gnu-partial/results.json",
+  "all_archive_members_verified": true,
+  "limitations": "Parent-process Callgrind instructions; compiler worker instructions and elapsed-time parity are not claimed."
+}

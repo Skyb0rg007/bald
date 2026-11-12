@@ -1,0 +1,162 @@
+{
+  "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+  "selection_commit": "c3267934ebb552783e465c126bcf24c800e3e1f4",
+  "changes": "Only quoted installation path literals; all assertions, flags, test methods and data preserved.",
+  "suites": [
+    {
+      "suite": "audit34_pegnu",
+      "source_path": "crates/bald/tests/audit34_pegnu.rs",
+      "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+      "scope": "original-suites",
+      "canonical_sha256": "414d552454447548ef813c63615c0b5c8e18b5b9fbec63c54533b09c183bcd08",
+      "adapted_sha256": "414d552454447548ef813c63615c0b5c8e18b5b9fbec63c54533b09c183bcd08",
+      "path_adapters": []
+    },
+    {
+      "suite": "audit46_scriptharness",
+      "source_path": "crates/bald/tests/audit46_scriptharness.rs",
+      "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+      "scope": "original-suites",
+      "canonical_sha256": "a5a4f95368d55e391354b23a2e365978431b0f8ccd209432749efb67fae3bfa8",
+      "adapted_sha256": "94d9c49f43ecca0148019e2847bc7f2bcb8bb5bc5758de522ad61635eadc812b",
+      "path_adapters": [
+        {
+          "old": "/opt/bald-test/binutils-2.44/bin/ld",
+          "new": "/usr/bin/ld",
+          "occurrences": 1
+        },
+        {
+          "old": "/opt/bald-test/binutils-2.44-aarch64-linux-gnu/bin/aarch64-linux-gnu-ld",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/aarch64-linux-gnu-ld",
+          "occurrences": 1
+        },
+        {
+          "old": "/opt/bald-test/binutils-2.44-riscv64-linux-gnu/bin/riscv64-linux-gnu-ld",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/riscv64-linux-gnu-ld",
+          "occurrences": 1
+        },
+        {
+          "old": "/usr/aarch64-linux-gnu",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/aarch64-linux-gnu",
+          "occurrences": 1
+        },
+        {
+          "old": "/usr/riscv64-linux-gnu",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/riscv64-linux-gnu",
+          "occurrences": 1
+        }
+      ]
+    },
+    {
+      "suite": "audit46_gnupeharness",
+      "source_path": "crates/bald/tests/audit46_gnupeharness.rs",
+      "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+      "scope": "original-suites",
+      "canonical_sha256": "f830ba3c1e1241e4821e8c8ceda8d7c87c00ea054980096abea04d9eaa68af9f",
+      "adapted_sha256": "6e4e2e9f063b72b6e16619f87c6282550f858be155ecc02e328b40be94ea9a58",
+      "path_adapters": [
+        {
+          "old": "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/x86_64-w64-mingw32-ld",
+          "occurrences": 1
+        }
+      ]
+    },
+    {
+      "suite": "audit46_relocharness",
+      "source_path": "crates/bald/tests/audit46_relocharness.rs",
+      "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+      "scope": "original-suites",
+      "canonical_sha256": "93c8194ec05caa3ca0112ac91cf2b7bc3c274b4c12cfc126c6ed0ecb348f8591",
+      "adapted_sha256": "2728be8eecf5dbefc783dca75fcd262eb21b89cd3a85d0b63b62e700537a67db",
+      "path_adapters": [
+        {
+          "old": "/usr/bin/powerpc64le-linux-gnu-ld.bfd",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/powerpc64le-linux-gnu-ld.bfd",
+          "occurrences": 1
+        },
+        {
+          "old": "/opt/bald-test/binutils-2.44-aarch64-linux-gnu/bin/aarch64-linux-gnu-ld",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/aarch64-linux-gnu-ld",
+          "occurrences": 1
+        },
+        {
+          "old": "/usr/aarch64-linux-gnu",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/aarch64-linux-gnu",
+          "occurrences": 1
+        },
+        {
+          "old": "/usr/powerpc64le-linux-gnu",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/powerpc64le-linux-gnu",
+          "occurrences": 1
+        }
+      ]
+    },
+    {
+      "suite": "audit46_relocatableharness",
+      "source_path": "crates/bald/tests/audit46_relocatableharness.rs",
+      "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+      "scope": "original-suites",
+      "canonical_sha256": "7e7f7fc14d553e0ce72b6260b2f3edfc19b2995da8032027611dadc760411838",
+      "adapted_sha256": "7e7f7fc14d553e0ce72b6260b2f3edfc19b2995da8032027611dadc760411838",
+      "path_adapters": []
+    },
+    {
+      "suite": "audit45_coffharness",
+      "source_path": "crates/bald/tests/audit45_coffharness.rs",
+      "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+      "scope": "original-suites",
+      "canonical_sha256": "a9ae51d2ee5313724102076f03abe4d1e339b0d9815059c89a40e1947179e120",
+      "adapted_sha256": "a9ae51d2ee5313724102076f03abe4d1e339b0d9815059c89a40e1947179e120",
+      "path_adapters": []
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "source_path": "crates/bald/tests/audit45_wasmharness.rs",
+      "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+      "scope": "original-suites",
+      "canonical_sha256": "f0de6b4dccbc8fd74c2ab12cc686dca9d87088a8b385c96383753bc7bd6b141b",
+      "adapted_sha256": "f0de6b4dccbc8fd74c2ab12cc686dca9d87088a8b385c96383753bc7bd6b141b",
+      "path_adapters": []
+    },
+    {
+      "suite": "audit47_gnupedelay",
+      "source_path": "crates/bald/tests/audit47_gnupedelay.rs",
+      "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+      "scope": "original-suites",
+      "canonical_sha256": "8518630bbf0847c615414e54480f8fd369702d77bf834cb96d378852b90562ba",
+      "adapted_sha256": "8518630bbf0847c615414e54480f8fd369702d77bf834cb96d378852b90562ba",
+      "path_adapters": []
+    },
+    {
+      "suite": "audit47_gnupeharness",
+      "source_path": "crates/bald/tests/audit47_gnupeharness.rs",
+      "source_commit": "93bfe3cfde",
+      "scope": "later-preservation",
+      "canonical_sha256": "5891fceab56341ec8eef08761a2ed2aa5e038786e4c132645cc98689a56b5b71",
+      "adapted_sha256": "ce49431175531a4b96af83f08d81a1b2613dde4e93276bd7e2dff11d839e5c7c",
+      "path_adapters": [
+        {
+          "old": "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/x86_64-w64-mingw32-ld",
+          "occurrences": 1
+        }
+      ]
+    },
+    {
+      "suite": "audit42_script",
+      "source_path": "crates/bald/tests/audit42_script.rs",
+      "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+      "scope": "expanded-preservation",
+      "canonical_sha256": "1544f0be01ac363f0cc00d6ff0199e49ef37811cd184aace83bd7fa93538f0b1",
+      "adapted_sha256": "2d0b429ec378b85e430142de67c9b9afd182f313d40f81ce31a57491ad40070c",
+      "path_adapters": [
+        {
+          "old": "/usr/aarch64-linux-gnu",
+          "new": "/workspace/.bald-tools/newest20-sdk/usr/aarch64-linux-gnu",
+          "occurrences": 1
+        }
+      ]
+    }
+  ]
+}

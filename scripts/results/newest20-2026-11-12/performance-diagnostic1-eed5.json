@@ -1,0 +1,52 @@
+{
+  "status": "rejected",
+  "diagnostic_only": true,
+  "full_gate_credit": false,
+  "baseline_source": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+  "candidate_source": "eed5af9b63690965a52dc2e781fc54d93bc41808",
+  "binary": {
+    "baseline": {
+      "path": "/workspace/newest20-artifacts/baseline-opt",
+      "sha256": "0cb4505c1e322e54a83e0a7a50e789a25e85225b26b4d7f02a2102331f410916"
+    },
+    "candidate": {
+      "path": "/workspace/newest20-artifacts/candidate-eed5-opt",
+      "sha256": "12fdb868e27853eb0a13a3e49aab1e367edd584e0f72fbb8b62604e90dbf169c"
+    }
+  },
+  "control_count": 3,
+  "positive_measured_trace_count": 18,
+  "strict_instruction_increase_limit_percent": 1,
+  "all_output_oracles_passed": true,
+  "cases": {
+    "elf-partial-symbols4000": {
+      "median_instruction_change_percent": 0.9802181113358399,
+      "paired_instruction_changes_percent": [
+        1.0272185541064571,
+        0.9722306951706283,
+        0.9802181113358399
+      ],
+      "passed": true
+    },
+    "gnu-pe-symbols4000-data-imports1": {
+      "median_instruction_change_percent": 0.7914199104067654,
+      "paired_instruction_changes_percent": [
+        0.7914199104067654,
+        0.7896293267405152,
+        0.7919756241815179
+      ],
+      "passed": true
+    },
+    "gnu-pe-symbols4000-data-imports128": {
+      "median_instruction_change_percent": 1.1268460467611874,
+      "paired_instruction_changes_percent": [
+        1.1268460467611874,
+        1.1268460467611874,
+        1.1010210534325937
+      ],
+      "passed": false
+    }
+  },
+  "raw_archive": "performance-diagnostic1-eed5-raw.tar.gz",
+  "raw_archive_sha256": "cc81a4beb487ca7eb22dfa9eea88fad42ae12814e38f3eaad4abc7065cb29923"
+}

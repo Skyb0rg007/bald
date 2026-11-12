@@ -1,0 +1,1178 @@
+{
+  "preflight": {
+    "status": "passed",
+    "tools": [
+      {
+        "tool": "aarch64-linux-gnu-gcc",
+        "path": "/workspace/.bald-tools/newest20-sdk/bin/aarch64-linux-gnu-gcc",
+        "version": [
+          "aarch64-linux-gnu-gcc (Debian 14.2.0-19) 14.2.0",
+          "Copyright (C) 2024 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "clang",
+        "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/clang",
+        "version": [
+          "Debian clang version 18.1.8 (18+b1)",
+          "Target: x86_64-pc-linux-gnu"
+        ]
+      },
+      {
+        "tool": "gcc",
+        "path": "/usr/bin/gcc",
+        "version": [
+          "gcc (Debian 14.2.0-19) 14.2.0",
+          "Copyright (C) 2024 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "i686-w64-mingw32-as",
+        "path": "/workspace/.bald-tools/newest20-sdk/usr/bin/i686-w64-mingw32-as",
+        "version": [
+          "GNU assembler (GNU Binutils) 2.44",
+          "Copyright (C) 2025 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "i686-w64-mingw32-dlltool",
+        "path": "/workspace/.bald-tools/newest20-sdk/usr/bin/i686-w64-mingw32-dlltool",
+        "version": [
+          "GNU i686-w64-mingw32-dlltool (GNU Binutils) 2.44",
+          "Copyright (C) 2025 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "llvm-dlltool",
+        "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-dlltool",
+        "version": [
+          "OVERVIEW: llvm-dlltool",
+          ""
+        ]
+      },
+      {
+        "tool": "llvm-nm",
+        "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-nm",
+        "version": [
+          "llvm-nm, compatible with GNU nm",
+          "Debian LLVM version 18.1.8"
+        ]
+      },
+      {
+        "tool": "llvm-pdbutil",
+        "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-pdbutil",
+        "version": [
+          "Debian LLVM version 18.1.8",
+          "  Optimized build."
+        ]
+      },
+      {
+        "tool": "llvm-readobj",
+        "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin/llvm-readobj",
+        "version": [
+          "Debian LLVM version 18.1.8",
+          "  Optimized build."
+        ]
+      },
+      {
+        "tool": "node",
+        "path": "/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node",
+        "version": [
+          "v24.22.1"
+        ]
+      },
+      {
+        "tool": "powerpc64le-linux-gnu-gcc",
+        "path": "/workspace/.bald-tools/newest20-sdk/bin/powerpc64le-linux-gnu-gcc",
+        "version": [
+          "powerpc64le-linux-gnu-gcc (Debian 14.2.0-19) 14.2.0",
+          "Copyright (C) 2024 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "qemu-aarch64-static",
+        "path": "/workspace/.bald-tools/newest20-sdk/bin/qemu-aarch64-static",
+        "version": [
+          "qemu-aarch64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+          "Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers"
+        ]
+      },
+      {
+        "tool": "qemu-ppc64le-static",
+        "path": "/workspace/.bald-tools/newest20-sdk/bin/qemu-ppc64le-static",
+        "version": [
+          "qemu-ppc64le version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+          "Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers"
+        ]
+      },
+      {
+        "tool": "qemu-riscv64-static",
+        "path": "/workspace/.bald-tools/newest20-sdk/bin/qemu-riscv64-static",
+        "version": [
+          "qemu-riscv64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+          "Copyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers"
+        ]
+      },
+      {
+        "tool": "readelf",
+        "path": "/usr/bin/readelf",
+        "version": [
+          "GNU readelf (GNU Binutils for Debian) 2.44",
+          "Copyright (C) 2025 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "riscv64-linux-gnu-gcc",
+        "path": "/workspace/.bald-tools/newest20-sdk/bin/riscv64-linux-gnu-gcc",
+        "version": [
+          "riscv64-linux-gnu-gcc (Debian 14.2.0-19) 14.2.0",
+          "Copyright (C) 2024 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "strip",
+        "path": "/usr/bin/strip",
+        "version": [
+          "GNU strip (GNU Binutils for Debian) 2.44",
+          "Copyright (C) 2025 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "wine",
+        "path": "/workspace/.bald-tools/newest20-sdk/bin/wine",
+        "version": [
+          "wine-10.0 (Debian 10.0~repack-6)"
+        ]
+      },
+      {
+        "tool": "x86_64-w64-mingw32-ar",
+        "path": "/workspace/.bald-tools/newest20-sdk/usr/bin/x86_64-w64-mingw32-ar",
+        "version": [
+          "GNU ar (GNU Binutils) 2.44",
+          "Copyright (C) 2025 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "x86_64-w64-mingw32-as",
+        "path": "/workspace/.bald-tools/newest20-sdk/usr/bin/x86_64-w64-mingw32-as",
+        "version": [
+          "GNU assembler (GNU Binutils) 2.44",
+          "Copyright (C) 2025 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "x86_64-w64-mingw32-dlltool",
+        "path": "/workspace/.bald-tools/newest20-sdk/usr/bin/x86_64-w64-mingw32-dlltool",
+        "version": [
+          "GNU x86_64-w64-mingw32-dlltool (GNU Binutils) 2.44",
+          "Copyright (C) 2025 Free Software Foundation, Inc."
+        ]
+      },
+      {
+        "tool": "x86_64-w64-mingw32-gcc",
+        "path": "/workspace/.bald-tools/newest20-sdk/bin/x86_64-w64-mingw32-gcc",
+        "version": [
+          "x86_64-w64-mingw32-gcc (GCC) 14-posix",
+          "Copyright (C) 2024 Free Software Foundation, Inc."
+        ]
+      }
+    ],
+    "errors": [],
+    "silent_guards_checked": true,
+    "clang_coff_probe": {
+      "exit_code": 0,
+      "diagnostics": ""
+    },
+    "gnu_references": [
+      {
+        "path": "/usr/bin/ld",
+        "version": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty."
+      },
+      {
+        "path": "/workspace/.bald-tools/newest20-sdk/usr/bin/aarch64-linux-gnu-ld",
+        "version": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty."
+      },
+      {
+        "path": "/workspace/.bald-tools/newest20-sdk/usr/bin/powerpc64le-linux-gnu-ld.bfd",
+        "version": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty."
+      },
+      {
+        "path": "/workspace/.bald-tools/newest20-sdk/usr/bin/riscv64-linux-gnu-ld",
+        "version": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty."
+      },
+      {
+        "path": "/workspace/.bald-tools/newest20-sdk/usr/bin/x86_64-w64-mingw32-ld",
+        "version": "GNU ld (GNU Binutils) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty."
+      }
+    ],
+    "lld_reference": {
+      "path": "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "version": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145)",
+      "sha256": "4739514e3484915747c34b35007cd990235cc6b490b2d0525a61ac402ca16af9"
+    },
+    "llvm_runtime": {
+      "path": "/workspace/.bald-tools/llvm/usr/lib/llvm-18/lib/libLTO.so.18.1",
+      "loadable": true
+    }
+  },
+  "label": "candidate-c205-full",
+  "binary": "/workspace/newest20-artifacts/candidate-c205-opt",
+  "binary_sha256": "2d8a24ae597f47286f9f3946ddc7ec641a6070c99fa214b76072b0ecd031550f",
+  "manifest": {
+    "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+    "selection_commit": "c3267934ebb552783e465c126bcf24c800e3e1f4",
+    "changes": "Only quoted installation path literals; all assertions, flags, test methods and data preserved.",
+    "suites": [
+      {
+        "suite": "audit34_pegnu",
+        "source_path": "crates/bald/tests/audit34_pegnu.rs",
+        "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+        "scope": "original-suites",
+        "canonical_sha256": "414d552454447548ef813c63615c0b5c8e18b5b9fbec63c54533b09c183bcd08",
+        "adapted_sha256": "414d552454447548ef813c63615c0b5c8e18b5b9fbec63c54533b09c183bcd08",
+        "path_adapters": []
+      },
+      {
+        "suite": "audit46_scriptharness",
+        "source_path": "crates/bald/tests/audit46_scriptharness.rs",
+        "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+        "scope": "original-suites",
+        "canonical_sha256": "a5a4f95368d55e391354b23a2e365978431b0f8ccd209432749efb67fae3bfa8",
+        "adapted_sha256": "94d9c49f43ecca0148019e2847bc7f2bcb8bb5bc5758de522ad61635eadc812b",
+        "path_adapters": [
+          {
+            "old": "/opt/bald-test/binutils-2.44/bin/ld",
+            "new": "/usr/bin/ld",
+            "occurrences": 1
+          },
+          {
+            "old": "/opt/bald-test/binutils-2.44-aarch64-linux-gnu/bin/aarch64-linux-gnu-ld",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/aarch64-linux-gnu-ld",
+            "occurrences": 1
+          },
+          {
+            "old": "/opt/bald-test/binutils-2.44-riscv64-linux-gnu/bin/riscv64-linux-gnu-ld",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/riscv64-linux-gnu-ld",
+            "occurrences": 1
+          },
+          {
+            "old": "/usr/aarch64-linux-gnu",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/aarch64-linux-gnu",
+            "occurrences": 1
+          },
+          {
+            "old": "/usr/riscv64-linux-gnu",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/riscv64-linux-gnu",
+            "occurrences": 1
+          }
+        ]
+      },
+      {
+        "suite": "audit46_gnupeharness",
+        "source_path": "crates/bald/tests/audit46_gnupeharness.rs",
+        "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+        "scope": "original-suites",
+        "canonical_sha256": "f830ba3c1e1241e4821e8c8ceda8d7c87c00ea054980096abea04d9eaa68af9f",
+        "adapted_sha256": "6e4e2e9f063b72b6e16619f87c6282550f858be155ecc02e328b40be94ea9a58",
+        "path_adapters": [
+          {
+            "old": "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/x86_64-w64-mingw32-ld",
+            "occurrences": 1
+          }
+        ]
+      },
+      {
+        "suite": "audit46_relocharness",
+        "source_path": "crates/bald/tests/audit46_relocharness.rs",
+        "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+        "scope": "original-suites",
+        "canonical_sha256": "93c8194ec05caa3ca0112ac91cf2b7bc3c274b4c12cfc126c6ed0ecb348f8591",
+        "adapted_sha256": "2728be8eecf5dbefc783dca75fcd262eb21b89cd3a85d0b63b62e700537a67db",
+        "path_adapters": [
+          {
+            "old": "/usr/bin/powerpc64le-linux-gnu-ld.bfd",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/powerpc64le-linux-gnu-ld.bfd",
+            "occurrences": 1
+          },
+          {
+            "old": "/opt/bald-test/binutils-2.44-aarch64-linux-gnu/bin/aarch64-linux-gnu-ld",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/aarch64-linux-gnu-ld",
+            "occurrences": 1
+          },
+          {
+            "old": "/usr/aarch64-linux-gnu",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/aarch64-linux-gnu",
+            "occurrences": 1
+          },
+          {
+            "old": "/usr/powerpc64le-linux-gnu",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/powerpc64le-linux-gnu",
+            "occurrences": 1
+          }
+        ]
+      },
+      {
+        "suite": "audit46_relocatableharness",
+        "source_path": "crates/bald/tests/audit46_relocatableharness.rs",
+        "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+        "scope": "original-suites",
+        "canonical_sha256": "7e7f7fc14d553e0ce72b6260b2f3edfc19b2995da8032027611dadc760411838",
+        "adapted_sha256": "7e7f7fc14d553e0ce72b6260b2f3edfc19b2995da8032027611dadc760411838",
+        "path_adapters": []
+      },
+      {
+        "suite": "audit45_coffharness",
+        "source_path": "crates/bald/tests/audit45_coffharness.rs",
+        "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+        "scope": "original-suites",
+        "canonical_sha256": "a9ae51d2ee5313724102076f03abe4d1e339b0d9815059c89a40e1947179e120",
+        "adapted_sha256": "a9ae51d2ee5313724102076f03abe4d1e339b0d9815059c89a40e1947179e120",
+        "path_adapters": []
+      },
+      {
+        "suite": "audit45_wasmharness",
+        "source_path": "crates/bald/tests/audit45_wasmharness.rs",
+        "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+        "scope": "original-suites",
+        "canonical_sha256": "f0de6b4dccbc8fd74c2ab12cc686dca9d87088a8b385c96383753bc7bd6b141b",
+        "adapted_sha256": "f0de6b4dccbc8fd74c2ab12cc686dca9d87088a8b385c96383753bc7bd6b141b",
+        "path_adapters": []
+      },
+      {
+        "suite": "audit47_gnupedelay",
+        "source_path": "crates/bald/tests/audit47_gnupedelay.rs",
+        "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+        "scope": "original-suites",
+        "canonical_sha256": "8518630bbf0847c615414e54480f8fd369702d77bf834cb96d378852b90562ba",
+        "adapted_sha256": "8518630bbf0847c615414e54480f8fd369702d77bf834cb96d378852b90562ba",
+        "path_adapters": []
+      },
+      {
+        "suite": "audit47_gnupeharness",
+        "source_path": "crates/bald/tests/audit47_gnupeharness.rs",
+        "source_commit": "93bfe3cfde",
+        "scope": "later-preservation",
+        "canonical_sha256": "5891fceab56341ec8eef08761a2ed2aa5e038786e4c132645cc98689a56b5b71",
+        "adapted_sha256": "ce49431175531a4b96af83f08d81a1b2613dde4e93276bd7e2dff11d839e5c7c",
+        "path_adapters": [
+          {
+            "old": "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/bin/x86_64-w64-mingw32-ld",
+            "occurrences": 1
+          }
+        ]
+      },
+      {
+        "suite": "audit42_script",
+        "source_path": "crates/bald/tests/audit42_script.rs",
+        "source_commit": "2e24b60d549a0c35e23a04d3e4854d1c3d60dc44",
+        "scope": "expanded-preservation",
+        "canonical_sha256": "1544f0be01ac363f0cc00d6ff0199e49ef37811cd184aace83bd7fa93538f0b1",
+        "adapted_sha256": "2d0b429ec378b85e430142de67c9b9afd182f313d40f81ce31a57491ad40070c",
+        "path_adapters": [
+          {
+            "old": "/usr/aarch64-linux-gnu",
+            "new": "/workspace/.bald-tools/newest20-sdk/usr/aarch64-linux-gnu",
+            "occurrences": 1
+          }
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "suite": "audit46_scriptharness",
+      "method": "gnu_static_empty_aligned_insert_after_rodata_keeps_rodata_read_only",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_scriptharness-2a6c20ce3d82dd49",
+        "--exact",
+        "gnu_static_empty_aligned_insert_after_rodata_keeps_rodata_read_only",
+        "--nocapture"
+      ],
+      "status": "failed",
+      "exit_code": 101,
+      "seconds": 0.3663064680004027,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_scriptharness--gnu_static_empty_aligned_insert_after_rodata_keeps_rodata_read_only.log"
+    },
+    {
+      "suite": "audit46_scriptharness",
+      "method": "gnu_labels_of_an_empty_insert_after_an_absent_anchor_stay_at_the_anchor",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_scriptharness-2a6c20ce3d82dd49",
+        "--exact",
+        "gnu_labels_of_an_empty_insert_after_an_absent_anchor_stay_at_the_anchor",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 1.0715446379999776,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_scriptharness--gnu_labels_of_an_empty_insert_after_an_absent_anchor_stay_at_the_anchor.log"
+    },
+    {
+      "suite": "audit46_scriptharness",
+      "method": "lld_insert_after_bss_of_an_assignment_only_section_ends_the_image_at_the_marker",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_scriptharness-2a6c20ce3d82dd49",
+        "--exact",
+        "lld_insert_after_bss_of_an_assignment_only_section_ends_the_image_at_the_marker",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 1.5383087989994237,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_scriptharness--lld_insert_after_bss_of_an_assignment_only_section_ends_the_image_at_the_marker.log"
+    },
+    {
+      "suite": "audit46_scriptharness",
+      "method": "gnu_removed_empty_section_with_an_aligned_address_still_advances_the_location_counter",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_scriptharness-2a6c20ce3d82dd49",
+        "--exact",
+        "gnu_removed_empty_section_with_an_aligned_address_still_advances_the_location_counter",
+        "--nocapture"
+      ],
+      "status": "failed",
+      "exit_code": 101,
+      "seconds": 0.8772417139989557,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_scriptharness--gnu_removed_empty_section_with_an_aligned_address_still_advances_the_location_counter.log"
+    },
+    {
+      "suite": "audit46_scriptharness",
+      "method": "gnu_page_aligned_insert_inside_relro_keeps_the_got_in_relro",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_scriptharness-2a6c20ce3d82dd49",
+        "--exact",
+        "gnu_page_aligned_insert_inside_relro_keeps_the_got_in_relro",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.5701199159993848,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_scriptharness--gnu_page_aligned_insert_inside_relro_keeps_the_got_in_relro.log"
+    },
+    {
+      "suite": "audit46_scriptharness",
+      "method": "lld_reservation_only_insert_section_lies_inside_the_file_image",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_scriptharness-2a6c20ce3d82dd49",
+        "--exact",
+        "lld_reservation_only_insert_section_lies_inside_the_file_image",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.3864471840006445,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_scriptharness--lld_reservation_only_insert_section_lies_inside_the_file_image.log"
+    },
+    {
+      "suite": "audit46_scriptharness",
+      "method": "gnu_zero_size_dot_advance_in_an_insert_section_does_not_make_code_writable",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_scriptharness-2a6c20ce3d82dd49",
+        "--exact",
+        "gnu_zero_size_dot_advance_in_an_insert_section_does_not_make_code_writable",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.8786712670007546,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_scriptharness--gnu_zero_size_dot_advance_in_an_insert_section_does_not_make_code_writable.log"
+    },
+    {
+      "suite": "audit46_scriptharness",
+      "method": "lld_aarch64_aligned_insert_between_tdata_and_tbss_keeps_tls_working",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_scriptharness-2a6c20ce3d82dd49",
+        "--exact",
+        "lld_aarch64_aligned_insert_between_tdata_and_tbss_keeps_tls_working",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.4476553029999195,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_scriptharness--lld_aarch64_aligned_insert_between_tdata_and_tbss_keeps_tls_working.log"
+    },
+    {
+      "suite": "audit46_gnupeharness",
+      "method": "gnu_singleton_import_address_table_lies_in_a_writable_section",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_gnupeharness-22ce7348694cf2ac",
+        "--exact",
+        "gnu_singleton_import_address_table_lies_in_a_writable_section",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.24857139000050665,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_gnupeharness--gnu_singleton_import_address_table_lies_in_a_writable_section.log"
+    },
+    {
+      "suite": "audit46_gnupeharness",
+      "method": "gnu_import_library_member_extracted_before_a_later_definition_stays_imported",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_gnupeharness-22ce7348694cf2ac",
+        "--exact",
+        "gnu_import_library_member_extracted_before_a_later_definition_stays_imported",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.16078169599859393,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_gnupeharness--gnu_import_library_member_extracted_before_a_later_definition_stays_imported.log"
+    },
+    {
+      "suite": "audit46_gnupeharness",
+      "method": "gnu_import_library_definition_replaces_a_weak_default",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_gnupeharness-22ce7348694cf2ac",
+        "--exact",
+        "gnu_import_library_definition_replaces_a_weak_default",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.3788281969991658,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_gnupeharness--gnu_import_library_definition_replaces_a_weak_default.log"
+    },
+    {
+      "suite": "audit46_relocharness",
+      "method": "aarch64_lazy_pie_ifunc_address_through_a_small_pic_got_slot_links",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_relocharness-f76b65c8c332c24a",
+        "--exact",
+        "aarch64_lazy_pie_ifunc_address_through_a_small_pic_got_slot_links",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.5116035699993517,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_relocharness--aarch64_lazy_pie_ifunc_address_through_a_small_pic_got_slot_links.log"
+    },
+    {
+      "suite": "audit46_relocharness",
+      "method": "gnu_ppc64le_shared_library_from_non_pic_objects_binds_toc_references_locally",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_relocharness-f76b65c8c332c24a",
+        "--exact",
+        "gnu_ppc64le_shared_library_from_non_pic_objects_binds_toc_references_locally",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.48158422999949835,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_relocharness--gnu_ppc64le_shared_library_from_non_pic_objects_binds_toc_references_locally.log"
+    },
+    {
+      "suite": "audit46_relocatableharness",
+      "method": "lld_partial_link_keeps_input_symbol_order_that_later_dynamic_relocations_follow",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit46_relocatableharness-e2ce2770edfe548e",
+        "--exact",
+        "lld_partial_link_keeps_input_symbol_order_that_later_dynamic_relocations_follow",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.9763294149997819,
+      "log": "/tmp/newest20-candidate-c205-full/audit46_relocatableharness--lld_partial_link_keeps_input_symbol_order_that_later_dynamic_relocations_follow.log"
+    },
+    {
+      "suite": "audit45_coffharness",
+      "method": "lld_optional_include_imports_a_name_only_an_import_library_defines",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit45_coffharness-ddb4169a546a43f6",
+        "--exact",
+        "lld_optional_include_imports_a_name_only_an_import_library_defines",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 1.328933863000202,
+      "log": "/tmp/newest20-candidate-c205-full/audit45_coffharness--lld_optional_include_imports_a_name_only_an_import_library_defines.log"
+    },
+    {
+      "suite": "audit45_coffharness",
+      "method": "lld_mingw_lto_pdb_modules_are_the_lto_objects_lld_names",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit45_coffharness-ddb4169a546a43f6",
+        "--exact",
+        "lld_mingw_lto_pdb_modules_are_the_lto_objects_lld_names",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.9984619509996264,
+      "log": "/tmp/newest20-candidate-c205-full/audit45_coffharness--lld_mingw_lto_pdb_modules_are_the_lto_objects_lld_names.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_constructor_lists_follow_binutils_2_44_rdata",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_constructor_lists_follow_binutils_2_44_rdata",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.13516502299899003,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_constructor_lists_follow_binutils_2_44_rdata.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pep_import_lookup_table_is_8_aligned",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pep_import_lookup_table_is_8_aligned",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.3002030489988101,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pep_import_lookup_table_is_8_aligned.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_import_hint_names_and_dll_names_follow_member_order",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_import_hint_names_and_dll_names_follow_member_order",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.3372503320006217,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_import_hint_names_and_dll_names_follow_member_order.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_idata_is_read_only",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_idata_is_read_only",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.17516791699927126,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_idata_is_read_only.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_import_directory_spans_idata",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_import_directory_spans_idata",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.18428084699917235,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_import_directory_spans_idata.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_short_imports_keep_archive_order",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_short_imports_keep_archive_order",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.1735796949997166,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_short_imports_keep_archive_order.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "ld_lld_mingw_always_emits_constructor_lists",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "ld_lld_mingw_always_emits_constructor_lists",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.1284004070002993,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--ld_lld_mingw_always_emits_constructor_lists.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "ld_lld_mingw_empty_pseudo_reloc_list_takes_no_space",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "ld_lld_mingw_empty_pseudo_reloc_list_takes_no_space",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.114023737000025,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--ld_lld_mingw_empty_pseudo_reloc_list_takes_no_space.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_out_implib_names_data_exports_for_auto_import",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_out_implib_names_data_exports_for_auto_import",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.11744418499984022,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_out_implib_names_data_exports_for_auto_import.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_out_implib_symbols_name_the_whole_dll",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_out_implib_symbols_name_the_whole_dll",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.1538809109988506,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_out_implib_symbols_name_the_whole_dll.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_auto_export_uses_gnu_exclusions",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_auto_export_uses_gnu_exclusions",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.11660658799883095,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_auto_export_uses_gnu_exclusions.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_crt_groups_follow_the_default_script",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_crt_groups_follow_the_default_script",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.11532974800138618,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_crt_groups_follow_the_default_script.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_tls_directory_characteristics_are_left_alone",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_tls_directory_characteristics_are_left_alone",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.14627394099989033,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_tls_directory_characteristics_are_left_alone.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_i386pe_drops_unreferenced_import_stubs",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_i386pe_drops_unreferenced_import_stubs",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.17344834200048354,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_i386pe_drops_unreferenced_import_stubs.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_emulations_reject_each_others_options",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_emulations_reject_each_others_options",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.5253936699991755,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_emulations_reject_each_others_options.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_output_def_matches_gnu_text",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_output_def_matches_gnu_text",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.1312136870001268,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_output_def_matches_gnu_text.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_auto_export_library_filter_is_gnus",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_auto_export_library_filter_is_gnus",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.4944368390006275,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_auto_export_library_filter_is_gnus.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_tls_aaa_opens_the_template",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_tls_aaa_opens_the_template",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.20477608300097927,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_tls_aaa_opens_the_template.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_linkonce_section_without_symbol_links",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_linkonce_section_without_symbol_links",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.4539702300007775,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_linkonce_section_without_symbol_links.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_elf_style_text_and_data2_keep_script_order",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_elf_style_text_and_data2_keep_script_order",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.214440289999402,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_elf_style_text_and_data2_keep_script_order.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_init_fini_glue_and_nocopy_join_text_and_data",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_init_fini_glue_and_nocopy_join_text_and_data",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.12460618699878978,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_init_fini_glue_and_nocopy_join_text_and_data.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_xdata_keeps_input_order",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_xdata_keeps_input_order",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.2550147689998994,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_xdata_keeps_input_order.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_auto_import_references_the_runtime_relocator",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "gnu_pe_auto_import_references_the_runtime_relocator",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.27615332799905445,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--gnu_pe_auto_import_references_the_runtime_relocator.log"
+    },
+    {
+      "suite": "audit34_pegnu",
+      "method": "ld_lld_mingw_header_size_counts_lld_sections",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+        "--exact",
+        "ld_lld_mingw_header_size_counts_lld_sections",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.1863719030006905,
+      "log": "/tmp/newest20-candidate-c205-full/audit34_pegnu--ld_lld_mingw_header_size_counts_lld_sections.log"
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "method": "wasm_lto_earlier_weak_definition_prevails_over_a_later_comdat_inline_definition",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit45_wasmharness-777096d2bb289e0f",
+        "--exact",
+        "wasm_lto_earlier_weak_definition_prevails_over_a_later_comdat_inline_definition",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.7749004589986725,
+      "log": "/tmp/newest20-candidate-c205-full/audit45_wasmharness--wasm_lto_earlier_weak_definition_prevails_over_a_later_comdat_inline_definition.log"
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "method": "wasm_pie_ignore_all_calls_a_trap_stub_for_an_undefined_function",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit45_wasmharness-777096d2bb289e0f",
+        "--exact",
+        "wasm_pie_ignore_all_calls_a_trap_stub_for_an_undefined_function",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.6006024079997587,
+      "log": "/tmp/newest20-candidate-c205-full/audit45_wasmharness--wasm_pie_ignore_all_calls_a_trap_stub_for_an_undefined_function.log"
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "method": "wasm_lto_weak_definition_does_not_replace_an_earlier_shared_library_definition",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit45_wasmharness-777096d2bb289e0f",
+        "--exact",
+        "wasm_lto_weak_definition_does_not_replace_an_earlier_shared_library_definition",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.7375962649985013,
+      "log": "/tmp/newest20-candidate-c205-full/audit45_wasmharness--wasm_lto_weak_definition_does_not_replace_an_earlier_shared_library_definition.log"
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "method": "wasm_whole_archive_does_not_load_start_lib_objects",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit45_wasmharness-777096d2bb289e0f",
+        "--exact",
+        "wasm_whole_archive_does_not_load_start_lib_objects",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.6137630249995709,
+      "log": "/tmp/newest20-candidate-c205-full/audit45_wasmharness--wasm_whole_archive_does_not_load_start_lib_objects.log"
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "method": "wasm_bitcode_definition_satisfies_references_with_different_import_modules",
+      "scope": "selected",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit45_wasmharness-777096d2bb289e0f",
+        "--exact",
+        "wasm_bitcode_definition_satisfies_references_with_different_import_modules",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.580286888000046,
+      "log": "/tmp/newest20-candidate-c205-full/audit45_wasmharness--wasm_bitcode_definition_satisfies_references_with_different_import_modules.log"
+    },
+    {
+      "suite": "audit47_gnupedelay",
+      "method": "gnu_pe_delay_loaded_call_writes_its_address_slot",
+      "scope": "preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit47_gnupedelay-dba76d2ac710dc7e",
+        "--exact",
+        "gnu_pe_delay_loaded_call_writes_its_address_slot",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 1.542118606999793,
+      "log": "/tmp/newest20-candidate-c205-full/audit47_gnupedelay--gnu_pe_delay_loaded_call_writes_its_address_slot.log"
+    },
+    {
+      "suite": "audit47_gnupeharness",
+      "method": "gnu_auto_import_of_data_from_an_import_library_links",
+      "scope": "later-preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit47_gnupeharness-2579e8ff43805fa6",
+        "--exact",
+        "gnu_auto_import_of_data_from_an_import_library_links",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.20380518000092707,
+      "log": "/tmp/newest20-candidate-c205-full/audit47_gnupeharness--gnu_auto_import_of_data_from_an_import_library_links.log"
+    },
+    {
+      "suite": "audit42_script",
+      "method": "gnu_insert_of_a_zero_size_marker_section_is_laid_out_at_the_location_counter",
+      "scope": "expanded-preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit42_script-78cf45def38d204e",
+        "--exact",
+        "gnu_insert_of_a_zero_size_marker_section_is_laid_out_at_the_location_counter",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.39850753499922575,
+      "log": "/tmp/newest20-candidate-c205-full/audit42_script--gnu_insert_of_a_zero_size_marker_section_is_laid_out_at_the_location_counter.log"
+    },
+    {
+      "suite": "audit42_script",
+      "method": "lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols",
+      "scope": "expanded-preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit42_script-78cf45def38d204e",
+        "--exact",
+        "lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.23457740699996066,
+      "log": "/tmp/newest20-candidate-c205-full/audit42_script--lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols.log"
+    },
+    {
+      "suite": "audit42_script",
+      "method": "lld_insert_after_bss_of_an_empty_marker_section_ends_the_image_at_the_marker",
+      "scope": "expanded-preservation",
+      "command": [
+        "/workspace/scratch/newest20-harness-target/debug/deps/audit42_script-78cf45def38d204e",
+        "--exact",
+        "lld_insert_after_bss_of_an_empty_marker_section_ends_the_image_at_the_marker",
+        "--nocapture"
+      ],
+      "status": "passed",
+      "exit_code": 0,
+      "seconds": 0.5456773370005976,
+      "log": "/tmp/newest20-candidate-c205-full/audit42_script--lld_insert_after_bss_of_an_empty_marker_section_ends_the_image_at_the_marker.log"
+    }
+  ],
+  "harness_executables": {
+    "audit46_scriptharness": {
+      "path": "/workspace/scratch/newest20-harness-target/debug/deps/audit46_scriptharness-2a6c20ce3d82dd49",
+      "sha256": "3678ea2fbd3edd7ecf4c35ba087f30a5e127031100b4cad0c2ab9f99e87b8804"
+    },
+    "audit46_gnupeharness": {
+      "path": "/workspace/scratch/newest20-harness-target/debug/deps/audit46_gnupeharness-22ce7348694cf2ac",
+      "sha256": "e68a591c44159d0cd1caa96fe320b532b94bc6ffbeac9e52a30555bf174f85df"
+    },
+    "audit46_relocharness": {
+      "path": "/workspace/scratch/newest20-harness-target/debug/deps/audit46_relocharness-f76b65c8c332c24a",
+      "sha256": "4af048e1b83ba2d68bbe75c6a5c6b26586bd8e80c7956b4967e469fd4720065b"
+    },
+    "audit46_relocatableharness": {
+      "path": "/workspace/scratch/newest20-harness-target/debug/deps/audit46_relocatableharness-e2ce2770edfe548e",
+      "sha256": "638fabd2ed94e30698df37fb5f2a200c817e076cd2d44214ea1a856bbc0755b4"
+    },
+    "audit45_coffharness": {
+      "path": "/workspace/scratch/newest20-harness-target/debug/deps/audit45_coffharness-ddb4169a546a43f6",
+      "sha256": "33c1c886cf7d8f010416abba70772a5a8a818c06f3f19371715fe31334074158"
+    },
+    "audit34_pegnu": {
+      "path": "/workspace/scratch/newest20-harness-target/debug/deps/audit34_pegnu-5939801eb09aaab1",
+      "sha256": "a73e043fc7ae8a7dec474c1a7bbedd895c509c464abbfeb9a422ed24fd093d12"
+    },
+    "audit45_wasmharness": {
+      "path": "/workspace/scratch/newest20-harness-target/debug/deps/audit45_wasmharness-777096d2bb289e0f",
+      "sha256": "9147657525742e0026713689ddf9a10a78722825ec214825ce589b215751ba14"
+    },
+    "audit47_gnupedelay": {
+      "path": "/workspace/scratch/newest20-harness-target/debug/deps/audit47_gnupedelay-dba76d2ac710dc7e",
+      "sha256": "0240b4b92dc1a8f30e2e5f1182a0037caadce713545e31f8ba2952623167a94d"
+    },
+    "audit47_gnupeharness": {
+      "path": "/workspace/scratch/newest20-harness-target/debug/deps/audit47_gnupeharness-2579e8ff43805fa6",
+      "sha256": "6c790cd245158614a7827ead4e2af0db2cb223a8409d9371127c6da7afa335c5"
+    },
+    "audit42_script": {
+      "path": "/workspace/scratch/newest20-harness-target/debug/deps/audit42_script-78cf45def38d204e",
+      "sha256": "2e83ea31d143dcb009a81c7806dd75a18a4f6c659d8c8fc2cbf1d0eff2bc2627"
+    }
+  },
+  "harness_lock_sha256": "310ffe92915305ac293f3fe86132c30d8643e04b6d634d6fe8db3b2e6a2105e8"
+}

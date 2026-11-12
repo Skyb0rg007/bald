@@ -1,0 +1,9 @@
+{
+  "source_commit": "b5ea201e87f392c22bef55756c0f0655b346f566",
+  "binary": "/workspace/newest20-artifacts/candidate-b5ea-opt",
+  "sha256": "7fe6d7fccfcc9954c4f7e36cb40336b2847bc5e2edf9c7350fc3557bcfab7a44",
+  "profile": "ci-test",
+  "CARGO_PROFILE_CI_TEST_DEBUG": "0",
+  "CARGO_INCREMENTAL": "0",
+  "git_clean": true
+}

@@ -1,0 +1,114 @@
+{
+  "status": "passed_no_new_unreviewed_diagnostics",
+  "source": "b5befd6ee84a2498dbe119427ba4c0d466b322b2",
+  "mode": "cargo clippy --all-targets --no-deps over46affectedpackages; workspace deny/forbid rules retained; emitted warning primary spans verified unchanged from baseline2e24. Intentional conditional range indexing has a scoped expect with allocation rationale.",
+  "warnings": [
+    {
+      "level": "warning",
+      "code": "clippy::needless_borrow",
+      "file": "crates/bald-layout-builtin-step/src/lib.rs",
+      "line_start": 89,
+      "line_end": 89,
+      "message": "this expression creates a reference which is immediately dereferenced by the compiler",
+      "primary_span_unchanged_from_baseline": true,
+      "baseline_line_start": 89
+    },
+    {
+      "level": "warning",
+      "code": "clippy::needless_borrow",
+      "file": "crates/bald-layout-builtin-step/src/lib.rs",
+      "line_start": 180,
+      "line_end": 180,
+      "message": "this expression creates a reference which is immediately dereferenced by the compiler",
+      "primary_span_unchanged_from_baseline": true,
+      "baseline_line_start": 177
+    },
+    {
+      "level": "warning",
+      "code": "unused_parens",
+      "file": "crates/bald-layout-script-early/src/lib.rs",
+      "line_start": 147,
+      "line_end": 147,
+      "message": "unnecessary parentheses around block return value",
+      "primary_span_unchanged_from_baseline": true,
+      "baseline_line_start": 147
+    },
+    {
+      "level": "warning",
+      "code": "unused_imports",
+      "file": "crates/bald-reloc/src/lib.rs",
+      "line_start": 10,
+      "line_end": 10,
+      "message": "unused import: `GotTable`",
+      "primary_span_unchanged_from_baseline": true,
+      "baseline_line_start": 10
+    },
+    {
+      "level": "warning",
+      "code": "clippy::type_complexity",
+      "file": "crates/bald-elf-replace-demand/src/order.rs",
+      "line_start": 209,
+      "line_end": 209,
+      "message": "very complex type used. Consider factoring parts into `type` definitions",
+      "primary_span_unchanged_from_baseline": true,
+      "baseline_line_start": 208
+    },
+    {
+      "level": "warning",
+      "code": "clippy::type_complexity",
+      "file": "crates/bald-elf-replace-demand/src/order.rs",
+      "line_start": 209,
+      "line_end": 209,
+      "message": "very complex type used. Consider factoring parts into `type` definitions",
+      "primary_span_unchanged_from_baseline": true,
+      "baseline_line_start": 208
+    },
+    {
+      "level": "warning",
+      "code": "clippy::unnecessary_sort_by",
+      "file": "crates/bald-pe-extract-scan/tests/input_reads.rs",
+      "line_start": 7,
+      "line_end": 7,
+      "message": "consider using `sort_by_key`",
+      "primary_span_unchanged_from_baseline": true,
+      "baseline_line_start": 7
+    },
+    {
+      "level": "warning",
+      "code": "clippy::needless_borrow",
+      "file": "crates/bald-layout-builtin-step/src/lib.rs",
+      "line_start": 89,
+      "line_end": 89,
+      "message": "this expression creates a reference which is immediately dereferenced by the compiler",
+      "primary_span_unchanged_from_baseline": true,
+      "baseline_line_start": 89
+    },
+    {
+      "level": "warning",
+      "code": "clippy::needless_borrow",
+      "file": "crates/bald-layout-builtin-step/src/lib.rs",
+      "line_start": 180,
+      "line_end": 180,
+      "message": "this expression creates a reference which is immediately dereferenced by the compiler",
+      "primary_span_unchanged_from_baseline": true,
+      "baseline_line_start": 177
+    },
+    {
+      "level": "warning",
+      "code": "clippy::items_after_test_module",
+      "file": "crates/bald-layout-builtin-order/src/lib.rs",
+      "line_start": 223,
+      "line_end": 223,
+      "message": "items after a test module",
+      "primary_span_unchanged_from_baseline": true,
+      "baseline_line_start": 218
+    }
+  ],
+  "strict_D_warnings_status": "blocked_by_pre_existing_warnings",
+  "unchanged_dependency_warning": {
+    "file": "crates/bald-llvm-irsymtab/src/lib.rs",
+    "line": 59,
+    "code": "clippy::type_complexity",
+    "source_file_identical_to_baseline": true
+  }
+}
