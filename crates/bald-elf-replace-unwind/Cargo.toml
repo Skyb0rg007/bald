@@ -1,0 +1,20 @@
+[package]
+name = "bald-elf-replace-unwind"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-elf-replace-eh = { path = "../bald-elf-replace-eh" }
+bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-replace-image = { path = "../bald-elf-replace-image" }
+bald-elf-replace-object = { path = "../bald-elf-replace-object" }
+bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
+bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
+bald-elf-replace-state = { path = "../bald-elf-replace-state" }
+
+[lints]
+workspace = true

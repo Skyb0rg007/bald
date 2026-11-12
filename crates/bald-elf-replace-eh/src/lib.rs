@@ -199,6 +199,33 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
     Ok(Frames { cies, fdes, end: at })
 }
 
+/// The FDE at `at` of `data`, an `.eh_frame` section, read with its CIE
+/// alone: a patch of a large image looks at a handful of its records.
+pub fn fde_at(data: &[u8], at: usize) -> Option<Fde> {
+    let length = u32_at(data, at)? as usize;
+    let id_at = at.checked_add(4)?;
+    let end = id_at.checked_add(length)?;
+    let cie_at = id_at.checked_sub(u32_at(data, id_at).filter(|&id| id != 0)? as usize)?;
+    let cie_end = cie_at.checked_add(4)?.checked_add(u32_at(data, cie_at)? as usize)?;
+    // Parsed as the records from its CIE on: the CIE, then this one.
+    let mut alone = [data.get(cie_at..cie_end)?, data.get(at..end)?].concat();
+    let id = cie_end - cie_at + 4;
+    alone[id..id + 4].copy_from_slice(&(id as u32).to_le_bytes());
+    let frames = parse(&alone).ok()?;
+    let fde = frames.fdes.first().filter(|_| u32_at(data, cie_at + 4) == Some(0))?;
+    // The fields are where they are in the section.
+    let place = |within: usize| within - (cie_end - cie_at) + at;
+    Some(Fde {
+        start: at,
+        end,
+        cie: cie_at,
+        begin: place(fde.begin),
+        range: place(fde.range),
+        encoding: fde.encoding,
+        lsda: fde.lsda.map(|(within, encoding)| (place(within), encoding)),
+    })
+}
+
 /// `frames`' section `data` loaded at `to` instead of `from`: every
 /// PC-relative field adjusted so that it names what it did.
 pub fn moved(data: &[u8], frames: &Frames, from: u64, to: u64) -> Option<Vec<u8>> {

@@ -2790,6 +2790,7 @@ dependencies = [
  "bald-elf-replace-state",
  "bald-elf-replace-symtab",
  "bald-elf-replace-tls",
+ "bald-elf-replace-unwind",
  "bald-elf-types",
  "rustc-hash",
 ]
@@ -3312,6 +3313,19 @@ dependencies = [
  "bald-elf-replace-object",
  "bald-elf-types",
  "bald-input-fingerprint",
+]
+
+[[package]]
+name = "bald-elf-replace-unwind"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-eh",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-object",
+ "bald-elf-replace-plan",
+ "bald-elf-replace-reloc",
+ "bald-elf-replace-state",
 ]
 
 [[package]]

@@ -6,7 +6,6 @@ use bald_elf_replace_elf::{Rela, Segment, Writes};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Plan, replaced};
-use bald_elf_replace_reloc::Context;
 use bald_elf_replace_state::{Area, State};
 use bald_elf_types::{DT_RELA, DT_RELACOUNT, DT_RELASZ, PF_R, PF_W, PF_X, PT_GNU_EH_FRAME, PT_LOAD};
 
@@ -31,99 +30,7 @@ pub fn rewrite(
     exports: Option<&bald_elf_replace_dynsym::Rebuilt>,
     writes: &mut Writes,
 ) -> Result<Tables, String> {
-    let code = replaced(objects, true);
-    let old_code = |address: u64| code.contains(address);
-    // crtbegin may still register this original copy directly. Empty stale
-    // ranges there too, while preserving its section for strip/objcopy.
-    if let Some(index) = image.elf.find(b".bald.eh_frame.orig").or_else(|| image.elf.find(b".eh_frame")) {
-        let section = image.elf.sections[index];
-        let mut original = image.elf.bytes(index).ok_or("the original .eh_frame is malformed")?.to_vec();
-        let frames = bald_elf_replace_eh::parse(&original)?;
-        let mut changed = false;
-        for fde in &frames.fdes {
-            let begin = bald_elf_replace_eh::initial_location(&original, fde, section.addr)
-                .ok_or("an original FDE is malformed")?;
-            if old_code(begin) {
-                bald_elf_replace_eh::empty(&mut original, fde).ok_or("an original FDE is malformed")?;
-                changed = true;
-            }
-        }
-        if changed {
-            writes.put(section.offset, original);
-        }
-    }
-    // The records as they are, moved where they can grow on a first patch.
-    let mut records = if first {
-        let index = image.elf.find(b".eh_frame").ok_or("the image has no .eh_frame")?;
-        let section = image.elf.sections[index];
-        let bytes = image.elf.bytes(index).ok_or("the image's .eh_frame is malformed")?;
-        let frames = bald_elf_replace_eh::parse(bytes)?;
-        let mut moved = bald_elf_replace_eh::moved(bytes, &frames, section.addr, state.eh_frame.vaddr)
-            .ok_or("the image's .eh_frame cannot move")?;
-        moved.truncate(frames.end);
-        moved
-    } else {
-        bald_elf_replace_elf::span(image.elf.data, state.eh_frame.offset, state.eh_frame.used)
-            .ok_or("the moved .eh_frame is gone")?
-            .to_vec()
-    };
-    let frames = bald_elf_replace_eh::parse(&records)?;
-    for fde in &frames.fdes {
-        let begin =
-            bald_elf_replace_eh::initial_location(&records, fde, state.eh_frame.vaddr).ok_or("an FDE is malformed")?;
-        if old_code(begin) {
-            bald_elf_replace_eh::empty(&mut records, fde).ok_or("an FDE is malformed")?;
-        }
-    }
-    let machine = image.machine.ok_or("the image's machine is not re-placed")?;
-    let context = Context { pie: image.pie, relax: false, lld: false, thread_pointer: None };
-    for laid in &plan.objects {
-        let Some(selected) = &laid.eh else {
-            continue;
-        };
-        let at = records.len();
-        let mut bytes = selected.bytes.clone();
-        let base = state.eh_frame.vaddr + at as u64;
-        let target_of = |rela: &Rela| {
-            let target = laid.targets.get(rela.sym as usize).copied().flatten();
-            target.ok_or_else(|| "an unwind record's symbol was not resolved".to_owned())
-        };
-        let with_target = |rela: &Rela| Ok(((rela.kind, rela.offset, rela.addend), target_of(rela)?));
-        let paired = machine.paired(base, &mut selected.relocations.iter().map(with_target), &context)?;
-        for rela in &selected.relocations {
-            let target = target_of(rela)?;
-            let applied = machine.apply(
-                &mut bytes,
-                base,
-                false,
-                (rela.kind, rela.offset, rela.addend),
-                &target,
-                &context,
-                &paired,
-            )?;
-            if applied.is_some() {
-                return Err("an unwind record would need a dynamic relocation".into());
-            }
-        }
-        records.extend_from_slice(&bytes);
-    }
-    let used = records.len() as u64;
-    records.extend_from_slice(&[0; 4]);
-    if records.len() as u64 > state.eh_frame.capacity {
-        return Err("the moved .eh_frame is full".into());
-    }
-    let frames = bald_elf_replace_eh::parse(&records)?;
-    let header = bald_elf_replace_eh::header(&records, &frames, state.eh_frame.vaddr, state.eh_frame_hdr.vaddr)
-        .ok_or("the .eh_frame_hdr table cannot be built")?;
-    if header.len() as u64 > state.eh_frame_hdr.capacity {
-        return Err("the moved .eh_frame_hdr is full".into());
-    }
-    state.eh_frame.used = used;
-    state.eh_frame_hdr.used = header.len() as u64;
-    let eh_size = records.len() as u64;
-    writes.put(state.eh_frame.offset, records);
-    let hdr_size = header.len() as u64;
-    writes.put(state.eh_frame_hdr.offset, header);
+    let (eh_size, hdr_size) = bald_elf_replace_unwind::rewrite(image, state, first, objects, plan, writes)?;
     let index = image.eh_frame_header().ok_or("the image has no PT_GNU_EH_FRAME")?;
     let hdr = Segment {
         kind: PT_GNU_EH_FRAME,
@@ -165,8 +72,11 @@ pub fn rewrite(
         // The segments are laid out on the image's own page size, which an
         // AArch64 loader may hold them to.
         let pages = image.elf.segments.iter().filter(|s| s.kind == PT_LOAD).map(|s| s.align).max();
-        let align =
-            if machine == bald_elf_replace_arch::Machine::X86_64 { 0x1000 } else { pages.unwrap_or(0).max(0x1000) };
+        let align = if image.machine == Some(bald_elf_replace_arch::Machine::X86_64) {
+            0x1000
+        } else {
+            pages.unwrap_or(0).max(0x1000)
+        };
         let spare = image.spare_segments();
         for (n, (area, flags)) in
             [(state.code, PF_R | PF_X), (state.rodata, PF_R), (state.data, PF_R | PF_W)].into_iter().enumerate()
