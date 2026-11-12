@@ -312,5 +312,6 @@ pub fn record(
             .collect(),
         debug: if present.is_some() { changed.old.debug.clone() } else { debug },
         present,
+        used: Vec::new(),
     }
 }

@@ -359,7 +359,7 @@ pub fn run(
     let mut round = 0;
     // The imports no section the patch keeps turned out to use: those it
     // would add, and those of earlier patches.
-    let settled = std::cell::RefCell::new((Vec::new(), Vec::new()));
+    let settled = std::cell::RefCell::new((Vec::new(), Vec::new(), Vec::new()));
     let (mut patched, bounds_unused) = loop {
         // Before the unchanged inputs are read: a full link is the answer.
         let grows = attempt.exports.as_ref().is_some_and(|policy| policy.grows);
@@ -462,10 +462,11 @@ pub fn run(
             let kept = bald_elf_replace_resolve::kept::names(objects, plan, &unnamed);
             let names = (added.as_slice(), removable, gone.as_slice());
             let found = bald_elf_replace_imports::kept::settle(&parsed, &changed, &shelf, &kept, names)?;
+            let mut settled = settled.borrow_mut();
+            settled.2 = found.used;
             if found.dead.is_empty() && found.lost.is_empty() {
                 return Ok(());
             }
-            let mut settled = settled.borrow_mut();
             settled.0.extend(found.dead);
             settled.1.extend(found.lost);
             Err(Refused::Retry)
@@ -590,6 +591,10 @@ pub fn run(
     commit(cache, &attempt.changes, &dirty);
     let mut state = patched.state;
     state.bounds_unused = bounds_unused;
+    // What each placed object's sections refer to, for the next patch.
+    for (key, names) in settled.into_inner().2 {
+        state.objects.iter_mut().filter(|object| object.key == key).for_each(|object| object.used = names.clone());
+    }
     remember(&mut state, verified);
     save_state(cache_path, &state);
     bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);

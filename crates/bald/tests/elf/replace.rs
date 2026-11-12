@@ -2871,3 +2871,91 @@ fn a_collecting_links_imports_follow_the_sections_it_keeps() {
         assert_runs_like_fresh(&t, &inputs, &log, verdict);
     }
 }
+
+/// A link that collects unused sections keeps a definition for what uses
+/// it. An edit that leaves an unchanged object's definition with no use in
+/// a section the link keeps links in full, where it would drop the
+/// definition and what only that uses (here an import): whether the
+/// changed object is as the full link had it or as an earlier patch placed
+/// it. A definition its own object still uses stays, and the edit is
+/// re-placed; as it is where what a full link would drop uses nothing the
+/// loader sees.
+#[test]
+fn a_definition_an_edit_stops_using_is_collected_as_a_full_link_would() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    const CALLS: &str = "int deep(void);\nint value(int x) { return x * 3 + deep(); }\n";
+    const GROWN: &str =
+        "int deep(void);\nint value(int x) { return x * 3 + deep(); }\nint more(int x) { return x + 9; }\n";
+    const DROPS: &str = "int value(int x) { return x * 3 + 1; }\nint further(int x) { return x + 5; }\n";
+    const DEEP: &str = "#include <unistd.h>\nint deep(void) { return getpgrp() > 0; }\nint other(void) { return 1; }\n";
+    const KEPT: &str =
+        "#include <unistd.h>\nint deep(void) { return getpgrp() > 0; }\nint other(void) { return deep(); }\n";
+    for (steps, other, verdict) in [
+        (&[CALLS, DROPS][..], DEEP, "full"),
+        (&[CALLS, GROWN, DROPS], DEEP, "full"),
+        (&[CALLS, DROPS], KEPT, "replace"),
+        (&[CALLS, DROPS], "int deep(void) { return 1; }\nint other(void) { return 1; }\n", "replace"),
+    ] {
+        let mut t = TestDir::new();
+        let main = t.obj(
+            "main.c",
+            "#include <stdio.h>\nint value(int); int other(void);\nint main(void) { printf(\"%d %d\\n\", value(2), other()); return 0; }\n",
+            FLAGS,
+        );
+        let inputs = [main, t.obj("lib.c", steps[0], FLAGS), t.obj("other.c", other, FLAGS)];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        for (step, text) in steps.iter().enumerate().skip(1) {
+            t.obj("lib.c", text, FLAGS);
+            let (_, log) = link(&t, &inputs, false);
+            let last = step + 1 == steps.len();
+            assert_runs_like_fresh(&t, &inputs, &log, if last { verdict } else { "replace" });
+        }
+    }
+}
+
+/// GCC's driver asks for no unwind search table in a static link. An
+/// incremental link makes one all the same, where a patch tells an
+/// unwinder of the records it adds: a static program is re-placed, and an
+/// exception unwinds through the code a patch laid out.
+#[test]
+fn a_static_program_is_re_placed_with_its_unwind_records() {
+    if !elf_x86_64_host() || !bald_test_support_base::elf_libc::glibc_static_available() {
+        return;
+    }
+    if !Command::new("g++").arg("--version").output().is_ok_and(|out| out.status.success()) {
+        return;
+    }
+    let mut t = TestDir::new();
+    let compile = |t: &TestDir, name: &str, text: &str| {
+        std::fs::write(t.path(name), text).unwrap();
+        let object = t.path(name).with_extension("o");
+        let mut command = Command::new("g++");
+        command.args(["-O0", "-c", "-o"]).arg(&object).arg(t.path(name));
+        output_ok(&mut command, "compile");
+        object
+    };
+    let main = "#include <cstdio>\nint f(int);\nint main() { try { return f(2); } catch (int e) { std::printf(\"caught %d\\n\", e); } return 0; }\n";
+    let inputs =
+        [compile(&t, "main.cc", main), compile(&t, "lib.cc", "int f(int x) { if (x > 1) throw x * 3; return x; }\n")];
+    let link = |t: &TestDir, image: &str, cache: std::ffi::OsString| {
+        let mut command = driver(t, "c++");
+        command.args(["-static", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
+        let out = command.args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&link(&t, "out", t.path("cache").into())), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "caught 6\n");
+    compile(
+        &t,
+        "lib.cc",
+        "int g(int x) { if (x > 3) throw x + 7; return x; }\nint f(int x) { return g(x * 2) * 3 + 1; }\n",
+    );
+    let log = link(&t, "out", t.path("cache").into());
+    assert_eq!(route(&log), "replace", "{log}");
+    link(&t, "fresh", "0".into());
+    assert_eq!(stdout(&t.path("out"), &[]), "caught 11\n");
+    assert_loads_like(&t.path("out"), &t.path("fresh"));
+}

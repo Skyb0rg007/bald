@@ -260,14 +260,26 @@ reading them.
   a full link would keep too: those reached from a definition another
   input names or the link exports or refers to itself, from a section a
   link always keeps, or from another changed object's such section. An
-  import the patch would add that none of them uses is not added. One of
-  the image's that a changed object names or named, and none of them uses,
-  stays if a kept section of an unchanged object uses it: the objects whose
-  records name it are read, a few at a time, until one is found. Otherwise
-  it goes if a patch added it, and the link runs in full if not. It runs
-  in full too where a section only the patch keeps is thread-local data
-  (each thread's block would be larger than a full link's) or is the only
-  user of an import. Adding
+  import the patch would add that none of them uses is not added.
+  What a changed object's kept sections used before the edit is on record:
+  the cache keeps the relocation records of every section a full link
+  placed, and a patch notes the names its sections use in its state. A
+  name they used and no longer do has lost a use. An import of the image's
+  that lost one stays if a kept section of an unchanged object uses it:
+  the objects whose records name it are read, a few at a time, until one is
+  found. Otherwise it goes if a patch added it, and the link runs in full
+  if not. A definition of an unchanged object that lost its last use is
+  one a full link drops, with the sections only it kept: those are
+  followed, through the objects that define what they use, as far as a
+  name another kept section uses too, and the link runs in full if one of
+  them is thread-local data or the last user of an import, or if more than
+  eight objects are reached. It runs in full too where a section only the
+  patch keeps is thread-local data (each thread's block would be larger
+  than a full link's) or is the only user of an import. That another kept
+  section uses a name is taken to keep it: sections that keep one another
+  and that nothing else reaches (two functions that call each other, once
+  their one outside caller goes) stay in a patched image with what they
+  import. Adding
   zero-filled data to an unchanged object links in full too: the cache
   records where the full link copied each input section, but not where it
   put zero-filled ones.
@@ -442,7 +454,17 @@ made it so has dropped that view.
   grow. The changed objects' old FDEs get an empty range, and their new
   CIEs and FDEs are appended. Each moved FDE's PC-relative fields are
   adjusted. `.eh_frame_hdr`'s sorted table is rebuilt beside it, and
-  `PT_GNU_EH_FRAME` points to it.
+  `PT_GNU_EH_FRAME` points to it. That is the first patch, which reads
+  every record. A later one reads none it does not change: the table,
+  which is in the order of the functions, finds the records of the code
+  the patch replaces, the new records' entries are merged into it, and it
+  is written from the first entry that differs. (A large image has most
+  of a million records in tens of megabytes; a debug build of the linker
+  makes the table both ways and compares them.) An incremental link
+  makes the search table whether or not its command line asks for one,
+  unless that says `--no-eh-frame-hdr`: GCC's drivers ask only in a
+  dynamic link, and a patch has no other place to tell an unwinder of
+  the records it adds.
 * **Symbol tables.** `.symtab` is rewritten at the end of the file: changed
   objects' symbols are replaced, and pinned names keep their canonical
   address. A function that moved is the exception: `.symtab` names it at
@@ -527,9 +549,8 @@ relocation arithmetic. What differs:
 * Images with tagged globals (`DT_AARCH64_MEMTAG_*`), symbols of a variant
   procedure call standard, and pointer-authentication relocations link in
   full.
-* GCC's AArch64 driver asks for `.eh_frame_hdr` only in a dynamic link. A
-  static image without one has no unwind search table to rebuild and links
-  in full; `-Wl,--eh-frame-hdr` gives it one.
+* A static image linked with `--no-eh-frame-hdr` has no unwind search
+  table to rebuild and links in full.
 
 ## RISC-V
 
@@ -619,9 +640,6 @@ exceptions below. What else differs:
 * Images marked for landing pads or a shadow stack
   (`GNU_PROPERTY_RISCV_FEATURE_1_AND`), symbols of a variant calling
   convention, and indirect functions link in full.
-* GCC's RISC-V driver asks for `.eh_frame_hdr` only in a dynamic link, as
-  its AArch64 one does: a static image links in full without
-  `-Wl,--eh-frame-hdr`.
 * The bounds a RISC-V link defines (`__DATA_BEGIN__`, `__SDATA_BEGIN__`,
   `__BSS_END__`) are treated as `_edata` and `_end` are.
 
