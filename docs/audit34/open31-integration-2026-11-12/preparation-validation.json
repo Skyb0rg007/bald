@@ -1,0 +1,13 @@
+{
+  "status": "static preparation verified; no runtime acceptance",
+  "baseline_catalog_matches_root_start_manifest": true,
+  "production_paths": 3938,
+  "canonical_methods": 173,
+  "canonical_suites": 52,
+  "focused_targets_declared": 1126,
+  "all_python_sources_parse": true,
+  "immutable_fixture_files": 404,
+  "workload_count": 45,
+  "source": "28d38d8f293f5acab434b02239ec381c2983bab4",
+  "baseline": "994a7c0c317fd0544a233468e21514c27c2b27c8"
+}

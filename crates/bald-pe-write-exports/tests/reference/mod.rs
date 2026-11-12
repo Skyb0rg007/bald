@@ -116,7 +116,15 @@ pub fn plan(
     // GNU ld lists a `.def` file's `name == other` beside an export of
     // `other`; lld-link merges exports by the name the table lists.
     let edata = (!entries.is_empty() && !input_edata)
-        .then(|| export::plan_with(&entries, opts.dll_name, !opts.stdcall.msvc))
+        // The reference merge algorithm is unchanged. The serializer must
+        // follow LLD's DLL-name-first layout for MSVC plans (audit34_lldlinkopts_08).
+        .then(|| {
+            if opts.stdcall.msvc {
+                export::plan_lld(&entries, opts.dll_name)
+            } else {
+                export::plan_with(&entries, opts.dll_name, true)
+            }
+        })
         .transpose()?;
     Ok(ExportPlan { requests, edata, warnings, dropped })
 }

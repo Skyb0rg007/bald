@@ -18,11 +18,15 @@ fn weak_object(code: bool) -> Vec<u8> {
     bytes[78] = 1;
     bytes[79..83].copy_from_slice(&2u32.to_le_bytes());
     bytes[83..87].copy_from_slice(&3u32.to_le_bytes());
-    bytes[97..105].copy_from_slice(b"fallback");
+    // LLVM source weak definitions use a private matching codegen fallback;
+    // an ordinary alias named `fallback` is deliberately not auto-exported.
+    bytes[101..105].copy_from_slice(&4u32.to_le_bytes());
     bytes[109..111].copy_from_slice(&1i16.to_le_bytes());
     bytes[111..113].copy_from_slice(&(if code { 0x20u16 } else { 0 }).to_le_bytes());
     bytes[113] = 3;
-    bytes[115..119].copy_from_slice(&4u32.to_le_bytes());
+    let fallback = b".weak.f.default\0";
+    bytes[115..119].copy_from_slice(&(4u32 + fallback.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(fallback);
     bytes
 }
 

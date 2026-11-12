@@ -202,7 +202,7 @@ fn every_tls_descriptor_section_gets_template_relative_offsets() {
 
 fn stub(install: &str, arch: &str, symbols: &str, dependencies: &str) -> String {
     format!(
-        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {arch}-macos ]\ninstall-name: {install}\n{dependencies}exports:\n  - targets: [ {arch}-macos ]\n    symbols: [ {symbols} ]\n"
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ {arch}-macos ]\ninstall-name: {install}\n{dependencies}exports:\n  - targets: [ {arch}-macos ]\n    symbols: [ {symbols} ]\n...\n"
     )
 }
 
@@ -246,7 +246,7 @@ fn direct_stub_exports_take_precedence_over_inlined_reexports() {
     let object = t.cc("user.s", ".data\n.globl _ptr\n_ptr: .quad _foo\n");
     let root = t.path("root.tbd");
     let child = t.path("child.tbd");
-    let child_text = stub("/private/child.dylib", "arm64", "_foo", "");
+    let child_text = stub("/usr/lib/libchild.dylib", "arm64", "_foo", "");
     std::fs::write(&child, &child_text).unwrap();
     std::fs::write(
         &root,
@@ -254,7 +254,7 @@ fn direct_stub_exports_take_precedence_over_inlined_reexports() {
             "/private/root.dylib",
             "arm64",
             "_root",
-            "reexported-libraries:\n  - targets: [ arm64-macos ]\n    libraries: [ /private/child.dylib ]\n",
+            "reexported-libraries:\n  - targets: [ arm64-macos ]\n    libraries: [ /usr/lib/libchild.dylib ]\n",
         ) + &child_text,
     )
     .unwrap();

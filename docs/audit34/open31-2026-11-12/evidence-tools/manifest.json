@@ -1,0 +1,42 @@
+[
+  {
+    "original_path": "/tmp/open31-final-evidence.py",
+    "retained_path": "final-evidence.py",
+    "sha256": "f9c62e171cd93188a15f7381f1ecb82701408335aee0396176535c100f3c0abf"
+  },
+  {
+    "original_path": "/tmp/open31-run-focused.py",
+    "retained_path": "run-focused.py",
+    "sha256": "76baba4efbe2551c56c56f5ff9329fa34e387d63e61019f4b830074103cadf82"
+  },
+  {
+    "original_path": "/tmp/open31-make-focused-plan.py",
+    "retained_path": "make-focused-plan.py",
+    "sha256": "90599eaf276e54622ba39a577a9f0160b8e842bb42d7256f892e5ea4f2aa5d82"
+  },
+  {
+    "original_path": "/tmp/open31-functional-evidence.py",
+    "retained_path": "functional-evidence.py",
+    "sha256": "1cb6101e31aec3ca6f286b031454b97cf8eed7d9a3bf576ef49024bf86ed1124"
+  },
+  {
+    "original_path": "/tmp/open31-build-original-harnesses.py",
+    "retained_path": "build-original-harnesses.py",
+    "sha256": "91db9f75dee536c368b735ec9e6d1fe7e1d6499e788ad639270249ba536902fa"
+  },
+  {
+    "original_path": "/tmp/open31-restore-global-tools.py",
+    "retained_path": "restore-global-tools.py",
+    "sha256": "5bf2866aaff351a20a3a826dcddb8d53c7786145511222c2e9deb4449db46595"
+  },
+  {
+    "original_path": "/tmp/open31-import-focused-results.py",
+    "retained_path": "import-focused-results.py",
+    "sha256": "7a25eeffaf0129e75539a62eea2586dd06525dea3f909112e82559ab8cc28599"
+  },
+  {
+    "original_path": "/tmp/open31_focused_maintenance.py",
+    "retained_path": "open31_focused_maintenance.py",
+    "sha256": "5f5cf78f267e11cc9a80307b8d6e115610a3d08316c2ebc22e4e1ee511768982"
+  }
+]

@@ -4,8 +4,8 @@ use bald_macho_dylib::parse_dylib_bytes;
 use bald_macho_input::parse_bytes;
 use bald_macho_types::{
     ARM64_RELOC_BRANCH26, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_SUBTYPE_ARM64_ALL, CPU_TYPE_ARM64,
-    LC_SEGMENT_64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT, N_INDR, N_SECT, Nlist64,
-    RelocationInfo, S_REGULAR, S_ZEROFILL, Section64, SegmentCommand64, SymtabCommand,
+    LC_ID_DYLIB, LC_SEGMENT_64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT, N_INDR,
+    N_SECT, Nlist64, RelocationInfo, S_REGULAR, S_ZEROFILL, Section64, SegmentCommand64, SymtabCommand,
 };
 
 fn object_with_relocation(address: i32, section_type: u32) -> Vec<u8> {
@@ -78,31 +78,39 @@ fn set_relocation_type(bytes: &mut [u8], kind: u8) {
     edit_relocation_info(bytes, |r_info| (r_info & 0x0fff_ffff) | (u32::from(kind) << 28));
 }
 
-/// A one-symbol image of `filetype` with just a symbol table.
+/// A one-symbol image, with an identity command for dylibs.
 fn image_with_symbol(filetype: u32, symbol: Nlist64, strings: &[u8]) -> Vec<u8> {
-    const COMMAND_SIZE: u32 = size_of::<SymtabCommand>() as u32;
-    const SYMBOL_OFFSET: u32 = 32 + COMMAND_SIZE;
-    const STRING_OFFSET: u32 = SYMBOL_OFFSET + size_of::<Nlist64>() as u32;
+    let identity = (filetype == MH_DYLIB).then_some([LC_ID_DYLIB, 32, 24, 0, 0x1_0000, 0x1_0000]);
+    let command_size = size_of::<SymtabCommand>() as u32 + if identity.is_some() { 32 } else { 0 };
+    let symbol_offset = 32 + command_size;
+    let string_offset = symbol_offset + size_of::<Nlist64>() as u32;
     let header = MachHeader64 {
         magic: MH_MAGIC_64,
         cputype: CPU_TYPE_ARM64,
         cpusubtype: CPU_SUBTYPE_ARM64_ALL,
         filetype,
-        ncmds: 1,
-        sizeofcmds: COMMAND_SIZE,
+        ncmds: 1 + u32::from(identity.is_some()),
+        sizeofcmds: command_size,
         flags: 0,
         reserved: 0,
     };
     let command = SymtabCommand {
         cmd: LC_SYMTAB,
-        cmdsize: COMMAND_SIZE,
-        symoff: SYMBOL_OFFSET,
+        cmdsize: size_of::<SymtabCommand>() as u32,
+        symoff: symbol_offset,
         nsyms: 1,
-        stroff: STRING_OFFSET,
+        stroff: string_offset,
         strsize: strings.len() as u32,
     };
     let mut bytes = Vec::new();
     bytes.extend_from_slice(bytemuck::bytes_of(&header));
+    // A valid identity is independent of the string-table payload under test.
+    if let Some(words) = identity {
+        for word in words {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        bytes.extend_from_slice(b"fixture\0");
+    }
     bytes.extend_from_slice(bytemuck::bytes_of(&command));
     bytes.extend_from_slice(bytemuck::bytes_of(&symbol));
     bytes.extend_from_slice(strings);

@@ -1,0 +1,12 @@
+{
+  "source_root": "/dev/shm/open31-focused-candidate3-attempt5-normalized",
+  "recorded_utc": "2026-11-12T08:41:18.050943+00:00",
+  "files": {
+    "attempt/report.json": {
+      "kind": "file",
+      "sha256": "b4e388dc573807c24f62ed28e09245e808b7d3ae75c91f0fdcb65cfe21743f43",
+      "size": 4057550,
+      "mode": "0o600"
+    }
+  }
+}

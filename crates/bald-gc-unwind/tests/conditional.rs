@@ -17,7 +17,7 @@ fn empty_edges_still_advance_a_reversed_conditional_chain() {
         let (ordinary, changed) = expand_live_dependents(
             &group,
             |func| bits.get() & (1 << func.section().index()) != 0,
-            |target| {
+            |_, target| {
                 let mask = 1 << target.section().index();
                 let previous = bits.replace(bits.get() | mask);
                 previous & mask == 0

@@ -1,0 +1,32 @@
+{
+  "status": "historical initial functional/helper qualification; final integration qualification is separate",
+  "fixed_baseline_source": "e1da8ffbc22711df50b282ed4226bdfb35978d68",
+  "selected_count": 31,
+  "preservation_method_count": 142,
+  "functional_method_count": 173,
+  "canonical_suite_count": 52,
+  "inherited_controls": 45,
+  "no_build_test_link_or_counter_commands_run": false,
+  "selection_evidence": {
+    "path": "/tmp/current-open-bugs-5fa9ca992b.json",
+    "sha256": "c11d7c64a1c049539ce0bc9a32b914cc439c861d5413198c11e5da9627e79338"
+  },
+  "new_methods_plan": {
+    "path": "/tmp/latest-open-count-new-plan.json",
+    "sha256": "ad344dc5c4c757ee58aaf7140f64c7329093b741823a949428af71f903ebb8e4"
+  },
+  "pending": [
+    "Root baseline build binding/source manifest",
+    "Authentic SDK and prerequisite receipts",
+    "Fresh input restoration/receipts without flags or byte changes",
+    "Debug and optimized173 exact-method gates",
+    "Applicable selected cache-upgrade proof required by inherited gate",
+    "Fresh both-arm preflights and frozen source/input gate",
+    "45 controls, three AB/BA/AB pairs, strict1% parent-process Ir, byte/oracle checks"
+  ],
+  "initial_qualified_source": "82ee9482834e5d8c1e6340613adfdabb4dc8068e",
+  "original_methods_passed_each_profile": 173,
+  "helper_targets_completed": 1124,
+  "full_45_performance_acceptance": false,
+  "integration_report": "../open31-integration-2026-11-12"
+}

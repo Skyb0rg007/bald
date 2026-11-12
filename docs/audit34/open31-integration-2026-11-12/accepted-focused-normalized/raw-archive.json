@@ -1,0 +1,43 @@
+{
+  "status": "passed",
+  "archives": [
+    {
+      "archive": "raw-traces-00.tar.gz",
+      "sha256": "9a1b0926fdaca106b89e7ea3dc030b0878e424167bee211987276382f981f845",
+      "bytes": 295590,
+      "members": [
+        "attempt/report.json",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/baseline-fresh-wrong.log",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/baseline-null-reuses-wrong-output.log",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/baseline-seeds-wrong-output.log",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache-snapshots/baseline-null-reuses-wrong-output/cache",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache-snapshots/baseline-null-reuses-wrong-output/cache.elf-layout-reuse",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache-snapshots/baseline-seeds-wrong-output/cache",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache-snapshots/baseline-seeds-wrong-output/cache.elf-layout-reuse",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache.elf-layout-reuse",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/image",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/images/baseline-fresh-wrong",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/images/baseline-null-reuses-wrong-output",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/images/baseline-seeds-wrong-output",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/insert.ld",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/ld",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/phases.json",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/reference",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/reference-link.log",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/reference-readelf.log",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/report.json",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/start.o",
+        "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/start.s"
+      ]
+    }
+  ],
+  "member_count": 23,
+  "uncompressed_bytes": 4233814,
+  "symlink_count": 1,
+  "compressed_bytes": 295590,
+  "every_member_decompressed_sha256_and_size_verified": true,
+  "originals_rechecked_and_retained": true,
+  "callgrind_trace_count": 0,
+  "boundary": "Raw bytes retained, including rejected/partial attempts and all baseline-cache preflights. Symlink targets are preserved/verified as link metadata without dereferencing any target binary. No raw file was deleted or rewritten. Extract archives into a fresh directory to reconstruct named members."
+}

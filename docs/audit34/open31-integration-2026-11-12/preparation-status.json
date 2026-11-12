@@ -1,0 +1,22 @@
+{
+  "status": "unaccepted integration preparation only",
+  "integration_baseline": "994a7c0c317fd0544a233468e21514c27c2b27c8",
+  "target_qualified_source": "28d38d8f293f5acab434b02239ec381c2983bab4",
+  "original_task_baseline": "e1da8ffbc22711df50b282ed4226bdfb35978d68",
+  "selected": 31,
+  "preservation": 142,
+  "methods": 173,
+  "original_suites": 52,
+  "controls": 45,
+  "production_baseline_paths": 3938,
+  "no_build_test_link_counter_or_git_mutation": true,
+  "pending": [
+    "Fresh994 private optimized baseline build and source binding",
+    "Fresh merged28d optimized/debug private CLI builds",
+    "Fresh173 baseline and both candidate profiles with original52 harness provenance",
+    "Fresh full focused target coverage with six maintained fixture/API paths and valid nested/custom normalization",
+    "Fresh994/28d/reference MachO maintenance probes and genuine PE reference probe",
+    "Fresh cache proof, prerequisites, all45 both-arm preflights, source/input freeze and full45 paired measurements",
+    "Lossless raw evidence and failed-attempt retention; production-equivalent publication guard"
+  ]
+}

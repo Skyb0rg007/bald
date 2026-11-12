@@ -1,0 +1,409 @@
+{
+  "source_root": "/dev/shm/open31-late-main-functional-attempt1",
+  "recorded_utc": "2026-11-12T09:54:47.639662+00:00",
+  "files": {
+    "attempt/audit37_replace-replace_exports_a_new_protected_definition-replace_exports_a_new_protected_definition.log": {
+      "kind": "file",
+      "sha256": "958517c42e12d29119a4ca31df04a3723b300d88d5b589f72ab05bf6eeac14a4",
+      "size": 238,
+      "mode": "0o600"
+    },
+    "attempt/audit37_replace-replace_keeps_initializer_priority_order-replace_keeps_initializer_priority_order.log": {
+      "kind": "file",
+      "sha256": "df68b81554cab14ee946c1e02cd5c83963a34e21c2fc18abc9f44d425dc921a3",
+      "size": 234,
+      "mode": "0o600"
+    },
+    "attempt/audit38_replace-gnu_patch_marks_the_gnu_abi_for_a_new_unique_symbol-gnu_patch_marks_the_gnu_abi_for_a_new_unique_symbol.log": {
+      "kind": "file",
+      "sha256": "cf02e13608ad60b2b2e4275836a5f329ab54e5b5d4334d63adb1c812dcc88c72",
+      "size": 256,
+      "mode": "0o600"
+    },
+    "attempt/audit38_replace-lld_patch_keeps_a_weakly_needed_version_weak-lld_patch_keeps_a_weakly_needed_version_weak.log": {
+      "kind": "file",
+      "sha256": "3ac6d6dc391ae0c34c65722e695a11b732bbd8c69564139ae095b26a9e720e2f",
+      "size": 242,
+      "mode": "0o600"
+    },
+    "attempt/audit38_replace-patch_drops_a_copy_relocation_whose_last_direct_read_goes-patch_drops_a_copy_relocation_whose_last_direct_read_goes.log": {
+      "kind": "file",
+      "sha256": "47f30d7b47c066e8d235717360d38879a57be7411ce1af283935f94babeb7cfb",
+      "size": 268,
+      "mode": "0o600"
+    },
+    "attempt/audit39_replace-gnu_patch_drops_a_version_only_a_symver_reference_required-gnu_patch_drops_a_version_only_a_symver_reference_required.log": {
+      "kind": "file",
+      "sha256": "e3c8e37f0ccab516eec0187ba05b9c5204fb9e24650621c7c4edd30bfa47368e",
+      "size": 270,
+      "mode": "0o600"
+    },
+    "attempt/audit39_replace-patch_merges_cet_properties_again_when_the_restricting_object_changes-patch_merges_cet_properties_again_when_the_restricting_object_changes.log": {
+      "kind": "file",
+      "sha256": "c7a24877895a231d5754a98a31645fa82540d1d2622bb5448c80fb83c2fafa07",
+      "size": 292,
+      "mode": "0o600"
+    },
+    "attempt/audit40_replace-gnu_patch_exports_a_function_that_was_hidden-gnu_patch_exports_a_function_that_was_hidden.log": {
+      "kind": "file",
+      "sha256": "e965f35458c3dae0126bb880c483f96ec7b09047750b734182c7eeb59fb27580",
+      "size": 242,
+      "mode": "0o600"
+    },
+    "attempt/audit41_replace-lld_icf_patch_repoints_a_table_at_a_changed_function_others_were_folded_into-lld_icf_patch_repoints_a_table_at_a_changed_function_others_were_folded_into.log": {
+      "kind": "file",
+      "sha256": "d092e46bbda5e61245f43671bd75136e170b48bdb35f7f97334020a90a7e87f7",
+      "size": 306,
+      "mode": "0o600"
+    },
+    "attempt/audit41_replace-patch_follows_the_archive_member_load_order_an_edit_changes-patch_follows_the_archive_member_load_order_an_edit_changes.log": {
+      "kind": "file",
+      "sha256": "a3a33a91a83ff5ac27028e995b85ec9c6d13aafea6314274045d9d4076ec0f9f",
+      "size": 272,
+      "mode": "0o600"
+    },
+    "attempt/audit42_gnures-gnu_gcc_lto_common_probe_member_weak_definition_yields_to_a_shared_library-gnu_gcc_lto_common_probe_member_weak_definition_yields_to_a_shared_library.log": {
+      "kind": "file",
+      "sha256": "4156887ead419c0b5eb6aae0c3067f790af216e88b48899f9a592867d06912da",
+      "size": 302,
+      "mode": "0o600"
+    },
+    "attempt/audit42_gnures-gnu_lto_group_rescan_member_reference_does_not_need_an_earlier_as_needed_library-gnu_lto_group_rescan_member_reference_does_not_need_an_earlier_as_needed_library.log": {
+      "kind": "file",
+      "sha256": "fff581eb4fcd5d458a7b038ce842009017eb1173600ea42b991168948559f6f9",
+      "size": 314,
+      "mode": "0o600"
+    },
+    "attempt/audit42_gnures-gnu_lto_group_rescan_probes_an_ir_member_before_a_later_archive_upgrades_the_common-gnu_lto_group_rescan_probes_an_ir_member_before_a_later_archive_upgrades_the_common.log": {
+      "kind": "file",
+      "sha256": "2509ee9b29e729f0b95702b056ff2e358ab13351dede43de90d38e5b68a7fe2b",
+      "size": 320,
+      "mode": "0o600"
+    },
+    "attempt/audit42_gnures-gnu_lto_output_of_a_member_the_group_rescan_extracts_follows_the_objects_before_it-gnu_lto_output_of_a_member_the_group_rescan_extracts_follows_the_objects_before_it.log": {
+      "kind": "file",
+      "sha256": "ea235d5c671e5d6778f75c63f56949dd4f97a0873c66630e63e725152ced41d8",
+      "size": 318,
+      "mode": "0o600"
+    },
+    "attempt/audit42_gnures-gnu_lto_reload_needs_an_as_needed_library_defining_a_name_later_native_objects_define_and_use-gnu_lto_reload_needs_an_as_needed_library_defining_a_name_later_native_objects_define_and_use.log": {
+      "kind": "file",
+      "sha256": "3827e301235baa012df22d355d0b30425f27b3f333fcbf5f7895fb3e6525f551",
+      "size": 340,
+      "mode": "0o600"
+    },
+    "attempt/audit42_gnures-gnu_lto_reloaded_library_does_not_displace_a_common_a_later_native_weak_definition_replaced-gnu_lto_reloaded_library_does_not_displace_a_common_a_later_native_weak_definition_replaced.log": {
+      "kind": "file",
+      "sha256": "7cd84f56862a72e779da86ebf38b5f8d4d872d406b7de0b15d5ed5c61b35f0cc",
+      "size": 336,
+      "mode": "0o600"
+    },
+    "attempt/audit42_lldres-lld_bitcode_definition_joining_a_native_default_version_keeps_the_versioned_name-lld_bitcode_definition_joining_a_native_default_version_keeps_the_versioned_name.log": {
+      "kind": "file",
+      "sha256": "3047820924e32bce1ab5f7282bdc56cc3f064ecd4ce1eed792482d02acb345ed",
+      "size": 314,
+      "mode": "0o600"
+    },
+    "attempt/audit42_nonelf-ld64_lto_weak_ir_definition_prevails_over_a_native_common-ld64_lto_weak_ir_definition_prevails_over_a_native_common.log": {
+      "kind": "file",
+      "sha256": "236daa5629c2de187e6f0b468180a2f2f3bedb95ecb50ff04ca5c5e95fbfb711",
+      "size": 268,
+      "mode": "0o600"
+    },
+    "attempt/audit42_nonelf-lld_optional_include_satisfied_by_a_bitcode_member_keeps_its_definition-lld_optional_include_satisfied_by_a_bitcode_member_keeps_its_definition.log": {
+      "kind": "file",
+      "sha256": "187c631ff15521d899e2da40ca4d4ba0285eddadf350e80bcc1a0f38c0bccc15",
+      "size": 296,
+      "mode": "0o600"
+    },
+    "attempt/audit42_nonelf-wasm_explicit_export_of_a_collected_section_bound_is_an_error_not_a_panic-wasm_explicit_export_of_a_collected_section_bound_is_an_error_not_a_panic.log": {
+      "kind": "file",
+      "sha256": "128552af116ee1836951dbf5e31f6ad35d831a50ed5e0f5c5a95c113e46e65c0",
+      "size": 300,
+      "mode": "0o600"
+    },
+    "attempt/audit42_nonelf-wasm_shared_memory_init_flag_export_precedes_section_bounds-wasm_shared_memory_init_flag_export_precedes_section_bounds.log": {
+      "kind": "file",
+      "sha256": "fec42a3eb6f06d164f090e4eb6f3f6d0f749d656313eeda801f0fbcb70da02c0",
+      "size": 272,
+      "mode": "0o600"
+    },
+    "attempt/audit42_projects-gnu_clang_lto_common_probed_member_definition_is_not_final_for_a_weak_reference-gnu_clang_lto_common_probed_member_definition_is_not_final_for_a_weak_reference.log": {
+      "kind": "file",
+      "sha256": "582d366f195376a27428d2689925109baddbe846a2a6a442f58da1526baea5bd",
+      "size": 312,
+      "mode": "0o600"
+    },
+    "attempt/audit42_projects-gnu_gcc_lto_common_probed_member_references_do_not_need_an_as_needed_library-gnu_gcc_lto_common_probed_member_references_do_not_need_an_as_needed_library.log": {
+      "kind": "file",
+      "sha256": "765a52ea426a0bad8d104a6c9be2ae2a2991c3edb6568b78ec09367b909ccf2f",
+      "size": 306,
+      "mode": "0o600"
+    },
+    "attempt/audit42_projects-gnu_lto_dead_ir_reference_does_not_need_a_library_a_needed_library_lists-gnu_lto_dead_ir_reference_does_not_need_a_library_a_needed_library_lists.log": {
+      "kind": "file",
+      "sha256": "4d378a1cd5a16c35193de8db08206014c233b51b2618f5ad6859b0489402e7c1",
+      "size": 298,
+      "mode": "0o600"
+    },
+    "attempt/audit42_projects-gnu_lto_weak_ir_definition_is_ir_only_beside_an_unneeded_as_needed_library-gnu_lto_weak_ir_definition_is_ir_only_beside_an_unneeded_as_needed_library.log": {
+      "kind": "file",
+      "sha256": "2106bcf4b8eb949138420d577b5ea81054928ec0aeddc3118498974ef92d4719",
+      "size": 302,
+      "mode": "0o600"
+    },
+    "attempt/audit42_replace-lld_icf_safe_patch_unfolds_functions_an_edit_makes_address_significant-lld_icf_safe_patch_unfolds_functions_an_edit_makes_address_significant.log": {
+      "kind": "file",
+      "sha256": "1cabd4d560fa6bcb125a191d82040901dc71ce7dbcf4c9e346efd516ea7a5d6e",
+      "size": 294,
+      "mode": "0o600"
+    },
+    "attempt/audit42_replace-lld_patch_unbinds_a_weak_reference_when_a_lazy_object_is_no_longer_loaded-lld_patch_unbinds_a_weak_reference_when_a_lazy_object_is_no_longer_loaded.log": {
+      "kind": "file",
+      "sha256": "f3c74d4b90f7162471a81d240e7b62de4a9988e0130e72264e05ffa4edeb864d",
+      "size": 300,
+      "mode": "0o600"
+    },
+    "attempt/audit42_script-gnu_insert_of_a_zero_size_marker_section_is_laid_out_at_the_location_counter-gnu_insert_of_a_zero_size_marker_section_is_laid_out_at_the_location_counter.log": {
+      "kind": "file",
+      "sha256": "19faafe862f2cc31b0be2ad808458e7d50e817931220f8536ff474b171ebe013",
+      "size": 306,
+      "mode": "0o600"
+    },
+    "attempt/audit42_script-lld_insert_after_bss_of_an_empty_marker_section_ends_the_image_at_the_marker-lld_insert_after_bss_of_an_empty_marker_section_ends_the_image_at_the_marker.log": {
+      "kind": "file",
+      "sha256": "7610e641c984886e06f328d79649e69ffe75500cda9549573ec900e51f265691",
+      "size": 306,
+      "mode": "0o600"
+    },
+    "attempt/audit42_script-lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols-lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols.log": {
+      "kind": "file",
+      "sha256": "66282e5473774a150bf0a8d921f37117b1202c8593b64f9c2fb0ef8d36fa0a3a",
+      "size": 308,
+      "mode": "0o600"
+    },
+    "attempt/audit43_gnuharness-gnu_gcc_lto_hidden_ir_common_resolves_to_an_ir_symver_default_definition-gnu_gcc_lto_hidden_ir_common_resolves_to_an_ir_symver_default_definition.log": {
+      "kind": "file",
+      "sha256": "3f9463a6aa49be5fe97a99d1f3b3d65a62c0b6b528a147bd95ee1a243dd2ecae",
+      "size": 298,
+      "mode": "0o600"
+    },
+    "attempt/audit43_gnuharness-gnu_lto_common_displaced_by_an_as_needed_library_probes_no_later_ir_member-gnu_lto_common_displaced_by_an_as_needed_library_probes_no_later_ir_member.log": {
+      "kind": "file",
+      "sha256": "1bc4c3550ac1d72a16b48114d75ba7a4ce74ac5c5578950872e5a02e90aa365e",
+      "size": 302,
+      "mode": "0o600"
+    },
+    "attempt/audit43_gnuharness-gnu_lto_common_is_displaced_by_a_strong_shared_definition_not_an_earlier_weak_one-gnu_lto_common_is_displaced_by_a_strong_shared_definition_not_an_earlier_weak_one.log": {
+      "kind": "file",
+      "sha256": "f2ec44de60be230c71f3664533547c3f2bcbcc8647dc216ca2a6741fc35fd4d1",
+      "size": 316,
+      "mode": "0o600"
+    },
+    "attempt/audit43_gnuharness-gnu_lto_forced_root_displaced_ir_common_links_against_the_as_needed_library-gnu_lto_forced_root_displaced_ir_common_links_against_the_as_needed_library.log": {
+      "kind": "file",
+      "sha256": "84460b4af837060fd545503ddfd31e90fc5b0c1e205a86a2b12d368397f4d199",
+      "size": 304,
+      "mode": "0o600"
+    },
+    "attempt/audit43_gnuharness-gnu_lto_group_rescan_does_not_load_an_ir_common_member_for_a_later_native_common-gnu_lto_group_rescan_does_not_load_an_ir_common_member_for_a_later_native_common.log": {
+      "kind": "file",
+      "sha256": "435d77f78af9237858182cb4cbd889364871209dd9f9ccf6a081a3ccc2fc03d4",
+      "size": 314,
+      "mode": "0o600"
+    },
+    "attempt/audit43_gnuharness-gnu_lto_ir_symver_default_definition_does_not_need_a_later_as_needed_library-gnu_lto_ir_symver_default_definition_does_not_need_a_later_as_needed_library.log": {
+      "kind": "file",
+      "sha256": "a1275fb3f650fa9d93e3a7ffff55a737a98ccc18c0b7eda8ff1ab5bd5e3aa6cd",
+      "size": 306,
+      "mode": "0o600"
+    },
+    "attempt/audit43_gnuharness-gnu_lto_member_whose_common_answers_a_reference_is_claimed_before_the_members_it_extracts-gnu_lto_member_whose_common_answers_a_reference_is_claimed_before_the_members_it_extracts.log": {
+      "kind": "file",
+      "sha256": "2430adc40ffb63a7c01cb75801450b4699a032d7a6bb10d92f1ae59b27839b89",
+      "size": 332,
+      "mode": "0o600"
+    },
+    "attempt/audit43_gnuharness-gnu_lto_reload_does_not_bind_a_later_ir_common_to_an_earlier_as_needed_library-gnu_lto_reload_does_not_bind_a_later_ir_common_to_an_earlier_as_needed_library.log": {
+      "kind": "file",
+      "sha256": "a0373f804369aee344992ef45369cb9fad4d6df7d4c93860d20e86c402aeff18",
+      "size": 310,
+      "mode": "0o600"
+    },
+    "attempt/audit43_gnuharness-gnu_lto_reload_lets_an_earlier_as_needed_library_replace_a_common_that_displaced_an_ir_weak_definition-gnu_lto_reload_lets_an_earlier_as_needed_library_replace_a_common_that_displaced_an_ir_weak_definition.log": {
+      "kind": "file",
+      "sha256": "4f8347b416fad19cc0b68028dcba2b822b3ea7d2cb4b772356357af62c7c1d55",
+      "size": 358,
+      "mode": "0o600"
+    },
+    "attempt/audit43_gnuharness-gnu_lto_shared_output_ir_common_is_not_displaced_by_an_earlier_weak_library_definition-gnu_lto_shared_output_ir_common_is_not_displaced_by_an_earlier_weak_library_definition.log": {
+      "kind": "file",
+      "sha256": "252034d6fc0134340e8dd95db305e948fce6b6a96c507e2d898a577780e337f5",
+      "size": 326,
+      "mode": "0o600"
+    },
+    "attempt/audit43_lldharness-lld_common_is_not_combined_with_a_non_default_version_of_its_name-lld_common_is_not_combined_with_a_non_default_version_of_its_name.log": {
+      "kind": "file",
+      "sha256": "bc5d649222b22e6dc7d84f9ec647fa746a6a832641de4c0c3f1941369a69ac71",
+      "size": 284,
+      "mode": "0o600"
+    },
+    "attempt/audit43_lldharness-lld_excluded_archive_definition_is_not_combined_with_a_non_default_version_of_its_name-lld_excluded_archive_definition_is_not_combined_with_a_non_default_version_of_its_name.log": {
+      "kind": "file",
+      "sha256": "e0a4c422486ba0986ad09002c101f9f9b313c98eedba409f092bebb2858954b2",
+      "size": 326,
+      "mode": "0o600"
+    },
+    "attempt/audit43_lldharness-lld_shared_definition_does_not_satisfy_a_hidden_reference_so_a_later_archive_member_is_extracted-lld_shared_definition_does_not_satisfy_a_hidden_reference_so_a_later_archive_member_is_extracted.log": {
+      "kind": "file",
+      "sha256": "dc9f8507dc2a62eb62316555133d4b1ec1afa3e0f770f2bd7e5f23d427fa8dd9",
+      "size": 346,
+      "mode": "0o600"
+    },
+    "attempt/results.json": {
+      "kind": "file",
+      "sha256": "83f4db60626fd7f4992aabf7d45823497a8374d8acfca9495da9e7682652c6e0",
+      "size": 106043,
+      "mode": "0o600"
+    },
+    "attempt/summary.json": {
+      "kind": "file",
+      "sha256": "f78c0008720eced8b39604d7f7f40b2847a73871fbdea1d0cb5eb7ea6b746c10",
+      "size": 125864,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/baseline-fresh-wrong.log": {
+      "kind": "file",
+      "sha256": "a3ee91f5775974bad34a77fd7fcf349ff43a457100150ee3fcba1d2dc57b4612",
+      "size": 916,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/baseline-null-reuses-wrong-output.log": {
+      "kind": "file",
+      "sha256": "b6c451bd5096bdc0b3df48ebfcf15103e3951424bc4fec0406d99323dec3bb2e",
+      "size": 81,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/baseline-seeds-wrong-output.log": {
+      "kind": "file",
+      "sha256": "3b0349ff3e1aab14ec131d14282a76d22c9c9ece11df4d45a48be8e7556ba53b",
+      "size": 904,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache": {
+      "kind": "file",
+      "sha256": "492844502c461fc590a48cba81527da9d5aa68424ec2fb330bf266dccbe93f4a",
+      "size": 9136,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache-snapshots/baseline-null-reuses-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "492844502c461fc590a48cba81527da9d5aa68424ec2fb330bf266dccbe93f4a",
+      "size": 9136,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache-snapshots/baseline-null-reuses-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "a32f00539e3781e80f3219192641b315cae84327fafe578b4eec5c9b7369994d",
+      "size": 1107,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache-snapshots/baseline-seeds-wrong-output/cache": {
+      "kind": "file",
+      "sha256": "44e8115af7efe80b9bcc85c5ba47d8e5625df32965ed8a8016692ef917937e89",
+      "size": 9136,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache-snapshots/baseline-seeds-wrong-output/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "a32f00539e3781e80f3219192641b315cae84327fafe578b4eec5c9b7369994d",
+      "size": 1107,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "a32f00539e3781e80f3219192641b315cae84327fafe578b4eec5c9b7369994d",
+      "size": 1107,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/image": {
+      "kind": "file",
+      "sha256": "b79a99b0cf99af02b91e1613c94589dd77c43c5517706a968a8a6742e15becb7",
+      "size": 9160,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/images/baseline-fresh-wrong": {
+      "kind": "file",
+      "sha256": "b79a99b0cf99af02b91e1613c94589dd77c43c5517706a968a8a6742e15becb7",
+      "size": 9160,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/images/baseline-null-reuses-wrong-output": {
+      "kind": "file",
+      "sha256": "b79a99b0cf99af02b91e1613c94589dd77c43c5517706a968a8a6742e15becb7",
+      "size": 9160,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/images/baseline-seeds-wrong-output": {
+      "kind": "file",
+      "sha256": "b79a99b0cf99af02b91e1613c94589dd77c43c5517706a968a8a6742e15becb7",
+      "size": 9160,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/insert.ld": {
+      "kind": "file",
+      "sha256": "d5a0237d4b5857dfc8f9406601da2ac1d84a65969bc10d9e6e543039c5563717",
+      "size": 137,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/ld": {
+      "kind": "symlink",
+      "target": "/dev/shm/open31-integration-baseline-994-optimized-bald",
+      "sha256": "eae934bb761bfd68a8b9532ac7781e415e3c0ff215b959b9183ee14f52847cbe",
+      "size": 55,
+      "mode": "0o777"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/phases.json": {
+      "kind": "file",
+      "sha256": "5f6852b9936a62c530fe1aff23aa1369b3515d4efd08be5c07e8293bae296741",
+      "size": 11833,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/reference": {
+      "kind": "file",
+      "sha256": "58de998d807ec4ef410610ae3e9971dbc8925744e231de6853e3362f0f85e67d",
+      "size": 9296,
+      "mode": "0o700"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/reference-link.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/reference-readelf.log": {
+      "kind": "file",
+      "sha256": "af7bdb5a33f6217b1c8293ad65373ec1a4f56ba77d5a3f701e707f99b4ba9f3e",
+      "size": 4183,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/report.json": {
+      "kind": "file",
+      "sha256": "287181bd07a9c8ee860148826552c9b9a2e143eb6c362d9f08b6a82bd3687492",
+      "size": 17237,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/start.o": {
+      "kind": "file",
+      "sha256": "5631380fdb9a9afd93e98eb3d44c725cb20402a6e6cd9ddf35f7af98cb164394",
+      "size": 5320,
+      "mode": "0o600"
+    },
+    "baseline-cache-preflights/dev-shm/open31-integration-cache-fixture-preflight-994/start.s": {
+      "kind": "file",
+      "sha256": "9f85df4ca96f62cfd9f048d7dc9ad883059cd696a4895b9bf65bb47a0c7bd2ee",
+      "size": 749,
+      "mode": "0o600"
+    }
+  }
+}

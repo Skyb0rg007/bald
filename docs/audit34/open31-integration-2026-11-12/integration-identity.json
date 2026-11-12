@@ -1,0 +1,9 @@
+{
+  "status": "prepared only; integration baseline and target source pinned, no qualification claimed",
+  "original_task_baseline": "e1da8ffbc22711df50b282ed4226bdfb35978d68",
+  "original_functional_source": "82ee9482834e5d8c1e6340613adfdabb4dc8068e",
+  "integration_baseline": "994a7c0c317fd0544a233468e21514c27c2b27c8",
+  "target_qualified_source": "28d38d8f293f5acab434b02239ec381c2983bab4",
+  "original_report": "docs/audit34/open31-2026-11-12",
+  "baseline_policy": "Separate integration comparison; never rolls or overwrites original E1 baseline/evidence."
+}

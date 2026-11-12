@@ -1,0 +1,930 @@
+{
+  "status": "passed",
+  "selected_finding": "audit42_script::gnu_insert_of_a_zero_size_marker_section_is_laid_out_at_the_location_counter",
+  "baseline_source": "994a7c0c317fd0544a233468e21514c27c2b27c8",
+  "baseline_binary_sha256": "bb33bf6f31c8d68ad991ddcb0d20d22dcabd9ccbd766cc89f87da3c68a61eaf7",
+  "input_sha256": {
+    "start.s": "9f85df4ca96f62cfd9f048d7dc9ad883059cd696a4895b9bf65bb47a0c7bd2ee",
+    "start.o": "5631380fdb9a9afd93e98eb3d44c725cb20402a6e6cd9ddf35f7af98cb164394",
+    "insert.ld": "d5a0237d4b5857dfc8f9406601da2ac1d84a65969bc10d9e6e543039c5563717"
+  },
+  "script_sha256": "8d627334607022d43d712fa2b711fb63709601987f972e074b3a3ef7da672ba4",
+  "reference_tool": "GNU ld (GNU Binutils for Debian) 2.44\nCopyright (C) 2025 Free Software Foundation, Inc.\nThis program is free software; you may redistribute it under the terms of\nthe GNU General Public License version 3 or (at your option) a later version.\nThis program has absolutely no warranty.",
+  "reference_binary_sha256": "d2766988b6a1b1d1518cdc09242e726d1f24e151e16410ada3092b11ffd9081b",
+  "reference_sha256": "58de998d807ec4ef410610ae3e9971dbc8925744e231de6853e3362f0f85e67d",
+  "reference_exit_status": 0,
+  "reference_elf_projection": {
+    "symbols": {
+      "tag": {
+        "value": 4202496,
+        "size": 3,
+        "section": ".data",
+        "type": 1,
+        "bind": 1
+      },
+      "buffer": {
+        "value": 4202528,
+        "size": 100,
+        "section": ".bss",
+        "type": 1,
+        "bind": 1
+      },
+      "data_end": {
+        "value": 4202504,
+        "size": 0,
+        "section": ".data_end",
+        "type": 1,
+        "bind": 1
+      },
+      "image_end": {
+        "value": 4202688,
+        "size": 0,
+        "section": ".image_end",
+        "type": 1,
+        "bind": 1
+      },
+      "_edata": {
+        "value": 4202504,
+        "size": 0,
+        "section": ".data_end",
+        "type": 0,
+        "bind": 1
+      },
+      "_end": {
+        "value": 4202688,
+        "size": 0,
+        "section": ".image_end",
+        "type": 0,
+        "bind": 1
+      },
+      "_start": {
+        "value": 4198400,
+        "size": 61,
+        "section": ".text",
+        "type": 2,
+        "bind": 1
+      }
+    },
+    "data_delta": 0,
+    "image_delta": 0,
+    "alloc_sections": [
+      {
+        "name": ".text",
+        "type": 1,
+        "flags": 6,
+        "address": 4198400,
+        "size": 4096,
+        "align": 4096
+      },
+      {
+        "name": ".data",
+        "type": 1,
+        "flags": 3,
+        "address": 4202496,
+        "size": 3,
+        "align": 1
+      },
+      {
+        "name": ".data_end",
+        "type": 1,
+        "flags": 3,
+        "address": 4202504,
+        "size": 0,
+        "align": 8
+      },
+      {
+        "name": ".bss",
+        "type": 8,
+        "flags": 3,
+        "address": 4202528,
+        "size": 104,
+        "align": 32
+      },
+      {
+        "name": ".image_end",
+        "type": 1,
+        "flags": 3,
+        "address": 4202688,
+        "size": 0,
+        "align": 64
+      }
+    ],
+    "load_segments": [
+      {
+        "type": 1,
+        "flags": 4,
+        "address": 4194304,
+        "paddr": 4194304,
+        "file_size": 288,
+        "memory_size": 288,
+        "align": 4096
+      },
+      {
+        "type": 1,
+        "flags": 5,
+        "address": 4198400,
+        "paddr": 4198400,
+        "file_size": 4096,
+        "memory_size": 4096,
+        "align": 4096
+      },
+      {
+        "type": 1,
+        "flags": 6,
+        "address": 4202496,
+        "paddr": 4202496,
+        "file_size": 192,
+        "memory_size": 192,
+        "align": 4096
+      }
+    ]
+  },
+  "execution": "native x86-64 freestanding; data_end==_edata and image_end==_end checked by runtime exit and independent ELF projection",
+  "phases": [
+    {
+      "phase": "candidate-fresh",
+      "binary_sha256": "f6695caed02bb533338a269a6c4145a0c24362200f6c2cf841cb334e20809b70",
+      "argv": [
+        "/dev/shm/open31-integration-candidate1-cache-upgrade/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "-T",
+        "insert.ld",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "0",
+      "output_sha256": "35a032bac03993b3e221eb6ef4d79f6f105d153e939fcc5716d7c6841a81cd25",
+      "null_link_reported": false,
+      "exit_status": 0,
+      "elf_projection": {
+        "symbols": {
+          "tag": {
+            "value": 4202496,
+            "size": 3,
+            "section": ".data",
+            "type": 1,
+            "bind": 1
+          },
+          "buffer": {
+            "value": 4202528,
+            "size": 100,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "data_end": {
+            "value": 4202504,
+            "size": 0,
+            "section": ".data_end",
+            "type": 1,
+            "bind": 1
+          },
+          "image_end": {
+            "value": 4202688,
+            "size": 0,
+            "section": ".image_end",
+            "type": 1,
+            "bind": 1
+          },
+          "_edata": {
+            "value": 4202504,
+            "size": 0,
+            "section": ".data_end",
+            "type": 0,
+            "bind": 1
+          },
+          "_end": {
+            "value": 4202688,
+            "size": 0,
+            "section": ".image_end",
+            "type": 0,
+            "bind": 1
+          },
+          "_start": {
+            "value": 4198400,
+            "size": 61,
+            "section": ".text",
+            "type": 2,
+            "bind": 1
+          }
+        },
+        "data_delta": 0,
+        "image_delta": 0,
+        "alloc_sections": [
+          {
+            "name": ".text",
+            "type": 1,
+            "flags": 6,
+            "address": 4198400,
+            "size": 4096,
+            "align": 4096
+          },
+          {
+            "name": ".data",
+            "type": 1,
+            "flags": 3,
+            "address": 4202496,
+            "size": 3,
+            "align": 1
+          },
+          {
+            "name": ".data_end",
+            "type": 1,
+            "flags": 3,
+            "address": 4202504,
+            "size": 0,
+            "align": 8
+          },
+          {
+            "name": ".bss",
+            "type": 8,
+            "flags": 3,
+            "address": 4202528,
+            "size": 104,
+            "align": 32
+          },
+          {
+            "name": ".image_end",
+            "type": 1,
+            "flags": 3,
+            "address": 4202688,
+            "size": 0,
+            "align": 64
+          }
+        ],
+        "load_segments": [
+          {
+            "type": 1,
+            "flags": 4,
+            "address": 4194304,
+            "paddr": 4194304,
+            "file_size": 288,
+            "memory_size": 288,
+            "align": 4096
+          },
+          {
+            "type": 1,
+            "flags": 5,
+            "address": 4198400,
+            "paddr": 4198400,
+            "file_size": 4096,
+            "memory_size": 4096,
+            "align": 4096
+          },
+          {
+            "type": 1,
+            "flags": 6,
+            "address": 4202496,
+            "paddr": 4202496,
+            "file_size": 192,
+            "memory_size": 192,
+            "align": 4096
+          }
+        ]
+      },
+      "stats": "bald: fast relink declined: state: the cache is disabled for this link\nbald:  startup:    1.004 ms  x3.45 cpus     779 flt  +  0.0MB (total 1.004 ms)\nbald:   expand:    0.461 ms  x1.00 cpus      32 flt  +  0.0MB (total 1.465 ms)\nbald:      lto:    0.100 ms  x0.99 cpus      13 flt  +  0.0MB (total 1.565 ms)\nbald:    parse:    0.022 ms  x1.00 cpus       3 flt  +  0.0MB (total 1.587 ms)\nbald:  extract:    0.097 ms  x1.00 cpus      11 flt  +  0.0MB (total 1.684 ms)\nbald:  resolve:    0.297 ms  x1.00 cpus      31 flt  +  0.0MB (total 1.981 ms)\nbald:       gc:    0.057 ms  x0.99 cpus       7 flt  +  0.0MB (total 2.038 ms)\nbald:   layout:    1.180 ms  x1.00 cpus     123 flt  +  0.0MB (total 3.219 ms)\nbald: compress-debug:    0.042 ms  x0.97 cpus       2 flt  +  0.0MB (total 3.261 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:   25.276 ms  x0.02 cpus      38 flt  +  0.0MB (total 28.536 ms)\n",
+      "cache_files": {},
+      "preserved_image": "/dev/shm/open31-integration-candidate1-cache-upgrade/images/candidate-fresh"
+    },
+    {
+      "phase": "baseline-seeds-wrong-output",
+      "binary_sha256": "bb33bf6f31c8d68ad991ddcb0d20d22dcabd9ccbd766cc89f87da3c68a61eaf7",
+      "argv": [
+        "/dev/shm/open31-integration-candidate1-cache-upgrade/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "-T",
+        "insert.ld",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/dev/shm/open31-integration-candidate1-cache-upgrade/cache",
+      "output_sha256": "b79a99b0cf99af02b91e1613c94589dd77c43c5517706a968a8a6742e15becb7",
+      "null_link_reported": false,
+      "exit_status": 1,
+      "elf_projection": {
+        "symbols": {
+          "tag": {
+            "value": 4202496,
+            "size": 3,
+            "section": ".data",
+            "type": 1,
+            "bind": 1
+          },
+          "buffer": {
+            "value": 4202528,
+            "size": 100,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "data_end": {
+            "value": 4202504,
+            "size": 0,
+            "section": ".data",
+            "type": 1,
+            "bind": 1
+          },
+          "image_end": {
+            "value": 4202688,
+            "size": 0,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "_edata": {
+            "value": 4202499,
+            "size": 0,
+            "section": ".data",
+            "type": 0,
+            "bind": 1
+          },
+          "_end": {
+            "value": 4202632,
+            "size": 0,
+            "section": ".bss",
+            "type": 0,
+            "bind": 1
+          },
+          "_start": {
+            "value": 4198400,
+            "size": 61,
+            "section": ".text",
+            "type": 2,
+            "bind": 1
+          }
+        },
+        "data_delta": 5,
+        "image_delta": 56,
+        "alloc_sections": [
+          {
+            "name": ".text",
+            "type": 1,
+            "flags": 6,
+            "address": 4198400,
+            "size": 4096,
+            "align": 4096
+          },
+          {
+            "name": ".data",
+            "type": 1,
+            "flags": 3,
+            "address": 4202496,
+            "size": 3,
+            "align": 1
+          },
+          {
+            "name": ".bss",
+            "type": 8,
+            "flags": 3,
+            "address": 4202528,
+            "size": 104,
+            "align": 32
+          }
+        ],
+        "load_segments": [
+          {
+            "type": 1,
+            "flags": 4,
+            "address": 4194304,
+            "paddr": 4194304,
+            "file_size": 288,
+            "memory_size": 288,
+            "align": 4096
+          },
+          {
+            "type": 1,
+            "flags": 5,
+            "address": 4198400,
+            "paddr": 4198400,
+            "file_size": 4096,
+            "memory_size": 4096,
+            "align": 4096
+          },
+          {
+            "type": 1,
+            "flags": 6,
+            "address": 4202496,
+            "paddr": 4202496,
+            "file_size": 192,
+            "memory_size": 192,
+            "align": 4096
+          }
+        ]
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    1.085 ms  x3.58 cpus     795 flt  +  0.0MB (total 1.085 ms)\nbald:   expand:    4.606 ms  x0.11 cpus      21 flt  +  0.0MB (total 5.691 ms)\nbald:      lto:    0.140 ms  x1.00 cpus      13 flt  +  0.0MB (total 5.831 ms)\nbald:    parse:    0.035 ms  x0.97 cpus       2 flt  +  0.0MB (total 5.866 ms)\nbald:  extract:    0.094 ms  x1.02 cpus      10 flt  +  0.0MB (total 5.960 ms)\nbald:  resolve:    0.321 ms  x1.00 cpus      36 flt  +  0.0MB (total 6.280 ms)\nbald:       gc:    0.093 ms  x0.99 cpus       7 flt  +  0.0MB (total 6.373 ms)\nbald:   layout:    1.115 ms  x1.00 cpus     130 flt  +  0.0MB (total 7.488 ms)\nbald: compress-debug:    0.046 ms  x0.98 cpus       2 flt  +  0.0MB (total 7.534 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.359 ms  x1.00 cpus      34 flt  +  0.0MB (total 7.893 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "ead3035ae765dc6b450e7ba6d57283843a612461688dd6b000125e946b598877",
+          "size": 9136
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "a32f00539e3781e80f3219192641b315cae84327fafe578b4eec5c9b7369994d",
+          "size": 1107
+        }
+      },
+      "preserved_image": "/dev/shm/open31-integration-candidate1-cache-upgrade/images/baseline-seeds-wrong-output"
+    },
+    {
+      "phase": "baseline-null-reuses-wrong-output",
+      "binary_sha256": "bb33bf6f31c8d68ad991ddcb0d20d22dcabd9ccbd766cc89f87da3c68a61eaf7",
+      "argv": [
+        "/dev/shm/open31-integration-candidate1-cache-upgrade/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "-T",
+        "insert.ld",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/dev/shm/open31-integration-candidate1-cache-upgrade/cache",
+      "output_sha256": "b79a99b0cf99af02b91e1613c94589dd77c43c5517706a968a8a6742e15becb7",
+      "null_link_reported": true,
+      "exit_status": 1,
+      "elf_projection": {
+        "symbols": {
+          "tag": {
+            "value": 4202496,
+            "size": 3,
+            "section": ".data",
+            "type": 1,
+            "bind": 1
+          },
+          "buffer": {
+            "value": 4202528,
+            "size": 100,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "data_end": {
+            "value": 4202504,
+            "size": 0,
+            "section": ".data",
+            "type": 1,
+            "bind": 1
+          },
+          "image_end": {
+            "value": 4202688,
+            "size": 0,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "_edata": {
+            "value": 4202499,
+            "size": 0,
+            "section": ".data",
+            "type": 0,
+            "bind": 1
+          },
+          "_end": {
+            "value": 4202632,
+            "size": 0,
+            "section": ".bss",
+            "type": 0,
+            "bind": 1
+          },
+          "_start": {
+            "value": 4198400,
+            "size": 61,
+            "section": ".text",
+            "type": 2,
+            "bind": 1
+          }
+        },
+        "data_delta": 5,
+        "image_delta": 56,
+        "alloc_sections": [
+          {
+            "name": ".text",
+            "type": 1,
+            "flags": 6,
+            "address": 4198400,
+            "size": 4096,
+            "align": 4096
+          },
+          {
+            "name": ".data",
+            "type": 1,
+            "flags": 3,
+            "address": 4202496,
+            "size": 3,
+            "align": 1
+          },
+          {
+            "name": ".bss",
+            "type": 8,
+            "flags": 3,
+            "address": 4202528,
+            "size": 104,
+            "align": 32
+          }
+        ],
+        "load_segments": [
+          {
+            "type": 1,
+            "flags": 4,
+            "address": 4194304,
+            "paddr": 4194304,
+            "file_size": 288,
+            "memory_size": 288,
+            "align": 4096
+          },
+          {
+            "type": 1,
+            "flags": 5,
+            "address": 4198400,
+            "paddr": 4198400,
+            "file_size": 4096,
+            "memory_size": 4096,
+            "align": 4096
+          },
+          {
+            "type": 1,
+            "flags": 6,
+            "address": 4202496,
+            "paddr": 4202496,
+            "file_size": 192,
+            "memory_size": 192,
+            "align": 4096
+          }
+        ]
+      },
+      "stats": "bald: null-link:    0.825 ms  x3.83 cpus     798 flt  +  0.0MB (total 0.825 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "cf02097c90f4667357abd06c44c38782a54aed2c227fdc81466fc3ef04a3e26a",
+          "size": 9136
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "a32f00539e3781e80f3219192641b315cae84327fafe578b4eec5c9b7369994d",
+          "size": 1107
+        }
+      },
+      "preserved_image": "/dev/shm/open31-integration-candidate1-cache-upgrade/images/baseline-null-reuses-wrong-output"
+    },
+    {
+      "phase": "candidate-unforced-rebuild",
+      "binary_sha256": "f6695caed02bb533338a269a6c4145a0c24362200f6c2cf841cb334e20809b70",
+      "argv": [
+        "/dev/shm/open31-integration-candidate1-cache-upgrade/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "-T",
+        "insert.ld",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/dev/shm/open31-integration-candidate1-cache-upgrade/cache",
+      "output_sha256": "35a032bac03993b3e221eb6ef4d79f6f105d153e939fcc5716d7c6841a81cd25",
+      "null_link_reported": false,
+      "exit_status": 0,
+      "elf_projection": {
+        "symbols": {
+          "tag": {
+            "value": 4202496,
+            "size": 3,
+            "section": ".data",
+            "type": 1,
+            "bind": 1
+          },
+          "buffer": {
+            "value": 4202528,
+            "size": 100,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "data_end": {
+            "value": 4202504,
+            "size": 0,
+            "section": ".data_end",
+            "type": 1,
+            "bind": 1
+          },
+          "image_end": {
+            "value": 4202688,
+            "size": 0,
+            "section": ".image_end",
+            "type": 1,
+            "bind": 1
+          },
+          "_edata": {
+            "value": 4202504,
+            "size": 0,
+            "section": ".data_end",
+            "type": 0,
+            "bind": 1
+          },
+          "_end": {
+            "value": 4202688,
+            "size": 0,
+            "section": ".image_end",
+            "type": 0,
+            "bind": 1
+          },
+          "_start": {
+            "value": 4198400,
+            "size": 61,
+            "section": ".text",
+            "type": 2,
+            "bind": 1
+          }
+        },
+        "data_delta": 0,
+        "image_delta": 0,
+        "alloc_sections": [
+          {
+            "name": ".text",
+            "type": 1,
+            "flags": 6,
+            "address": 4198400,
+            "size": 4096,
+            "align": 4096
+          },
+          {
+            "name": ".data",
+            "type": 1,
+            "flags": 3,
+            "address": 4202496,
+            "size": 3,
+            "align": 1
+          },
+          {
+            "name": ".data_end",
+            "type": 1,
+            "flags": 3,
+            "address": 4202504,
+            "size": 0,
+            "align": 8
+          },
+          {
+            "name": ".bss",
+            "type": 8,
+            "flags": 3,
+            "address": 4202528,
+            "size": 104,
+            "align": 32
+          },
+          {
+            "name": ".image_end",
+            "type": 1,
+            "flags": 3,
+            "address": 4202688,
+            "size": 0,
+            "align": 64
+          }
+        ],
+        "load_segments": [
+          {
+            "type": 1,
+            "flags": 4,
+            "address": 4194304,
+            "paddr": 4194304,
+            "file_size": 288,
+            "memory_size": 288,
+            "align": 4096
+          },
+          {
+            "type": 1,
+            "flags": 5,
+            "address": 4198400,
+            "paddr": 4198400,
+            "file_size": 4096,
+            "memory_size": 4096,
+            "align": 4096
+          },
+          {
+            "type": 1,
+            "flags": 6,
+            "address": 4202496,
+            "paddr": 4202496,
+            "file_size": 192,
+            "memory_size": 192,
+            "align": 4096
+          }
+        ]
+      },
+      "stats": "bald: fast relink declined: state: no compatible cache is available\nbald:  startup:    0.655 ms  x4.61 cpus     792 flt  +  0.0MB (total 0.655 ms)\nbald:   expand:    5.364 ms  x0.07 cpus      19 flt  +  0.0MB (total 6.018 ms)\nbald:      lto:    0.159 ms  x1.00 cpus      12 flt  +  0.0MB (total 6.177 ms)\nbald:    parse:    0.030 ms  x0.98 cpus       3 flt  +  0.0MB (total 6.207 ms)\nbald:  extract:    0.075 ms  x1.02 cpus      13 flt  +  0.0MB (total 6.282 ms)\nbald:  resolve:    0.268 ms  x1.00 cpus      36 flt  +  0.0MB (total 6.550 ms)\nbald:       gc:    0.051 ms  x1.00 cpus       6 flt  +  0.0MB (total 6.601 ms)\nbald:   layout:    0.967 ms  x1.00 cpus     132 flt  +  0.0MB (total 7.568 ms)\nbald: compress-debug:    0.030 ms  x0.97 cpus       2 flt  +  0.0MB (total 7.598 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.275 ms  x1.00 cpus      36 flt  +  0.0MB (total 7.873 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "2c159fb4381d6b68684afd1ea6d5bd1e2ed7d8a83578e31f0aac8d76e59b620c",
+          "size": 9136
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "d3f4fcc2663f567f7ecc6159914e368c34ca6afa50806dbc449193a855e1c402",
+          "size": 1107
+        }
+      },
+      "preserved_image": "/dev/shm/open31-integration-candidate1-cache-upgrade/images/candidate-unforced-rebuild"
+    },
+    {
+      "phase": "candidate-null-reuses-corrected-output",
+      "binary_sha256": "f6695caed02bb533338a269a6c4145a0c24362200f6c2cf841cb334e20809b70",
+      "argv": [
+        "/dev/shm/open31-integration-candidate1-cache-upgrade/ld",
+        "--no-fork",
+        "--threads=1",
+        "-static",
+        "-e",
+        "_start",
+        "start.o",
+        "-T",
+        "insert.ld",
+        "-o",
+        "image",
+        "--stats"
+      ],
+      "cache_value": "/dev/shm/open31-integration-candidate1-cache-upgrade/cache",
+      "output_sha256": "35a032bac03993b3e221eb6ef4d79f6f105d153e939fcc5716d7c6841a81cd25",
+      "null_link_reported": true,
+      "exit_status": 0,
+      "elf_projection": {
+        "symbols": {
+          "tag": {
+            "value": 4202496,
+            "size": 3,
+            "section": ".data",
+            "type": 1,
+            "bind": 1
+          },
+          "buffer": {
+            "value": 4202528,
+            "size": 100,
+            "section": ".bss",
+            "type": 1,
+            "bind": 1
+          },
+          "data_end": {
+            "value": 4202504,
+            "size": 0,
+            "section": ".data_end",
+            "type": 1,
+            "bind": 1
+          },
+          "image_end": {
+            "value": 4202688,
+            "size": 0,
+            "section": ".image_end",
+            "type": 1,
+            "bind": 1
+          },
+          "_edata": {
+            "value": 4202504,
+            "size": 0,
+            "section": ".data_end",
+            "type": 0,
+            "bind": 1
+          },
+          "_end": {
+            "value": 4202688,
+            "size": 0,
+            "section": ".image_end",
+            "type": 0,
+            "bind": 1
+          },
+          "_start": {
+            "value": 4198400,
+            "size": 61,
+            "section": ".text",
+            "type": 2,
+            "bind": 1
+          }
+        },
+        "data_delta": 0,
+        "image_delta": 0,
+        "alloc_sections": [
+          {
+            "name": ".text",
+            "type": 1,
+            "flags": 6,
+            "address": 4198400,
+            "size": 4096,
+            "align": 4096
+          },
+          {
+            "name": ".data",
+            "type": 1,
+            "flags": 3,
+            "address": 4202496,
+            "size": 3,
+            "align": 1
+          },
+          {
+            "name": ".data_end",
+            "type": 1,
+            "flags": 3,
+            "address": 4202504,
+            "size": 0,
+            "align": 8
+          },
+          {
+            "name": ".bss",
+            "type": 8,
+            "flags": 3,
+            "address": 4202528,
+            "size": 104,
+            "align": 32
+          },
+          {
+            "name": ".image_end",
+            "type": 1,
+            "flags": 3,
+            "address": 4202688,
+            "size": 0,
+            "align": 64
+          }
+        ],
+        "load_segments": [
+          {
+            "type": 1,
+            "flags": 4,
+            "address": 4194304,
+            "paddr": 4194304,
+            "file_size": 288,
+            "memory_size": 288,
+            "align": 4096
+          },
+          {
+            "type": 1,
+            "flags": 5,
+            "address": 4198400,
+            "paddr": 4198400,
+            "file_size": 4096,
+            "memory_size": 4096,
+            "align": 4096
+          },
+          {
+            "type": 1,
+            "flags": 6,
+            "address": 4202496,
+            "paddr": 4202496,
+            "file_size": 192,
+            "memory_size": 192,
+            "align": 4096
+          }
+        ]
+      },
+      "stats": "bald: null-link:    1.205 ms  x3.21 cpus     795 flt  +  0.0MB (total 1.205 ms)\n",
+      "cache_files": {
+        "cache": {
+          "sha256": "80c2ce2d8b51d7fb4d0ddc087e33fdd8c95130b958b63f7ef231d1b56ec87e67",
+          "size": 9136
+        },
+        "cache.elf-layout-reuse": {
+          "sha256": "d3f4fcc2663f567f7ecc6159914e368c34ca6afa50806dbc449193a855e1c402",
+          "size": 1107
+        }
+      },
+      "preserved_image": "/dev/shm/open31-integration-candidate1-cache-upgrade/images/candidate-null-reuses-corrected-output"
+    }
+  ],
+  "instrumented": false,
+  "required_acceptance_exit_statuses": [
+    0,
+    1,
+    1,
+    0,
+    0
+  ],
+  "required_acceptance_null_reuse": [
+    false,
+    false,
+    true,
+    false,
+    true
+  ],
+  "baseline_finding_reproduced": true,
+  "old_and_new_cache_shards_preserved_per_phase": true,
+  "all_retained_cache_snapshot_sizes_and_hashes_verified_at_end": true,
+  "boundary": "Same fixture bytes/driver/argv/output/cache path in every phase. No cache deletion, forced relink or mutation between upgrades. Binary identity and namespace guards may both reject stale proofs; no salt-only cause claim. Outside all45 performance counters.",
+  "recorded_utc": "2026-11-12T09:01:30.425583+00:00",
+  "qualified_source_commit": "28d38d8f293f5acab434b02239ec381c2983bab4",
+  "candidate_binary_sha256": "f6695caed02bb533338a269a6c4145a0c24362200f6c2cf841cb334e20809b70",
+  "source_guards_verified_at_start_and_end": true,
+  "candidate_finding_fixed": true,
+  "stale_cache_rejected": true,
+  "corrected_null_reuse_verified": true
+}

@@ -1,0 +1,1084 @@
+{
+  "importer": {
+    "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/evidence-tools/final-evidence.py",
+    "sha256": "606ce74b1215057ce5449c1820dadccdb8e42b1292f30f1fd656ff2c6deddcf6"
+  },
+  "status": "all actual qualification gates verified; publication still pending",
+  "qualified_source_commit": "28d38d8f293f5acab434b02239ec381c2983bab4",
+  "performance_sources": {
+    "main43": {
+      "path": "/dev/shm/open31-integration-performance-integration1-final/performance-results.json",
+      "sha256": "c0f9575c36562cfcf21710020b0b644e9f00afeb30cee268bc4385caabbe1318"
+    },
+    "incremental44": {
+      "path": "/dev/shm/open31-integration-performance-integration1-final-incremental/report.json",
+      "sha256": "07bfb5d340968b875cb972dc577fb87d62fb06985ad3f8b200d3d1ce3937d11e"
+    },
+    "common45": {
+      "path": "/dev/shm/open31-integration-performance-integration1-final-common/report.json",
+      "sha256": "51d87ebc6ce7b1c09740a9f9652641740ed7c23a8d4f49a7e0dbcf18185c346c"
+    }
+  },
+  "functional_gates": {
+    "debug": {
+      "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/debug-functional-gate.json",
+      "sha256": "160790f6354cd5ae318459ef9c4a51b82e09baa90ea2dbd4f73adfd507314bde"
+    },
+    "optimized": {
+      "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/optimized-functional-gate.json",
+      "sha256": "9a53524101d38ef3924d7df5a4cce525feffd62555afa098ed9d73885984d6a0"
+    }
+  },
+  "cache_upgrade_proof": {
+    "path": "/dev/shm/open31-integration-candidate1-cache-upgrade/report.json",
+    "sha256": "73d2b9115277021f467e96fa8050300c9867677afd6a371b34efec37eceae6b5"
+  },
+  "frozen_plan": {
+    "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/performance-plan.json",
+    "sha256": "4a45d50c1eec358c2ddc6ecf9946db96878f65ae5cfc67adaf1a727eb5b86c0a"
+  },
+  "candidate_build": {
+    "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/candidate-build-receipt.json",
+    "sha256": "84f6b26ac96f05b3a1200ae8520a73c787fe2ff90dcad8404c98e7f3b1290b8a"
+  },
+  "baseline_build": {
+    "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/baseline-build-receipt.json",
+    "sha256": "c9274ffc2ab8d18ed5bfb14ac31bafbc88a3e408e1721adb1d2860b404879598"
+  },
+  "focused_coverage": {
+    "report": {
+      "path": "/dev/shm/open31-integration-focused-attempt1-normalized/report.json",
+      "sha256": "d06a6b95ab27206570fa4c9d7fc22408da3b7c4a0ba51e11239cacd8be15effe"
+    },
+    "raw_report": {
+      "path": "/dev/shm/open31-integration-focused-attempt1/report.json",
+      "sha256": "d99c2e09236851490fa0d4bffc818888cde6230bf34fd64b8833c30aae5ff6d1",
+      "bytes": 3510448
+    },
+    "normalization_importer": {
+      "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/evidence-tools/import-focused-results.py",
+      "sha256": "17e5c62d4c9531c6db28a79524ac3da087d98f1f43278d765134250ad6ee53a5",
+      "bytes": 16827
+    },
+    "nested_success_proofs": [
+      {
+        "row_index": 67,
+        "source_commit": "28d38d8f293f5acab434b02239ec381c2983bab4",
+        "source_path": "crates/bald-elf-lib/tests/locale.rs",
+        "source_sha256": "c13b2fc0ca919415e611f2baacea174c54fe5a7f6f1c19dbaf590c30e8374042",
+        "child_method": "embedded_calls_refresh_locale_on_the_same_host_thread",
+        "child_environment_guard": "BALD_EMBEDDED_LOCALE_TEST_CHILD",
+        "child_exit_status_asserted": true,
+        "child_self_exec_argv": [
+          "--exact",
+          "embedded_calls_refresh_locale_on_the_same_host_thread",
+          "--test-threads=1"
+        ],
+        "observed_summaries": [
+          {
+            "status": "ok",
+            "passed": 1,
+            "failed": 0,
+            "ignored": 0,
+            "measured": 0,
+            "filtered": 0
+          },
+          {
+            "status": "ok",
+            "passed": 1,
+            "failed": 0,
+            "ignored": 0,
+            "measured": 0,
+            "filtered": 0
+          }
+        ],
+        "outer_summary": {
+          "status": "ok",
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0,
+          "measured": 0,
+          "filtered": 0
+        },
+        "nested_summaries": [
+          {
+            "status": "ok",
+            "passed": 1,
+            "failed": 0,
+            "ignored": 0,
+            "measured": 0,
+            "filtered": 0
+          }
+        ],
+        "original_classifier_status": "failed",
+        "stdout": {
+          "path": "/dev/shm/open31-integration-focused-attempt1/068-bald-elf-lib-locale.stdout.log",
+          "sha256": "d767aede2b57533bae4674afb5f9ee654be556ee1d34aca5c3afea07f5d7c725",
+          "bytes": 356
+        },
+        "stderr": {
+          "path": "/dev/shm/open31-integration-focused-attempt1/068-bald-elf-lib-locale.stderr.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "reason": "Frozen test self-executes one child, asserts child status.success(), then returns successfully; outer last summary counts once."
+      }
+    ],
+    "custom_program_proofs": [
+      {
+        "row_index": 772,
+        "kind": "harness_false_asserted_json_program",
+        "source_commit": "28d38d8f293f5acab434b02239ec381c2983bab4",
+        "source_sha256": {
+          "crates/bald-pe-incr-model/tests/key_allocations.rs": "4069f5c0b99320872981d0d4a41a06096c38b4d50b174c96d59389918f84ffab",
+          "crates/bald-pe-incr-model/Cargo.toml": "90f321bec6456d20aa5f721f11efabbfd9fa9d46e22494827c74ebb718362ddd",
+          "crates/bald-pe-incr-model/tests/reference/mod.rs": "f9d7aea514d2a74b447ec680c0b0418af6dd0ff95243412e4418bf41d609b1b5"
+        },
+        "manifest_path": "crates/bald-pe-incr-model/Cargo.toml",
+        "test_target": "key_allocations",
+        "harness": false,
+        "returncode": 0,
+        "expected_case_count": 28,
+        "expected_cases": [
+          "plain-0",
+          "leaders-0",
+          "star-0",
+          "chain-0",
+          "forward-0",
+          "self-0",
+          "cycle-0",
+          "plain-1",
+          "leaders-1",
+          "star-1",
+          "chain-1",
+          "forward-1",
+          "self-1",
+          "cycle-1",
+          "plain-16",
+          "leaders-16",
+          "star-16",
+          "chain-16",
+          "forward-16",
+          "self-16",
+          "cycle-16",
+          "plain-4096",
+          "leaders-4096",
+          "star-4096",
+          "chain-4096",
+          "forward-4096",
+          "self-4096",
+          "cycle-4096"
+        ],
+        "records": [
+          {
+            "case": "plain-0",
+            "before_alloc": 0,
+            "after_alloc": 0,
+            "before_realloc": 0,
+            "after_realloc": 0,
+            "before_requested": 0,
+            "after_requested": 0
+          },
+          {
+            "case": "leaders-0",
+            "before_alloc": 0,
+            "after_alloc": 0,
+            "before_realloc": 0,
+            "after_realloc": 0,
+            "before_requested": 0,
+            "after_requested": 0
+          },
+          {
+            "case": "star-0",
+            "before_alloc": 0,
+            "after_alloc": 0,
+            "before_realloc": 0,
+            "after_realloc": 0,
+            "before_requested": 0,
+            "after_requested": 0
+          },
+          {
+            "case": "chain-0",
+            "before_alloc": 0,
+            "after_alloc": 0,
+            "before_realloc": 0,
+            "after_realloc": 0,
+            "before_requested": 0,
+            "after_requested": 0
+          },
+          {
+            "case": "forward-0",
+            "before_alloc": 0,
+            "after_alloc": 0,
+            "before_realloc": 0,
+            "after_realloc": 0,
+            "before_requested": 0,
+            "after_requested": 0
+          },
+          {
+            "case": "self-0",
+            "before_alloc": 0,
+            "after_alloc": 0,
+            "before_realloc": 0,
+            "after_realloc": 0,
+            "before_requested": 0,
+            "after_requested": 0
+          },
+          {
+            "case": "cycle-0",
+            "before_alloc": 0,
+            "after_alloc": 0,
+            "before_realloc": 0,
+            "after_realloc": 0,
+            "before_requested": 0,
+            "after_requested": 0
+          },
+          {
+            "case": "plain-1",
+            "before_alloc": 4,
+            "after_alloc": 3,
+            "before_realloc": 1,
+            "after_realloc": 1,
+            "before_requested": 162,
+            "after_requested": 158
+          },
+          {
+            "case": "leaders-1",
+            "before_alloc": 3,
+            "after_alloc": 3,
+            "before_realloc": 2,
+            "after_realloc": 2,
+            "before_requested": 85,
+            "after_requested": 85
+          },
+          {
+            "case": "star-1",
+            "before_alloc": 3,
+            "after_alloc": 3,
+            "before_realloc": 2,
+            "after_realloc": 2,
+            "before_requested": 85,
+            "after_requested": 85
+          },
+          {
+            "case": "chain-1",
+            "before_alloc": 3,
+            "after_alloc": 3,
+            "before_realloc": 2,
+            "after_realloc": 2,
+            "before_requested": 85,
+            "after_requested": 85
+          },
+          {
+            "case": "forward-1",
+            "before_alloc": 3,
+            "after_alloc": 3,
+            "before_realloc": 2,
+            "after_realloc": 2,
+            "before_requested": 85,
+            "after_requested": 85
+          },
+          {
+            "case": "self-1",
+            "before_alloc": 6,
+            "after_alloc": 5,
+            "before_realloc": 2,
+            "after_realloc": 2,
+            "before_requested": 253,
+            "after_requested": 247
+          },
+          {
+            "case": "cycle-1",
+            "before_alloc": 6,
+            "after_alloc": 5,
+            "before_realloc": 2,
+            "after_realloc": 2,
+            "before_requested": 253,
+            "after_requested": 247
+          },
+          {
+            "case": "plain-16",
+            "before_alloc": 34,
+            "after_alloc": 18,
+            "before_realloc": 16,
+            "after_realloc": 16,
+            "before_requested": 852,
+            "after_requested": 788
+          },
+          {
+            "case": "leaders-16",
+            "before_alloc": 33,
+            "after_alloc": 33,
+            "before_realloc": 32,
+            "after_realloc": 32,
+            "before_requested": 1360,
+            "after_requested": 1360
+          },
+          {
+            "case": "star-16",
+            "before_alloc": 65,
+            "after_alloc": 36,
+            "before_realloc": 37,
+            "after_realloc": 37,
+            "before_requested": 2204,
+            "after_requested": 1863
+          },
+          {
+            "case": "chain-16",
+            "before_alloc": 54,
+            "after_alloc": 39,
+            "before_realloc": 32,
+            "after_realloc": 32,
+            "before_requested": 3797,
+            "after_requested": 3512
+          },
+          {
+            "case": "forward-16",
+            "before_alloc": 54,
+            "after_alloc": 39,
+            "before_realloc": 34,
+            "after_realloc": 34,
+            "before_requested": 3989,
+            "after_requested": 3704
+          },
+          {
+            "case": "self-16",
+            "before_alloc": 39,
+            "after_alloc": 23,
+            "before_realloc": 32,
+            "after_realloc": 32,
+            "before_requested": 3244,
+            "after_requested": 3148
+          },
+          {
+            "case": "cycle-16",
+            "before_alloc": 39,
+            "after_alloc": 23,
+            "before_realloc": 18,
+            "after_realloc": 18,
+            "before_requested": 3218,
+            "after_requested": 2994
+          },
+          {
+            "case": "plain-4096",
+            "before_alloc": 8194,
+            "after_alloc": 4098,
+            "before_realloc": 8092,
+            "after_realloc": 4096,
+            "before_requested": 220500,
+            "after_requested": 172148
+          },
+          {
+            "case": "leaders-4096",
+            "before_alloc": 8193,
+            "after_alloc": 8193,
+            "before_realloc": 8192,
+            "after_realloc": 8192,
+            "before_requested": 348160,
+            "after_requested": 348160
+          },
+          {
+            "case": "star-4096",
+            "before_alloc": 16385,
+            "after_alloc": 8196,
+            "before_realloc": 16272,
+            "after_realloc": 12277,
+            "before_requested": 674724,
+            "after_requested": 548583
+          },
+          {
+            "case": "chain-4096",
+            "before_alloc": 12302,
+            "after_alloc": 8207,
+            "before_realloc": 8192,
+            "after_realloc": 8192,
+            "before_requested": 987205,
+            "after_requested": 909400
+          },
+          {
+            "case": "forward-4096",
+            "before_alloc": 12302,
+            "after_alloc": 8207,
+            "before_realloc": 8202,
+            "after_realloc": 8202,
+            "before_requested": 1052677,
+            "after_requested": 974872
+          },
+          {
+            "case": "self-4096",
+            "before_alloc": 8207,
+            "after_alloc": 4111,
+            "before_realloc": 8192,
+            "after_realloc": 8192,
+            "before_requested": 839772,
+            "after_requested": 815196
+          },
+          {
+            "case": "cycle-4096",
+            "before_alloc": 8207,
+            "after_alloc": 4111,
+            "before_realloc": 4106,
+            "after_realloc": 4106,
+            "before_requested": 859078,
+            "after_requested": 801734
+          }
+        ],
+        "assertions_before_every_print": [
+          "section_keys match reference",
+          "outer Vec capacity matches",
+          "each key capacity matches",
+          "alloc/realloc/requested do not increase",
+          "allocations strictly decrease for count>=16 except leaders"
+        ],
+        "original_classifier_status": "failed",
+        "stdout": {
+          "path": "/dev/shm/open31-integration-focused-attempt1/773-bald-pe-incr-model-key_allocations.stdout.log",
+          "sha256": "d96c770d2712b2fed19e69777881a4bf37714f86a121b4ba8a775252836745d6",
+          "bytes": 3924
+        },
+        "stderr": {
+          "path": "/dev/shm/open31-integration-focused-attempt1/773-bald-pe-incr-model-key_allocations.stderr.log",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "boundary": "Custom main passed its real assertions and emitted28 exact case records; no libtest summary or libtest assertion count is invented."
+      }
+    ],
+    "plan": {
+      "path": "/tmp/open31-integration-focused-build-tests-plan.json",
+      "sha256": "93cd56ea052fd0d07f9c5c01e40e5a9a0def61bf55181974da4e948b92762c80"
+    },
+    "totals": {
+      "targets": 1126,
+      "passed": 734,
+      "empty": 391,
+      "custom": 1,
+      "failed": 0,
+      "assertions_passed": 2202,
+      "ignored": 8,
+      "custom_records_verified": 28,
+      "nested_harness_summaries": 1,
+      "nested_assertions_passed": 1
+    },
+    "enabled_independent_plugin_abi_passed": 1,
+    "test_source_adapters": {
+      "crates/bald-gc-unwind/tests/conditional.rs": {
+        "original_sha256": "501824c851fb3a5a95bfb3085c1476d675435b5bef092cbe66eaf450f68d766e",
+        "adapted_sha256": "5bde73ec38ecf5e53ae6f0da2127d98ed272d22dc485a597abe721bbe6dd66b0",
+        "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+        "diff": "--- crates/bald-gc-unwind/tests/conditional.rs (qualified)\n+++ crates/bald-gc-unwind/tests/conditional.rs (maintained)\n@@ -17,7 +17,7 @@\n         let (ordinary, changed) = expand_live_dependents(\n             &group,\n             |func| bits.get() & (1 << func.section().index()) != 0,\n-            |target| {\n+            |_, target| {\n                 let mask = 1 << target.section().index();\n                 let previous = bits.replace(bits.get() | mask);\n                 previous & mask == 0\n"
+      },
+      "crates/bald-layout-dyn-inputs/tests/weak_zero.rs": {
+        "original_sha256": "9c1c71fae6eee7d4258f537b32287b5cb8dca9ca36ce317749ccb38eff70dffc",
+        "adapted_sha256": "769d9a1671ebcf77ca0e44b99a4defc25c9ae9d43a4d3a392be5e6858987a391",
+        "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+        "diff": "--- crates/bald-layout-dyn-inputs/tests/weak_zero.rs (qualified)\n+++ crates/bald-layout-dyn-inputs/tests/weak_zero.rs (maintained)\n@@ -18,7 +18,7 @@\n     for publish in [false, true] {\n         let mut flags = vec![GF_UNDEFINED_WEAK | GF_INTERPOSABLE; 3];\n         let mut imports = ids.clone();\n-        direct_zero(&mut imports, &kinds, &mut flags, true, publish);\n+        direct_zero(&mut imports, &kinds, &mut flags, true, publish, true);\n         // Explicit dynamic-undefined-weak publishes names even when their\n         // direct words settle locally. GOT-only data still interposes.\n         assert_eq!(imports, if publish { ids.clone() } else { vec![ids[1]] });\n@@ -36,7 +36,7 @@\n             ImportFlags::Sparse([(id, RefFlags(RefFlags::DIRECT | RefFlags::ABS_REF | got))].into_iter().collect());\n         let mut flags = vec![GF_UNDEFINED_WEAK | GF_INTERPOSABLE];\n         let mut imports = vec![id];\n-        direct_zero(&mut imports, &kinds, &mut flags, true, true);\n+        direct_zero(&mut imports, &kinds, &mut flags, true, true, true);\n         assert_eq!(imports, vec![id]);\n     }\n }\n"
+      },
+      "crates/bald-macho-input/tests/relocation_bounds.rs": {
+        "original_sha256": "ce37da6a6fd53edee0ebc68b76f979c9b4ff420bb92019abd43c7e07c7a4f09c",
+        "adapted_sha256": "b2b3bc002d9b32e94fa22a631061408b4983fd4df6884b964cde0d5ba5e48fa4",
+        "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+        "diff": "--- crates/bald-macho-input/tests/relocation_bounds.rs (qualified)\n+++ crates/bald-macho-input/tests/relocation_bounds.rs (maintained)\n@@ -4,8 +4,8 @@\n use bald_macho_input::parse_bytes;\n use bald_macho_types::{\n     ARM64_RELOC_BRANCH26, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_SUBTYPE_ARM64_ALL, CPU_TYPE_ARM64,\n-    LC_SEGMENT_64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT, N_INDR, N_SECT, Nlist64,\n-    RelocationInfo, S_REGULAR, S_ZEROFILL, Section64, SegmentCommand64, SymtabCommand,\n+    LC_ID_DYLIB, LC_SEGMENT_64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT, N_INDR,\n+    N_SECT, Nlist64, RelocationInfo, S_REGULAR, S_ZEROFILL, Section64, SegmentCommand64, SymtabCommand,\n };\n \n fn object_with_relocation(address: i32, section_type: u32) -> Vec<u8> {\n@@ -78,31 +78,39 @@\n     edit_relocation_info(bytes, |r_info| (r_info & 0x0fff_ffff) | (u32::from(kind) << 28));\n }\n \n-/// A one-symbol image of `filetype` with just a symbol table.\n+/// A one-symbol image, with an identity command for dylibs.\n fn image_with_symbol(filetype: u32, symbol: Nlist64, strings: &[u8]) -> Vec<u8> {\n-    const COMMAND_SIZE: u32 = size_of::<SymtabCommand>() as u32;\n-    const SYMBOL_OFFSET: u32 = 32 + COMMAND_SIZE;\n-    const STRING_OFFSET: u32 = SYMBOL_OFFSET + size_of::<Nlist64>() as u32;\n+    let identity = (filetype == MH_DYLIB).then_some([LC_ID_DYLIB, 32, 24, 0, 0x1_0000, 0x1_0000]);\n+    let command_size = size_of::<SymtabCommand>() as u32 + if identity.is_some() { 32 } else { 0 };\n+    let symbol_offset = 32 + command_size;\n+    let string_offset = symbol_offset + size_of::<Nlist64>() as u32;\n     let header = MachHeader64 {\n         magic: MH_MAGIC_64,\n         cputype: CPU_TYPE_ARM64,\n         cpusubtype: CPU_SUBTYPE_ARM64_ALL,\n         filetype,\n-        ncmds: 1,\n-        sizeofcmds: COMMAND_SIZE,\n+        ncmds: 1 + u32::from(identity.is_some()),\n+        sizeofcmds: command_size,\n         flags: 0,\n         reserved: 0,\n     };\n     let command = SymtabCommand {\n         cmd: LC_SYMTAB,\n-        cmdsize: COMMAND_SIZE,\n-        symoff: SYMBOL_OFFSET,\n+        cmdsize: size_of::<SymtabCommand>() as u32,\n+        symoff: symbol_offset,\n         nsyms: 1,\n-        stroff: STRING_OFFSET,\n+        stroff: string_offset,\n         strsize: strings.len() as u32,\n     };\n     let mut bytes = Vec::new();\n     bytes.extend_from_slice(bytemuck::bytes_of(&header));\n+    // A valid identity is independent of the string-table payload under test.\n+    if let Some(words) = identity {\n+        for word in words {\n+            bytes.extend_from_slice(&word.to_le_bytes());\n+        }\n+        bytes.extend_from_slice(b\"fixture\\0\");\n+    }\n     bytes.extend_from_slice(bytemuck::bytes_of(&command));\n     bytes.extend_from_slice(bytemuck::bytes_of(&symbol));\n     bytes.extend_from_slice(strings);\n"
+      },
+      "crates/bald-macho/tests/linking_regressions.rs": {
+        "original_sha256": "b87b20da2723969932d2836696b0cb58de5925e0b6743a06762e01f217c8817d",
+        "adapted_sha256": "2b0077b027f3d030ed630aefeba0c32697ed63b99fedafa63193dfbfea4683d0",
+        "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+        "diff": "--- crates/bald-macho/tests/linking_regressions.rs (qualified)\n+++ crates/bald-macho/tests/linking_regressions.rs (maintained)\n@@ -202,7 +202,7 @@\n \n fn stub(install: &str, arch: &str, symbols: &str, dependencies: &str) -> String {\n     format!(\n-        \"--- !tapi-tbd\\ntbd-version: 4\\ntargets: [ {arch}-macos ]\\ninstall-name: {install}\\n{dependencies}exports:\\n  - targets: [ {arch}-macos ]\\n    symbols: [ {symbols} ]\\n\"\n+        \"--- !tapi-tbd\\ntbd-version: 4\\ntargets: [ {arch}-macos ]\\ninstall-name: {install}\\n{dependencies}exports:\\n  - targets: [ {arch}-macos ]\\n    symbols: [ {symbols} ]\\n...\\n\"\n     )\n }\n \n@@ -246,7 +246,7 @@\n     let object = t.cc(\"user.s\", \".data\\n.globl _ptr\\n_ptr: .quad _foo\\n\");\n     let root = t.path(\"root.tbd\");\n     let child = t.path(\"child.tbd\");\n-    let child_text = stub(\"/private/child.dylib\", \"arm64\", \"_foo\", \"\");\n+    let child_text = stub(\"/usr/lib/libchild.dylib\", \"arm64\", \"_foo\", \"\");\n     std::fs::write(&child, &child_text).unwrap();\n     std::fs::write(\n         &root,\n@@ -254,7 +254,7 @@\n             \"/private/root.dylib\",\n             \"arm64\",\n             \"_root\",\n-            \"reexported-libraries:\\n  - targets: [ arm64-macos ]\\n    libraries: [ /private/child.dylib ]\\n\",\n+            \"reexported-libraries:\\n  - targets: [ arm64-macos ]\\n    libraries: [ /usr/lib/libchild.dylib ]\\n\",\n         ) + &child_text,\n     )\n     .unwrap();\n"
+      },
+      "crates/bald-pe-write-exports/tests/lto_weak.rs": {
+        "original_sha256": "751ddcd06280ebb3f05426b362e40b3e0770b254d3d48a2f2c979765c713be6d",
+        "adapted_sha256": "2be838873280961f6b8a45b94d67e38d49bb4a93b2ef45ea9a397c6e51dc1b8f",
+        "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+        "diff": "--- crates/bald-pe-write-exports/tests/lto_weak.rs (qualified)\n+++ crates/bald-pe-write-exports/tests/lto_weak.rs (maintained)\n@@ -18,11 +18,15 @@\n     bytes[78] = 1;\n     bytes[79..83].copy_from_slice(&2u32.to_le_bytes());\n     bytes[83..87].copy_from_slice(&3u32.to_le_bytes());\n-    bytes[97..105].copy_from_slice(b\"fallback\");\n+    // LLVM source weak definitions use a private matching codegen fallback;\n+    // an ordinary alias named `fallback` is deliberately not auto-exported.\n+    bytes[101..105].copy_from_slice(&4u32.to_le_bytes());\n     bytes[109..111].copy_from_slice(&1i16.to_le_bytes());\n     bytes[111..113].copy_from_slice(&(if code { 0x20u16 } else { 0 }).to_le_bytes());\n     bytes[113] = 3;\n-    bytes[115..119].copy_from_slice(&4u32.to_le_bytes());\n+    let fallback = b\".weak.f.default\\0\";\n+    bytes[115..119].copy_from_slice(&(4u32 + fallback.len() as u32).to_le_bytes());\n+    bytes.extend_from_slice(fallback);\n     bytes\n }\n \n"
+      },
+      "crates/bald-pe-write-exports/tests/reference/mod.rs": {
+        "original_sha256": "53e110830a571a5466fd60687113211cd7993430dea6525cae971413af508692",
+        "adapted_sha256": "fd5d48c661eaa850c6c240dcf83b905ff19232c2452121e500fa9d5c3f4a5562",
+        "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+        "diff": "--- crates/bald-pe-write-exports/tests/reference/mod.rs (qualified)\n+++ crates/bald-pe-write-exports/tests/reference/mod.rs (maintained)\n@@ -116,7 +116,15 @@\n     // GNU ld lists a `.def` file's `name == other` beside an export of\n     // `other`; lld-link merges exports by the name the table lists.\n     let edata = (!entries.is_empty() && !input_edata)\n-        .then(|| export::plan_with(&entries, opts.dll_name, !opts.stdcall.msvc))\n+        // The reference merge algorithm is unchanged. The serializer must\n+        // follow LLD's DLL-name-first layout for MSVC plans (audit34_lldlinkopts_08).\n+        .then(|| {\n+            if opts.stdcall.msvc {\n+                export::plan_lld(&entries, opts.dll_name)\n+            } else {\n+                export::plan_with(&entries, opts.dll_name, true)\n+            }\n+        })\n         .transpose()?;\n     Ok(ExportPlan { requests, edata, warnings, dropped })\n }\n"
+      }
+    },
+    "maintenance_reference_proof": {
+      "status": "six exact test-only patches and genuine reference evidence verified",
+      "source_commit": "28d38d8f293f5acab434b02239ec381c2983bab4",
+      "baseline_source": "994a7c0c317fd0544a233468e21514c27c2b27c8",
+      "validator": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/evidence-tools/open31_focused_maintenance.py",
+        "sha256": "699b023b03b85cadbf71dd2448280c9daf58b4fc44b574b35a728a3fdd0d44e2",
+        "bytes": 8987
+      },
+      "adapter_manifest": {
+        "path": "/tmp/open31-integration-focused-source-adapters.json",
+        "sha256": "6dd4d60e4c37519cf5c93b678b4e3e38951fb675e57ddc9d6e5611cd79b7ec30",
+        "bytes": 10416
+      },
+      "approved_patches": {
+        "crates/bald-gc-unwind/tests/conditional.rs": {
+          "original_sha256": "501824c851fb3a5a95bfb3085c1476d675435b5bef092cbe66eaf450f68d766e",
+          "adapted_sha256": "5bde73ec38ecf5e53ae6f0da2127d98ed272d22dc485a597abe721bbe6dd66b0",
+          "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+          "diff": "--- crates/bald-gc-unwind/tests/conditional.rs (qualified)\n+++ crates/bald-gc-unwind/tests/conditional.rs (maintained)\n@@ -17,7 +17,7 @@\n         let (ordinary, changed) = expand_live_dependents(\n             &group,\n             |func| bits.get() & (1 << func.section().index()) != 0,\n-            |target| {\n+            |_, target| {\n                 let mask = 1 << target.section().index();\n                 let previous = bits.replace(bits.get() | mask);\n                 previous & mask == 0\n"
+        },
+        "crates/bald-layout-dyn-inputs/tests/weak_zero.rs": {
+          "original_sha256": "9c1c71fae6eee7d4258f537b32287b5cb8dca9ca36ce317749ccb38eff70dffc",
+          "adapted_sha256": "769d9a1671ebcf77ca0e44b99a4defc25c9ae9d43a4d3a392be5e6858987a391",
+          "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+          "diff": "--- crates/bald-layout-dyn-inputs/tests/weak_zero.rs (qualified)\n+++ crates/bald-layout-dyn-inputs/tests/weak_zero.rs (maintained)\n@@ -18,7 +18,7 @@\n     for publish in [false, true] {\n         let mut flags = vec![GF_UNDEFINED_WEAK | GF_INTERPOSABLE; 3];\n         let mut imports = ids.clone();\n-        direct_zero(&mut imports, &kinds, &mut flags, true, publish);\n+        direct_zero(&mut imports, &kinds, &mut flags, true, publish, true);\n         // Explicit dynamic-undefined-weak publishes names even when their\n         // direct words settle locally. GOT-only data still interposes.\n         assert_eq!(imports, if publish { ids.clone() } else { vec![ids[1]] });\n@@ -36,7 +36,7 @@\n             ImportFlags::Sparse([(id, RefFlags(RefFlags::DIRECT | RefFlags::ABS_REF | got))].into_iter().collect());\n         let mut flags = vec![GF_UNDEFINED_WEAK | GF_INTERPOSABLE];\n         let mut imports = vec![id];\n-        direct_zero(&mut imports, &kinds, &mut flags, true, true);\n+        direct_zero(&mut imports, &kinds, &mut flags, true, true, true);\n         assert_eq!(imports, vec![id]);\n     }\n }\n"
+        },
+        "crates/bald-macho-input/tests/relocation_bounds.rs": {
+          "original_sha256": "ce37da6a6fd53edee0ebc68b76f979c9b4ff420bb92019abd43c7e07c7a4f09c",
+          "adapted_sha256": "b2b3bc002d9b32e94fa22a631061408b4983fd4df6884b964cde0d5ba5e48fa4",
+          "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+          "diff": "--- crates/bald-macho-input/tests/relocation_bounds.rs (qualified)\n+++ crates/bald-macho-input/tests/relocation_bounds.rs (maintained)\n@@ -4,8 +4,8 @@\n use bald_macho_input::parse_bytes;\n use bald_macho_types::{\n     ARM64_RELOC_BRANCH26, ARM64_RELOC_SUBTRACTOR, ARM64_RELOC_UNSIGNED, CPU_SUBTYPE_ARM64_ALL, CPU_TYPE_ARM64,\n-    LC_SEGMENT_64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT, N_INDR, N_SECT, Nlist64,\n-    RelocationInfo, S_REGULAR, S_ZEROFILL, Section64, SegmentCommand64, SymtabCommand,\n+    LC_ID_DYLIB, LC_SEGMENT_64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64, MH_OBJECT, MachHeader64, N_ABS, N_EXT, N_INDR,\n+    N_SECT, Nlist64, RelocationInfo, S_REGULAR, S_ZEROFILL, Section64, SegmentCommand64, SymtabCommand,\n };\n \n fn object_with_relocation(address: i32, section_type: u32) -> Vec<u8> {\n@@ -78,31 +78,39 @@\n     edit_relocation_info(bytes, |r_info| (r_info & 0x0fff_ffff) | (u32::from(kind) << 28));\n }\n \n-/// A one-symbol image of `filetype` with just a symbol table.\n+/// A one-symbol image, with an identity command for dylibs.\n fn image_with_symbol(filetype: u32, symbol: Nlist64, strings: &[u8]) -> Vec<u8> {\n-    const COMMAND_SIZE: u32 = size_of::<SymtabCommand>() as u32;\n-    const SYMBOL_OFFSET: u32 = 32 + COMMAND_SIZE;\n-    const STRING_OFFSET: u32 = SYMBOL_OFFSET + size_of::<Nlist64>() as u32;\n+    let identity = (filetype == MH_DYLIB).then_some([LC_ID_DYLIB, 32, 24, 0, 0x1_0000, 0x1_0000]);\n+    let command_size = size_of::<SymtabCommand>() as u32 + if identity.is_some() { 32 } else { 0 };\n+    let symbol_offset = 32 + command_size;\n+    let string_offset = symbol_offset + size_of::<Nlist64>() as u32;\n     let header = MachHeader64 {\n         magic: MH_MAGIC_64,\n         cputype: CPU_TYPE_ARM64,\n         cpusubtype: CPU_SUBTYPE_ARM64_ALL,\n         filetype,\n-        ncmds: 1,\n-        sizeofcmds: COMMAND_SIZE,\n+        ncmds: 1 + u32::from(identity.is_some()),\n+        sizeofcmds: command_size,\n         flags: 0,\n         reserved: 0,\n     };\n     let command = SymtabCommand {\n         cmd: LC_SYMTAB,\n-        cmdsize: COMMAND_SIZE,\n-        symoff: SYMBOL_OFFSET,\n+        cmdsize: size_of::<SymtabCommand>() as u32,\n+        symoff: symbol_offset,\n         nsyms: 1,\n-        stroff: STRING_OFFSET,\n+        stroff: string_offset,\n         strsize: strings.len() as u32,\n     };\n     let mut bytes = Vec::new();\n     bytes.extend_from_slice(bytemuck::bytes_of(&header));\n+    // A valid identity is independent of the string-table payload under test.\n+    if let Some(words) = identity {\n+        for word in words {\n+            bytes.extend_from_slice(&word.to_le_bytes());\n+        }\n+        bytes.extend_from_slice(b\"fixture\\0\");\n+    }\n     bytes.extend_from_slice(bytemuck::bytes_of(&command));\n     bytes.extend_from_slice(bytemuck::bytes_of(&symbol));\n     bytes.extend_from_slice(strings);\n"
+        },
+        "crates/bald-macho/tests/linking_regressions.rs": {
+          "original_sha256": "b87b20da2723969932d2836696b0cb58de5925e0b6743a06762e01f217c8817d",
+          "adapted_sha256": "2b0077b027f3d030ed630aefeba0c32697ed63b99fedafa63193dfbfea4683d0",
+          "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+          "diff": "--- crates/bald-macho/tests/linking_regressions.rs (qualified)\n+++ crates/bald-macho/tests/linking_regressions.rs (maintained)\n@@ -202,7 +202,7 @@\n \n fn stub(install: &str, arch: &str, symbols: &str, dependencies: &str) -> String {\n     format!(\n-        \"--- !tapi-tbd\\ntbd-version: 4\\ntargets: [ {arch}-macos ]\\ninstall-name: {install}\\n{dependencies}exports:\\n  - targets: [ {arch}-macos ]\\n    symbols: [ {symbols} ]\\n\"\n+        \"--- !tapi-tbd\\ntbd-version: 4\\ntargets: [ {arch}-macos ]\\ninstall-name: {install}\\n{dependencies}exports:\\n  - targets: [ {arch}-macos ]\\n    symbols: [ {symbols} ]\\n...\\n\"\n     )\n }\n \n@@ -246,7 +246,7 @@\n     let object = t.cc(\"user.s\", \".data\\n.globl _ptr\\n_ptr: .quad _foo\\n\");\n     let root = t.path(\"root.tbd\");\n     let child = t.path(\"child.tbd\");\n-    let child_text = stub(\"/private/child.dylib\", \"arm64\", \"_foo\", \"\");\n+    let child_text = stub(\"/usr/lib/libchild.dylib\", \"arm64\", \"_foo\", \"\");\n     std::fs::write(&child, &child_text).unwrap();\n     std::fs::write(\n         &root,\n@@ -254,7 +254,7 @@\n             \"/private/root.dylib\",\n             \"arm64\",\n             \"_root\",\n-            \"reexported-libraries:\\n  - targets: [ arm64-macos ]\\n    libraries: [ /private/child.dylib ]\\n\",\n+            \"reexported-libraries:\\n  - targets: [ arm64-macos ]\\n    libraries: [ /usr/lib/libchild.dylib ]\\n\",\n         ) + &child_text,\n     )\n     .unwrap();\n"
+        },
+        "crates/bald-pe-write-exports/tests/lto_weak.rs": {
+          "original_sha256": "751ddcd06280ebb3f05426b362e40b3e0770b254d3d48a2f2c979765c713be6d",
+          "adapted_sha256": "2be838873280961f6b8a45b94d67e38d49bb4a93b2ef45ea9a397c6e51dc1b8f",
+          "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+          "diff": "--- crates/bald-pe-write-exports/tests/lto_weak.rs (qualified)\n+++ crates/bald-pe-write-exports/tests/lto_weak.rs (maintained)\n@@ -18,11 +18,15 @@\n     bytes[78] = 1;\n     bytes[79..83].copy_from_slice(&2u32.to_le_bytes());\n     bytes[83..87].copy_from_slice(&3u32.to_le_bytes());\n-    bytes[97..105].copy_from_slice(b\"fallback\");\n+    // LLVM source weak definitions use a private matching codegen fallback;\n+    // an ordinary alias named `fallback` is deliberately not auto-exported.\n+    bytes[101..105].copy_from_slice(&4u32.to_le_bytes());\n     bytes[109..111].copy_from_slice(&1i16.to_le_bytes());\n     bytes[111..113].copy_from_slice(&(if code { 0x20u16 } else { 0 }).to_le_bytes());\n     bytes[113] = 3;\n-    bytes[115..119].copy_from_slice(&4u32.to_le_bytes());\n+    let fallback = b\".weak.f.default\\0\";\n+    bytes[115..119].copy_from_slice(&(4u32 + fallback.len() as u32).to_le_bytes());\n+    bytes.extend_from_slice(fallback);\n     bytes\n }\n \n"
+        },
+        "crates/bald-pe-write-exports/tests/reference/mod.rs": {
+          "original_sha256": "53e110830a571a5466fd60687113211cd7993430dea6525cae971413af508692",
+          "adapted_sha256": "fd5d48c661eaa850c6c240dcf83b905ff19232c2452121e500fa9d5c3f4a5562",
+          "reason": "Assertion-preserving helper API or fixture/oracle maintenance, independently checked against qualified contracts and genuine LLD23.",
+          "diff": "--- crates/bald-pe-write-exports/tests/reference/mod.rs (qualified)\n+++ crates/bald-pe-write-exports/tests/reference/mod.rs (maintained)\n@@ -116,7 +116,15 @@\n     // GNU ld lists a `.def` file's `name == other` beside an export of\n     // `other`; lld-link merges exports by the name the table lists.\n     let edata = (!entries.is_empty() && !input_edata)\n-        .then(|| export::plan_with(&entries, opts.dll_name, !opts.stdcall.msvc))\n+        // The reference merge algorithm is unchanged. The serializer must\n+        // follow LLD's DLL-name-first layout for MSVC plans (audit34_lldlinkopts_08).\n+        .then(|| {\n+            if opts.stdcall.msvc {\n+                export::plan_lld(&entries, opts.dll_name)\n+            } else {\n+                export::plan_with(&entries, opts.dll_name, true)\n+            }\n+        })\n         .transpose()?;\n     Ok(ExportPlan { requests, edata, warnings, dropped })\n }\n"
+        }
+      },
+      "macho_report": {
+        "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/report.json",
+        "sha256": "7900f82de7a311d1cd0902897cdafc939d8bd1c3d14126d9a20560b02ccaeea4",
+        "bytes": 38892
+      },
+      "macho_raw_command_logs": [
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/reference-version.stdout",
+          "sha256": "c521914da9ef243a80d47f4ccffb5fd9404b0e2e24195a10f9ae68d4bf81f925",
+          "bytes": 86
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/reference-version.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/compile-user.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/compile-user.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-baseline.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-baseline.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-baseline-bind.stdout",
+          "sha256": "725fe59197bd027291fcbab0cadf3e7a70953dec5820b66ec236475819a58e2f",
+          "bytes": 257
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-baseline-bind.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-candidate.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-candidate.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-candidate-bind.stdout",
+          "sha256": "32ef4f2f953046fc805ad95579b10a37e2437bfb6ffa33cd3e8046c1e1df7e86",
+          "bytes": 258
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-candidate-bind.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-reference.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-reference.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-reference-bind.stdout",
+          "sha256": "b0e75298fc99b80411a4e94646d08afeea33d072f81499ca0a6bb33e1398eaa4",
+          "bytes": 258
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/private-reference-bind.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-baseline.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-baseline.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-baseline-bind.stdout",
+          "sha256": "cf3588f3f5ab7adafb775ef12774c357590c7040734bdde3eae655ec42011599",
+          "bytes": 256
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-baseline-bind.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-candidate.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-candidate.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-candidate-bind.stdout",
+          "sha256": "9be27ce138341cdf446cf30a71d287ad0e3ada778e942f94789e6eb780d68e35",
+          "bytes": 257
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-candidate-bind.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-reference.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-reference.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-reference-bind.stdout",
+          "sha256": "cb004660ad474bd8dba19d8c3dbae21aabb07b14b27061262396e0d2dcf22307",
+          "bytes": 257
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/public-reference-bind.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/compile-export-user.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/compile-export-user.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/missing-id-baseline.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/missing-id-baseline.stderr",
+          "sha256": "1172be89f99ef99869a5b3c4ec730989876f8dec996c305f8a5670b60a1f5306",
+          "bytes": 153
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/missing-id-candidate.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/missing-id-candidate.stderr",
+          "sha256": "1172be89f99ef99869a5b3c4ec730989876f8dec996c305f8a5670b60a1f5306",
+          "bytes": 153
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/missing-id-reference.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/missing-id-reference.stderr",
+          "sha256": "c3d4589ea4de8a186fcd75da6ee2900cda29d63ef8248172a87499b064641135",
+          "bytes": 299
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/valid-id-control-baseline.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/valid-id-control-baseline.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/valid-id-control-candidate.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/valid-id-control-candidate.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/valid-id-control-reference.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        {
+          "path": "/dev/shm/open31-integration-macho-baseline-reference-complete-tbd/valid-id-control-reference.stderr",
+          "sha256": "af94256797f72685b5f0b2dc41ac6f2c9c94e192e95187e02ed2d935622a86db",
+          "bytes": 319
+        }
+      ],
+      "macho_static_diagnosis": {
+        "path": "/tmp/open31-integration-macho-static-diagnosis.json",
+        "sha256": "e6b0b7618aa7a99a76902edf85d0c734353168edb28de12c0916ca45580c47aa",
+        "bytes": 1039
+      },
+      "identical_parser_package_trees": {
+        "crates/bald-binary-read": "401cf7ae949fb403901c94c3ae99b4086bf9a052",
+        "crates/bald-error": "d0e277ade524b5376bddb2c3dc383c46ce269a97",
+        "crates/bald-macho-dylib": "e87c0125361b0733c1803679b709693070470b77",
+        "crates/bald-macho-export-trie": "6d2a3b101d69deb2446ceb1d0aeaca67d04d7fc4",
+        "crates/bald-macho-fat": "44182ed2f48adc3804abe4a0ac351b62265cdf92",
+        "crates/bald-macho-read": "053374566dafa7d00945b0496f338fd2ecd90c4b",
+        "crates/bald-macho-tbd-json-schema": "ab993ffa45ceff8701c1858738e04ca08ecf1919",
+        "crates/bald-macho-tbd-policy": "faaac7b48db188b70ab52e615aa90f091c6e09ce",
+        "crates/bald-macho-tbd-syntax": "f4c4aa1275f64ff893247aab69f91171fc37c499",
+        "crates/bald-macho-types": "0b0d6d8796cc07a357cf7d7dc476dcfa7a2b1689"
+      },
+      "pe_evidence": {
+        "path": "/dev/shm/open31-integration-pe-baseline-reference-attempt1/evidence.json",
+        "sha256": "540edfe609f0a5279296e977f9f040bbb561a799af1e8af3ab05f0bf2300e34f",
+        "bytes": 623
+      },
+      "pe_raw_command_log": {
+        "path": "/tmp/open31-integration-pe-baseline-reference-attempt1.log",
+        "sha256": "617e68b13782994995b03c9071966b1f2a097036fe8e0c9ba2c21ca0ce7b002a",
+        "bytes": 13368
+      },
+      "pe_outputs": [
+        {
+          "path": "/dev/shm/open31-integration-pe-baseline-reference-attempt1/audit.dll",
+          "sha256": "ce8d15933a7e613fb1b333b258068267bc7769fc3760ed3914ae8cb16292e9a8",
+          "bytes": 2048
+        },
+        {
+          "path": "/dev/shm/open31-integration-pe-baseline-reference-attempt1/native.dll",
+          "sha256": "5ce1ede07f3ab0b01223b86f9f2ce86101e5efbc5072c8832ba28b2a53f140e9",
+          "bytes": 4096
+        },
+        {
+          "path": "/dev/shm/open31-integration-pe-baseline-reference-attempt1/lto.dll",
+          "sha256": "8d683bb587a552a5544b431570a41f50717927a3f4a7bb8bdc0750715520fc8a",
+          "bytes": 4096
+        }
+      ],
+      "retained_prior_probe_logs": [],
+      "boundary": "Six helper-test API/fixture/oracle repairs only; all original assertions retained, canonical173 suite bytes and qualified production blobs unchanged. Full actual planned focused execution still required; reference probes do not count as target passes."
+    },
+    "adapter_boundary": "Six exact helper-test API/fixture/oracle maintenance patches backed by genuine LLD23/baseline/reference evidence; canonical173 suites and production files remain exactly qualified28d."
+  },
+  "archives": [
+    {
+      "report": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-integration1-final/raw-archive.json",
+        "sha256": "73fd4777b81b486b03b3527140fe7dd891bacc5551c7ceca32314078513d1360"
+      },
+      "manifest": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-integration1-final/raw-manifest.json",
+        "sha256": "7467d29819ecb67e8baa9016eb5fc01430c0f0f303baa98e7ede340f068d3cd9"
+      },
+      "member_count": 550
+    },
+    {
+      "report": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-integration1-final-incremental/raw-archive.json",
+        "sha256": "8c730a03f229448346f7337029248798843429710f3b312a6863f42d543e80a2"
+      },
+      "manifest": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-integration1-final-incremental/raw-manifest.json",
+        "sha256": "35d6e6d449403bc764be0b61ff7a3c866c2781ba6671539481b8fc9fa28e7e91"
+      },
+      "member_count": 185
+    },
+    {
+      "report": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-integration1-final-common/raw-archive.json",
+        "sha256": "24a048ad26401686867699e1dc66687f4ae23c9abc81fe676473119bbe8753a9"
+      },
+      "manifest": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-integration1-final-common/raw-manifest.json",
+        "sha256": "f828274f22b71b7b9dd75f7d20ffce1e6aa6bd1a8f4c747806433204ed0acccf"
+      },
+      "member_count": 83
+    },
+    {
+      "report": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-functional-debug/raw-archive.json",
+        "sha256": "ad9aa27e2edd6f11694883d33e7c811b50b9fc22bae6db5a566ffeaddb18e2f2"
+      },
+      "manifest": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-functional-debug/raw-manifest.json",
+        "sha256": "312da6cbece46a9954713dc82a1f20fd0dcdbdfd09c5c8b037b17150630b87a5"
+      },
+      "member_count": 197
+    },
+    {
+      "report": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-functional-optimized/raw-archive.json",
+        "sha256": "1eda306627039e12e6b85b5ec9580e05b703fb717ac03d4ca0231d5b8de46b84"
+      },
+      "manifest": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-functional-optimized/raw-manifest.json",
+        "sha256": "33656ba7bc92091e9f6a8e064027badf820f7c31196a5df0a786fa962a655ada"
+      },
+      "member_count": 197
+    },
+    {
+      "report": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-focused-raw/raw-archive.json",
+        "sha256": "144d3262d8d7736ac8584ecfc50a0c6a9f026bd4fcd43c47af1c3af0f8288edf"
+      },
+      "manifest": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-focused-raw/raw-manifest.json",
+        "sha256": "bb4b78ab6a41beb9dc6a688b03ea225a9337d5e252823baba7c4aa4d3334f64e"
+      },
+      "member_count": 2277
+    },
+    {
+      "report": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-focused-normalized/raw-archive.json",
+        "sha256": "02f0aec9b4a73a9d6fcd45c007586cf4df5f68a2806a4bb7cfe7e4569e69b68d"
+      },
+      "manifest": {
+        "path": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/accepted-focused-normalized/raw-manifest.json",
+        "sha256": "81ae69e70bb22c0e05c61415d42df8d67304aefff87a779125614b63efbfa9e9"
+      },
+      "member_count": 23
+    }
+  ],
+  "retained_attempts": [
+    {
+      "path": "/dev/shm/open31-baseline-173-attempt1/summary.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-baseline-173-attempt1/summary.json",
+          "sha256": "f46b14ce1530ac6cbeb1ccc4d642b82d121514cf4b4f4096491d89251e854d93"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-baseline-173-attempt2/summary.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-baseline-173-attempt2/summary.json",
+          "sha256": "f1536c158628f3f781bbe478446ae64d03e1cec9cd336debc621238c0efd0e7a"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-candidate1-new33-attempt1/summary.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-candidate1-new33-attempt1/summary.json",
+          "sha256": "71f18212091d0a9586dc0fa0fd8cff6ea8a9629bafc8f100c76019444d3c2299"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-candidate1-173-attempt1/summary.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-candidate1-173-attempt1/summary.json",
+          "sha256": "71875f99d62d5cd8aa5df44809a33899d3f86691e10b680a148da258885ca54b"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-candidate2-debug-new33/summary.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-candidate2-debug-new33/summary.json",
+          "sha256": "5dab2bb2f7dcd304e38102e82252f783d3d77a45c742455daa498fb74cab24fa"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-candidate2-optimized173/summary.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-candidate2-optimized173/summary.json",
+          "sha256": "a633570326a95ff1b6481d4a4d972a541d7975e6f734855587c41f3a6887a006"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-focused-candidate1/report.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-focused-candidate1/report.json",
+          "sha256": "83d44fffac6358b2115fc3657c708c5bbfd49a97798162236fc2d67e0ad46d13"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-focused-candidate3/report.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-focused-candidate3/report.json",
+          "sha256": "f15d34be93f69ef9dfca5e9dac8fd4143fd0696c8bf8ffc1f33804c853de039e"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-focused-candidate3-attempt2/report.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-focused-candidate3-attempt2/report.json",
+          "sha256": "a8b782b3dc2a9d8a6934b9dcaeff121f1e9979ab42bb8a5f41d65d58863e9628"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-focused-candidate3-attempt3/report.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-focused-candidate3-attempt3/report.json",
+          "sha256": "fbc8e640988509b86c8a713f5e71d2e6ab6512761fdf3a5c11f0f13f96be173a"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-focused-candidate3-attempt4/report.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-focused-candidate3-attempt4/report.json",
+          "sha256": "cb4958fb56d85e5ac1a5a9f3225af46b508fc990f7256a0864716c3ae80237fb"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-focused-candidate3-attempt5/report.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-focused-candidate3-attempt5/report.json",
+          "sha256": "3e1f733e9e39ce3bcce74b2d4d3f9d53b21f765e0175e14d7e97c076651407e0"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-integration-focused-attempt1/report.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-integration-focused-attempt1/report.json",
+          "sha256": "d99c2e09236851490fa0d4bffc818888cde6230bf34fd64b8833c30aae5ff6d1"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/dev/shm/open31-integration-candidate1-common-preflight/report.json",
+      "files": [
+        {
+          "path": "/dev/shm/open31-integration-candidate1-common-preflight/report.json",
+          "sha256": "faf9c55c8e079e2b996cc5ef09585caf5d6fd502e28dfd1a7b33a719f2032a53"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/tmp/open31-pe-baseline-reference.log",
+      "files": [
+        {
+          "path": "/tmp/open31-pe-baseline-reference.log",
+          "sha256": "8ce273ba3c0ba2aff4d3e7eca498d9d51d50158ca03808641b043fcd8bc32f45"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/tmp/open31-pe-baseline-reference-attempt2.log",
+      "files": [
+        {
+          "path": "/tmp/open31-pe-baseline-reference-attempt2.log",
+          "sha256": "4d4c653e3b1a93d62bba8ab446bad9b98d68ba4157cafd3c51bed80a60494b51"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/tmp/open31-focus-normalization-attempt2.log",
+      "files": [
+        {
+          "path": "/tmp/open31-focus-normalization-attempt2.log",
+          "sha256": "0138cec6f78b25ca5642a508a49fcb9262c213042b1e23b694630e06e35dfd28"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    },
+    {
+      "path": "/tmp/open31-reference-sdk-restore.log",
+      "files": [
+        {
+          "path": "/tmp/open31-reference-sdk-restore.log",
+          "sha256": "fa03c5e1037573b9e6fd769f6b9db0e6058ac8ffd8db756d4962301de3778b9f"
+        }
+      ],
+      "boundary": "Root-supplied complete prior-attempt inventory; no previous failure counts as coverage or performance acceptance."
+    }
+  ],
+  "publication_boundary": "Commit/push is root-owned. After publication of documentation plus the six verified helper-test API/fixture/oracle maintenance paths, run verify-publication.py; it must prove identical full production Git blobs and file hashes. Any production merge invalidates equivalence and needs separately scoped qualification.",
+  "ci_dispatched": false,
+  "recorded_utc": "2026-11-12T09:37:47.178098+00:00"
+}
