@@ -1,0 +1,272 @@
+{
+  "status": "passed",
+  "qualified_latest_source": "3bce1f9ad5c636b529370cf79634343757402292",
+  "baseline": "122028b7de7abb9bb09ce0222cadffd3afc1dafb",
+  "binary_sha256": {
+    "baseline": "525c62b3f3cfa8502fc1ddba197d98b91d7edc0402aa3bfde82fc788aceb7a1f",
+    "candidate": "6d5c21f6baee99c3866150d140835ae72b1122bc5ee54e6a8bf1452d2b4b2da4"
+  },
+  "selected_regressions": 28,
+  "affected_invocations": 10,
+  "targeted_performance_controls": 4,
+  "controls": [
+    {
+      "name": "elf-null-relink",
+      "paired_median_percent": 0.1457572202558488,
+      "instructions": {
+        "baseline": [
+          2000587,
+          2000592,
+          2000588
+        ],
+        "candidate": [
+          2003503,
+          2003504,
+          2003508
+        ]
+      },
+      "output_sha256": {
+        "baseline": [
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae",
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae",
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae"
+        ],
+        "candidate": [
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae",
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae",
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae"
+        ]
+      }
+    },
+    {
+      "name": "elf-icf-proof-reuse",
+      "paired_median_percent": -0.2187928901417946,
+      "instructions": {
+        "baseline": [
+          4996047,
+          4996048,
+          4996049
+        ],
+        "candidate": [
+          4985117,
+          4985117,
+          4985118
+        ]
+      },
+      "output_sha256": {
+        "baseline": [
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae",
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae",
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae"
+        ],
+        "candidate": [
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae",
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae",
+          "17c54d3555dc3654ab067b15ee0e5ea112b3e39f4c7d07ce9bd62ab725533bae"
+        ]
+      }
+    },
+    {
+      "name": "elf-unique2048-cached",
+      "paired_median_percent": 3.453270958075905e-05,
+      "instructions": {
+        "baseline": [
+          14479026,
+          14479026,
+          14479062
+        ],
+        "candidate": [
+          14479037,
+          14479031,
+          14479037
+        ]
+      },
+      "output_sha256": {
+        "baseline": [
+          "f25225c82a1e5cea789bfaff15d255add27318636fe134c682afd3943d514028",
+          "f25225c82a1e5cea789bfaff15d255add27318636fe134c682afd3943d514028",
+          "f25225c82a1e5cea789bfaff15d255add27318636fe134c682afd3943d514028"
+        ],
+        "candidate": [
+          "f25225c82a1e5cea789bfaff15d255add27318636fe134c682afd3943d514028",
+          "f25225c82a1e5cea789bfaff15d255add27318636fe134c682afd3943d514028",
+          "f25225c82a1e5cea789bfaff15d255add27318636fe134c682afd3943d514028"
+        ]
+      }
+    },
+    {
+      "name": "elf-safe-new-definition-replace-1000",
+      "paired_median_percent": 0.2803743206415188,
+      "instructions": {
+        "baseline": [
+          7264574,
+          7269930,
+          7264229
+        ],
+        "candidate": [
+          7284942,
+          7283490,
+          7287921
+        ]
+      },
+      "output_sha256": {
+        "baseline": [
+          "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e",
+          "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e",
+          "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e"
+        ],
+        "candidate": [
+          "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e",
+          "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e",
+          "676a59973bebd331d149f3f4a26428b175c4ef43edf39e59ec3bf5210f9ab90e"
+        ]
+      }
+    }
+  ],
+  "positive_instruction_traces": 24,
+  "traces": [
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-unique2048-cached-2-candidate.cg",
+      "sha256": "f4f45d88b45c23f4b59d9d5e9a423cfda57c0d984b81975d7e4ee23938851bc3",
+      "instructions": 14479037
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-unique2048-cached-2-baseline.cg",
+      "sha256": "f8a0c715860878b5b86501a69eac517e93c52db919df44515743ac2a5a4a559c",
+      "instructions": 14479062
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-unique2048-cached-1-baseline.cg",
+      "sha256": "642bff74a9498efe5928fe95d4e2add84e6eeb316457c06fd106a5347b63ef3a",
+      "instructions": 14479026
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-unique2048-cached-1-candidate.cg",
+      "sha256": "658f3a814985f0e8ed90c95ad660612d1b5647cd3e63c528dbb7dd20280833c6",
+      "instructions": 14479031
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-unique2048-cached-0-candidate.cg",
+      "sha256": "5a14ca7a405a45ba05b3f5d63208fb95a675a9c9467b2a11addd7fa3e790da5b",
+      "instructions": 14479037
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-unique2048-cached-0-baseline.cg",
+      "sha256": "43fef7b30767afc915278ab2426f3b3614cf056ca40972c5d64d1c20b975bdc2",
+      "instructions": 14479026
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-icf-proof-reuse-2-candidate.cg",
+      "sha256": "a32df4a4228af250af285006c1de0f50ad19c73338c9e1d124dfce31e7831bfe",
+      "instructions": 4985118
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-icf-proof-reuse-2-baseline.cg",
+      "sha256": "1cf2ca16bfa2950ce90c8e38b64408469af86429e58e406a91508ee45140776b",
+      "instructions": 4996049
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-icf-proof-reuse-1-baseline.cg",
+      "sha256": "b005cce690a43443dd3cea17f75af1fe11c96f1328933515296a192cffb69c0e",
+      "instructions": 4996048
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-icf-proof-reuse-1-candidate.cg",
+      "sha256": "9887bbe0e7c1ba1fc84bd1ad90838ac3d49945b7c1956ed6357886dcc2dedb8c",
+      "instructions": 4985117
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-icf-proof-reuse-0-candidate.cg",
+      "sha256": "1794464f0885ecbbb92614abdd40e9a05fb5330849a2cbf6fe3acf21d7c07794",
+      "instructions": 4985117
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-icf-proof-reuse-0-baseline.cg",
+      "sha256": "9d8f9d914dd1a8d544c738b7f9652c956aadc7868cded80f06f3da0eb381c396",
+      "instructions": 4996047
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-null-relink-2-candidate.cg",
+      "sha256": "fb1ce7191802f7644fb232497ca8556ab6a56e2ca999d7c8e94ce6f432d0b9ee",
+      "instructions": 2003508
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-null-relink-2-baseline.cg",
+      "sha256": "c4dac5abb404d4819ba842e42c478625833e241a833e57f00d6b78c76bcbedd8",
+      "instructions": 2000588
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-null-relink-1-baseline.cg",
+      "sha256": "137e6f7f1292772f72412c5ebdad40472599a18b8545d28f0a43dd4dfc923a77",
+      "instructions": 2000592
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-null-relink-1-candidate.cg",
+      "sha256": "dbebee7ade52033d695c1de35dc61ca7026c1b889895a7a9ca211b62ea0fe95d",
+      "instructions": 2003504
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-null-relink-0-candidate.cg",
+      "sha256": "425065c2b0dd4737fce4e91f1b2c72c2d797097ac3ea0ed948d404c3d2c0478a",
+      "instructions": 2003503
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-warm3/elf-null-relink-0-baseline.cg",
+      "sha256": "dd92138ee915377b03b95bf0df467a2f2c96fa32b89d419554c4bda14a1cc3ae",
+      "instructions": 2000587
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-incremental/pair2-candidate/instructions.cg",
+      "sha256": "fdbb547049a3189950b8e49cdf05cc4347e81c4092d5d0d2860cdfe3f682936c",
+      "instructions": 7287921
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-incremental/pair2-baseline/instructions.cg",
+      "sha256": "050155f19e3ee0b98d120e9df0edee234b1247ba0556673677b5e7c74dcb495d",
+      "instructions": 7264229
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-incremental/pair1-baseline/instructions.cg",
+      "sha256": "88a715d2e1843d5e0f36d1ea7eebb2585f89714d7c978f13ecd67178b9961663",
+      "instructions": 7269930
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-incremental/pair1-candidate/instructions.cg",
+      "sha256": "6417d1f2ab9950e173694079c8ed5f6a85a220eaf8a624a399748d581dcc2fb2",
+      "instructions": 7283490
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-incremental/pair0-candidate/instructions.cg",
+      "sha256": "7775c3e5eb804c7a2c73048d34b387c4ba45bdb8c9b2bf21c9cf089eae66dee3",
+      "instructions": 7284942
+    },
+    {
+      "path": "/dev/shm/open28-latest-performance-incremental/pair0-baseline/instructions.cg",
+      "sha256": "0f09113a455f3c7d9723087b7a02c5e0ef81ab23a815aea11ad2959cf18ec269",
+      "instructions": 7264574
+    }
+  ],
+  "build": {
+    "path": "/tmp/open28-latest-optimized-build-receipt.json",
+    "sha256": "2189b8297447b26c621cf3713a8fecbe9e137f88a70fdcc1708fc2c1662a7fd6"
+  },
+  "selected_gate": {
+    "path": "/tmp/open28-latest-selected28-gate.json",
+    "sha256": "6faa605c46e74fe706d7aac08571af0230e34e623c3eb7d2e7b123f2384a0318"
+  },
+  "affected_report": {
+    "path": "/dev/shm/open28-latest-affected/report.json",
+    "sha256": "2095e6b01d1a8f2cb0c38616b196490133a525e8c9faa64107d954cdba34aa6f"
+  },
+  "prior_full47_source": "e2cb1bf0ae4bb60491a774eb7e1629be86631f79",
+  "prior_full47_results": {
+    "path": "/workspace/bald/docs/audit34/open28-2026-11-12/latest-main-integration/final-qualification/performance47-results.json",
+    "sha256": "57503bb677c6994ef5385b00192517b560e0b938f2bca1b2b866d1dea15001f3"
+  },
+  "scope": "This latest source was checked with selected28, affected10 and four changed-cache performance controls. The full47 and205 qualification remains explicitly scoped to e2cb; debug/full1293 remains scoped to0f849. No transfer across concurrent production changes is claimed.",
+  "recorded_utc": "2026-11-12T15:43:57.383377+00:00",
+  "raw_archive": {
+    "path": "/workspace/bald/docs/audit34/open28-2026-11-12/latest-source-raw/raw-archive.json",
+    "sha256": "50b08c112ddf405100768bf9f1ca4e7ccd59019f88efa72dac7371bf39dded3f"
+  }
+}

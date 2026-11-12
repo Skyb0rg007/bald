@@ -1,5 +1,7 @@
 # 28 audited fixes
 
+The fixes were pushed at `3bce1f9ad5`. The [final concurrent-update check](latest-concurrent-update/README.md) covers all 28 selected regressions, ten affected checks, and four changed-cache performance controls on that revision. Full qualification results below retain their exact source scopes.
+
 The integration through `bfca236f0a` is qualified separately in the [latest integration report](latest-main-integration/README.md): optimized205, affected12, and all47performance controls. The full earlier debug/helper qualification below remains scoped to its recorded source.
 
 Fixed the 28 Audit44/45 findings confirmed at task baseline `122028b7de7abb9bb09ce0222cadffd3afc1dafb`. The initial fully qualified source was `0f849cf890231356580a4bc9b6498f0ac047dca6`, including incoming main through `945b6fb25b3e1ab368a8551c9f80acecbb102380`. The baseline remained fixed throughout. The [selected findings](scope.json), [original count](baseline-count/open-bugs.json), [final evidence](final-qualification/final-evidence.json), and [47 performance results](final-qualification/performance47-results.json) retain the exact scope and source/binary identities.
