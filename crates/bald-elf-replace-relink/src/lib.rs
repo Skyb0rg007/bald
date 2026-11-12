@@ -41,7 +41,7 @@ pub struct Attempt {
     required: rustc_hash::FxHashSet<Vec<u8>>,
     /// The object files the command line names outright, which the link
     /// loads whatever asks for them: by their keys.
-    eager: rustc_hash::FxHashSet<String>,
+    eager: rustc_hash::FxHashMap<String, usize>,
     exports: Option<std::sync::Arc<exports::Policy>>,
     /// The link's version script, which makes the names it does not keep
     /// global local.
@@ -160,14 +160,15 @@ pub fn prepare(
     for (_, name) in &elf.dynamic.defsym_aliases {
         required.insert(name.as_bytes().to_vec());
     }
-    let outright = |input: &bald_args_common::Input<'_>| {
+    let outright = |(at, input): (usize, &bald_args_common::Input<'_>)| {
         use bald_args_common::InputKind::{File, Framework, Lib, NativeFile, ScriptFile};
         match &input.kind {
-            File(path) if !input.lazy => Some(bald_elf_replace_old::stable(path)),
+            File(path) if !input.lazy => Some((bald_elf_replace_old::stable(path), at)),
             File(_) | NativeFile(_) | ScriptFile(_) | Lib(_) | Framework(_) => None,
         }
     };
-    let eager: rustc_hash::FxHashSet<String> = args.common.inputs.iter().filter_map(outright).collect();
+    let eager: rustc_hash::FxHashMap<String, usize> =
+        args.common.inputs.iter().enumerate().filter_map(outright).collect();
     let attempt = |changes| Attempt {
         changes,
         gc: elf.layout.gc_sections,

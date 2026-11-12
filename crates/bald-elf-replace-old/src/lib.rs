@@ -37,14 +37,23 @@ pub fn stable(key: &str) -> String {
     }
 }
 
+/// The cache's record of the object `key` names: a cache key, or its
+/// stable form, which rustc's codegen units are told by (their names
+/// change with every session). A Rust link has tens of thousands of
+/// records to tell the stable form of: on every core.
+pub fn recorded<'a, 'l>(loaded: &'a Loaded<'l>, key: &str) -> Option<&'a bald_input_cache_format::EntryView<'l>> {
+    loaded.index.get(key.as_bytes()).or_else(|| {
+        let same = |(name, _): &(&&[u8], _)| stable(&String::from_utf8_lossy(name)) == key;
+        let entries: Vec<_> = loaded.index.iter().collect();
+        entries.par_iter().find_first(|entry| same(entry)).map(|&(_, entry)| entry)
+    })
+}
+
 /// Where the object recorded as `key` (a cache key, or its stable form)
 /// is in the link's order: its local symbols' place in the full link's
 /// symbol table, which lists each object's in turn.
 pub fn order(loaded: &Loaded<'_>, key: &str) -> Option<u64> {
-    let entry = loaded.index.get(key.as_bytes()).or_else(|| {
-        let same = |(name, _): &(&&[u8], _)| stable(&String::from_utf8_lossy(name)) == key;
-        loaded.index.iter().find(same).map(|(_, entry)| entry)
-    })?;
+    let entry = recorded(loaded, key)?;
     let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)?;
     let locals = blob.sym_slots.iter().filter(|(input, _)| input.index() < entry.first_global as usize);
     locals.map(|(_, slot)| slot.index() as u64).min()

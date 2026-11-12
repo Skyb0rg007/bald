@@ -197,13 +197,7 @@ pub fn visibility(
     keys: &bald_input_name::NameHashKeys,
     changes: &mut Visibility,
 ) {
-    let entry = loaded.index.get(key.as_bytes()).or_else(|| {
-        loaded
-            .index
-            .iter()
-            .find(|(name, _)| bald_elf_replace_old::stable(&String::from_utf8_lossy(name)) == key)
-            .map(|(_, entry)| entry)
-    });
+    let entry = bald_elf_replace_old::recorded(loaded, key);
     let mask = bald_input_types::GsymMeta::REFERENCE_VISIBILITY;
     let mut old: FxHashSet<_> = entry
         .into_iter()

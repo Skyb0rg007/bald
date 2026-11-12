@@ -50,7 +50,7 @@ pub fn unchanged(
     image: &Image<'_>,
     state: Option<&State>,
     changed: &[Changed<'_>],
-    (keys, eager): (&NameHashKeys, &FxHashSet<String>),
+    (keys, eager): (&NameHashKeys, &FxHashMap<String, usize>),
 ) -> Result<(), String> {
     let key = |name: &[u8]| (name.len() as u32, name_bytes_hash(name), name_confirm(keys, name));
     let wanted: FxHashSet<&str> = changed.iter().filter(|c| c.old.present.is_none()).map(|c| c.key.as_str()).collect();
@@ -64,6 +64,8 @@ pub fn unchanged(
         .collect();
     // The names asked for no longer, newly, or in another order.
     let mut differing: FxHashSet<Key> = FxHashSet::default();
+    // What each object that asks otherwise asked for, and asks for now, in turn.
+    let mut requests: Vec<(Vec<Key>, Vec<Key>)> = Vec::new();
     let mut dropped: FxHashSet<Key> = FxHashSet::default();
     for c in changed.iter().filter(|c| c.old.present.is_none()) {
         let asks = |(i, symbol): (usize, &bald_elf_replace_elf::Symbol)| {
@@ -94,6 +96,7 @@ pub fn unchanged(
         } else {
             differing.extend(old.union(&new));
         }
+        requests.push((was, now));
     }
     // An input the link loaded because a name it defines was asked for,
     // which no command line names outright: a thin archive's member, or an
@@ -102,7 +105,7 @@ pub fn unchanged(
     // asks for no longer had loaded may not be loaded by a full link, and
     // a weak reference to what it defines would then find nothing.
     let asked_for = |path: &[u8]| {
-        std::str::from_utf8(path).is_ok_and(|path| !path.ends_with(')') && !eager.contains(stable(path).as_str()))
+        std::str::from_utf8(path).is_ok_and(|path| !path.ends_with(')') && !eager.contains_key(stable(path).as_str()))
     };
     let drops = |entry: &bald_input_cache_format::EntryView<'_>| {
         entry.meta.iter().any(|m| m.flags & 1 << 20 != 0 && dropped.contains(&(m.len, m.h, m.c)))
@@ -115,7 +118,7 @@ pub fn unchanged(
     // command line names outright is loaded whatever asks for it.
     let held: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
     let loaded_when_asked = |object: &&bald_elf_replace_state::Object| {
-        !held.contains(object.key.as_str()) && !eager.contains(object.key.as_str())
+        !held.contains(object.key.as_str()) && !eager.contains_key(object.key.as_str())
     };
     let placed = state.iter().flat_map(|state| &state.objects).filter(loaded_when_asked);
     if placed.flat_map(|object| &object.names).any(|name| differing.contains(&key(&name.name))) {
@@ -138,8 +141,48 @@ pub fn unchanged(
         })
     };
     const ORDERED: &str = "the edit changes what it asks of an input whose place in the link orders its initializers";
+    // A link loads such an input where an object first asks for a name it
+    // defines: the inputs with initializers load in the order of the
+    // objects' first requests of each. A name asked for after another the
+    // same input defines changes nothing; one that comes first, or the
+    // first that goes, may.
     if recorded.par_iter().any(|&(_, entry)| defines(entry) && placed_in_order(entry)) {
-        return Err(ORDERED.into());
+        let asked: FxHashSet<Key> = requests.iter().flat_map(|(was, now)| was.iter().chain(now)).copied().collect();
+        let defined = |entry: &bald_input_cache_format::EntryView<'_>| -> FxHashSet<Key> {
+            let keys = entry.meta.iter().filter(|m| m.flags & 1 << 20 != 0).map(|m| (m.len, m.h, m.c));
+            keys.filter(|key| asked.contains(key)).collect()
+        };
+        let initializing: Vec<(&str, FxHashSet<Key>)> = (recorded.par_iter())
+            .filter_map(|&(name, entry)| Some((std::str::from_utf8(name).ok()?, entry, defined(entry))))
+            .filter(|(_, entry, defined)| !defined.is_empty() && placed_in_order(entry))
+            .map(|(name, _, defined)| (name, defined))
+            .collect();
+        // An archive's member is loaded when the link comes to the
+        // archive, if anything loaded by then asks for a name it defines:
+        // where an unchanged object the command line names before the
+        // archive does, the member loads then whatever the changed
+        // objects ask, in the archive's own order. It is the archive's
+        // only one with initializers: its place among the others' is as it
+        // was.
+        let archive = archive_of;
+        let alone = |name: &str| initializing.iter().filter(|(other, _)| archive(other) == archive(name)).count() == 1;
+        let settled = |name: &str| {
+            let at = archive(name).filter(|_| alone(name)).and_then(|archive| eager.get(stable(archive).as_str()));
+            at.is_some_and(|&at| asked_before(shelf, &recorded, (name, at), (&held, eager, keys)))
+        };
+        let initializing: Vec<FxHashSet<Key>> =
+            initializing.iter().filter(|(name, _)| !settled(name)).map(|(_, defined)| defined.clone()).collect();
+        let loads = |list: &[Key]| {
+            let mut order: Vec<usize> = Vec::new();
+            for key in list {
+                let first = (0..initializing.len()).filter(|&input| initializing[input].contains(key));
+                order.extend(first.filter(|input| !order.contains(input)).collect::<Vec<_>>());
+            }
+            order
+        };
+        if requests.iter().any(|(was, now)| loads(was) != loads(now)) {
+            return Err(ORDERED.into());
+        }
     }
     // An object between `--start-lib` and `--end-lib` has no record: it is
     // read for what it defines, and whether it has such a section.
@@ -191,4 +234,54 @@ pub fn unchanged(
         }
     }
     Ok(())
+}
+
+/// The archive of a member's cache key, `archive(member)`.
+fn archive_of(name: &str) -> Option<&str> {
+    name.strip_suffix(')').and_then(|name| name.rsplit_once('(')).map(|(archive, _)| archive)
+}
+
+/// Whether an unchanged object the command line names outright before
+/// place `at`, where the archive of the member recorded as `member` is,
+/// asks (and not weakly) for a name the member defines: `held` holds the
+/// changed objects' keys, and `eager` each such object's place.
+fn asked_before(
+    shelf: &Shelf<'_, '_, '_>,
+    recorded: &[(&&[u8], &bald_input_cache_format::EntryView<'_>)],
+    (member, at): (&str, usize),
+    (held, eager, keys): (&FxHashSet<&str>, &FxHashMap<String, usize>, &NameHashKeys),
+) -> bool {
+    let key = |name: &[u8]| (name.len() as u32, name_bytes_hash(name), name_confirm(keys, name));
+    let Some((_, definer)) = recorded.iter().find(|(name, _)| ***name == *member.as_bytes()) else {
+        return false;
+    };
+    let defined: FxHashSet<Key> =
+        definer.meta.iter().filter(|m| m.flags & 1 << 20 != 0).map(|m| (m.len, m.h, m.c)).collect();
+    let before = |path: &str| {
+        let stable = stable(path);
+        !path.ends_with(')')
+            && eager.get(stable.as_str()).is_some_and(|&place| place < at)
+            && !held.contains(stable.as_str())
+    };
+    let candidates =
+        recorded.iter().filter(|(_, entry)| entry.meta.iter().any(|m| defined.contains(&(m.len, m.h, m.c))));
+    let mut paths = candidates.filter_map(|(name, _)| std::str::from_utf8(name).ok()).filter(|path| before(path));
+    // Its symbols say which requests are not weak, which its record does not.
+    // An input rustc renamed is where it is now.
+    let renames = shelf.others.changes.cache.rename.iter().flat_map(|rename| &rename.renamed);
+    let renamed: FxHashMap<&str, &str> = renames.map(|(cached, now)| (cached.as_str(), now.as_str())).collect();
+    paths.any(|path| {
+        let (_, data) = shelf.others.mapped(renamed.get(path).copied().unwrap_or(path));
+        let Some((symtab, strtab, first)) = data.and_then(bald_elf_replace_elf::symbol_tables) else {
+            return false;
+        };
+        (first..symtab.len() / bald_elf_replace_elf::SYMBOL_SIZE).any(|i| {
+            let symbol = bald_elf_replace_elf::Symbol::read(symtab, i * bald_elf_replace_elf::SYMBOL_SIZE);
+            let strong =
+                symbol.filter(|s| s.shndx == u32::from(SHN_UNDEF) && s.binding() == bald_elf_types::STB_GLOBAL);
+            strong
+                .and_then(|s| bald_elf_replace_elf::string(strtab, s.name))
+                .is_some_and(|name| defined.contains(&key(name)))
+        })
+    })
 }

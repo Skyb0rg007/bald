@@ -261,22 +261,39 @@ pub fn collect(
     if owners.iter().all(|(&id, owner)| live[slot(id, owner)]) {
         return Ok(());
     }
-    for (index, file) in files.iter().enumerate() {
-        if file.alloc_rela_count == 0 || !resolution.file_globals[index].iter().any(|id| owners.contains_key(id)) {
-            continue;
-        }
-        for (section, header) in file.sections.iter().enumerate() {
-            if header.sh_flags & SHF_ALLOC == 0 || discarded[index].as_ref().is_some_and(|mask| mask[section]) {
-                continue;
-            }
-            for relocation in file.relas_for(section)? {
-                if let Some(local) = (relocation.sym() as usize).checked_sub(file.first_global)
-                    && let Some(&id) = resolution.file_globals[index].get(local)
-                    && let Some(owner) = owners.get(&id)
+    // References from live allocated sections, found per file in parallel;
+    // the first failing file in link order reports, as a serial walk would.
+    let referenced: Vec<Result<Vec<usize>>> = {
+        use rayon::prelude::*;
+        let resolution = &*resolution;
+        (files.par_iter().enumerate())
+            .map(|(index, file)| {
+                let mut slots = Vec::new();
+                if file.alloc_rela_count == 0
+                    || !resolution.file_globals[index].iter().any(|id| owners.contains_key(id))
                 {
-                    live[slot(id, owner)] = true;
+                    return Ok(slots);
                 }
-            }
+                for (section, header) in file.sections.iter().enumerate() {
+                    if header.sh_flags & SHF_ALLOC == 0 || discarded[index].as_ref().is_some_and(|mask| mask[section]) {
+                        continue;
+                    }
+                    for relocation in file.relas_for(section)? {
+                        if let Some(local) = (relocation.sym() as usize).checked_sub(file.first_global)
+                            && let Some(&id) = resolution.file_globals[index].get(local)
+                            && let Some(owner) = owners.get(&id)
+                        {
+                            slots.push(slot(id, owner));
+                        }
+                    }
+                }
+                Ok(slots)
+            })
+            .collect()
+    };
+    for slots in referenced {
+        for slot in slots? {
+            live[slot] = true;
         }
     }
     for (id, _) in owners.iter().filter(|(id, owner)| !live[slot(**id, owner)]) {

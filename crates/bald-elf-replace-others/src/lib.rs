@@ -128,6 +128,10 @@ impl<'link> Others<'_, '_, 'link> {
         let may = |path: &&String| defines_none(path, machine, defines) != Some(true);
         Ok(paths.par_iter().filter(may).map(|path| mapped(context, path)).collect())
     }
+    /// The input at `path`, mapped.
+    pub fn mapped(&self, path: &str) -> Mapped<'link> {
+        mapped(self.context, path)
+    }
     /// Script definitions are conditional bindings, not object-owned pins.
     pub fn script_names(&self) -> Result<FxHashSet<Vec<u8>>, String> {
         let mut names = FxHashSet::default();
