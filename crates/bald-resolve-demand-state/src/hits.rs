@@ -1,12 +1,15 @@
 //! Each input's demand matches, kept while the interest set they matched is unchanged.
 use std::sync::{Arc, OnceLock};
 
+/// One input's scan key (plugin mode, contents identity) and its matches.
+type Slot<T> = ((bool, usize), Arc<Vec<T>>);
+
 /// Per-input matches by input index. A restarted scan (backward archive
 /// loads move inputs' chronological positions) merges these again instead
 /// of rescanning every input's symbols. Replace it whenever the interest
 /// names or renames change.
 pub struct HitCache<T> {
-    inputs: OnceLock<Vec<OnceLock<((bool, usize), Arc<Vec<T>>)>>>,
+    inputs: OnceLock<Vec<OnceLock<Slot<T>>>>,
 }
 impl<T> Default for HitCache<T> {
     fn default() -> Self {

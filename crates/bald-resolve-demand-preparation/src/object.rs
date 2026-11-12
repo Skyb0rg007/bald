@@ -6,11 +6,14 @@ use bald_resolve_demand_state::catalog::Names;
 use bald_resolve_extract_types::demand::Kind as DemandKind;
 use rustc_hash::FxHashMap;
 
+/// Wrapped names' (hash, length) identities, from the reference to its target.
+pub type Renames = FxHashMap<(u64, usize), (u64, usize)>;
+
 /// Scan `object`'s globals against `names`, recording each match's kind.
 pub fn scan_object(
     name_hash_keys: &NameHashKeys,
     object: &ObjectFile<'_>,
-    (names, renames): (&Names, &FxHashMap<(u64, usize), (u64, usize)>),
+    (names, renames): (&Names, &Renames),
     hits: &mut Vec<(usize, DemandKind)>,
 ) {
     let first_global = object.first_global.min(object.symbols.len());
