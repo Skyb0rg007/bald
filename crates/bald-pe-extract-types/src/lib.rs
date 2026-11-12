@@ -6,6 +6,7 @@ use rayon::prelude::*;
 use std::borrow::Cow;
 use std::sync::Arc;
 
+pub mod auto_import;
 pub mod names;
 use names::ArchiveNames;
 
@@ -18,6 +19,7 @@ pub struct ExportRoots<'a> {
     /// The lld-link driver, rather than a GNU-style (MinGW) one.
     pub msvc: bool,
     pub gnu: bool,
+    pub auto_import: bool,
     /// lld-link's MinGW mode: `@N` alone decorates no name.
     pub mingw: bool,
     pub fixup: bool,
@@ -124,6 +126,8 @@ pub struct ExtractionCache<'a> {
     pub eager_imports: Vec<coff_archive::ShortImport>,
     /// LLD optional roots run after export and alternate-name closure.
     pub optional_roots: Vec<Vec<u8>>,
+    /// Optional requests activated while undefined are GC roots after selection.
+    pub optional_gc_roots: std::collections::BTreeSet<Vec<u8>>,
     /// Committed before codegen: later generated definitions cannot unload them.
     pub retained_native_members: Vec<((usize, u64), ParsedCoff<'a>)>,
     pub names: ArchiveNames<'a>,
@@ -157,6 +161,7 @@ impl<'a> ExtractionCache<'a> {
             same_bytes: self.same_bytes.clone(),
             eager_imports: self.eager_imports.clone(),
             optional_roots: self.optional_roots.clone(),
+            optional_gc_roots: std::mem::take(&mut self.optional_gc_roots),
             retained_native_members: std::mem::take(&mut self.retained_native_members),
             rewrite_member: self.rewrite_member,
             ..Self::default()

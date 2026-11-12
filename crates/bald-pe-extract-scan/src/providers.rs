@@ -7,6 +7,7 @@ use std::{cell::RefCell, path::PathBuf, sync::Arc};
 type Member = (usize, u64);
 pub struct Providers {
     candidates: FxHashMap<usize, Vec<Member>>,
+    auto_imports: Vec<Option<usize>>,
     // Scan events retain the existing eight bytes per referenced name.
     references: RefCell<Vec<u64>>,
     ranks: Vec<usize>,
@@ -58,6 +59,7 @@ impl Providers {
         }
         let this = Self {
             candidates,
+            auto_imports: Vec::new(),
             references: RefCell::new(vec![u64::MAX; names.symbol_count()]),
             ranks,
             group_ends,
@@ -67,6 +69,14 @@ impl Providers {
             this.references(symbols, slot);
         }
         Ok(this)
+    }
+    pub fn auto_imports(&mut self, aliases: FxHashMap<usize, usize>) {
+        for (public, slot) in aliases {
+            if self.auto_imports.len() <= public {
+                self.auto_imports.resize(public + 1, None);
+            }
+            self.auto_imports[public] = Some(slot);
+        }
     }
     pub fn references(&self, symbols: &ArchiveSymbols, slot: usize) {
         self.references_at(symbols, slot, self.event(slot));
@@ -124,13 +134,21 @@ impl Providers {
         (if arrival == 0 { self.event(slot) } else { self.events.borrow()[arrival as usize - 1] }, arrival)
     }
     pub fn resolve(&self, id: usize, fallback: &[Option<Member>]) -> Option<Member> {
-        let first = fallback.get(id).copied().flatten();
+        let direct = self.resolve_provider(id, id, fallback);
+        let Some(indirect) = self.auto_imports.get(id).copied().flatten() else { return direct };
+        direct
+            .into_iter()
+            .chain(self.resolve_provider(id, indirect, fallback))
+            .min_by_key(|&member| (self.arrival(id, member.0), member))
+    }
+    fn resolve_provider(&self, id: usize, provider: usize, fallback: &[Option<Member>]) -> Option<Member> {
+        let first = fallback.get(provider).copied().flatten();
         if first.is_some_and(|member| self.arrival(id, member.0) == self.event(member.0)) {
             return first;
         }
         first
             .into_iter()
-            .chain(self.candidates.get(&id).into_iter().flatten().copied())
+            .chain(self.candidates.get(&provider).into_iter().flatten().copied())
             .filter_map(|member| {
                 let event = self.arrival(id, member.0);
                 (event != u64::MAX).then_some((event, member))
@@ -193,6 +211,34 @@ mod tests {
         assert_eq!(providers.arrival(backward, 1), (1 << 32) + 4, "a rescan follows every first-scan group input");
         assert!(providers.arrival(initial, 4) < providers.arrival(backward, 1));
     }
+    #[test]
+    fn auto_import_and_native_providers_compete_at_their_scan_positions() {
+        let mut names = ArchiveNames::default();
+        let public = names.intern(b"value");
+        let indirect = names.intern(b"__imp_value");
+        let read = [Arc::new(ArchiveSymbols { undefined: vec![public], ..Default::default() })];
+        for (inputs, reference, native, import, expected) in [
+            (["main.o", "import.a", "native.a"], 0, 2, 1, 1),
+            (["native.a", "main.o", "import.a"], 1, 0, 2, 2),
+            (["main.o", "native.a", "import.a"], 0, 1, 2, 1),
+        ] {
+            let paths: Vec<PathBuf> = inputs.into_iter().map(Into::into).collect();
+            let fallback = [Some((native, 42)), Some((import, 84))];
+            let mut providers = Providers::new(
+                &paths,
+                &FxHashMap::default(),
+                &FxHashMap::default(),
+                &names,
+                &read,
+                &[reference],
+                &fallback,
+            )
+            .unwrap();
+            providers.auto_imports([(public, indirect)].into_iter().collect());
+            assert_eq!(providers.resolve(public, &fallback).unwrap().0, expected, "{paths:?}");
+        }
+    }
+
     #[test]
     fn a_repeated_archive_joins_only_its_later_group_occurrence() {
         let paths: Vec<PathBuf> = ["p.a", "user.o", "p.a"].into_iter().map(Into::into).collect();

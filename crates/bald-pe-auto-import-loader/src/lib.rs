@@ -17,6 +17,13 @@ impl<'a> Plan<'a> {
         self.entries.push((name, section, offset));
     }
 
+    /// Singleton IAT slots outside the IAT directory are loader-written.
+    pub fn writable_sections(&self, prepared: &mut Prepared<'_>) {
+        for &(_, section, _) in &self.entries {
+            prepared.outsecs[section.index()].chars |= 0x8000_0000;
+        }
+    }
+
     pub fn used(&self) -> bool {
         !self.entries.is_empty()
     }

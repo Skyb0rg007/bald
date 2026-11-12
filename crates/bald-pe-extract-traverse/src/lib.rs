@@ -34,6 +34,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         gnu_export_slots,
         eager_imports,
         optional_roots,
+        optional_gc_roots,
         retained_native_members,
         object_slots,
         definers: ar_index,
@@ -113,8 +114,8 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     // alternate targets. A pulled target can bring in more directives, and
     // aliases can chain, so alternate roots themselves form an outer fixpoint.
     let mut alternate_roots = export_roots::Ordered::default();
-    let mut pending_optional =
-        (!optional_roots.is_empty()).then(|| optional_roots.iter().map(|name| names.intern(name)).collect::<Vec<_>>());
+    let mut pending_optional = (!optional_roots.is_empty())
+        .then(|| optional_roots.iter().map(|name| (names.intern(name), name)).collect::<Vec<_>>());
     let mut export_scanned = 0;
     let mut decorated_roots = export_roots::Ordered::default();
     // The archive index is untrusted metadata: a corrupt index can claim that
@@ -127,7 +128,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     let mut previous_state: Option<archive_extract::IdState> = None;
     let keep_out: rustc_hash::FxHashSet<usize> =
         (weak_defined.iter().copied()).chain(import_ids.iter().flat_map(|&(public, slot)| [public, slot])).collect();
-    let gnu = exports
+    let mut gnu = exports
         .gnu
         .then(|| {
             gnu::Providers::new(
@@ -141,7 +142,10 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
             )
         })
         .transpose()?;
-    if let Some(gnu) = &gnu {
+    if let Some(gnu) = &mut gnu {
+        if exports.auto_import {
+            gnu.auto_imports(bald_pe_extract_types::auto_import::aliases(names));
+        }
         gnu.restore_events(gnu_member_events);
         for (index, (loc, object)) in retained_native_members.iter().enumerate() {
             let arrival = gnu.key(loc.0, object.origin.load_order()).0;
@@ -518,7 +522,10 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         }
         if !added {
             if let Some(optional) = pending_optional.take() {
-                for id in optional {
+                for (id, name) in optional {
+                    if !live_state.is_defined(id) {
+                        optional_gc_roots.insert(name.clone());
+                    }
                     alternate_roots.insert(id);
                 }
             } else {

@@ -1,4 +1,5 @@
 mod characteristics;
+mod delay_imports;
 use bald_coff::CoffObject;
 use bald_coff_types::{
     IMAGE_SCN_CNT_CODE, IMAGE_SCN_CNT_INITIALIZED_DATA, IMAGE_SCN_CNT_UNINITIALIZED_DATA, IMAGE_SCN_LNK_COMDAT,
@@ -68,6 +69,7 @@ pub fn discover<'a>(
     DiscoveryOptions { gnu_ld, guard_cf, lld_link, mingw_names, .. }: DiscoveryOptions,
 ) -> Discovered<'a> {
     let split = lld_link || mingw_names;
+    let delay_members = if gnu_ld { delay_imports::members(objects) } else { Vec::new() };
     // GNU pe.em excludes archive import trampolines if all references use
     // their IAT slots. Index relocation demand once, only for that emulation.
     let demanded: FxHashSet<&[u8]> = if gnu_ld && objects.first().is_some_and(|o| o.header.machine == 0x14c) {
@@ -89,6 +91,7 @@ pub fn discover<'a>(
         .par_iter()
         .enumerate()
         .map(|(oi, o)| {
+            let delay_import = delay_members.get(oi).copied().unwrap_or(false);
             let mut outsecs: Vec<OutSec> = Vec::new();
             let mut out_index: FxHashMap<&'a [u8], OutputSectionId> = FxHashMap::default();
             // Ordinary objects need one name lookup. Only permission variants
@@ -122,7 +125,10 @@ pub fn discover<'a>(
                 // Traditional import members repeat these exact-width names.
                 // Their canonical name and complete sort key are already known.
                 let (cn, mut key) = if name.len() == 8 && name.starts_with(b".idata$") {
-                    (b".idata".as_slice(), u64::from_be_bytes(name.try_into().unwrap()))
+                    (
+                        if delay_import { b".didata".as_slice() } else { b".idata".as_slice() },
+                        u64::from_be_bytes(name.try_into().unwrap()),
+                    )
                 } else if mingw_names {
                     let end = name
                         .iter()
