@@ -354,6 +354,9 @@ impl Visibility {
         changed: &[Changed<'_>],
         shelf: &Shelf<'_, '_, '_>,
     ) {
+        if referred.is_empty() {
+            return;
+        }
         // Only a hidden view stands in for a hidden one.
         let internal: FxHashSet<_> =
             (self.dropped.iter().filter(|d| d.3 == 1)).map(|&(h, c, len, _)| (h, c, len)).collect();
