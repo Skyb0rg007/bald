@@ -406,7 +406,29 @@ pub fn changed_objects<'a>(
     let mut verified = Vec::new();
     let records: FxHashMap<&str, &bald_elf_replace_state::Object> =
         (state.iter().flat_map(|s| &s.objects)).map(|o| (o.key.as_str(), o)).collect();
-    let hash = bald_input_fingerprint::probe_hash;
+    // All rebuilt archives share the same cache index. Recover renamed member
+    // keys in one pass, rather than rescanning every path for each archive.
+    let keys = std::cell::OnceCell::new();
+    // A Rust build rebuilds every library that depends on the one edited,
+    // each of one or two members: gigabytes to hash to find the few that
+    // changed, on every core and not a library at a time.
+    let rebuilt: Vec<&[u8]> = (changes.files.iter().filter(|input| input.data.starts_with(b"!<arch>\n")))
+        .flat_map(|input| {
+            let (keys, records) = (keys.get_or_init(|| AllRecordedKeys::new(loaded)), &records);
+            let told = move |name: &str| {
+                let now = format!("{}({name})", input.cache_path);
+                records.contains_key(stable(&now).as_str()) || keys.get(&now).is_some()
+            };
+            let members = regular_members(input.data).unwrap_or_default();
+            members.into_iter().filter(move |&(name, _)| told(name)).map(|(_, member)| member)
+        })
+        .collect();
+    let extent = |bytes: &[u8]| (bytes.as_ptr() as usize, bytes.len());
+    let digests: FxHashMap<(usize, usize), u64> =
+        rebuilt.par_iter().map(|member| (extent(member), bald_input_fingerprint::probe_hash(member))).collect();
+    let hash = |bytes: &[u8]| {
+        digests.get(&extent(bytes)).copied().unwrap_or_else(|| bald_input_fingerprint::probe_hash(bytes))
+    };
     // A codegen unit rustc stopped making defines nothing now; one it
     // started making is a new object.
     let (added, units_removed) = match &changes.churn {
@@ -421,9 +443,6 @@ pub fn changed_objects<'a>(
         };
         found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old, image)? });
     }
-    // All rebuilt archives share the same cache index. Recover renamed member
-    // keys in one pass, rather than rescanning every path for each archive.
-    let keys = std::cell::OnceCell::new();
     for input in &changes.files {
         let bytes: &'a [u8] = input.data;
         if !bytes.starts_with(b"!<arch>\n") {

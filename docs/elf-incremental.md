@@ -685,3 +685,26 @@ data) reads every input's table.
 The state a patch leaves (`<cache>.elf-replace`) names the re-placed objects'
 current placements and the moved tables' locations. It names its cache
 generation and the output identity it describes.
+
+## Edits too large to patch
+
+A patch is worth making while the edit is small beside the program. Laying
+a megabyte of objects out again takes some thirty times as long as a full
+link takes to write a megabyte of the image, so an edit that rebuilds more
+than a thirty-second of the image's size in objects (and more than 16 MiB)
+links in full, as does one that reaches more than 2,048 objects. A debug
+build of a Rust program whose generic library changes is the common case:
+one line rebuilds most of the program's code.
+
+Finding that out is not free: the patch has read and hashed the rebuilt
+archives by then, and one that runs out of room in a patch segment has
+planned the whole layout. So an attempt that fails for the edit's size is
+noted beside the cache (`<cache>.elf-declined`), with how many files had
+changed. After two in a row, a relink with as many changed files or more
+links in full at once, and only every eighth tries a patch again. A patch
+that is made clears the note.
+
+Where many objects are laid out again, what one keeps for another's use is
+worked out once per object asked for more, not once per round for all of
+them, and the places the layout has taken are looked up in an ordered map:
+with 340 objects the plan took 13.6 seconds before and takes 3.2 now.
