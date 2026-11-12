@@ -70,16 +70,14 @@ impl Providers {
         }
         Ok(this)
     }
-    pub fn auto_imports(&mut self, aliases: FxHashMap<usize, usize>, fallback: &[Option<Member>]) {
+    pub fn auto_imports(&mut self, mut aliases: FxHashMap<usize, usize>, fallback: &[Option<Member>]) {
         // A code-import member defines both spellings. Only distinct IAT
         // providers need the chronological alternative to a public provider.
-        self.auto_imports = aliases
-            .into_iter()
-            .filter(|&(public, indirect)| {
-                let direct = fallback.get(public).copied().flatten();
-                direct.is_none() || direct != fallback.get(indirect).copied().flatten()
-            })
-            .collect();
+        aliases.retain(|&public, indirect| {
+            let direct = fallback.get(public).copied().flatten();
+            direct.is_none() || direct != fallback.get(*indirect).copied().flatten()
+        });
+        self.auto_imports = aliases;
     }
     pub fn references(&self, symbols: &ArchiveSymbols, slot: usize) {
         self.references_at(symbols, slot, self.event(slot));

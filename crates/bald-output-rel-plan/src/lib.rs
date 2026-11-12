@@ -55,6 +55,26 @@ pub fn plan<'link>(
     ),
     reuse: Option<&bald_relink_reuse::Session>,
 ) -> Result<RelPlan> {
+    let settings = (options, alignment_padding, deletions);
+    if options.lld {
+        plan_for::<true>(storage, files, resolution, bin, script_symbols, settings, reuse)
+    } else {
+        plan_for::<false>(storage, files, resolution, bin, script_symbols, settings, reuse)
+    }
+}
+fn plan_for<'link, const LLD: bool>(
+    storage: &'link LinkStorage,
+    files: &[FileRef<'link>],
+    resolution: &Resolution<'link>,
+    bin: &Bin<'link>,
+    script_symbols: Option<ScriptSymbols<'_>>,
+    (options, alignment_padding, deletions): (
+        SymbolOptions<'_>,
+        &[bald_elf_partial_align::Padding],
+        &bald_layout_placement::Deletions,
+    ),
+    reuse: Option<&bald_relink_reuse::Session>,
+) -> Result<RelPlan> {
     let outsecs = &bin.outsecs.secs;
     let placements = &bin.placements;
     bald_output_rel_policy::validate(files, bin, deletions)?;
@@ -175,7 +195,7 @@ pub fn plan<'link>(
                 }
             }
         }
-        let mut file_name_needed = !options.lld
+        let mut file_name_needed = !LLD
             && !options.discard_locals
             && !obj.symbols.iter().take(obj.first_global).any(|sym| sym.sym_type() == STT_FILE);
         let mut map = vec![0u32; obj.first_global];
@@ -187,7 +207,7 @@ pub fn plan<'link>(
             if ty == STT_SECTION || sym.is_undef() {
                 continue; // section refs remap via section_sym at reloc rewrite
             }
-            if options.lld && bald_output_rel_metadata::merge_temporary(obj, i) {
+            if LLD && bald_output_rel_metadata::merge_temporary(obj, i) {
                 if referenced.is_none() {
                     referenced = Some(bald_output_rel_metadata::referenced_locals(obj, placements[fi])?);
                 }
@@ -207,8 +227,7 @@ pub fn plan<'link>(
                 continue;
             }
             if !in_group
-                && (options.discard_locals
-                    || (options.discard_temps && assembler_local(obj.sym_name_tail(sym), options.lld)))
+                && (options.discard_locals || (options.discard_temps && assembler_local(obj.sym_name_tail(sym), LLD)))
                 && bald_output_rel_metadata::unreferenced(referenced.as_deref(), i)
             {
                 continue;
@@ -223,7 +242,7 @@ pub fn plan<'link>(
                     format!("{}: local symbol {i} references missing input section {}", obj.name, input_section.index())
                 })?;
                 let (output_index, offset) = if p.out_sec == DROPPED {
-                    if options.lld || !matches!(obj.e_machine, EM_RISCV | EM_LOONGARCH) {
+                    if LLD || !matches!(obj.e_machine, EM_RISCV | EM_LOONGARCH) {
                         continue;
                     }
                     // Only elected duplicates have a surviving twin. GC of
@@ -300,7 +319,7 @@ pub fn plan<'link>(
     }
     let mut first_global = symbol_index(syms.len())?;
     let mut global_map = Vec::with_capacity(resolution.globals.len());
-    if options.lld {
+    if LLD {
         global_map.resize(resolution.globals.len(), 0);
     }
     let tls_bytes = if bin.tls_common_sec.is_some() {
@@ -328,7 +347,7 @@ pub fn plan<'link>(
     let common_offsets: FxHashMap<_, _> = bin.common_offsets.iter().copied().collect();
     let large_commons = bald_layout_common_storage::large::ids(files, resolution);
     let omitted = bald_output_rel_metadata::omitted_globals(files, resolution, bin)?;
-    let needed = if options.lld && options.gc_sections {
+    let needed = if LLD && options.gc_sections {
         bald_output_rel_metadata::needed_globals(files, resolution, bin, deletions)?
     } else {
         Vec::new()
@@ -344,7 +363,7 @@ pub fn plan<'link>(
     let mut object_references = vec![false; resolution.globals.len()];
     // Command-line -u roots select members but do not strengthen weak ELF declarations.
     let mut input_bindings = Vec::new();
-    if !options.lld
+    if !LLD
         && resolution.globals.iter().any(|global| {
             global.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
                 && matches!(
@@ -371,7 +390,7 @@ pub fn plan<'link>(
     // have been assigned in parallel, so they are not an output ordering.
     // Reuse the existing input scan and the not-yet-assigned output map.
     let mut input_order = Vec::new();
-    if options.lld {
+    if LLD {
         input_order.reserve(resolution.globals.len());
         for (fi, obj) in files.iter().enumerate() {
             for (si, symbol) in obj.symbols.iter().enumerate().skip(obj.first_global) {
@@ -388,31 +407,33 @@ pub fn plan<'link>(
                 }
             }
         }
-        input_order.extend((0..resolution.globals.len()).filter(|&index| global_map[index] == 0));
+        if input_order.len() != resolution.globals.len() {
+            input_order.extend((0..resolution.globals.len()).filter(|&index| global_map[index] == 0));
+        }
     }
     let mut script_locals = false;
+    let count = if LLD { input_order.len() } else { resolution.globals.len() };
     #[expect(
         clippy::needless_range_loop,
         reason = "GNU uses the index directly without allocating LLD's input-order vector"
     )]
-    for position in 0..resolution.globals.len() {
-        let index = if options.lld { input_order[position] } else { position };
+    for position in 0..count {
+        let index = if LLD { input_order[position] } else { position };
         let g = &resolution.globals[index];
-        if options.lld {
-            global_map[index] = 0;
-        }
-        if !options.lld
+        if !LLD
             && g.lost_copy == bald_resolve_types::LostCopy::Strong
             && !matches!(g.def, Definition::Section(_) | Definition::Absolute { .. })
             && g.strong_ref.is_none()
             || retained.get(index) == Some(&false)
             || omitted[index]
                 && !(g.lost_copy != bald_resolve_types::LostCopy::None
-                    && (options.lld || g.lost_copy == bald_resolve_types::LostCopy::Weak))
-            || (options.lld && !object_references[index] || needed.get(index) == Some(&false))
+                    && (LLD || g.lost_copy == bald_resolve_types::LostCopy::Weak))
+            || (LLD && !object_references[index] || needed.get(index) == Some(&false))
                 && matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
         {
-            if !options.lld {
+            if LLD {
+                global_map[index] = 0;
+            } else {
                 global_map.push(0);
             }
             continue;
@@ -430,7 +451,9 @@ pub fn plan<'link>(
         };
         let (st_info, st_other, shndx, value, size) = match g.def {
             Definition::DiscardedCommon { .. } => {
-                if !options.lld {
+                if LLD {
+                    global_map[index] = 0;
+                } else {
                     global_map.push(0);
                 }
                 continue;
@@ -465,8 +488,10 @@ pub fn plan<'link>(
                         })?;
                     if p.out_sec == DROPPED {
                         // GC removes the definition, including its debug references.
-                        if options.lld || options.gc_sections {
-                            if !options.lld {
+                        if LLD || options.gc_sections {
+                            if LLD {
+                                global_map[index] = 0;
+                            } else {
                                 global_map.push(0);
                             }
                             continue;
@@ -579,7 +604,7 @@ pub fn plan<'link>(
             (st_info, size)
         };
         let output_index = symbol_index(syms.len())?;
-        if options.lld {
+        if LLD {
             global_map[index] = output_index;
         } else {
             global_map.push(output_index);
@@ -801,8 +826,8 @@ pub fn plan<'link>(
                     && obj
                         .sym_real_section(si)
                         .is_some_and(|section| placements[fi][section.index()].out_sec == DROPPED);
-                let discarded_alloc = !options.lld && discarded_local && input_section.sh_flags & SHF_ALLOC != 0;
-                if !options.lld
+                let discarded_alloc = !LLD && discarded_local && input_section.sh_flags & SHF_ALLOC != 0;
+                if !LLD
                     && discarded_local
                     && !bald_output_apply_routing::discarded::gnu_ignored(obj.section_name(input_section))
                 {
@@ -842,7 +867,7 @@ pub fn plan<'link>(
                             // ordinary discarded sections cannot borrow a same-name target.
                             let twin = obj.sections[teff.index()].sh_flags & SHF_GROUP != 0
                                 || obj.section_name(&obj.sections[teff.index()]).starts_with(b".gnu.linkonce.");
-                            match (!holder_alloc && !options.lld && twin)
+                            match (!holder_alloc && !LLD && twin)
                                 .then(|| survivors.find(files, placements, fi, teff))
                                 .flatten()
                             {
@@ -899,12 +924,12 @@ pub fn plan<'link>(
                     let name = obj.section_name(input_section);
                     let value = u64::from(
                         matches!(name, b".debug_ranges" | b".zdebug_ranges")
-                            || options.lld && matches!(name, b".debug_loc" | b".zdebug_loc"),
+                            || LLD && matches!(name, b".debug_loc" | b".zdebug_loc"),
                     );
                     tombstones.push((p.out_sec.output_index(), r_offset, rela.rtype(), value));
                 }
                 let rela = Rela { r_addend: mapped_addend, ..rela };
-                let (source, rewritten_target) = if options.lld && target.is_none() {
+                let (source, rewritten_target) = if LLD && target.is_none() {
                     let section_symbol = sym.sym_type() == STT_SECTION;
                     (Rela { r_info: if section_symbol { 0 } else { u64::from(rela.rtype()) }, ..rela }, Some((0, 0)))
                 } else {

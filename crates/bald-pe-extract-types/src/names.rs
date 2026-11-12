@@ -38,10 +38,11 @@ type Shard<'a> = hashbrown::HashTable<ArchiveName<'a>>;
 pub struct ArchiveNames<'a> {
     pub(crate) shards: Vec<Shard<'a>>,
     count: usize,
+    import_names: Vec<(usize, Cow<'a, [u8]>)>,
 }
 impl Default for ArchiveNames<'_> {
     fn default() -> Self {
-        Self { shards: (0..SHARDS).map(|_| Shard::new()).collect(), count: 0 }
+        Self { shards: (0..SHARDS).map(|_| Shard::new()).collect(), count: 0, import_names: Vec::new() }
     }
 }
 
@@ -62,6 +63,11 @@ impl<'a> ArchiveNames<'a> {
     /// Every interned name with its ID, in no particular order.
     pub fn iter(&self) -> impl Iterator<Item = (usize, &[u8])> {
         self.shards.iter().flat_map(|shard| shard.iter().map(|entry| (entry.id, &*entry.name)))
+    }
+    /// Import slot spellings, recorded only when a new name is inserted.
+    /// GNU's auto-import planner need not revisit every ordinary symbol.
+    pub fn import_names(&self) -> impl ExactSizeIterator<Item = (usize, &[u8])> {
+        self.import_names.iter().map(|(id, name)| (*id, &**name))
     }
     pub fn lookup(&self, name: &[u8]) -> Option<usize> {
         self.lookup_hashed(name, Self::hash(name))
@@ -91,6 +97,9 @@ impl<'a> ArchiveNames<'a> {
         }
         let id = self.count;
         self.count += 1;
+        if name.starts_with(b"__imp_") {
+            self.import_names.push((id, name.clone()));
+        }
         self.shards[shard(hash)].insert_unique(hash, ArchiveName { hash, name, id }, |e| e.hash);
         id
     }
@@ -166,6 +175,7 @@ impl<'a> ArchiveNames<'a> {
             })
             .collect();
         let ids = (0..names.len()).map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
+        let import_names = std::sync::Mutex::new(Vec::new());
         self.shards.par_iter_mut().zip(resolved).for_each(|(table, resolved)| {
             for (position, id) in resolved {
                 let at = position as usize;
@@ -175,6 +185,12 @@ impl<'a> ArchiveNames<'a> {
                         let entry =
                             table.find_mut(hashes[at], |e| e.id == id).expect("a pending name stays in its shard");
                         entry.id = final_id;
+                        if entry.name.starts_with(b"__imp_") {
+                            import_names
+                                .lock()
+                                .expect("import names are only collected")
+                                .push((final_id, entry.name.clone()));
+                        }
                     }
                     final_id
                 } else {
@@ -183,6 +199,9 @@ impl<'a> ArchiveNames<'a> {
                 ids[at].store(id, Ordering::Relaxed);
             }
         });
+        let mut import_names = import_names.into_inner().expect("import names are only collected");
+        import_names.sort_unstable_by_key(|&(id, _)| id);
+        self.import_names.extend(import_names);
         self.count += first.iter().filter(|&&new| new).count();
         ids.into_iter().map(AtomicUsize::into_inner).collect()
     }
@@ -191,6 +210,36 @@ impl<'a> ArchiveNames<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serial_and_parallel_batches_cache_import_names_once_with_final_ids() {
+        let mut names = ArchiveNames::default();
+        let seeded = names.intern(b"__imp_seeded");
+        assert_eq!(names.intern(b"__imp_seeded"), seeded);
+        let batch = (0..20_000)
+            .map(|i| {
+                Cow::Owned(if i % 997 == 0 {
+                    b"__imp_later".to_vec()
+                } else if i % 991 == 0 {
+                    b"__imp_seeded".to_vec()
+                } else {
+                    format!("ordinary{i}").into_bytes()
+                })
+            })
+            .collect();
+        names.intern_all(batch);
+        let slots = names.import_names().map(|(id, name)| (id, name.to_vec())).collect::<Vec<_>>();
+        assert_eq!(slots.len(), 2);
+        for (id, name) in &slots {
+            assert_eq!(names.lookup(name), Some(*id));
+            assert_eq!(id & PENDING, 0, "a pending batch ID cannot escape");
+        }
+        let aliases = crate::auto_import::aliases(&mut names);
+        for (slot, name) in slots {
+            let public = names.lookup(&name[6..]).expect("bare names are interned before lazy references");
+            assert_eq!(aliases.get(&public), Some(&slot));
+        }
+    }
 
     #[test]
     fn batches_assign_serial_ids() {

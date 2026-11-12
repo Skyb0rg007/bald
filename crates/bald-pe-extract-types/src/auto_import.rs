@@ -5,9 +5,9 @@ use rustc_hash::FxHashMap;
 pub fn aliases(names: &mut ArchiveNames<'_>) -> FxHashMap<usize, usize> {
     // Intern bare spellings up front, including names first referenced by
     // a lazy member, so selecting members needs no additional symbol scans.
-    let mut aliases = FxHashMap::default();
+    let mut aliases = FxHashMap::with_capacity_and_hasher(names.import_names().len(), Default::default());
     let mut missing = Vec::new();
-    for (slot, name) in names.iter() {
+    for (slot, name) in names.import_names() {
         let Some(public) = name.strip_prefix(b"__imp_") else { continue };
         if let Some(public) = names.lookup(public) {
             aliases.insert(public, slot);
