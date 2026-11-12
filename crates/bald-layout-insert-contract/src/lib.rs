@@ -57,15 +57,21 @@ pub fn packing_alignment(sc: Option<&Sections>, section: &bald_layout_merge_type
 pub fn aligned_empty_cursor(script: &Sections, section: &bald_layout_merge_types::OutputSection) -> bool {
     !script.lld
         && section.size == 0
-        && section.script_index().and_then(|index| script.commands()[index].output()).is_some_and(|output| {
-            output.addr.is_some()
-                && !output.has_fixed_addr()
-                && !output.nonalloc
-                && output.body.iter().any(|item| {
-                    matches!(item,
-                    bald_script_sections::SecCommand::Assign(a) if !a.is_dot() && !a.provide)
-                })
-        })
+        && section
+            .script_index()
+            .and_then(|index| script.commands()[index].output())
+            .is_some_and(aligned_empty_description)
+}
+
+/// The same cursor survives when binning creates no output record at all.
+pub fn aligned_empty_description(output: &bald_script_sections::OutputSection) -> bool {
+    output.addr.is_some()
+        && !output.has_fixed_addr()
+        && !output.nonalloc
+        && output
+            .body
+            .iter()
+            .any(|item| matches!(item, bald_script_sections::SecCommand::Assign(a) if !a.is_dot() && !a.provide))
 }
 
 // Missing and self-owned anchors are rare; keep their lookup off the hot loop.

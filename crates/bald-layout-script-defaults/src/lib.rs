@@ -293,7 +293,29 @@ pub fn apply(
     pass: &mut PassResult,
     queries: Option<&bald_script_early::defaults::Queries>,
 ) {
-    if !script.default_precedes || script.lld {
+    if script.lld {
+        return;
+    }
+    let absent = absent_images(script, outputs, order, (arch, page, separate_code), &pass.replayed.empty.listed);
+    if !script.default_precedes {
+        if absent.is_empty() {
+            return;
+        }
+        let owner = cursor(outputs, order, (arch, page, separate_code)).image.owner;
+        for (name, value) in absent {
+            if !matches!(name.as_slice(), b"_end" | b"end" | b"__end__" | b"__BSS_END__")
+                || script.effective_assignments().any(|a| !a.provide && a.name.as_bytes() == name.as_slice())
+            {
+                continue;
+            }
+            pass.symbols.insert(name.clone(), value);
+            pass.symbol_sections.insert(
+                name,
+                owner.map_or(SymbolSection::Absolute, |id| {
+                    SymbolSection::Section(bald_script_env::SectionRef::Output(id.index() as u32))
+                }),
+            );
+        }
         return;
     }
     if !bald_script_early::defaults::NAMES.iter().any(|name| pass.symbols.contains_key(*name)) {
@@ -309,6 +331,9 @@ pub fn apply(
     };
     let mut cursor = cursor(outputs, order, (arch, page, separate_code));
     inserted_image(&mut cursor, script, outputs, order, (arch, page, separate_code));
+    if let Some(&value) = absent.get(b"_end".as_slice()) {
+        cursor.image.value = value;
+    }
     for name in bald_script_early::defaults::NAMES {
         if !pass.symbols.contains_key(name) {
             continue;
@@ -325,6 +350,39 @@ pub fn apply(
             pass.symbol_sections.insert(name.to_vec(), section);
         }
     }
+}
+
+/// Inputless INSERT descriptions can have only an evaluated absent-header cursor.
+fn absent_images(
+    script: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    (arch, page, separate): (bald_elf_types::Arch, u64, bool),
+    missing: &rustc_hash::FxHashMap<Vec<u8>, (u64, u64)>,
+) -> rustc_hash::FxHashMap<Vec<u8>, u64> {
+    let mut replayed = rustc_hash::FxHashMap::default();
+    if !script.has_output_addresses() || missing.is_empty() {
+        return replayed;
+    }
+    for (command, output) in script.commands().iter().enumerate().filter_map(|(index, command)| {
+        command
+            .output()
+            .filter(|output| bald_layout_insert_contract::aligned_empty_description(output))
+            .map(|output| (index, output))
+    }) {
+        if let Some(&(address, _)) = missing.get(output.name.as_bytes()) {
+            bald_layout_insert_contract::bounds::replay_assignments(
+                script,
+                outputs,
+                order,
+                arch,
+                (command, address),
+                (page, !separate),
+                &mut replayed,
+            );
+        }
+    }
+    replayed
 }
 
 /// Final default bindings must use the same INSERT cursor as global symbols.

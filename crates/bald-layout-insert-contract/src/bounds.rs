@@ -164,7 +164,7 @@ pub fn replay_assignments(
         }
         outputs.iter().find(|s| s.name.as_ref() == name && s.script_index().is_none()).map(|s| statement_order(s, arch))
     };
-    let Some((rank, after)) = inserted_position(script, command, &existing) else {
+    let Some((rank, after)) = inserted_position(script, command, existing) else {
         return;
     };
     // Replay each default assignment only when it follows the splice. A
@@ -196,7 +196,7 @@ pub fn replay_assignments(
         }
         let key = output
             .script_index()
-            .and_then(|index| inserted_position(script, index, &existing))
+            .and_then(|index| inserted_position(script, index, existing))
             .map_or_else(|| output_key(output, arch), |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 });
         for (cursor, (_, cutoff, _)) in cursors.iter_mut().zip(queries) {
             if key > start && key < cutoff && key >= cursor.0 {
