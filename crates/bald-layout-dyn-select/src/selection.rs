@@ -50,7 +50,7 @@ pub fn select_needed<'link>(
         &mut schedule,
     );
     if options.order.positional && (resolution.has_common || !resolution.positional_history.is_empty()) {
-        collect_history_events(files, dsos, resolution, options.order, &mut state, &mut schedule);
+        collect_history_events(files, dsos, resolution, options.order, &mut schedule);
         if resolution.has_common {
             state.strong_regular_defs = Some(FxHashSet::default());
         }
@@ -102,6 +102,7 @@ fn collect_initial_demands<'link>(
     let mut forced_files = None;
     for &global_index in import_order {
         let global = &resolution.globals[global_index.index()];
+        collect_common_provider(global, state);
         if let Definition::Dynamic { source, weak, .. } = global.def
             && source.dso().is_some()
             && !weak
@@ -142,6 +143,7 @@ fn collect_initial_demands<'link>(
     }
     for &global_index in naked_dynamic_imports {
         let global = &resolution.globals[global_index.index()];
+        collect_common_provider(global, state);
         if lld && (global.strong_reference().is_none() || matches!(global.def, Definition::Dynamic { weak: true, .. }))
         {
             continue;
@@ -179,12 +181,21 @@ fn collect_initial_demands<'link>(
         }
     }
 }
+fn collect_common_provider<'link>(global: &bald_resolve_types::Global<'link>, state: &mut DemandState<'link>) {
+    if global.undef_type & bald_resolve_types::IR_COMMON_PROVIDER != 0
+        && let Definition::Dynamic { source, .. } = global.def
+        && let Some(provider) = source.dso()
+    {
+        // Codegen may emit only undefined uses of a displaced IR COMMON.
+        // Preserve its settled provider even without any native COMMON input.
+        state.common_providers.insert(global.name, provider);
+    }
+}
 fn collect_history_events<'link>(
     files: &[FileRef<'link>],
     dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
-    state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
     let mut historical_globals = FxHashSet::default();
@@ -201,15 +212,6 @@ fn collect_history_events<'link>(
             PositionalHistory::CommonDefinition { global, .. } => {
                 historical_globals.insert(global);
                 prior_common_globals.insert(global);
-                let symbol = &resolution.globals[global.index()];
-                if symbol.undef_type & bald_resolve_types::IR_COMMON_PROVIDER != 0
-                    && let Definition::Dynamic { source, .. } = symbol.def
-                    && let Some(provider) = source.dso()
-                {
-                    // Generated undefined references must retain the provider
-                    // that displaced COMMON, rather than an earlier weak DSO.
-                    state.common_providers.insert(symbol.name, provider);
-                }
             }
         }
     }

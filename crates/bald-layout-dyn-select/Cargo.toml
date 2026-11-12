@@ -28,3 +28,8 @@ workspace = true
 
 [dev-dependencies]
 bald-input-storage = { path = "../bald-input-storage" }
+bald-lto-symbols = { path = "../bald-lto-symbols" }
+bald-lto-abi = { path = "../bald-lto-abi" }
+bald-lto-resolution = { path = "../bald-lto-resolution" }
+bald-lto-comdat = { path = "../bald-lto-comdat" }
+bald-resolve-dso-commons = { path = "../bald-resolve-dso-commons" }
