@@ -21,7 +21,8 @@ pub struct Names<'o> {
     pub unsure: FxHashSet<&'o [u8]>,
     /// One of the other sections is thread-local data.
     pub thread_local: bool,
-    /// Each object's, of all the sections the patch lays out of it.
+    /// Each object's, of its sections a full link keeps too: what
+    /// another patch may take for a use.
     pub of: Vec<FxHashSet<&'o [u8]>>,
 }
 
@@ -31,6 +32,22 @@ pub fn names<'o>(objects: &[(&'o Object<'_>, &Old)], plan: &Plan, unnamed: &FxHa
     let laid = |k: usize, section: usize| {
         plan.objects[k].live.get(section) == Some(&true) && objects[k].0.elf.sections[section].flags & SHF_ALLOC != 0
     };
+    // A section whose global definitions all lose to another object's is
+    // one nothing binds to: what names them means the others.
+    let wins = |k: usize, name: &[u8]| plan.defined.get(k).is_some_and(|defined| defined.contains_key(name));
+    let lost: Vec<Vec<bool>> = (objects.iter().enumerate())
+        .map(|(k, (object, _))| {
+            let (mut won, mut lost) = (vec![false; object.elf.sections.len()], vec![false; object.elf.sections.len()]);
+            for (i, symbol) in
+                object.symbols.iter().enumerate().filter(|(_, s)| s.binding() != STB_LOCAL && s.in_section())
+            {
+                let of = if wins(k, object.symbol_name(i)) { &mut won } else { &mut lost };
+                of[symbol.shndx as usize] = true;
+            }
+            lost.iter().zip(won).map(|(&lost, won)| lost && !won).collect()
+        })
+        .collect();
+    let laid_for_use = |k: usize, section: usize| laid(k, section) && !lost[k][section];
     // What a full link keeps whatever refers to it, and each definition.
     let mut definers: FxHashMap<&[u8], (usize, usize)> = FxHashMap::default();
     let mut roots: Vec<Vec<usize>> = Vec::with_capacity(objects.len());
@@ -44,19 +61,24 @@ pub fn names<'o>(objects: &[(&'o Object<'_>, &Old)], plan: &Plan, unnamed: &FxHa
         let mut own: Vec<usize> = (0..object.elf.sections.len()).filter(kept).collect();
         for (i, symbol) in object.symbols.iter().enumerate().filter(|(_, s)| s.binding() != STB_LOCAL && s.in_section())
         {
-            definers.entry(object.symbol_name(i)).or_insert((k, symbol.shndx as usize));
+            // A definition another object's wins over is none.
+            let name = object.symbol_name(i);
+            if !wins(k, name) {
+                continue;
+            }
+            definers.entry(name).or_insert((k, symbol.shndx as usize));
             // A section the patch adds to an unchanged object is there for
             // what refers to it.
-            if old.present.is_none() && !unnamed.contains(object.symbol_name(i)) {
+            if old.present.is_none() && !unnamed.contains(name) {
                 own.push(symbol.shndx as usize);
             }
         }
-        own.retain(|&section| laid(k, section));
+        own.retain(|&section| laid_for_use(k, section));
         roots.push(own);
     }
     let certain = loop {
         let marked: Vec<Vec<bool>> = (objects.iter().enumerate())
-            .map(|(k, (object, _))| object.live(roots[k].iter().copied(), &|section| !laid(k, section)))
+            .map(|(k, (object, _))| object.live(roots[k].iter().copied(), &|section| !laid_for_use(k, section)))
             .collect();
         let mut grew = false;
         for (k, (object, _)) in objects.iter().enumerate() {
@@ -64,7 +86,8 @@ pub fn names<'o>(objects: &[(&'o Object<'_>, &Old)], plan: &Plan, unnamed: &FxHa
                 for rela in object.relocations_of(section) {
                     let to = definers.get(object.symbol_name(rela.sym as usize)).copied();
                     let global = object.symbols.get(rela.sym as usize).is_some_and(|s| s.binding() != STB_LOCAL);
-                    if let Some((j, at)) = to.filter(|&(j, at)| global && j != k && laid(j, at) && !marked[j][at])
+                    if let Some((j, at)) =
+                        to.filter(|&(j, at)| global && j != k && laid_for_use(j, at) && !marked[j][at])
                         && !roots[j].contains(&at)
                     {
                         roots[j].push(at);
@@ -91,8 +114,12 @@ pub fn names<'o>(objects: &[(&'o Object<'_>, &Old)], plan: &Plan, unnamed: &FxHa
         let mut all = FxHashSet::default();
         let mut name = |sym: u32, sure: bool| {
             if object.symbols.get(sym as usize).is_some_and(|symbol| symbol.binding() != STB_LOCAL) {
-                if sure { &mut found.used } else { &mut unsure }.insert(object.symbol_name(sym as usize));
-                all.insert(object.symbol_name(sym as usize));
+                let name = object.symbol_name(sym as usize);
+                if sure {
+                    all.insert(name) && found.used.insert(name)
+                } else {
+                    unsure.insert(name)
+                };
             }
         };
         for section in (0..object.elf.sections.len()).filter(|&section| laid(k, section)) {

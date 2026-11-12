@@ -100,7 +100,7 @@ pub struct Settled {
     pub dead: Vec<Vec<u8>>,
     /// The imports earlier patches added that no kept section uses now.
     pub lost: Vec<Vec<u8>>,
-    /// Each changed object's key with the names its laid-out sections use.
+    /// Each changed object's key with the names its sections a full link keeps use.
     pub used: Vec<(String, Vec<Vec<u8>>)>,
 }
 

@@ -73,9 +73,9 @@ pub struct Object {
     pub names: Vec<Name>,
     /// Undefined names in this placed revision, for archive selection checks.
     pub undefined: Vec<Vec<u8>>,
-    /// The global names the sections a patch laid out of it refer to, where
-    /// the link collects unused sections: for an object patches only added
-    /// sections to, those of the added ones.
+    /// The global names its sections a patch laid out refer to, of those a
+    /// full link would keep too, where the link collects unused sections:
+    /// for an object patches only added sections to, those of the added.
     pub used: Vec<Vec<u8>>,
     /// Its debug contributions: section, offset in it, size.
     pub debug: Vec<(Vec<u8>, u64, u64)>,
