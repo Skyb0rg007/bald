@@ -304,17 +304,19 @@ fn gnu_import_hint_names_and_dll_names_follow_member_order() {
     }
 }
 
-/// Severity: wrong-output (section permissions). GNU ld's `.idata` output
-/// section takes its flags from the import-library inputs, which are
-/// writable data (dlltool's and GNU's own `.idata$N`, and the members GNU
-/// synthesizes for short imports): `x86_64-w64-mingw32-ld` and
-/// `i686-w64-mingw32-ld` both write Characteristics 0xC0000040 for
-/// `.idata`. Repro: `two_dll_link` -> GNU `.idata` 0xC0000040; bald
-/// 0x40000040. Offending code: the GNU fix-up table in
-/// crates/bald-pe-write-link/src/lib.rs clears IMAGE_SCN_MEM_WRITE on
-/// `.idata` (`b".idata" | b".rdata" | ... => (0x40000040, 0x80000000)`).
+/// Severity: wrong-output (section permissions, hardening). GNU ld 2.44
+/// writes `.idata` read-only, Characteristics 0x40000040, whatever the
+/// flags of the import-library inputs. Binutils commit db00f6c3 ("PE LD:
+/// Merge .CRT .ctors and .dtors into .rdata", PR 32264) made the change to
+/// match Microsoft's linker and keep the `__imp_` pointers from being
+/// overwritten after load; the Windows loader unprotects the import
+/// address table while it binds. Binutils 2.42 (2.41.90.20240122) wrote
+/// 0xC0000040, which this test originally pinned. bald must keep
+/// delay-import address slots writable when `.idata` is read-only: see
+/// `audit47_gnupedelay`. Repro: `two_dll_link` -> GNU ld 2.44 `.idata`
+/// 0x40000040; bald 0xC0000040.
 #[test]
-fn gnu_pe_idata_is_writable() {
+fn gnu_pe_idata_is_read_only() {
     if !mingw() {
         return;
     }
@@ -323,7 +325,7 @@ fn gnu_pe_idata_is_writable() {
     gnu_link(&t, "x86_64", &["-e", "start", "-o", "a.exe", object.to_str().unwrap(), "-L.", "-lbravo", "-lalpha"]);
     let image = Image::read(&t.path("a.exe"));
     let chars = image.section(".idata").unwrap().chars;
-    assert_eq!(chars, 0xc000_0040, "GNU .idata Characteristics, got {chars:#x}");
+    assert_eq!(chars, 0x4000_0040, "GNU ld 2.44 .idata Characteristics, got {chars:#x}");
 }
 
 /// Severity: wrong-output (data directory). GNU ld's `.idata` output

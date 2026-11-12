@@ -69,7 +69,7 @@ pub fn extend_far_targets(
         || layout.target.arch == Arch::X86_64 && layout.synthetic.got.no_relaxable_addresses
         || !long_image(layout, reach)
             && !(layout.target.arch == Arch::X86_64
-                && layout.symbols.symbol_flags.iter().any(|flags| wide_addresses(flags)))
+                && layout.symbols.symbol_flags.par_iter().any(|flags| wide_addresses(flags)))
             // HWASan section aliases carry their tag in st_value, even in a
             // small image. Reuse parsing's per-object fact; ordinary A64
             // objects need neither symbol marking nor a relocation walk.

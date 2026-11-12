@@ -149,16 +149,17 @@ const _: [(); std::mem::size_of::<u32>()] = [(); std::mem::size_of::<MergeNameId
 /// `discarded`, when given, drops the merge sections GC swept since the
 /// classification.
 fn collect_merge_inputs(pre: &PreClass, discarded: Option<&[Option<Vec<bool>>]>) -> Vec<InputSectionId> {
-    let mut merge_inputs: Vec<InputSectionId> = Vec::new();
-    for (fi, pfile) in pre.per_file.iter().enumerate() {
-        let mask = discarded.and_then(|discarded| discarded[fi].as_deref());
-        for (shndx, class) in pfile.active.iter() {
-            if matches!(class, PreSec::Merge) && !mask.is_some_and(|mask| mask[shndx]) {
-                merge_inputs.push(InputSectionId::from_usize_unchecked(fi, shndx));
-            }
-        }
-    }
-    merge_inputs
+    // Per file in parallel (Chrome: millions of active sections), then in order.
+    let per_file: Vec<Vec<InputSectionId>> = (pre.per_file.par_iter().enumerate())
+        .map(|(fi, pfile)| {
+            let mask = discarded.and_then(|discarded| discarded[fi].as_deref());
+            (pfile.active.iter())
+                .filter(|&(shndx, class)| matches!(class, PreSec::Merge) && !mask.is_some_and(|mask| mask[shndx]))
+                .map(|(shndx, _)| InputSectionId::from_usize_unchecked(fi, shndx))
+                .collect()
+        })
+        .collect();
+    per_file.concat()
 }
 
 /// Scan AND dedup merge fragments from the pre-pass alone — for gc links
