@@ -51,10 +51,9 @@ pub fn record(
                     .filter(|export| !export.forwarder)
                     .map(|export| symbol_key(export.target.as_slice())),
             )
-            .chain(std::iter::once(symbol_key(opts.entry.as_bytes())))
-            // Explicit alternate-name declarations are resolver roots even if
-            // no current input has a numeric reference to the spelling.
-            .chain(prepared.alternate_by_source.keys().map(|name| symbol_key(name))),
+            // An alternate-name declaration supplies a fallback, not demand.
+            // Include, export and entry requests remain roots without sites.
+            .chain(std::iter::once(symbol_key(opts.entry.as_bytes()))),
         active.iter().map(|(key, name)| (*key, name.as_slice())),
     )?;
     let view = bald_pe_incr_pseudo_state::View::parse(&bytes)?;
