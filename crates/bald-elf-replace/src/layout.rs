@@ -44,9 +44,7 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
     // A later dynamic-table rewrite takes room from the constants' tail.
     // Ordinary patches keep the original segment sizes and file geometry.
     let dynamic = bald_elf_replace_dynsym::NAMES.map(|_| at.take(0, 16));
-    // The reserve holds them beside the constants where they are small. A
-    // program that exports every name has megabytes of them: its reserve
-    // is larger by twice their size, as a rewrite asks for each.
+    // Leave twice the moved tables' size when they exceed the constants' reserve.
     // Exception tables are constants too: most of them, in unwinding code.
     let read = section_size(image, b".rodata") + section_size(image, b".gcc_except_table");
     let reserve = (read / 4).max(MIB);
