@@ -735,6 +735,9 @@ fn write_inner(
             let kept =
                 resolution.gc_parents.as_deref().and_then(|parents| bald_output_kept::chains(files, layout, parents));
             bald_output_kept::write(kept.as_ref(), path, cache.next_generation());
+            if let Some(parents) = resolution.gc_parents.as_deref() {
+                bald_output_kept::reach(files, layout, parents, path, cache.next_generation());
+            }
         }
     };
     let strtab_off = symtab_off + symtab_size;

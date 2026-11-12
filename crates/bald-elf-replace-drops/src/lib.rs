@@ -39,14 +39,14 @@ fn object<'link>(shelf: &Shelf<'_, '_, 'link>, key: &str) -> Option<&'link [u8]>
 /// Fail unless a full link's image, without the sections that go once
 /// nothing uses `names` (what unchanged objects define, which the edit
 /// stops using), is to a loader what the patch's is. `bound` holds the
-/// names the image imports or binds, and `skip` and `keys` tell the
-/// changed objects.
+/// names the image imports or binds, `skip` and `keys` tell the
+/// changed objects, and `known` the sections known to be kept.
 pub fn harmless(
     image: &Image<'_>,
     shelf: &Shelf<'_, '_, '_>,
     names: Vec<Vec<u8>>,
     bound: &FxHashSet<&[u8]>,
-    (skip, keys): (&FxHashSet<usize>, &FxHashSet<&str>),
+    (skip, keys, known): (&FxHashSet<usize>, &FxHashSet<&str>, &bald_elf_replace_inputs::live::Kept<'_>),
 ) -> Result<(), String> {
     let mut skip = skip.clone();
     let (mut pending, mut followed) = (names, FxHashSet::default());
@@ -105,7 +105,7 @@ pub fn harmless(
             let held = image.globals(&uses.iter().map(Vec::as_slice).collect());
             uses.retain(|used| bound.contains(used.as_slice()) || held.contains_key(used));
             skip.insert(data.as_ptr() as usize);
-            let live = shelf.live_users(&uses, (&skip, keys)).ok_or_else(untold)?;
+            let live = shelf.live_users(&uses, (&skip, keys, known)).ok_or_else(untold)?;
             for used in uses.into_iter().filter(|used| !live.contains(used)) {
                 if bound.contains(used.as_slice()) {
                     return Err(format!("{} loses its last use, and {} with it", lossy(&name), lossy(&used)));

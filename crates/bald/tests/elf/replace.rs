@@ -2959,3 +2959,30 @@ fn a_static_program_is_re_placed_with_its_unwind_records() {
     assert_eq!(stdout(&t.path("out"), &[]), "caught 11\n");
     assert_loads_like(&t.path("out"), &t.path("fresh"));
 }
+
+/// Two functions that call each other keep neither: a link that collects
+/// unused sections drops both once their one outside caller goes, with
+/// the import one of them uses. A patch takes an unchanged section for a
+/// use only while the chain of references that kept it holds, so it sees
+/// that each was kept through the object that changes, and links in full.
+#[test]
+fn sections_that_keep_only_each_other_are_no_use() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint value(int);\nint main(void) { printf(\"%d\\n\", value(2)); return 0; }\n",
+        FLAGS,
+    );
+    let ping = t.obj("ping.c", "int pong(int);\nint ping(int n) { return n > 0 ? pong(n - 1) : 0; }\n", FLAGS);
+    let pong = "#include <unistd.h>\nint ping(int);\nint pong(int n) { return (getpgrp() > 0) + (n > 0 ? ping(n - 1) : 0); }\n";
+    let pong = t.obj("pong.c", pong, FLAGS);
+    let lib = t.obj("lib.c", "int ping(int);\nint value(int x) { return x * 3 + ping(1); }\n", FLAGS);
+    let inputs = [main, lib, ping, pong];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    t.obj("lib.c", "int value(int x) { return x * 3 + 1; }\nint more(int x) { return x + 5; }\n", FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "full");
+}

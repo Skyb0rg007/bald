@@ -53,19 +53,8 @@ pub fn chains(files: &[FileRef<'_>], layout: &Layout<'_>, parents: &GcParents) -
             }
         }
     }
-    let SymtabPlan { local_chunks, local_idxs, .. } = &layout.symbols.symtab;
-    let mut first = Vec::with_capacity(files.len());
-    let mut entry = 1u32;
-    for file in 0..files.len() {
-        first.push(entry);
-        entry += local_chunks.get(file).map_or(0, |chunk| chunk.len() as u32);
-    }
-    let owner = |file: usize| {
-        let chunk = local_chunks.get(file).map_or(&[][..], |chunk| chunk);
-        let indices = local_idxs.get(file).copied().unwrap_or_default();
-        Some(bald_output_build::symbol_metadata::owner(files[file], indices, chunk, first[file]))
-            .filter(|&owner| owner != u32::MAX)
-    };
+    let owners = owners(files, layout);
+    let owner = |file: usize| owners.get(file).copied().filter(|&owner| owner != u32::MAX);
     // A section's addresses, unless they are another's (folded) or none.
     let range = |file: usize, section: usize| {
         let (out, offset) = placed(file, section)?;
@@ -91,6 +80,44 @@ pub fn chains(files: &[FileRef<'_>], layout: &Layout<'_>, parents: &GcParents) -
     }
     let tables = sections.outsecs.iter().zip(tables).filter(|(_, table)| **table).map(|(out, _)| out.addr).collect();
     Some(Kept::new(ranges, owners, tables))
+}
+
+// The record holds the collection's own words.
+const _: () = assert!(
+    GcParents::UNKNOWN == bald_elf_replace_reach::UNKNOWN
+        && GcParents::ROOT == bald_elf_replace_reach::ROOT
+        && GcParents::SECTION == bald_elf_replace_reach::SECTION
+        && GcParents::FILE == bald_elf_replace_reach::FILE
+);
+
+/// The `.symtab` entry a patch tells each file by: the first of its local
+/// symbols', `u32::MAX` for a file that has none.
+fn owners(files: &[FileRef<'_>], layout: &Layout<'_>) -> Vec<u32> {
+    let SymtabPlan { local_chunks, local_idxs, .. } = &layout.symbols.symtab;
+    let mut entry = 1u32;
+    let owner = |(file, &object): (usize, &FileRef<'_>)| {
+        let chunk = local_chunks.get(file).map_or(&[][..], |chunk| chunk);
+        let indices = local_idxs.get(file).copied().unwrap_or_default();
+        let owner = bald_output_build::symbol_metadata::owner(object, indices, chunk, entry);
+        entry += chunk.len() as u32;
+        owner
+    };
+    files.iter().enumerate().map(owner).collect()
+}
+
+/// Leave what first marked each section beside `cache` for the link that
+/// records `generation`: a patch asks whether a section's chain from a
+/// root still holds (`bald_elf_replace_reach`).
+pub fn reach(
+    files: &[FileRef<'_>],
+    layout: &Layout<'_>,
+    parents: &GcParents,
+    cache: &std::path::Path,
+    generation: [u8; 16],
+) {
+    let count = files.len().min(parents.base.len().saturating_sub(1));
+    let owners = owners(&files[..count], layout);
+    bald_elf_replace_reach::write(cache, generation, &owners, &parents.base[..count + 1], &parents.words);
 }
 
 /// Leave `kept` beside `cache` for the link that records `generation`.

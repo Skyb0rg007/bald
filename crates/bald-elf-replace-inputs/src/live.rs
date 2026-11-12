@@ -7,6 +7,10 @@ use bald_input_name::{name_bytes_hash, name_confirm};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+/// Whether the link is known to keep the section of that index of the
+/// object the cache records under that key.
+pub type Kept<'a> = dyn Fn(&str, usize) -> bool + 'a;
+
 impl Tables<'_> {
     /// Refine the rare added-definition proof by the unchanged input's live
     /// sections. Undefined symbols in discarded functions never bound zero.
@@ -17,8 +21,9 @@ impl Tables<'_> {
         &self,
         names: &FxHashSet<Vec<u8>>,
         skip: &FxHashSet<usize>,
-        (shelf, strict): (&Shelf<'_, '_, '_>, bool),
+        (shelf, kept): (&Shelf<'_, '_, '_>, Option<&Kept<'_>>),
     ) -> Option<FxHashSet<Vec<u8>>> {
+        let strict = kept.is_some();
         let candidates =
             if strict { self.incomplete.is_none().then(|| names.clone())? } else { self.references(names, skip)? };
         let mut used = FxHashSet::default();
@@ -62,7 +67,8 @@ impl Tables<'_> {
             };
             for (i, section) in elf.sections.iter().enumerate().filter(|(_, s)| matches!(s.kind, SHT_RELA | SHT_CREL)) {
                 let target = section.info as usize;
-                if live.contains(&target) && elf.sections.get(target)?.flags & SHF_ALLOC != 0 {
+                let loaded = elf.sections.get(target)?.flags & SHF_ALLOC != 0;
+                if live.contains(&target) && loaded && kept.is_none_or(|kept| kept(key, target)) {
                     for relocation in elf.relas(i)? {
                         if let Some((name, _)) = symbols.get(&relocation.sym).filter(|(_, own)| *own != Some(target)) {
                             used.insert(name.to_vec());
@@ -85,7 +91,7 @@ impl Shelf<'_, '_, '_> {
     pub fn live_users(
         &self,
         names: &FxHashSet<Vec<u8>>,
-        (skip, keys): (&FxHashSet<usize>, &FxHashSet<&str>),
+        (skip, keys, kept): (&FxHashSet<usize>, &FxHashSet<&str>, &Kept<'_>),
     ) -> Option<FxHashSet<Vec<u8>>> {
         let key = |n: &Vec<u8>| (n.len() as u32, name_bytes_hash(n), name_confirm(self.keys, n));
         let wanted: FxHashMap<(u32, u64, u64), &Vec<u8>> = names.iter().map(|name| (key(name), name)).collect();
@@ -125,7 +131,7 @@ impl Shelf<'_, '_, '_> {
                 break;
             }
             let tables = self.tables_of(&self.read(files.iter().map(|file| ((*file).to_owned(), false)).collect()));
-            live.extend(tables.live_references(names, skip, (self, true))?);
+            live.extend(tables.live_references(names, skip, (self, Some(kept)))?);
             read.extend(files);
             most *= 4;
         }

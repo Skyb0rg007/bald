@@ -2992,6 +2992,7 @@ dependencies = [
  "bald-elf-replace-inputs",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
+ "bald-elf-replace-reach",
  "bald-elf-replace-resolve",
  "bald-elf-types",
  "bald-input-cache-fingerprint",
@@ -3168,6 +3169,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-reach"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "bytemuck",
+ "memmap2",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-elf-replace-relink"
 version = "1.0.0"
 dependencies = [
@@ -3194,6 +3205,7 @@ dependencies = [
  "bald-elf-replace-old",
  "bald-elf-replace-plan",
  "bald-elf-replace-properties",
+ "bald-elf-replace-reach",
  "bald-elf-replace-resolve",
  "bald-elf-replace-state",
  "bald-elf-replace-symtab",
@@ -11279,6 +11291,7 @@ name = "bald-output-kept"
 version = "1.0.0"
 dependencies = [
  "bald-elf-replace-kept",
+ "bald-elf-replace-reach",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-types",

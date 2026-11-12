@@ -77,6 +77,9 @@ pub struct Object {
     /// full link would keep too, where the link collects unused sections:
     /// for an object patches only added sections to, those of the added.
     pub used: Vec<Vec<u8>>,
+    /// The first `.symtab` entry of its local symbols in the full link's
+    /// table, which tells it in that link's records; `u32::MAX` if none.
+    pub owner: u32,
     /// Its debug contributions: section, offset in it, size.
     pub debug: Vec<(Vec<u8>, u64, u64)>,
     /// For an object no relink changed, which patches only added sections
@@ -168,7 +171,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x13";
+const MAGIC: &[u8; 8] = b"BALDERP\x14";
 
 struct Writer(Vec<u8>);
 
@@ -311,6 +314,7 @@ impl State {
                 w.u64(names.len() as u64);
                 names.iter().for_each(|name| w.bytes(name));
             }
+            w.u64(u64::from(object.owner));
             w.u64(object.debug.len() as u64);
             for (section, offset, size) in &object.debug {
                 w.bytes(section);
@@ -396,6 +400,7 @@ impl State {
             for _ in 0..r.count()? {
                 object.used.push(r.bytes()?.to_vec());
             }
+            object.owner = u32::try_from(r.u64()?).ok()?;
             for _ in 0..r.count()? {
                 object.debug.push((r.bytes()?.to_vec(), r.u64()?, r.u64()?));
             }
@@ -506,6 +511,7 @@ mod tests {
                 }],
                 undefined: vec![b"archive_function".to_vec()],
                 used: vec![b"called".to_vec()],
+                owner: 7,
                 debug: vec![(b".debug_info".to_vec(), 6, 7)],
                 present: Some(vec![(3, 0x9000)]),
                 tls_shape: 7,

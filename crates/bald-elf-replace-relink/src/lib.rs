@@ -252,6 +252,7 @@ pub fn run(
     // unused sections.
     let kept = bald_elf_replace_kept::Kept::read(cache_path, &loaded.generation).filter(|_| attempt.gc);
     let kept = kept.map(std::sync::Arc::new);
+    let reach = bald_elf_replace_reach::Reach::read(cache_path, &loaded.generation).filter(|_| attempt.gc);
     capacity::check(image, state.as_ref(), &attempt.changes, (attempt.gc, kept.as_ref()))?;
     // What identical code folding put where, which the image does not show.
     let folds = if attempt.icf {
@@ -461,7 +462,8 @@ pub fn run(
             let unnamed = bald_elf_replace_imports::kept::unnamed(&parsed, &changed, &shelf, roots);
             let kept = bald_elf_replace_resolve::kept::names(objects, plan, &unnamed);
             let names = (added.as_slice(), removable, gone.as_slice());
-            let found = bald_elf_replace_imports::kept::settle(&parsed, &changed, &shelf, &kept, names)?;
+            let found =
+                bald_elf_replace_imports::kept::settle(&parsed, &changed, &shelf, (&kept, reach.as_ref()), names)?;
             let mut settled = settled.borrow_mut();
             settled.2 = found.used;
             if found.dead.is_empty() && found.lost.is_empty() {
@@ -592,8 +594,9 @@ pub fn run(
     let mut state = patched.state;
     state.bounds_unused = bounds_unused;
     // What each placed object's sections refer to, for the next patch.
-    for (key, names) in settled.into_inner().2 {
-        state.objects.iter_mut().filter(|object| object.key == key).for_each(|object| object.used = names.clone());
+    for (key, names, owner) in settled.into_inner().2 {
+        let placed = state.objects.iter_mut().filter(|object| object.key == key);
+        placed.for_each(|object| (object.used, object.owner) = (names.clone(), owner));
     }
     remember(&mut state, verified);
     save_state(cache_path, &state);

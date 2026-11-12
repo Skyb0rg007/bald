@@ -22,7 +22,7 @@ pub fn added<'s>(
     let skip = changed.iter().map(|c| c.object.identity).collect();
     let narrowed = OnceCell::new();
     let used = (shelf.asked(tables, &narrowed, names))
-        .live_references(names, &skip, (shelf, false))
+        .live_references(names, &skip, (shelf, None))
         .ok_or("cannot prove new bindings")?;
     if let Some(name) = used.iter().next() {
         return Err(format!("{} was unresolved in unchanged code", String::from_utf8_lossy(name)));

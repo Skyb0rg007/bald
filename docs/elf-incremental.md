@@ -275,11 +275,16 @@ reading them.
   them is thread-local data or the last user of an import, or if more than
   eight objects are reached. It runs in full too where a section only the
   patch keeps is thread-local data (each thread's block would be larger
-  than a full link's) or is the only user of an import. That another kept
-  section uses a name is taken to keep it: sections that keep one another
-  and that nothing else reaches (two functions that call each other, once
-  their one outside caller goes) stay in a patched image with what they
-  import. Adding
+  than a full link's) or is the only user of an import. An unchanged
+  object's section counts for a use only while the chain of references
+  that kept it holds. The collection notes what first marked each section
+  it keeps, and a full link leaves that beside the cache
+  (`<cache>.elf-reach`): one chain from a root to every kept section. A
+  section whose chain passes through an object that changes now, or that
+  a patch laid out again, is not known to be kept and is no use: so two
+  functions that call each other, once their one outside caller goes,
+  keep neither, as in a full link. A section kept by another chain than
+  the one on record is not known either, and such an edit links in full. Adding
   zero-filled data to an unchanged object links in full too: the cache
   records where the full link copied each input section, but not where it
   put zero-filled ones.

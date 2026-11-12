@@ -313,5 +313,6 @@ pub fn record(
         debug: if present.is_some() { changed.old.debug.clone() } else { debug },
         present,
         used: Vec::new(),
+        owner: u32::MAX,
     }
 }

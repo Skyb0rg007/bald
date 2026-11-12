@@ -1,5 +1,5 @@
 //! Unchanged objects' references and definitions for names affected by a relink.
-mod live;
+pub mod live;
 mod selection;
 mod users;
 use bald_elf_archive_units::AllRecordedKeys;

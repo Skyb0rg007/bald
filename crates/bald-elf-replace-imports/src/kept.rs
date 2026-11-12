@@ -100,8 +100,9 @@ pub struct Settled {
     pub dead: Vec<Vec<u8>>,
     /// The imports earlier patches added that no kept section uses now.
     pub lost: Vec<Vec<u8>>,
-    /// Each changed object's key with the names its sections a full link keeps use.
-    pub used: Vec<(String, Vec<Vec<u8>>)>,
+    /// Each changed object's key with the names its sections a full link
+    /// keeps use, and the `.symtab` entry the full link's records tell it by.
+    pub used: Vec<(String, Vec<Vec<u8>>, u32)>,
 }
 
 /// The imports a patch would add, those earlier patches added, and those
@@ -124,7 +125,7 @@ pub fn settle(
     image: &Image<'_>,
     changed: &[Changed<'_>],
     shelf: &Shelf<'_, '_, '_>,
-    kept: &bald_elf_replace_resolve::kept::Names<'_>,
+    (kept, reach): (&bald_elf_replace_resolve::kept::Names<'_>, Option<&bald_elf_replace_reach::Reach>),
     (added, removable, gone): Imports<'_>,
 ) -> Result<Settled, String> {
     if kept.thread_local {
@@ -184,12 +185,18 @@ pub fn settle(
     let exported = image.exports(&defined.iter().map(Vec::as_slice).collect());
     let held_by_image = image.globals(&defined.iter().map(Vec::as_slice).collect());
     defined.retain(|name| held_by_image.contains_key(name) && !exported.contains(name));
+    // What tells each object in the full link's records.
+    let owner = |key: &str| {
+        let record = shelf.state.and_then(|state| state.objects.iter().find(|object| object.key == key));
+        let recorded = || bald_elf_replace_old::order(shelf.loaded, key).and_then(|order| u32::try_from(order).ok());
+        record.map_or_else(recorded, |record| Some(record.owner)).unwrap_or(u32::MAX)
+    };
     let laid = |k: usize, c: &Changed<'_>| {
         let record = shelf.state.and_then(|state| state.objects.iter().find(|object| object.key == c.key));
         let kept_before =
             record.filter(|_| c.old.present.is_some()).into_iter().flat_map(|record| record.used.iter().cloned());
         let names: FxHashSet<Vec<u8>> = kept.of[k].iter().map(|name| name.to_vec()).chain(kept_before).collect();
-        (c.key.clone(), names.into_iter().collect())
+        (c.key.clone(), names.into_iter().collect(), owner(&c.key))
     };
     let used_by = changed.iter().enumerate().map(|(k, c)| laid(k, c)).collect();
     if unsure.is_empty() && defined.is_empty() {
@@ -199,10 +206,23 @@ pub fn settle(
     let keys = whole.iter().map(|c| c.key.as_str()).collect();
     let asked: FxHashSet<Vec<u8>> =
         with_spellings(&unsure, &versioned).into_iter().chain(defined.iter().cloned()).collect();
-    let live = shelf.live_users(&asked, (&skip, &keys)).ok_or("the sections that still use a name are not told")?;
+    // An unchanged object's section counts for a use while the chain of
+    // references that kept it holds: through no object that changes now,
+    // or that a patch laid out again.
+    let again = shelf.state.iter().flat_map(|state| &state.objects).filter(|object| object.present.is_none());
+    let moved: FxHashSet<u32> = again.map(|object| object.owner).chain(whole.iter().map(|c| owner(&c.key))).collect();
+    let owners = std::cell::RefCell::new(rustc_hash::FxHashMap::<String, u32>::default());
+    let held = |key: &str, section: usize| {
+        let owner =
+            *owners.borrow_mut().entry(key.to_owned()).or_insert_with(|| owner(&bald_elf_replace_old::stable(key)));
+        let reach = reach.filter(|_| !moved.contains(&u32::MAX));
+        reach.is_some_and(|reach| reach.holds(owner, section, &|other| moved.contains(&other)))
+    };
+    let users = (&skip, &keys, &held as &bald_elf_replace_inputs::live::Kept<'_>);
+    let live = shelf.live_users(&asked, users).ok_or("the sections that still use a name are not told")?;
     // A full link drops what defines the others, and what only that keeps.
     let unused = defined.into_iter().filter(|name| !live.contains(name)).collect();
-    bald_elf_replace_drops::harmless(image, shelf, unused, &bound, (&skip, &keys))?;
+    bald_elf_replace_drops::harmless(image, shelf, unused, &bound, users)?;
     let lost: Vec<Vec<u8>> = unsure.into_iter().filter(|name| !either(&|name| live.contains(name), name)).collect();
     lost.iter().try_for_each(stays)?;
     if let Some(name) = lost.iter().find(|name| !removable.contains(name)) {
