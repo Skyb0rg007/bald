@@ -15,7 +15,7 @@ pub fn record_shared<'a>(native: &mut NativeSymbols<'a>, dso: &SharedObject<'a>)
     }));
 }
 
-/// COMMON can reopen an earlier discarded library only after replacing an
+/// COMMON can reload an earlier library only after replacing an
 /// original IR weak definition. Preserve that exceptional read before the
 /// ordinary earlier-library barrier removes its definitions.
 pub fn reopen_commons<'link: 'names, 'names>(
@@ -24,7 +24,10 @@ pub fn reopen_commons<'link: 'names, 'names>(
     claimed: &[ClaimedFile<'_>],
     native: &mut NativeSymbols<'names>,
 ) {
-    if !inputs.iter().any(|input| matches!(input, RawInput::Dso(dso) if dso.as_needed)) {
+    if !inputs.iter().any(|input| matches!(input, RawInput::Dso(_)))
+        || !(claimed.iter().filter(|file| !file.probed).flat_map(|file| &file.symbols).any(|s| s.kind == LDPK_COMMON)
+            || native.common_definitions().next().is_some())
+    {
         return;
     }
     let mut weak = FxHashMap::default();
@@ -79,9 +82,6 @@ pub fn reopen_commons<'link: 'names, 'names>(
     }
     for (index, input) in inputs.iter_mut().enumerate() {
         let RawInput::Dso(dso) = input else { continue };
-        if !dso.as_needed {
-            continue;
-        }
         let names: Vec<_> = upgraded
             .iter()
             .filter(|name| {
@@ -92,10 +92,16 @@ pub fn reopen_commons<'link: 'names, 'names>(
             .cloned()
             .collect();
         if !names.is_empty() {
-            dso.as_needed = false;
-            record_shared(native, dso);
+            if dso.as_needed {
+                dso.as_needed = false;
+                record_shared(native, dso);
+            }
             for name in names {
                 upgraded.remove(&name);
+                if let Some((&key, _)) = dso.defs.get_key_value(name.as_slice()) {
+                    native.common_winners.insert(key, Winner::Dynamic);
+                }
+                native.common_bindings.retain(|binding| binding.name != name);
                 native
                     .common_bindings
                     .push(CommonBinding { name, provider: CommonProvider::Dynamic { library: dso.name.clone() } });

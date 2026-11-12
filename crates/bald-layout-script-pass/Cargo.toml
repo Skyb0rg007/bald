@@ -45,3 +45,7 @@ bald-script-sections = { path = "../bald-script-sections" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-layout-segments = { path = "../bald-layout-segments" }
+bald-script-parse = { path = "../bald-script-parse" }

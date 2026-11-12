@@ -381,6 +381,13 @@ pub fn drop_empty_sections(
     let kept = |s: OutputSectionId| {
         let o = &outsecs[s];
         let inputs = || fed().0.get(s.index()).copied().unwrap_or(false);
+        let insert_keep = script
+            .filter(|sc| sc.insert().is_some())
+            .and_then(|sc| bald_layout_script_types::output_description(sc, o))
+            .is_some_and(|d| d.body.iter().any(|c| c.input().is_some_and(|spec| spec.keep)));
+        if insert_keep && fed().1.get(s.index()).copied().unwrap_or(false) {
+            return true;
+        }
         // LLD retains zero-size input sections, including their symbol identity.
         if keep_inputs
             && (o

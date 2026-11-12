@@ -185,3 +185,40 @@ fn direct_ir_common_ignores_weak_dso_before_a_later_strong_provider() {
         assert!(matches!(&binding.provider, CommonProvider::Dynamic { library } if library == "strong.so"));
     }
 }
+
+#[test]
+fn discarded_earlier_dso_does_not_move_a_later_ir_common_to_the_first_ir_position() {
+    let storage = LinkStorage::new();
+    let data = image(false);
+    let dso = SharedObject::parse(&storage, "early.so".into(), "early.so", &data, true).unwrap();
+    let inputs = [RawInput::Dso(Box::new(dso))];
+    let claimed = [claim(LDPK_COMMON, 2)];
+    let mut native = NativeSymbols::default();
+    prepare_commons(&claimed, &mut native);
+    assert!(native.common_history.is_empty());
+    preserve_definitions(&inputs, &[1], &claimed, &mut native);
+    assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Ir(0, 0)));
+    let [binding] = native.common_bindings.as_slice() else { panic!("one original COMMON binding") };
+    assert!(matches!(&binding.provider, CommonProvider::Common));
+}
+
+#[test]
+fn explicit_common_reload_winner_survives_original_weak_common_replay() {
+    let storage = LinkStorage::new();
+    let data = image(false);
+    let dso = SharedObject::parse(&storage, "reload.so".into(), "reload.so", &data, false).unwrap();
+    let inputs = [RawInput::Dso(Box::new(dso))];
+    let claimed = [claim(LDPK_WEAKDEF, 1), claim(LDPK_COMMON, 2)];
+    let mut native = NativeSymbols::default();
+    native.dynamic.insert(b"f");
+    prepare_commons(&claimed, &mut native);
+    native.common_winners.insert(b"f", Winner::Dynamic);
+    native.common_bindings.push(bald_lto_abi::CommonBinding {
+        name: b"f".to_vec(),
+        provider: CommonProvider::Dynamic { library: "reload.so".into() },
+    });
+    preserve_definitions(&inputs, &[0], &claimed, &mut native);
+    assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Dynamic));
+    let [binding] = native.common_bindings.as_slice() else { panic!("one explicit reload binding") };
+    assert!(matches!(&binding.provider, CommonProvider::Dynamic { library } if library == "reload.so"));
+}

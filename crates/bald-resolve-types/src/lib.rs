@@ -158,7 +158,7 @@ pub struct Global<'link> {
     pub rank: u8,
     /// Origin of a non-weak undefined reference, if one was seen.
     pub strong_ref: Option<StrongReference>,
-    /// Low nibble: unresolved/COMMON ELF type. Bits 4–5/6: original archive visibility/presence; bit 7 reserved.
+    /// Low nibble: ELF type. Bits 4–6: archive visibility; bit 7: settled IR COMMON provider.
     pub undef_type: u8,
     /// Merged ELF visibility; non-default undefined symbols cannot bind dynamically.
     pub visibility: u8,
@@ -214,6 +214,8 @@ pub const TLS_REFERENCE: u8 = 1;
 pub const TLS_PLAIN_REFERENCE: u8 = 2;
 /// A tentative TLS definition (STT_TLS with SHN_COMMON).
 pub const TLS_COMMON: u8 = 4;
+/// Sparse original LTO COMMON binding, using the spare unresolved-type bit.
+pub const IR_COMMON_PROVIDER: u8 = 0x80;
 
 /// Whether a definition of the given TLS-ness conflicts with the references recorded in `tls`.
 #[inline]

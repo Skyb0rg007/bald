@@ -29,6 +29,7 @@ struct Candidate {
     global: GlobalId,
     events: Vec<(usize, usize, Event)>,
     positioned_local: bool,
+    ir_common: bool,
 }
 pub(crate) fn position(index: usize, arrivals: Option<&[u32]>) -> usize {
     arrivals.map_or(index, |order| order.get(index).copied().filter(|&p| p != 0).map_or(usize::MAX, |p| p as usize))
@@ -66,7 +67,7 @@ pub fn bind(
         if !events.is_empty() {
             let id = GlobalId::from_usize_unchecked(index);
             by_global.insert(id, candidates.len());
-            candidates.push(Candidate { global: id, events, positioned_local: false });
+            candidates.push(Candidate { global: id, events, positioned_local: false, ir_common: false });
         }
     }
     if candidates.is_empty() {
@@ -105,6 +106,7 @@ pub fn bind(
             };
             if let Some(&candidate) = by_global.get(&global) {
                 candidates[candidate].positioned_local |= symbol.st_other & 3 != 0;
+                candidates[candidate].ir_common |= symbol.is_common() && file.symbol_features.lto_generated();
                 candidates[candidate].events.push((at, symbol_index, event));
             }
         }
@@ -340,7 +342,8 @@ pub fn bind(
                     }
                     _ => false,
                 };
-                if weak_copy
+                if candidate.ir_common
+                    && weak_copy
                     && super::references::needs_copy(
                         &mut copy_references,
                         files,
@@ -404,6 +407,9 @@ pub fn bind(
                 global.rank = RANK_WEAK;
             }
             Binding::Dynamic { binding: source, .. } => {
+                if matches!(preferred, Some(CommonProvider::Dynamic { .. })) {
+                    global.undef_type |= bald_resolve_types::IR_COMMON_PROVIDER;
+                }
                 let symbol = dsos[source].defs[name];
                 global.def = Definition::Dynamic {
                     source: DynamicSource::provider(DsoId::from_usize_unchecked(source)),

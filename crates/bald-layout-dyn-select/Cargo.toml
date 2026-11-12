@@ -25,3 +25,6 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-input-storage = { path = "../bald-input-storage" }

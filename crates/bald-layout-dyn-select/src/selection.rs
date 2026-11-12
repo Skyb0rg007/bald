@@ -50,7 +50,7 @@ pub fn select_needed<'link>(
         &mut schedule,
     );
     if options.order.positional && (resolution.has_common || !resolution.positional_history.is_empty()) {
-        collect_history_events(files, dsos, resolution, options.order, &mut schedule);
+        collect_history_events(files, dsos, resolution, options.order, &mut state, &mut schedule);
         if resolution.has_common {
             state.strong_regular_defs = Some(FxHashSet::default());
         }
@@ -184,6 +184,7 @@ fn collect_history_events<'link>(
     dsos: &[SharedObject<'link>],
     resolution: &Resolution<'link>,
     order: InputOrder<'_>,
+    state: &mut DemandState<'link>,
     schedule: &mut RegularSchedule<'link>,
 ) {
     let mut historical_globals = FxHashSet::default();
@@ -200,6 +201,15 @@ fn collect_history_events<'link>(
             PositionalHistory::CommonDefinition { global, .. } => {
                 historical_globals.insert(global);
                 prior_common_globals.insert(global);
+                let symbol = &resolution.globals[global.index()];
+                if symbol.undef_type & bald_resolve_types::IR_COMMON_PROVIDER != 0
+                    && let Definition::Dynamic { source, .. } = symbol.def
+                    && let Some(provider) = source.dso()
+                {
+                    // Generated undefined references must retain the provider
+                    // that displaced COMMON, rather than an earlier weak DSO.
+                    state.common_providers.insert(symbol.name, provider);
+                }
             }
         }
     }

@@ -750,7 +750,7 @@ pub fn kept_backend_inputs(
     script: Option<&Sections>,
     plans: &[ScriptSecPlan],
 ) -> Vec<bool> {
-    let Some(script) = script.filter(|script| script.insert().is_none()) else {
+    let Some(script) = script else {
         return Vec::new();
     };
     let mut kept = vec![false; outsecs.len()];

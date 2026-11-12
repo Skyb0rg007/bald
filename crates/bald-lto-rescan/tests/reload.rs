@@ -4,7 +4,7 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, RawInput};
 use bald_lto_abi::{CommonProvider, IrFacts, LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF, PluginSym};
 use bald_lto_comdat::Place;
-use bald_lto_rescan::reload::{preserve, preserve_with_roots, reopen_commons};
+use bald_lto_rescan::reload::{preserve, preserve_with_roots, record_shared, reopen_commons};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, Winner};
 
 fn claimed(kind: u8, position: usize) -> ClaimedFile<'static> {
@@ -241,6 +241,32 @@ fn needed_dependency_releases_provisional_ir_retention() {
     assert!(child.as_needed, "surviving generated or native references decide retention again");
     assert!(child.defs.contains_key(b"target".as_slice()), "runtime definitions remain available");
     assert_eq!(facts.unwrap().reload_undefined, [(b"target".to_vec(), "child.so".into())]);
+}
+
+#[test]
+fn an_already_needed_library_reloads_over_common_after_an_ir_weak_definition() {
+    for (weak_first, library_at, reloaded) in [(false, 1, false), (true, 1, true), (true, 3, false)] {
+        let storage = LinkStorage::new();
+        let image = library_image();
+        let dso = SharedObject::parse(&storage, "data.so".into(), "data.so", &image, false).unwrap();
+        let mut native = NativeSymbols::default();
+        record_shared(&mut native, &dso);
+        native.common_history.entry(b"target").or_default();
+        native
+            .common_bindings
+            .push(bald_lto_abi::CommonBinding { name: b"target".to_vec(), provider: CommonProvider::Common });
+        let mut inputs = [RawInput::Dso(Box::new(dso))];
+        let mut first = claimed(if weak_first { LDPK_WEAKDEF } else { LDPK_DEF }, 2);
+        if weak_first {
+            first.symbols[0].name = b"target".to_vec();
+        }
+        let mut common = claimed(LDPK_COMMON, 4);
+        common.symbols[0].name = b"target".to_vec();
+        reopen_commons(&mut inputs, &[library_at], &[first, common], &mut native);
+        assert_eq!(native.common_winners.get(b"target".as_slice()), reloaded.then_some(&Winner::Dynamic));
+        let [binding] = native.common_bindings.as_slice() else { panic!("one authoritative binding") };
+        assert_eq!(matches!(binding.provider, CommonProvider::Dynamic { .. }), reloaded);
+    }
 }
 
 #[test]

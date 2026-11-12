@@ -33,18 +33,23 @@ pub fn preserve_definitions<'link: 'names, 'names>(
         return;
     }
     let mut retained = FxHashSet::default();
-    for (file, symbol) in claimed
+    for (file, symbol, ordinary) in claimed
         .iter()
         .flat_map(|file| {
-            file.symbols
-                .iter()
-                .map(move |symbol| (ranks.map_or(file.position.index, |ranks| ranks[file.position.index]), symbol))
+            file.symbols.iter().map(move |symbol| {
+                (
+                    ranks.map_or(file.position.index, |ranks| ranks[file.position.index]),
+                    symbol,
+                    !file.probed && !file.excluded,
+                )
+            })
         })
-        .filter(|(_, symbol)| {
+        .filter(|(_, symbol, _)| {
             matches!(symbol.kind, LDPK_DEF | LDPK_WEAKDEF | LDPK_COMMON) && !matches!(symbol.visibility, 1 | 2)
         })
     {
-        if native.references.contains(symbol.name.as_slice()) {
+        let referenced = native.references.contains(symbol.name.as_slice());
+        if referenced && symbol.kind != LDPK_COMMON {
             continue;
         }
         for &(library, definitions) in &libraries {
@@ -52,6 +57,14 @@ pub fn preserve_definitions<'link: 'names, 'names>(
                 continue;
             }
             if let Some((&name, definition)) = definitions.defs.get_key_value(symbol.name.as_slice()) {
+                // Discarded DSOs are absent from prepare's retained table.
+                // Preserve original COMMON order before codegen moves it.
+                if ordinary && symbol.kind == LDPK_COMMON {
+                    native.common_history.entry(name).or_default();
+                }
+                if referenced {
+                    break;
+                }
                 // An unneeded regular provider has not displaced an IR weak
                 // body. Absolute aliases retain their separate GNU policy.
                 if !native.lld
@@ -181,7 +194,8 @@ fn settle<'link: 'names, 'names>(
         }
     }
     for (name, mut rows) in events {
-        if ignored.contains(name)
+        if native.common_winners.get(name) == Some(&Winner::Dynamic)
+            || ignored.contains(name)
             || native.local_references.contains(name)
             || !rows.iter().any(|(_, event)| matches!(event, Event::Common(..)))
         {
