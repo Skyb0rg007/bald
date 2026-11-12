@@ -29,7 +29,7 @@ LLD 23.1.1. Without the native `n.obj`, bald agrees with LLD.
 `git log 3dee9e1b84..origin/main -- 'crates/*/src/**'` lists 56 commits (6
 of them merges). There are two groups:
 
-- Repairs of the round-16 reports (kevinheavey, plus `032f1bae64`
+- Repairs of the round-16 reports (including `032f1bae64`
   by Claude): LLDINSERT-01..04, LTOXARCH-01/02, RELROALL-01/02,
   DATARELRUN-01/02, FIXREGRESS13-01/02, R34SCRIPT-01..06,
   NONELFREGRESS-01..05, ELFREGRESS-01..03, and the address-space headroom
