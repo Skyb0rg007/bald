@@ -72,30 +72,38 @@ pub fn requires_storage(script: &Sections, files: &[FileRef], resolution: &Resol
 /// Largest declarations own merged COMMON; equal sizes keep the first input.
 /// A later declaration can raise alignment without changing ownership.
 pub fn owners(files: &[FileRef], resolution: &Resolution) -> FxHashMap<GlobalId, InputSymbolId> {
-    let mut found = FxHashMap::<GlobalId, (InputSymbolId, u64)>::default();
-    for (file_index, file) in files.iter().enumerate() {
-        for (local, &id) in resolution.file_globals[file_index].iter().enumerate() {
-            let symbol = &file.symbols[file.first_global + local];
-            if symbol.st_shndx != SHN_COMMON || !matches!(resolution.globals[id.index()].def, Definition::Common { .. })
-            {
-                continue;
-            }
-            let candidate = (
-                InputSymbolId::new(
+    use rayon::prelude::*;
+    // Each file's COMMON definitions, found in parallel; merged in file order
+    // so the largest, then the first, still owns each name.
+    let per_file: Vec<Vec<(GlobalId, InputSymbolId, u64)>> = (files.par_iter().enumerate())
+        .map(|(file_index, file)| {
+            let mut commons = Vec::new();
+            for (local, &id) in resolution.file_globals[file_index].iter().enumerate() {
+                let symbol = &file.symbols[file.first_global + local];
+                if symbol.st_shndx != SHN_COMMON
+                    || !matches!(resolution.globals[id.index()].def, Definition::Common { .. })
+                {
+                    continue;
+                }
+                let at = InputSymbolId::new(
                     FileId::from_usize_unchecked(file_index),
                     SymbolId::from_usize_unchecked(file.first_global + local),
-                ),
-                symbol.st_size,
-            );
-            found
-                .entry(id)
-                .and_modify(|owner| {
-                    if candidate.1 > owner.1 {
-                        *owner = candidate;
-                    }
-                })
-                .or_insert(candidate);
-        }
+                );
+                commons.push((id, at, symbol.st_size));
+            }
+            commons
+        })
+        .collect();
+    let mut found = FxHashMap::<GlobalId, (InputSymbolId, u64)>::default();
+    for (id, at, size) in per_file.into_iter().flatten() {
+        found
+            .entry(id)
+            .and_modify(|owner| {
+                if size > owner.1 {
+                    *owner = (at, size);
+                }
+            })
+            .or_insert((at, size));
     }
     found.into_iter().map(|(id, (file, _))| (id, file)).collect()
 }
