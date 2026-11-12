@@ -34,3 +34,22 @@ fn x86_insert_places_orphan_sdata_after_data_but_before_data1() {
         assert_eq!(order.map(OutputSectionId::index), expected);
     }
 }
+
+#[test]
+fn eager_aarch64_ifunc_slots_follow_the_got_anchor() {
+    let mut sections =
+        [b".igot".as_slice(), b".got"].map(|name| empty_section(name, SHF_ALLOC | SHF_WRITE, SHT_PROGBITS));
+    for section in &mut sections {
+        section.rank = 34;
+    }
+    sections[0].size = 0x2000;
+    sections[1].size = 8;
+    for lld in [false, true] {
+        let mut order = [0, 1].map(OutputSectionId::from_usize_unchecked);
+        sort(&sections, &mut order, lld, false, bald_elf_types::EM_AARCH64);
+        assert_eq!(order.map(OutputSectionId::index), [1, 0]);
+        let mut ordinary = [0, 1].map(OutputSectionId::from_usize_unchecked);
+        sort(&sections, &mut ordinary, lld, false, EM_X86_64);
+        assert_eq!(ordinary.map(OutputSectionId::index), [0, 1]);
+    }
+}

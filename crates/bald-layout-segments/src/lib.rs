@@ -851,14 +851,15 @@ fn script_note_contiguous(
     }
 }
 
-/// LLD spans the file-backed sections preceding the template's last member.
-/// A later section may reuse TBSS's addresses without becoming TLS content.
+/// LLD spans file bytes preceding the template's last member, excluding
+/// virtual LOAD gaps and later sections that reuse TBSS's addresses.
 pub fn tls_file_size(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     last: OutputSectionId,
     start: u64,
     end: u64,
+    file_start: u64,
 ) -> u64 {
     let Some(last) = order.iter().position(|&section| section == last) else {
         return 0;
@@ -869,10 +870,10 @@ pub fn tls_file_size(
         .filter(|section| {
             !section.is_nobits() && section.flags & SHF_ALLOC != 0 && section.addr >= start && section.addr < end
         })
-        .map(|section| (section.addr + section.size).min(end))
+        .map(|section| section.offset.get() + ((section.addr + section.size).min(end) - section.addr))
         .max()
-        .unwrap_or(start)
-        .saturating_sub(start)
+        .unwrap_or(file_start)
+        .saturating_sub(file_start)
 }
 
 pub fn execute_only(segments: &mut [Segment], headers_size: u64) {

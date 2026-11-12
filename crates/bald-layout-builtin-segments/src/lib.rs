@@ -115,7 +115,7 @@ pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
         && !(section.flags & SHF_TLS != 0 && section.is_nobits())
         && (is_relro(&section.name, section.flags, now)
             || !lld && section.rank == 34 && matches!(section.name.as_ref(), b".opd" | b".toc1")
-            || !lld && now && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
+            || (now && !lld || section.rank == 34) && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
             || !lld && section.name.as_ref() == b".got.plt" && !section.inputs.lazy_binding_slots()
             || lld
                 && (matches!(
@@ -814,7 +814,7 @@ pub fn in_ld_relro(section: &OutputSection, now: bool) -> bool {
         && (now || !section.inputs.lazy_binding_slots())
         && (is_ld_relro(&section.name, section.flags, now)
             || section.rank == 34 && matches!(section.name.as_ref(), b".opd" | b".toc1")
-            || now && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
+            || (now || section.rank == 34) && matches!(section.name.as_ref(), b".igot" | b".igot.plt")
             || section.name.as_ref() == b".got.plt" && !section.inputs.lazy_binding_slots())
 }
 fn lazy_header(section: &OutputSection, header: u64) -> u64 {

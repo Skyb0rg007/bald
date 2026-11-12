@@ -635,7 +635,12 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     out.import_if(s.interposable(), ImportKind::AbsRef);
                     return Ok(0);
                 }
-                let dso = if image_relative(rtype) {
+                // GNU resolves TOC-relative fields against this image's own
+                // definition even when that definition is preemptible. LLD
+                // requires PIC code instead; undefined imports still fail below.
+                let dso = if !s.cx.common.lld && toc_relative(rtype) {
+                    s.dso()
+                } else if image_relative(rtype) {
                     s.pc_relative_dso(name)?
                 } else if s.cx.common.pic && s.moves() {
                     // An absolute field narrower than a pointer, or one

@@ -437,3 +437,38 @@ fn conditional_branches_honor_runtime_function_replacement() {
         }
     }
 }
+
+#[test]
+fn small_pic_ifunc_slots_remain_unsigned_reachable_across_multiple_pages() {
+    let Some(t) = Fixture::new() else { return };
+    let mut assembly = String::from(".text\n.globl _start\n_start: adrp x0, _GLOBAL_OFFSET_TABLE_\n");
+    for index in 0..1024 {
+        assembly.push_str(&format!("ldr x1, [x0, :gotpage_lo15:f{index}]\n"));
+    }
+    assembly.push_str("ret\nimpl: ret\n");
+    for index in 0..1024 {
+        assembly
+            .push_str(&format!(".globl f{index}\n.type f{index},@gnu_indirect_function\nf{index}: adr x0,impl\nret\n"));
+    }
+    let object = t.compile("multipage_ifunc", &assembly);
+    for binding in ["lazy", "now"] {
+        let linked =
+            t.link(&[&object], &["-pie", "--no-relax", "-z", "relro", "-z", binding, "-z", "max-page-size=65536"]);
+        assert!(linked.status.success(), "{binding}: {}", String::from_utf8_lossy(&linked.stderr));
+        let image = t.dir.path().join("out.elf");
+        let anchor = sym_addr(&image, "_GLOBAL_OFFSET_TABLE_");
+        let slots = bald_test_support_elf::elf_metadata::section_address(&image, ".igot");
+        assert!(slots >= anchor, "resolver slots must follow their unsigned GOT anchor");
+        let start = sym_addr(&image, "_start");
+        let mut loaded = std::collections::BTreeSet::new();
+        let loads = read_at_va(&image, start + 4, 4096);
+        for bytes in loads.chunks_exact(4) {
+            let instruction = u32::from_le_bytes(bytes.try_into().unwrap());
+            let slot = (anchor & !0xfff) + u64::from((instruction >> 10) & 0xfff) * 8;
+            assert!((slots..slots + 8192).contains(&slot));
+            loaded.insert(slot);
+        }
+        assert_eq!(loaded.len(), 1024, "each IFUNC needs a distinct resolved-address slot");
+        assert!(loaded.last().unwrap() - loaded.first().unwrap() >= 4096);
+    }
+}

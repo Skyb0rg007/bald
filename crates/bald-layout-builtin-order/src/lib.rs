@@ -121,7 +121,12 @@ fn abi_tie_rank(section: &OutputSection, lld: bool) -> u8 {
 }
 
 pub fn key_for(section: &OutputSection, lld: bool, machine: u16) -> (u32, bool, u8) {
-    let (rank, nobits, tie) = key(section, lld);
+    let (rank, nobits, mut tie) = key(section, lld);
+    // Small-PIC loads address resolver slots from Page(.got) with an
+    // unsigned displacement: even a multi-page .igot must follow .got.
+    if machine == bald_elf_types::EM_AARCH64 && rank == 34 && matches!(section.name.as_ref(), b".igot" | b".igot.plt") {
+        tie = 2;
+    }
     (bald_layout_default_names::small_rank(&section.name, machine, lld, rank), nobits, tie)
 }
 

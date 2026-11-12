@@ -91,6 +91,13 @@ fn order_sections(
                 osec.rank = 34;
             }
         }
+        // AArch64 small-PIC loads reach an IFUNC's resolver slot from
+        // Page(_GLOBAL_OFFSET_TABLE_) with a 15-bit unsigned displacement.
+        // IRELATIVE is resolved at startup even under lazy PLT binding, so
+        // keep these slots beside .got, inside the same RELRO page range.
+        if opts.arch.is_aarch64() && matches!(osec.name.as_ref(), b".igot" | b".igot.plt") {
+            osec.rank = 34;
+        }
         if !opts.lld
             && opts.now
             && osec.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC | SHF_WRITE
@@ -876,7 +883,8 @@ pub fn prepare<'link>(
         && let Some(tls) = &mut tls
         && let Some(&last) = order.iter().rfind(|&&section| outsecs[section].flags & SHF_TLS != 0)
     {
-        tls.filesz = bald_layout_segments::tls_file_size(&outsecs, &order, last, tls.vaddr, tls.vaddr + tls.memsz);
+        tls.filesz =
+            bald_layout_segments::tls_file_size(&outsecs, &order, last, tls.vaddr, tls.vaddr + tls.memsz, tls.offset);
     }
     let note_runs: Vec<_> =
         (note_groups.iter()).map(|&(first, last, align)| (order[first], order[last], align)).collect();
