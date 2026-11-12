@@ -721,6 +721,13 @@ changed. After two in a row, a relink with as many changed files or more
 links in full at once, and only every eighth tries a patch again. A patch
 that is made clears the note.
 
+The full link after a declined patch of an output restored from its
+retained copy writes a fresh file and leaves its padding unallocated. It
+allocates what its sections and tables store in one call each first: left
+to the first store to each page, the allocation waits on the file's lock
+from every thread (2.2 seconds of writing for a 3.4 GB image, 1.4 with the
+blocks allocated).
+
 Where many objects are laid out again, what one keeps for another's use is
 worked out once per object asked for more, not once per round for all of
 them, and the places the layout has taken are looked up in an ordered map:

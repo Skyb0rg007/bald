@@ -783,6 +783,9 @@ fn write_inner(
     if shrink.is_none() && !(reused && tail_follows && current_len > total_size) && !same_size_compare {
         file.set_len(total_size)?;
     }
+    if output_transaction.staging().prefers_fresh_sparse() {
+        bald_output_prepare::allocate_sections(&file, &layout.sections.outsecs, (symtab_off, total_size));
+    }
     let MappedOutput { mut map, prepared_covers_output, population } = map_output(MapRequest {
         compare_reused,
         path,
