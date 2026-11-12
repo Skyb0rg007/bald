@@ -17,17 +17,15 @@ pub fn record_shared<'a>(native: &mut NativeSymbols<'a>, dso: &SharedObject<'a>)
 
 /// Probe only a claimed COMMON name, never the libraries' symbol tables.
 fn common_root(
-    inputs: &[RawInput<'_>],
-    positions: &[usize],
+    libraries: &[(usize, &SharedObject<'_>)],
     name: &[u8],
     at: usize,
     plan: Option<&bald_resolve_extract_types::expressions::Plan>,
 ) -> bool {
     plan.is_some_and(|plan| plan.provides.iter().any(|value| !value.unconditional && value.name.as_bytes() == name))
-        || inputs.iter().enumerate().any(|(index, input)| {
-            positions[index] < at
-                && matches!(input, RawInput::Dso(dso) if dso.definition(name).is_some_and(|definition| definition.weak))
-        })
+        || libraries
+            .iter()
+            .any(|&(position, dso)| position < at && dso.definition(name).is_some_and(|definition| definition.weak))
 }
 
 /// COMMON can reload an earlier library only after replacing an
@@ -212,18 +210,31 @@ pub fn preserve_with_plan<'link: 'names, 'names, 'roots>(
     // Weak IR definitions already satisfied native references on the first
     // scan. Codegen must not turn those uses into new strong archive demand.
     let mut common_roots = Vec::new();
+    let mut libraries = None;
     for file in claimed.iter().filter(|file| !file.probed) {
         for symbol in &file.symbols {
             if symbol.kind == LDPK_WEAKDEF {
                 facts.get_or_insert_with(Default::default).definitions.push((symbol.name.clone(), symbol.visibility));
             } else if !file.excluded && symbol.kind == LDPK_COMMON && symbol.visibility == 0 && !symbol.has_comdat {
                 let name = lookup_name(&symbol.name, false);
-                if common_root(inputs, positions, name, file.position.index, plan) {
+                // Gather DSO positions once, only if a public ordinary COMMON
+                // needs the reload policy. Native archive catalogs can be large.
+                let libraries = libraries.get_or_insert_with(|| {
+                    inputs
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, input)| {
+                            if let RawInput::Dso(dso) = input { Some((positions[index], &**dso)) } else { None }
+                        })
+                        .collect::<Vec<_>>()
+                });
+                if common_root(libraries, name, file.position.index, plan) {
                     common_roots.push(name);
                 }
             }
         }
     }
+    drop(libraries);
     let first = claimed.iter().filter(|file| !file.probed).map(|file| file.position.index).min().unwrap_or(usize::MAX);
     for name in forced.into_iter().map(|name| &name[..]).chain(common_roots) {
         if native.defines(name, false)
