@@ -222,8 +222,9 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
     };
 
     let content_view = bald_parallel_write::SharedMut::new(content);
-    let dyn_eh_side = || -> Result<bald_output_plt::RelAddends> {
-        // SAFETY: this arm writes only synthetic dynamic and EH sections.
+    let dyn_side = || -> Result<bald_output_plt::RelAddends> {
+        // SAFETY: this arm writes only synthetic dynamic sections; REL
+        // addends, which may land in .eh_frame, are stored after the join.
         let out = unsafe { content_view.as_mut_slice() };
         let mut thunk_targets = Vec::new();
         if layout.target.arch.is_aarch64()
@@ -281,7 +282,20 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
             },
             interp_path,
         )?;
-        write_eh_frame(cache, mode.preserved_unwind, out, files, EhLayout::new(layout, resolution))?;
+        Ok(addends)
+    };
+    // The unwind tables are disjoint from the dynamic sections, and on a
+    // large link they would otherwise be written after the copy is done
+    // (ClickHouse: 17 ms with nothing beside them).
+    let dyn_eh_side = || -> Result<bald_output_plt::RelAddends> {
+        let eh_side = || {
+            // SAFETY: this arm writes only the .eh_frame and .eh_frame_hdr sections.
+            let out = unsafe { content_view.as_mut_slice() };
+            write_eh_frame(cache, mode.preserved_unwind, out, files, EhLayout::new(layout, resolution))
+        };
+        let (addends, eh) = bald_join::join(serial, dyn_side, eh_side);
+        let addends = addends?;
+        eh?;
         Ok(addends)
     };
     let content_side = || -> Result<()> {
