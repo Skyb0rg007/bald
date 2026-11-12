@@ -21,9 +21,9 @@ fn imported(name: &str, kind: u16) -> ShortImport {
 
 #[test]
 fn selected_optional_import_roots_survive_gc_without_hardening_missing_names() {
+    let bytes = bald_pe_driver_directives::object(0x8664, &[]).unwrap();
     let storage = LinkStorage::new();
     let context = InputContext::new(&storage, Default::default(), false, false, None);
-    let bytes = bald_pe_driver_directives::object(0x8664, &[]).unwrap();
     let mut objects = vec![CoffObject::parse("main.obj", &bytes).unwrap()];
     let imports = [imported("plugin", IMPORT_TYPE_CODE), imported("data", IMPORT_TYPE_DATA)];
     let roots = [b"plugin".to_vec(), b"__imp_data".to_vec(), b"data".to_vec(), b"missing".to_vec()];

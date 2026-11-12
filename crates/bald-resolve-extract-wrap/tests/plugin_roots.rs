@@ -36,7 +36,7 @@ fn defined_original_strengthens_weak_ir_wrapping_without_forcing_native_weak_cal
         ];
         let roots = plugin_roots(&files, &initial, &wrap);
         if expected {
-            assert_eq!(roots, ["__wrap_hook".into(), "entry".into()]);
+            assert_eq!(roots, [bald_script_name::Name::from("__wrap_hook"), bald_script_name::Name::from("entry")]);
         } else {
             assert!(roots.is_empty());
         }
