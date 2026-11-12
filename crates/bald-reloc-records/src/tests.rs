@@ -44,8 +44,8 @@ fn compact_reference_rejects_out_of_bounds() {
 #[test]
 fn exact_encoding_boundaries_and_full_width_rejections() {
     for offset in [0, 1, u32::MAX as u64] {
-        for symbol in [0, 1, u32::MAX as u64] {
-            for kind in [0, 1, u32::MAX as u64] {
+        for symbol in [0, 1, (1 << 20) - 1] {
+            for kind in [0, 1, (1 << 12) - 1] {
                 for addend in [i32::MIN as i64, -1, 0, i32::MAX as i64] {
                     let row = Rela { r_offset: offset, r_info: (symbol << 32) | kind, r_addend: addend };
                     assert_eq!(fields(CompactRela::encode(row).unwrap().decode()), fields(row));
@@ -64,8 +64,11 @@ fn exact_encoding_boundaries_and_full_width_rejections() {
     ] {
         assert!(CompactRela::encode(row).is_none());
     }
-    assert_eq!(std::mem::size_of::<CompactRela>(), 16);
-    assert_eq!(std::mem::align_of::<CompactRela>(), 8);
+    assert_eq!(std::mem::size_of::<CompactRela>(), 12);
+    assert_eq!(std::mem::align_of::<CompactRela>(), 4);
+    for r_info in [1 << 52, 1 << 12, u64::MAX] {
+        assert!(CompactRela::encode(Rela { r_info, ..base }).is_none());
+    }
     assert!(!std::mem::needs_drop::<CompactRela>());
 }
 
@@ -114,7 +117,7 @@ fn materialized_tables_preserve_fields_and_own_their_storage() {
                     state ^= state << 17;
                     Rela {
                         r_offset: if wide { state } else { u64::from(state as u32) },
-                        r_info: state.rotate_left(17),
+                        r_info: state.rotate_left(17) & 0x000f_ffff_0000_0fff,
                         r_addend: if wide {
                             if i.is_multiple_of(2) { i64::MIN } else { i64::MAX }
                         } else {

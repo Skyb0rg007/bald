@@ -380,7 +380,9 @@ mod tests {
 
     #[test]
     fn compact_decode_preserves_full_fields_and_requires_full_fallback() {
-        for rows in [vec![], vec![(0, u32::MAX, u32::MAX, i32::MIN as i64), (u32::MAX as u64, 0, 0, i32::MAX as i64)]] {
+        for rows in
+            [vec![], vec![(0, (1 << 20) - 1, (1 << 12) - 1, i32::MIN as i64), (u32::MAX as u64, 0, 0, i32::MAX as i64)]]
+        {
             let bytes = encode(&rows, true, 0);
             let mut compact = vec![MaybeUninit::uninit(); rows.len()];
             let maximum = try_decode_compact_into(&bytes, &mut compact).unwrap().unwrap();
@@ -401,6 +403,8 @@ mod tests {
             (0, 0, 0, i32::MIN as i64 - 1),
             (0, 0, 0, i32::MAX as i64 + 1),
             (0, 0, 0, i64::MAX),
+            (0, 1 << 20, 0, 0),
+            (0, 0, 1 << 12, 0),
         ] {
             let bytes = encode(&[row], true, 0);
             assert_eq!(try_decode_compact_into(&bytes, &mut [MaybeUninit::uninit()]).unwrap(), None);
