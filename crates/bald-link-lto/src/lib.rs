@@ -599,12 +599,13 @@ pub fn run<'link: 'options, 'options>(
             &claimed,
             &mut native,
         );
-        bald_lto_rescan::reload::preserve_with_roots(
+        bald_lto_rescan::reload::preserve_with_plan(
             &mut kept,
             &kept_positions,
             &claimed,
             &lto_references,
             options.symbols.undefined.iter().map(|name| name.as_bytes()),
+            options.symbols.extraction.expressions,
             &mut native,
             &mut ir,
         );

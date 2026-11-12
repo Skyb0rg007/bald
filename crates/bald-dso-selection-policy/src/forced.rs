@@ -83,4 +83,33 @@ pub fn script_events<'a, 'link>(
     script_definitions(resolution, positions)
         .map(|(at, name)| (at, RegularEvent::Definition(name)))
         .chain(script_demands(resolution, positions, objects).map(|(at, name)| (at, RegularEvent::Demand(name, false))))
+        .chain(script_commons(resolution, positions, objects))
+}
+
+fn script_commons<'link>(
+    resolution: &Resolution<'link>,
+    positions: &[usize],
+    objects: &[FileRef<'link>],
+) -> Vec<(usize, bald_layout_dyn_demand::RegularEvent<'link>)> {
+    let common: rustc_hash::FxHashSet<_> = resolution
+        .original_script_defs
+        .iter()
+        .filter_map(|(&id, definition)| {
+            matches!(definition, bald_resolve_types::Definition::Common { .. }).then_some(id)
+        })
+        .collect();
+    let mut events = Vec::new();
+    if !common.is_empty() {
+        for (file, globals) in resolution.file_globals.iter().enumerate() {
+            for (local, &id) in globals.iter().enumerate() {
+                if common.contains(&id) && objects[file].symbols[objects[file].first_global + local].is_common() {
+                    events.push((
+                        positions.get(file).copied().unwrap_or(0),
+                        bald_layout_dyn_demand::RegularEvent::CommonDefinition(resolution.globals[id.index()].name),
+                    ));
+                }
+            }
+        }
+    }
+    events
 }

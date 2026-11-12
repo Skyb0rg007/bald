@@ -26,6 +26,7 @@ bald-coff-types = { path = "../bald-coff-types" }
 bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-input-probe = { path = "../bald-input-probe" }
 bald-pe-extract-types = { path = "../bald-pe-extract-types" }
+bald-pe-driver-directives = { path = "../bald-pe-driver-directives" }
 anyhow.workspace = true
 bald-input-storage = { path = "../bald-input-storage" }
 rayon.workspace = true

@@ -76,7 +76,8 @@ fn missing(image: &Image<'_>, changed: &[Changed<'_>]) -> Missing {
     let imports = image.imports(&names);
     let mut needed: Vec<(Vec<u8>, bool)> = (weak_only.into_iter())
         .filter(|(name, weak)| {
-            !globals.contains_key(*name) && imports.get(*name).is_none_or(|import| import.weak && !weak)
+            (dropped.binary_search_by(|old| old.as_slice().cmp(name)).is_ok() || !globals.contains_key(*name))
+                && imports.get(*name).is_none_or(|import| import.weak && !weak)
         })
         .map(|(name, weak)| (name.to_vec(), weak))
         .collect();
@@ -151,7 +152,7 @@ pub fn complete<'a>(
     unexports: bool,
 ) -> Result<Completed<'a>, String> {
     // The unchanged objects' symbols, read once, when first needed.
-    shelf.archive_transitions(&changed, tables)?;
+    bald_elf_replace_demand::archive::transitions(shelf, image, &changed, tables)?;
     let mut unused = FxHashSet::default();
     let mut wanted = FxHashSet::default();
     let mut asked: FxHashSet<Vec<u8>> = FxHashSet::default();
@@ -380,7 +381,7 @@ pub fn transitions<'s>(
     // A name the image defines needs no import.
     let defined = image.globals(&undefined.iter().map(Vec::as_slice).collect());
     let copied = image.copied_imports(&undefined.iter().map(Vec::as_slice).collect())?;
-    undefined.retain(|name| !defined.contains_key(name) || copied.contains_key(name));
+    undefined.retain(|name| !defined.contains_key(name) || copied.contains_key(name) || wanted.contains(name));
     let imports = image.imports(&undefined.iter().map(Vec::as_slice).collect());
     let mut queried = undefined;
     queried.extend(visible.iter().cloned());

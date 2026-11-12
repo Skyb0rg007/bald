@@ -82,14 +82,14 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
     // line that caused them, before an appended synthetic input slot.
     let definition_slots: Vec<usize> = (slots.iter())
         .map(|&slot| {
-            let generated = paths[slot].as_os_str().as_encoded_bytes().starts_with(b"<");
+            let generated = lto.is_generated(datas[slot]);
             if generated { 0 } else { slot }
         })
         .collect();
     // GNU ld treats a weak external as no definition and pulls a member that
     // defines the name; only lld-link lets the alias keep the member out.
     let weak_defined = if !exports.gnu {
-        weak_definitions(&objects, &summaries, &definition_slots, ar_index, names)
+        weak_definitions(&objects, &summaries, &definition_slots, &slots, ar_index, names)
     } else {
         Vec::new()
     };
@@ -551,6 +551,7 @@ fn weak_definitions(
     objects: &[ParsedCoff<'_>],
     summaries: &[Arc<ArchiveSymbols>],
     slots: &[usize],
+    reference_slots: &[usize],
     definers: &[Option<(usize, u64)>],
     names: &mut bald_pe_extract_types::names::ArchiveNames<'_>,
 ) -> Vec<usize> {
@@ -572,9 +573,11 @@ fn weak_definitions(
     if first_weak.is_empty() {
         return Vec::new();
     }
-    for ((object, symbols), &slot) in objects.iter().zip(summaries).zip(slots) {
+    for ((object, symbols), &slot) in objects.iter().zip(summaries).zip(reference_slots) {
         // Members committed before codegen loaded after the command line;
         // their archive slot is not the arrival of their undefineds.
+        // A generated object's definitions stand for the original IR, but
+        // its newly emitted references arrive after the native weak aliases.
         if object.origin.archive_name_len() != 0 {
             continue;
         }

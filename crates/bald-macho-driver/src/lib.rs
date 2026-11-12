@@ -359,6 +359,8 @@ fn link_inner(
     bald_relink_artifact::forget(input_context);
     bald_input_cache_state::mark_cache_stale(input_context.cache_recorder());
     let LoadedInputs {
+        loader_exports,
+        loader_weak_exports,
         lto_hidden_definitions,
         lto_facts,
         lto_references,
@@ -553,17 +555,6 @@ fn link_inner(
         }
         aligned
     });
-    let (loader_exports, loader_weak_exports) = match &macho_args.bundle_loader {
-        Some(path) => {
-            let data = bald_input_load::mmap_input(input_context, path)
-                .with_context(|| format!("cannot read -bundle_loader {}", path.display()))?;
-            let loader =
-                bald_macho_dylib::parse_loader_bytes(&path.display().to_string(), data, target_cputype, target_subtype)
-                    .map_err(bald_error::Error::into_anyhow)?;
-            (loader.exports, loader.weak_exports)
-        }
-        None => (Vec::new(), Vec::new()),
-    };
     let explicit_install_names: FxHashSet<_> = if macho_args.warn_unused_dylibs {
         dylibs.iter().take(explicit_dylibs).map(|dylib| dylib.install_name.clone()).collect()
     } else {

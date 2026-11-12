@@ -158,6 +158,7 @@ pub fn link<'link>(
             loader_exports: opts.loader_exports,
             why_live: opts.why_live,
             header: &opts.header,
+            init_offsets: opts.header.init_offsets || opts.chained_fixups,
             undefined: opts.undefined,
             exported: opts.exported_symbols,
             unexported: opts.unexported_symbols,
@@ -360,6 +361,8 @@ pub fn link<'link>(
     } else {
         Vec::new()
     };
+    let imported_weak_defs =
+        bald_macho_finish::imported_weak_definitions(&dylibs, &names, &import_ordinal, opts.loader_weak_exports);
     // Export-trie reexports name load commands even when ordinary imports
     // use flat lookup. Capture only these targets after dylib renumbering.
     let reexport_ordinals = (opts.flat_namespace && !reexports.is_empty()).then(|| {
@@ -581,14 +584,13 @@ pub fn link<'link>(
     // Nor can a patch keep branch-thunk islands: an image with them relinks
     // in full.
     // A patch rebuilds the export trie without re-exports.
-    let record_patch = opts.record_patch
-        && !opts.header.init_offsets
-        && section_boundaries.is_empty()
-        && thunks.is_empty()
-        && reexports.is_empty();
+    let record_patch = opts.record_patch && section_boundaries.is_empty() && thunks.is_empty() && reexports.is_empty();
     let section_offsets = record_patch.then(|| PatchSource::offsets(&out_secs));
-    let incremental =
-        (record_patch && opts.header.incremental).then(|| (PatchSource::sections(&out_secs), imports.clone()));
+    // Converted tables retain a plain-byte snapshot: unchanged initializer
+    // inputs do not prevent patching an ordinary function body. Their input
+    // and output shapes differ, so the general placer must not replay them.
+    let incremental = (record_patch && opts.header.incremental && init_offsets.is_empty())
+        .then(|| (PatchSource::sections(&out_secs), imports.clone()));
     let emitted = finish(FinishInput {
         context: FinishContext {
             replan: opts.replan.as_deref(),
@@ -608,6 +610,7 @@ pub fn link<'link>(
                 dylibs: &dylibs,
                 native_weak_overrides: &native_weak_overrides,
                 loader_weak_exports: opts.loader_weak_exports,
+                imported_weak_defs: &imported_weak_defs,
                 import_ordinal: &import_ordinal,
                 weak_imports: &weak_imports,
                 local_got_names: &local_got_names,
@@ -681,23 +684,7 @@ pub fn link<'link>(
     let incremental = incremental.map(|(sections, imports)| IncrementalSource {
         lto_facts: opts.lto_facts.clone(),
         has_weak_exports: emitted.weak_exports,
-        weak_dylib_imports: dylibs
-            .iter()
-            .enumerate()
-            .flat_map(|(index, dylib)| {
-                let names = &names;
-                let ordinals = &import_ordinal;
-                dylib.weak_exports.iter().filter_map(move |symbol| {
-                    let name = names.find(symbol)?;
-                    let ordinal = ordinals.get(&name)?;
-                    (ordinal.is_special() || ordinal.raw() == index as i64 + 1).then_some(name)
-                })
-            })
-            .chain(opts.loader_weak_exports.iter().filter_map(|symbol| {
-                let name = names.find(symbol)?;
-                (import_ordinal.get(&name)?.raw() == -1).then_some(name)
-            }))
-            .collect(),
+        weak_dylib_imports: imported_weak_defs,
         dead_strip: opts.dead_strip,
         optional_dylibs,
         has_weak_dylib_exports,

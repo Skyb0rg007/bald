@@ -1,5 +1,5 @@
 //! Mach-O input routing and load coordination.
-use anyhow::Result;
+use anyhow::{Context, Result};
 use bald_args_common::InputKind;
 use bald_input_load::{InputContext, mmap_input_meta};
 use bald_input_storage::par_collect_ok;
@@ -31,6 +31,20 @@ pub fn load<'link>(
     let paths = resolve_input_paths(input_context, &request)?;
     let target = macho_target_cputype(request.options.arch.as_deref(), &paths);
     let target_cputype = target.0;
+    let loader = request
+        .options
+        .bundle_loader
+        .as_ref()
+        .map(|path| {
+            let data = bald_input_load::mmap_input(input_context, path)
+                .with_context(|| format!("cannot read -bundle_loader {}", path.display()))?;
+            bald_macho_dylib::parse_loader_bytes(&path.display().to_string(), data, target.0, target.1)
+                .map_err(bald_error::Error::into_anyhow)
+        })
+        .transpose()?;
+    let (loader_exports, loader_weak_exports) =
+        loader.map_or_else(|| (Vec::new(), Vec::new()), |loader| (loader.exports, loader.weak_exports));
+    let loader_names: FxHashSet<_> = loader_exports.iter().map(Vec::as_slice).collect();
     let mut loaded = load_resolved_inputs(input_context, &paths, target, request.options.objc_load, diagnostics)?;
     let mut duplicate_archives = Vec::new();
     if request.options.warn_duplicate_libraries {
@@ -85,22 +99,25 @@ pub fn load<'link>(
         &roots,
         phase,
         &mut |state, extra_roots| {
-            if state.dylibs.is_empty() {
+            if state.dylibs.is_empty() && loader_names.is_empty() {
                 return Ok(FxHashMap::default());
             }
             let preceding = vec![state.dylibs.len(); state.archive_members.len().max(1)];
             let exporters =
                 dylib_first_exporters(input_context, state, &request, (&preceding, target_cputype), extra_roots)?;
-            Ok(exporters
+            let mut exporters: FxHashMap<_, _> = exporters
                 .into_iter()
                 .filter_map(|(name, dylib)| {
                     state
                         .input_order
                         .as_ref()?
                         .get(&(state.dylibs[dylib].3.as_ptr() as usize))
-                        .map(|&(position, _)| (name, position))
+                        .map(|&(position, _)| (name, position + 1))
                 })
-                .collect())
+                .collect();
+            // Rank zero is reserved for the loader, which precedes all inputs.
+            exporters.extend(loader_names.iter().map(|name| (name.to_vec(), 0)));
+            Ok(exporters)
         },
         &mut |state| {
             let before = (
@@ -149,7 +166,8 @@ pub fn load<'link>(
         // A member is not loaded for a name a dylib before its archive exports.
         let shadowed = |member: usize, name: &[u8]| {
             let before = preceding.as_ref().and_then(|p| p.get(member)).copied();
-            (first_exporters.get(name)).is_some_and(|&dylib| before.is_some_and(|n| dylib < n))
+            loader_names.contains(name)
+                || (first_exporters.get(name)).is_some_and(|&dylib| before.is_some_and(|n| dylib < n))
         };
         extract_archive_members_cached(
             input_context.cache_read(),
@@ -158,7 +176,10 @@ pub fn load<'link>(
             request.why_load,
             request.options.demangle,
             &roots,
-            ((!first_exporters.is_empty()).then_some(&shadowed), state.input_order.as_deref()),
+            (
+                (!first_exporters.is_empty() || !loader_names.is_empty()).then_some(&shadowed),
+                state.input_order.as_deref(),
+            ),
         )?;
     }
     phase("extract");
@@ -203,6 +224,8 @@ pub fn load<'link>(
     let mut lto_strong_references: Vec<_> = state.lto_strong_references.into_iter().collect();
     lto_strong_references.sort_unstable();
     Ok(LoadedInputs {
+        loader_exports,
+        loader_weak_exports,
         lto_hidden_definitions: state.lto_hidden_definitions,
         lto_facts: state.lto_facts,
         lto_references: state.lto_references,

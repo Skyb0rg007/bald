@@ -345,9 +345,9 @@ pub fn pdb(
             module.dbi_name = Some(names.clone());
         }
     }
-    // Directive-only IR views preserve link policy, but are not MSVC PDB compilands.
+    // Directive-only IR views preserve link policy, but are not LLD PDB compilands.
     let hidden = bald_pe_write_types::pdb_hidden_objects(objects.iter().map(|o| o.name.as_str()));
-    let omit_lto_summaries = !options.gnu_symbols && !options.mingw_section_names;
+    let omit_lto_summaries = !options.gnu_symbols;
     let pdb_objects: Vec<_> =
         (hidden..objects.len()).filter(|&index| !(omit_lto_summaries && objects[index].lto_summary)).collect();
     let mut modules: Vec<_> = modules

@@ -405,7 +405,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     continue;
                 }
                 use bald_wasm_archive_lto::{Action, Round};
-                let (first_met, order) = first_met(Sources {
+                let (first_met, shared_weak, order) = first_met(Sources {
                     opts,
                     active: &active,
                     names: &names,
@@ -477,6 +477,7 @@ pub fn run<'ctx, 'a>(input: ResolvedInputs<'ctx, 'a>) -> Result<Option<Resolved<
                     shared_definitions: &shared_definitions,
                     input_order: &parsed_order,
                     first_met: &first_met,
+                    shared_weak: &shared_weak,
                     file_parse: &order.file_parse,
                     bitcode_parse: &order.bitcode_parse,
                     roots: &roots,
@@ -718,7 +719,7 @@ fn replay(sources: &Sources<'_, '_>, generated: &[usize], mut spelled: Option<&m
     for (file, symbols) in lto.input_symbols().enumerate() {
         let mut file_symbols = bitcode.start(file);
         for (index, (name, flags)) in symbols.iter().enumerate() {
-            let weak_reference = flags & 0x700 == 0x500;
+            let weak = matches!(flags & 0x700, 0x300 | 0x500);
             let definition = !matches!(flags & 0x700, 0x400 | 0x500);
             let id = match std::str::from_utf8(name).ok().and_then(|name| names.find(name)) {
                 Some(id) => id,
@@ -731,7 +732,7 @@ fn replay(sources: &Sources<'_, '_>, generated: &[usize], mut spelled: Option<&m
                 }
                 None => continue,
             };
-            file_symbols.push(load_order::Symbol::new(id, index, definition).with_weak(weak_reference));
+            file_symbols.push(load_order::Symbol::new(id, index, definition).with_weak(weak));
         }
     }
     // A library defines, at its position, the names no earlier one does.
@@ -772,7 +773,7 @@ fn replay(sources: &Sources<'_, '_>, generated: &[usize], mut spelled: Option<&m
 /// taking part, the file defining it first: an LTO input, or None for an
 /// object. Between equally weak definitions LTO keeps that one, as wasm-ld
 /// does. Also the replayed order, for its unselected and unreached members.
-fn first_met(sources: Sources<'_, '_>) -> (HashMap<String, Option<usize>>, load_order::Order) {
+fn first_met(sources: Sources<'_, '_>) -> (HashMap<String, Option<usize>>, HashSet<String>, load_order::Order) {
     let mut spelled = Vec::new();
     let mut order = replay(&sources, &[], Some(&mut spelled));
     let objects = sources.active.len();
@@ -788,7 +789,16 @@ fn first_met(sources: Sources<'_, '_>) -> (HashMap<String, Option<usize>>, load_
         })
         .collect();
     bald_wasm_archive_lto::stubs::comdat_order(sources.lto, &order.bitcode_parse, &mut first);
-    (first, order)
+    let mut shared_weak = HashSet::new();
+    if !sources.shared.0.is_empty() {
+        let inputs: Vec<_> = sources.lto.input_symbols().collect();
+        for &(file, symbol) in &order.shared_weak {
+            if let Some(input) = file.checked_sub(objects) {
+                shared_weak.insert(String::from_utf8_lossy(&inputs[input][symbol].0).into_owned());
+            }
+        }
+    }
+    (first, shared_weak, order)
 }
 /// Put the objects in the order wasm-ld lists them, with COMDATs selected in
 /// its parse order. Returns the old index of each object when the order

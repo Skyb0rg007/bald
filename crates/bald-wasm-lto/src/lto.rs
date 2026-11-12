@@ -45,6 +45,8 @@ pub struct Resolution<'a> {
     /// input wasm-ld meets defining it first: Some LTO input, or None for a
     /// native object. Equally weak definitions keep that one.
     pub first_met: &'a hashbrown::HashMap<String, Option<usize>>,
+    /// Weak IR definitions encountered after a shared-library provider.
+    pub shared_weak: &'a HashSet<String>,
     /// LTO input indices in wasm-ld parse order.
     pub module_order: &'a [usize],
     /// Joint native/bitcode parse rank for each LTO input.
@@ -379,6 +381,7 @@ impl<'a> Lto<'a> {
             native: resolution.native.iter().map(|(n, v)| (n.clone(), v.clone())).collect(),
             input_order: resolution.input_order.iter().map(|(n, v)| (n.clone(), *v)).collect(),
             first_met: resolution.first_met.iter().map(|(n, v)| (n.clone(), *v)).collect(),
+            shared_weak: resolution.shared_weak.iter().cloned().collect(),
             module_order: resolution.module_order.to_vec(),
             comdat_order: resolution.comdat_order.to_vec(),
             visible: resolution.visible.iter().cloned().collect(),
@@ -495,7 +498,9 @@ impl<'a> Lto<'a> {
                     let name = std::str::from_utf8(name)?;
                     let kind = flags & 0x700;
                     let defined = !matches!(kind, 0x400 | 0x500);
-                    let mut prevailing = defined && selected.get(name.as_bytes()).is_some_and(|&(index, _)| index == i);
+                    let mut prevailing = defined
+                        && selected.get(name.as_bytes()).is_some_and(|&(index, _)| index == i)
+                        && !(kind == 0x300 && resolution.shared_weak.contains(name));
                     let coalesced = groups.symbols[i].get(name.as_bytes()).is_some_and(|group| {
                         resolution
                             .native

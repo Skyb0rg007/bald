@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod imports;
 pub mod order;
 pub mod shared;
 pub mod stubs;
@@ -44,6 +45,7 @@ pub struct Round<'view, 'ctx, 'a> {
     pub input_order: &'view HashMap<String, usize>,
     /// See bald_wasm_lto::lto::Resolution::first_met.
     pub first_met: &'view HashMap<String, Option<usize>>,
+    pub shared_weak: &'view HashSet<String>,
     pub file_parse: &'view [usize],
     pub bitcode_parse: &'view [usize],
     pub roots: &'view [String],
@@ -70,6 +72,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
         shared_definitions,
         input_order,
         first_met,
+        shared_weak,
         file_parse,
         bitcode_parse,
         roots,
@@ -123,6 +126,9 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
     referenced.clear();
     for object in objects.iter_mut() {
         object.rejected_comdats.clear();
+        // Wrapping is applied after archive/LTO closure. Refresh original IR
+        // binding history here when a later round changes the selected inputs.
+        object.redirected_imports.clear();
     }
     // Claim native groups when their file begins parsing, before any
     // archive member its references extract. Physical layout order can differ.
@@ -207,6 +213,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
                 .flat_map(|(_, o)| o.symbols.iter().filter(|s| !s.local()).map(|s| s.name.to_owned())),
         )
         .collect();
+    imports::defined_before_constraints(objects, active, lto, input_order);
     timer.phase("wasm-lto-prepare");
     let mut parse_rank = vec![usize::MAX; objects.len() + lto.input_count()];
     for (rank, &file) in file_parse.iter().enumerate() {
@@ -255,6 +262,7 @@ pub fn compile(round: Round<'_, '_, '_>) -> Result<Action> {
             native_comdats: &native_comdats,
             input_order,
             first_met,
+            shared_weak,
             module_order: bitcode_parse,
             comdat_order: &parse_rank[objects.len()..],
             visible: &visible,

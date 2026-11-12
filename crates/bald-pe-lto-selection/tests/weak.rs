@@ -68,3 +68,32 @@ fn two_different_native_defaults_before_ir_still_report_the_duplicate() {
     selection.select(&[&objects[0], &shared], &bindings(9), &[0, 4]).unwrap();
     assert!(selection.duplicates.is_empty(), "aliases of the same external fallback are compatible");
 }
+
+#[test]
+fn real_ir_weak_definition_replaces_native_tentative_storage() {
+    let mut bytes = vec![0; 20 + 18 + 4];
+    bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+    bytes[8..12].copy_from_slice(&20u32.to_le_bytes());
+    bytes[12..16].copy_from_slice(&1u32.to_le_bytes());
+    bytes[20..24].copy_from_slice(b"hook");
+    bytes[28..32].copy_from_slice(&4u32.to_le_bytes());
+    bytes[36] = IMAGE_SYM_CLASS_EXTERNAL;
+    bytes[38..42].copy_from_slice(&4u32.to_le_bytes());
+    for position in [0, 2] {
+        let mut object = CoffObject::parse("common.obj", &bytes).unwrap();
+        let mut selection = Selection::default();
+        selection.select(&[&object], &bindings(1), &[position]).unwrap();
+        selection.apply(&mut object);
+        assert_eq!(object.symbols[0].common_size(), None);
+        assert_eq!((object.symbols[0].section_number, object.symbols[0].value), (0, 0));
+        assert_eq!(object.symbol_name(&object.symbols[0]), b"hook");
+    }
+    let mut object = CoffObject::parse("common.obj", &bytes).unwrap();
+    let mut selection = Selection::default();
+    let mut absent = bindings(1);
+    absent.weak[0].clear();
+    absent.weak_winners.clear();
+    selection.select(&[&object], &absent, &[0]).unwrap();
+    selection.apply(&mut object);
+    assert_eq!(object.symbols[0].common_size(), Some(4));
+}

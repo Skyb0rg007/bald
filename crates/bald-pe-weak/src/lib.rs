@@ -56,7 +56,7 @@ pub struct Selection<'a> {
     nonzero: Option<FxHashSet<&'a [u8]>>,
     last: bool,
     gnu_ld: bool,
-    imports: std::cell::OnceCell<FxHashMap<Vec<u8>, usize>>,
+    imports: std::cell::OnceCell<FxHashSet<Vec<u8>>>,
 }
 impl<'a> Selection<'a> {
     /// Strict lld-link weak aliases replace an earlier conflicting fallback,
@@ -100,8 +100,9 @@ impl<'a> Selection<'a> {
         }
         Ok(())
     }
-    /// A previously loaded import is a definition that a later weak alias
-    /// cannot displace. Build this small index only when an alias occurs.
+    /// A loaded code import defines its thunk; a weak external is only an
+    /// alias and cannot replace that definition, regardless of input order.
+    /// Build this small index only when an alias occurs.
     pub fn insert_imported<const ORDERED: bool>(
         &mut self,
         objects: &'a [CoffObject<'a>],
@@ -113,19 +114,16 @@ impl<'a> Selection<'a> {
             && self
                 .imports
                 .get_or_init(|| {
-                    let mut ranks = FxHashMap::<Vec<u8>, usize>::default();
-                    for import in imports.iter().filter(|import| {
-                        import.import_type == bald_coff_archive::IMPORT_TYPE_CODE && (!self.gnu_ld || import.direct_dll)
-                    }) {
-                        ranks
-                            .entry(import.name.to_vec())
-                            .and_modify(|rank| *rank = (*rank).min(import.member.0))
-                            .or_insert(import.member.0);
-                    }
-                    ranks
+                    imports
+                        .iter()
+                        .filter(|import| {
+                            import.import_type == bald_coff_archive::IMPORT_TYPE_CODE
+                                && (!self.gnu_ld || import.direct_dll)
+                        })
+                        .map(|import| import.name.to_vec())
+                        .collect()
                 })
-                .get(alias.name)
-                .is_some_and(|&rank| self.gnu_ld || rank < objects[alias.object].origin.rank() as usize)
+                .contains(alias.name)
         {
             return;
         }

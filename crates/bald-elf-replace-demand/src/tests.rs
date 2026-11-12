@@ -25,12 +25,12 @@ fn object(binding: u8, section: u32) -> Vec<u8> {
 }
 
 #[test]
-fn only_a_changed_revision_that_lost_an_undefined_name_is_risky() {
+fn losing_a_strong_undefined_demand_includes_weakening_it() {
     let context = NameHashContext::default();
     let keys = context.keys();
     let old = Object { undefined: vec![b"needed".to_vec()], ..Default::default() };
     for (binding, section, expected) in
-        [(STB_GLOBAL, 0, false), (STB_WEAK, 0, false), (STB_LOCAL, 0, true), (STB_GLOBAL, 1, true)]
+        [(STB_GLOBAL, 0, false), (STB_WEAK, 0, true), (STB_LOCAL, 0, true), (STB_GLOBAL, 1, true)]
     {
         let bytes = object(binding, section);
         let mut risky = FxHashSet::default();

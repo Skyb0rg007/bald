@@ -332,10 +332,24 @@ pub fn seed_definitions<'link, 'table>(
 ) -> bool {
     let deferred = deferred_assignments(values);
     let mut conditional = false;
+    let mut commons = None;
     for (name, position, provide) in definitions {
         let Some(target) = lazy.entry_by_name(keys, name.as_slice()) else { continue };
         conditional |= *provide || *position != 0;
         if *provide || deferred.contains(&(name.as_slice(), *position)) {
+            continue;
+        }
+        // A tentative input definition still upgrades from an archive before
+        // the late assignment supplies its final value (GNU --defsym).
+        let commons = commons.get_or_insert_with(|| {
+            seeds
+                .iter()
+                .flat_map(|seed| &seed.queue)
+                .filter(|entry| entry.upgrade_common)
+                .map(|entry| entry.entry.key())
+                .collect::<FxHashSet<_>>()
+        });
+        if commons.contains(&target.key()) {
             continue;
         }
         if *position <= target.as_match(lazy).member.index() {
@@ -471,7 +485,13 @@ pub fn wrapped_roots<'link, T: ExtractionInput<'link>>(
     initial: &[Name],
     wrap: &[String],
 ) -> Vec<Name> {
-    if ld_lld && !wrap.is_empty() { bald_resolve_extract_wrap::option_roots(files, initial, wrap) } else { Vec::new() }
+    if wrap.is_empty() {
+        Vec::new()
+    } else if ld_lld {
+        bald_resolve_extract_wrap::option_roots(files, initial, wrap)
+    } else {
+        bald_resolve_extract_wrap::plugin_roots(files, initial, wrap)
+    }
 }
 
 /// Assignments whose operands need the ordered script-opening readiness check.

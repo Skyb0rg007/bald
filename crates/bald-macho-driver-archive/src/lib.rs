@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 
 pub mod order;
-mod ordered;
+pub mod ordered;
 mod selection;
 pub mod visibility;
 
@@ -187,7 +187,13 @@ pub fn extract_archive_members_cached<'link>(
             let mut causes = Vec::new();
             let pulled = if let Some(order) = &read_order {
                 ordered::extract(
-                    ordered::Inputs { objects: &object_ids, members: &member_ids, order, definers: &definers },
+                    ordered::Inputs {
+                        objects: &object_ids,
+                        members: &member_ids,
+                        order,
+                        definers: &definers,
+                        forced: &[],
+                    },
                     &roots,
                     |member, id| causes.push((member, id)),
                 )?

@@ -10,6 +10,7 @@ use bald_input_load::InputContext;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
+mod lazy;
 
 /// An input's path and its bytes, if it could be read.
 pub type Mapped<'a> = (String, Option<&'a [u8]>);

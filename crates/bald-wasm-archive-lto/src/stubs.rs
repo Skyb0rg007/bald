@@ -137,14 +137,18 @@ pub fn strong_references<'a>(
 
 /// COMDAT ownership is decided when a module joins, before following its refs.
 pub fn comdat_order(lto: &bald_wasm_lto::lto::Lto<'_>, order: &[usize], first: &mut HashMap<String, Option<usize>>) {
+    if first.is_empty() {
+        return;
+    }
     let inputs: Vec<_> = lto.input_symbols().collect();
     let mut seen = HashSet::new();
     for &input in order {
         for (name, flags) in inputs[input] {
-            if flags & bald_llvm_wasm_metadata::wasm_metadata::COMDAT != 0
+            if !matches!(flags & 0x700, 0x400 | 0x500)
                 && let Ok(name) = std::str::from_utf8(name)
-                && seen.insert(name)
                 && first.get(name).is_some_and(Option::is_some)
+                && seen.insert(name)
+                && flags & bald_llvm_wasm_metadata::wasm_metadata::COMDAT != 0
             {
                 first.insert(name.to_owned(), Some(input));
             }

@@ -8,10 +8,18 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Default)]
 pub struct Selection {
     losers: FxHashMap<usize, Vec<(usize, usize)>>,
+    commons: FxHashMap<usize, Vec<usize>>,
     pub duplicates: Vec<String>,
 }
 impl Selection {
     pub fn apply(&mut self, object: &mut CoffObject<'_>) {
+        if let Some(commons) = self.commons.get(&(object.data.as_ptr() as usize)) {
+            for &index in commons {
+                // A real IR weak definition replaces tentative native storage.
+                // Retain the name as an undefined reference to the winner.
+                object.symbols[index].value = 0;
+            }
+        }
         if let Some(losers) = self.losers.get(&(object.data.as_ptr() as usize)) {
             for &(alias, target) in losers {
                 object.symbols[alias].storage_class = IMAGE_SYM_CLASS_EXTERNAL;
@@ -36,6 +44,7 @@ impl Selection {
         positions: &[usize],
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         self.losers.clear();
+        self.commons.clear();
         self.duplicates.clear();
         #[derive(PartialEq)]
         enum Target<'a> {
@@ -69,6 +78,9 @@ impl Selection {
                 let name = object.symbol_name(symbol);
                 if !names.contains(name) {
                     continue;
+                }
+                if symbol.common_size().is_some() && bindings.weak_winners.contains_key(name) {
+                    self.commons.entry(object.data.as_ptr() as usize).or_default().push(index);
                 }
                 if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL && symbol.section_number > 0 {
                     strong.insert(name);

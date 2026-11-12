@@ -110,11 +110,30 @@ impl Selection {
                 }
             }
         }
+        // A native non-COMDAT-strength definition outranks an IR selectany
+        // definition. Probe codegen's ANY vs NODUPLICATES mismatch must not
+        // turn that symbol-strength election into a COMDAT selection error.
+        let mut native_strong = rustc_hash::FxHashSet::default();
         let mut counts = FxHashMap::<&[u8], (usize, bool)>::default();
         for &index in &inverse[..native.len()] {
             for role in &roles[index] {
-                if let Some(Comdat::Leader { key, .. }) = role {
+                if let Some(Comdat::Leader { key, selection }) = role {
                     counts.entry(key).or_default().1 = true;
+                    if *selection == bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES {
+                        native_strong.insert(*key);
+                    }
+                }
+            }
+        }
+        if !native_strong.is_empty() {
+            for (i, probe) in probes.iter().enumerate() {
+                for role in &mut roles[inverse[native.len() + i]] {
+                    if let Some(Comdat::Leader { key, selection: bald_coff_types::IMAGE_COMDAT_SELECT_ANY }) = role
+                        && native_strong.contains(*key)
+                    {
+                        rejected.push((probe.module, key.to_vec()));
+                        *role = Some(Comdat::Discarded);
+                    }
                 }
             }
         }

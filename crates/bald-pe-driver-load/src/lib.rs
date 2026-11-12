@@ -595,7 +595,7 @@ pub fn load<'link>(
         same_bytes: same_bytes.clone(),
         rewrite_member,
         eager_imports: whole_imports.clone(),
-        optional_roots: late_includes,
+        optional_roots: late_includes.clone(),
         ..ExtractionCache::default()
     };
     let mut generated_slots: Vec<usize> = Vec::new();
@@ -826,9 +826,7 @@ pub fn load<'link>(
                         } else {
                             format!("{}.lto.{i}.obj", output.display())
                         };
-                        paths.push(
-                            if pe_args.lld_link && !pe_args.lld_mingw { name } else { format!("<{name}>") }.into(),
-                        );
+                        paths.push(if pe_args.lld_link || request.ld_lld { name } else { format!("<{name}>") }.into());
                         datas.push(object);
                     }
                 }
@@ -949,8 +947,11 @@ pub fn load<'link>(
         warnings.append(&mut comdats.duplicates);
         warnings.append(&mut comdats.strong.warnings);
     }
+    let response_paths = pe_args.full_path_rsp.as_ref().map(|_| {
+        paths.iter().zip(&datas).filter(|(_, data)| !lto.is_generated(data)).map(|(path, _)| path.clone()).collect()
+    });
     let thin_paths = lto.into_thin_paths();
-    let objects: Vec<_> = objects
+    let mut objects: Vec<_> = objects
         .into_iter()
         .map(|object| {
             let mut object = Arc::into_inner(object).expect("live COFF input has unique ownership after extraction");
@@ -964,6 +965,7 @@ pub fn load<'link>(
             Ok(object)
         })
         .collect::<Result<Vec<_>>>()?;
+    inputs::retain_optional_imports(input_context, &mut objects, &imports, &late_includes)?;
     stdcall_fixups.append_warnings(pe_args.stdcall.fixup_warnings, pe_args.lld_link, &mut warnings);
     bald_pe_input_policy::script(request.script_targets, request.script_arch, request.script_sections, &objects)?;
     timer.phase("pe-parse");
@@ -974,6 +976,7 @@ pub fn load<'link>(
             imports,
             entry,
             paths,
+            response_paths,
             datas,
             thin_paths,
             resource_paths,

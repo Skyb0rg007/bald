@@ -48,6 +48,7 @@ pub struct FinishDynamic<'a> {
     pub native_weak_overrides: &'a FxHashSet<&'a [u8]>,
     pub loader_weak_exports: &'a [Vec<u8>],
     pub import_ordinal: &'a FxHashMap<NameId, DylibOrdinal>,
+    pub imported_weak_defs: &'a FxHashSet<NameId>,
     pub weak_imports: &'a FxHashSet<NameId>,
     pub local_got_names: &'a [NameId],
     pub tlvp_names: &'a [NameId],
@@ -114,6 +115,34 @@ pub struct FinishImage {
     pub linkedit_fileoff: u64,
 }
 
+/// Resolve weakness before flat lookup replaces the chosen provider's ordinal.
+pub fn imported_weak_definitions(
+    dylibs: &[MachoDylib],
+    names: &NameTable<'_>,
+    import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
+    loader_weak_exports: &[Vec<u8>],
+) -> FxHashSet<NameId> {
+    let mut imported_weak_defs: FxHashSet<NameId> = dylibs
+        .iter()
+        .enumerate()
+        .flat_map(|(index, dylib)| {
+            dylib.weak_exports.iter().filter_map(move |symbol| {
+                let name = names.find(symbol)?;
+                let ordinal = import_ordinal.get(&name)?;
+                (ordinal.raw() == index as i64 + 1).then_some(name)
+            })
+        })
+        .collect();
+    imported_weak_defs.extend(loader_weak_exports.iter().filter_map(|symbol| {
+        let name = names.find(symbol)?;
+        (import_ordinal
+            .get(&name)
+            .is_some_and(|ordinal| ordinal.raw() == i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE)))
+        .then_some(name)
+    }));
+    imported_weak_defs
+}
+
 pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
     let FinishInput { context, config, fixups, mut image } = input;
     let base = context.policies.emit.commands.header.base(config.mode);
@@ -126,28 +155,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
         .chain(context.dynamic.loader_weak_exports.iter().map(Vec::as_slice))
         .chain(context.dynamic.native_weak_overrides.iter().copied())
         .collect();
-    let mut imported_weak_defs: FxHashSet<NameId> = context
-        .dynamic
-        .dylibs
-        .iter()
-        .enumerate()
-        .flat_map(|(index, dylib)| {
-            dylib.weak_exports.iter().filter_map(move |symbol| {
-                let name = context.link.names.find(symbol)?;
-                let ordinal = context.dynamic.import_ordinal.get(&name)?;
-                (ordinal.is_special() || ordinal.raw() == index as i64 + 1).then_some(name)
-            })
-        })
-        .collect();
-    imported_weak_defs.extend(context.dynamic.loader_weak_exports.iter().filter_map(|symbol| {
-        let name = context.link.names.find(symbol)?;
-        (context
-            .dynamic
-            .import_ordinal
-            .get(&name)
-            .is_some_and(|ordinal| ordinal.raw() == i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE)))
-        .then_some(name)
-    }));
+    let imported_weak_defs = context.dynamic.imported_weak_defs;
     // Addresses are final, so the exports are known now. Their trie is
     // mostly serial work, so it is encoded on its own thread while the
     // image is relocated and the other dyld blobs are built.
@@ -180,7 +188,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
             continue;
         };
         let bytes = &context.link.names[name];
-        let weak = dylib_weak_exports.contains(&context.link.names[target]);
+        let weak = imported_weak_defs.contains(&target);
         weak_exports |= weak;
         exports.push(bald_macho_dyld::Export {
             name: bytes,
@@ -238,7 +246,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                             globals: context.link.globals,
                             import_ordinals: context.dynamic.import_ordinal,
                             weak_imports: context.dynamic.weak_imports,
-                            imported_weak_defs: &imported_weak_defs,
+                            imported_weak_defs,
                             weak_defs: context.dynamic.weak_defs,
                             strong_overrides: &strong_overrides,
                             interposable: context.dynamic.interposable,
@@ -320,7 +328,7 @@ pub fn finish(input: FinishInput<'_>) -> Result<EmitOutput> {
                 stub_names: context.dynamic.stub_names,
                 got_names: context.dynamic.got_names,
                 weak_imports: context.dynamic.weak_imports,
-                weak_def_imports: &imported_weak_defs,
+                weak_def_imports: imported_weak_defs,
                 objc_stubs: &fixups.imports.objc_stub,
                 tlvp_section: fixups.tlvp_sec,
                 stubs_section: fixups.stubs_sec,

@@ -64,6 +64,7 @@ pub struct PrepareOptions<'a> {
     /// `-why_live`: symbols to report the reference chains of.
     pub why_live: &'a [String],
     pub header: &'a bald_macho_core::HeaderOptions,
+    pub init_offsets: bool,
     /// `-u`: names that must be defined, by an object or a dylib.
     pub undefined: &'a [String],
     pub exported: Option<&'a [BytePattern]>,
@@ -204,7 +205,7 @@ pub fn prepare<'link>(
         &object_names,
     );
     phase("macho-icf");
-    let init_offsets = if opts.header.init_offsets {
+    let init_offsets = if opts.init_offsets {
         bald_macho_init_offsets::convert(&mut objects, live.as_ref(), arch)?
     } else {
         bald_macho_init_offsets::Plan::default()
@@ -217,7 +218,7 @@ pub fn prepare<'link>(
             if routing.active() { routing.input(segment, section) } else { (segment.as_str(), section.as_str()) }
         }))
         .collect();
-    if opts.header.init_offsets {
+    if opts.init_offsets {
         bounded.push(("__TEXT", "__init_offsets"));
     }
     let sections::Plan { output: mut out_secs, placements } = sections::merge(

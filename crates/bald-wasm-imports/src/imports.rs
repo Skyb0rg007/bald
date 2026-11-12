@@ -440,11 +440,11 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             // As in wasm-ld, only an explicit import name exempts an undefined
             // function; its import module just names where the import comes
-            // from. PIC links import ignored functions instead of stubbing
-            // them, so the dynamic loader can still supply them.
+            // from. Ignore-all stubs missing functions in PIC output too;
+            // only an explicit import policy or a shared provider imports them.
             (0, _)
                 if (weak(s) && (!opts.pic() || (s.flags & 4 != 0 && shared.is_none())))
-                    || (((opts.ignore_undefined() && !dynamic) || warn_unresolved)
+                    || (((opts.ignore_undefined() && shared.is_none()) || warn_unresolved)
                         && !opts.allow_undefined
                         && !opts.allowed_undefined.contains(external)
                         && !stubs.contains_key(external)

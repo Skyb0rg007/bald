@@ -284,9 +284,13 @@ impl State {
                         match symbol {
                             LazySym::StrongUndef(name) => note(name, true, false),
                             LazySym::WeakUndef(name) => note(name, true, true),
-                            LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => {
-                                note(name, false, false)
-                            }
+                            LazySym::Def(name) | LazySym::StrongDef(name) => note(name, false, false),
+                            LazySym::Common(name) => note(
+                                name,
+                                file.is_plugin_input()
+                                    && state.names.get(*name).is_some_and(|key| state.defaults.contains_key(key)),
+                                false,
+                            ),
                         }
                     }
                 }

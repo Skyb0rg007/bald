@@ -1,0 +1,134 @@
+//! Archive demand changes that invalidate the previous extraction proof.
+use bald_elf_replace::Changed;
+use bald_elf_replace_image::Image;
+use bald_elf_replace_inputs::{Shelf, Tables};
+use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
+use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Body edits keep their existing proof. A name no longer demanded strongly,
+/// or newly defined, can remove a member; a new lazy provider can add one.
+pub fn transitions<'s>(
+    shelf: &'s Shelf<'_, '_, '_>,
+    image: &Image<'_>,
+    changed: &[Changed<'_>],
+    tables: &std::cell::OnceCell<Tables<'s>>,
+) -> Result<(), String> {
+    let mut risky = FxHashSet::default();
+    // Only the changed objects' records are looked up: naming every
+    // record of a large link on one thread took 60 ms.
+    let wanted: FxHashSet<&str> = changed.iter().filter(|c| c.old.present.is_none()).map(|c| c.key.as_str()).collect();
+    let recorded: Vec<_> = shelf.loaded.index.iter().collect();
+    let entries: FxHashMap<String, _> = recorded
+        .into_par_iter()
+        .filter_map(|(key, entry)| {
+            let key = bald_elf_replace_old::stable(std::str::from_utf8(key).ok()?);
+            wanted.contains(key.as_str()).then_some((key, entry))
+        })
+        .collect();
+    for c in changed.iter().filter(|c| c.old.present.is_none()) {
+        // A new object (a codegen unit or member that came) made no
+        // demands before.
+        let new = c.old.ranges.is_empty() && c.old.globals.is_empty();
+        let placed = shelf.state.and_then(|s| s.objects.iter().find(|o| o.key == c.key));
+        let entry = entries.get(&c.key);
+        if placed.is_none() && entry.is_none() && !new {
+            return Err("an archive selection has no previous name record".into());
+        }
+        let unchanged: FxHashSet<_> = c
+            .old
+            .globals
+            .keys()
+            .map(|n| bald_input_name::name_confirm(shelf.keys, n))
+            .chain(
+                c.object
+                    .symbols
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| {
+                        s.binding() != STB_LOCAL && s.binding() != STB_WEAK && s.shndx == u32::from(SHN_UNDEF)
+                    })
+                    .map(|(i, _)| bald_input_name::name_confirm(shelf.keys, c.object.symbol_name(i))),
+            )
+            .collect();
+        for (i, symbol) in c.object.symbols.iter().enumerate() {
+            let name = c.object.symbol_name(i);
+            if symbol.binding() != STB_LOCAL && symbol.in_section() && !c.old.globals.contains_key(name) {
+                risky.insert(bald_input_name::name_confirm(shelf.keys, name));
+            }
+        }
+        if let Some(old) = placed {
+            risky.extend(
+                old.undefined
+                    .iter()
+                    .map(|n| bald_input_name::name_confirm(shelf.keys, n))
+                    .filter(|hash| !unchanged.contains(hash)),
+            );
+        } else if let Some(entry) = entry {
+            // A group's signature, or a weak definition in a group (an
+            // archive member records which), names a definition, not a
+            // demand, whether the object still defines it or not.
+            let grouped: FxHashSet<u64> = entry.sig.iter().map(|m| m.c).collect();
+            // Nor is a definition in a section (bit 20 of a record a
+            // patching link's cache keeps), which the link may have
+            // collected or folded away.
+            let demand = |m: &&bald_input_types::GsymMeta| {
+                m.flags & (bald_input_types::GsymMeta::GROUPED_DEFINITION | 1 << 20) == 0 && !grouped.contains(&m.c)
+            };
+            risky.extend((entry.meta.iter()).filter(demand).filter(|m| !unchanged.contains(&m.c)).map(|m| m.c));
+        }
+    }
+    shelf.check_archive_demand(&risky, changed, tables, false)?;
+    let mut names = FxHashSet::default();
+    for c in changed.iter().filter(|c| c.old.present.is_none()) {
+        let mut uses = c.object.symbols.iter().enumerate().filter(|(_, symbol)| {
+            symbol.binding() != STB_LOCAL && symbol.binding() != STB_WEAK && symbol.shndx == u32::from(SHN_UNDEF)
+        });
+        let Some(first) = uses.next() else { continue };
+        // A body edit can keep thousands of references. Index the previous
+        // revision once instead of scanning its names for each current use.
+        let placed = shelf.state.and_then(|s| s.objects.iter().find(|o| o.key == c.key));
+        let previous: FxHashSet<&[u8]> = placed
+            .into_iter()
+            .flat_map(|o| o.undefined.iter().chain(o.names.iter().map(|n| &n.name)))
+            .map(Vec::as_slice)
+            .collect();
+        let recorded: FxHashSet<_> = if placed.is_none() {
+            shelf
+                .loaded
+                .index
+                .get(c.key.as_bytes())
+                .into_iter()
+                .flat_map(|entry| entry.meta.iter().map(|meta| (meta.len as usize, meta.h, meta.c)))
+                .collect()
+        } else {
+            FxHashSet::default()
+        };
+        for (i, _) in std::iter::once(first).chain(uses) {
+            let name = c.object.symbol_name(i);
+            let known = if placed.is_some() {
+                previous.contains(name)
+            } else {
+                recorded.contains(&(
+                    name.len(),
+                    bald_input_name::name_bytes_hash(name),
+                    bald_input_name::name_confirm(shelf.keys, name),
+                ))
+            };
+            if !known {
+                names.insert(name.to_vec());
+            }
+        }
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    let globals = image.globals(&names.iter().map(Vec::as_slice).collect());
+    if globals.values().any(|symbol| symbol.is_some_and(|symbol| symbol.binding() == STB_WEAK)) {
+        return Err("a new strong reference to a weak definition needs command-line resolution".into());
+    }
+    if shelf.others.lazy_defines(&names)? {
+        return Err("a new reference has an unloaded provider that needs command-line resolution".into());
+    }
+    Ok(())
+}

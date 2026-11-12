@@ -275,7 +275,7 @@ pub fn run<'ctx, 'a>(input: LoadedInputs<'ctx, 'a>) -> Result<Loaded<'ctx, 'a>> 
                     lazy_positions.push(objects.len());
                 }
             }
-        } else if opts.lazy_inputs.contains(&input_index) && !whole {
+        } else if opts.lazy_inputs.contains(&input_index) {
             if !eager.0.is_empty() && !eager.substantial() {
                 flush!()?;
             }

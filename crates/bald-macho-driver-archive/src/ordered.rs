@@ -3,14 +3,15 @@ use anyhow::Result;
 use bald_archive_extract::IdState;
 use bald_archive_providers::Symbols;
 
-pub(super) struct Inputs<'a> {
+pub struct Inputs<'a> {
     pub objects: &'a [(Vec<usize>, Vec<usize>)],
     pub members: &'a [Option<Symbols<usize>>],
     pub order: &'a [usize],
     pub definers: &'a [usize],
+    pub forced: &'a [bool],
 }
 
-pub(super) fn extract(input: Inputs<'_>, roots: &[usize], mut cause: impl FnMut(usize, usize)) -> Result<Vec<usize>> {
+pub fn extract(input: Inputs<'_>, roots: &[usize], mut cause: impl FnMut(usize, usize)) -> Result<Vec<usize>> {
     let mut state = IdState::new(input.definers.len())?;
     for &id in roots {
         state.reference(id)?;
@@ -27,14 +28,15 @@ pub(super) fn extract(input: Inputs<'_>, roots: &[usize], mut cause: impl FnMut(
     let mut tasks = Vec::new();
     for &node in input.order {
         let eager_reason = [usize::MAX];
-        let pending = if node < eager {
+        let force = node >= eager && input.forced.get(node - eager) == Some(&true);
+        let pending = if node < eager || force {
             &eager_reason[..]
         } else {
             // Register each archive-index name before advancing to the next.
             &input.members[node - eager].as_ref().unwrap().defined[..]
         };
         for &id in pending {
-            if node < eager {
+            if node < eager || force {
                 tasks.push(Task::Load(node, id));
             } else {
                 if input.definers[id] != node - eager {

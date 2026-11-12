@@ -217,6 +217,44 @@ pub fn optional_includes(optional: &[&[u8]], globs: &[String], datas: &[&[u8]]) 
     Ok(includes)
 }
 
+/// Selecting an import for an optional root must also retain its IAT/thunk
+/// through section GC. Missing optional roots stay optional. IR roots have
+/// their own codegen-preservation directives, so only selected imports join.
+pub fn retain_optional_imports<'a>(
+    context: &bald_input_load::InputContext<'a>,
+    objects: &mut Vec<bald_coff::CoffObject<'a>>,
+    imports: &[coff_archive::ShortImport],
+    optional: &[Vec<u8>],
+) -> Result<()> {
+    if optional.is_empty() || imports.is_empty() {
+        return Ok(());
+    }
+    let imported: rustc_hash::FxHashSet<Vec<u8>> = imports
+        .iter()
+        .flat_map(|import| {
+            [
+                Some([b"__imp_".as_slice(), import.name.as_slice()].concat()),
+                (import.import_type == coff_archive::IMPORT_TYPE_CODE).then(|| import.name.to_vec()),
+            ]
+            .into_iter()
+            .flatten()
+        })
+        .collect();
+    let directives: Vec<_> = optional
+        .iter()
+        .filter(|name| imported.contains(name.as_slice()))
+        .map(|name| [b"/include:".as_slice(), name.as_slice()].concat())
+        .collect();
+    if !directives.is_empty() {
+        let machine = objects.first().map_or(imports[0].machine, |object| object.header.machine);
+        let bytes = bald_pe_driver_directives::object_bytes(machine, directives.iter().map(Vec::as_slice))?;
+        let bytes = context.storage().retain(bytes).as_slice();
+        // A leading command-line object remains outside PDB compilands.
+        objects.insert(0, bald_coff::CoffObject::parse("<command line>", bytes)?);
+    }
+    Ok(())
+}
+
 pub fn mode(input: &bald_args_common::Input<'_>, whole_all: bool) -> InputMode {
     InputMode { binary: input.binary, group: input.group, whole: input.whole_archive || whole_all, lazy: input.lazy }
 }

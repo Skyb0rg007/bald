@@ -198,6 +198,8 @@ pub enum DylibKind {
 }
 
 pub struct LoadedInputs<'link> {
+    pub loader_exports: Vec<Vec<u8>>,
+    pub loader_weak_exports: Vec<Vec<u8>>,
     pub lto_hidden_definitions: rustc_hash::FxHashSet<Vec<u8>>,
     pub lto_facts: bald_macho_core::LtoFacts,
     pub lto_references: Vec<(Vec<u8>, bool)>,

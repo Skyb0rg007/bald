@@ -12,6 +12,8 @@ pub struct Round {
     pub input_order: BTreeMap<String, usize>,
     pub first_met: BTreeMap<String, Option<usize>>,
     #[serde(default)]
+    pub shared_weak: BTreeSet<String>,
+    #[serde(default)]
     pub module_order: Vec<usize>,
     #[serde(default)]
     pub comdat_order: Vec<usize>,
@@ -46,6 +48,7 @@ impl Round {
                 native: &self.native.iter().map(|(n, v)| (n.clone(), v.clone())).collect(),
                 input_order: &self.input_order.iter().map(|(n, v)| (n.clone(), *v)).collect(),
                 first_met: &self.first_met.iter().map(|(n, v)| (n.clone(), *v)).collect(),
+                shared_weak: &self.shared_weak.iter().cloned().collect(),
                 module_order: &self.module_order,
                 comdat_order: &self.comdat_order,
                 visible: &self.visible.iter().cloned().collect(),

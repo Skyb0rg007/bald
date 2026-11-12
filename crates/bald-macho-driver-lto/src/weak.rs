@@ -25,6 +25,7 @@ pub fn select(
     };
     let mut strong = FxHashSet::default();
     let mut weak = FxHashMap::default();
+    let mut visible_ir_weak = FxHashSet::default();
     let record = !state.dylibs.is_empty();
     let mut defined = FxHashSet::default();
     let mut references = FxHashMap::default();
@@ -57,6 +58,9 @@ pub fn select(
             }
             if flags & 0x700 == 0x400 {
                 strong.insert(name.to_vec());
+            }
+            if kind == 0x300 && !matches!(flags & 0x3800, 0x800 | 0x1000 | 0x2800) {
+                visible_ir_weak.insert(name.as_slice());
             }
             if flags & 0x700 == 0x300 && order.is_some() {
                 weak.entry(name.as_slice())
@@ -95,6 +99,9 @@ pub fn select(
                     object.symbols[index].n_desc &= !N_WEAK_REF;
                 }
                 let weak_external = symbol.is_ext() && symbol.is_weak_def();
+                if weak_external && visible_ir_weak.contains(object.sym_name(&symbol)) {
+                    object.symbols[index].n_type &= !bald_macho_types::N_PEXT;
+                }
                 if weak_external && !symbol.is_private_ext() && symbol.n_desc & N_WEAK_REF == 0 {
                     visible.insert(object.sym_name(&symbol).to_vec());
                 }

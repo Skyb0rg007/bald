@@ -9,6 +9,9 @@ pub struct LoadedInputs<'link> {
     pub imports: Vec<ShortImport>,
     pub entry: String,
     pub paths: Vec<PathBuf>,
+    /// Response-file inputs, excluding actual generated LTO data. Computed
+    /// only when requested; display names do not identify synthetic inputs.
+    pub response_paths: Option<Vec<PathBuf>>,
     /// The bytes of each of `paths`.
     pub datas: Vec<&'link [u8]>,
     pub thin_paths: Vec<PathBuf>,

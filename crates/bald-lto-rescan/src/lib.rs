@@ -65,13 +65,41 @@ pub fn omit_root_ir_references<'link>(
     live: &[bool],
     scan: &mut Option<bald_resolve_extract_demand::DemandScan>,
 ) {
-    if !roots.forced.is_empty() || roots.expressions.is_some_and(|plan| !plan.externs.is_empty()) {
+    if !roots.forced.is_empty()
+        || !roots.definitions.is_empty()
+        || roots.expressions.is_some_and(|plan| !plan.externs.is_empty())
+    {
         let mut names: FxHashSet<_> = roots
             .forced
             .iter()
             .map(|name| name.as_bytes())
             .chain(roots.expressions.into_iter().flat_map(|plan| &plan.externs).map(|read| read.name.as_bytes()))
             .collect();
+        if !roots.definitions.is_empty() {
+            let first = raw
+                .iter()
+                .zip(live)
+                .position(|(unit, selected)| *selected && matches!(unit, RawInput::Lto(_)))
+                .unwrap_or(raw.len());
+            let mut defined: FxHashSet<_> = roots
+                .definitions
+                .iter()
+                .filter(|(_, at, provide)| !provide && *at <= first)
+                .map(|(name, _, _)| name.as_slice())
+                .collect();
+            for (unit, &selected) in raw.iter().zip(live) {
+                if let RawInput::Lto(unit) = unit
+                    && selected
+                {
+                    for symbol in unit.syms.into_iter().flatten() {
+                        if let LazySym::Common(name) = symbol {
+                            defined.remove(name);
+                        }
+                    }
+                }
+            }
+            names.extend(defined);
+        }
         for (index, unit) in raw.iter().enumerate() {
             if !live[index] {
                 continue;

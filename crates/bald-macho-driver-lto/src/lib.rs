@@ -1,4 +1,5 @@
 use bald_macho_driver_archive::order;
+mod archive;
 pub mod settings;
 #[cfg(test)]
 mod tests;
@@ -305,39 +306,45 @@ fn select_bitcode_archive_members<'link>(
     }
     let mut names = NameTable::default();
     let mut live = bald_archive_providers::SymbolState::from_definitions(FxHashSet::default());
-    for object in &state.objects {
-        for (index, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() {
-                continue;
-            }
-            let name = intern_lto_name(&mut names, object.sym_name(symbol))?;
-            if (!symbol.is_undef() || symbol.is_common()) && !object.is_lto_weak_loser(index) {
-                live.define(name);
-            } else {
-                live.reference(name);
+    let interleaved = order::interleaved(state);
+    let eager = if interleaved {
+        archive::eager(state, &mut names, lto)?
+    } else {
+        for object in &state.objects {
+            for (index, symbol) in object.symbols.iter().enumerate() {
+                if symbol.is_stab() || !symbol.is_ext() {
+                    continue;
+                }
+                let name = intern_lto_name(&mut names, object.sym_name(symbol))?;
+                if (!symbol.is_undef() || symbol.is_common()) && !object.is_lto_weak_loser(index) {
+                    live.define(name);
+                } else {
+                    live.reference(name);
+                }
             }
         }
-    }
+        for module in &state.bitcode {
+            let mut capacity_exceeded = false;
+            module.visit_symbols(lto, |kind, name| {
+                if let Some(name) = names.try_intern(name) {
+                    match kind {
+                        ModuleSymbolKind::Defined => live.define(name),
+                        ModuleSymbolKind::Undefined => {
+                            live.reference(name);
+                        }
+                    }
+                } else {
+                    capacity_exceeded = true;
+                }
+            })?;
+            if capacity_exceeded {
+                anyhow::bail!("Mach-O LTO symbol-name count exceeds u32");
+            }
+        }
+        Vec::new()
+    };
     for root in roots {
         live.reference(intern_lto_name(&mut names, root)?);
-    }
-    for module in &state.bitcode {
-        let mut capacity_exceeded = false;
-        module.visit_symbols(lto, |kind, name| {
-            if let Some(name) = names.try_intern(name) {
-                match kind {
-                    ModuleSymbolKind::Defined => live.define(name),
-                    ModuleSymbolKind::Undefined => {
-                        live.reference(name);
-                    }
-                }
-            } else {
-                capacity_exceeded = true;
-            }
-        })?;
-        if capacity_exceeded {
-            anyhow::bail!("Mach-O LTO symbol-name count exceeds u32");
-        }
     }
     let mut symbols: Vec<LtoModuleSymbols> = state
         .bitcode_members
@@ -392,7 +399,7 @@ fn select_bitcode_archive_members<'link>(
         bald_macho_driver_archive::lto::classes_first(state, priorities);
     }
     // Resolve native/IR providers together to retain cross-archive precedence.
-    let exports = if state.dylibs.is_empty() {
+    let exports = if state.dylibs.is_empty() && request.options.bundle_loader.is_none() {
         FxHashMap::default()
     } else {
         dylib_exports(state, &symbols.iter().flat_map(|s| s.defined.iter().map(|&n| names.get(n))).collect::<Vec<_>>())?
@@ -421,7 +428,7 @@ fn select_bitcode_archive_members<'link>(
     let mut providers = FxHashMap::default();
     for (index, symbols) in symbols.iter().enumerate() {
         for &name in &symbols.defined {
-            if exports.get(names.get(name)).is_some_and(|&dylib| dylib < positions[index].0.0) {
+            if exports.get(names.get(name)).is_some_and(|&dylib| dylib <= positions[index].0.0) {
                 continue;
             }
             let entry = providers.entry(name).or_insert(index);
@@ -431,7 +438,17 @@ fn select_bitcode_archive_members<'link>(
         }
     }
     positions.sort_unstable();
-    let selected = if force_objc {
+    let selected = if interleaved {
+        archive::select(
+            &symbols,
+            &positions,
+            &forced,
+            &providers,
+            &eager,
+            &roots.iter().filter_map(|root| names.find(root)).collect::<Vec<_>>(),
+            names.len(),
+        )?
+    } else if force_objc {
         select_lto_members::<true, _>(&symbols, &positions, &forced, &providers, &mut live)
     } else {
         select_lto_members::<false, _>(&symbols, &positions, &forced, &providers, &mut live)

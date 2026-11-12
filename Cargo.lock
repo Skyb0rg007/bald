@@ -2830,6 +2830,7 @@ name = "bald-elf-replace-complete"
 version = "1.0.0"
 dependencies = [
  "bald-elf-replace",
+ "bald-elf-replace-demand",
  "bald-elf-replace-dynsym",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
@@ -3117,6 +3118,7 @@ dependencies = [
 name = "bald-elf-replace-others"
 version = "1.0.0"
 dependencies = [
+ "bald-ar",
  "bald-elf-replace-dso",
  "bald-elf-replace-elf",
  "bald-elf-types",
@@ -12483,6 +12485,7 @@ dependencies = [
  "bald-input-storage",
  "bald-llvm-lto",
  "bald-pe-binary-input",
+ "bald-pe-driver-directives",
  "bald-pe-extract-types",
  "bald-pe-input-policy",
  "bald-pe-write-types",

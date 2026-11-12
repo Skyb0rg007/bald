@@ -44,7 +44,25 @@ pub fn patch(
     let cache_path = request.cache.cache_path().ok_or("no relink cache")?;
     let state_path = bald_macho_incr_state::path_beside(cache_path);
     let snapshot_path = bald_macho_patch_snapshot::path_beside(cache_path);
-    let state_file = bald_input_cache_io::open_regular(&state_path, false).map_err(|_| "no incremental state")?;
+    let state_file = match bald_input_cache_io::open_regular(&state_path, false) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // Some derived layouts retain only the ordinary snapshot. It
+            // proves unchanged shapes and relocation windows before copying
+            // body bytes; structural edits still decline and fully relink.
+            return bald_macho_patch::patch::patch(
+                &bald_macho_patch::patch::PatchRequest {
+                    context: request.context,
+                    cache: request.cache,
+                    output: request.output,
+                    transaction: request.transaction,
+                },
+                changes,
+            )
+            .map_err(bald_relink_reason::Decline::proof);
+        }
+        Err(_) => return Err("no incremental state".into()),
+    };
     // SAFETY: a read-only view of a state file that is only ever replaced by renaming a new one over it, which leaves this mapping intact.
     let state_map = unsafe { memmap2::Mmap::map(&state_file) }.map_err(|_| "no incremental state")?;
     let state = StateView::parse(&state_map).ok_or("the incremental state is unreadable")?;

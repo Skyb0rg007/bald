@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-ar = { path = "../bald-ar" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-replace-dso = { path = "../bald-elf-replace-dso" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }

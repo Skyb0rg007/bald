@@ -63,6 +63,7 @@ pub fn finish<'link>(
         imports,
         entry,
         paths,
+        response_paths,
         datas,
         thin_paths: _,
         resource_paths,
@@ -587,7 +588,8 @@ pub fn finish<'link>(
         bald_pe_relink_warnings::save(cache, &warnings);
     }
     if let Some(path) = &pe_args.full_path_rsp {
-        bald_output_io::write_artifact(path, &bald_pe_write_types::full_path_rsp(&paths), output_transaction)
+        let inputs = response_paths.as_deref().unwrap_or(&paths);
+        bald_output_io::write_artifact(path, &bald_pe_write_types::full_path_rsp(inputs), output_transaction)
             .with_context(|| format!("cannot create {}", path.display()))?;
     }
     let manifest = bald_pe_driver_types::manifest_path(pe_args, name).or_else(|| {

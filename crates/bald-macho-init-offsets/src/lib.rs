@@ -15,6 +15,12 @@ use bald_macho_types::{
 pub struct Plan {
     sections: Vec<Section>,
 }
+impl Plan {
+    pub fn is_empty(&self) -> bool {
+        self.sections.is_empty()
+    }
+}
+
 struct Section {
     atom: AtomId,
     relocations: Vec<RelocationInfo>,

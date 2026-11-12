@@ -557,6 +557,33 @@ pub fn option_roots<'link, T: ExtractionInput<'link>>(
         .collect()
 }
 
+/// A defined original gives even its weak IR uses a defined wrapper binding.
+/// GNU plugin codegen applies wrapping after combining the IR units.
+pub fn plugin_roots<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    initial: &[bald_script_name::Name],
+    wrap: &[String],
+) -> Vec<bald_script_name::Name> {
+    let mut weak = rustc_hash::FxHashSet::default();
+    for file in files.iter().filter(|file| file.is_plugin_input()) {
+        if let ExtractionView::Summary { syms, lazy: false, .. } = file.extraction_view() {
+            weak.extend(syms.iter().filter_map(|symbol| {
+                if let bald_input_types::LazySym::WeakUndef(name) = symbol { Some(*name) } else { None }
+            }));
+        }
+    }
+    let mut roots = Vec::new();
+    for name in wrap {
+        if weak.contains(name.as_bytes()) && binding(files, name.as_bytes()).0 == Some(true) {
+            roots.push(format!("__wrap_{name}").into());
+        }
+    }
+    if !roots.is_empty() {
+        roots.extend_from_slice(initial);
+    }
+    roots
+}
+
 // LLD inserts default-version definitions under their plain spelling.
 fn symbol_name(name: &[u8], definition: bool) -> &[u8] {
     if definition && let Some(at) = default_version_at(name) { &name[..at] } else { name }

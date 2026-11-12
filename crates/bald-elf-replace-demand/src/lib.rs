@@ -1,4 +1,5 @@
 //! Reject lost archive demands before decoding old placements or fingerprints.
+pub mod archive;
 pub mod order;
 pub mod writable;
 use bald_elf_replace::Changed;
@@ -99,7 +100,10 @@ fn lost(old: &bald_elf_replace_state::Object, data: &[u8], keys: &NameHashKeys, 
         let Some(symbol) = Symbol::read(symbols, at) else {
             return;
         };
-        if symbol.binding() != STB_LOCAL && symbol.shndx == u32::from(SHN_UNDEF) {
+        if symbol.binding() != STB_LOCAL
+            && symbol.binding() != bald_elf_types::STB_WEAK
+            && symbol.shndx == u32::from(SHN_UNDEF)
+        {
             let Some(name) = string(strings, symbol.name) else {
                 return;
             };
