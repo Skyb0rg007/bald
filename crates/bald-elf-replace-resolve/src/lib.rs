@@ -39,6 +39,14 @@ pub fn resolve(
         .filter(|_| !image.dynamic.as_ref().is_some_and(now))
         .filter_map(|import| import.plt_got)
         .collect();
+    // The names the image exports protected, and whether a symbol is one
+    // of them or would be: defined protected by its object, or seen so.
+    let guarded: FxHashSet<&[u8]> = (image.dynsym.into_iter())
+        .flat_map(|table| image.elf.symbols(table).unwrap_or_default().into_iter().map(move |symbol| (table, symbol)))
+        .filter(|(_, symbol)| symbol.shndx != u32::from(SHN_UNDEF) && symbol.visibility() == 3)
+        .filter_map(|(table, symbol)| image.elf.symbol_name(table, symbol))
+        .collect();
+    let protected = |name: &[u8], symbol: Symbol| symbol.visibility() == 3 || guarded.contains(name);
     let (image_globals, imports) = (&image_globals, &imports);
     let context = Context {
         pie: options.pie,
@@ -107,6 +115,16 @@ pub fn resolve(
                 let Some(target) = targets[index].as_mut() else {
                     continue;
                 };
+                // A GNU link leaves the address of a shared library's
+                // protected export to the loader, in the word or the slot
+                // that holds it, though calls go to it directly. A patch
+                // gives the address itself, so such a reference takes a
+                // full link.
+                let guarded = !options.lld && options.shared.is_some() && target.import.is_none();
+                if guarded && machine.takes_address(rela.kind) && protected(&name, object.symbols[index]) {
+                    let name = String::from_utf8_lossy(&name);
+                    return Err(format!("a full link has the loader give the address of {name}, a protected export"));
+                }
                 let import = target.import.and_then(|_| imports.get(&name).or_else(|| plan.preemptible.get(&name)));
                 let import = import.copied();
                 let import = import.as_ref();

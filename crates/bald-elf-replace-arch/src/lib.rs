@@ -302,6 +302,21 @@ impl Machine {
         }
     }
 
+    /// Whether a relocation of type `kind` takes its symbol's address as
+    /// data: a word that holds it, or a load of it through the GOT.
+    pub fn takes_address(self, kind: u32) -> bool {
+        match self {
+            Machine::X86_64 => matches!(
+                kind,
+                bald_elf_types::R_X86_64_64 | R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX | R_X86_64_REX_GOTPCRELX
+            ),
+            Machine::Aarch64 => {
+                matches!(kind, R_AARCH64_ABS64 | R_AARCH64_ADR_GOT_PAGE | R_AARCH64_LD64_GOT_LO12_NC)
+            }
+            Machine::Riscv64 => kind == R_RISCV_64 || bald_elf_replace_reloc_riscv64::is_got_load(kind),
+        }
+    }
+
     /// Whether a GNU link of a dynamic image exports the definition that a
     /// relocation of type `kind` reaches through a GOT slot, as its RISC-V
     /// links do.
