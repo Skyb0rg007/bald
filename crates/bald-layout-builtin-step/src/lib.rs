@@ -67,7 +67,7 @@ fn place_inner(s: &mut Step<'_>, session: Option<&Session>) -> Option<()> {
     let key = session.map(|_| {
         // Two byte fields and seventeen words have a fixed 184-byte encoding.
         let mut k = Key::with_capacity(184);
-        k.bytes(b"elf-address-step-v6");
+        k.bytes(b"elf-address-step-v7");
         k.bytes(match s.magic {
             Magic::Normal => b"Normal",
             Magic::NMagic => b"NMagic",
@@ -147,8 +147,11 @@ fn place_inner(s: &mut Step<'_>, session: Option<&Session>) -> Option<()> {
             }
             *s.address = aligned;
         }
+        // A relative INSERT alignment can leave mapped padding inside the
+        // same uninterrupted RELRO run. A separately placed LOAD resets the
+        // run and still must not extend RELRO across an unmapped gap.
+        let contiguous = *s.relro_end == *s.address || *s.previous_relro && s.segment_address <= *s.relro_end;
         *s.previous_relro = this_relro;
-        let contiguous = *s.relro_end == *s.address;
         let pad = align_up(*s.address, s.section.align)? - *s.address;
         *s.address = s.address.checked_add(pad)?;
         s.section.addr = *s.address;
@@ -308,5 +311,31 @@ mod tests {
         // As lld: .tbssA +0x10, .tbssB +0x20, .tbssC +0x38; .data overlays them.
         assert_eq!(ends, [0x401000, 0x401010, 0x401020, 0x401038, 0x401008]);
         assert_eq!(tbss_cursor, Some(0x401040));
+    }
+    #[test]
+    fn relative_insert_padding_remains_inside_the_mapped_relro_run() {
+        let (mut address, mut offset) = (0x404000, 0x2000);
+        let (mut start, mut end, mut previous) = (Some(0x403ff0), 0x403ff8, true);
+        let mut table = section(8);
+        place(
+            Step {
+                section: &mut table,
+                magic: Magic::Normal,
+                page: 0x1000,
+                relro: true,
+                segment_address: 0x403000,
+                segment_offset: 0x1000,
+                address: &mut address,
+                offset: &mut offset,
+                relro_start: &mut start,
+                relro_end: &mut end,
+                previous_relro: &mut previous,
+                wrote_writable: &mut true,
+                tbss_cursor: &mut None,
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!((start, end), (Some(0x403ff0), 0x404008));
     }
 }

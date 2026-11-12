@@ -45,3 +45,66 @@ fn kept_empty_inputs_advance_bounds_but_removed_labels_do_not() {
         }
     }
 }
+
+#[test]
+fn empty_keep_without_inputs_and_zero_reservations_do_not_own_permissions() {
+    for body in [
+        ". = ALIGN(64); start = .; KEEP(*(.table)) stop = .;",
+        "start = .; . += 0; stop = .;",
+        "start = .; . = . + 0; stop = .;",
+    ] {
+        let script = bald_script_parse::parse(&format!("SECTIONS {{ .table : {{ {body} }} }} INSERT AFTER .text;"))
+            .unwrap()
+            .sections
+            .unwrap();
+        let mut outputs = OutSecs::default();
+        let table = outputs.get_script_sec(b".table", SHF_ALLOC | SHF_WRITE, SHT_NOBITS, 0);
+        assert!(bald_layout_insert_contract::empty_label(Some(&script), &outputs.secs[table]), "{body}");
+        outputs.secs[table].size = 1;
+        assert!(!bald_layout_insert_contract::empty_label(Some(&script), &outputs.secs[table]), "{body}");
+    }
+}
+
+#[test]
+fn removed_group_after_an_absent_default_anchor_runs_before_the_next_statement() {
+    let script = bald_script_parse::parse(
+        "SECTIONS { .table : { start = .; KEEP(*(.table)) stop = .; } } INSERT AFTER .data.rel.ro;",
+    )
+    .unwrap()
+    .sections
+    .unwrap();
+    let mut outputs = OutSecs::default();
+    let array = outputs.add_unique(b".fini_array", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    let dynamic = outputs.add_unique(b".dynamic", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS);
+    let bss = outputs.add_unique(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+    assert_eq!(
+        bald_layout_insert_contract::empty_group_position(
+            &script,
+            Arch::X86_64,
+            &outputs.secs,
+            &[array, dynamic, bss],
+            b".data.rel.ro",
+            true
+        ),
+        Some(1)
+    );
+}
+
+#[test]
+fn removed_aligned_marker_still_advances_the_default_image_bound() {
+    let script =
+        bald_script_parse::parse("SECTIONS { .image_end ALIGN(0x1000) : { image_end = .; } } INSERT AFTER .bss;")
+            .unwrap()
+            .sections
+            .unwrap();
+    let mut outputs = OutSecs::default();
+    let bss = outputs.add_unique(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+    outputs.secs[bss].addr = 0x4020;
+    outputs.secs[bss].size = 0x180;
+    let marker = outputs.get_script_sec(b".image_end", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 0);
+    outputs.secs[marker].addr = 0x5000;
+    for order in [vec![bss, marker], vec![bss]] {
+        let bounds = evaluate(Some(&script), &outputs.secs, &order, Arch::X86_64, (0x4000, 1, false, 1)).unwrap();
+        assert_eq!(bounds.image, 0x5000);
+    }
+}

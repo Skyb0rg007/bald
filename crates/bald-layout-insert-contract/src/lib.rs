@@ -4,7 +4,7 @@ use bald_elf_types::Arch;
 use bald_script_sections::{Command, Sections};
 use std::ops::Range;
 
-/// GNU discards empty input-only descriptions while keeping their labels.
+/// GNU discards empty descriptions without address ownership while keeping labels.
 #[inline]
 pub fn empty_label(sc: Option<&Sections>, section: &bald_layout_merge_types::OutputSection) -> bool {
     section.size == 0
@@ -16,14 +16,15 @@ pub fn empty_label(sc: Option<&Sections>, section: &bald_layout_merge_types::Out
                     && output.region.is_none()
                     && output.at.is_none()
                     && output.lma_region.is_none()
-                    && output
-                        .body
-                        .iter()
-                        .all(|item| matches!(item, bald_script_sections::SecCommand::Input(spec) if !spec.keep))
+                    && output.body.iter().all(|item| match item {
+                        bald_script_sections::SecCommand::Input(spec) => !spec.keep || !section.inputs.any(),
+                        bald_script_sections::SecCommand::Assign(_) => true,
+                        bald_script_sections::SecCommand::Data(_) | bald_script_sections::SecCommand::Fill(_) => false,
+                    })
             })
 }
 
-/// A zero-sized input-only INSERT remains at the preceding section's cursor.
+/// A removed zero-sized INSERT remains at the preceding section's cursor.
 /// KEEP preserves its input alignment, but does not create file contents.
 #[inline]
 pub fn empty_marker(sc: Option<&Sections>, section: &bald_layout_merge_types::OutputSection) -> bool {
@@ -36,13 +37,35 @@ pub fn empty_marker(sc: Option<&Sections>, section: &bald_layout_merge_types::Ou
                     && output.region.is_none()
                     && output.at.is_none()
                     && output.lma_region.is_none()
-                    && output.body.iter().all(|item| matches!(item, bald_script_sections::SecCommand::Input(_)))
+                    && output.body.iter().all(|item| {
+                        matches!(
+                            item,
+                            bald_script_sections::SecCommand::Input(_) | bald_script_sections::SecCommand::Assign(_)
+                        )
+                    })
             })
 }
 
 #[inline]
 pub fn packing_alignment(sc: Option<&Sections>, section: &bald_layout_merge_types::OutputSection) -> u64 {
     if empty_label(sc, section) { 1 } else { section.align }
+}
+
+/// GNU evaluates an aligned, symbol-bearing empty description's address
+/// before removing its header. That alignment still advances the default dot.
+#[inline]
+pub fn aligned_empty_cursor(script: &Sections, section: &bald_layout_merge_types::OutputSection) -> bool {
+    !script.lld
+        && section.size == 0
+        && section.script_index().and_then(|index| script.commands()[index].output()).is_some_and(|output| {
+            output.addr.is_some()
+                && !output.has_fixed_addr()
+                && !output.nonalloc
+                && output.body.iter().any(|item| {
+                    matches!(item,
+                    bald_script_sections::SecCommand::Assign(a) if !a.is_dot() && !a.provide)
+                })
+        })
 }
 
 // Missing and self-owned anchors are rare; keep their lookup off the hot loop.
@@ -230,14 +253,30 @@ pub fn empty_group_position(
     anchor: &[u8],
     after: bool,
 ) -> Option<usize> {
-    let mut at = order.iter().rposition(|section| {
+    let found = order.iter().rposition(|section| {
         let output = &outputs[*section];
         if anchor.is_empty() {
             output.flags & bald_elf_types::SHF_ALLOC != 0 && output.script_index().is_none()
         } else {
             output.name.as_ref() == anchor
         }
-    })? + usize::from(after);
+    });
+    let mut at = match found {
+        Some(position) => position + usize::from(after),
+        None if !script.lld && default_anchor(arch, anchor) => {
+            let rank = anchor_order(anchor, after, 0, 0);
+            return Some(
+                order
+                    .iter()
+                    .position(|section| {
+                        let output = &outputs[*section];
+                        output.script_index().is_none() && bounds::follows_statement(output, arch, anchor, rank, after)
+                    })
+                    .unwrap_or(order.len()),
+            );
+        }
+        None => return None,
+    };
     if !script.lld && after && default_anchor(arch, anchor) {
         let rank = anchor_order(anchor, after, 0, 0);
         while order.get(at).is_some_and(|section| {

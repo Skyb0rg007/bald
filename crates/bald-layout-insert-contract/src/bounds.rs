@@ -91,6 +91,31 @@ pub fn evaluate(
             next_bss = Some((key, output.align.max(1)));
         }
     }
+    // Header removal must not erase ALIGN's effect on the following default
+    // assignments. These rare descriptions have no final-order entry.
+    for (index, output) in outputs.iter().enumerate() {
+        if !crate::aligned_empty_cursor(script, output) {
+            continue;
+        }
+        let id = OutputSectionId::from_usize_unchecked(index);
+        if order.contains(&id) {
+            continue;
+        }
+        let Some((rank, after)) =
+            output.script_index().and_then(|command| inserted_position(script, command, |_| None))
+        else {
+            continue;
+        };
+        let key = u32::from(rank) * 4 + if after { 3 } else { 0 };
+        for i in 0..cutoffs.len() {
+            if key < cutoffs[i]
+                && previous[i].is_none_or(|(last, _)| key > last || key == last && output.addr > values[i])
+            {
+                previous[i] = Some((key, id));
+                values[i] = output.addr;
+            }
+        }
+    }
     for i in 0..cutoffs.len() {
         if previous[i].is_none_or(|(key, _)| key < u32::from(DATA_START_ORDER) * 4) && cutoffs[i] >= rank(b".data") * 4
         {
@@ -261,5 +286,7 @@ fn output_key(output: &OutputSection, arch: Arch) -> u32 {
 // Kept zero-sized inputs still align dot. Removed GNU labels only acquire
 // an address and must not advance the default assignments' logical cursor.
 fn contributes_cursor(script: &Sections, output: &OutputSection) -> bool {
-    output.size != 0 || output.inputs.any() && !crate::empty_label(Some(script), output)
+    output.size != 0
+        || output.inputs.any() && !crate::empty_label(Some(script), output)
+        || crate::aligned_empty_cursor(script, output)
 }

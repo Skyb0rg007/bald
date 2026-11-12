@@ -819,6 +819,14 @@ impl PassInputs<'_> {
                     || p.items.iter().all(bald_layout_script_types::ScriptItem::input_like)
             })
     }
+    pub fn resumes_empty_next(&self, assignments: bool, output: &bald_script_sections::OutputSection) -> bool {
+        bald_layout_script_empty::resumes_next(self.lld, assignments, output)
+            && !(self.layout.sections.insert().is_some()
+                && !self.lld
+                && assignments
+                && output.addr.is_some()
+                && !output.has_fixed_addr())
+    }
     /// Removed addressed descriptions affect sizing but not following assignments.
     #[inline]
     pub fn ignored_empty_address(&self, output: &OutputSection, stripped: bool) -> bool {

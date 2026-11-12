@@ -530,20 +530,28 @@ pub fn trailing_insert_dot(
     let Some(position) = order.iter().position(|id| id.index() == section) else {
         return false;
     };
-    let Some(command) = order[..position]
+    let Some(previous) = order[..position]
         .iter()
         .rev()
-        .find(|id| outputs[**id].flags & bald_elf_types::SHF_ALLOC != 0 && outputs[**id].size != 0)
-        .and_then(|id| outputs[*id].script_index())
+        .find(|id| {
+            outputs[**id].flags & bald_elf_types::SHF_ALLOC != 0
+                && (outputs[**id].size != 0
+                    || bald_layout_insert_contract::aligned_empty_cursor(script, &outputs[**id]))
+        })
+        .map(|id| &outputs[*id])
     else {
         return false;
     };
-    script.insert_groups().any(|(_, range)| {
-        range.contains(&command)
-            && script.commands()[command + 1..range.end]
-                .iter()
-                .any(|c| matches!(c, bald_script_sections::Command::Assign(a) if a.is_dot()))
-    })
+    let Some(command) = previous.script_index() else {
+        return false;
+    };
+    bald_layout_insert_contract::aligned_empty_cursor(script, previous)
+        || script.insert_groups().any(|(_, range)| {
+            range.contains(&command)
+                && script.commands()[command + 1..range.end]
+                    .iter()
+                    .any(|c| matches!(c, bald_script_sections::Command::Assign(a) if a.is_dot()))
+        })
 }
 
 fn text_prefix(

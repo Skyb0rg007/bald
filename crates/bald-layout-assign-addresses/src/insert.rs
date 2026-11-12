@@ -397,21 +397,26 @@ fn cursor_owners(
     let mut previous = None;
     for id in order {
         let output = &outputs[*id];
-        if output.flags & bald_elf_types::SHF_ALLOC == 0 || output.size == 0 {
+        if output.flags & bald_elf_types::SHF_ALLOC == 0
+            || output.size == 0 && !bald_layout_insert_contract::aligned_empty_cursor(script, output)
+        {
             continue;
         }
         if output.script_index().is_none() {
-            let trailing = previous.is_some_and(|command| {
-                script.insert_groups().any(|(_, range)| {
-                    range.contains(&command)
-                        && script.commands()[command + 1..range.end]
-                            .iter()
-                            .any(|c| matches!(c, bald_script_sections::Command::Assign(a) if a.is_dot()))
-                })
+            let trailing = previous.is_some_and(|(command, aligned)| {
+                aligned
+                    || script.insert_groups().any(|(_, range)| {
+                        range.contains(&command)
+                            && script.commands()[command + 1..range.end]
+                                .iter()
+                                .any(|c| matches!(c, bald_script_sections::Command::Assign(a) if a.is_dot()))
+                    })
             });
             owned[id.index()] = trailing || text_prefix && output.name.as_ref() == b".text";
         }
-        previous = output.script_index();
+        previous = output
+            .script_index()
+            .map(|command| (command, bald_layout_insert_contract::aligned_empty_cursor(script, output)));
     }
     owned
 }

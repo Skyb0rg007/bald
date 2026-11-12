@@ -1,14 +1,12 @@
 //! Linker-script section ordering and replay.
 use anyhow::Result;
-use bald_elf_types::SHF_MERGE;
-use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
+use bald_elf_types::{SHF_ALLOC, SHF_MERGE, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
 use bald_gnu_section_policy::name_flags;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_names::{empty_output_type, linker_made_type};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Placement;
-use bald_layout_script_flags::addressed_outputs;
-use bald_layout_script_flags::script_only_flags;
+use bald_layout_script_flags::{addressed_outputs, script_only_flags};
 use bald_layout_script_input_order::sort_gnu_contributions;
 use bald_layout_script_input_order::sort_pattern_contributions;
 use bald_layout_script_input_order::{init_priority_of, tree_order};
@@ -498,6 +496,8 @@ pub fn apply_script_order(
             None if reserves && own_orphan.is_none() => {
                 let sh_type = if relocatable && os.name.starts_with(".note") {
                     bald_elf_types::SHT_NOTE
+                } else if lld && !relocatable {
+                    SHT_PROGBITS
                 } else {
                     SHT_NOBITS
                 };

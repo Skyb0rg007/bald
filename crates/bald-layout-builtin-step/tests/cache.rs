@@ -123,9 +123,9 @@ fn run(
         15 => *step.tbss_cursor = Some(0),
         _ => {}
     }
-    let key = versioned_key(&step, b"elf-address-step-v6");
+    let key = versioned_key(&step, b"elf-address-step-v7");
     if change == 99 {
-        return (Some(()), snapshot(&step), versioned_key(&step, b"elf-address-step-v5"));
+        return (Some(()), snapshot(&step), versioned_key(&step, b"elf-address-step-v6"));
     }
     let result = place(
         Step {
@@ -199,7 +199,7 @@ fn wrong_payload_lengths_fall_back_and_errors_do_not_record() {
 #[test]
 fn previous_step_version_cannot_restore_obsolete_file_gap_geometry() {
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("obsolete-v5");
+    let path = temp.path().join("obsolete-v6");
     let old_key = run(Magic::NMagic, None, 99, 16, 35).2;
     let expected = run(Magic::NMagic, None, 0, 16, 35);
     assert_ne!(old_key, expected.2);

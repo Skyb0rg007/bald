@@ -388,7 +388,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     body_dot,
                     self.ignored_dot,
                 );
-                if bald_layout_script_empty::resumes_next(inputs.lld, has_assignments, output) {
+                if inputs.resumes_empty_next(has_assignments, output) {
                     self.section_resume.get_or_insert(before);
                 }
             }
