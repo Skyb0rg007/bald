@@ -451,6 +451,21 @@ pub fn changed_objects<'a>(
         Some(churn) => (churn.added.as_slice(), churn.removed.as_slice()),
         None => (&[][..], &[][..]),
     };
+    // An edit that rebuilds more than a patch places sooner than a link is
+    // told so before each changed object is found in the image: that took
+    // half a second of such an edit's full link.
+    let loose = |file: &&ChangedInput| !file.data.starts_with(b"!<arch>\n");
+    let mut rebuilt: usize = changes.files.iter().filter(loose).map(|file| file.data.len()).sum();
+    let size = image.elf.data.len();
+    let sooner = |bytes: usize| match bytes > (size / 48).max(16 << 20) {
+        true => Err(format!(
+            "the edit changes {} MiB of objects in an image of {} MiB, which a full link places sooner",
+            bytes >> 20,
+            size >> 20
+        )),
+        false => Ok(()),
+    };
+    sooner(rebuilt)?;
     for path in units_removed {
         let key = stable(path);
         let old = match state.and_then(|s| from_state(s, &key)) {
@@ -549,6 +564,8 @@ pub fn changed_objects<'a>(
                 Verdict::Changed(key, digest, member, origin) => changes.push((key, digest, member, origin)),
             }
         }
+        rebuilt += changes.iter().map(|(_, _, member, _)| member.len()).sum::<usize>();
+        sooner(rebuilt)?;
         for (key, digest, member, origin) in changes {
             let old = match origin {
                 Origin::Placed(key) => {
