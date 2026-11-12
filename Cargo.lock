@@ -3245,6 +3245,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-load",
+ "bald-input-member-hashes",
  "bald-input-name",
  "bald-output-io",
  "bald-output-patch",
@@ -4373,6 +4374,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-fingerprint",
+ "bald-input-member-hashes",
  "bald-input-name",
  "bald-input-note",
  "bald-input-snapshots",
@@ -4629,6 +4631,16 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
+]
+
+[[package]]
+name = "bald-input-member-hashes"
+version = "1.0.0"
+dependencies = [
+ "bald-atomic-write",
+ "bald-input-cache-io",
+ "bald-input-fingerprint",
+ "tempfile",
 ]
 
 [[package]]
@@ -10154,6 +10166,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-retain",
  "bald-output-stage",
+ "bald-output-superseded",
  "bald-performance-policy",
  "bald-pool",
  "bald-process-lifetime",
@@ -11748,6 +11761,13 @@ dependencies = [
  "libc",
  "tempfile",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-output-superseded"
+version = "1.0.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

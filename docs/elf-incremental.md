@@ -711,6 +711,28 @@ The state a patch leaves (`<cache>.elf-replace`) names the re-placed objects'
 current placements and the moved tables' locations. It names its cache
 generation and the output identity it describes.
 
+A build rewrites archives whose members did not change: cargo rewrites
+every library that depends on the one edited. A patch tells a rebuilt
+archive's unchanged members by their hashes. The state has them after the
+first patch; for the first, a full `--incremental` link notes what each
+member it read hashes to (`<cache>.member-hashes`, scoped to the cache's
+generation and the output's identity), after the output is published where
+the link forks and only for up to 64 MiB of members where it does not.
+Without the note the first patch proves each member against the image
+(560 ms of a Rust program's 1.6 s first patch; 110 ms with it).
+
+## Binaries cargo stops building
+
+cargo names a binary `<name>-<hash>`, and the hash changes with the
+crate's dependencies and features. The next build then links another file
+with a cold cache and never returns to the old one, whose cache and kept
+copy of the output stay: 4 GB each for a 3.4 GB debug binary. After a
+rustc-driven link whose cache is beside its output, the caches (and their
+side files) of the same name with other hashes are removed, except the
+three written last and any written within the hour: a crate's test binary
+and benchmark are linked in turn with it. The old binaries are cargo's and
+stay.
+
 ## Edits too large to patch
 
 A patch is worth making while the edit is small beside the program. Laying

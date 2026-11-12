@@ -721,10 +721,12 @@ fn run(
                             .map_or_else(Vec::new, |digests| digests.unwritten().to_vec());
                         retain = Some(Box::new(move || {
                             bald_output_retain::retain_sealed(&output, &cache, seal, &unwritten);
+                            bald_output_superseded::sweep(&output, &cache);
                         }));
                     } else {
                         input_context.defer(move |context| {
                             bald_output_retain::digest::retain_recorded(context, &output, &cache);
+                            bald_output_superseded::sweep(&output, &cache);
                         });
                     }
                 }

@@ -15,6 +15,7 @@ bald-cache-path-policy = { path = "../bald-cache-path-policy" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-script-types = { path = "../bald-script-types" }
 bald-link-outcome = { path = "../bald-link-outcome" }
+bald-output-superseded = { path = "../bald-output-superseded" }
 bald-output-retain = { path = "../bald-output-retain" }
 bald-relink-strategy = { path = "../bald-relink-strategy" }
 bald-args-spelling = { path = "../bald-args-spelling" }
