@@ -155,7 +155,6 @@ pub fn reserve<'a>(
                         placement.out,
                         placement.off + off as u64,
                     );
-                    prepared.outsecs[placement.out.index()].chars |= bald_coff_types::IMAGE_SCN_MEM_WRITE;
                     continue;
                 }
                 if let Some(recorder) = &mut table.record {
@@ -203,6 +202,11 @@ pub fn reserve<'a>(
 impl Table<'_> {
     pub fn loader(&self) -> bool {
         self.loader.is_some()
+    }
+    pub fn make_loader_targets_writable(&self, prepared: &mut Prepared<'_>) {
+        if let Some(loader) = &self.loader {
+            loader.make_targets_writable(prepared);
+        }
     }
     pub fn import_directories(
         &self,

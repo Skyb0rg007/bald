@@ -21,6 +21,18 @@ impl<'a> Plan<'a> {
         !self.entries.is_empty()
     }
 
+    /// The Windows loader writes these singleton IATs outside the ordinary
+    /// IAT directory. Apply their permissions after GNU's canonical section
+    /// flags, and protect the final destination of any explicit section merge.
+    pub fn make_targets_writable(&self, prepared: &mut Prepared<'_>) {
+        for &(_, mut section, _) in &self.entries {
+            while let Some(Some(merged)) = prepared.merged.get(section.index()) {
+                section = merged.target;
+            }
+            prepared.outsecs[section.index()].chars |= 0x8000_0000;
+        }
+    }
+
     pub fn reserve(&mut self, prepared: &mut Prepared<'_>) -> Result<()> {
         if !self.used() {
             return Ok(());

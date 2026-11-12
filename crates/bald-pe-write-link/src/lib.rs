@@ -231,6 +231,7 @@ fn link_output<'a>(
             section.chars = (section.chars | set) & !clear;
         }
     }
+    pseudo_relocs.make_loader_targets_writable(&mut prepared);
     // GNU ld's `-N`: a `.text` the program may write.
     if opts.writable_text {
         for section in &mut prepared.outsecs {
