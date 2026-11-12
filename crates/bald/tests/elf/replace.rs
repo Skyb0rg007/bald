@@ -2986,3 +2986,51 @@ fn sections_that_keep_only_each_other_are_no_use() {
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "full");
 }
+
+/// A link loads an archive's member where something first asks for a name
+/// it defines, and members with constructors run them in that order. An
+/// edit that asks one for another name after the first, or asks a member
+/// that an object before the archive asks for anyway, loads them as before
+/// and is re-placed; one that asks them in another order links in full.
+#[test]
+fn asking_more_of_a_member_with_constructors_keeps_its_place() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let member = |n: u32| {
+        format!(
+            "#include <stdio.h>\nint f{n}(int x) {{ return x + {n}; }}\nint g{n}(int x) {{ return x * {n}; }}\n\
+             __attribute__((constructor)) static void init{n}(void) {{ puts(\"init {n}\"); }}\n"
+        )
+    };
+    let lib = |body: &str| format!("int f1(int), g1(int), f2(int), g2(int);\nint value(int x) {{ return {body}; }}\n");
+    // (what main asks for itself, the library before, the library after, the route)
+    let cases = [
+        ("0", "f1(x) + f2(x)", "f1(x) + f2(x) + g1(x) + g2(x)", "replace"),
+        ("0", "f1(x) + f2(x)", "f2(x) + f1(x)", "full"),
+        ("0", "f1(x)", "f1(x) + f2(x)", "full"),
+        ("f1(1)", "f2(x)", "f2(x) + g2(x)", "replace"),
+        // The object before the archive asks for the member, the only one
+        // of its archive with a constructor: the edit's request is not
+        // what loads it.
+        ("f1(1)", "x", "g1(x)", "replace"),
+        ("0", "x", "g1(x)", "full"),
+    ];
+    for (asks, before, after, verdict) in cases {
+        let mut t = TestDir::new();
+        let main = format!(
+            "#include <stdio.h>\nint value(int); int f1(int);\nint main(void) {{ printf(\"%d %d\\n\", {asks}, value(2)); return 0; }}\n"
+        );
+        let main = t.obj("main.c", &main, FLAGS);
+        let members = [t.obj("m1.c", &member(1), FLAGS), t.obj("m2.c", &member(2), FLAGS)];
+        let archive = t.path("libreg.a");
+        // The last two cases' archive holds the first member alone.
+        let held = if before == "x" { &members[..1] } else { &members[..] };
+        output_ok(Command::new("ar").arg("rcs").arg(&archive).args(held), "pack the archive");
+        let inputs = [main, t.obj("lib.c", &lib(before), FLAGS), archive];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        t.obj("lib.c", &lib(after), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, verdict);
+    }
+}

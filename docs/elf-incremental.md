@@ -223,11 +223,20 @@ reading them.
   defines is first asked for, and the order they are loaded in is the
   order of their initializers and of their entries in a table the program
   walks. So where the names a changed object leaves undefined are not
-  what they were, in the order they were, none of those that differ may
-  be one that an input with a part in such a section defines (an
-  initializer array or its older kinds, an allocated section named by an
-  identifier): a full link might load that input sooner, later or not at
-  all, and the patch links in full. So does an edit that no longer asks
+  what they were, in the order they were, the inputs with a part in such
+  a section (an initializer array or its older kinds, an allocated
+  section named by an identifier) must be first asked for in the order
+  they were: each object's requests are followed for the first that each
+  such input defines, and if the inputs come in another order, or one
+  comes or goes, a full link might load it sooner, later or not at all,
+  and the patch links in full. A name asked for after another the same
+  input defines changes nothing. Nor does any request for an archive's
+  member that an unchanged object named before the archive on the
+  command line asks for too, where it is the archive's only member with
+  such a section: the link loads it when it comes to the archive,
+  whatever the changed objects ask (every Rust program's standard library
+  is such a member, and every edit that calls into it differently linked
+  in full). So does an edit that no longer asks
   for a name a thin archive's member or an object between `--start-lib`
   and `--end-lib` defines: nothing else may ask for it, a full link would
   then not load it, and a weak reference to what it defines would find
