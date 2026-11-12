@@ -200,7 +200,7 @@ fn add_idata_section(sections: &mut SectionPlan<'_>, imports: &ImportPlan<'_>, g
         IdataSection::Short(add_output_section(
             sections,
             b".idata",
-            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE,
+            IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ | if gnu { 0 } else { IMAGE_SCN_MEM_WRITE },
             if gnu { 8 } else { 4 },
             imports.idata.size,
             false,

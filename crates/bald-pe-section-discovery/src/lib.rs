@@ -85,7 +85,7 @@ pub fn discover<'a>(
     };
     // Classify contributions per object in parallel, then merge the handful of
     // output-section names per object in object order.
-    let discovered: Vec<_> = objects
+    let mut discovered: Vec<_> = objects
         .par_iter()
         .enumerate()
         .map(|(oi, o)| {
@@ -97,6 +97,7 @@ pub fn discover<'a>(
             let mut names = Vec::new();
             let mut contributions = Vec::new();
             let mut pl = vec![Placement::default(); o.sections.len()];
+            let mut delay_descriptor = false;
             let import_member = !demanded.is_empty()
                 && o.sections.iter().enumerate().any(|(si, _)| o.section_name_at(si) == b".idata$5")
                 && o.origin.source(&o.name).with_native_parts(|_, member| member.is_some());
@@ -119,6 +120,7 @@ pub fn discover<'a>(
                     continue;
                 }
                 let name = o.section_name_at(si);
+                delay_descriptor |= gnu_ld && name == b".text$2";
                 // Traditional import members repeat these exact-width names.
                 // Their canonical name and complete sort key are already known.
                 let (cn, mut key) = if name.len() == 8 && name.starts_with(b".idata$") {
@@ -220,15 +222,41 @@ pub fn discover<'a>(
                     contributions.push((input, idx, key));
                 }
             }
-            (outsecs, names, pl, contributions)
+            let delay: Vec<_> = if delay_descriptor {
+                o.symbols
+                    .iter()
+                    .filter_map(|symbol| o.symbol_name(symbol).strip_prefix(b"__DELAY_IMPORT_DESCRIPTOR_"))
+                    .flat_map(|stem| {
+                        [[b"__tailMerge_".as_slice(), stem].concat(), [b"__".as_slice(), stem, b"_iname"].concat()]
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (outsecs, names, pl, contributions, delay)
         })
         .collect();
+    // Old dlltool delay slots must stay writable. Discover their symbol
+    // families during the existing pass; ordinary links pay no extra scan.
+    let delayed: FxHashSet<Vec<u8>> = discovered.iter_mut().flat_map(|(_, _, _, _, names)| names.drain(..)).collect();
+    if !delayed.is_empty() {
+        for (object, (sections, names, _, _, _)) in objects.iter().zip(&mut discovered) {
+            if object.symbols.iter().any(|symbol| delayed.contains(object.symbol_name(symbol))) {
+                for (section, (name, _, _)) in sections.iter_mut().zip(names) {
+                    if *name == b".idata" {
+                        *name = b".didata";
+                        section.name = b".didata".to_vec();
+                    }
+                }
+            }
+        }
+    }
     let mut outsecs: Vec<OutSec> = Vec::new();
     let mut out_index: FxHashMap<&'a [u8], OutputSectionId> = FxHashMap::default();
     let mut groups = FxHashMap::default();
     let mut primary = FxHashMap::default();
     let mut remaps = Vec::with_capacity(discovered.len());
-    for (sections, names, _, _) in &discovered {
+    for (sections, names, _, _, _) in &discovered {
         let mut remap = Vec::with_capacity(names.len());
         for (section, &(name, chars, input_name)) in sections.iter().zip(names) {
             // LLD's standard sections keep their own permissions even if the
@@ -263,6 +291,9 @@ pub fn discover<'a>(
             }
             let output = &mut outsecs[index.index()];
             output.chars |= section.chars;
+            if gnu_ld && name == b".idata" {
+                output.chars = bald_coff_types::IMAGE_SCN_CNT_INITIALIZED_DATA | bald_coff_types::IMAGE_SCN_MEM_READ;
+            }
             if gnu_ld && output.chars & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_CNT_INITIALIZED_DATA) != 0 {
                 // A GNU output with code/data contents is not an uninitialized
                 // section merely because another contribution is zero-backed.
@@ -279,7 +310,7 @@ pub fn discover<'a>(
     let remapped: Vec<_> = discovered
         .into_par_iter()
         .zip(remaps)
-        .map(|((_, _, mut pl, mut contributions), remap)| {
+        .map(|((_, _, mut pl, mut contributions, _), remap)| {
             for placement in &mut pl {
                 if !placement.dropped {
                     placement.out = remap[placement.out.index()];
