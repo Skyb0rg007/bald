@@ -129,14 +129,67 @@ pub fn transitions<'s>(
     if names.is_empty() {
         return Ok(());
     }
+    // A weak definition the image has stands while nothing else a link
+    // could load defines the name: a reference that comes before it in
+    // the link would have a full link take a member that does from an
+    // archive between them, and bind to that one.
     let globals = image.globals(&names.iter().map(Vec::as_slice).collect());
-    if globals.values().any(|symbol| symbol.is_some_and(|symbol| symbol.binding() == STB_WEAK)) {
+    let weak: FxHashSet<&[u8]> = (globals.iter())
+        .filter(|(_, symbol)| symbol.is_some_and(|symbol| symbol.binding() == STB_WEAK))
+        .map(|(name, _)| name.as_slice())
+        .collect();
+    if !weak.is_empty() && unselected_defines(shelf, changed, &weak)? {
         return Err("a new strong reference to a weak definition needs command-line resolution".into());
     }
     if shelf.others.lazy_defines(&names)? {
         return Err("a new reference has an unloaded provider that needs command-line resolution".into());
     }
     Ok(())
+}
+
+/// Whether a member of one of the link's regular archives that it did not
+/// select, and no patch has placed since, defines one of `names`, or may.
+fn unselected_defines(
+    shelf: &Shelf<'_, '_, '_>,
+    changed: &[Changed<'_>],
+    names: &FxHashSet<&[u8]>,
+) -> Result<bool, String> {
+    let stable = bald_elf_replace_old::stable;
+    let recorded: Vec<_> = shelf.loaded.index.iter().collect();
+    let member = |(key, _): &(&&[u8], _)| std::str::from_utf8(key).ok().filter(|key| key.ends_with(')')).map(stable);
+    let mut selected: FxHashSet<String> = recorded.par_iter().filter_map(member).collect();
+    selected.extend(shelf.state.iter().flat_map(|state| &state.objects).map(|object| object.key.clone()));
+    selected.extend(changed.iter().map(|c| c.key.clone()));
+    let archives = recorded.iter().filter(|(_, entry)| entry.patch.starts_with(b"BELFAR"));
+    for path in archives.filter_map(|(key, _)| std::str::from_utf8(key).ok()) {
+        let (_, data) = shelf.others.mapped(path);
+        let data = data.ok_or_else(|| format!("{path} is unreadable"))?;
+        let members = bald_elf_archive_patch::regular_members(data).ok_or("an archive is malformed")?;
+        let defines = |&(name, member): &(&str, &[u8])| {
+            if selected.contains(&stable(&format!("{path}({name})"))) {
+                return false;
+            }
+            // Bitcode, or an object that cannot be read, may define it.
+            let Some(elf) = bald_elf_replace_elf::Elf::parse(member) else {
+                return [&b"\x7fELF"[..], b"BC\xc0\xde", b"\xde\xc0\x17\x0b"]
+                    .iter()
+                    .any(|magic| member.starts_with(magic));
+            };
+            let Some(table) = elf.sections.iter().position(|section| section.kind == bald_elf_types::SHT_SYMTAB) else {
+                return false;
+            };
+            let defined = |symbol: bald_elf_replace_elf::Symbol| {
+                symbol.binding() != STB_LOCAL
+                    && symbol.shndx != u32::from(SHN_UNDEF)
+                    && elf.symbol_name(table, symbol).is_none_or(|name| names.contains(name))
+            };
+            elf.symbols(table).is_none_or(|symbols| symbols.into_iter().any(defined))
+        };
+        if members.par_iter().any(defines) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn strong_reference(meta: &bald_input_types::GsymMeta) -> bool {
