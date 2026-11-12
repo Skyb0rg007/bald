@@ -3065,3 +3065,111 @@ fn unnamed_tables_go_where_they_were_patch_after_patch() {
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
     }
 }
+
+/// A hidden reference that goes, to a name the image does not hold (its
+/// definition was collected with the code that used it), changes nothing
+/// when nothing refers to the name any more: the edit that removes a
+/// function's last use, with the function or without, is re-placed in a
+/// link that exports nothing. While another object still refers to it, a
+/// full link decides what the name is without that view.
+#[test]
+fn a_hidden_reference_that_goes_with_its_last_use_is_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let helper = "int helper(void) { return 1; }\n";
+    let other = "int other(void) { return 2; }\n";
+    let unused = "extern int helper(void) __attribute__((visibility(\"hidden\")));\n\
+                  int unused(void) { return helper(); }\n";
+    let value = "int value(void) { return 3; }\n";
+    let main = "#include <stdio.h>\nint value(void), other(void);\n\
+                int main(void) { printf(\"%d %d\\n\", value(), other()); return 0; }\n";
+    let user = "int helper(void);\nint also_unused(void) { return helper(); }\n";
+    // (the definer after the edit, whether another object refers to the name, the route)
+    let cases = [
+        (other.to_string(), false, "replace"),
+        (format!("{helper}{other}\n"), false, "replace"),
+        (format!("{helper}{other}\n"), true, "full"),
+    ];
+    for (definer, used, verdict) in cases {
+        let mut t = TestDir::new();
+        let mut inputs = vec![
+            t.obj("main.c", main, FLAGS),
+            t.obj("a.c", &format!("{helper}{other}"), FLAGS),
+            t.obj("b.c", &format!("{unused}{value}"), FLAGS),
+        ];
+        if used {
+            inputs.push(t.obj("c.c", user, FLAGS));
+        }
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        t.obj("a.c", &definer, FLAGS);
+        t.obj("b.c", value, FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, verdict);
+    }
+}
+
+/// A name another view hides still is what it was when one hidden view of
+/// it goes: the definition's own, as rustc's items have, or an unchanged
+/// object's reference.
+#[test]
+fn a_hidden_reference_that_goes_leaves_a_name_another_view_hides() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let hidden = "__attribute__((visibility(\"hidden\")))";
+    let unused = format!("extern int helper(void) {hidden};\nint unused(void) {{ return helper(); }}\n");
+    let value = "int value(void) { return 3; }\n";
+    let main = "#include <stdio.h>\nint value(void), other(void);\n\
+                int main(void) { printf(\"%d %d\\n\", value(), other()); return 0; }\n";
+    let user = format!("extern int helper(void) {hidden};\nint also_unused(void) {{ return helper(); }}\n");
+    // (how the definer has the name, whether an unchanged object refers to it hidden)
+    for (how, used) in [(hidden, false), ("", true)] {
+        let definer = |n: u32| format!("{how} int helper(void) {{ return 1; }}\nint other(void) {{ return {n}; }}\n");
+        let mut t = TestDir::new();
+        let mut inputs = vec![
+            t.obj("main.c", main, FLAGS),
+            t.obj("a.c", &definer(2), FLAGS),
+            t.obj("b.c", &format!("{unused}{value}"), FLAGS),
+        ];
+        if used {
+            inputs.push(t.obj("c.c", &user, FLAGS));
+        }
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        t.obj("a.c", &definer(4), FLAGS);
+        t.obj("b.c", value, FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    }
+}
+
+/// A full link notes what each archive member it read hashes to, and the
+/// first patch tells a rebuilt archive's unchanged members by that: it
+/// proves none of them against the image.
+#[test]
+fn the_first_patch_knows_a_rebuilt_archives_unchanged_members_by_hash() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = "#include <stdio.h>\nint value(int), other(int);\n\
+                int main(int argc, char **argv) { printf(\"%d %d\\n\", value(argc), other(argc)); return 0; }\n";
+    let main = t.obj("main.c", main, FLAGS);
+    t.obj("other.c", "int other(int x) { return x - 1; }\n", FLAGS);
+    let archive = t.path("liblib.a");
+    let inputs = [main, archive.clone()];
+    for (n, body) in ["x * 3 + 1", "x * 5 + 2 + (x > 1 ? 7 : 0)", "x * 3 + 1"].iter().enumerate() {
+        let lib = format!(
+            "#include <stdio.h>\nint value(int x) {{ printf(\"v\\n\"); return {body}; }}\n\
+             const char *greet(void) {{ return \"hey {n}\"; }}\n"
+        );
+        t.obj("lib.c", &lib, FLAGS);
+        let _ = std::fs::remove_file(&archive);
+        let members = [t.path("lib.o"), t.path("other.o")];
+        output_ok(Command::new("ar").arg("rcs").arg(&archive).args(members), "pack archive");
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, if n == 0 { "full" } else { "replace" });
+        // The first patch has the link's hashes; the second has its own state.
+        assert_eq!(log.contains("archive member hashes: 2 noted by the link"), n == 1, "{log}");
+    }
+}

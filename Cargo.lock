@@ -3077,14 +3077,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-elf-replace-memo"
-version = "1.0.0"
-dependencies = [
- "bald-input-cache-io",
- "tempfile",
-]
-
-[[package]]
 name = "bald-elf-replace-notes"
 version = "1.0.0"
 dependencies = [
@@ -3235,7 +3227,6 @@ dependencies = [
  "bald-elf-replace-inputs",
  "bald-elf-replace-kept",
  "bald-elf-replace-localized",
- "bald-elf-replace-memo",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
  "bald-elf-replace-plan",
@@ -3256,6 +3247,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-fingerprint",
  "bald-input-load",
+ "bald-input-member-hashes",
  "bald-input-name",
  "bald-output-io",
  "bald-output-patch",
@@ -4384,6 +4376,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-fingerprint",
+ "bald-input-member-hashes",
  "bald-input-name",
  "bald-input-note",
  "bald-input-snapshots",
@@ -4640,6 +4633,16 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",
+]
+
+[[package]]
+name = "bald-input-member-hashes"
+version = "1.0.0"
+dependencies = [
+ "bald-atomic-write",
+ "bald-input-cache-io",
+ "bald-input-fingerprint",
+ "tempfile",
 ]
 
 [[package]]
@@ -10165,6 +10168,7 @@ dependencies = [
  "bald-output-io",
  "bald-output-retain",
  "bald-output-stage",
+ "bald-output-superseded",
  "bald-performance-policy",
  "bald-pool",
  "bald-process-lifetime",
@@ -11759,6 +11763,13 @@ dependencies = [
  "libc",
  "tempfile",
  "windows-sys",
+]
+
+[[package]]
+name = "bald-output-superseded"
+version = "1.0.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

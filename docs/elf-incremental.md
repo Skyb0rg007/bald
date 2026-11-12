@@ -429,6 +429,14 @@ tell that it leaves these so, it links in full:
   longer has that view, the name stays as the image has it only while
   another object still hides it; otherwise the link runs in full. The cache
   records each definition's visibility for this.
+* A hidden reference that goes, to a name the image does not hold (it was
+  undefined, or its definition was collected), is re-placed when nothing
+  names the name any more, by the cache's hashes of every input's names:
+  an edit that removes a function's last use. In a link that collects
+  unused sections and exports no definition, an input that only defines
+  the name in a section of its own does not count: a full link collects
+  that section again. While another input, a placed object, a script or a
+  shared library names it, the link runs in full.
 * A protected name the image exports is exported at the strictest
   visibility any object gives it. A changed object that no longer mentions
   it, or defines it default, links in full.
@@ -703,6 +711,28 @@ The state a patch leaves (`<cache>.elf-replace`) names the re-placed objects'
 current placements and the moved tables' locations. It names its cache
 generation and the output identity it describes.
 
+A build rewrites archives whose members did not change: cargo rewrites
+every library that depends on the one edited. A patch tells a rebuilt
+archive's unchanged members by their hashes. The state has them after the
+first patch; for the first, a full `--incremental` link notes what each
+member it read hashes to (`<cache>.member-hashes`, scoped to the cache's
+generation and the output's identity), after the output is published where
+the link forks and only for up to 64 MiB of members where it does not.
+Without the note the first patch proves each member against the image
+(560 ms of a Rust program's 1.6 s first patch; 110 ms with it).
+
+## Binaries cargo stops building
+
+cargo names a binary `<name>-<hash>`, and the hash changes with the
+crate's dependencies and features. The next build then links another file
+with a cold cache and never returns to the old one, whose cache and kept
+copy of the output stay: 4 GB each for a 3.4 GB debug binary. After a
+rustc-driven link whose cache is beside its output, the caches (and their
+side files) of the same name with other hashes are removed, except the
+three written last and any written within the hour: a crate's test binary
+and benchmark are linked in turn with it. The old binaries are cargo's and
+stay.
+
 ## Edits too large to patch
 
 A patch is worth making while the edit is small beside the program. Laying
@@ -712,14 +742,6 @@ than a thirty-second of the image's size in objects (and more than 16 MiB)
 links in full, as does one that reaches more than 2,048 objects. A debug
 build of a Rust program whose generic library changes is the common case:
 one line rebuilds most of the program's code.
-
-Finding that out is not free: the patch has read and hashed the rebuilt
-archives by then, and one that runs out of room in a patch segment has
-planned the whole layout. So an attempt that fails for the edit's size is
-noted beside the cache (`<cache>.elf-declined`), with how many files had
-changed. After two in a row, a relink with as many changed files or more
-links in full at once, and only every eighth tries a patch again. A patch
-that is made clears the note.
 
 The full link after a declined patch of an output restored from its
 retained copy writes a fresh file and leaves its padding unallocated. It

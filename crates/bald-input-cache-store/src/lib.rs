@@ -331,6 +331,9 @@ pub fn disown_output(cache: CacheCommit<'_>) -> std::io::Result<()> {
 }
 
 const FOREGROUND_HASH_LIMIT: usize = 4 << 20;
+/// The archive members' bytes a link that persists on its caller's path
+/// hashes for the first patch: more is left to that patch's proofs.
+const FOREGROUND_MEMBER_BYTES: usize = 64 << 20;
 struct EntryPlan<'r, 'link> {
     meta: usize,
     sig: usize,
@@ -681,6 +684,20 @@ fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground
             .ok_or_else(|| std::io::Error::other("cache entry regions out of bounds"))?;
     }
     replace_cache_atomically(path, buf)?;
+    // What each archive member the link read hashes to, for the first
+    // patch to tell a rebuilt archive's unchanged members by. Off the
+    // caller's path, or where there is little to hash.
+    let members: Vec<&Record<'_>> = (records.iter().zip(&blobs))
+        .filter(|(r, blob)| blob.is_some() && r.path.ends_with(')') && !r.data.starts_with(b"!<"))
+        .map(|(r, _)| r)
+        .collect();
+    let bytes = members.iter().fold(0usize, |bytes, r| bytes.saturating_add(r.data.len()));
+    if incremental && out_stat.is_some() && !members.is_empty() && (!foreground || bytes <= FOREGROUND_MEMBER_BYTES) {
+        let hashes = parallel_map(threads, &members, |r| r.data.len(), |r| probe_hash(r.data));
+        let members: Vec<(&str, u64)> = members.iter().map(|r| r.path.as_ref()).zip(hashes).collect();
+        let scope = [&generation[..], CacheHeader::output_identity_patch(output).bytes()].concat();
+        bald_input_member_hashes::save(path, &scope, &members);
+    }
     if notes.len() >= 64 && read.input_snapshots_enabled() {
         let _ = bald_input_snapshots::store::publish(path, read.input_snapshots(), &notes, &note_hashes);
     }

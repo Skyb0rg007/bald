@@ -233,24 +233,6 @@ pub fn run(
     transaction: &bald_output_io::OutputTransaction,
     timer: &mut bald_timing::Timer,
 ) -> Result<(), String> {
-    let (noted, changed) = (cache.read().cache_path().map(std::path::Path::to_path_buf), attempt.changes.files.len());
-    if noted.as_deref().is_some_and(|cache| bald_elf_replace_memo::passes(cache, changed)) {
-        return Err("the last edits of this size were more than a patch places".into());
-    }
-    let made = patch(attempt, context, cache, output, transaction, timer);
-    if let Some(cache) = &noted {
-        bald_elf_replace_memo::note(cache, changed, made.as_ref().err().map(String::as_str));
-    }
-    made
-}
-fn patch(
-    attempt: &Attempt,
-    context: &InputContext<'_>,
-    cache: CacheCommit<'_>,
-    output: &std::path::Path,
-    transaction: &bald_output_io::OutputTransaction,
-    timer: &mut bald_timing::Timer,
-) -> Result<(), String> {
     timer.phase("replace-prove");
     let read = cache.read();
     let loaded = read.loaded().ok_or("the cache is unreadable")?;
@@ -260,6 +242,11 @@ fn patch(
     if attempt.stats && !remembered.is_empty() {
         eprintln!("bald: archive member proofs: {} retained hashes", remembered.len());
     }
+    let noted = if state.is_none() { verified::noted(cache_path, loaded) } else { Vec::new() };
+    if attempt.stats && !noted.is_empty() {
+        eprintln!("bald: archive member hashes: {} noted by the link", noted.len());
+    }
+    let remembered: Vec<(String, u64)> = remembered.into_iter().chain(noted).collect();
     let file =
         std::fs::OpenOptions::new().read(true).write(true).open(output).map_err(|_| "the output cannot be opened")?;
     // SAFETY: the output, whose identity the relink proof checked; the
@@ -408,7 +395,7 @@ fn patch(
             complete::complete(loaded, &parsed, state.as_ref(), std::mem::take(&mut changed), &shelf, &tables, grows)?;
         changed = all;
         bald_elf_replace_imports::defined(&hidden, &changed)?;
-        visibility.kept(&parsed, keys, &changed, &shelf, &tables)?;
+        visibility.kept(&parsed, keys, &changed, &shelf, &tables, attempt.exports.is_some() || !attempt.gc)?;
         // A shared library's thread-locals are found through the loader
         // (a module and an offset), which a patch does not write.
         let reads = |c: &Changed<'_>| {

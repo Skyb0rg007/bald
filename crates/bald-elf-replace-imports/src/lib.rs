@@ -342,6 +342,123 @@ impl Visibility {
 }
 
 impl Visibility {
+    /// Drop from `referred` the names another view hides still: a changed
+    /// object that names one hidden now, or another input whose record
+    /// has it hidden, as a definition or a reference. A name has the
+    /// strictest of its views, so the hidden view that went changes
+    /// nothing: rustc's items are all hidden where they are defined.
+    fn hidden_still(
+        &self,
+        referred: &mut FxHashSet<(u64, u64, u32)>,
+        keys: &bald_input_name::NameHashKeys,
+        changed: &[Changed<'_>],
+        shelf: &Shelf<'_, '_, '_>,
+    ) {
+        // Only a hidden view stands in for a hidden one.
+        let internal: FxHashSet<_> =
+            (self.dropped.iter().filter(|d| d.3 == 1)).map(|&(h, c, len, _)| (h, c, len)).collect();
+        let mut hidden: FxHashSet<(u64, u64, u32)> = FxHashSet::default();
+        for c in changed {
+            for (i, symbol) in c.object.symbols.iter().enumerate() {
+                if symbol.binding() != STB_LOCAL && symbol.visibility() == 2 {
+                    let name = c.object.symbol_name(i);
+                    hidden.insert((
+                        bald_input_name::name_bytes_hash(name),
+                        bald_input_name::name_confirm(keys, name),
+                        name.len() as u32,
+                    ));
+                }
+            }
+        }
+        let edited: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
+        let placed: FxHashSet<&str> = (shelf.state.iter().flat_map(|s| &s.objects)).map(|o| o.key.as_str()).collect();
+        // The record of an object a patch has placed is of what it was.
+        let current = |key: &[u8]| {
+            std::str::from_utf8(key).is_ok_and(|key| {
+                let key = bald_elf_replace_old::stable(key);
+                !edited.contains(key.as_str()) && !placed.contains(key.as_str())
+            })
+        };
+        let (defined, referenced) =
+            (bald_input_types::GsymMeta::DEFINITION_VISIBILITY, bald_input_types::GsymMeta::REFERENCE_VISIBILITY);
+        let hides = |m: &bald_input_types::GsymMeta| (m.flags & defined) >> 17 == 2 || (m.flags & referenced) >> 9 == 2;
+        for (_, entry) in shelf.loaded.index.iter().filter(|(key, _)| current(key)) {
+            hidden.extend(
+                entry.meta.iter().filter(|m| hides(m)).map(|m| (m.h, m.c, m.len)).filter(|h| referred.contains(h)),
+            );
+        }
+        referred.retain(|hash| internal.contains(hash) || !hidden.contains(hash));
+    }
+}
+
+/// Whether a changed object as it is now, another input of the link, an
+/// object a patch has placed or a linker script names one of the names
+/// with these hashes. A yes can be a collision; a no is certain.
+///
+/// In a link that exports no definition (`exports` is false), an input
+/// that only defines the name, in a section of its own (bit 20 of its
+/// record), does not count: nothing refers to that section, the image
+/// does not have it, and a full link collects it again whatever the name's
+/// visibility is.
+fn named_still(
+    hashes: &FxHashSet<(u64, u64, u32)>,
+    keys: &bald_input_name::NameHashKeys,
+    changed: &[Changed<'_>],
+    shelf: &Shelf<'_, '_, '_>,
+    (image, exports): (&Image<'_>, bool),
+) -> Result<bool, String> {
+    let wanted = |name: &[u8]| {
+        hashes.contains(&(
+            bald_input_name::name_bytes_hash(name),
+            bald_input_name::name_confirm(keys, name),
+            name.len() as u32,
+        ))
+    };
+    let now = changed.iter().any(|c| {
+        let global = |(i, symbol): (usize, &bald_elf_replace_elf::Symbol)| {
+            symbol.binding() != STB_LOCAL && wanted(c.object.symbol_name(i))
+        };
+        c.object.symbols.iter().enumerate().any(global)
+    });
+    let edited: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
+    let other = |key: &[u8]| {
+        std::str::from_utf8(key).is_ok_and(|key| !edited.contains(bald_elf_replace_old::stable(key).as_str()))
+    };
+    let counts = |m: &bald_input_types::GsymMeta| exports || m.flags & 1 << 20 == 0;
+    let recorded = (shelf.loaded.index.iter())
+        .any(|(key, entry)| other(key) && entry.meta.iter().any(|m| counts(m) && hashes.contains(&(m.h, m.c, m.len))));
+    let placed = (shelf.state.iter().flat_map(|state| &state.objects))
+        .filter(|object| !edited.contains(object.key.as_str()))
+        .any(|object| {
+            object.undefined.iter().chain(object.names.iter().map(|name| &name.name)).any(|name| wanted(name))
+        });
+    // Its class and byte order, and its machine.
+    let kind = |data: &[u8]| Some((data.get(4..6)?.to_vec(), data.get(18..20)?.to_vec()));
+    if now || recorded || placed || shelf.others.script_names()?.iter().any(|name| wanted(name)) {
+        return Ok(true);
+    }
+    // A shared library that names it would bind to the definition, or have
+    // the link export it. One whose names cannot be read may. A library of
+    // another machine is one the link's search passed over.
+    for (_, data) in shelf.others.all()? {
+        let library = data.filter(|data| {
+            data.starts_with(b"\x7fELF") && data.get(16..18) == Some(&[3, 0]) && kind(data) == kind(image.elf.data)
+        });
+        let Some(data) = library else {
+            continue;
+        };
+        let names = bald_elf_replace_elf::Elf::parse(data).and_then(|elf| {
+            let table = elf.find(b".dynsym")?;
+            Some(elf.symbols(table)?.into_iter().any(|symbol| elf.symbol_name(table, symbol).is_none_or(wanted)))
+        });
+        if names.unwrap_or(true) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+impl Visibility {
     /// A name a changed object defined hidden, and hides no longer, is
     /// what the image has it only while another object's view hides it
     /// still: a full link gives a name the strictest of its views.
@@ -352,6 +469,7 @@ impl Visibility {
         changed: &[Changed<'_>],
         shelf: &'s Shelf<'_, '_, '_>,
         tables: &OnceCell<Tables<'s>>,
+        exports: bool,
     ) -> Result<(), String> {
         // A hidden reference that went counts too, unless the image shows
         // the name's visibility and `prove` has dealt with it.
@@ -382,8 +500,12 @@ impl Visibility {
                 }
             }
         }
-        // A name the image does not define was undefined.
-        if !referred.is_empty() {
+        // A name the image does not define was undefined, or defined in a
+        // section the link dropped. The view of it that goes changes
+        // nothing while nothing names it still: what does would bind as
+        // it is seen without the view.
+        self.hidden_still(&mut referred, keys, changed, shelf);
+        if !referred.is_empty() && named_still(&referred, keys, changed, shelf, (image, exports))? {
             return Err("a dropped undefined visibility needs a full link".into());
         }
         for c in changed {

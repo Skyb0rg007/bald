@@ -54,6 +54,18 @@ pub(super) fn load(cache: &Path, loaded: &Loaded<'_>) -> Vec<(String, u64)> {
     };
     read().unwrap_or_default()
 }
+/// What the full link that wrote the cache read of each archive member,
+/// where it noted it: a member that hashes the same now is the one the
+/// image has. Two members of one name are told apart by neither's hash.
+pub(super) fn noted(cache: &Path, loaded: &Loaded<'_>) -> Vec<(String, u64)> {
+    let scope = [&loaded.generation[..], CacheHeader::output_identity_patch(loaded.output()).bytes()].concat();
+    let mut hashes: std::collections::HashMap<String, Option<u64>> = std::collections::HashMap::new();
+    for (key, hash) in bald_input_member_hashes::load(cache, &scope) {
+        let known = hashes.entry(bald_elf_replace_old::stable(&key)).or_insert(Some(hash));
+        *known = known.filter(|&known| known == hash);
+    }
+    hashes.into_iter().filter_map(|(key, hash)| Some((key, hash?))).collect()
+}
 
 #[test]
 fn ledgers_bind_generation_output_and_every_encoded_byte() {
