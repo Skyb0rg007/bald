@@ -57,6 +57,7 @@ impl Wasm {
                 call_hook: None,
                 table: None,
                 imports: &[],
+                elf: false,
             },
             shared,
             node: available("node"),

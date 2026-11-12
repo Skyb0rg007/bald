@@ -79,6 +79,13 @@ pub struct Dialect {
     /// functions call, and some uncalled companions of theirs: a link that
     /// collects unused sections imports each only for code it keeps.
     pub imports: &'static [&'static str],
+    /// ELF constructs a re-placing patch treats apart: a function that
+    /// is one return while it has an even number of operations, too short
+    /// to leave a jump where it was when it grows; a table of addresses
+    /// beside a global, which the loader relocates and then protects and
+    /// which grows with it; and a tentative definition, which selects an
+    /// archive's member as any definition does.
+    pub elf: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -120,8 +127,24 @@ fn declaration(global: &Global) -> String {
     format!("{qualifier} unsigned {}[{length}];\n", global.name)
 }
 
-fn definition(global: &Global) -> String {
+/// Whether `func` has a short companion the hub calls.
+fn has_tiny(func: &Func) -> bool {
+    !func.weak && func.base.is_multiple_of(4)
+}
+
+/// Whether `global` has a table of its address the hub reads.
+fn has_table(global: &Global) -> bool {
+    !global.weak && global.kind != Kind::Tls && global.values.len().is_multiple_of(2)
+}
+
+/// Whether `global` is defined tentatively.
+fn tentative(global: &Global) -> bool {
+    global.kind == Kind::Bss && !global.weak && global.vis == Vis::Default && global.values.len().is_multiple_of(3)
+}
+
+fn definition(global: &Global, dialect: &Dialect) -> String {
     let attrs = attrs(global.weak, global.vis);
+    let attrs = if dialect.elf && tentative(global) { "__attribute__((common)) ".to_string() } else { attrs };
     let length = global.values.len();
     let init = || {
         let values: Vec<String> = global.values.iter().map(|v| format!("{v}u")).collect();
@@ -275,7 +298,20 @@ impl Program {
             text.push_str(&format!("unsigned {hook}(void);\n"));
         }
         for global in &unit.globals {
-            text.push_str(&definition(global));
+            text.push_str(&definition(global, dialect));
+            if dialect.elf && has_table(global) {
+                let (name, length) = (&global.name, global.values.len());
+                text.push_str(&format!("const void *const fuzz_at_{name}[{length}] = {{ {name}, {name} }};\n"));
+            }
+        }
+        if dialect.elf {
+            text.push_str("extern volatile unsigned fuzz_tiny_sink;\n");
+        }
+        for func in unit.funcs.iter().filter(|func| dialect.elf && has_tiny(func)) {
+            let body =
+                if func.ops.len() % 2 == 0 { String::new() } else { format!(" fuzz_tiny_sink += {}u; ", func.base) };
+            let attributes = "__attribute__((noinline, nocf_check))";
+            text.push_str(&format!("{attributes} void fuzz_tiny_{}(void) {{{body}}}\n", func.name));
         }
         let table = dialect.table.filter(|_| unit.id.is_multiple_of(3));
         for (index, func) in unit.funcs.iter().enumerate() {
@@ -341,24 +377,65 @@ impl Program {
     pub fn hub_source(&self, dialect: &Dialect) -> String {
         let mut text = String::from("/* hub */\n");
         let funcs = self.func_names();
+        // What only an archive's member defines, of every other one with
+        // no thread-local data, the hub refers to weakly: a link takes the
+        // member only while a unit calls or reads something of it, which
+        // an edit gives and takes away.
+        let optional = |unit: &&Unit| {
+            dialect.elf && unit.archived && unit.id % 2 == 1 && unit.globals.iter().all(|g| g.kind != Kind::Tls)
+        };
+        let required: std::collections::HashSet<&str> = (self.units.iter().filter(|unit| !optional(unit)))
+            .flat_map(|unit| {
+                unit.funcs.iter().map(|f| f.name.as_str()).chain(unit.globals.iter().map(|g| g.name.as_str()))
+            })
+            .collect();
+        let weak = |name: &str| if required.contains(name) { "" } else { " __attribute__((weak))" };
+        let guard =
+            |name: &str, symbol: &str| if required.contains(name) { String::new() } else { format!("if ({symbol}) ") };
         for name in &funcs {
-            text.push_str(&format!("unsigned {name}(unsigned, int);\n"));
+            text.push_str(&format!("unsigned {name}(unsigned, int){};\n", weak(name)));
         }
         let globals: Vec<&Global> = self.units.iter().flat_map(|u| u.globals.iter()).collect();
         for global in &globals {
-            text.push_str(&declaration(global));
+            let declared = declaration(global);
+            text.push_str(&format!("{}{};\n", declared.trim_end_matches(";\n"), weak(&global.name)));
         }
         if let Some(table) = dialect.table {
             let bound = |end: &str| format!("extern volatile unsigned __{end}_{table}[] __attribute__((weak));\n");
             text.push_str(&(bound("start") + &bound("stop")));
         }
+        let tiny: Vec<&Func> =
+            (self.units.iter().flat_map(|unit| &unit.funcs)).filter(|func| dialect.elf && has_tiny(func)).collect();
+        let tables: Vec<&Global> = globals.iter().copied().filter(|global| dialect.elf && has_table(global)).collect();
+        for func in &tiny {
+            text.push_str(&format!("void fuzz_tiny_{}(void){};\n", func.name, weak(&func.name)));
+        }
+        for global in &tables {
+            text.push_str(&format!("extern const void *const fuzz_at_{}[]{};\n", global.name, weak(&global.name)));
+        }
+        if dialect.elf {
+            text.push_str("volatile unsigned fuzz_tiny_sink;\n");
+        }
         text.push_str("unsigned fuzz_check(void) {\n  unsigned h = 1;\n");
         for name in &funcs {
-            text.push_str(&format!("  h = h * 31u + {name}(h, 2);\n"));
+            text.push_str(&format!("  {}h = h * 31u + {name}(h, 2);\n", guard(name, name)));
+        }
+        for func in &tiny {
+            let tiny = format!("fuzz_tiny_{}", func.name);
+            text.push_str(&format!("  {}{tiny}();\n  h = h * 31u + fuzz_tiny_sink;\n", guard(&func.name, &tiny)));
+        }
+        for global in &tables {
+            let (name, last) = (&global.name, global.values.len() - 1);
+            let table = format!("fuzz_at_{name}");
+            text.push_str(&format!(
+                "  {}h = h * 31u + *(const unsigned *){table}[0] + ({table}[{last}] != 0);\n",
+                guard(name, &table)
+            ));
         }
         for global in &globals {
             for index in 0..global.values.len() {
-                text.push_str(&format!("  h = h * 31u + {}[{index}];\n", global.name));
+                let name = &global.name;
+                text.push_str(&format!("  {}h = h * 31u + {name}[{index}];\n", guard(name, name)));
             }
         }
         if let Some(table) = dialect.table {

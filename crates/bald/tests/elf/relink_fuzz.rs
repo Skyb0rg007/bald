@@ -100,6 +100,7 @@ impl Elf {
                     "getpagesize",
                     "getdtablesize",
                 ],
+                elf: true,
             },
             flags: COMMON_FLAGS,
         }

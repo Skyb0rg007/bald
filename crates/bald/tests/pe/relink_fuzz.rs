@@ -166,6 +166,7 @@ impl Pe {
                 call_hook: Some("fuzz_walk"),
                 table: None,
                 imports: &[],
+                elf: false,
             },
             wine,
         })

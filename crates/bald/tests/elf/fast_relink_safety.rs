@@ -379,11 +379,14 @@ fn renamed_inputs_whose_names_reach_the_output_relink() {
     std::fs::write(&script, "SECTIONS { .mine : { *a.o(.data) } .text : { *(.text) } }\n").unwrap();
     assert_rename_relinks(&mut t, &["-T", script.to_str().unwrap()], "a.o", "b.o");
 
-    // So does one read as an input file, which the options never see.
+    // So does one read as an input file, which the options never see. It
+    // adds to the default layout (GNU ld takes no `INSERT` from one), so it
+    // places only what that layout has no place for.
     let mut t = fast_objects();
+    t.compile("n.s", ".section .custom,\"aw\",@progbits\n.quad 0x1122334455667788\n", &[]);
     let script = t.path("i.ld");
-    std::fs::write(&script, "SECTIONS { .mine : { *a.o(.data*) } } INSERT AFTER .data;\n").unwrap();
-    assert_rename_relinks(&mut t, &[script.to_str().unwrap()], "a.o", "b.o");
+    std::fs::write(&script, "SECTIONS { .mine : { *n.o(.custom) } }\n").unwrap();
+    assert_rename_relinks(&mut t, &[script.to_str().unwrap()], "n.o", "m.o");
 
     // `.ctors` folds into `.init_array` except in crtbegin/crtend, whose
     // list terminators keep their own section: renaming into or out of that

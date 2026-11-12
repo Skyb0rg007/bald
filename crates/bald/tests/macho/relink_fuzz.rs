@@ -550,6 +550,7 @@ fn macho() -> Option<Macho> {
             call_hook: None,
             table: None,
             imports: &[],
+            elf: false,
         },
         sdk: sdk_path(),
     })
