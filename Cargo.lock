@@ -2792,6 +2792,7 @@ dependencies = [
  "bald-elf-replace-tls",
  "bald-elf-replace-unwind",
  "bald-elf-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 
