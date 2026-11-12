@@ -68,43 +68,10 @@ impl Old {
         if self.present.is_some() { &[] } else { &self.ranges }
     }
 }
-/// Where a changed object's one section of initializer-array `kind` goes:
-/// the place its one old contribution of that size has in the image's
-/// array, whose order is the link's. Returns the address and the section.
-fn array_slot(image: &Image<'_>, object: &Object<'_>, old: &Old, kind: u32) -> Option<(u64, usize)> {
-    use bald_elf_types::{SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY};
-    if !matches!(kind, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY) {
-        return None;
-    }
-    let mut arrays = image.elf.sections.iter().filter(|s| s.kind == kind);
-    let (array, None) = (arrays.next()?, arrays.next()) else {
-        return None;
-    };
-    let within = |&&(at, size, _): &&(u64, u64, bool)| {
-        size != 0 && at < array.addr.saturating_add(array.size) && array.addr < at.saturating_add(size)
-    };
-    let mut slots = old.replaced().iter().filter(within);
-    let (&(at, size, _), None) = (slots.next()?, slots.next()) else {
-        return None;
-    };
-    let mut own = (0..object.elf.sections.len()).filter(|&i| object.elf.sections[i].kind == kind);
-    let (section, None) = (own.next()?, own.next()) else {
-        return None;
-    };
-    // An entry with a priority (`.init_array.00200`) runs where its name
-    // sorts, not where its object is in the link.
-    let plain: &[u8] = match kind {
-        SHT_INIT_ARRAY => b".init_array",
-        SHT_FINI_ARRAY => b".fini_array",
-        _ => b".preinit_array",
-    };
-    let fits = object.elf.sections[section].size == size
-        && object.section_name(section) == plain
-        && !old.prioritized.contains(&at)
-        && array.addr <= at
-        && at + size <= array.addr + array.size
-        && at % object.elf.sections[section].align.max(1) == 0;
-    fits.then_some((at, section))
+/// Where a changed object's initializer sections of `kind` go (`bald_elf_replace_own::array_slots`).
+type Kept<'a> = (&'a dyn Fn(usize) -> bool, bool);
+fn slots(image: &Image<'_>, object: &Object<'_>, old: &Old, kind: u32, kept: Kept<'_>) -> Vec<(u64, usize)> {
+    bald_elf_replace_own::array_slots(&image.elf, object, (old.replaced(), &old.prioritized), kind, kept)
 }
 /// The ranges a patch rewrites of `objects`; with `code`, only code.
 pub fn replaced(objects: &[(&Object<'_>, &Old)], code: bool) -> Spans {
@@ -148,6 +115,9 @@ pub struct Options {
     /// changed objects define more or fewer: the ones it adds, which section
     /// GC keeps as it keeps every export.
     pub exports: Option<FxHashSet<Vec<u8>>>,
+    /// An object's sections are in the image in the order it has them: the
+    /// link neither sorts nor shuffles them.
+    pub several: bool,
     /// Imports the patch adds to the image, as it numbers them.
     pub imports: Vec<(Vec<u8>, bald_elf_replace_image::Import)>,
     /// Globals the changed objects may stop defining: nothing else uses them.
@@ -250,35 +220,6 @@ pub fn plan(
             // back) is new to it: its notes took no part.
             let loaded = !(old.ranges.is_empty() && old.tls.is_empty() && old.held.is_empty());
             image.check_metadata(&object.elf, old.notes.filter(|_| loaded))?;
-            for (i, section) in image.elf.sections.iter().enumerate() {
-                let name = image.elf.section_name(i).unwrap_or_default();
-                let identifier = !name.is_empty()
-                    && (name[0].is_ascii_alphabetic() || name[0] == b'_')
-                    && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_');
-                let ordered = matches!(
-                    section.kind,
-                    bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY | bald_elf_types::SHT_PREINIT_ARRAY
-                ) || name.starts_with(b".ctors")
-                    || name.starts_with(b".dtors")
-                    || name.starts_with(b".init")
-                    || name.starts_with(b".fini")
-                    || section.kind == SHT_NOTE
-                    || section.flags & bald_elf_types::SHF_LINK_ORDER != 0;
-                if (ordered || identifier)
-                    && old.was.is_none()
-                    && array_slot(image, object, old, section.kind).is_none()
-                    && old.replaced().iter().any(|&(at, size, _)| {
-                        size != 0
-                            && at < section.addr.saturating_add(section.size)
-                            && section.addr < at.saturating_add(size)
-                    })
-                {
-                    return Err(format!(
-                        "a removed contribution belongs to an ordered output section, {}",
-                        String::from_utf8_lossy(name)
-                    ));
-                }
-            }
         }
         if let Some(i) = (0..object.elf.sections.len()).find(|&i| {
             let name = object.section_name(i);
@@ -379,6 +320,42 @@ pub fn plan(
         }
         discarded_sections.push(discarded);
     }
+    // What a changed object had in a section ordered by place must have
+    // its place there again.
+    for ((object, old), discarded) in
+        objects.iter().zip(&discarded_sections).filter(|((_, old), _)| old.present.is_none())
+    {
+        let kept: Kept<'_> = (&|i: usize| !discarded[i], options.several);
+        for (i, section) in image.elf.sections.iter().enumerate() {
+            let name = image.elf.section_name(i).unwrap_or_default();
+            let identifier = !name.is_empty()
+                && (name[0].is_ascii_alphabetic() || name[0] == b'_')
+                && name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_');
+            let ordered = matches!(
+                section.kind,
+                bald_elf_types::SHT_INIT_ARRAY | bald_elf_types::SHT_FINI_ARRAY | bald_elf_types::SHT_PREINIT_ARRAY
+            ) || name.starts_with(b".ctors")
+                || name.starts_with(b".dtors")
+                || name.starts_with(b".init")
+                || name.starts_with(b".fini")
+                || section.kind == SHT_NOTE
+                || section.flags & bald_elf_types::SHF_LINK_ORDER != 0;
+            if (ordered || identifier)
+                && old.was.is_none()
+                && slots(image, object, old, section.kind, kept).is_empty()
+                && old.replaced().iter().any(|&(at, size, _)| {
+                    size != 0
+                        && at < section.addr.saturating_add(section.size)
+                        && section.addr < at.saturating_add(size)
+                })
+            {
+                return Err(format!(
+                    "a removed contribution belongs to an ordered output section, {}",
+                    String::from_utf8_lossy(name)
+                ));
+            }
+        }
+    }
     // The names each object defines now.
     let defines: Vec<FxHashSet<&[u8]>> = objects
         .iter()
@@ -453,7 +430,17 @@ pub fn plan(
         template(image, objects, order, &lives, areas, &mut plan)?;
     }
     for (((object, old), definitions), (live, eh)) in objects.iter().zip(definitions).zip(lives) {
-        let laid = lay_out((object, old), &pinned, definitions, live, eh, areas, &mut plan, &mut reused, image)?;
+        let laid = lay_out(
+            (object, old),
+            &pinned,
+            definitions,
+            live,
+            eh,
+            areas,
+            &mut plan,
+            &mut reused,
+            (image, options.several),
+        )?;
         plan.objects.push(laid);
     }
     if plan.retemplate {
@@ -602,7 +589,10 @@ fn definitions_of<'o>(
             // A definition that is hidden no longer, or is now: a full link
             // decides again what the name is to the rest of the image.
             if pinned.visibility.is_some_and(|was| was != symbol.visibility()) {
-                return Err("a global visibility transition needs a full link".into());
+                return Err(format!(
+                    "a global visibility transition needs a full link: {}",
+                    String::from_utf8_lossy(name)
+                ));
             }
             pinned_in[section].push((symbol.value, pinned));
         } else if let Some(other) = image_globals.get(name) {
@@ -787,7 +777,7 @@ fn lay_out(
     areas: &mut Areas,
     plan: &mut Plan,
     reused: &mut bald_elf_replace_spans::Taken,
-    image: &Image<'_>,
+    (image, several): (&Image<'_>, bool),
 ) -> Result<Laid, String> {
     let sections = object.elf.sections.len();
     let eh_section = (0..sections).find(|&i| object.section_name(i) == b".eh_frame");
@@ -809,6 +799,11 @@ fn lay_out(
     let mut own = std::cell::LazyCell::new(|| {
         bald_elf_replace_own::places(&image.elf, old.replaced(), old.globals.values().map(|pin| pin.address))
     });
+    // An initializer section that is laid out is one the link has: each
+    // goes where the object's had its place among the others'.
+    let kinds = [bald_elf_types::SHT_INIT_ARRAY, bald_elf_types::SHT_FINI_ARRAY, bald_elf_types::SHT_PREINIT_ARRAY];
+    let arrays: Vec<(u64, usize)> =
+        kinds.iter().flat_map(|&kind| slots(image, object, old, kind, (&|i| live[i], several))).collect();
     let mut address = vec![None; sections];
     let mut verify = Vec::new();
     let mut moved = vec![false; sections];
@@ -866,7 +861,7 @@ fn lay_out(
             continue;
         }
         // An array of initializers keeps its place among the others'.
-        if let Some((at, _)) = array_slot(image, object, old, section.kind).filter(|&(_, section)| section == i) {
+        if let Some(&(at, _)) = arrays.iter().find(|&&(_, section)| section == i) {
             address[i] = Some(at);
             reused.push((at, section.size));
             continue;

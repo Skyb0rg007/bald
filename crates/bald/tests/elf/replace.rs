@@ -3458,3 +3458,101 @@ fn a_member_whose_selecting_name_is_removed_is_selected_no_longer() {
     assert_runs_like_fresh(&t, &inputs, &log, "full");
     assert_eq!(stdout(&t.path("out"), &[]), "0\n");
 }
+
+/// An object with several initializer sections (a C++ object has one for
+/// its own initializers and one for each inline variable's) is re-placed
+/// when it has as many as it had, each of its size: each takes the place
+/// the one before it had among the program's initializers, in turn.
+#[test]
+fn an_object_with_several_initializer_sections_is_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let lib = |n: u32, more: &str| {
+        format!(
+            "#include <stdio.h>\nvoid second(void) {{ printf(\"second {n}\\n\"); }}\n\
+             __asm__(\".pushsection .init_array,\\\"aw\\\",@init_array,unique,7\\n.quad second\\n.popsection\");\n\
+             __attribute__((constructor)) static void first(void) {{ printf(\"first {n}\\n\"); }}\n\
+             int value(int x) {{ return x + {n}{more}; }}\nconst char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    let mut t = TestDir::new();
+    let early = "#include <stdio.h>\n__attribute__((constructor)) static void early(void) { puts(\"early\"); }\n";
+    let late = "#include <stdio.h>\n__attribute__((constructor)) static void late(void) { puts(\"late\"); }\n";
+    let inputs = [
+        t.obj("main.c", MAIN, FLAGS),
+        t.obj("early.c", early, FLAGS),
+        t.obj("lib.c", &lib(1, ""), FLAGS),
+        t.obj("late.c", late, FLAGS),
+    ];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for (n, more) in [(2, " + (x > 2 ? 40 : 4)"), (3, ""), (4, " * 3 + (x & 1)")] {
+        t.obj("lib.c", &lib(n, more), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        assert!(stdout(&t.path("out"), &[]).starts_with(&format!("early\nsecond {n}\nfirst {n}\nlate\n")));
+    }
+}
+
+/// An inline function one object compiles hidden is hidden in the image
+/// whatever the others say of it. An edit to an object that leaves its own
+/// copy default, as it was, is re-placed: the image differs from that
+/// object's view, and did before.
+#[test]
+fn a_name_another_object_hides_does_not_stop_an_edit() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let shared = |how: &str| format!("{how} __attribute__((weak, noinline)) int inlined(int x) {{ return x + 1; }}\n");
+    let lib = |body: &str| format!("{}int value(int x) {{ return {body}; }}\n", shared(""));
+    let hider =
+        format!("{}int hides(int x) {{ return inlined(x); }}\n", shared("__attribute__((visibility(\"hidden\")))"));
+    let main = "#include <stdio.h>\nint value(int), hides(int);\n\
+                int main(int argc, char **argv) { printf(\"%d %d\\n\", value(argc), hides(argc)); return 0; }\n";
+    let mut t = TestDir::new();
+    let inputs =
+        [t.obj("main.c", main, FLAGS), t.obj("hider.c", &hider, FLAGS), t.obj("lib.c", &lib("inlined(x) * 3"), FLAGS)];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for body in ["inlined(x) * 5 + (x > 1 ? inlined(x + 2) : 9)", "inlined(x)"] {
+        t.obj("lib.c", &lib(body), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    }
+}
+
+/// A GNU link of a shared library leaves the address of a protected export
+/// to the loader, in the word or the slot that holds it, though calls go
+/// to it directly. A patch would give the address itself: an edit to an
+/// object that takes one links in full, and one that only calls it is
+/// re-placed.
+#[test]
+fn the_address_of_a_protected_export_takes_a_full_link() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let pic = [FLAGS, &["-fPIC"]].concat();
+    let guarded = "__attribute__((visibility(\"protected\")))";
+    let lib = |taken: bool, body: &str| {
+        let table = if taken { "int (*const table[2])(int) = { kept, kept };\n" } else { "" };
+        format!("{guarded} int kept(int x) {{ return x + 1; }}\n{table}int api(int x) {{ return {body}; }}\n")
+    };
+    for (taken, verdict) in [(false, "replace"), (true, "full")] {
+        let mut t = TestDir::new();
+        t.obj("lib.c", &lib(taken, "kept(x) * 2"), &pic);
+        let inputs = [t.path("lib.o")];
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+            let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
+            let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        assert_eq!(route(&relink(&t, "libuse.so")), "full");
+        t.obj("lib.c", &lib(taken, "kept(x) * 5 + (x > 3 ? kept(x + 2) * kept(x) : 3)"), &pic);
+        let log = relink(&t, "libuse.so");
+        assert_eq!(route(&log), verdict, "{log}");
+        relink(&t, "fresh.so");
+        assert_loads_like(&t.path("libuse.so"), &t.path("fresh.so"));
+    }
+}

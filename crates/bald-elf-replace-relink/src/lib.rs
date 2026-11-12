@@ -492,6 +492,7 @@ pub fn run(
             unimported,
             movable: &movable,
             room: bald_elf_replace_room::read(cache_path, &loaded.generation),
+            several: !attempt.shuffled && !attempt.named_order,
             template: template.as_ref(),
             shared: attempt.shared,
             export_stands: if loads { Some(&stands) } else { None },

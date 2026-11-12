@@ -53,6 +53,7 @@ pub fn fast_relink_with_routes<'arg>(
         requires_patch_entry: true,
         fixed_macho_inputs: None,
         max_files: FAST_RELINK_POLICY.patch_count_limit(),
+        rebuilt_limit: None,
     };
     let proved = prove(cache, current_direct_inputs, reads, &|check, data, hash, mtime| {
         let loaded = cache.loaded().ok_or(FastRelinkMiss::CacheUnavailable)?;
@@ -110,6 +111,7 @@ pub fn null_relink<'arg>(
         requires_patch_entry: true,
         fixed_macho_inputs: None,
         max_files: FAST_RELINK_POLICY.patch_count_limit(),
+        rebuilt_limit: None,
     };
     match prove::<std::convert::Infallible>(cache, current_direct_inputs, reads, &|_, _, _, _| Err(changed)) {
         Ok((plan, _)) => FastVerdict::Null(plan),
@@ -135,7 +137,8 @@ pub fn replace_relink<'arg>(
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> ForeignVerdict {
     let limit = FAST_RELINK_POLICY.max_replace_rehash_bytes();
-    foreign_relink_within(cache, current_direct_inputs, inspect::Reads { limit, ..foreign_reads(cache, None) })
+    let reads = inspect::Reads { limit, rebuilt_limit: rebuilt_limit(cache), ..foreign_reads(cache, None) };
+    foreign_relink_within(cache, current_direct_inputs, reads)
 }
 
 fn foreign_relink_within<'arg>(
@@ -160,7 +163,16 @@ pub fn foreign_relink_manifest(
     let loaded = cache.loaded().ok_or(FastRelinkMiss::CacheUnavailable)?;
     // Only the ELF re-placing patch proves a manifest of its own.
     let limit = FAST_RELINK_POLICY.max_replace_rehash_bytes();
-    prove_inputs(cache, loaded, manifest, inspect::Reads { limit, ..foreign_reads(cache, None) }, &foreign_input)
+    let reads = inspect::Reads { limit, rebuilt_limit: rebuilt_limit(cache), ..foreign_reads(cache, None) };
+    prove_inputs(cache, loaded, manifest, reads, &foreign_input)
+}
+
+/// The objects a re-placing patch lays out sooner than a full link writes
+/// the image: a forty-eighth of its size, and 16 MiB
+/// (`docs/elf-incremental.md`). A project whose every edit rebuilds more
+/// is told so before a byte of them is read.
+fn rebuilt_limit(cache: CacheRead<'_>) -> Option<u64> {
+    Some((cache.loaded()?.output().identity().size / 48).max(16 << 20))
 }
 
 /// The patch keeps the changed inputs' bytes for the rest of the process,
@@ -177,6 +189,7 @@ fn foreign_reads<'a, 'link: 'a>(
         requires_patch_entry: false,
         fixed_macho_inputs,
         max_files: FAST_RELINK_POLICY.max_foreign_patch_files(),
+        rebuilt_limit: None,
     }
 }
 

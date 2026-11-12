@@ -30,6 +30,10 @@ pub struct Reads<'proof> {
     pub fixed_macho_inputs: Option<&'proof dyn bald_fast_relink_plan::ResizeProof>,
     /// The most changed files the proof takes.
     pub max_files: usize,
+    /// The most bytes of loose objects whose sizes changed (they changed,
+    /// then, whatever they hold) that a backend places sooner than a full
+    /// link does: past it nothing is read or hashed.
+    pub rebuilt_limit: Option<u64>,
 }
 
 enum Inspected<P> {
@@ -77,8 +81,21 @@ fn resize_fits(candidate: &Candidate<'_, '_>, data: &[u8], reads: Reads<'_>) -> 
         || reads.fixed_macho_inputs.is_none_or(|proof| proof.permits(candidate.check.cache_path, data))
 }
 
+/// Whether the candidate is a loose object: one the cache records, and
+/// not as an archive.
+fn loose(loaded: &Loaded<'_>, candidate: &Candidate<'_, '_>) -> bool {
+    let archive = |entry: &bald_input_cache_format::EntryView<'_>| {
+        entry.patch.starts_with(b"BELFA") || entry.patch.starts_with(b"BELFT")
+    };
+    loaded.index.get(candidate.check.cache_path.as_bytes()).is_some_and(|entry| !archive(entry))
+}
+
 fn inspection_bytes(candidates: &[Candidate<'_, '_>]) -> u64 {
-    candidates.iter().map(|c| c.observed.map_or(c.check.size, |id| id.size)).fold(0, u64::saturating_add)
+    inspection_bytes_of(candidates.iter())
+}
+
+fn inspection_bytes_of<'a, 'c: 'a, 'l: 'c>(candidates: impl Iterator<Item = &'a Candidate<'c, 'l>>) -> u64 {
+    candidates.map(|c| c.observed.map_or(c.check.size, |id| id.size)).fold(0, u64::saturating_add)
 }
 
 pub fn inspect<P: Send>(
@@ -95,6 +112,13 @@ pub fn inspect<P: Send>(
     let bytes = inspection_bytes(candidates);
     if bytes > limit.limit {
         return Err(FastRelinkMiss::InspectionBytePolicy { bytes, limit: limit.limit });
+    }
+    if let Some(most) = limit.rebuilt_limit {
+        let rebuilt = |c: &&Candidate<'_, '_>| c.kind == CandidateKind::SizeChanged && loose(loaded, c);
+        let bytes = inspection_bytes_of(candidates.iter().filter(rebuilt));
+        if bytes > most {
+            return Err(FastRelinkMiss::InspectionBytePolicy { bytes, limit: most });
+        }
     }
     // A resized input cannot be a timestamp-only repair. If these alone
     // exceed the patch ceiling, skip content reads and rebuild immediately.
@@ -162,13 +186,14 @@ fn inspect_serial<P>(
     build: &Build<'_, P>,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
     let mut result = Inspection::empty();
+    let mut rebuilt = 0u64;
     for candidate in candidates {
         // If the sweep found more candidates than the measured patch ceiling,
         // inspect at most eight actual edits before falling back. Timestamp-
         // only rebuilds do not count against that early sample.
         let can_patch =
             FAST_RELINK_POLICY.can_patch_within(limit.max_files, candidates.len(), result.patch_files.len());
-        result.push(inspect_candidate(
+        let inspected = inspect_candidate(
             loaded,
             candidate,
             can_patch,
@@ -176,7 +201,17 @@ fn inspect_serial<P>(
             cfg!(target_os = "macos").then_some(candidate.observed).flatten(),
             limit,
             build,
-        )?);
+        )?;
+        // Objects that keep their size when rebuilt are found changed one
+        // by one: past what the backend places sooner than a full link,
+        // the rest are not read.
+        if matches!(inspected, Inspected::Patch(_)) && loose(loaded, candidate) {
+            rebuilt = rebuilt.saturating_add(candidate.observed.map_or(candidate.check.size, |id| id.size));
+            if let Some(limit) = limit.rebuilt_limit.filter(|&most| rebuilt > most) {
+                return Err(FastRelinkMiss::InspectionBytePolicy { bytes: rebuilt, limit });
+            }
+        }
+        result.push(inspected);
     }
     Ok(result)
 }
@@ -401,6 +436,7 @@ mod tests {
             requires_patch_entry: true,
             fixed_macho_inputs: None,
             max_files: 1024,
+            rebuilt_limit: None,
         };
         let (local, _) = read_candidate(&check, Some(observed), reads).unwrap();
         let mapped_reads = Reads { map_medium: true, ..reads };

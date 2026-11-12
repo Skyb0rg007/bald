@@ -81,3 +81,53 @@ pub fn kinds(object: &Object<'_>, i: usize) -> &'static [usize] {
         &[DATA, PATCHED]
     }
 }
+
+/// Where a changed object's initializer sections of `kind` go: the
+/// places its old contributions have in the image's array, whose order is
+/// the link's. Each section the link keeps (`kept.0`) of the object takes
+/// the place of the one before it in turn, when the object has as many as
+/// it had, each of the size it was; and more than one only where an
+/// object's sections are in the image in its own order (`kept.1`: the
+/// link neither sorts nor shuffles them). A C++ object has one for its
+/// own initializers and one for each inline variable's. Returns each
+/// address with its section, or nothing.
+pub fn array_slots(
+    image: &Elf<'_>,
+    object: &Object<'_>,
+    (replaced, prioritized): (&[(u64, u64, bool)], &[u64]),
+    kind: u32,
+    (kept, several): (&dyn Fn(usize) -> bool, bool),
+) -> Vec<(u64, usize)> {
+    use bald_elf_types::{SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY};
+    // An entry with a priority (`.init_array.00200`) runs where its name
+    // sorts, not where its object is in the link.
+    let plain: &[u8] = match kind {
+        SHT_INIT_ARRAY => b".init_array",
+        SHT_FINI_ARRAY => b".fini_array",
+        SHT_PREINIT_ARRAY => b".preinit_array",
+        _ => return Vec::new(),
+    };
+    let mut arrays = image.sections.iter().filter(|section| section.kind == kind);
+    let (Some(array), None) = (arrays.next(), arrays.next()) else {
+        return Vec::new();
+    };
+    let end = array.addr.saturating_add(array.size);
+    let within = |&&(at, size, _): &&(u64, u64, bool)| size != 0 && at < end && array.addr < at.saturating_add(size);
+    let mut old: Vec<(u64, u64)> = replaced.iter().filter(within).map(|&(at, size, _)| (at, size)).collect();
+    old.sort_unstable();
+    let own: Vec<usize> = (0..object.elf.sections.len())
+        .filter(|&i| object.elf.sections[i].kind == kind && object.elf.sections[i].size != 0 && kept(i))
+        .collect();
+    let fits = |(&(at, size), &section): (&(u64, u64), &usize)| {
+        object.elf.sections[section].size == size
+            && object.section_name(section) == plain
+            && !prioritized.contains(&at)
+            && array.addr <= at
+            && at + size <= end
+            && at % object.elf.sections[section].align.max(1) == 0
+    };
+    if old.is_empty() || old.len() != own.len() || old.len() > 1 && !several || !old.iter().zip(&own).all(fits) {
+        return Vec::new();
+    }
+    old.iter().zip(own).map(|(&(at, _), section)| (at, section)).collect()
+}

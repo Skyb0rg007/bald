@@ -229,7 +229,11 @@ reading them.
 * A section whose place in the image is its meaning does not move.
   `.init_array`, `.fini_array` and `.preinit_array` run in link order: a
   changed object's entries are written where its old ones are, when it has
-  one such section of the size it had. Entries more or fewer link in full,
+  as many such sections as it had, each of the size it was: each takes
+  the place the one before it had, in turn (a C++ object has one for its
+  own initializers and one for each inline variable's; where the link
+  sorts or shuffles sections, only an object with one). Entries more or
+  fewer link in full,
   as does a change to `.ctors`, `.init`, an allocated note or a section a
   program walks by its `__start_` symbol.
 * Everything else the changed object defines may move anywhere: only that
@@ -452,6 +456,10 @@ tell that it leaves these so, it links in full:
   changed may have been the input that kept a feature off or the one that
   needed an ISA level, and what its notes were is not recorded: unless it
   has exactly what the image has, the link runs in full.
+* A name the image has hidden that a changed object defines default (an
+  inline function another object compiles hidden) is what it was: that
+  object's view did not hide it. A view of its own that went is told
+  from the link's records, as below.
 * An object's hidden definition of a name hides it for the whole link,
   even where another object's definition wins. When a changed object no
   longer has that view, the name stays as the image has it only while
@@ -465,6 +473,11 @@ tell that it leaves these so, it links in full:
   the name in a section of its own does not count: a full link collects
   that section again. While another input, a placed object, a script or a
   shared library names it, the link runs in full.
+* A GNU link of a shared library leaves the address of a protected
+  export to the loader, in the word or the global offset table slot that
+  holds it, though calls and direct reads go to the definition. A patch
+  gives an address itself, so a changed object that takes one (a table of
+  function pointers, a load through the table) links in full.
 * A protected name the image exports is exported at the strictest
   visibility any object gives it. A changed object that no longer mentions
   it, or defines it default, links in full.
@@ -779,6 +792,14 @@ than a forty-eighth of the image's size in objects (and more than 16 MiB)
 links in full, as does one that reaches more than 2,048 objects. A debug
 build of a Rust program whose generic library changes is the common case:
 one line rebuilds most of the program's code.
+
+Such an edit is told before its objects are read. The relink's first look
+at the inputs knows which files changed size, and a loose object that
+did has changed: when those alone are over the limit, nothing is hashed.
+Objects rebuilt at their old size are hashed one by one, and the look
+stops at the limit. A C++ project whose every source is compiled for
+twenty targets rebuilt 1.4 GB for most edits: the attempt cost its 0.35 s
+links another 0.3 s, and costs them nothing now.
 
 The full link after a declined patch of an output restored from its
 retained copy writes a fresh file and leaves its padding unallocated. It

@@ -128,10 +128,16 @@ pub fn visibility(
         if symbol.binding() != STB_LOCAL
             && symbol.in_section()
             && (globals.get(object.symbol_name(i))).is_some_and(|s| {
-                s.visibility() != symbol.visibility() && !(s.binding() == STB_LOCAL && s.visibility() == 0)
+                // Another object's view hides a name this one leaves
+                // default (an inline function a library compiles hidden):
+                // a view of its own that went is told from the records.
+                let hidden_elsewhere = matches!(s.visibility(), 1 | 2) && symbol.visibility() == 0;
+                let differs = s.visibility() != symbol.visibility() && !hidden_elsewhere;
+                differs && !(s.binding() == STB_LOCAL && s.visibility() == 0)
             })
         {
-            return Err("a global visibility transition needs a full link".into());
+            let name = String::from_utf8_lossy(object.symbol_name(i));
+            return Err(format!("a global visibility transition needs a full link: {name} in the image"));
         }
         // The image has this object's definition of the name. If it won
         // as a strong one, then weak it may lose to another weak one

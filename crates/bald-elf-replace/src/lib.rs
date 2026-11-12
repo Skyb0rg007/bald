@@ -40,6 +40,8 @@ pub struct Options<'a> {
     pub movable: &'a rustc_hash::FxHashSet<Vec<u8>>,
     /// Where the full link left room the loader protects after relocation.
     pub room: Option<(u64, u64)>,
+    /// The link neither sorts nor shuffles an object's sections.
+    pub several: bool,
     /// The output is a shared library.
     pub shared: bool,
     /// Set to lay the thread-local template out afresh: the place in the
@@ -236,6 +238,7 @@ pub fn patch(
         shared,
         imports: imports.iter().enumerate().map(numbered).collect(),
         exports: exports.cloned(),
+        several: options.several,
         gc: options.gc,
         pie: image.pie,
         relax: options.relax,
