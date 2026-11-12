@@ -1,6 +1,6 @@
 use bald_cache_codec::{Cursor, write_usize};
 use bald_coff::CoffObject;
-use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};
+use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_incr_state::state::name_key;
 use bald_pe_incr_weak_frontier::source::{Candidate, Source};
 use bald_relink_reuse::Key;
@@ -43,6 +43,9 @@ impl Owner {
                 let row = public.entry(name_key(object.symbol_name(symbol))).or_default();
                 row.word(symbol.section_number.min(1) as u64);
                 row.word(if symbol.section_number > 0 { 0 } else { u64::from(symbol.value != 0) });
+            }
+            if symbol.storage_class != IMAGE_SYM_CLASS_WEAK_EXTERNAL {
+                continue;
             }
             let Some(alias) = bald_pe_weak::Alias::at(object, owner as usize, i).ok()? else {
                 continue;

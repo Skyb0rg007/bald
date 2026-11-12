@@ -226,8 +226,7 @@ pub fn retain_optional_definitions<'a, 'root>(
     imports: &[coff_archive::ShortImport],
     optional: impl IntoIterator<Item = &'root Vec<u8>> + Copy,
 ) -> Result<()> {
-    let requested: rustc_hash::FxHashSet<&[u8]> = optional.into_iter().map(Vec::as_slice).collect();
-    if requested.is_empty() {
+    if optional.into_iter().next().is_none() {
         return Ok(());
     }
     let imported: rustc_hash::FxHashSet<Vec<u8>> = imports
@@ -241,18 +240,25 @@ pub fn retain_optional_definitions<'a, 'root>(
             .flatten()
         })
         .collect();
-    let native: rustc_hash::FxHashSet<&[u8]> = objects
-        .iter()
-        .flat_map(|object| {
-            let requested = &requested;
-            object.symbols.iter().filter_map(move |symbol| {
-                (symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
-                    && (symbol.section_number != 0 || symbol.value != 0))
-                    .then(|| object.symbol_name(symbol))
-                    .filter(|name| requested.contains(*name))
+    // Imports already provide their GC roots without visiting native symbols.
+    let requested: rustc_hash::FxHashSet<&[u8]> =
+        optional.into_iter().map(Vec::as_slice).filter(|name| !imported.contains(*name)).collect();
+    let native: rustc_hash::FxHashSet<&[u8]> = if requested.is_empty() {
+        Default::default()
+    } else {
+        objects
+            .iter()
+            .flat_map(|object| {
+                let requested = &requested;
+                object.symbols.iter().filter_map(move |symbol| {
+                    (symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                        && (symbol.section_number != 0 || symbol.value != 0))
+                        .then(|| object.symbol_name(symbol))
+                        .filter(|name| requested.contains(*name))
+                })
             })
-        })
-        .collect();
+            .collect()
+    };
     let directives: Vec<_> = optional
         .into_iter()
         .filter(|name| imported.contains(name.as_slice()) || native.contains(name.as_slice()))
