@@ -2871,3 +2871,46 @@ fn a_collecting_links_imports_follow_the_sections_it_keeps() {
         assert_runs_like_fresh(&t, &inputs, &log, verdict);
     }
 }
+
+/// A link that collects unused sections keeps a definition for what uses
+/// it. An edit that leaves an unchanged object's definition with no use in
+/// a section the link keeps links in full, where it would drop the
+/// definition and what only that uses (here an import): whether the
+/// changed object is as the full link had it or as an earlier patch placed
+/// it. A definition its own object still uses stays, and the edit is
+/// re-placed; as it is where what a full link would drop uses nothing the
+/// loader sees.
+#[test]
+fn a_definition_an_edit_stops_using_is_collected_as_a_full_link_would() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    const CALLS: &str = "int deep(void);\nint value(int x) { return x * 3 + deep(); }\n";
+    const GROWN: &str =
+        "int deep(void);\nint value(int x) { return x * 3 + deep(); }\nint more(int x) { return x + 9; }\n";
+    const DROPS: &str = "int value(int x) { return x * 3 + 1; }\nint further(int x) { return x + 5; }\n";
+    const DEEP: &str = "#include <unistd.h>\nint deep(void) { return getpgrp() > 0; }\nint other(void) { return 1; }\n";
+    const KEPT: &str =
+        "#include <unistd.h>\nint deep(void) { return getpgrp() > 0; }\nint other(void) { return deep(); }\n";
+    for (steps, other, verdict) in [
+        (&[CALLS, DROPS][..], DEEP, "full"),
+        (&[CALLS, GROWN, DROPS], DEEP, "full"),
+        (&[CALLS, DROPS], KEPT, "replace"),
+        (&[CALLS, DROPS], "int deep(void) { return 1; }\nint other(void) { return 1; }\n", "replace"),
+    ] {
+        let mut t = TestDir::new();
+        let main = t.obj(
+            "main.c",
+            "#include <stdio.h>\nint value(int); int other(void);\nint main(void) { printf(\"%d %d\\n\", value(2), other()); return 0; }\n",
+            FLAGS,
+        );
+        let inputs = [main, t.obj("lib.c", steps[0], FLAGS), t.obj("other.c", other, FLAGS)];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        for (step, text) in steps.iter().enumerate().skip(1) {
+            t.obj("lib.c", text, FLAGS);
+            let (_, log) = link(&t, &inputs, false);
+            let last = step + 1 == steps.len();
+            assert_runs_like_fresh(&t, &inputs, &log, if last { verdict } else { "replace" });
+        }
+    }
+}

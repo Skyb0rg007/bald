@@ -11,14 +11,16 @@ impl Tables<'_> {
     /// Refine the rare added-definition proof by the unchanged input's live
     /// sections. Undefined symbols in discarded functions never bound zero.
     /// An object a patch replaced does not record its sections: its names
-    /// count as used, unless `strict`.
+    /// count as used. Not if `strict`, which also takes a reference to a
+    /// name the object defines itself, from another section than its own.
     pub fn live_references(
         &self,
         names: &FxHashSet<Vec<u8>>,
         skip: &FxHashSet<usize>,
         (shelf, strict): (&Shelf<'_, '_, '_>, bool),
     ) -> Option<FxHashSet<Vec<u8>>> {
-        let candidates = self.references(names, skip)?;
+        let candidates =
+            if strict { self.incomplete.is_none().then(|| names.clone())? } else { self.references(names, skip)? };
         let mut used = FxHashSet::default();
         if candidates.is_empty() {
             return Some(used);
@@ -31,10 +33,10 @@ impl Tables<'_> {
             let mut symbols = FxHashMap::default();
             for i in table.first_global..table.symtab.len() / SYMBOL_SIZE {
                 let symbol = Symbol::read(table.symtab, i * SYMBOL_SIZE)?;
-                if symbol.binding() != STB_LOCAL && symbol.shndx == u32::from(SHN_UNDEF) {
+                if symbol.binding() != STB_LOCAL && (symbol.shndx == u32::from(SHN_UNDEF) || strict) {
                     let name = string(table.strtab, symbol.name)?;
                     if candidates.contains(name) {
-                        symbols.insert(i as u32, name);
+                        symbols.insert(i as u32, (name, symbol.in_section().then_some(symbol.shndx as usize)));
                     }
                 }
             }
@@ -47,7 +49,7 @@ impl Tables<'_> {
             // Replaced objects do not record section indices. Keep the
             // conservative binding proof for them and shared-library inputs.
             if elf.header.kind != ET_REL || state.is_some_and(|o| o.present.is_none()) {
-                used.extend(symbols.values().filter(|_| !strict).map(|name| name.to_vec()));
+                used.extend(symbols.values().filter(|_| !strict).map(|(name, _)| name.to_vec()));
                 continue;
             }
             let live: FxHashSet<usize> = match state {
@@ -62,7 +64,7 @@ impl Tables<'_> {
                 let target = section.info as usize;
                 if live.contains(&target) && elf.sections.get(target)?.flags & SHF_ALLOC != 0 {
                     for relocation in elf.relas(i)? {
-                        if let Some(name) = symbols.get(&relocation.sym) {
+                        if let Some((name, _)) = symbols.get(&relocation.sym).filter(|(_, own)| *own != Some(target)) {
                             used.insert(name.to_vec());
                         }
                     }
@@ -75,11 +77,11 @@ impl Tables<'_> {
 
 impl Shelf<'_, '_, '_> {
     /// Those of `names` that a section the image keeps of an unchanged
-    /// object refers to, the objects `skip` identifies and those with
-    /// `keys` aside: the objects that name one not found yet are read a few
-    /// at a time. `None` where that is not told: an input is unreadable, or
-    /// an object a patch replaced, whose sections are not recorded, names
-    /// one that no other is found to use.
+    /// object refers to (from another section, where the object defines the
+    /// name), the objects `skip` identifies and those with `keys` aside:
+    /// the objects that name one not found yet are read a few at a time,
+    /// and an object a patch replaced answers by its record. `None` where
+    /// an input is unreadable.
     pub fn live_users(
         &self,
         names: &FxHashSet<Vec<u8>>,
@@ -96,8 +98,13 @@ impl Shelf<'_, '_, '_> {
             .filter_map(|&(key, entry)| {
                 let key = std::str::from_utf8(key).ok().filter(|key| !stale.contains(stable(key).as_str()))?;
                 let file = key.rsplit_once('(').filter(|_| key.ends_with(')')).map_or(key, |(archive, _)| archive);
-                let uses = entry.meta.iter().filter(|m| m.flags & 1 << 20 == 0);
-                Some(uses.filter_map(|m| Some((*wanted.get(&(m.len, m.h, m.c))?, file))).collect::<Vec<_>>())
+                Some(
+                    entry
+                        .meta
+                        .iter()
+                        .filter_map(|m| Some((*wanted.get(&(m.len, m.h, m.c))?, file)))
+                        .collect::<Vec<_>>(),
+                )
             })
             .flatten_iter()
             .collect();
@@ -107,7 +114,8 @@ impl Shelf<'_, '_, '_> {
         users.retain(|&(_, file)| linked.contains(file));
         users.par_sort_unstable();
         users.dedup();
-        let (mut live, mut read, mut most) = (FxHashSet::default(), FxHashSet::default(), 4);
+        let (mut live, mut read, mut most): (FxHashSet<Vec<u8>>, _, _) =
+            (FxHashSet::default(), FxHashSet::default(), 4);
         loop {
             let pending = users.chunk_by(|a, b| a.0 == b.0).filter(|group| !live.contains(group[0].0));
             let files: FxHashSet<&str> = pending
@@ -121,9 +129,9 @@ impl Shelf<'_, '_, '_> {
             read.extend(files);
             most *= 4;
         }
-        let unknown = |name: &Vec<u8>| names.contains(name) && !live.contains(name);
-        let unsure =
-            |o: &bald_elf_replace_state::Object| !keys.contains(o.key.as_str()) && o.undefined.iter().any(unknown);
-        (!records().any(unsure)).then_some(live)
+        for object in records().filter(|object| !keys.contains(object.key.as_str())) {
+            live.extend(object.used.iter().filter(|name| names.contains(*name)).cloned());
+        }
+        Some(live)
     }
 }

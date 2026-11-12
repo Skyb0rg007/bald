@@ -36,10 +36,10 @@ pub struct Seen {
 }
 /// The relink's unchanged objects, mapped on first use.
 pub struct Shelf<'l, 'c, 'link> {
-    loaded: &'l Loaded<'l>,
+    pub loaded: &'l Loaded<'l>,
     changes: &'c ForeignChanges,
-    state: Option<&'l State>,
-    keys: &'l bald_input_name::NameHashKeys,
+    pub state: Option<&'l State>,
+    pub keys: &'l bald_input_name::NameHashKeys,
     context: &'c InputContext<'link>,
     maps: OnceCell<Vec<Mapped<'link>>>,
     /// The inputs the cache keeps no names of.

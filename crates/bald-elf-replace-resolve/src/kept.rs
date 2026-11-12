@@ -21,6 +21,8 @@ pub struct Names<'o> {
     pub unsure: FxHashSet<&'o [u8]>,
     /// One of the other sections is thread-local data.
     pub thread_local: bool,
+    /// Each object's, of all the sections the patch lays out of it.
+    pub of: Vec<FxHashSet<&'o [u8]>>,
 }
 
 /// `unnamed` holds the global names the changed objects define that no
@@ -86,9 +88,11 @@ pub fn names<'o>(objects: &[(&'o Object<'_>, &Old)], plan: &Plan, unnamed: &FxHa
     let mut found = Names::default();
     let mut unsure = FxHashSet::default();
     for (k, &(object, old)) in objects.iter().enumerate() {
+        let mut all = FxHashSet::default();
         let mut name = |sym: u32, sure: bool| {
             if object.symbols.get(sym as usize).is_some_and(|symbol| symbol.binding() != STB_LOCAL) {
                 if sure { &mut found.used } else { &mut unsure }.insert(object.symbol_name(sym as usize));
+                all.insert(object.symbol_name(sym as usize));
             }
         };
         for section in (0..object.elf.sections.len()).filter(|&section| laid(k, section)) {
@@ -100,6 +104,7 @@ pub fn names<'o>(objects: &[(&'o Object<'_>, &Old)], plan: &Plan, unnamed: &FxHa
             let sure = eh.functions.iter().all(|&function| certain[k][function]);
             eh.relocations.iter().for_each(|rela| name(rela.sym, sure));
         }
+        found.of.push(all);
     }
     found.unsure = unsure.into_iter().filter(|name| !found.used.contains(name)).collect();
     found

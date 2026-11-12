@@ -2888,6 +2888,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-drops"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-archive-patch",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-inputs",
+ "bald-elf-replace-old",
+ "bald-elf-replace-others",
+ "bald-elf-types",
+ "bald-input-cache-fingerprint",
+ "bald-input-name",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-dso"
 version = "1.0.0"
 dependencies = [
@@ -2968,6 +2984,7 @@ name = "bald-elf-replace-imports"
 version = "1.0.0"
 dependencies = [
  "bald-elf-replace",
+ "bald-elf-replace-drops",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-inputs",
@@ -2975,9 +2992,11 @@ dependencies = [
  "bald-elf-replace-old",
  "bald-elf-replace-resolve",
  "bald-elf-types",
+ "bald-input-cache-fingerprint",
  "bald-input-cache-format",
  "bald-input-name",
  "bald-input-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 

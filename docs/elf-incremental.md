@@ -260,14 +260,26 @@ reading them.
   a full link would keep too: those reached from a definition another
   input names or the link exports or refers to itself, from a section a
   link always keeps, or from another changed object's such section. An
-  import the patch would add that none of them uses is not added. One of
-  the image's that a changed object names or named, and none of them uses,
-  stays if a kept section of an unchanged object uses it: the objects whose
-  records name it are read, a few at a time, until one is found. Otherwise
-  it goes if a patch added it, and the link runs in full if not. It runs
-  in full too where a section only the patch keeps is thread-local data
-  (each thread's block would be larger than a full link's) or is the only
-  user of an import. Adding
+  import the patch would add that none of them uses is not added.
+  What a changed object's kept sections used before the edit is on record:
+  the cache keeps the relocation records of every section a full link
+  placed, and a patch notes the names its sections use in its state. A
+  name they used and no longer do has lost a use. An import of the image's
+  that lost one stays if a kept section of an unchanged object uses it:
+  the objects whose records name it are read, a few at a time, until one is
+  found. Otherwise it goes if a patch added it, and the link runs in full
+  if not. A definition of an unchanged object that lost its last use is
+  one a full link drops, with the sections only it kept: those are
+  followed, through the objects that define what they use, as far as a
+  name another kept section uses too, and the link runs in full if one of
+  them is thread-local data or the last user of an import, or if more than
+  eight objects are reached. It runs in full too where a section only the
+  patch keeps is thread-local data (each thread's block would be larger
+  than a full link's) or is the only user of an import. That another kept
+  section uses a name is taken to keep it: sections that keep one another
+  and that nothing else reaches (two functions that call each other, once
+  their one outside caller goes) stay in a patched image with what they
+  import. Adding
   zero-filled data to an unchanged object links in full too: the cache
   records where the full link copied each input section, but not where it
   put zero-filled ones.

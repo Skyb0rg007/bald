@@ -9,9 +9,12 @@ description.workspace = true
 
 [dependencies]
 bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
+rayon.workspace = true
 bald-input-types = { path = "../bald-input-types" }
 bald-input-name = { path = "../bald-input-name" }
 bald-elf-replace-object = { path = "../bald-elf-replace-object" }
+bald-elf-replace-drops = { path = "../bald-elf-replace-drops" }
 bald-elf-replace-old = { path = "../bald-elf-replace-old" }
 bald-elf-replace = { path = "../bald-elf-replace" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
