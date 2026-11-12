@@ -391,6 +391,10 @@ pub fn plan<'link>(
         input_order.extend((0..resolution.globals.len()).filter(|&index| global_map[index] == 0));
     }
     let mut script_locals = false;
+    #[expect(
+        clippy::needless_range_loop,
+        reason = "GNU uses the index directly without allocating LLD's input-order vector"
+    )]
     for position in 0..resolution.globals.len() {
         let index = if options.lld { input_order[position] } else { position };
         let g = &resolution.globals[index];

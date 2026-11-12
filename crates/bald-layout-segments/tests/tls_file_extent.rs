@@ -33,6 +33,6 @@ fn tls_template_uses_file_extents_across_an_inserted_load_boundary() {
         // It may overlap TBSS in memory, but it follows the template in script order.
         section(b".dynamic", 0x30340, 0x340, 0x90, false, false),
     ];
-    let order = std::array::from_fn::<_, 4, _>(|i| OutputSectionId::from_usize_unchecked(i));
+    let order = std::array::from_fn::<_, 4, _>(OutputSectionId::from_usize_unchecked);
     assert_eq!(tls_file_size(&sections, &order, order[2], 0x20328, 0x30344, 0x328), 0x18);
 }
