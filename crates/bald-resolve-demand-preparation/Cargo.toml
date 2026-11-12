@@ -9,6 +9,7 @@ description.workspace = true
 
 [dependencies]
 bald-input-types = { path = "../bald-input-types" }
+bald-elf-types = { path = "../bald-elf-types" }
 bald-resolve-demand-state = { path = "../bald-resolve-demand-state" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 rustc-hash.workspace = true
