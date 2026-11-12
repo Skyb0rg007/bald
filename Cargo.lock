@@ -5160,6 +5160,7 @@ dependencies = [
  "bald-layout-builtin-segments",
  "bald-layout-control",
  "bald-layout-default-queries",
+ "bald-layout-insert-contract",
  "bald-layout-insert-projection",
  "bald-layout-merge-types",
  "bald-layout-placement",
