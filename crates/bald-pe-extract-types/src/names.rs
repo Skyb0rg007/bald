@@ -66,8 +66,8 @@ impl<'a> ArchiveNames<'a> {
     }
     /// Import slot spellings, recorded only when a new name is inserted.
     /// GNU's auto-import planner need not revisit every ordinary symbol.
-    pub fn import_names(&self) -> impl ExactSizeIterator<Item = (usize, &[u8])> {
-        self.import_names.iter().map(|(id, name)| (*id, &**name))
+    pub(crate) fn import_names(&self) -> impl ExactSizeIterator<Item = (usize, &Cow<'a, [u8]>)> {
+        self.import_names.iter().map(|(id, name)| (*id, name))
     }
     pub fn lookup(&self, name: &[u8]) -> Option<usize> {
         self.lookup_hashed(name, Self::hash(name))
@@ -95,13 +95,26 @@ impl<'a> ArchiveNames<'a> {
         if let Some(id) = self.lookup_hashed(&name, hash) {
             return id;
         }
+        self.insert_missing_hashed(name, hash)
+    }
+
+    /// Insert a spelling whose hash lookup already proved it absent. The
+    /// caller must not insert that spelling between lookup and insertion.
+    #[inline]
+    pub(crate) fn insert_missing_hashed(&mut self, name: Cow<'a, [u8]>, hash: u64) -> usize {
         let id = self.count;
         self.count += 1;
         if name.starts_with(b"__imp_") {
-            self.import_names.push((id, name.clone()));
+            self.record_import_name(id, &name);
         }
         self.shards[shard(hash)].insert_unique(hash, ArchiveName { hash, name, id }, |e| e.hash);
         id
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn record_import_name(&mut self, id: usize, name: &Cow<'a, [u8]>) {
+        self.import_names.push((id, name.clone()));
     }
 
     /// Intern `names` in order: the result, and every ID assigned, equals
