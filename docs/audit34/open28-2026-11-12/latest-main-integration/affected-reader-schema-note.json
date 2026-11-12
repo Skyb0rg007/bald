@@ -1,0 +1,8 @@
+{
+  "status": "Raw actual affected ledger unchanged; scoped evidence reader matches actual batch labels and exact seven-package integration compile union",
+  "before_cli_label": "cli-archive",
+  "actual_cli_label": "cli",
+  "integration_package_union": "same seven libraries; exact two integration executable artifacts still required",
+  "original_readers_retained": true,
+  "no_workload_counter_oracle_or_production_changes": true
+}

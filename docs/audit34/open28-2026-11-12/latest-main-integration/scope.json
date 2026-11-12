@@ -1,0 +1,234 @@
+{
+  "status": "Confirmed baseline28 findings; candidate qualification pending",
+  "count": 28,
+  "selection_source": "122028b7de7abb9bb09ce0222cadffd3afc1dafb",
+  "fixed_baseline_source": "122028b7de7abb9bb09ce0222cadffd3afc1dafb",
+  "required_primary_method_count": 28,
+  "duplicate_witnesses": [],
+  "findings": [
+    {
+      "id": "audit44_coffharness::lld_link_lto_selectany_data_yields_to_a_native_definition",
+      "suite": "audit44_coffharness",
+      "methods": [
+        "lld_link_lto_selectany_data_yields_to_a_native_definition"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_coffharness::lld_lto_weak_data_definition_replaces_a_native_common",
+      "suite": "audit44_coffharness",
+      "methods": [
+        "lld_lto_weak_data_definition_replaces_a_native_common"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_coffharness::lld_weak_reference_binds_to_an_import_thunk_another_object_loads",
+      "suite": "audit44_coffharness",
+      "methods": [
+        "lld_weak_reference_binds_to_an_import_thunk_another_object_loads"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_coffharness::lld_archive_weak_definition_does_not_replace_an_import_thunk",
+      "suite": "audit44_coffharness",
+      "methods": [
+        "lld_archive_weak_definition_does_not_replace_an_import_thunk"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_coffharness::lld_mingw_weak_definition_keeps_a_selectany_archive_member_lazy",
+      "suite": "audit44_coffharness",
+      "methods": [
+        "lld_mingw_weak_definition_keeps_a_selectany_archive_member_lazy"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_gnuharness::gnu_lto_reload_needs_a_strong_library_after_a_weak_one_for_a_later_ir_common",
+      "suite": "audit44_gnuharness",
+      "methods": [
+        "gnu_lto_reload_needs_a_strong_library_after_a_weak_one_for_a_later_ir_common"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_gnuharness::gnu_lto_reload_needs_an_as_needed_library_for_a_provided_name_an_ir_common_declares",
+      "suite": "audit44_gnuharness",
+      "methods": [
+        "gnu_lto_reload_needs_an_as_needed_library_for_a_provided_name_an_ir_common_declares"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_gnuharness::gnu_defsym_does_not_hide_a_common_from_archive_and_as_needed_library_loading",
+      "suite": "audit44_gnuharness",
+      "methods": [
+        "gnu_defsym_does_not_hide_a_common_from_archive_and_as_needed_library_loading"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_gnuharness::gnu_lto_defsym_defined_ir_reference_does_not_need_an_as_needed_library",
+      "suite": "audit44_gnuharness",
+      "methods": [
+        "gnu_lto_defsym_defined_ir_reference_does_not_need_an_as_needed_library"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_gnuharness::gnu_clang_lto_weak_wrapped_reference_extracts_the_archive_wrapper",
+      "suite": "audit44_gnuharness",
+      "methods": [
+        "gnu_clang_lto_weak_wrapped_reference_extracts_the_archive_wrapper"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_incrharness::patch_drops_an_archive_member_whose_name_a_changed_object_now_defines_weakly",
+      "suite": "audit44_incrharness",
+      "methods": [
+        "patch_drops_an_archive_member_whose_name_a_changed_object_now_defines_weakly"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_incrharness::patch_extracts_an_archive_member_for_a_new_reference_a_later_weak_definition_answers",
+      "suite": "audit44_incrharness",
+      "methods": [
+        "patch_extracts_an_archive_member_for_a_new_reference_a_later_weak_definition_answers"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_incrharness::lld_patch_imports_a_name_a_shared_library_stops_defining_but_still_calls",
+      "suite": "audit44_incrharness",
+      "methods": [
+        "lld_patch_imports_a_name_a_shared_library_stops_defining_but_still_calls"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_incrharness::lld_patch_loads_a_thin_archive_member_for_a_new_reference_a_later_shared_library_also_defines",
+      "suite": "audit44_incrharness",
+      "methods": [
+        "lld_patch_loads_a_thin_archive_member_for_a_new_reference_a_later_shared_library_also_defines"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_incrharness::patch_drops_an_archive_member_whose_only_reference_turns_weak",
+      "suite": "audit44_incrharness",
+      "methods": [
+        "patch_drops_an_archive_member_whose_only_reference_turns_weak"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_machoharness::ld64_chained_fixups_store_initializers_as_init_offsets",
+      "suite": "audit44_machoharness",
+      "methods": [
+        "ld64_chained_fixups_store_initializers_as_init_offsets"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_machoharness::ld64_bundle_loader_definition_is_not_replaced_by_an_archive_member",
+      "suite": "audit44_machoharness",
+      "methods": [
+        "ld64_bundle_loader_definition_is_not_replaced_by_an_archive_member"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_machoharness::ld64_archive_member_is_extracted_before_a_later_bitcode_definition",
+      "suite": "audit44_machoharness",
+      "methods": [
+        "ld64_archive_member_is_extracted_before_a_later_bitcode_definition"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_machoharness::ld64_reexported_export_list_symbol_takes_weakness_from_the_dylib_it_binds_to",
+      "suite": "audit44_machoharness",
+      "methods": [
+        "ld64_reexported_export_list_symbol_takes_weakness_from_the_dylib_it_binds_to"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit44_machoharness::ld64_weak_hidden_native_copy_does_not_hide_a_bitcode_default_copy",
+      "suite": "audit44_machoharness",
+      "methods": [
+        "ld64_weak_hidden_native_copy_does_not_hide_a_bitcode_default_copy"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit45_coffharness::lld_optional_include_imports_a_name_only_an_import_library_defines",
+      "suite": "audit45_coffharness",
+      "methods": [
+        "lld_optional_include_imports_a_name_only_an_import_library_defines"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit45_coffharness::lld_mingw_lto_pdb_modules_are_the_lto_objects_lld_names",
+      "suite": "audit45_coffharness",
+      "methods": [
+        "lld_mingw_lto_pdb_modules_are_the_lto_objects_lld_names"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit45_machoharness::ld64_flat_or_bundle_loader_import_takes_weakness_only_from_its_provider",
+      "suite": "audit45_machoharness",
+      "methods": [
+        "ld64_flat_or_bundle_loader_import_takes_weakness_only_from_its_provider"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit45_wasmharness::wasm_lto_earlier_weak_definition_prevails_over_a_later_comdat_inline_definition",
+      "suite": "audit45_wasmharness",
+      "methods": [
+        "wasm_lto_earlier_weak_definition_prevails_over_a_later_comdat_inline_definition"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit45_wasmharness::wasm_pie_ignore_all_calls_a_trap_stub_for_an_undefined_function",
+      "suite": "audit45_wasmharness",
+      "methods": [
+        "wasm_pie_ignore_all_calls_a_trap_stub_for_an_undefined_function"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit45_wasmharness::wasm_lto_weak_definition_does_not_replace_an_earlier_shared_library_definition",
+      "suite": "audit45_wasmharness",
+      "methods": [
+        "wasm_lto_weak_definition_does_not_replace_an_earlier_shared_library_definition"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit45_wasmharness::wasm_whole_archive_does_not_load_start_lib_objects",
+      "suite": "audit45_wasmharness",
+      "methods": [
+        "wasm_whole_archive_does_not_load_start_lib_objects"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    },
+    {
+      "id": "audit45_wasmharness::wasm_bitcode_definition_satisfies_references_with_different_import_modules",
+      "suite": "audit45_wasmharness",
+      "methods": [
+        "wasm_bitcode_definition_satisfies_references_with_different_import_modules"
+      ],
+      "verification_kind": "exact_rust_test_method"
+    }
+  ]
+}

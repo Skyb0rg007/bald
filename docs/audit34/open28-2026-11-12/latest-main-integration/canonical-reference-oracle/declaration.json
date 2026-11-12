@@ -1,0 +1,33 @@
+{
+  "status": "genuine independent reference contract corrected; candidate2 product comparison pending",
+  "canonical_path": "crates/bald/tests/audit44_coffharness.rs",
+  "method": "lld_link_lto_selectany_data_yields_to_a_native_definition",
+  "baseline_source": "122028b7de7abb9bb09ce0222cadffd3afc1dafb",
+  "original_source": "/tmp/open28-audit44-coffharness-original-122028b7de.rs",
+  "adapted_source": "/tmp/open28-audit44-coffharness-reference-corrected.rs",
+  "original_sha256": "a604c53ff86d245f61c2070044259eba2202c03f12c8f71aee4056191e480718",
+  "adapted_sha256": "0dc61031c787f5cb8baf5a51d48851ca06a8aff453f22bac922a21974aec2118",
+  "original_assertion": "                assert_eq!(*reference, Some(101), \"{lto}, {order}: LLD binds s to the native definition\");",
+  "adapted_assertion": "                assert_eq!(*reference, Some(if order == \"native first\" { 101 } else { 102 }), \"{lto}, {order}: LLD keeps the first COMDAT for s\");",
+  "original_expected_assert_text": "                assert_eq!(*reference, Some(101), \"{lto}, {order}: LLD binds s to the native definition\");",
+  "adapted_expected_assert_text": "                assert_eq!(*reference, Some(if order == \"native first\" { 101 } else { 102 }), \"{lto}, {order}: LLD keeps the first COMDAT for s\");",
+  "product_assertion": "                assert_eq!(actual, reference, \"{lto}, {order}: bald binds s to the native definition\");",
+  "product_assertion_byte_identical": true,
+  "all_surrounding_bytes_identical": true,
+  "all_other_assertions_fixtures_flags_method_names_unchanged": true,
+  "diff": "--- crates/bald/tests/audit44_coffharness.rs (original122)\n+++ crates/bald/tests/audit44_coffharness.rs (corrected-reference)\n@@ -125,7 +125,7 @@\n                 codes.push(exit_code(&image));\n             }\n             if let [Some(reference), Some(actual)] = &codes[..] {\n-                assert_eq!(*reference, Some(101), \"{lto}, {order}: LLD binds s to the native definition\");\n+                assert_eq!(*reference, Some(if order == \"native first\" { 101 } else { 102 }), \"{lto}, {order}: LLD keeps the first COMDAT for s\");\n                 assert_eq!(actual, reference, \"{lto}, {order}: bald binds s to the native definition\");\n             }\n         }\n",
+  "reference_report": "/dev/shm/open28-coff-selectany-reference-attempt2/report.json",
+  "reference_report_sha256": "51ab6dca7f2386665f6ca6ede8cc7a6ebbb9d10212b59904b5c4a24805a19843",
+  "actual_reference_cases": {
+    "(18, 'thin', 'native-first')": 101,
+    "(18, 'thin', 'bitcode-first')": 102,
+    "(18, 'full', 'native-first')": 101,
+    "(18, 'full', 'bitcode-first')": 102,
+    "(19, 'thin', 'native-first')": 101,
+    "(19, 'thin', 'bitcode-first')": 102,
+    "(19, 'full', 'native-first')": 101,
+    "(19, 'full', 'bitcode-first')": 102
+  },
+  "reference_version": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145)\n",
+  "reason": "Genuine pinnedLLD23 retains the first COMDAT contribution: native first101, bitcode first102 across both LLVM18/19 compilers and full/ThinLTO. The original constant101 reference assertion was false for bitcode first. The actual-vs-reference product assertion is unchanged. No candidate result is accepted by this declaration."
+}

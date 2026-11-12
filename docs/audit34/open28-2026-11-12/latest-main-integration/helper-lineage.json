@@ -1,0 +1,278 @@
+{
+  "status": "Prepared recipes only. Root alone executes baseline/candidate checks and counters; actual task-specific receipts determine acceptance.",
+  "helpers": [
+    {
+      "name": "archive-performance-attempt.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/archive-performance-attempt.py",
+      "original_sha256": "d55b2d33c0ffe8b8ba44a6cd14c9ea75c7f25e915b7ab53ce37527a6c5e5aa12",
+      "adapted_sha256": "038806fb171258e21117e0be5526a9240a2706d20964052076a4c533f267d7a0",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "baseline-tagged-supplemental-preflight.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/baseline-tagged-supplemental-preflight.py",
+      "original_sha256": "265254a5da7b1c6a424d915a88b3d1ae719f8552c7d55991ecde9464912a8aa8",
+      "adapted_sha256": "da1a183e755db0fb01b5aee7ca283d0fec15de3ce83fe2cc1f521df6f54c3eb6",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "bounded-run.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/bounded-run.py",
+      "original_sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "adapted_sha256": "81c4ab611e16574365fb068c42d21ae53152b2f27ca8a3de41490c462427072c",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "capture-candidate-build.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/capture-candidate-build.py",
+      "original_sha256": "317f6e75fedf8f99df03226140f15e084c3d3efdca5216be31b92867ac9277f0",
+      "adapted_sha256": "3ce504ee24e140528a167f52415368c0da6ddc44d4e415b56bf3cb28b1251e79",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "common-archive-fixture.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/common-archive-fixture.py",
+      "original_sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "adapted_sha256": "0abf4885f78fc99a97f385f3d812edd88428ef10b6ef627b582089adf7e411bc",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "common-archive-prepare.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/common-archive-prepare.py",
+      "original_sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "adapted_sha256": "780862d7ce7be7be54cca6ee8204b9072317210d50efce4fef5d449f214a93b4",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "common-link-wrapper.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/common-link-wrapper.py",
+      "original_sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "adapted_sha256": "6cfcaa12fa924c584bc18c908a171180cec5283b0c1edba715cbe4ee3d18ba7c",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "cross_version_cache.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/cross_version_cache.py",
+      "original_sha256": "8d627334607022d43d712fa2b711fb63709601987f972e074b3a3ef7da672ba4",
+      "adapted_sha256": "c7a235994f047182f80c1ec18ee9cb245242a6797a5355f2de7cac54051d8b21",
+      "boundary": "Task/source/namespace adaptation plus explicit correct-to-correct untimed cache compatibility gate. The old Audit42 selected-bug reproduction requirement does not apply:122 already fixes it. No timed workload, metric, bytes/oracle or strictbudget alteration."
+    },
+    {
+      "name": "elf_oracles.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/elf_oracles.py",
+      "original_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "adapted_sha256": "83aaf59bd374e1eb26f049d6b4b42d06b1c17a0a8328e9139e0bf7e44c7c488c",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "freeze-performance-plan.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/freeze-performance-plan.py",
+      "original_sha256": "e66aeb733e67f2bb7569ee9531941e9247434aa84d97edcba428c24ec5d70ba6",
+      "adapted_sha256": "b041f60038022ba0057294b3c17206ee242c16b7432cf90bc857459b739cc5c3",
+      "boundary": "Task/source/namespace adaptation plus explicit correct-to-correct untimed cache compatibility gate. The old Audit42 selected-bug reproduction requirement does not apply:122 already fixes it. No timed workload, metric, bytes/oracle or strictbudget alteration."
+    },
+    {
+      "name": "incremental-fixture.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/incremental-fixture.py",
+      "original_sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "adapted_sha256": "e543e9ee0d96fa0f06ea996463f4860c47e595e06ee6fa284566aa7e953c079b",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "loong_got_oracle.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/loong_got_oracle.py",
+      "original_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "adapted_sha256": "a5606e99368035e6dfac642da5c51888e99bf87937e57271d3071a891263c0f2",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "lto_oracle.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/lto_oracle.py",
+      "original_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "adapted_sha256": "e80a155d21244167ef807192c4c0a7d60c021cc2b91ad328fc03707913b0f69e",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "macho_oracles.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/macho_oracles.py",
+      "original_sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "adapted_sha256": "e2ba5485923193b7e594d4620b2accdf16443c401c20200b015c575cd423bcf9",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "measure-common-archive.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/measure-common-archive.py",
+      "original_sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "adapted_sha256": "42e4ff5ea123bfbd4aa0c41e4b395bbfeb56dc7672b5561674361b77fd65562a",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "measure-incremental.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/measure-incremental.py",
+      "original_sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "adapted_sha256": "58eefebdeda6f108504f7d675e9b5c11af0647bf7f036199c38250dcb8ea702a",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "measure.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/measure.py",
+      "original_sha256": "769c9f40b1a1788e4692a6ebfa330ab0b09a893a15f5c3bf86b5beed9f649333",
+      "adapted_sha256": "158cbc6b0586e425d13ba6e9f92b59841d2fe0d79564082f7813627fa885006b",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "preflight-common-archive.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/preflight-common-archive.py",
+      "original_sha256": "44dfe35c4026f6ab2dceb3b5ece1814374102be613143686b802981136bc1bcb",
+      "adapted_sha256": "284c818f918d591c5990f6d9ac207a4461ac898912f7414019e5715e650b2f96",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "preflight-incremental.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/preflight-incremental.py",
+      "original_sha256": "a267a13acbebf7625c607837b5815d5a7a73ac3cc0c10698a41b19b61a486b04",
+      "adapted_sha256": "50d200a11903aae07047bc30c4e603e6e222bce344ec315d19d1859d7f03fa8e",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "prepare-candidate-build.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/prepare-candidate-build.py",
+      "original_sha256": "5840a757527da2947505d12d1e969f6e622594e5c0b721b234050e0c9a41be0a",
+      "adapted_sha256": "9a760b8b84c83cc2ea8296f03e8aae2e8ed6ba39ef6e60bc4a409fa6343f6359",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "refresh-performance-plan.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/refresh-performance-plan.py",
+      "original_sha256": "212b19641bf4e34ba8ae5c989336d6ea6fe06b37122b8fad35d13f6a995ffc6e",
+      "adapted_sha256": "9e6ba14686adb4a58e25e5f96430bbd8bf5e6b17287881ec8643f8f8865192c2",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "run-extra-archive.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/run-extra-archive.py",
+      "original_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "adapted_sha256": "e19f0de136d18f976b72fe6f1b6f9ed8fd619e02dc96f9ee9b65e20f92d83d34",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "run-loong-got.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/run-loong-got.py",
+      "original_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "adapted_sha256": "9b51d65b36d2b1c5f021d52b5179af0aea8698fb27e4e12de9428294ee9c2a64",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "run-performance-qualification.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/run-performance-qualification.py",
+      "original_sha256": "55cc6b8515738d9bb4157175b29f7d2ac324b60d9aade9492d7c6a769cfad8de",
+      "adapted_sha256": "d08d371a2a3b3599cd5147ab6686de92357ac0afd26038b5b60761d33f812cdc",
+      "boundary": "Task/source/namespace adaptation plus explicit correct-to-correct untimed cache compatibility gate. The old Audit42 selected-bug reproduction requirement does not apply:122 already fixes it. No timed workload, metric, bytes/oracle or strictbudget alteration."
+    },
+    {
+      "name": "run-packet.py",
+      "inherited_from": "/workspace/bald/docs/audit34/open31-integration-2026-11-12/run-packet.py",
+      "original_sha256": "4affe433b3390ba131a27efeac1b70b7d84db50afcfb100c8c1a1f2399332a98",
+      "adapted_sha256": "4affe433b3390ba131a27efeac1b70b7d84db50afcfb100c8c1a1f2399332a98",
+      "boundary": "Separate task namespace/source identity only unless additional declared cache-protocol adaptation. Workload kernels, fixture bytes, measurement arguments and acceptance budget remain unchanged."
+    },
+    {
+      "name": "bind-count-baseline.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "f98eeb09f30f69a5930ebc491a42810df0ac7ac20a4aad2aa0817e6003cfe2c8",
+      "boundary": "New root-only preparation/verification recipe for actual122 baseline binding or separately scoped WASM46/47 probes; no previous acceptance inherited."
+    },
+    {
+      "name": "measure-wasm-performance.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "d5ea97769f9bead415e2f7550434eec825ca2dccd55d8a2bbd19d97042d0a4e2",
+      "boundary": "New root-only preparation/verification recipe for actual122 baseline binding or separately scoped WASM46/47 probes; no previous acceptance inherited."
+    },
+    {
+      "name": "prepare-wasm-performance.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "5a0b20f0ccd08f6acd54f7bbc32c9d08015325f318c88bdacd0e7b283d5b527a",
+      "boundary": "New root-only preparation/verification recipe for actual122 baseline binding or separately scoped WASM46/47 probes; no previous acceptance inherited."
+    },
+    {
+      "name": "evidence-tools/import-focused-results.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "6a1d8290e89f0673ccbe7c79a6be97efe06df4a99a39f6bcb6bacb432699ca78",
+      "boundary": "Root-only actual205 functional importer or full reverse-closure helper coverage recipe. No execution or acceptance is inherited; custom28JSON and nestedlocale corrections require exact frozen-source proof."
+    },
+    {
+      "name": "evidence-tools/make-focused-plan.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "ff7ff8acfbc488e1c357c1c638c044d4d0adf170014b38871310dc0239ae52c3",
+      "boundary": "Root-only actual205 functional importer or full reverse-closure helper coverage recipe. No execution or acceptance is inherited; custom28JSON and nestedlocale corrections require exact frozen-source proof."
+    },
+    {
+      "name": "evidence-tools/run-focused.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "854089ab62f41ef64b5b44e7c792c42666a13851fee3dc1ecea2f653f714ed07",
+      "boundary": "Root-only actual205 functional importer or full reverse-closure helper coverage recipe. No execution or acceptance is inherited; custom28JSON and nestedlocale corrections require exact frozen-source proof."
+    },
+    {
+      "name": "functional-evidence.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "04dce01ff79ca933f7c7a4e11505a8ffb45e57c1be5c874bc57045821b9b217e",
+      "boundary": "Root-only actual205 functional importer or full reverse-closure helper coverage recipe. No execution or acceptance is inherited; custom28JSON and nestedlocale corrections require exact frozen-source proof."
+    },
+    {
+      "name": "bind-corrected-canonical-harness.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "dec7bc6b9dc48274cf4c0eac81ebe4c8fd8d12d47b3463b5d9cdcbaca4d366e6",
+      "boundary": "Explicit audited reference-only correction verifier or root-only private corrected-harness capture. No product assertion, fixture, method count or performance budget weakening."
+    },
+    {
+      "name": "canonical_suites.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "a1e5e95db76832c482d58aff56039e4839fda541fd79eca545d6f72069de3d0b",
+      "boundary": "Explicit audited reference-only correction verifier or root-only private corrected-harness capture. No product assertion, fixture, method count or performance budget weakening."
+    },
+    {
+      "name": "verify-publication47.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "a8a43c2cb03c7d52d3b9f9b9eb9b78c69ec1db2ec2430bdd1e4429c3312ec155",
+      "boundary": "Read-only root final/publication evidence verifier, or clearly marked retained failed-source diagnostic history. No build/test/counter execution by preparation agent."
+    },
+    {
+      "name": "final-evidence47.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "7dbe7cf9af25363da206050856c5f01524cc3d66c0ebc43c083c945396f14912",
+      "boundary": "Read-only root final/publication evidence verifier, or clearly marked retained failed-source diagnostic history. No build/test/counter execution by preparation agent."
+    },
+    {
+      "name": "build_source_provenance.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "e4fdffaff373211cf67109ee75cbb808ae359ef58b4c381b1c15c5c3add94b18",
+      "boundary": "Read-only explicit actual-build versus qualified-source production-equivalence verification; no fresh build or acceptance inferred from failed attempts."
+    },
+    {
+      "name": "helper_oracle_recheck.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "ef16200820f7ca6cd32c3edefba2fefcba3f4d6743b145684fffff39e74ea9e9",
+      "boundary": "Read-only root evidence validation. Exact reviewed helper-oracle correction requires reproduced original122/current failures, unchanged fixtures, full753feature union and actual maintained baseline/current seven-method reruns; WASM runtime binding pins existingLLVM19SDK without changing workload kernels."
+    },
+    {
+      "name": "wasm_runtime_environment.py",
+      "inherited_from": null,
+      "original_sha256": null,
+      "adapted_sha256": "faa2ced7a1be02458ccb39d54df6442dcfe1aed1c090217527e1243bb04baa98",
+      "boundary": "Read-only root evidence validation. Exact reviewed helper-oracle correction requires reproduced original122/current failures, unchanged fixtures, full753feature union and actual maintained baseline/current seven-method reruns; WASM runtime binding pins existingLLVM19SDK without changing workload kernels."
+    }
+  ]
+}
