@@ -3076,14 +3076,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-elf-replace-memo"
-version = "1.0.0"
-dependencies = [
- "bald-input-cache-io",
- "tempfile",
-]
-
-[[package]]
 name = "bald-elf-replace-notes"
 version = "1.0.0"
 dependencies = [
@@ -3233,7 +3225,6 @@ dependencies = [
  "bald-elf-replace-inputs",
  "bald-elf-replace-kept",
  "bald-elf-replace-localized",
- "bald-elf-replace-memo",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
  "bald-elf-replace-plan",

@@ -28,7 +28,6 @@ bald-elf-replace-image = { path = "../bald-elf-replace-image" }
 bald-elf-replace-object = { path = "../bald-elf-replace-object" }
 bald-elf-replace-old = { path = "../bald-elf-replace-old" }
 bald-elf-replace-ctf = { path = "../bald-elf-replace-ctf" }
-bald-elf-replace-memo = { path = "../bald-elf-replace-memo" }
 bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
 bald-elf-replace-reach = { path = "../bald-elf-replace-reach" }
 bald-elf-replace-resolve = { path = "../bald-elf-replace-resolve" }

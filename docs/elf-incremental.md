@@ -429,6 +429,14 @@ tell that it leaves these so, it links in full:
   longer has that view, the name stays as the image has it only while
   another object still hides it; otherwise the link runs in full. The cache
   records each definition's visibility for this.
+* A hidden reference that goes, to a name the image does not hold (it was
+  undefined, or its definition was collected), is re-placed when nothing
+  names the name any more, by the cache's hashes of every input's names:
+  an edit that removes a function's last use. In a link that collects
+  unused sections and exports no definition, an input that only defines
+  the name in a section of its own does not count: a full link collects
+  that section again. While another input, a placed object, a script or a
+  shared library names it, the link runs in full.
 * A protected name the image exports is exported at the strictest
   visibility any object gives it. A changed object that no longer mentions
   it, or defines it default, links in full.
@@ -712,14 +720,6 @@ than a thirty-second of the image's size in objects (and more than 16 MiB)
 links in full, as does one that reaches more than 2,048 objects. A debug
 build of a Rust program whose generic library changes is the common case:
 one line rebuilds most of the program's code.
-
-Finding that out is not free: the patch has read and hashed the rebuilt
-archives by then, and one that runs out of room in a patch segment has
-planned the whole layout. So an attempt that fails for the edit's size is
-noted beside the cache (`<cache>.elf-declined`), with how many files had
-changed. After two in a row, a relink with as many changed files or more
-links in full at once, and only every eighth tries a patch again. A patch
-that is made clears the note.
 
 The full link after a declined patch of an output restored from its
 retained copy writes a fresh file and leaves its padding unallocated. It
