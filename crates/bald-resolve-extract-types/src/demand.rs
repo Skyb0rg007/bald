@@ -179,17 +179,18 @@ pub fn regular_definitions<'link, T: crate::ExtractionInput<'link>>(
     definitions
 }
 
+/// Each strongly referenced name's shared referrers, in input order. Owned
+/// names let one index serve every --as-needed query of a link.
+pub type StrongReferrers = rustc_hash::FxHashMap<Box<[u8]>, Vec<usize>>;
+
 /// Index each strong shared referrer once in its original input order.
 #[inline(always)]
-pub fn strong_referrers<'a, 'link: 'a, T: crate::ExtractionInput<'link>>(
-    files: &'a [T],
-    shared: &[usize],
-) -> rustc_hash::FxHashMap<&'a [u8], Vec<usize>> {
-    let mut index: rustc_hash::FxHashMap<&'a [u8], Vec<usize>> = rustc_hash::FxHashMap::default();
+pub fn strong_referrers<'link, T: crate::ExtractionInput<'link>>(files: &[T], shared: &[usize]) -> StrongReferrers {
+    let mut index = StrongReferrers::default();
     for &file in shared {
         let crate::ExtractionView::Dso(dso) = files[file].extraction_view() else { continue };
         for reference in dso.refs.iter().filter(|reference| reference.kind == bald_dynamic::DsoRefKind::Strong) {
-            let libraries = index.entry(reference.name).or_default();
+            let libraries = index.entry(reference.name.into()).or_default();
             if libraries.last() != Some(&file) {
                 libraries.push(file);
             }
