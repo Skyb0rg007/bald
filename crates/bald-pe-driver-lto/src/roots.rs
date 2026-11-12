@@ -10,6 +10,7 @@ use std::cell::OnceCell;
 use std::collections::BTreeSet;
 pub struct Roots<'a> {
     pub entry: &'a str,
+    pub optional: &'a [Vec<u8>],
     pub exports: &'a [bald_pe_export_request::ExportRequest],
     pub export_all: bool,
     pub auto_export: bool,

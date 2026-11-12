@@ -8,6 +8,10 @@ license-file.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-demand-state = { path = "../bald-resolve-demand-state" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+rustc-hash.workspace = true
 bald-dynamic = { path = "../bald-dynamic" }
 bald-input-name = { path = "../bald-input-name" }
 bald-resolve-types = { path = "../bald-resolve-types" }

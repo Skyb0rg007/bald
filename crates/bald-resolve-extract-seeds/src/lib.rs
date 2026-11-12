@@ -92,9 +92,9 @@ where
                     );
                     if let Some(demand) = demand {
                         if plugin {
-                            demand.note_summary::<true>(syms, meta, &mut seed.demand_hits);
+                            demand.note_summary::<true>(name_hash_keys, syms, meta, &mut seed.demand_hits);
                         } else {
-                            demand.note_summary::<false>(syms, meta, &mut seed.demand_hits);
+                            demand.note_summary::<false>(name_hash_keys, syms, meta, &mut seed.demand_hits);
                         }
                     }
                 }

@@ -6492,6 +6492,7 @@ dependencies = [
  "bald-layout-merge-types",
  "bald-layout-script-types",
  "bald-script-decls",
+ "bald-script-parse",
  "bald-script-sections",
  "rustc-hash",
 ]
@@ -6894,7 +6895,9 @@ dependencies = [
  "bald-elf-types",
  "bald-layout-merge-types",
  "bald-layout-script-flags",
+ "bald-layout-script-types",
  "bald-script-empty-policy",
+ "bald-script-parse",
  "bald-script-relro-types",
  "bald-script-sections",
 ]
@@ -7547,6 +7550,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-extract-types",
  "bald-resolve-scan-order",
+ "bald-resolve-types",
  "bald-script-name",
  "rustc-hash",
 ]
@@ -7596,6 +7600,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-dynamic",
  "bald-elf-reports",
  "bald-elf-types",
  "bald-input-load",
@@ -7607,6 +7612,7 @@ dependencies = [
  "bald-lto-index",
  "bald-lto-symbols",
  "bald-resolve-extract-types",
+ "bald-resolve-group-growing",
  "bald-script-name",
  "rustc-hash",
 ]
@@ -8018,6 +8024,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
+ "bald-input-parse",
  "bald-input-storage",
  "bald-input-types",
  "bald-lto-abi",
@@ -12392,6 +12399,7 @@ dependencies = [
  "bald-pe-auto-export",
  "bald-pe-comdat",
  "bald-pe-command-symbols",
+ "bald-pe-driver-directives",
  "bald-pe-export-request",
  "bald-pe-lto-policy",
  "bald-pe-lto-selection",
@@ -15397,9 +15405,13 @@ version = "1.0.0"
 dependencies = [
  "bald-dynamic",
  "bald-input-name",
+ "bald-input-types",
  "bald-pool-topology",
  "bald-rayon",
+ "bald-resolve-demand-state",
+ "bald-resolve-extract-types",
  "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -15995,6 +16007,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
+ "bald-input-origin",
  "bald-input-storage",
  "bald-input-types",
  "bald-rayon",

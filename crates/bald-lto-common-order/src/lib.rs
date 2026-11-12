@@ -52,6 +52,14 @@ pub fn preserve_definitions<'link: 'names, 'names>(
                 continue;
             }
             if let Some((&name, definition)) = definitions.defs.get_key_value(symbol.name.as_slice()) {
+                // An unneeded regular provider has not displaced an IR weak
+                // body. Absolute aliases retain their separate GNU policy.
+                if !native.lld
+                    && !definition.is_absolute()
+                    && (symbol.kind == LDPK_WEAKDEF || symbol.kind == LDPK_COMMON && definition.weak)
+                {
+                    continue;
+                }
                 if !native.lld
                     && symbol.kind == LDPK_COMMON
                     && file < library
@@ -185,7 +193,7 @@ fn settle<'link: 'names, 'names>(
             }
         }
         rows.sort_by_key(|&(position, _)| position);
-        let Some(state) = replay(name, &rows, libraries) else { continue };
+        let Some(state) = replay(name, &rows, libraries, claimed) else { continue };
         let (winner, provider) = match state {
             State::Empty | State::CopyCommon(..) => continue,
             State::Common(source, _) => (winner(source), CommonProvider::Common),
@@ -226,7 +234,12 @@ fn winner(source: Source) -> Winner {
     }
 }
 
-fn replay(name: &[u8], rows: &[(usize, Event)], libraries: &[(usize, &SharedObject<'_>)]) -> Option<State> {
+fn replay(
+    name: &[u8],
+    rows: &[(usize, Event)],
+    libraries: &[(usize, &SharedObject<'_>)],
+    claimed: &[ClaimedFile<'_>],
+) -> Option<State> {
     let mut state = State::Empty;
     for &(_, event) in rows {
         state = match (state, event) {
@@ -251,7 +264,12 @@ fn replay(name: &[u8], rows: &[(usize, Event)], libraries: &[(usize, &SharedObje
                 let symbol = dso.definition(name)?;
                 // A later hidden weak can replace storage inherited from BSS.
                 // Otherwise leave copy-site and enlargement policy to native replay.
-                if dso.enlarges_common(symbol) && !dso.displaces_common(symbol) {
+                if symbol.weak && matches!(source, Source::Ir(claim, _) if claimed[claim].position.extracted == 0) {
+                    // A direct plugin COMMON owns its storage even when an
+                    // earlier weak DSO satisfied native references. Preserve
+                    // native and group-extraction copy-site chronology below.
+                    State::Common(source, size)
+                } else if dso.enlarges_common(symbol) && !dso.displaces_common(symbol) {
                     State::CopyCommon(source, size)
                 } else if !dso.displaces_common(symbol) && !(symbol.weak && matches!(source, Source::Ir(..))) {
                     return None;

@@ -1,10 +1,11 @@
 use bald_dynamic::SharedObject;
+use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, RawInput};
-use bald_lto_abi::{CommonProvider, IrFacts, LDPK_DEF, LDPK_WEAKDEF, PluginSym};
+use bald_lto_abi::{CommonProvider, IrFacts, LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF, PluginSym};
 use bald_lto_comdat::Place;
-use bald_lto_rescan::reload::preserve;
-use bald_lto_resolution::{ClaimedFile, NativeSymbols};
+use bald_lto_rescan::reload::{preserve, preserve_with_roots, reopen_commons};
+use bald_lto_resolution::{ClaimedFile, NativeSymbols, Winner};
 
 fn claimed(kind: u8, position: usize) -> ClaimedFile<'static> {
     ClaimedFile {
@@ -44,6 +45,46 @@ fn library_image() -> Vec<u8> {
     bytes[366..368].copy_from_slice(&3u16.to_le_bytes());
     bytes[376..384].copy_from_slice(&8u64.to_le_bytes());
     bytes
+}
+
+fn object_image(undefined: bool, weak: bool) -> Vec<u8> {
+    let mut bytes = library_image();
+    bytes[16..18].copy_from_slice(&1u16.to_le_bytes());
+    // Reuse the target string table for section names, with empty names.
+    bytes[62..64].copy_from_slice(&1u16.to_le_bytes());
+    bytes[196..200].copy_from_slice(&2u32.to_le_bytes());
+    bytes[236..240].copy_from_slice(&1u32.to_le_bytes());
+    bytes[364] = if weak { 0x21 } else { 0x11 };
+    bytes[366..368].copy_from_slice(&(if undefined { 0u16 } else { 3 }).to_le_bytes());
+    bytes
+}
+
+#[test]
+fn later_native_definition_and_strong_use_retain_only_a_reloadable_library() {
+    for (first_ir, definition_at, weak_reference, expected) in
+        [(0, 2, false, true), (4, 2, false, false), (0, 0, false, false), (0, 2, true, false)]
+    {
+        let storage = LinkStorage::new();
+        let image = library_image();
+        let definition = object_image(false, false);
+        let reference = object_image(true, weak_reference);
+        let definition = parse_object(&storage, "definition.o", &definition).unwrap();
+        let reference = parse_object(&storage, "reference.o", &reference).unwrap();
+        let dso = SharedObject::parse(&storage, "data.so".into(), "data.so", &image, true).unwrap();
+        let mut inputs = [RawInput::Dso(Box::new(dso)), RawInput::Object(definition), RawInput::Object(reference)];
+        let mut native = NativeSymbols::default();
+        native.record(LazySym::StrongDef(b"target"), "definition.o", Place::at(definition_at), true);
+        native.record(
+            if weak_reference { LazySym::WeakUndef(b"target") } else { LazySym::StrongUndef(b"target") },
+            "reference.o",
+            Place::at(3),
+            true,
+        );
+        preserve(&mut inputs, &[1, definition_at, 3], &[claimed(LDPK_DEF, first_ir)], &[], &mut native, &mut None);
+        let RawInput::Dso(dso) = &inputs[0] else { unreachable!() };
+        assert_eq!(!dso.as_needed, expected);
+        assert!(native.defines(b"target", false), "regular binding is unchanged");
+    }
 }
 
 #[test]
@@ -153,5 +194,83 @@ fn only_retained_conditional_libraries_acquired_a_dependency_before_reload() {
         let shared = &facts.as_ref().unwrap().shared_definitions;
         assert_eq!(shared.iter().any(|name| name == b"target"), expected == 0, "{label}");
         assert!(shared.iter().any(|name| name == b"unrelated"), "{label}");
+    }
+}
+
+#[test]
+fn common_reopens_an_earlier_library_only_after_an_ordinary_ir_weak_definition() {
+    for (weak_kind, probed, weak_at, common_at, expected) in [
+        (LDPK_WEAKDEF, false, 2, 3, true),
+        (LDPK_WEAKDEF, false, 3, 2, false),
+        (LDPK_WEAKDEF, true, 2, 3, false),
+        (LDPK_DEF, false, 2, 3, false),
+    ] {
+        let storage = LinkStorage::new();
+        let image = library_image();
+        let dso = SharedObject::parse(&storage, "data.so".into(), "data.so", &image, true).unwrap();
+        let mut inputs = [RawInput::Dso(Box::new(dso))];
+        let mut weak = claimed(weak_kind, weak_at);
+        weak.probed = probed;
+        weak.symbols[0].name = b"target".to_vec();
+        let mut common = claimed(LDPK_COMMON, common_at);
+        common.symbols[0].name = b"target".to_vec();
+        let mut native = NativeSymbols::default();
+        reopen_commons(&mut inputs, &[1], &[weak, common], &mut native);
+        let RawInput::Dso(dso) = &inputs[0] else { unreachable!() };
+        assert_eq!(!dso.as_needed, expected);
+        assert_eq!(native.dynamic_commons.contains(b"target".as_slice()), expected);
+        assert_eq!(native.common_bindings.len(), usize::from(expected));
+    }
+}
+
+#[test]
+fn needed_dependency_releases_provisional_ir_retention() {
+    let storage = LinkStorage::new();
+    let image = library_image();
+    let mut parent = SharedObject::parse(&storage, "parent.so".into(), "parent.so", &image, false).unwrap();
+    parent.defs.clear();
+    parent.common_checked = true;
+    parent.needed.push(b"child.so");
+    let mut child = SharedObject::parse(&storage, "child.so".into(), "child.so", &image, false).unwrap();
+    child.common_checked = true;
+    let mut inputs = [RawInput::Dso(Box::new(parent)), RawInput::Dso(Box::new(child))];
+    let mut native = NativeSymbols::default();
+    let mut facts = None;
+    preserve(&mut inputs, &[2, 3], &[claimed(LDPK_DEF, 1)], &[b"target"], &mut native, &mut facts);
+    let RawInput::Dso(child) = &inputs[1] else { unreachable!() };
+    assert!(child.as_needed, "surviving generated or native references decide retention again");
+    assert!(child.defs.contains_key(b"target".as_slice()), "runtime definitions remain available");
+    assert_eq!(facts.unwrap().reload_undefined, [(b"target".to_vec(), "child.so".into())]);
+}
+
+#[test]
+fn an_explicit_root_preserves_the_shared_provider_after_its_ir_common_disappears() {
+    for forced in [false, true] {
+        for weak in [false, true] {
+            let storage = LinkStorage::new();
+            let mut image = library_image();
+            if weak {
+                image[364] = 0x21;
+            }
+            let dso = SharedObject::parse(&storage, "data.so".into(), "data.so", &image, true).unwrap();
+            let mut inputs = [RawInput::Dso(Box::new(dso))];
+            let mut common = claimed(LDPK_COMMON, 3);
+            common.symbols[0].name = b"target".to_vec();
+            let claims = [claimed(LDPK_DEF, 0), common];
+            let roots: &[&[u8]] = if forced { &[b"target"] } else { &[] };
+            let mut native = NativeSymbols::default();
+            preserve_with_roots(&mut inputs, &[2], &claims, &[], roots.iter().copied(), &mut native, &mut None);
+            let RawInput::Dso(dso) = &inputs[0] else { unreachable!() };
+            let retained = forced && !weak;
+            assert_eq!(!dso.as_needed, retained);
+            assert_eq!(native.common_bindings.len(), usize::from(retained));
+            assert_eq!(native.common_winners.get(b"target".as_slice()), retained.then_some(&Winner::Dynamic));
+            if retained {
+                assert!(matches!(
+                    &native.common_bindings[0].provider,
+                    CommonProvider::Dynamic { library } if library == "data.so"
+                ));
+            }
+        }
     }
 }

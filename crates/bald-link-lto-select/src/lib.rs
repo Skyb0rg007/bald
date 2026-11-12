@@ -62,7 +62,14 @@ pub fn select_archive_ir<'link>(
     let probed = if roots.ld_lld {
         Default::default()
     } else {
-        probes::members(&raw, &selection.live, selected.catalog.as_ref().map_or(&[], |catalog| catalog.kept()))
+        probes::members(
+            &raw,
+            &selection.live,
+            &selected.initial_kept,
+            roots.undefined,
+            &selection.load_at,
+            &selection.order,
+        )
     };
     if report.0 {
         let history = bald_lto_extraction_history::History::capture(
@@ -105,6 +112,7 @@ pub fn select_archive_ir<'link>(
         script_provided: selection.script_provided,
         script_definitions: selection.script_definitions,
         after_plugin: Vec::new(),
+        load_at: Vec::new(),
         live: Vec::with_capacity(raw.len()),
         extracted: Vec::with_capacity(raw.len()),
     };
@@ -160,6 +168,7 @@ pub fn select_archive_ir<'link>(
             )?;
         }
     }
+    kept_selection.load_at = probes::remap_arrivals(&selection.load_at, &positions);
     kept_selection.script_positions = script_positions(roots.expressions, &positions);
     kept_selection.catalog = selected.catalog.and_then(|catalog| catalog.remapped(&positions));
     Ok((kept, Some(kept_selection), pending_fat))

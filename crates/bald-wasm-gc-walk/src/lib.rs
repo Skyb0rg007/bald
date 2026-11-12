@@ -94,7 +94,7 @@ fn unbound_sections(selection: &mut SelectionState<'_>, live_symbols: &Reachable
 }
 
 pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
-    let Prepared { mut selection, mut queue, opts, timer } = prepared;
+    let Prepared { mut selection, mut queue, opts, diagnostics, timer } = prepared;
     // Links that may define section bounds keep their roots, to walk again
     // without the bounds of sections no live segment is in.
     let retry = (!selection.section_bounds.is_empty()).then(|| (queue.clone(), selection.exports.clone()));
@@ -408,20 +408,35 @@ pub fn walk<'ctx, 'a>(prepared: Prepared<'ctx, 'a>) -> Result<Live<'a>> {
     if let Some((mut queue, mut exports)) = retry
         && unbound_sections(&mut selection, &live_symbols, &live_data)
     {
-        // Optional exports no longer root collected bounds. Real input
-        // references are rediscovered while walking the retained code.
-        let collected_optional = |r: (usize, usize)| {
+        // Collected bounds are now missing symbols, including when an
+        // explicit export originally found their provisional definition.
+        // Real input references are rediscovered in the retained code.
+        let collected_bound = |r: (usize, usize)| {
             let symbol = &selection.objects[r.0].symbols[r.1];
             r.0 == selection.synthetic_object
                 && symbol.undefined()
-                && opts.export_if_defined.iter().any(|name| name == symbol.name)
-                && !opts.exports.iter().any(|name| name == symbol.name)
-                && opts.entry.as_deref() != Some(symbol.name)
+                && (symbol.name.starts_with("__start_") || symbol.name.starts_with("__stop_"))
         };
-        queue.retain(|&r| !collected_optional(r));
-        exports.retain(|_, r| !collected_optional(*r));
+        for &r in exports.values().filter(|&&r| collected_bound(r)) {
+            let name = selection.objects[r.0].symbols[r.1].name;
+            ensure!(
+                opts.entry.as_deref() != Some(name),
+                "entry symbol not defined (pass --no-entry to suppress): {name}"
+            );
+            if opts.exports.iter().any(|export| export == name) {
+                ensure!(
+                    !opts.reports_unresolved() || opts.warn_unresolved,
+                    "symbol exported via --export not found: {name}"
+                );
+                if opts.reports_unresolved() {
+                    diagnostics.warn(format_args!("symbol exported via --export not found: {name}"));
+                }
+            }
+        }
+        queue.retain(|&r| !collected_bound(r));
+        exports.retain(|_, r| !collected_bound(*r));
         selection.exports = exports;
-        return walk(Prepared { selection, queue, opts, timer });
+        return walk(Prepared { selection, queue, opts, diagnostics, timer });
     }
     let resolve = |r| {
         selection

@@ -18,6 +18,7 @@ bald-script-sections = { path = "../bald-script-sections" }
 workspace = true
 
 [dev-dependencies]
+bald-script-parse = { path = "../bald-script-parse" }
 bald-script-decls = { path = "../bald-script-decls" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 

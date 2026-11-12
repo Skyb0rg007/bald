@@ -486,11 +486,19 @@ impl DemandScan {
     }
     pub fn note_summary<const PLUGIN: bool>(
         &self,
+        name_hash_keys: &NameHashKeys,
         syms: &[LazySym<'_>],
         meta: &[GsymMeta],
         hits: &mut Vec<(usize, DemandKind)>,
     ) {
-        scan_summary::<PLUGIN>(syms, meta, &self.interest, hits);
+        preparation::summary::scan::<PLUGIN>(
+            name_hash_keys,
+            syms,
+            meta,
+            &self.interest.names,
+            &self.interest.renames,
+            hits,
+        );
     }
     pub fn absorb(&mut self, hits: impl Iterator<Item = Vec<(usize, DemandKind)>>, live: &[bool], rescan: bool) {
         self.merge(hits);
@@ -738,9 +746,23 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                         }
                         ExtractionView::Summary { syms, meta, .. } => {
                             if plugin {
-                                scan_summary::<true>(syms, meta, interest, &mut hits);
+                                preparation::summary::scan::<true>(
+                                    self.name_hash_keys,
+                                    syms,
+                                    meta,
+                                    &interest.names,
+                                    &interest.renames,
+                                    &mut hits,
+                                );
                             } else {
-                                scan_summary::<false>(syms, meta, interest, &mut hits);
+                                preparation::summary::scan::<false>(
+                                    self.name_hash_keys,
+                                    syms,
+                                    meta,
+                                    &interest.names,
+                                    &interest.renames,
+                                    &mut hits,
+                                );
                             }
                         }
                         ExtractionView::Dso(_) => {}
@@ -949,36 +971,6 @@ fn scan_object(
         };
         if let Some(slot) = interest.names.find(confirm, len) {
             note(index, slot);
-        }
-    }
-}
-fn scan_summary<const PLUGIN: bool>(
-    syms: &[LazySym<'_>],
-    meta: &[GsymMeta],
-    interest: &Interest,
-    hits: &mut Vec<(usize, DemandKind)>,
-) {
-    let mixed = PLUGIN && meta.first().is_some_and(|m| m.flags & GsymMeta::NATIVE_PLUGIN_SUMMARY != 0);
-    for (meta, symbol) in meta.iter().zip(syms) {
-        let (confirm, len) =
-            if !interest.renames.is_empty() && matches!(symbol, LazySym::StrongUndef(_) | LazySym::WeakUndef(_)) {
-                interest.renames.get(&(meta.c, meta.len as usize)).copied().unwrap_or((meta.c, meta.len as usize))
-            } else {
-                (meta.c, meta.len as usize)
-            };
-        if !interest.names.may_contain(confirm) {
-            continue;
-        }
-        let Some(kind) = bald_resolve_extract_types::demand::summary_kind::<PLUGIN>(
-            symbol,
-            meta.flags,
-            mixed,
-            interest.names.track_weak,
-        ) else {
-            continue;
-        };
-        if let Some(slot) = interest.names.find(confirm, len) {
-            hits.push((slot, kind));
         }
     }
 }

@@ -30,6 +30,7 @@ pub struct Lto<'ctx, 'link> {
     generated_data: rustc_hash::FxHashSet<usize>,
     locally_imported_definitions: rustc_hash::FxHashSet<Vec<u8>>,
     visible: std::collections::BTreeSet<String>,
+    optional: crate::optional::Includes,
     comdats: bald_pe_lto_selection::Selection,
     session: Option<Session>,
     inputs: FxHashMap<Key, Input<'link>>,
@@ -202,6 +203,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
             generated_data: Default::default(),
             locally_imported_definitions: Default::default(),
             visible: Default::default(),
+            optional: Default::default(),
             comdats: bald_pe_lto_selection::Selection { mingw, force_multiple, duplicate_weak, ..Default::default() },
             session: None,
             inputs: FxHashMap::default(),
@@ -472,6 +474,7 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
                 })
             })
             .collect();
+        self.optional.activate(roots.optional, &ir_definitions, &mut self.visible)?;
         for object in objects {
             for symbol in &object.symbols {
                 if symbol.section_number == 0
@@ -645,6 +648,9 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
         }
         if !self.comdats.directives.is_empty() {
             generated.push(summary_object(machine, &self.comdats.directives, &[])?);
+        }
+        if let Some(includes) = self.optional.object(machine)? {
+            generated.push(includes);
         }
         ensure!(generated.iter().all(|object| coff::is_coff(object)), "libLTO did not produce a supported COFF object");
         Ok(Some(

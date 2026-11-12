@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-origin = { path = "../bald-input-origin" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

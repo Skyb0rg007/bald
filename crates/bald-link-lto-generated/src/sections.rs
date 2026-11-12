@@ -4,7 +4,7 @@ use bald_link_lto_plugin::PluginSetup;
 use bald_lto_resolution::{ClaimedFile, NativeSymbols};
 use rustc_hash::FxHashSet;
 
-pub(super) fn apply<'link>(
+pub fn apply<'link>(
     plugins: &mut [PluginSetup<'link>],
     native: &NativeSymbols<'_>,
     claimed: &[ClaimedFile<'_>],

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 pub type ParsedCoff<'a> = Arc<coff::CoffObject<'a>>;
 pub mod lto;
+mod optional;
 pub mod roots;
 
 /// The bitcode in a fat LTO object's `.llvm.lto` section, as LLVM's

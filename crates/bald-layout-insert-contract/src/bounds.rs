@@ -64,7 +64,10 @@ pub fn evaluate(
     // is resolved once, with no temporary event allocation or repeated scans.
     for &id in order {
         let output = &outputs[id];
-        if output.flags & SHF_ALLOC == 0 || output.size == 0 || output.flags & SHF_TLS != 0 && output.is_nobits() {
+        if output.flags & SHF_ALLOC == 0
+            || !contributes_cursor(script, output)
+            || output.flags & SHF_TLS != 0 && output.is_nobits()
+        {
             continue;
         }
         let key = output
@@ -160,7 +163,10 @@ pub fn replay_assignments(
         if arch == Arch::S390x && output.name.as_ref() == b".bss" {
             bss_alignment = bss_alignment.max(output.align);
         }
-        if output.flags & SHF_ALLOC == 0 || output.size == 0 || output.is_nobits() && output.flags & SHF_TLS != 0 {
+        if output.flags & SHF_ALLOC == 0
+            || !contributes_cursor(script, output)
+            || output.is_nobits() && output.flags & SHF_TLS != 0
+        {
             continue;
         }
         let key = output
@@ -250,4 +256,10 @@ fn output_key(output: &OutputSection, arch: Arch) -> u32 {
     );
     // Orphans share their host's output phase, in physical encounter order.
     u32::from(rank) * 4 + 1
+}
+
+// Kept zero-sized inputs still align dot. Removed GNU labels only acquire
+// an address and must not advance the default assignments' logical cursor.
+fn contributes_cursor(script: &Sections, output: &OutputSection) -> bool {
+    output.size != 0 || output.inputs.any() && !crate::empty_label(Some(script), output)
 }

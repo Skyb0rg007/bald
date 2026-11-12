@@ -64,3 +64,36 @@ fn default_ir_definition_satisfies_a_plain_ir_reference() {
     let files = [file(0, "f@@V2", LDPK_DEF), file(1, "f", bald_lto_abi::LDPK_UNDEF)];
     assert!(strong_references(&files, false).1.is_empty());
 }
+
+#[test]
+fn gnu_common_references_the_same_plugin_default_version_definition() {
+    for reverse in [false, true] {
+        for visibility in [0, 2] {
+            let mut common = file(0, "f", bald_lto_abi::LDPK_COMMON);
+            common.symbols[0].visibility = visibility;
+            let mut files = [common, file(1, "f@@V2", LDPK_DEF)];
+            if reverse {
+                files.swap(0, 1);
+            }
+            let resolutions = build_resolutions(&files, &NativeSymbols::default(), options()).unwrap();
+            let common = files.iter().position(|file| file.symbols[0].kind == bald_lto_abi::LDPK_COMMON).unwrap();
+            assert_eq!(resolutions.values[common].1, [bald_lto_abi::LDPR_RESOLVED_IR]);
+        }
+    }
+}
+
+#[test]
+fn common_default_alias_resolution_preserves_plugin_and_personality_boundaries() {
+    for (name, lld, other_plugin, expected) in [
+        ("f", false, false, LDPR_PREEMPTED_IR),
+        ("f@@V2", true, false, LDPR_PREEMPTED_IR),
+        ("f@@V2", false, true, LDPR_PREEMPTED_REG),
+    ] {
+        let mut files = [file(0, "f", bald_lto_abi::LDPK_COMMON), file(1, name, LDPK_DEF)];
+        files[1].plugin = usize::from(other_plugin);
+        let mut settings = options();
+        settings.lld = lld;
+        let resolutions = build_resolutions(&files, &NativeSymbols::default(), settings).unwrap();
+        assert_eq!(resolutions.values[0].1, [expected]);
+    }
+}

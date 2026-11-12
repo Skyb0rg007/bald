@@ -1,9 +1,10 @@
 //! Sparse GNU symbol history across the post-plugin library reload.
 use bald_dynamic::SharedObject;
+use bald_elf_types::STB_WEAK;
 use bald_input_types::RawInput;
 use bald_lto_abi::{CommonBinding, CommonProvider, IrFacts, LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
-use bald_lto_resolution::{ClaimedFile, NativeSymbols};
-use rustc_hash::FxHashSet;
+use bald_lto_resolution::{ClaimedFile, NativeSymbols, Winner, lookup_name};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub fn record_shared<'a>(native: &mut NativeSymbols<'a>, dso: &SharedObject<'a>) {
     native.dynamic.extend(dso.defs.iter().map(|(&name, symbol)| {
@@ -12,6 +13,142 @@ pub fn record_shared<'a>(native: &mut NativeSymbols<'a>, dso: &SharedObject<'a>)
         }
         name
     }));
+}
+
+/// COMMON can reopen an earlier discarded library only after replacing an
+/// original IR weak definition. Preserve that exceptional read before the
+/// ordinary earlier-library barrier removes its definitions.
+pub fn reopen_commons<'link: 'names, 'names>(
+    inputs: &mut [RawInput<'link>],
+    positions: &[usize],
+    claimed: &[ClaimedFile<'_>],
+    native: &mut NativeSymbols<'names>,
+) {
+    if !inputs.iter().any(|input| matches!(input, RawInput::Dso(dso) if dso.as_needed)) {
+        return;
+    }
+    let mut weak = FxHashMap::default();
+    for file in claimed.iter().filter(|file| !file.probed && !file.excluded) {
+        for symbol in &file.symbols {
+            if symbol.kind == LDPK_WEAKDEF && symbol.visibility == 0 && !symbol.has_comdat {
+                let position = weak.entry(lookup_name(&symbol.name, false)).or_insert(file.position.index);
+                *position = (*position).min(file.position.index);
+            }
+        }
+    }
+    if weak.is_empty() {
+        return;
+    }
+    let mut upgraded = FxHashSet::default();
+    for file in claimed.iter().filter(|file| !file.probed && !file.excluded) {
+        for symbol in &file.symbols {
+            let name = lookup_name(&symbol.name, false);
+            if symbol.kind == LDPK_COMMON
+                && symbol.visibility == 0
+                && !symbol.has_comdat
+                && weak.get(name).is_some_and(|&position| position < file.position.index)
+                && !native.defines(name, false)
+            {
+                upgraded.insert(name.to_vec());
+            }
+        }
+    }
+    if native.common_definitions().any(|name| weak.contains_key(name)) {
+        for (index, input) in inputs.iter().enumerate() {
+            let RawInput::Object(object) = input else { continue };
+            for symbol in &object.symbols[object.first_global..] {
+                let name = lookup_name(object.sym_name(symbol), false);
+                if symbol.is_common()
+                    && symbol.st_other & 3 == 0
+                    && weak.get(name).is_some_and(|&position| position < positions[index])
+                    && !native.defines(name, false)
+                {
+                    upgraded.insert(name.to_vec());
+                }
+            }
+        }
+    }
+    // A strong original IR definition settles the name before any reload.
+    for symbol in claimed.iter().filter(|file| !file.probed).flat_map(|file| &file.symbols) {
+        if symbol.kind == LDPK_DEF || symbol.visibility != 0 {
+            upgraded.remove(lookup_name(&symbol.name, false));
+        }
+    }
+    if upgraded.is_empty() {
+        return;
+    }
+    for (index, input) in inputs.iter_mut().enumerate() {
+        let RawInput::Dso(dso) = input else { continue };
+        if !dso.as_needed {
+            continue;
+        }
+        let names: Vec<_> = upgraded
+            .iter()
+            .filter(|name| {
+                positions[index] < weak[name.as_slice()]
+                    && !native.local_references.contains(name.as_slice())
+                    && dso.definition(name).is_some_and(|symbol| dso.displaces_common(symbol))
+            })
+            .cloned()
+            .collect();
+        if !names.is_empty() {
+            dso.as_needed = false;
+            record_shared(native, dso);
+            for name in names {
+                upgraded.remove(&name);
+                native
+                    .common_bindings
+                    .push(CommonBinding { name, provider: CommonProvider::Dynamic { library: dso.name.clone() } });
+            }
+        }
+    }
+}
+
+/// Reloaded DSOs can acquire demand from later regular objects even when a
+/// later regular definition already supplies the name. Weak undefineds and
+/// definitions read before the DSO do not create that demand.
+fn retain_native(inputs: &mut [RawInput<'_>], positions: &[usize], first: usize, native: &NativeSymbols<'_>) {
+    if native.references.is_empty()
+        || !inputs
+            .iter()
+            .enumerate()
+            .any(|(i, input)| positions[i] > first && matches!(input, RawInput::Dso(dso) if dso.as_needed))
+    {
+        return;
+    }
+    let mut names = FxHashMap::default();
+    for (index, input) in inputs.iter().enumerate() {
+        let RawInput::Object(object) = input else { continue };
+        for symbol in &object.symbols[object.first_global..] {
+            let name = lookup_name(object.sym_name(symbol), false);
+            if symbol.st_other & 3 != 0 || !native.references.contains(name) || !native.defines(name, false) {
+                continue;
+            }
+            let row = names.entry(name.to_vec()).or_insert((usize::MAX, 0));
+            if symbol.is_undef() {
+                if symbol.binding() != STB_WEAK {
+                    row.1 = row.1.max(positions[index]);
+                }
+            } else if !symbol.is_common() {
+                row.0 = row.0.min(positions[index]);
+            }
+        }
+    }
+    for (index, input) in inputs.iter_mut().enumerate() {
+        let RawInput::Dso(dso) = input else { continue };
+        let position = positions[index];
+        if dso.as_needed
+            && position > first
+            && names.iter().any(|(name, &(definition, reference))| {
+                definition != usize::MAX
+                    && definition > position
+                    && reference > position
+                    && dso.definition(name).is_some()
+            })
+        {
+            dso.as_needed = false;
+        }
+    }
 }
 
 /// Called only for GNU LTO, after original binding and visibility decisions.
@@ -23,6 +160,19 @@ pub fn preserve<'link: 'names, 'names>(
     native: &mut NativeSymbols<'names>,
     facts: &mut Option<Box<IrFacts>>,
 ) {
+    preserve_with_roots(inputs, positions, claimed, references, std::iter::empty(), native, facts);
+}
+
+/// Command roots remain regular demand when their IR COMMON is eliminated.
+pub fn preserve_with_roots<'link: 'names, 'names, 'roots>(
+    inputs: &mut [RawInput<'link>],
+    positions: &[usize],
+    claimed: &[ClaimedFile<'_>],
+    references: &[&[u8]],
+    forced: impl IntoIterator<Item = &'roots [u8]>,
+    native: &mut NativeSymbols<'names>,
+    facts: &mut Option<Box<IrFacts>>,
+) {
     // Weak IR definitions already satisfied native references on the first
     // scan. Codegen must not turn those uses into new strong archive demand.
     for symbol in claimed.iter().filter(|file| !file.probed).flat_map(|file| &file.symbols) {
@@ -31,9 +181,41 @@ pub fn preserve<'link: 'names, 'names>(
         }
     }
     let first = claimed.iter().filter(|file| !file.probed).map(|file| file.position.index).min().unwrap_or(usize::MAX);
+    for name in forced {
+        if native.defines(name, false)
+            || native.local_references.contains(name)
+            || !claimed.iter().filter(|file| !file.probed && !file.excluded).any(|file| {
+                file.symbols.iter().any(|symbol| {
+                    symbol.kind == LDPK_COMMON && symbol.visibility == 0 && lookup_name(&symbol.name, false) == name
+                })
+            })
+        {
+            continue;
+        }
+        for (index, input) in inputs.iter_mut().enumerate() {
+            let RawInput::Dso(dso) = input else { continue };
+            if positions[index] <= first
+                || !dso.definition(name).is_some_and(|symbol| !symbol.weak && dso.displaces_common(symbol))
+            {
+                continue;
+            }
+            dso.as_needed = false;
+            record_shared(native, dso);
+            if let Some((&name, _)) = dso.defs.get_key_value(name) {
+                native.common_winners.insert(name, Winner::Dynamic);
+            }
+            native.common_bindings.retain(|binding| binding.name != name);
+            native.common_bindings.push(CommonBinding {
+                name: name.to_vec(),
+                provider: CommonProvider::Dynamic { library: dso.name.clone() },
+            });
+            break;
+        }
+    }
     if !inputs.iter().enumerate().any(|(index, input)| positions[index] > first && matches!(input, RawInput::Dso(_))) {
         return;
     }
+    retain_native(inputs, positions, first, native);
     let mut commons: FxHashSet<_> = native.common_definitions().collect();
     if !commons.is_empty() {
         for symbol in claimed.iter().flat_map(|file| &file.symbols) {
@@ -104,7 +286,12 @@ pub fn preserve<'link: 'names, 'names>(
     // DSO's DT_NEEDED is not read as a new definition during the reload.
     for (name, index) in providers {
         if duplicate.contains(&index) {
-            let RawInput::Dso(library) = &inputs[index] else { unreachable!() };
+            let RawInput::Dso(library) = &mut inputs[index] else { unreachable!() };
+            // First-read IR demand was provisional: after codegen, an actual
+            // regular reference can retain this conditional library again.
+            if library.common_checked {
+                library.as_needed = true;
+            }
             facts.get_or_insert_with(Default::default).reload_undefined.push((name.to_vec(), library.name.clone()));
         }
     }

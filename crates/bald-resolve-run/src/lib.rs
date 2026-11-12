@@ -20,6 +20,8 @@ pub struct ResolveInputs<'a, 'link> {
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub storage: &'link LinkStorage,
     pub plugin_definitions: &'a [Vec<u8>],
+    pub excluded_libraries: &'a [String],
+    pub excluded_lto: Option<&'a rustc_hash::FxHashSet<Vec<u8>>>,
     pub lazy_definitions: &'a [&'a [u8]],
     pub lazy_default_versions: &'a [&'a [u8]],
     pub files: &'a [FileRef<'link>],
@@ -304,6 +306,8 @@ pub fn resolve_finish<'link>(
     let ResolveInputs {
         storage,
         plugin_definitions,
+        excluded_libraries,
+        excluded_lto,
         files,
         discarded,
         dsos,
@@ -479,6 +483,8 @@ pub fn resolve_finish<'link>(
             bald_resolve_symver::SymverInputs {
                 storage,
                 lazy_definitions: lazy_default_versions,
+                excluded_libraries,
+                excluded_lto,
                 dsos,
                 needed,
                 duplicate_warnings: noinhibit_exec.then_some(diagnostics),

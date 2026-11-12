@@ -211,11 +211,14 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
     exports.sort_by_key(|&(_, r)| symbol_rank(r));
     let export_ranks: hashbrown::HashMap<String, _> =
         (exports.iter()).map(|(name, r)| (name.clone(), symbol_rank(*r))).collect();
-    for (name, r) in exports {
+    let emit_export = |(name, r): (String, Ref),
+                       globals: &mut Vec<(u32, Vec<u8>)>,
+                       rows: &mut Vec<(String, u8, u32)>|
+     -> Result<()> {
         let s = &objects[r.0].symbols[r.1];
         let value = *values.get(&r).context("missing export value")?;
         match s.kind {
-            0 => export_rows.push((name, 0, wrapper_ids.get(&r).copied().unwrap_or(value.try_into()?))),
+            0 => rows.push((name, 0, wrapper_ids.get(&r).copied().unwrap_or(value.try_into()?))),
             1 => {
                 let id = global_imports.len() as u32 + globals.len() as u32;
                 let mut init = Vec::new();
@@ -225,12 +228,40 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
                 ensure!(memory64 || u32::try_from(value).is_ok(), "export {name} address does not fit wasm32");
                 pointer(&mut init, value, memory64);
                 globals.push((u32::from(pointer_type), init));
-                export_rows.push((name, 3, id));
+                rows.push((name, 3, id));
             }
-            2 => export_rows.push((name, 3, value.try_into()?)),
-            4 => export_rows.push((name, 4, value.try_into()?)),
-            5 => export_rows.push((name, 1, value.try_into()?)),
+            2 => rows.push((name, 3, value.try_into()?)),
+            4 => rows.push((name, 4, value.try_into()?)),
+            5 => rows.push((name, 1, value.try_into()?)),
             _ => bail!("unsupported export {name}"),
+        }
+        Ok(())
+    };
+    if opts.export_all && opts.shared_memory() && init_memory_id.is_some() {
+        let flag = "__wasm_init_memory_flag";
+        ensure!(
+            !export_ranks.contains_key(flag) && opts.export_memory.as_deref() != Some(flag),
+            "conflicting export name: {flag}"
+        );
+        // The flag is made by memory layout before section bounds. Both
+        // export order and the globals carrying their addresses follow it.
+        let rank = order.rank(flag);
+        let before = exports.partition_point(|(name, _)| export_ranks[name] < rank);
+        let mut exports = exports.into_iter();
+        for export in exports.by_ref().take(before) {
+            emit_export(export, &mut globals, &mut export_rows)?;
+        }
+        let id = global_imports.len() as u32 + globals.len() as u32;
+        let mut init = Vec::new();
+        pointer(&mut init, init_flag, memory64);
+        globals.push((u32::from(pointer_type), init));
+        export_rows.push((flag.into(), 3, id));
+        for export in exports {
+            emit_export(export, &mut globals, &mut export_rows)?;
+        }
+    } else {
+        for export in exports {
+            emit_export(export, &mut globals, &mut export_rows)?;
         }
     }
     let synthetic_export = |rows: &mut Vec<(String, u8, u32)>, name: &str, kind, index| -> Result<()> {
@@ -254,13 +285,6 @@ pub fn emit(input: Input<'_, '_>) -> Result<(usize, u8)> {
     }
     if let Some(id) = init_memory_id.filter(|_| opts.export_all) {
         synthetic_export(&mut export_rows, "__wasm_init_memory", 0, id)?;
-        if opts.shared_memory() {
-            let id = global_imports.len() as u32 + globals.len() as u32;
-            let mut init = Vec::new();
-            pointer(&mut init, init_flag, memory64);
-            globals.push((u32::from(pointer_type), init));
-            synthetic_export(&mut export_rows, "__wasm_init_memory_flag", 3, id)?;
-        }
     }
     // As in wasm-ld, output exports its constructors only when asked: as
     // the entry (a shared library's default), or by name. Code calling

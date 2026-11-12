@@ -64,5 +64,6 @@ pub struct Prepared<'ctx, 'a> {
     pub selection: SelectionState<'a>,
     pub queue: Vec<(usize, usize)>,
     pub opts: &'ctx bald_wasm_options::Options,
+    pub diagnostics: &'ctx bald_args_diagnostics::Diagnostics,
     pub timer: &'ctx mut bald_timing::Timer,
 }

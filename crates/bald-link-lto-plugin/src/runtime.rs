@@ -71,6 +71,7 @@ pub struct Selected<'link> {
     pub catalog: Option<DemandCatalog>,
     pub runtime: Runtime,
     pub after_plugin: FxHashSet<usize>,
+    pub initial_kept: FxHashSet<usize>,
 }
 pub fn select<'link>(
     context: &InputContext<'link>,
@@ -104,7 +105,8 @@ pub fn select<'link>(
         catalog = catalog
             .map(|catalog| catalog.initial_retention(context.storage().name_hash().keys(), raw, &selection.live));
     }
-    let kept: FxHashSet<_> = catalog.as_ref().into_iter().flat_map(|catalog| catalog.kept().iter().copied()).collect();
+    let initial_kept: FxHashSet<_> =
+        catalog.as_ref().into_iter().flat_map(|catalog| catalog.kept().iter().copied()).collect();
     if (common_rescan || !weak.is_empty())
         && let Some((first, member)) =
             raw.iter().zip(&selection.live).enumerate().find_map(|(i, (unit, live))| match unit {
@@ -160,7 +162,7 @@ pub fn select<'link>(
                             // SAFETY: metadata teardown never reads borrowed inputs.
                             RawInput::Lto(context.storage().with_arena(|arena| unsafe { arena.boxed_borrowed(copy) }))
                         }
-                        RawInput::Dso(input) if kept.contains(&index) => {
+                        RawInput::Dso(input) if initial_kept.contains(&index) => {
                             let mut copy = input.clone();
                             copy.as_needed = false;
                             RawInput::Dso(copy)
@@ -179,6 +181,7 @@ pub fn select<'link>(
                 globs,
             )?
             .unwrap();
+            bald_lto_rescan::groups::preserve_read_order(&mut selection, &mut next);
             let mut order = selection.order.clone();
             order.extend(next.order.iter().copied().filter(|member| !selection.live[*member]));
             next.order = order;
@@ -207,7 +210,8 @@ pub fn select<'link>(
         }
     }
     if !roots.ld_lld || !raw.iter().zip(&selection.live).any(|(unit, live)| *live && matches!(unit, RawInput::Lto(_))) {
-        return Ok(Some(Selected { why, selection, catalog, runtime: Runtime::default(), after_plugin }));
+        let runtime = Runtime::default();
+        return Ok(Some(Selected { why, selection, catalog, runtime, after_plugin, initial_kept }));
     }
     let (calls, library) = membership(context, raw, &selection.live, plugin);
     let mut defined_names = FxHashSet::default();
@@ -271,7 +275,8 @@ pub fn select<'link>(
         .filter(|name| calls.contains(*name) && retained.insert(*name))
         .map(Name::from)
         .collect();
-    Ok(Some(Selected { why, selection, catalog, runtime: Runtime { names: runtime, _library: library }, after_plugin }))
+    let runtime = Runtime { names: runtime, _library: library };
+    Ok(Some(Selected { why, selection, catalog, runtime, after_plugin, initial_kept }))
 }
 /// The archive members selected before the plugin runs, by retained input.
 pub struct ArchiveSelection {
@@ -288,6 +293,8 @@ pub struct ArchiveSelection {
     pub script_provided: Option<Vec<(Vec<u8>, usize)>>,
     pub script_definitions: Vec<Vec<u8>>,
     pub after_plugin: Vec<usize>,
+    /// Sparse original read frontiers, retained through GNU plugin selection.
+    pub load_at: Vec<(usize, usize)>,
 }
 /// Preserve first-read DSO demand before reconsidering dropped libraries on the plugin rescan.
 pub fn retain_shared(
@@ -315,6 +322,9 @@ pub fn retain_shared(
     let live = selection.as_ref().map(|s| s.live.clone()).unwrap_or_else(|| vec![true; raw.len()]);
     let mut scan = selection.as_mut().and_then(|s| s.catalog.take()).and_then(|c| c.fresh_scan(raw));
     let keys = storage.name_hash().keys();
+    if let Some(selection) = &selection {
+        bald_lto_rescan::groups::restore_reads(keys, raw, &libraries, &live, &selection.load_at, &mut scan);
+    }
     if !roots.wrap.is_empty() {
         let renames = bald_resolve_types::wrap_rename::build_wrap_rename(storage, roots.wrap);
         bald_resolve_extract_demand::DemandScan::with_renames(&mut scan, keys, &renames);

@@ -1,7 +1,7 @@
 //! wasm-ld lists exports in its symbol table's order: the memory, then the
 //! linker's early synthetics, every name in the order the inputs first
-//! mention it (including a legacy input's implicit table), the optional linker symbols, and
-//! the functions and data the writer makes last.
+//! mention it (including a legacy input's implicit table), the optional linker
+//! symbols, memory's initialization flag, section bounds, and writer functions.
 use bald_wasm_object::object::Object;
 use bald_wasm_options::Options;
 use hashbrown::HashMap;
@@ -71,6 +71,18 @@ mod tests {
         assert!(order.rank("__stop_aa_sec") < order.rank("go"));
         assert!(order.rank("go") < order.rank("__start_zz_sec"));
     }
+
+    #[test]
+    fn memory_flag_precedes_generated_bounds_but_not_input_definitions() {
+        let objects = [Object { symbols: vec![symbol("__stop_input", 1)], ..Object::default() }];
+        let mut order = ExportOrder::new(&Options::default(), &objects, &[true], true);
+        order.section_order(["zz_sec", "aa_sec"].into_iter());
+        let flag = order.rank("__wasm_init_memory_flag");
+        assert!(order.rank("__stop_input") < flag);
+        assert!(order.rank("__wasm_first_page_end") < flag);
+        assert!(flag < order.rank("__start_zz_sec"));
+        assert!(order.rank("__stop_aa_sec") < order.rank("__wasm_init_memory"));
+    }
 }
 
 /// Made after the inputs, when nothing refers to them first.
@@ -90,8 +102,7 @@ const OPTIONAL: [&str; 13] = [
     "__tls_base",
 ];
 /// Made by the writer, in its order.
-const WRITER: [&str; 7] = [
-    "__wasm_init_memory_flag",
+const WRITER: [&str; 6] = [
     "__wasm_apply_data_relocs",
     "__wasm_init_memory",
     "__wasm_apply_global_tls_relocs",
@@ -168,16 +179,18 @@ impl<'a> ExportOrder<'a> {
             (3, OPTIONAL.len(), 0)
         } else if let Some(i) = OPTIONAL.iter().position(|n| *n == name) {
             (3, i, 0)
+        } else if name == "__wasm_init_memory_flag" {
+            (4, 0, 0)
         } else if let Some((section, stop)) = name
             .strip_prefix("__start_")
             .map(|section| (section, 0))
             .or_else(|| name.strip_prefix("__stop_").map(|section| (section, 1)))
         {
-            (4, self.sections.get(section).copied().unwrap_or(usize::MAX), stop)
+            (5, self.sections.get(section).copied().unwrap_or(usize::MAX), stop)
         } else if let Some(i) = WRITER.iter().position(|n| *n == name) {
-            (5, i, 0)
+            (6, i, 0)
         } else {
-            (6, 0, 0)
+            (7, 0, 0)
         }
     }
 }

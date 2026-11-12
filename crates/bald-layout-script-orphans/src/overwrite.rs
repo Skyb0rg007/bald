@@ -235,6 +235,19 @@ fn plan(
             || common == Some(output.name.as_ref()))
         .then(|| section_rank(output))
     };
+    let retention = lld.then(bald_script_empty_policy::Retention::default);
+    // An inputless description with assignments can survive without being
+    // eligible as a rank-proximity anchor. It still ends the orphan gap.
+    let live_description = |entry: Entry| {
+        anchor_rank(entry).is_some()
+            || lld
+                && matches!(entry, Entry::Command(ci) if !sc.dropped(ci)
+                && sc.commands()[ci].output().is_some_and(|output| {
+                    let retention = retention.as_ref().unwrap();
+                    retention.has_statements(output) || retention.keeps(sc, ci)
+                        || by_command[ci].is_some_and(|oi| outsecs[oi].inputs.any())
+                }))
+    };
     // LLD leaves the initial image-start assignment ahead of every orphan.
     let begin = list
         .iter()
@@ -283,8 +296,7 @@ fn plan(
                     }
                 }
                 if !list[at..].iter().any(|&entry| {
-                    matches!(entry, Entry::Orphan(_))
-                        || matches!(entry, Entry::Command(_)) && anchor_rank(entry).is_some()
+                    matches!(entry, Entry::Orphan(_)) || matches!(entry, Entry::Command(_)) && live_description(entry)
                 }) {
                     at = list
                         .iter()

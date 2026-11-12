@@ -779,6 +779,7 @@ pub fn load<'link>(
                 &objects,
                 bald_pe_driver_lto::roots::Roots {
                     entry: &entry,
+                    optional: &extraction_cache.optional_roots,
                     exports: &explicit_exports,
                     export_all: pe_args.export_all_symbols,
                     auto_export: dll

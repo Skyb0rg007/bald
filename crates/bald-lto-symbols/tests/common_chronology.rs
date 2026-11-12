@@ -144,3 +144,44 @@ fn group_rescan_common_uses_its_load_rank_after_a_weak_dso() {
     assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Ir(0, 0)));
     assert!(matches!(&native.common_bindings[0].provider, CommonProvider::Dynamic { .. }));
 }
+
+#[test]
+fn direct_ir_common_keeps_storage_after_an_earlier_weak_dso() {
+    let storage = LinkStorage::new();
+    let data = image(true);
+    for referenced in [false, true] {
+        let dso = SharedObject::parse(&storage, "weak.so".into(), "weak.so", &data, false).unwrap();
+        let inputs = [RawInput::Dso(Box::new(dso))];
+        let claimed = [claim(LDPK_COMMON, 2)];
+        let mut native = NativeSymbols::default();
+        native.dynamic.insert(b"f");
+        if referenced {
+            native.references.insert(b"f");
+        }
+        prepare_commons(&claimed, &mut native);
+        preserve_definitions(&inputs, &[1], &claimed, &mut native);
+        assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Ir(0, 0)));
+        let [binding] = native.common_bindings.as_slice() else { panic!("one collision fact") };
+        assert!(matches!(binding.provider, CommonProvider::Common));
+    }
+}
+
+#[test]
+fn direct_ir_common_ignores_weak_dso_before_a_later_strong_provider() {
+    let storage = LinkStorage::new();
+    let weak = image(true);
+    let strong = image(false);
+    for (ir, weak_at, conditional) in [(0, 1, false), (2, 1, false), (0, 1, true), (2, 1, true)] {
+        let weak = SharedObject::parse(&storage, "weak.so".into(), "weak.so", &weak, conditional).unwrap();
+        let strong = SharedObject::parse(&storage, "strong.so".into(), "strong.so", &strong, false).unwrap();
+        let inputs = [RawInput::Dso(Box::new(weak)), RawInput::Dso(Box::new(strong))];
+        let claimed = [claim(LDPK_COMMON, ir)];
+        let mut native = NativeSymbols::default();
+        native.dynamic.insert(b"f");
+        prepare_commons(&claimed, &mut native);
+        preserve_definitions(&inputs, &[weak_at, 3], &claimed, &mut native);
+        assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Dynamic));
+        let [binding] = native.common_bindings.as_slice() else { panic!("one collision fact") };
+        assert!(matches!(&binding.provider, CommonProvider::Dynamic { library } if library == "strong.so"));
+    }
+}

@@ -2,6 +2,7 @@ pub mod deferred;
 pub mod index_order;
 pub mod pending_fat;
 pub mod preemption;
+pub mod sections;
 use anyhow::{Context, Result};
 use bald_args_common::{Input, InputKind};
 use bald_input::expand_inputs;
@@ -181,17 +182,35 @@ pub fn lazy_version_definitions<'link>(raw: &[RawInput<'link>], enabled: bool) -
     if !enabled {
         return Vec::new();
     }
-    raw.iter()
+    // Preserve a native default's spelling before LTO suppresses its body.
+    // LLD's merged symbol keeps that spelling when an IR definition wins.
+    let defaults = raw
+        .iter()
         .filter_map(|unit| match unit {
-            RawInput::Lto(unit) if unit.lazy => unit.syms,
-            RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) | RawInput::Lto(_) => None,
+            RawInput::Object(object) if object.versioned_globals => Some(*object),
+            _ => None,
         })
-        .flatten()
-        .filter_map(|symbol| match symbol {
-            bald_input_types::LazySym::Def(name)
-            | bald_input_types::LazySym::StrongDef(name)
-            | bald_input_types::LazySym::Common(name) => Some(*name),
-            bald_input_types::LazySym::StrongUndef(_) | bald_input_types::LazySym::WeakUndef(_) => None,
-        })
+        .flat_map(|object| {
+            (object.first_global..object.symbols.len()).filter_map(move |index| {
+                let symbol = &object.symbols[index];
+                let name = object.global_name(index);
+                (symbol.st_shndx != bald_elf_types::SHN_UNDEF && name.windows(2).any(|p| p == b"@@")).then_some(name)
+            })
+        });
+    defaults
+        .chain(
+            raw.iter()
+                .filter_map(|unit| match unit {
+                    RawInput::Lto(unit) if unit.lazy => unit.syms,
+                    RawInput::Object(_) | RawInput::Member(_) | RawInput::Dso(_) | RawInput::Lto(_) => None,
+                })
+                .flatten()
+                .filter_map(|symbol| match symbol {
+                    bald_input_types::LazySym::Def(name)
+                    | bald_input_types::LazySym::StrongDef(name)
+                    | bald_input_types::LazySym::Common(name) => Some(*name),
+                    bald_input_types::LazySym::StrongUndef(_) | bald_input_types::LazySym::WeakUndef(_) => None,
+                }),
+        )
         .collect()
 }

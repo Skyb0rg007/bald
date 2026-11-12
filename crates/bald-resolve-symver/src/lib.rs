@@ -20,6 +20,8 @@ const STV_HIDDEN: u8 = 2;
 
 pub struct SymverInputs<'a, 'link> {
     pub storage: &'link bald_input_storage::LinkStorage,
+    pub excluded_libraries: &'a [String],
+    pub excluded_lto: Option<&'a FxHashSet<Vec<u8>>>,
     pub lazy_definitions: &'a [&'a [u8]],
     pub files: &'a [FileRef<'link>],
     pub dsos: &'a [bald_dynamic::SharedObject<'link>],
@@ -56,6 +58,8 @@ pub fn fold_versions<'link>(
     let SymverInputs {
         storage,
         lazy_definitions,
+        excluded_libraries,
+        excluded_lto,
         files,
         dsos,
         needed,
@@ -512,13 +516,33 @@ pub fn fold_versions<'link>(
             continue;
         }
         let folds = if lld_duplicates {
-            match version_script.and_then(|script| match script.classify(base) {
-                Some(bald_version_script::ExportVersion::Node(node)) => script.nodes[node].name(),
-                _ => None,
-            }) {
-                Some(bound) => bound == version,
-                None => same_symbol(global.def, def),
-            }
+            // LLD combines only Defined symbols with a non-default version.
+            // COMMON is a distinct allocation, and excluded archive winners
+            // receive the local version before version-script matching.
+            let defined =
+                matches!(global.def, Definition::Section(_) | Definition::Absolute { .. } | Definition::LinkerDefined)
+                    && matches!(def, Definition::Section(_) | Definition::Absolute { .. } | Definition::LinkerDefined);
+            let excluded = excluded_lto.is_some_and(|names| names.contains(base))
+                || match global.def {
+                    Definition::Section(symbol) => {
+                        let file = files[symbol.file.index()];
+                        bald_input_origin::archive_member_is_excluded(
+                            file.name,
+                            file.origin.archive_name_len(),
+                            excluded_libraries,
+                            true,
+                        )
+                    }
+                    _ => false,
+                };
+            defined
+                && match version_script.filter(|_| !excluded).and_then(|script| match script.classify(base) {
+                    Some(bald_version_script::ExportVersion::Node(node)) => script.nodes[node].name(),
+                    _ => None,
+                }) {
+                    Some(bound) => bound == version,
+                    None => same_symbol(global.def, def),
+                }
         } else {
             !explicit_names.contains(base) && same_symbol(global.def, def)
         };

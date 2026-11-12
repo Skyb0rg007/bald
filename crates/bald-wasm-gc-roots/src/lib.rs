@@ -454,6 +454,7 @@ pub fn prepare<'ctx, 'a>(input: LiveInputs<'ctx, 'a>) -> Result<Prepared<'ctx, '
         },
         queue,
         opts,
+        diagnostics,
         timer,
     })
 }

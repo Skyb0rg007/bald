@@ -204,6 +204,24 @@ fn pending_dso_preserves_ir_visibility_without_forcing_regular_definitions() {
 }
 
 #[test]
+fn unneeded_section_provider_does_not_publish_an_ir_weak_definition_as_dynamic() {
+    let storage = LinkStorage::new();
+    let image = section_image(b"VER");
+    for conditional in [false, true] {
+        let dso = SharedObject::parse(&storage, "lib.so".into(), "lib.so", &image, conditional).unwrap();
+        let inputs = [RawInput::Dso(Box::new(dso))];
+        let claims = [claim(LDPK_WEAKDEF)];
+        let mut native = NativeSymbols::default();
+        if !conditional {
+            native.dynamic.insert(b"f");
+        }
+        preserve_definitions(&inputs, &[1], &claims, &mut native);
+        assert_eq!(native.dynamic.contains(b"f".as_slice()), !conditional);
+        assert!(native.references.is_empty());
+    }
+}
+
+#[test]
 fn first_ir_insertion_keeps_libraries_eligible_for_later_ir_references() {
     let storage = LinkStorage::new();
     let plain = image(false);

@@ -169,6 +169,7 @@ pub fn run_lto<'link>(
         let mut auto_hidden: FxHashMap<&[u8], bool> = FxHashMap::default();
         let objects = {
             let mut native = std::collections::BTreeSet::new();
+            let mut commons = std::collections::BTreeSet::new();
             for object in &state.objects {
                 for (index, symbol) in object.symbols.iter().enumerate() {
                     if !object.is_lto_weak_loser(index)
@@ -176,13 +177,17 @@ pub fn run_lto<'link>(
                         && symbol.is_ext()
                         && (!symbol.is_undef() || symbol.is_common())
                     {
-                        native.insert(std::str::from_utf8(object.sym_name(symbol))?.to_owned());
+                        // A tentative definition needs an external IR body but
+                        // cannot prevail over it, even when that body is weak.
+                        let definitions = if symbol.is_common() { &mut commons } else { &mut native };
+                        definitions.insert(std::str::from_utf8(object.sym_name(symbol))?.to_owned());
                     }
                 }
             }
             let preserve = lto_preserve_set(state, request, roots, &lto)?;
-            let visible =
+            let mut visible =
                 preserve.iter().map(|name| Ok(std::str::from_utf8(name)?.to_owned())).collect::<Result<Vec<_>>>()?;
+            visible.extend(commons);
             let visible_names: FxHashSet<_> = visible.iter().map(String::as_bytes).collect();
             let mut interposable = Vec::new();
             for module in &state.bitcode {
@@ -213,9 +218,8 @@ pub fn run_lto<'link>(
                     true,
                 )?,
                 // Keep native definitions external for final arbitration.
-                None => compilation.compile_liblto(
-                    &preserve.iter().chain(native.iter().map(|name| name.as_bytes())).collect::<Vec<_>>(),
-                )?,
+                None => compilation
+                    .compile_liblto(&visible.iter().chain(&native).map(|name| name.as_bytes()).collect::<Vec<_>>())?,
             }
         };
         // --thinlto-index-only writes the index files and links nothing.

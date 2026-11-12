@@ -263,6 +263,9 @@ impl<'a> NativeSymbols<'a> {
         }
         let rank = if unique { RANK_WEAK } else { rank };
         let mut incoming = NativeDefinition { rank, file, position, unique, local };
+        if !self.lld && rank == RANK_COMMON && self.dynamic_commons.contains(name) {
+            self.common_history.entry(name).or_default();
+        }
         if let Some(history) = self.common_history.get_mut(name) {
             history.push(incoming);
         }
@@ -468,11 +471,8 @@ fn settle(
         {
             Winner::Dynamic
         } else if claimed[claim].probed {
-            if native.nonprevailing_probes.as_ref().is_none_or(|files| !files.contains(&claimed[claim].handle)) {
-                continue;
-            }
-            // LLVM keeps probe constructors independently of optional definitions.
-            Winner::Native
+            // Inspection does not publish a regular definition for other IR references.
+            continue;
         } else {
             Winner::Ir(claim, index)
         };
@@ -720,6 +720,15 @@ fn resolve_one(
                 }
             }
             Some(Winner::Ir(owner, _)) if claimed[owner].plugin != claimed[claim].plugin => LDPR_PREEMPTED_REG,
+            Some(Winner::Ir(owner, index))
+                if !options.lld
+                    && symbol.kind == LDPK_COMMON
+                    && claimed[owner].symbols[index].name.as_slice() != name
+                    && claimed[owner].symbols[index].name.windows(2).any(|pair| pair == b"@@") =>
+            {
+                LDPR_RESOLVED_IR
+            }
+            None if claimed[claim].probed && (!legacy_probe || native.dynamic.contains(lookup)) => LDPR_PREEMPTED_REG,
             None if legacy_probe => LDPR_UNDEF,
             _ => LDPR_PREEMPTED_IR,
         },
@@ -732,7 +741,7 @@ fn resolve_one(
 pub type References<'a> = (Vec<&'a [u8]>, Vec<&'a [u8]>, Option<Box<IrFacts>>);
 pub fn strong_references<'a>(claimed: &'a [ClaimedFile<'_>], lld: bool) -> References<'a> {
     let mut original = lld.then(Box::<IrFacts>::default);
-    let symbols = || claimed.iter().flat_map(|file| &file.symbols);
+    let symbols = || claimed.iter().filter(|file| lld || !file.probed).flat_map(|file| &file.symbols);
     let defined: FxHashSet<&[u8]> = (symbols())
         .inspect(|symbol| {
             if let Some(original) = &mut original {

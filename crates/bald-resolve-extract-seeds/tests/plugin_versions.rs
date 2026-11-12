@@ -505,7 +505,7 @@ fn native_weak_referrers_replace_only_prior_ir_demand_before_the_library_read() 
                     let scan = cache.as_mut().unwrap();
                     scan.plugin_rescan(keys, 1..2, &["hook".into()], 5);
                     let mut generated = Vec::new();
-                    scan.note_summary::<true>(&strong, &metadata, &mut generated);
+                    scan.note_summary::<true>(keys, &strong, &metadata, &mut generated);
                     scan.absorb(
                         [Vec::new(), generated, Vec::new(), Vec::new(), Vec::new()].into_iter(),
                         &[true; 5],
@@ -722,5 +722,37 @@ fn ir_provider_settles_dependency_only_demand_after_native_weak_replacement() {
         assert_eq!(as_needed_libraries_demanded(keys, &files, &[2], &[true; 5], &mut scan), [false]);
         assert!(scan.as_mut().unwrap().retain_ir_dependencies());
         assert_eq!(as_needed_libraries_demanded(keys, &files, &[2], &[true; 5], &mut scan), [!ir_provider]);
+    }
+}
+
+#[test]
+fn ir_default_version_definitions_answer_plain_demand_before_a_library() {
+    for default in [false, true] {
+        for weak in [false, true] {
+            let storage = LinkStorage::new();
+            let keys = storage.name_hash().keys();
+            let image = library_image(None);
+            let library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
+            let name = if default { b"hook@@V".as_slice() } else { b"hook@V".as_slice() };
+            let reference = [LazySym::StrongUndef(b"hook")];
+            let definition = [if weak { LazySym::Def(name) } else { LazySym::StrongDef(name) }];
+            let reference_meta = [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
+            let definition_meta = [GsymMeta {
+                len: name.len() as u32,
+                flags: if default { GsymMeta::DEFAULT_VERSION } else { 0 },
+                h: name_hash(name),
+                c: name_confirm(keys, name),
+            }];
+            let files = [
+                Input { library: None, symbols: &reference, metadata: &reference_meta, plugin: false, lazy: false },
+                Input { library: None, symbols: &definition, metadata: &definition_meta, plugin: true, lazy: false },
+                Input { library: Some(&library), symbols: &[], metadata: &[], plugin: false, lazy: false },
+            ];
+            let mut cache = None;
+            assert_eq!(as_needed_libraries_demanded(keys, &files, &[2], &[true; 3], &mut cache), [!default]);
+            let mut hits = Vec::new();
+            cache.as_ref().unwrap().note_summary::<true>(keys, &definition, &definition_meta, &mut hits);
+            assert_eq!(hits.len(), usize::from(default), "the cached seed scan uses the same alias facts");
+        }
     }
 }

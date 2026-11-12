@@ -482,18 +482,18 @@ fn appended_group_catalog_preserves_seed_slots_and_compiler_reference_positions(
     let mut main = None;
     assert!(as_needed_libraries_demanded_at_read(keys, &inputs, 2, &live, &mut main));
     let mut original = Vec::new();
-    main.as_ref().unwrap().note_summary::<false>(&symbols, &metadata, &mut original);
+    main.as_ref().unwrap().note_summary::<false>(keys, &symbols, &metadata, &mut original);
     assert_eq!(original.len(), 1);
     let mut prior_snapshot = main.clone();
     inputs[1].visible = true;
     let mut group = DemandScan::for_group_libraries(keys, &inputs, &live, &mut main);
     let mut extended = Vec::new();
-    main.as_ref().unwrap().note_summary::<false>(&symbols, &metadata, &mut extended);
+    main.as_ref().unwrap().note_summary::<false>(keys, &symbols, &metadata, &mut extended);
     assert_eq!(extended.len(), 2);
     assert_eq!(original[0].0, extended[0].0);
     assert_ne!(extended[0].0, extended[1].0);
     let mut prior_hits = Vec::new();
-    prior_snapshot.as_ref().unwrap().note_summary::<false>(&symbols, &metadata, &mut prior_hits);
+    prior_snapshot.as_ref().unwrap().note_summary::<false>(keys, &symbols, &metadata, &mut prior_hits);
     assert_eq!(prior_hits.len(), 1, "extending a cloned catalog must not insert names into the original");
     assert_eq!(prior_hits[0].0, original[0].0);
     assert!(as_needed_libraries_demanded_at_read(keys, &inputs, 2, &live, &mut prior_snapshot));
@@ -539,7 +539,7 @@ fn transferred_catalog_remaps_regular_holes_and_discards_query_state() {
     snapshot = snapshot.after_loads(&[(0, 3)]);
     snapshot.plugin_rescan(keys, 0..1, &["value".into()], 3);
     let mut original_hits = Vec::new();
-    snapshot.note_summary::<false>(&reference, &metadata, &mut original_hits);
+    snapshot.note_summary::<false>(keys, &reference, &metadata, &mut original_hits);
     for (case, symbols, present) in [
         ("strong", &reference[..], true),
         ("absent", &reference[..], false),
@@ -555,7 +555,7 @@ fn transferred_catalog_remaps_regular_holes_and_discards_query_state() {
         assert_eq!(as_needed_libraries_demanded(keys, &inputs, &[1, 2], &live, &mut transferred), fresh, "{case}");
         assert_eq!(fresh[0], present && case != "weak", "{case}: reference oracle");
         let mut hits = Vec::new();
-        transferred.as_ref().unwrap().note_summary::<false>(&reference, &metadata, &mut hits);
+        transferred.as_ref().unwrap().note_summary::<false>(keys, &reference, &metadata, &mut hits);
         assert_eq!(
             hits.iter().map(|hit| hit.0).collect::<Vec<_>>(),
             original_hits.iter().map(|hit| hit.0).collect::<Vec<_>>(),

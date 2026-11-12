@@ -254,7 +254,9 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         .map(|section| &outsecs[*section])
         .filter(|s| {
             s.flags & SHF_ALLOC != 0
-                && s.size != 0
+                // LLD retains input-backed empty outputs, including a marker
+                // in a new LOAD after BSS. Its address is the image cursor.
+                && (s.size != 0 || lld && s.script_index().is_some() && s.inputs.any())
                 && !(s.flags & SHF_TLS != 0 && s.is_nobits())
                 && (lld || s.rank != 99)
                 && !(!lld && script.is_some_and(|script| script.default_precedes) && s.script_index().is_some())

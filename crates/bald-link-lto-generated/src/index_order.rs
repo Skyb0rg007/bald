@@ -96,12 +96,11 @@ fn restore_deferred(loaded: &mut [usize], extracted: &[usize], deferred: &[(usiz
 
 #[cfg(test)]
 mod tests {
-    use super::{ranks, restore_deferred};
+    use super::{ranks, read_frontier, restore_deferred};
     use bald_input_types::{LtoUnit, RawInput};
 
-    #[test]
-    fn an_unselected_probe_follows_its_common_inspection_frontier() {
-        let units: Vec<_> = (0..4)
+    fn units() -> Vec<LtoUnit<'static>> {
+        (0..4)
             .map(|index| LtoUnit {
                 grouped: false.into(),
                 name: "unit.o",
@@ -115,7 +114,12 @@ mod tests {
                 lazy: false,
                 has_object_only: false,
             })
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn an_unselected_probe_follows_its_common_inspection_frontier() {
+        let units = units();
         let raw: Vec<_> = units.iter().map(RawInput::Lto).collect();
         let probes = [(2, 2)].into_iter().collect();
         let order = ranks(&raw, &[], &[1], Some(&[1, 2, 0, 3]), &probes);
@@ -145,11 +149,77 @@ mod tests {
         restore_deferred(&mut ranks, &[1, 2, 0, 0], &[(0, 3)]);
         assert_eq!(ranks, [3, 8, 2, 3]);
     }
+
+    #[test]
+    fn genuine_common_claim_precedes_the_member_its_reference_extracts() {
+        let mut units = units();
+        for unit in &mut units[1..3] {
+            unit.lazy = true;
+            unit.name = "lib.a(unit.o)";
+            unit.archive_name_len = 5;
+            unit.rank = 4;
+        }
+        let raw: Vec<_> = units.iter().map(RawInput::Lto).collect();
+        let order = ranks(&raw, &[], &[2, 1], None, &Default::default());
+        assert!(order[0] < order[2] && order[2] < order[1] && order[1] < order[3]);
+    }
+
+    #[test]
+    fn group_revisit_output_follows_the_already_read_plain_input() {
+        let units = units();
+        let raw: Vec<_> = units.iter().map(RawInput::Lto).collect();
+        let order = ranks(&raw, &[(0, 1)], &[0], None, &Default::default());
+        let claimed = [bald_lto_resolution::ClaimedFile {
+            handle: 0,
+            probed: false,
+            plugin: 0,
+            name: "lib.a(unit.o)",
+            position: Default::default(),
+            symbols: Vec::new(),
+            excluded: false,
+        }];
+        let kept = &raw[1..];
+        let positions = [1, 2, 3];
+        assert!(order[1] < order[0] && order[0] < order[2]);
+        assert_eq!(read_frontier(kept, &positions, &claimed, Some(&order), true), 1);
+        assert_eq!(read_frontier(kept, &positions, &claimed, None, true), 0);
+        // A regular IR input keeps its own replacement slot.
+        assert_eq!(read_frontier(kept, &positions, &claimed, Some(&order), false), 0);
+    }
 }
 
 /// GNU's replacement point ignores members claimed only to inspect a COMMON.
 pub fn ordinary_position(claimed: &[bald_lto_resolution::ClaimedFile<'_>]) -> usize {
     claimed.iter().find(|file| !file.probed).map_or(usize::MAX, |file| file.position.index)
+}
+
+/// A group-revisit claim arrives after the plain inputs already read, even
+/// when its archive is physically before them. Keep layout positions separate
+/// from this replacement frontier.
+pub fn read_frontier(
+    kept: &[RawInput<'_>],
+    positions: &[usize],
+    claimed: &[bald_lto_resolution::ClaimedFile<'_>],
+    ranks: Option<&[usize]>,
+    member: bool,
+) -> usize {
+    let first = ordinary_position(claimed);
+    if member && let Some(ranks) = ranks.filter(|_| first != usize::MAX) {
+        return kept
+            .iter()
+            .zip(positions)
+            .rposition(|(unit, &position)| {
+                ranks[position] < ranks[first]
+                    && match unit {
+                        RawInput::Object(object) => object.origin.archive_name_len() == 0,
+                        RawInput::Lto(unit) => !unit.lazy && unit.archive_name_len == 0,
+                        RawInput::Member(_) => false,
+                        RawInput::Dso(_) => true,
+                    }
+            })
+            .map_or(0, |index| index + 1);
+    }
+    positions.partition_point(|&position| position < first)
 }
 
 pub enum Inputs<'link> {

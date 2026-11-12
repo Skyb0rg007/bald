@@ -106,9 +106,7 @@ pub fn run<'link>(
         mut discarded,
         gc_work,
     } = request;
-    // LLVM can lower a prevailing strong IR definition to a weak native copy
-    // during ThinLTO. LLD's wrapper reference retains the original binding,
-    // independently of that generated definition's binding.
+    // ThinLTO can emit a weak copy of strong IR: LLD wrappers retain the IR binding.
     let wrapper_roots = if resolve.symbols.ld_lld && !resolve.wrap.is_empty() {
         let mut roots = Vec::new();
         for name in resolve.lto_undefined {
@@ -188,6 +186,8 @@ pub fn run<'link>(
                 storage: input_context.storage(),
                 plugin_definitions: resolve.lto_ir.map_or(&[], |ir| ir.plugin_definitions.as_slice()),
                 lazy_definitions: resolve.lazy_definitions,
+                excluded_libraries: resolve.archive_visibility.map_or(&[], |policy| policy.libraries),
+                excluded_lto: resolve.archive_visibility.map(|policy| policy.lto_symbols),
                 lazy_default_versions: resolve.lazy_default_versions,
                 files,
                 discarded: &discarded,

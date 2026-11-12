@@ -330,7 +330,31 @@ pub fn bind(
             }
         }
         state = match preferred {
-            Some(CommonProvider::Common) => Binding::Common { size: common_size, align: common_align, provider: None },
+            Some(CommonProvider::Common) => {
+                // Original IR COMMON owns PIC storage, but a real direct
+                // reference can still require GNU's weak-DSO copy-site policy.
+                // A later strong provider has its own Dynamic binding above.
+                let weak_copy = match state {
+                    Binding::Dynamic { binding, .. } | Binding::Common { provider: Some(binding), .. } => {
+                        dsos[binding].defs[name].weak
+                    }
+                    _ => false,
+                };
+                if weak_copy
+                    && super::references::needs_copy(
+                        &mut copy_references,
+                        files,
+                        resolution,
+                        candidate.global,
+                        input.discarded,
+                        |global| by_global.contains_key(&global),
+                    )?
+                {
+                    state
+                } else {
+                    Binding::Common { size: common_size, align: common_align, provider: None }
+                }
+            }
             Some(CommonProvider::IrWeak | CommonProvider::NativeWeak { .. }) => {
                 preferred_weak.map_or(state, Binding::Weak)
             }

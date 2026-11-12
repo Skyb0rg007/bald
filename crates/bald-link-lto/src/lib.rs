@@ -1,5 +1,4 @@
 #![cfg_attr(windows, allow(dead_code))]
-mod sections;
 pub mod summaries;
 use anyhow::Result;
 use bald_error::implementation::{io_context as io_lit, io_context_message as io_msg};
@@ -563,6 +562,7 @@ pub fn run<'link: 'options, 'options>(
     }
     let (lto_references, mut lto_undefined, mut ir) = strong_references(&claimed, options.symbols.extraction.ld_lld);
     if !options.symbols.extraction.ld_lld {
+        bald_lto_rescan::reload::reopen_commons(&mut kept, &kept_positions, &claimed, &mut native);
         bald_lto_symbols::initial_bindings::preserve_with_native_history(
             &mut kept,
             &lto_references,
@@ -599,7 +599,15 @@ pub fn run<'link: 'options, 'options>(
             &claimed,
             &mut native,
         );
-        bald_lto_rescan::reload::preserve(&mut kept, &kept_positions, &claimed, &lto_references, &mut native, &mut ir);
+        bald_lto_rescan::reload::preserve_with_roots(
+            &mut kept,
+            &kept_positions,
+            &claimed,
+            &lto_references,
+            options.symbols.undefined.iter().map(|name| name.as_bytes()),
+            &mut native,
+            &mut ir,
+        );
         if !native.common_bindings.is_empty() {
             ir.get_or_insert_with(Default::default).common_bindings = std::mem::take(&mut native.common_bindings);
         }
@@ -684,7 +692,13 @@ pub fn run<'link: 'options, 'options>(
     let mut generated_at = if options.symbols.extraction.ld_lld {
         kept.len()
     } else {
-        let at = kept_positions.partition_point(|&position| position < ordinary_position(&claimed));
+        let at = bald_link_lto_generated::index_order::read_frontier(
+            &kept,
+            &kept_positions,
+            &claimed,
+            selection.as_ref().and_then(|s| s.index_order.as_deref()),
+            claimed_member,
+        );
         bald_input_rank::plugin_insertion(&kept, at, claimed_member)
     };
     let mut generated = GeneratedInputs { objects: Vec::new(), libraries: Vec::new(), library_paths: Vec::new() };
@@ -696,7 +710,7 @@ pub fn run<'link: 'options, 'options>(
     let mut gcc_objects = FxHashSet::default();
     let count = plugins.len();
     if options.symbols.extraction.ld_lld {
-        sections::apply(&mut plugins, &native, &claimed)?;
+        bald_link_lto_generated::sections::apply(&mut plugins, &native, &claimed)?;
     }
     let mut by_plugin: Vec<Vec<(usize, Vec<c_int>)>> = (0..count).map(|_| Vec::new()).collect();
     for (handle, values) in resolutions.values {

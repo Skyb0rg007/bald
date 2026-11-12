@@ -129,6 +129,8 @@ where
                 }
                 entries.push(QueueEntry {
                     blocked: lazy.order().blocks(provider.index(), member),
+                    // The ordered drain must keep rejecting shared definitions.
+                    local: LLD && local(),
                     ..QueueEntry::picked(entry, provider)
                 });
                 if want_why {
