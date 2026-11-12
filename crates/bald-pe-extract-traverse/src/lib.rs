@@ -80,10 +80,15 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         Cow::Owned(slots)
     };
     // Generated definitions and alias references stand for the command
-    // line that caused them, before an appended synthetic input slot.
+    // line that caused them, before an appended synthetic input slot. That
+    // covers LTO output (named without `<...>` in ld.lld mode) and every
+    // linker-synthesized `<...>` input: GNU data auto-import's
+    // `<auto-import>` aliases must reach the import library member they
+    // name as a command-line reference would, not after every archive.
     let definition_slots: Vec<usize> = (slots.iter())
         .map(|&slot| {
-            let generated = lto.is_generated(datas[slot]);
+            let generated =
+                lto.is_generated(datas[slot]) || paths[slot].as_os_str().as_encoded_bytes().starts_with(b"<");
             if generated { 0 } else { slot }
         })
         .collect();
