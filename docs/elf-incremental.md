@@ -434,7 +434,11 @@ made it so has dropped that view.
 * **Dynamic relocations** of a PIE. `.rela.dyn` is rewritten in the read-only
   segment: the changed objects' old entries are dropped and their new ones
   added. `RELATIVE` entries come first, as `DT_RELACOUNT` requires.
-  `DT_RELA`, `DT_RELASZ` and `DT_RELACOUNT` are updated in place.
+  `DT_RELA`, `DT_RELASZ` and `DT_RELACOUNT` are updated in place. A first patch moves the table, and one that renumbers the
+  dynamic symbols rewrites it. Any other changes it where it is: a record
+  that comes takes the place of one that goes, the relative ones close up
+  from their end, and the few that are not relative are written after
+  them. The loader takes the records in any order, relative ones first.
 * **Dynamic symbol tables**, when the patch changes what the image exports
   or adds an import.
   `.dynsym`, `.dynstr`, `.gnu.hash` and `.gnu.version` are rebuilt in room
