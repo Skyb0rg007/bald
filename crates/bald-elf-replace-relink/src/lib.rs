@@ -242,6 +242,11 @@ pub fn run(
     if attempt.stats && !remembered.is_empty() {
         eprintln!("bald: archive member proofs: {} retained hashes", remembered.len());
     }
+    let noted = if state.is_none() { verified::noted(cache_path, loaded) } else { Vec::new() };
+    if attempt.stats && !noted.is_empty() {
+        eprintln!("bald: archive member hashes: {} noted by the link", noted.len());
+    }
+    let remembered: Vec<(String, u64)> = remembered.into_iter().chain(noted).collect();
     let file =
         std::fs::OpenOptions::new().read(true).write(true).open(output).map_err(|_| "the output cannot be opened")?;
     // SAFETY: the output, whose identity the relink proof checked; the

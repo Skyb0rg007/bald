@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-member-hashes = { path = "../bald-input-member-hashes" }
 bald-elf-replace-properties = { path = "../bald-elf-replace-properties" }
 bald-elf-replace-complete = { path = "../bald-elf-replace-complete" }
 bald-build-id-ledger = { path = "../bald-build-id-ledger" }

@@ -3142,3 +3142,34 @@ fn a_hidden_reference_that_goes_leaves_a_name_another_view_hides() {
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
     }
 }
+
+/// A full link notes what each archive member it read hashes to, and the
+/// first patch tells a rebuilt archive's unchanged members by that: it
+/// proves none of them against the image.
+#[test]
+fn the_first_patch_knows_a_rebuilt_archives_unchanged_members_by_hash() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = "#include <stdio.h>\nint value(int), other(int);\n\
+                int main(int argc, char **argv) { printf(\"%d %d\\n\", value(argc), other(argc)); return 0; }\n";
+    let main = t.obj("main.c", main, FLAGS);
+    t.obj("other.c", "int other(int x) { return x - 1; }\n", FLAGS);
+    let archive = t.path("liblib.a");
+    let inputs = [main, archive.clone()];
+    for (n, body) in ["x * 3 + 1", "x * 5 + 2 + (x > 1 ? 7 : 0)", "x * 3 + 1"].iter().enumerate() {
+        let lib = format!(
+            "#include <stdio.h>\nint value(int x) {{ printf(\"v\\n\"); return {body}; }}\n\
+             const char *greet(void) {{ return \"hey {n}\"; }}\n"
+        );
+        t.obj("lib.c", &lib, FLAGS);
+        let _ = std::fs::remove_file(&archive);
+        let members = [t.path("lib.o"), t.path("other.o")];
+        output_ok(Command::new("ar").arg("rcs").arg(&archive).args(members), "pack archive");
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, if n == 0 { "full" } else { "replace" });
+        // The first patch has the link's hashes; the second has its own state.
+        assert_eq!(log.contains("archive member hashes: 2 noted by the link"), n == 1, "{log}");
+    }
+}
