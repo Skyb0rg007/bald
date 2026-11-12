@@ -3,6 +3,11 @@ use crate::FirstSeen;
 use bald_dynamic::{DsoSym, SharedObject};
 use rustc_hash::FxHashMap;
 
+/// Each strongly referenced name's id, and each id's referrers.
+pub type ReferrerTables = (FxHashMap<Box<[u8]>, u32>, Vec<Vec<usize>>);
+/// A library's strongly referenced definitions: (position in `defs` order, id).
+type Definitions = Vec<(u32, u32)>;
+
 /// One link's strong-referrer index over the DSOs `indexed` covers: each
 /// strongly referenced name's id, and each id's referrers in input order.
 pub struct Referrers {
@@ -12,10 +17,10 @@ pub struct Referrers {
     lists: Vec<Vec<usize>>,
     /// A library asked about again keeps its referenced definitions as
     /// (position in `defs` order, id); `None` after its first query.
-    by_library: std::sync::Mutex<FxHashMap<usize, Option<std::sync::Arc<Vec<(u32, u32)>>>>>,
+    by_library: std::sync::Mutex<FxHashMap<usize, Option<std::sync::Arc<Definitions>>>>,
 }
 impl Referrers {
-    pub fn new(files: usize, indexed: Vec<usize>, (ids, lists): (FxHashMap<Box<[u8]>, u32>, Vec<Vec<usize>>)) -> Self {
+    pub fn new(files: usize, indexed: Vec<usize>, (ids, lists): ReferrerTables) -> Self {
         Self { files, indexed, ids, lists, by_library: Default::default() }
     }
     /// The referrers of `library`'s definitions whose slot `keep` accepts, in `defs` order.
