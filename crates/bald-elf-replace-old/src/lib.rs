@@ -444,7 +444,7 @@ pub fn changed_objects<'a>(
         found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old: changed(old, image)? });
     }
     for input in &changes.files {
-        let bytes: &'a [u8] = input.data;
+        let bytes: &'static [u8] = input.data;
         if !bytes.starts_with(b"!<arch>\n") {
             let key = stable(&input.cache_path);
             let old = match state.and_then(|s| from_state(s, &key)) {

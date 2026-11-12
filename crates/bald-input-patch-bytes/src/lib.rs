@@ -15,6 +15,8 @@ pub enum InputBytes {
     Read(Vec<u8>),
     Mapped(memmap2::Mmap, Option<bald_input_name::NoteTime>, Option<bald_input_probe_digests::Generation>),
     View(View),
+    /// Bytes that live for the rest of the process already.
+    Lent(&'static [u8]),
 }
 
 impl std::ops::Deref for InputBytes {
@@ -24,6 +26,7 @@ impl std::ops::Deref for InputBytes {
             Self::Read(bytes) => bytes,
             Self::Mapped(map, _, _) => map,
             Self::View(view) => &view.owner[view.range.clone()],
+            Self::Lent(bytes) => bytes,
         }
     }
 }
@@ -93,7 +96,7 @@ impl InputBytes {
     /// Absent for owned bytes and recently changed files on coarse clocks.
     pub fn read_time(&self) -> Option<bald_input_name::NoteTime> {
         match self {
-            Self::Read(_) => None,
+            Self::Read(_) | Self::Lent(_) => None,
             Self::Mapped(_, time, _) => *time,
             Self::View(view) => view.owner.read_time(),
         }
@@ -103,7 +106,7 @@ impl InputBytes {
     pub fn generation(&self) -> Option<bald_input_probe_digests::Generation> {
         match self {
             Self::Mapped(_, _, generation) => *generation,
-            Self::Read(_) | Self::View(_) => None,
+            Self::Read(_) | Self::View(_) | Self::Lent(_) => None,
         }
     }
 
@@ -113,6 +116,7 @@ impl InputBytes {
             Self::Read(bytes) => bytes.leak(),
             Self::Mapped(map, _, _) => Box::leak(Box::new(map)),
             view @ Self::View(_) => Box::leak(Box::new(view)),
+            Self::Lent(bytes) => bytes,
         }
     }
 }

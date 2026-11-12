@@ -54,8 +54,16 @@ pub fn regular_members(data: &[u8]) -> Option<Vec<(&str, &[u8])>> {
 
 /// Whether member `key`'s bytes `data` are the ones the cache recorded: an
 /// in-place patch of it would change nothing.
-pub fn member_unchanged(loaded: &Loaded<'_>, output: &[u8], c: &PatchCandidate<'_>, key: &str, data: &[u8]) -> bool {
-    object(loaded, output, c, data.to_vec().into(), probe_hash(data), None, key)
+/// The bytes live for the rest of the process, as a changed input's do:
+/// a rebuilt library's members are gigabytes together, and are not copied.
+pub fn member_unchanged(
+    loaded: &Loaded<'_>,
+    output: &[u8],
+    c: &PatchCandidate<'_>,
+    key: &str,
+    data: &'static [u8],
+) -> bool {
+    object(loaded, output, c, InputBytes::Lent(data), probe_hash(data), None, key)
         .is_some_and(|file| file.drifted.is_empty())
 }
 
