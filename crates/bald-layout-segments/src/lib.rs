@@ -397,7 +397,7 @@ pub fn drop_empty_sections(
                 || o.inputs.boundary()
                 || script.is_some_and(|sc| {
                     bald_layout_script_types::output_description(sc, o)
-                        .is_some_and(|description| description.overlay_lead)
+                        .is_some_and(bald_layout_script_types::retains_empty_header)
                 }))
         {
             return true;
@@ -870,7 +870,7 @@ pub fn tls_file_size(
         .filter(|section| {
             !section.is_nobits() && section.flags & SHF_ALLOC != 0 && section.addr >= start && section.addr < end
         })
-        .map(|section| section.offset.get() + ((section.addr + section.size).min(end) - section.addr))
+        .map(|section| section.offset.get() + section.size.min(end - section.addr))
         .max()
         .unwrap_or(file_start)
         .saturating_sub(file_start)

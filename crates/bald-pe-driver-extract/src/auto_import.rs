@@ -20,6 +20,7 @@ impl Aliases {
         objects: &[ParsedCoff<'_>],
         imports: &[coff_archive::ShortImport],
         cache: &ExtractionCache<'_>,
+        gnu: bool,
     ) -> Result<Option<Vec<Alias>>> {
         let defined: FxHashSet<_> = objects
             .iter()
@@ -65,7 +66,7 @@ impl Aliases {
         for name in candidates {
             if name.starts_with(b"__imp_")
                 || defined.contains(name)
-                || !cache.gnu_auto_import && aliases.contains(name)
+                || !gnu && aliases.contains(name)
                 || code_imports.contains(name)
             {
                 continue;
@@ -81,7 +82,7 @@ impl Aliases {
                 (cache.names.lookup(name)).is_some_and(|i| cache.definers.get(i).is_some_and(Option::is_some))
             };
             let indirect = [b"__imp_".as_slice(), name].concat();
-            if archived(name) && !data_imports.contains(name) && !defined.contains(indirect.as_slice()) {
+            if archived(name) && !data_imports.contains(name) && !(gnu && defined.contains(indirect.as_slice())) {
                 continue;
             }
             let available =

@@ -12,8 +12,7 @@ fn selected(def_slot: usize) -> Vec<u64> {
     let slots = [2];
     let index = [Some((1, 10))];
     let providers =
-        Providers::new(&paths, &Default::default(), &Default::default(), (&names, false), &summaries, &slots, &index)
-            .unwrap();
+        Providers::new(&paths, &Default::default(), &Default::default(), &names, &summaries, &slots, &index).unwrap();
     providers.reference_at(id, providers.event(def_slot));
     let reads = Reads::new(
         &providers,

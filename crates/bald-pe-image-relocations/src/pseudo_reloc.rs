@@ -200,13 +200,13 @@ pub fn reserve<'a>(
     Ok(table)
 }
 impl Table<'_> {
+    pub fn writable_loader_sections(&self, prepared: &mut Prepared<'_>) {
+        if let Some(loader) = &self.loader {
+            loader.writable_sections(prepared);
+        }
+    }
     pub fn loader(&self) -> bool {
         self.loader.is_some()
-    }
-    pub fn make_loader_targets_writable(&self, prepared: &mut Prepared<'_>) {
-        if let Some(loader) = &self.loader {
-            loader.make_targets_writable(prepared);
-        }
     }
     pub fn import_directories(
         &self,

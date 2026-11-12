@@ -219,11 +219,11 @@ fn link_output<'a>(
     if opts.gnu_ld {
         for section in &mut prepared.outsecs {
             let (set, clear) = match section.name.as_slice() {
-                b".text" => (0x60000020, if opts.writable_text || pseudo_relocs.loader() { 0 } else { 0x80000000 }),
+                b".text" => (0x60000020, if opts.writable_text { 0 } else { 0x80000000 }),
                 b".data" | b".CRT" => (0xc0000040, 0),
                 b".bss" => (0xc0000080, 0),
                 b".tls" => (0xc0000040, 0),
-                b".rdata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => (0x40000040, 0x80000000),
+                b".rdata" | b".idata" | b".edata" | b".pdata" | b".xdata" | b".rsrc" => (0x40000040, 0x80000000),
                 b".reloc" => (0x42000040, 0x80000000),
                 b".arch" => (0x42400040, 0x80000000),
                 _ => (0, 0),
@@ -231,7 +231,7 @@ fn link_output<'a>(
             section.chars = (section.chars | set) & !clear;
         }
     }
-    pseudo_relocs.make_loader_targets_writable(&mut prepared);
+    pseudo_relocs.writable_loader_sections(&mut prepared);
     // GNU ld's `-N`: a `.text` the program may write.
     if opts.writable_text {
         for section in &mut prepared.outsecs {

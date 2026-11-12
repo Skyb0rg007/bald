@@ -225,6 +225,7 @@ pub fn discover<'a>(
             let delay: Vec<_> = if delay_descriptor {
                 o.symbols
                     .iter()
+                    .filter(|symbol| symbol.section_number > 0)
                     .filter_map(|symbol| o.symbol_name(symbol).strip_prefix(b"__DELAY_IMPORT_DESCRIPTOR_"))
                     .flat_map(|stem| {
                         [[b"__tailMerge_".as_slice(), stem].concat(), [b"__".as_slice(), stem, b"_iname"].concat()]

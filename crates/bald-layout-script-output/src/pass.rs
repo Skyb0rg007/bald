@@ -241,6 +241,7 @@ pub fn tls_bss_end(section: &OutputSection) -> anyhow::Result<u64> {
 /// INSERT convergence and emission share one effective RELRO region.
 pub fn insert_relro_region(
     segments: &[bald_layout_placement::Segment],
+    outputs: &[OutputSection],
     explicit: Option<RelroBounds>,
     (start, end): (Option<u64>, u64),
     page: u64,
@@ -250,7 +251,19 @@ pub fn insert_relro_region(
         return None;
     }
     let (start, end) = explicit
-        .map(|bounds| (bounds.start, bounds.region_end))
+        .map(|bounds| {
+            let padded = bounds.region_end.checked_next_multiple_of(page).unwrap_or(bounds.region_end);
+            let can_pad = lld
+                && !outputs.iter().any(|section| {
+                    section.flags & SHF_ALLOC != 0
+                        && section.flags & (bald_elf_types::SHF_WRITE | bald_elf_types::SHF_EXECINSTR) != 0
+                        && !(section.flags & SHF_TLS != 0 && section.is_nobits())
+                        && section.size != 0
+                        && section.addr < padded
+                        && section.addr.saturating_add(section.size) > bounds.region_end
+                });
+            (bounds.start, if can_pad { padded } else { bounds.region_end })
+        })
         .or_else(|| start.map(|start| (start, bald_arithmetic::align_up_pow2(end, page))))?;
     let load = segments
         .iter()

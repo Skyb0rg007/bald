@@ -916,3 +916,9 @@ pub fn update_output(
         lld_empty_header(plan, outsecs, made, script, order);
     }
 }
+
+/// LLD emits descriptions containing ordinary assignments even without inputs.
+pub fn retains_empty_header(description: &bald_script_sections::OutputSection) -> bool {
+    description.overlay_lead
+        || description.body.iter().any(|item| matches!(item, bald_script_sections::SecCommand::Assign(a) if !a.provide))
+}

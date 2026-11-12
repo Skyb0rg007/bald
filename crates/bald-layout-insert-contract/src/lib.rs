@@ -4,7 +4,7 @@ use bald_elf_types::Arch;
 use bald_script_sections::{Command, Sections};
 use std::ops::Range;
 
-/// GNU discards empty descriptions without address ownership while keeping labels.
+/// GNU discards empty input/label descriptions and no-op dot advances.
 #[inline]
 pub fn empty_label(sc: Option<&Sections>, section: &bald_layout_merge_types::OutputSection) -> bool {
     section.size == 0
@@ -13,12 +13,13 @@ pub fn empty_label(sc: Option<&Sections>, section: &bald_layout_merge_types::Out
             .and_then(|sc| section.script_index().and_then(|command| sc.commands()[command].output()))
             .is_some_and(|output| {
                 output.addr.is_none()
+                    && output.align.is_none()
                     && output.region.is_none()
                     && output.at.is_none()
                     && output.lma_region.is_none()
                     && output.body.iter().all(|item| match item {
                         bald_script_sections::SecCommand::Input(spec) => !spec.keep || !section.inputs.any(),
-                        bald_script_sections::SecCommand::Assign(_) => true,
+                        bald_script_sections::SecCommand::Assign(a) => !a.is_dot_marker(),
                         bald_script_sections::SecCommand::Data(_) | bald_script_sections::SecCommand::Fill(_) => false,
                     })
             })
@@ -259,7 +260,7 @@ pub fn empty_group_position(
     anchor: &[u8],
     after: bool,
 ) -> Option<usize> {
-    let found = order.iter().rposition(|section| {
+    let anchor_at = order.iter().rposition(|section| {
         let output = &outputs[*section];
         if anchor.is_empty() {
             output.flags & bald_elf_types::SHF_ALLOC != 0 && output.script_index().is_none()
@@ -267,21 +268,26 @@ pub fn empty_group_position(
             output.name.as_ref() == anchor
         }
     });
-    let mut at = match found {
-        Some(position) => position + usize::from(after),
-        None if !script.lld && default_anchor(arch, anchor) => {
-            let rank = anchor_order(anchor, after, 0, 0);
-            return Some(
-                order
-                    .iter()
-                    .position(|section| {
-                        let output = &outputs[*section];
-                        output.script_index().is_none() && bounds::follows_statement(output, arch, anchor, rank, after)
-                    })
-                    .unwrap_or(order.len()),
-            );
-        }
-        None => return None,
+    let mut at = if let Some(at) = anchor_at {
+        at + usize::from(after)
+    } else if !script.lld && default_anchor(arch, anchor) {
+        let rank = anchor_order(anchor, after, 0, 0);
+        return Some(
+            order
+                .iter()
+                .position(|id| {
+                    let output = &outputs[*id];
+                    output.script_index().is_none() && bounds::follows_statement(output, arch, anchor, rank, after)
+                })
+                .unwrap_or_else(|| {
+                    order
+                        .iter()
+                        .rposition(|id| outputs[*id].flags & bald_elf_types::SHF_ALLOC != 0)
+                        .map_or(0, |at| at + 1)
+                }),
+        );
+    } else {
+        return None;
     };
     if !script.lld && after && default_anchor(arch, anchor) {
         let rank = anchor_order(anchor, after, 0, 0);
@@ -458,4 +464,24 @@ pub fn synthetic_precedes(anchor: &[u8], rank: u32, flags: u64, output_rank: u16
     } else {
         u32::from(output_rank) > rank
     }
+}
+
+/// The default statement and side an emitted or inserted output occupies.
+#[inline]
+pub fn output_position(
+    script: &bald_script_sections::Sections,
+    section: &bald_layout_merge_types::OutputSection,
+    outsecs: &[bald_layout_merge_types::OutputSection],
+) -> (u16, bool) {
+    section
+        .script_index()
+        .and_then(|ci| {
+            inserted_position(script, ci, |name| {
+                outsecs
+                    .iter()
+                    .find(|output| output.script_index().is_none() && output.name.as_ref() == name)
+                    .map(|output| default_order(&output.name, output.flags, output.sh_type))
+            })
+        })
+        .unwrap_or_else(|| (default_order(&section.name, section.flags, section.sh_type), true))
 }

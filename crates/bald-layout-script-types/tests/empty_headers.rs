@@ -124,3 +124,25 @@ fn empty_bss_input_retains_its_storage_after_no_op_alignment() {
         assert_eq!(out.secs[bss].sh_type, if nonalloc { SHT_PROGBITS } else { SHT_NOBITS });
     }
 }
+
+#[test]
+fn gnu_inputless_insert_alignment_keeps_real_padding_and_reservations_allocate() {
+    use bald_elf_types::SHT_NOBITS;
+    use bald_layout_script_types::{ScriptItem, update_output_size};
+    for (statement, item, size) in
+        [(". = ALIGN(64);", ScriptItem::Align(64), 16), (". += 16;", ScriptItem::Advance(16), 16)]
+    {
+        let script =
+            bald_script_parse::parse(&format!("SECTIONS {{ .table : {{ {statement} }} }} INSERT AFTER .rodata;"))
+                .unwrap()
+                .sections
+                .unwrap();
+        let mut out = OutSecs::default();
+        let table = out.get_script_sec(b".table", SHF_ALLOC | SHF_WRITE, SHT_NOBITS, 0);
+        let mut body = plan(table);
+        body.items.push(item);
+        update_output_size(&body, &mut out.secs[table], 16, &[], false, &script, 0);
+        assert_eq!(out.secs[table].size, size);
+        assert_eq!(out.secs[table].flags & SHF_ALLOC != 0, size != 0);
+    }
+}

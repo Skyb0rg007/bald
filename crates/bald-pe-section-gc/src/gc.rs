@@ -2,7 +2,7 @@
 use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_coff_archive::ShortImport;
-use bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL;
+use bald_coff_types::{IMAGE_SYM_CLASS_EXTERNAL, IMAGE_SYM_CLASS_WEAK_EXTERNAL};
 use bald_pe_comdat::Comdat;
 use bald_pe_export_request::ExportRequest;
 use bald_pe_write_plan::collect_forced_symbols;
@@ -154,7 +154,9 @@ pub fn retain_reachable_reusing<'a>(
             let mut definitions = Vec::new();
             let mut weak = Vec::new();
             for (index, symbol) in object.symbols.iter().enumerate() {
-                if let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)? {
+                if symbol.storage_class == IMAGE_SYM_CLASS_WEAK_EXTERNAL
+                    && let Some(alias) = bald_pe_weak::Alias::at(object, oi, index)?
+                {
                     weak.push(alias);
                 }
                 if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {

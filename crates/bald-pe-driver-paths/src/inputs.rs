@@ -217,16 +217,16 @@ pub fn optional_includes(optional: &[&[u8]], globs: &[String], datas: &[&[u8]]) 
     Ok(includes)
 }
 
-/// Selecting an import for an optional root must also retain its IAT/thunk
-/// through section GC. Missing optional roots stay optional. IR roots have
-/// their own codegen-preservation directives, so only selected imports join.
-pub fn retain_optional_imports<'a>(
+/// Optional requests that selected a definition become strong GC roots.
+/// Requests already satisfied before optional extraction remain optional.
+/// Missing requests must never become unresolved strong references.
+pub fn retain_optional_definitions<'a, 'root>(
     context: &bald_input_load::InputContext<'a>,
     objects: &mut Vec<bald_coff::CoffObject<'a>>,
     imports: &[coff_archive::ShortImport],
-    optional: &[Vec<u8>],
+    optional: impl IntoIterator<Item = &'root Vec<u8>> + Copy,
 ) -> Result<()> {
-    if optional.is_empty() || imports.is_empty() {
+    if optional.into_iter().next().is_none() {
         return Ok(());
     }
     let imported: rustc_hash::FxHashSet<Vec<u8>> = imports
@@ -240,13 +240,36 @@ pub fn retain_optional_imports<'a>(
             .flatten()
         })
         .collect();
+    // Imports already provide their GC roots without visiting native symbols.
+    let requested: rustc_hash::FxHashSet<&[u8]> =
+        optional.into_iter().map(Vec::as_slice).filter(|name| !imported.contains(*name)).collect();
+    let native: rustc_hash::FxHashSet<&[u8]> = if requested.is_empty() {
+        Default::default()
+    } else {
+        objects
+            .iter()
+            .flat_map(|object| {
+                let requested = &requested;
+                object.symbols.iter().filter_map(move |symbol| {
+                    (symbol.storage_class == bald_coff_types::IMAGE_SYM_CLASS_EXTERNAL
+                        && (symbol.section_number != 0 || symbol.value != 0))
+                        .then(|| object.symbol_name(symbol))
+                        .filter(|name| requested.contains(*name))
+                })
+            })
+            .collect()
+    };
     let directives: Vec<_> = optional
-        .iter()
-        .filter(|name| imported.contains(name.as_slice()))
+        .into_iter()
+        .filter(|name| imported.contains(name.as_slice()) || native.contains(name.as_slice()))
         .map(|name| [b"/include:".as_slice(), name.as_slice()].concat())
         .collect();
     if !directives.is_empty() {
-        let machine = objects.first().map_or(imports[0].machine, |object| object.header.machine);
+        let machine = objects
+            .first()
+            .map(|object| object.header.machine)
+            .or_else(|| imports.first().map(|i| i.machine))
+            .expect("an optional root definition has an input machine");
         let bytes = bald_pe_driver_directives::object_bytes(machine, directives.iter().map(Vec::as_slice))?;
         let bytes = context.storage().retain(bytes).as_slice();
         // A leading command-line object remains outside PDB compilands.

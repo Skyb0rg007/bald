@@ -113,6 +113,7 @@ pub fn header_loads_prepared(
                 sec,
                 now,
                 got_host == Some(id.index()) || sec.script_index().is_some_and(|i| script_relro.contains(&i)),
+                None,
             )
         });
         if lld.breaks(flags, next) || changed || relro_end {

@@ -47,6 +47,7 @@ pub fn load<'link>(
         allow_multiple_definition,
         ..
     } = *request;
+    let gnu = !pe_args.lld_link && !request.ld_lld;
     let mut search_dirs = lib_dirs.to_vec();
     if !pe_args.provisional_sysroot_dirs.is_empty() {
         let machine = inputs.iter().find_map(|input| {
@@ -164,7 +165,6 @@ pub fn load<'link>(
                         let path = path.display();
                         ctx(e, format!("cannot read module-definition file {path}"))
                     })?;
-                    let gnu = !pe_args.lld_link && !request.ld_lld;
                     let next = parse_module_definition(&path.display().to_string(), data, gnu)?;
                     if gnu {
                         let start = module_definition.as_ref().map_or(0, |d| d.exports.len());
@@ -199,7 +199,7 @@ pub fn load<'link>(
                             format!("lib{name}.a"),
                             format!("{name}.lib"),
                         ];
-                        if !pe_args.lld_link && !request.ld_lld {
+                        if gnu {
                             candidates.push(format!("lib{name}.lib"));
                         }
                         // Then the DLL itself, which GNU ld links directly.
@@ -234,7 +234,7 @@ pub fn load<'link>(
                     }
                     None
                 };
-                let found = if input.link_static && !pe_args.lld_link && !request.ld_lld && !name.starts_with(':') {
+                let found = if input.link_static && gnu && !name.starts_with(':') {
                     candidates.iter().find_map(|cand| lib_dirs.iter().find_map(|dir| probe(dir, cand)))
                 } else {
                     lib_dirs.iter().find_map(|dir| candidates.iter().find_map(|cand| probe(dir, cand)))
@@ -279,7 +279,7 @@ pub fn load<'link>(
     } else {
         Default::default()
     };
-    let implicit_assignments = if !pe_args.lld_link && !request.ld_lld {
+    let implicit_assignments = if gnu {
         bald_pe_driver_paths::scripts::expand(&mut paths, &mut datas, &mut modes, lib_dirs, input_context)?
     } else {
         Vec::new()
@@ -339,7 +339,7 @@ pub fn load<'link>(
             object_modes.push(mode);
         }
     }
-    if !pe_args.lld_link && !request.ld_lld {
+    if gnu {
         dlls.reverse();
     }
     for (_, path, archive) in dlls {
@@ -365,7 +365,7 @@ pub fn load<'link>(
             (bald_coff::is_coff(data) || coff_archive::is_archive(data))
                 && library_data_machine(data) == Some(bald_coff_types::IMAGE_FILE_MACHINE_I386)
         });
-    let gnu_underscore = !pe_args.lld_link && !request.ld_lld && pe_args.leading_underscore == Some(true);
+    let gnu_underscore = gnu && pe_args.leading_underscore == Some(true);
     let prefix = i386 || gnu_underscore;
     if gnu_underscore && !i386 && defaulted_entry && !pe_args.no_entry {
         entry.insert(0, '_');
@@ -452,7 +452,7 @@ pub fn load<'link>(
             pe_args.lld_link && !pe_args.allow_duplicate_weak.unwrap_or(pe_args.lld_mingw),
         ),
     )
-    .with_gnu_comdats(!pe_args.lld_link && !request.ld_lld)
+    .with_gnu_comdats(gnu)
     .with_inputs(&datas)
     .with_wrap(wrap, i386)
     .with_output(request.output);
@@ -591,7 +591,6 @@ pub fn load<'link>(
     let mut extraction_cache = ExtractionCache {
         scan_groups,
         gnu_export_slots,
-        gnu_auto_import: !pe_args.lld_link && !request.ld_lld && (pe_args.auto_import || !pe_args.auto_import_disabled),
         archive_origins,
         same_bytes: same_bytes.clone(),
         rewrite_member,
@@ -626,7 +625,8 @@ pub fn load<'link>(
                 requests: &explicit_exports,
                 i386: prefix,
                 msvc: pe_args.lld_link,
-                gnu: !pe_args.lld_link && !request.ld_lld,
+                gnu,
+                auto_import: pe_args.auto_import || !pe_args.auto_import_disabled,
                 mingw: pe_args.lld_mingw,
                 fixup: pe_args.stdcall.fixup,
             },
@@ -686,7 +686,7 @@ pub fn load<'link>(
             // application otherwise creates an unresolved reference to main.
             let mains = main_definitions(&mut eager_entry_definitions, &extraction_cache, prefix);
             // GNU ld's entries for `--subsystem native`, `posix` and `wince`.
-            let gnu = subsystem.filter(|_| !pe_args.lld_link && !request.ld_lld).and_then(subsystem_id);
+            let gnu = subsystem.filter(|_| gnu).and_then(subsystem_id);
             let startup = if gnu == Some(1) {
                 "NtProcessStartup"
             } else if gnu == Some(7) {
@@ -765,7 +765,7 @@ pub fn load<'link>(
                 continue;
             }
             if (pe_args.auto_import || !(pe_args.lld_link || pe_args.auto_import_disabled))
-                && let Some(aliases) = auto_imports.discover(&objects, &imports, &extraction_cache)?
+                && let Some(aliases) = auto_imports.discover(&objects, &imports, &extraction_cache, gnu)?
             {
                 let machine =
                     objects.first().map(|o| o.header.machine).or(pe_args.machine).unwrap_or(IMAGE_FILE_MACHINE_AMD64);
@@ -894,6 +894,7 @@ pub fn load<'link>(
     let relocator: &[u8] = if i386 { b"__pei386_runtime_relocator" } else { b"_pei386_runtime_relocator" };
     let runtime_relocator_known =
         (pe_args.lld_link || request.ld_lld) && extraction_cache.names.lookup(relocator).is_some();
+    let roots = std::mem::take(&mut extraction_cache.optional_gc_roots);
     drop(extraction_cache);
     // Keep the selected bitcode inputs' directive-only views: exports remain
     // effective even when codegen discarded their defining COMDAT copy.
@@ -966,7 +967,7 @@ pub fn load<'link>(
             Ok(object)
         })
         .collect::<Result<Vec<_>>>()?;
-    inputs::retain_optional_imports(input_context, &mut objects, &imports, &late_includes)?;
+    inputs::retain_optional_definitions(input_context, &mut objects, &imports, &roots)?;
     stdcall_fixups.append_warnings(pe_args.stdcall.fixup_warnings, pe_args.lld_link, &mut warnings);
     bald_pe_input_policy::script(request.script_targets, request.script_arch, request.script_sections, &objects)?;
     timer.phase("pe-parse");

@@ -462,7 +462,9 @@ pub fn plan<'link>(
                     if p.out_sec == DROPPED {
                         // GC removes the definition, including its debug references.
                         if options.lld || options.gc_sections {
-                            global_map.push(0);
+                            if !options.lld {
+                                global_map.push(0);
+                            }
                             continue;
                         }
                         (g.defined_info(sym.st_info), g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)

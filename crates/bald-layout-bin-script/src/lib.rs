@@ -466,7 +466,7 @@ pub fn apply_script_order(
                 .by_name
                 .get(os.name.as_bytes())
                 .copied()
-                .filter(|index| !sc.default_precedes && sc.insert().is_none() && outsecs.secs[*index].script_index().is_none()
+                .filter(|index| !sc.default_precedes && (sc.insert().is_none() || !lld) && outsecs.secs[*index].script_index().is_none()
                     && (!relocatable || lld || outsecs.secs[*index].flags & bald_elf_types::SHF_GROUP == 0))
         }) {
             Some(i) => i,
@@ -493,15 +493,13 @@ pub fn apply_script_order(
                 empty_output_type(os.name.as_bytes()),
                 ci,
             ),
-            None if reserves && own_orphan.is_none() => {
+            None if (reserves || !lld && sc.insert().is_some() && (os.addr.is_some() || os.align.is_some()) && os.body.iter().any(|c| matches!(c, SecCommand::Assign(a) if !a.is_dot()))) && own_orphan.is_none() => {
                 let sh_type = if relocatable && os.name.starts_with(".note") {
                     bald_elf_types::SHT_NOTE
-                } else if lld && !relocatable {
-                    SHT_PROGBITS
-                } else {
-                    SHT_NOBITS
-                };
-                outsecs.get_script_sec(os.name.as_bytes(), if os.overwrite_orphan { flags } else { SHF_ALLOC | SHF_WRITE }, sh_type, ci)
+                } else if lld {
+                    empty_output_type(os.name.as_bytes())
+                } else { SHT_NOBITS };
+                outsecs.get_script_sec(os.name.as_bytes(), if os.overwrite_orphan || lld { flags } else { SHF_ALLOC | SHF_WRITE }, sh_type, ci)
             }
             None if !relocatable && os
                 .body

@@ -302,6 +302,20 @@ pub fn assign_addresses(
             write.pattern.reverse();
         }
     }
+    if script_relro.is_none()
+        && control.ld_lld
+        && relro_enabled
+        && let Some(script) = script.filter(|script| script.insert().is_some() && !script.default_precedes)
+    {
+        script_relro = bald_layout_script_output::pass::insert_relro_region(
+            &segments,
+            outsecs,
+            bald_layout_script_segments::insert_relro(outsecs, order, script, now, page),
+            (relro_start, relro_end),
+            page,
+            (relro_enabled, true),
+        );
+    }
     let (relro_addr, relro_size) = match (script_relro, relro_start) {
         (Some(region), _) if relro_enabled => region,
         (Some(_), _) => (0, 0),
