@@ -803,8 +803,10 @@ fn lay_out(
             (old.ranges.iter().copied()).chain(old.tls.iter().map(|&(at, size)| (at, size, false))).collect();
         plan.retemplate |= bald_elf_replace_tls::same_template(object, &live, &owned, image, old.tls_shape).is_err();
     }
-    let pins = old.globals.values().map(|pin| pin.address);
-    let mut own = bald_elf_replace_own::places(&image.elf, old.replaced(), pins);
+    // Pinned sections that still fit need no inventory of unnamed places.
+    let mut own = std::cell::LazyCell::new(|| {
+        bald_elf_replace_own::places(&image.elf, old.replaced(), old.globals.values().map(|pin| pin.address))
+    });
     let mut address = vec![None; sections];
     let mut verify = Vec::new();
     let mut moved = vec![false; sections];
