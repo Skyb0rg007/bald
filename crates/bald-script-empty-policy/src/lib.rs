@@ -96,6 +96,10 @@ fn retained(script: &Sections) -> Vec<bool> {
             };
             names.contains(output.name.as_bytes())
                 || output
+                    .body
+                    .iter()
+                    .any(|item| item.assign().is_some_and(|assignment| !assignment.is_dot() && !assignment.provide))
+                || output
                     .addr
                     .iter()
                     .chain(&output.at)
@@ -228,5 +232,29 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn plain_symbols_retain_their_empty_header_but_unused_provides_do_not() {
+        let mut commands = Vec::new();
+        for (index, provide) in [false, true].into_iter().enumerate() {
+            let assignment = Assign {
+                wrapped_name: None,
+                id: AssignId::from_u32(index as u32),
+                name: format!("marker{index}").into(),
+                expr: Expr::Dot,
+                provide,
+                overlay_boundary: false,
+                hidden: false,
+            };
+            commands.push(Command::Output(Box::new(OutputSection {
+                name: format!(".marker{index}").into(),
+                body: vec![SecCommand::Assign(assignment)],
+                ..Default::default()
+            })));
+        }
+        let script = Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
+        let retention = Retention::default();
+        assert!(retention.keeps(&script, 0));
+        assert!(!retention.keeps(&script, 1));
     }
 }

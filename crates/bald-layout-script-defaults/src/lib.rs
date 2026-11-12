@@ -160,6 +160,7 @@ pub fn positional(
 ) -> Option<DefaultCursor> {
     (script.default_precedes && !script.lld).then(|| {
         let mut cursor = cursor(outputs, order, options);
+        inserted_image(&mut cursor, script, outputs, order, options);
         if !script.overrides().sections.is_empty() {
             cursor.tail.value = overridden_tail(script, outputs, (options.0, options.1), cursor.image.value);
         }
@@ -306,7 +307,8 @@ pub fn apply(
             &fallback
         }
     };
-    let cursor = cursor(outputs, order, (arch, page, separate_code));
+    let mut cursor = cursor(outputs, order, (arch, page, separate_code));
+    inserted_image(&mut cursor, script, outputs, order, (arch, page, separate_code));
     for name in bald_script_early::defaults::NAMES {
         if !pass.symbols.contains_key(name) {
             continue;
@@ -322,6 +324,32 @@ pub fn apply(
             });
             pass.symbol_sections.insert(name.to_vec(), section);
         }
+    }
+}
+
+/// Final default bindings must use the same INSERT cursor as global symbols.
+/// A removed aligned description still advances dot; replayed `_end` values
+/// must not subsequently be reset to the last materialized built-in output.
+fn inserted_image(
+    cursor: &mut DefaultCursor,
+    script: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    (arch, page, separate): (bald_elf_types::Arch, u64, bool),
+) {
+    if !script.has_output_addresses()
+        || !outputs.iter().any(|output| bald_layout_insert_contract::aligned_empty_cursor(script, output))
+    {
+        return;
+    }
+    if let Some(bounds) = bald_layout_insert_contract::bounds::evaluate(
+        Some(script),
+        outputs,
+        order,
+        arch,
+        (cursor.file.value, page, !separate, 1),
+    ) {
+        cursor.image = Binding { value: bounds.image, owner: bounds.owner(b"_end") };
     }
 }
 

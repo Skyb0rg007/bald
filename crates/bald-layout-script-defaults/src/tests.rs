@@ -171,3 +171,37 @@ fn absent_default_address_overrides_affect_only_the_sizing_cursor() {
         assert_eq!(cursor.tail.owner, Some(data));
     }
 }
+
+#[test]
+fn final_insert_default_binding_keeps_an_aligned_marker_after_header_removal() {
+    let mut script =
+        bald_script_parse::parse("SECTIONS { .image_end ALIGN(0x1000) : { image_end = .; } } INSERT AFTER .bss;")
+            .unwrap()
+            .sections
+            .unwrap();
+    script.default_precedes = true;
+    let mut outputs = OutSecs::default();
+    let bss = outputs.add_unique(b".bss", SHF_ALLOC | SHF_WRITE, SHT_NOBITS);
+    outputs.secs[bss].addr = 0x4020;
+    outputs.secs[bss].size = 0x180;
+    let marker = outputs.get_script_sec(b".image_end", SHF_WRITE, SHT_PROGBITS, 0);
+    outputs.secs[marker].addr = 0x5000;
+    let mut pass = PassResult {
+        address_diagnostics: Vec::new(),
+        segments: Vec::new(),
+        file_offset: 0,
+        image_end: 0x41a0,
+        symbols: [(b"_end".to_vec(), 0x41a0)].into_iter().collect(),
+        symbol_sections: Default::default(),
+        relro: None,
+        replayed: Replayed::default(),
+        regions: Vec::new(),
+        assigned_regions: Vec::new(),
+        assertion_failures: Vec::new(),
+    };
+    for order in [vec![bss, marker], vec![bss]] {
+        pass.symbols.insert(b"_end".to_vec(), 0x41a0);
+        apply(&script, &outputs.secs, &order, (Arch::X86_64, 0x1000, true), &mut pass, None);
+        assert_eq!(pass.symbols[b"_end".as_slice()], 0x5000);
+    }
+}
