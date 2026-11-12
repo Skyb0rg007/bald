@@ -3295,3 +3295,40 @@ fn what_moves_takes_an_object_placed_in_part_with_it() {
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
     }
 }
+
+/// A first strong reference to a name the image defines weak is re-placed
+/// while nothing a link could still load defines the name. Where an
+/// archive's member the link did not take defines it, a full link would
+/// take the member for a reference that comes before the weak definition,
+/// and bind to it.
+#[test]
+fn a_new_reference_to_a_weak_definition_minds_what_a_link_could_load() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for (provider, verdict, printed) in [(false, "replace", "6 1\n"), (true, "full", "105 100\n")] {
+        let mut t = TestDir::new();
+        let main = "#include <stdio.h>\nint value(void), g(void);\n\
+                    int main(void) { printf(\"%d %d\\n\", value(), g()); return 0; }\n";
+        let lib = |body: &str| format!("int used(void), f(void);\nint value(void) {{ return {body}; }}\n");
+        let weak = "__attribute__((weak)) int f(void) { return 1; }\nint g(void) { return f(); }\n";
+        let mut members = vec![t.obj("u.c", "int used(void) { return 5; }\n", FLAGS)];
+        if provider {
+            members.push(t.obj("s.c", "int f(void) { return 100; }\n", FLAGS));
+        }
+        let archive = t.path("liba.a");
+        output_ok(Command::new("ar").arg("rcs").arg(&archive).args(members), "pack the archive");
+        let inputs = [
+            t.obj("main.c", main, FLAGS),
+            t.obj("lib.c", &lib("used()"), FLAGS),
+            archive,
+            t.obj("weak.c", weak, FLAGS),
+        ];
+        assert_eq!(route(&link(&t, &inputs, false).1), "full");
+        assert_eq!(stdout(&t.path("out"), &[]), "5 1\n");
+        t.obj("lib.c", &lib("used() + f()"), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, verdict);
+        assert_eq!(stdout(&t.path("out"), &[]), printed);
+    }
+}
