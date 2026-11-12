@@ -450,25 +450,55 @@ fn small_pic_ifunc_slots_remain_unsigned_reachable_across_multiple_pages() {
         assembly
             .push_str(&format!(".globl f{index}\n.type f{index},@gnu_indirect_function\nf{index}: adr x0,impl\nret\n"));
     }
-    let object = t.compile("multipage_ifunc", &assembly);
-    for binding in ["lazy", "now"] {
-        let linked =
-            t.link(&[&object], &["-pie", "--no-relax", "-z", "relro", "-z", binding, "-z", "max-page-size=65536"]);
-        assert!(linked.status.success(), "{binding}: {}", String::from_utf8_lossy(&linked.stderr));
-        let image = t.dir.path().join("out.elf");
-        let anchor = sym_addr(&image, "_GLOBAL_OFFSET_TABLE_");
-        let slots = bald_test_support_elf::elf_metadata::section_address(&image, ".igot");
-        assert!(slots >= anchor, "resolver slots must follow their unsigned GOT anchor");
-        let start = sym_addr(&image, "_start");
-        let mut loaded = std::collections::BTreeSet::new();
-        let loads = read_at_va(&image, start + 4, 4096);
-        for bytes in loads.chunks_exact(4) {
-            let instruction = u32::from_le_bytes(bytes.try_into().unwrap());
-            let slot = (anchor & !0xfff) + u64::from((instruction >> 10) & 0xfff) * 8;
-            assert!((slots..slots + 8192).contains(&slot));
-            loaded.insert(slot);
+    for incremental in [false, true] {
+        let mut source = assembly.clone();
+        if incremental {
+            source.push_str(".section .data.rel.ro,\"aw\",@progbits\n.zero 65536\n");
         }
-        assert_eq!(loaded.len(), 1024, "each IFUNC needs a distinct resolved-address slot");
-        assert!(loaded.last().unwrap() - loaded.first().unwrap() >= 4096);
+        let object = t.compile("multipage_ifunc", &source);
+        for binding in ["lazy", "now"] {
+            let mut command = Command::new(
+                std::env::var_os("CARGO_BIN_EXE_bald").unwrap_or_else(|| env!("CARGO_BIN_EXE_bald").into()),
+            );
+            command
+                .args([
+                    "-flavor",
+                    "gnu",
+                    "--no-fork",
+                    "--threads=1",
+                    "-pie",
+                    "--no-relax",
+                    "-z",
+                    "relro",
+                    "-z",
+                    binding,
+                    "-z",
+                    "max-page-size=65536",
+                ])
+                .arg(&object)
+                .arg("-o")
+                .arg(t.dir.path().join("out.elf"))
+                .env("BALD_CACHE", t.dir.path().join(format!("cache-{binding}-{incremental}")));
+            if incremental {
+                command.arg("--incremental");
+            }
+            let linked = command.output().unwrap();
+            assert!(linked.status.success(), "{binding}: {}", String::from_utf8_lossy(&linked.stderr));
+            let image = t.dir.path().join("out.elf");
+            let anchor = sym_addr(&image, "_GLOBAL_OFFSET_TABLE_");
+            let slots = bald_test_support_elf::elf_metadata::section_address(&image, ".igot");
+            assert!(slots >= anchor, "resolver slots must follow their unsigned GOT anchor");
+            let start = sym_addr(&image, "_start");
+            let mut loaded = std::collections::BTreeSet::new();
+            let loads = read_at_va(&image, start + 4, 4096);
+            for bytes in loads.chunks_exact(4) {
+                let instruction = u32::from_le_bytes(bytes.try_into().unwrap());
+                let slot = (anchor & !0xfff) + u64::from((instruction >> 10) & 0xfff) * 8;
+                assert!((slots..slots + 8192).contains(&slot));
+                loaded.insert(slot);
+            }
+            assert_eq!(loaded.len(), 1024, "each IFUNC needs a distinct resolved-address slot");
+            assert!(loaded.last().unwrap() - loaded.first().unwrap() >= 4096);
+        }
     }
 }

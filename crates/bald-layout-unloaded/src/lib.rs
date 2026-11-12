@@ -5,7 +5,7 @@
 
 use bald_address_domains::FileOffset;
 use bald_arithmetic::align_up_pow2 as align_up;
-use bald_elf_types::SHF_ALLOC;
+use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 /// Place the sections `order` names that a link does not load from file
@@ -69,9 +69,28 @@ fn relocated(section: &&OutputSection) -> bool {
 
 /// The room a link with these sections leaves for a patch at the end of
 /// its global offset table: a quarter of its relocated data, and 16 KiB.
-pub fn protected(outsecs: &[OutputSection]) -> u64 {
+pub fn protected(outsecs: &[OutputSection], arch: Arch, got_size: u64) -> u64 {
     let size: u64 = outsecs.iter().filter(relocated).map(|section| section.size).sum();
-    align_up(size / 4, 16) + (16 << 10)
+    let requested = align_up(size / 4, 16) + (16 << 10);
+    if arch.is_aarch64()
+        && let Some(slots) =
+            outsecs.iter().find(|section| section.size != 0 && matches!(section.name.as_ref(), b".igot" | b".igot.plt"))
+    {
+        // Hosted input bytes have their own extent/alignment after the
+        // generated GOT. Do not infer spare protected capacity around them.
+        if outsecs.iter().any(|section| section.name.as_ref() == b".got" && section.inputs.any()) {
+            return 0;
+        }
+        // Small-PIC IFUNC loads reach only 32 KiB from Page(GOT). Leave
+        // space for the real GOT, every resolver slot, its alignment and
+        // the worst within-page GOT offset before reserving unused bytes.
+        let used = align_up(got_size, 16)
+            .saturating_add(slots.size)
+            .saturating_add(slots.align.max(1) - 1)
+            .saturating_add(0xfff);
+        return requested.min((1u64 << 15).saturating_sub(used) & !15);
+    }
+    requested
 }
 
 /// With `slack`, room at the end of a writable `.got`: zeros that the
@@ -79,12 +98,15 @@ pub fn protected(outsecs: &[OutputSection]) -> u64 {
 /// must keep so (a slot it adds to the table, a changed object's
 /// `.data.rel.ro` that no longer fits where it was) goes there, and not
 /// in a patch segment that stays writable.
-pub fn protected_room(slack: bool, outsecs: &mut [OutputSection]) {
-    let room = protected(outsecs);
+pub fn protected_room(slack: bool, arch: Arch, got_size: u64, outsecs: &mut [OutputSection]) {
+    if !slack {
+        return;
+    }
+    let room = protected(outsecs, arch, got_size);
     let table = |section: &&mut OutputSection| {
         section.name.as_ref() == b".got" && section.flags & bald_elf_types::SHF_WRITE != 0 && !section.is_nobits()
     };
-    if let Some(table) = outsecs.iter_mut().find(table).filter(|_| slack) {
+    if let Some(table) = outsecs.iter_mut().find(table) {
         table.size = align_up(table.size, 16) + room;
     }
 }

@@ -399,9 +399,14 @@ fn plan_for<'link, const LLD: bool>(
                     global_map[index] = u32::MAX;
                     input_order.push(index);
                 }
+                // Only unresolved globals consult these reference bits below.
+                // Defined inputs need no name decoding for this retention rule.
                 if symbol.is_undef()
-                    || resolution.globals[index].name != obj.sym_name(symbol)
-                    || resolution.globals[index].lost_copy != bald_resolve_types::LostCopy::None
+                    || matches!(
+                        resolution.globals[index].def,
+                        Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
+                    ) && (resolution.globals[index].name != obj.sym_name(symbol)
+                        || resolution.globals[index].lost_copy != bald_resolve_types::LostCopy::None)
                 {
                     object_references[index] = true;
                 }

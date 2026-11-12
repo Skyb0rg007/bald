@@ -131,9 +131,14 @@ pub fn write(kept: Option<&Kept>, cache: &std::path::Path, generation: [u8; 16])
 /// end where the room starts.
 pub fn room(layout: &Layout<'_>, cache: &std::path::Path, generation: [u8; 16]) {
     let outsecs = &layout.sections.outsecs;
-    let size = bald_layout_unloaded::protected(outsecs);
+    let size = bald_layout_unloaded::protected(outsecs, layout.target.arch, layout.synthetic.got.size);
     let table = outsecs.iter().find(|section| section.name.as_ref() == b".got" && !section.is_nobits());
     let room = table.and_then(|table| {
+        // A recorded zero-capacity area keeps protected allocations on the
+        // checked/full-link path instead of falling back to writable data.
+        if size == 0 {
+            return Some((table.addr + table.size, 0));
+        }
         let slots = table.size.checked_sub(size).filter(|&slots| slots >= layout.synthetic.got.size)?;
         (slots - layout.synthetic.got.size < 4096).then_some((table.addr + slots, size))
     });

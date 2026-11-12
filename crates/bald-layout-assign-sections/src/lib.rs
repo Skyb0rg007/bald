@@ -354,7 +354,8 @@ pub fn prepare<'link>(
     );
     let OutSecs { secs: mut outsecs, mut by_name, .. } = outsecs;
     let patched = matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64);
-    bald_layout_unloaded::protected_room(opts.incremental && opts.script.is_none() && patched, &mut outsecs);
+    let reserve = opts.incremental && opts.script.is_none() && patched;
+    bald_layout_unloaded::protected_room(reserve, arch, shape.got.size, &mut outsecs);
     if !opts.lld {
         for output in &mut outsecs {
             if output.name.as_ref() == b".text" {
