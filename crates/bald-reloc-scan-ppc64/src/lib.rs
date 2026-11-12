@@ -635,7 +635,18 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     out.import_if(s.interposable(), ImportKind::AbsRef);
                     return Ok(0);
                 }
-                let dso = if image_relative(rtype) {
+                // GNU ld binds TOC offsets to definitions in this image,
+                // even when other accesses to those exports are preemptible.
+                // Imported definitions still need an indirect access.
+                let local_toc = !s.cx.common.lld
+                    && shared
+                    && toc_relative(rtype)
+                    && s.gidx().is_some_and(|g| {
+                        matches!(s.cx.common.resolution.globals[g.index()].def, Definition::Section(_))
+                    });
+                let dso = if local_toc {
+                    None
+                } else if image_relative(rtype) {
                     s.pc_relative_dso(name)?
                 } else if s.cx.common.pic && s.moves() {
                     // An absolute field narrower than a pointer, or one

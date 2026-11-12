@@ -299,7 +299,7 @@ pub fn plan<'link>(
         local_map.push(map);
     }
     let mut first_global = symbol_index(syms.len())?;
-    let mut global_map: Vec<u32> = Vec::with_capacity(resolution.globals.len());
+    let mut global_map = vec![0; resolution.globals.len()];
     let tls_bytes = if bin.tls_common_sec.is_some() {
         bin.common_offsets
             .iter()
@@ -364,22 +364,29 @@ pub fn plan<'link>(
             }
         }
     }
+    // Preserve LLD insertion order while visiting the input symbols for retention.
+    let mut order = Vec::with_capacity(if options.lld { resolution.globals.len() } else { 0 });
     if options.lld {
+        let mut seen = vec![false; resolution.globals.len()];
         for (fi, obj) in files.iter().enumerate() {
             for (si, symbol) in obj.symbols.iter().enumerate().skip(obj.first_global) {
+                let index = resolution.file_globals[fi][si - obj.first_global].index();
+                if !std::mem::replace(&mut seen[index], true) {
+                    order.push(index);
+                }
                 if symbol.is_undef()
-                    || resolution.globals[resolution.file_globals[fi][si - obj.first_global].index()].name
-                        != obj.sym_name(symbol)
-                    || resolution.globals[resolution.file_globals[fi][si - obj.first_global].index()].lost_copy
-                        != bald_resolve_types::LostCopy::None
+                    || resolution.globals[index].name != obj.sym_name(symbol)
+                    || resolution.globals[index].lost_copy != bald_resolve_types::LostCopy::None
                 {
-                    object_references[resolution.file_globals[fi][si - obj.first_global].index()] = true;
+                    object_references[index] = true;
                 }
             }
         }
+        order.extend((0..seen.len()).filter(|&index| !seen[index]));
     }
     let mut script_locals = false;
-    for (index, g) in resolution.globals.iter().enumerate() {
+    for index in (0..resolution.globals.len()).map(|index| if options.lld { order[index] } else { index }) {
+        let g = &resolution.globals[index];
         if !options.lld
             && g.lost_copy == bald_resolve_types::LostCopy::Strong
             && !matches!(g.def, Definition::Section(_) | Definition::Absolute { .. })
@@ -391,7 +398,6 @@ pub fn plan<'link>(
             || (options.lld && !object_references[index] || needed.get(index) == Some(&false))
                 && matches!(g.def, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
         {
-            global_map.push(0);
             continue;
         }
         let unresolved_binding = || {
@@ -407,7 +413,6 @@ pub fn plan<'link>(
         };
         let (st_info, st_other, shndx, value, size) = match g.def {
             Definition::DiscardedCommon { .. } => {
-                global_map.push(0);
                 continue;
             }
             Definition::Section(r) => {
@@ -441,7 +446,6 @@ pub fn plan<'link>(
                     if p.out_sec == DROPPED {
                         // GC removes the definition, including its debug references.
                         if options.lld || options.gc_sections {
-                            global_map.push(0);
                             continue;
                         }
                         (g.defined_info(sym.st_info), g.visibility(), SecIdx::Reserved(SHN_UNDEF), 0, 0)
@@ -551,7 +555,7 @@ pub fn plan<'link>(
         } else {
             (st_info, size)
         };
-        global_map.push(symbol_index(syms.len())?);
+        global_map[index] = symbol_index(syms.len())?;
         sym_sec.push(shndx);
         let st_other = st_other | if g.variant_cc { 0x80 } else { 0 };
         syms.push(Sym {
