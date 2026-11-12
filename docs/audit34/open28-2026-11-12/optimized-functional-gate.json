@@ -1,0 +1,413 @@
+{
+  "status": "passed",
+  "profile": "optimized",
+  "qualified_source_commit": "0f849cf890231356580a4bc9b6498f0ac047dca6",
+  "baseline_source": "122028b7de7abb9bb09ce0222cadffd3afc1dafb",
+  "binary": "/dev/shm/open28-final3-optimized-bald",
+  "binary_sha256": "8f3b7fd161f2f90626c725c50b376963fba742af1df868d01ca92956e0a1068a",
+  "binary_sha256_before_after_identical": true,
+  "selected_findings_passed": 28,
+  "selected_method_case_count": 28,
+  "selected_findings": [
+    "audit44_coffharness::lld_link_lto_selectany_data_yields_to_a_native_definition",
+    "audit44_coffharness::lld_lto_weak_data_definition_replaces_a_native_common",
+    "audit44_coffharness::lld_weak_reference_binds_to_an_import_thunk_another_object_loads",
+    "audit44_coffharness::lld_archive_weak_definition_does_not_replace_an_import_thunk",
+    "audit44_coffharness::lld_mingw_weak_definition_keeps_a_selectany_archive_member_lazy",
+    "audit44_gnuharness::gnu_lto_reload_needs_a_strong_library_after_a_weak_one_for_a_later_ir_common",
+    "audit44_gnuharness::gnu_lto_reload_needs_an_as_needed_library_for_a_provided_name_an_ir_common_declares",
+    "audit44_gnuharness::gnu_defsym_does_not_hide_a_common_from_archive_and_as_needed_library_loading",
+    "audit44_gnuharness::gnu_lto_defsym_defined_ir_reference_does_not_need_an_as_needed_library",
+    "audit44_gnuharness::gnu_clang_lto_weak_wrapped_reference_extracts_the_archive_wrapper",
+    "audit44_incrharness::patch_drops_an_archive_member_whose_name_a_changed_object_now_defines_weakly",
+    "audit44_incrharness::patch_extracts_an_archive_member_for_a_new_reference_a_later_weak_definition_answers",
+    "audit44_incrharness::lld_patch_imports_a_name_a_shared_library_stops_defining_but_still_calls",
+    "audit44_incrharness::lld_patch_loads_a_thin_archive_member_for_a_new_reference_a_later_shared_library_also_defines",
+    "audit44_incrharness::patch_drops_an_archive_member_whose_only_reference_turns_weak",
+    "audit44_machoharness::ld64_chained_fixups_store_initializers_as_init_offsets",
+    "audit44_machoharness::ld64_bundle_loader_definition_is_not_replaced_by_an_archive_member",
+    "audit44_machoharness::ld64_archive_member_is_extracted_before_a_later_bitcode_definition",
+    "audit44_machoharness::ld64_reexported_export_list_symbol_takes_weakness_from_the_dylib_it_binds_to",
+    "audit44_machoharness::ld64_weak_hidden_native_copy_does_not_hide_a_bitcode_default_copy",
+    "audit45_coffharness::lld_optional_include_imports_a_name_only_an_import_library_defines",
+    "audit45_coffharness::lld_mingw_lto_pdb_modules_are_the_lto_objects_lld_names",
+    "audit45_machoharness::ld64_flat_or_bundle_loader_import_takes_weakness_only_from_its_provider",
+    "audit45_wasmharness::wasm_lto_earlier_weak_definition_prevails_over_a_later_comdat_inline_definition",
+    "audit45_wasmharness::wasm_pie_ignore_all_calls_a_trap_stub_for_an_undefined_function",
+    "audit45_wasmharness::wasm_lto_weak_definition_does_not_replace_an_earlier_shared_library_definition",
+    "audit45_wasmharness::wasm_whole_archive_does_not_load_start_lib_objects",
+    "audit45_wasmharness::wasm_bitcode_definition_satisfies_references_with_different_import_modules"
+  ],
+  "preservation_status": "passed",
+  "preservation_passed": 177,
+  "preservation_expected": 177,
+  "exact_method_case_count": 205,
+  "canonical_original_source_bytes_preserved_and_verified": true,
+  "canonical_product_assertions_fixtures_flags_unchanged": true,
+  "canonical_all_original_suite_source_bytes_unchanged": false,
+  "canonical_byte_identical_suite_count": 58,
+  "canonical_reference_oracle_correction_count": 1,
+  "canonical_reference_oracle_exception": {
+    "status": "verified exact reference-only correction",
+    "declaration_sha256": "404b90b141a2da3675947d24dbdd51db58d9d9704fcf4ea31d2c456c44815cf2",
+    "original_source_sha256": "a604c53ff86d245f61c2070044259eba2202c03f12c8f71aee4056191e480718",
+    "adapted_source_sha256": "0dc61031c787f5cb8baf5a51d48851ca06a8aff453f22bac922a21974aec2118",
+    "reference_matrix_sha256": "51ab6dca7f2386665f6ca6ede8cc7a6ebbb9d10212b59904b5c4a24805a19843",
+    "reference_cases": 8,
+    "reference_outcomes": [
+      {
+        "compiler_major": 18,
+        "lto": "thin",
+        "input_order": "native-first",
+        "reference_exit": 101,
+        "reference_image_sha256": "6ab2335f714f1d5ebf19ba6e8f364c44debb99abd2de03e3fd8f7deb18ba9d61",
+        "link_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "link_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "compiler_major": 18,
+        "lto": "thin",
+        "input_order": "bitcode-first",
+        "reference_exit": 102,
+        "reference_image_sha256": "0bf0decf5df6b6b821e72229f9887fa86cb6294a4527ea17090afce8ecef9819",
+        "link_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "link_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "compiler_major": 18,
+        "lto": "full",
+        "input_order": "native-first",
+        "reference_exit": 101,
+        "reference_image_sha256": "51cf1ecd7ffa0411718dbeb35d9b89797daff46c53931faa5cc3d93de219b2ab",
+        "link_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "link_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "compiler_major": 18,
+        "lto": "full",
+        "input_order": "bitcode-first",
+        "reference_exit": 102,
+        "reference_image_sha256": "265d644f846866bf0a7b5162a3491b77b6342987fe1942908493e98a78393f5a",
+        "link_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "link_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "compiler_major": 19,
+        "lto": "thin",
+        "input_order": "native-first",
+        "reference_exit": 101,
+        "reference_image_sha256": "08da1d3862a6a544ccdf63721fb847b73cfa40d9ad5967541e7de9933d9bf03b",
+        "link_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "link_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "compiler_major": 19,
+        "lto": "thin",
+        "input_order": "bitcode-first",
+        "reference_exit": 102,
+        "reference_image_sha256": "b9af497da3f63c742b995dcc4184f02533778fad3e273389e76a0ac10a79ccef",
+        "link_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "link_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "compiler_major": 19,
+        "lto": "full",
+        "input_order": "native-first",
+        "reference_exit": 101,
+        "reference_image_sha256": "df2a465faea0a5d931cd42f5b4a537facdc43687fd85e4b59bfcfc9c307f701c",
+        "link_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "link_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "compiler_major": 19,
+        "lto": "full",
+        "input_order": "bitcode-first",
+        "reference_exit": 102,
+        "reference_image_sha256": "9cc97623a7f5b34e53daf996aea5ec247c3278476f6d82794e183c0fcaf58504",
+        "link_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "link_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "wine_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "all_product_assertions_fixtures_flags_unchanged": true,
+    "sole_reference_assertion_and_its_diagnostic_changed": true,
+    "supporting_matrix_candidate_sha256": "9641ab20970d2bca0e1955525b2084f04dd9b9420481e35d339cd8f308e7feea",
+    "supporting_matrix_candidate_matches_reference": false,
+    "boundary": "This matrix proves the pinnedLLD23 reference contract. Its historical candidate outcomes are retained honestly and provide no final-candidate acceptance; current product assertions must pass in each actual205 run.",
+    "corrected_harness_binding": {
+      "receipt_path": "/tmp/open28-candidate2-corrected-coff-harness-receipt.json",
+      "receipt_sha256": "26b5738ae1807851cd92191a720fd4aa88d90f9accfbc55680216c339929ada4",
+      "private_executable": "/dev/shm/open28-candidate2-canonical-audit44-coff",
+      "private_executable_sha256": "37f6aca7b53aedba2c83b44e16e6833e6ece1853bd452212f73cd3378b400e3e",
+      "original_private_harness_preserved": true
+    }
+  },
+  "canonical_original_suite_count": 59,
+  "canonical_harness_source_manifest_sha256": "b76592f61a2d8ff2a4607aeffe4ccf559fa358348149d61088253ffe447b1b13",
+  "no_skips": true,
+  "no_tool_or_reference_blocks": true,
+  "actual_completed_run_not_inferred": true,
+  "full_production_file_count": 3953,
+  "full_production_manifest_sha256": "20c0c28fe783d4a3e83c9e8817519e69a313500ddd6001ab4c1415a5fde8d43f",
+  "source_guards_verified_at_import": true,
+  "raw_results": {
+    "path": "/dev/shm/open28-final3-optimized205/results.json",
+    "sha256": "099399cfc3a7dfe77bc42c6fa3e5c3a22699ef0684d96c611668a3472d04cc8d"
+  },
+  "raw_summary": {
+    "path": "/dev/shm/open28-final3-optimized205/summary.json",
+    "sha256": "cd532d8c7b5302a0b99bcbeb17f48c58524738ac1ef4ca10ed946e0c1efb67c7"
+  },
+  "input_receipts": [
+    {
+      "path": "/dev/shm/open28-final3-optimized205/summary.json",
+      "sha256": "cd532d8c7b5302a0b99bcbeb17f48c58524738ac1ef4ca10ed946e0c1efb67c7"
+    },
+    {
+      "path": "/dev/shm/open28-final3-optimized205/results.json",
+      "sha256": "099399cfc3a7dfe77bc42c6fa3e5c3a22699ef0684d96c611668a3472d04cc8d"
+    },
+    {
+      "path": "/workspace/bald/docs/audit34/open28-2026-11-12/functional-plan.json",
+      "sha256": "92d0a445802856b596f4d137af938d540e320baaf0c549b2973456589729df68"
+    },
+    {
+      "path": "/tmp/open28-functional/current59-artifact-map.json",
+      "sha256": "97738899aeb3ff5ff61f0701261b818afd824339aca7e5d34835e9fc19604f98"
+    },
+    {
+      "path": "/tmp/open28-final3-optimized-build-receipt.json",
+      "sha256": "92ef77e90fa15aa5bc39886fe84ab2ff0813fbd4c910fce8ed9c8bac1a75a31e"
+    },
+    {
+      "path": "/workspace/bald/docs/audit34/open28-2026-11-12/run-packet.py",
+      "sha256": "4affe433b3390ba131a27efeac1b70b7d84db50afcfb100c8c1a1f2399332a98"
+    },
+    {
+      "path": "/workspace/bald/docs/audit34/open28-2026-11-12/scope.json",
+      "sha256": "9a6cb38069979e3135890d655188c63c6d5a0e217c106f4b87a33bc42de1b727"
+    },
+    {
+      "path": "/workspace/bald/docs/audit34/open28-2026-11-12/preservation-plan.json",
+      "sha256": "aa4423a4058312c75ca014ebfae4e5631372d598075c1aa51bdf82e7e00d19de"
+    },
+    {
+      "path": "/workspace/bald/docs/audit34/open28-2026-11-12/canonical-harness-source-manifest.json",
+      "sha256": "b76592f61a2d8ff2a4607aeffe4ccf559fa358348149d61088253ffe447b1b13"
+    },
+    {
+      "path": "/workspace/bald/docs/audit34/open28-2026-11-12/functional-case-environment.json",
+      "sha256": "0d8bbc0d8751a7aeedfbc5c00a05b2d0234f8edd1fce8387b5af22ff36bfb53f"
+    }
+  ],
+  "provenance_receipts": [
+    {
+      "path": "/dev/shm/open31-integration-original-harness-build/receipt.json",
+      "sha256": "3aa3cc8b55fc2ecebf91f3e308444974b317590be641c0d6832eb98144382be4"
+    },
+    {
+      "path": "/tmp/main122-count-build-receipt.json",
+      "sha256": "dfa0e08021b708c53727e480f602541b701a62bb06882471e2b6cf4da4df5463"
+    },
+    {
+      "path": "/dev/shm/main122-count-build/source-adapters.json",
+      "sha256": "21a226f532b1cf2b5f9a90f057f77ea0f5a44a063e5d62d4531005b1dff6a23d"
+    }
+  ],
+  "case_environment": {
+    "path": "/workspace/bald/docs/audit34/open28-2026-11-12/functional-case-environment.json",
+    "sha256": "0d8bbc0d8751a7aeedfbc5c00a05b2d0234f8edd1fce8387b5af22ff36bfb53f",
+    "manifest": {
+      "audit38_gnures::gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit38_gnures::gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit39_replace::patch_merges_cet_properties_again_when_the_restricting_object_changes": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-cet-gcc14"
+        ]
+      },
+      "audit41_gnures::gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit42_gnures::gnu_lto_reloaded_library_does_not_displace_a_common_a_later_native_weak_definition_replaced": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit42_gnures::gnu_lto_output_of_a_member_the_group_rescan_extracts_follows_the_objects_before_it": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit42_gnures::gnu_lto_group_rescan_probes_an_ir_member_before_a_later_archive_upgrades_the_common": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit42_gnures::gnu_lto_reload_needs_an_as_needed_library_defining_a_name_later_native_objects_define_and_use": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit42_gnures::gnu_gcc_lto_common_probe_member_weak_definition_yields_to_a_shared_library": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit42_gnures::gnu_lto_group_rescan_member_reference_does_not_need_an_earlier_as_needed_library": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit42_projects::gnu_gcc_lto_common_probed_member_references_do_not_need_an_as_needed_library": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit42_projects::gnu_clang_lto_common_probed_member_definition_is_not_final_for_a_weak_reference": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit42_projects::gnu_lto_weak_ir_definition_is_ir_only_beside_an_unneeded_as_needed_library": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit42_projects::gnu_lto_dead_ir_reference_does_not_need_a_library_a_needed_library_lists": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit43_gnuharness::gnu_lto_ir_symver_default_definition_does_not_need_a_later_as_needed_library": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit43_gnuharness::gnu_gcc_lto_hidden_ir_common_resolves_to_an_ir_symver_default_definition": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit43_gnuharness::gnu_lto_member_whose_common_answers_a_reference_is_claimed_before_the_members_it_extracts": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit43_gnuharness::gnu_lto_common_displaced_by_an_as_needed_library_probes_no_later_ir_member": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit43_gnuharness::gnu_lto_reload_does_not_bind_a_later_ir_common_to_an_earlier_as_needed_library": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit43_gnuharness::gnu_lto_common_is_displaced_by_a_strong_shared_definition_not_an_earlier_weak_one": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit43_gnuharness::gnu_lto_shared_output_ir_common_is_not_displaced_by_an_earlier_weak_library_definition": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit43_gnuharness::gnu_lto_forced_root_displaced_ir_common_links_against_the_as_needed_library": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit43_gnuharness::gnu_lto_group_rescan_does_not_load_an_ir_common_member_for_a_later_native_common": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit43_gnuharness::gnu_lto_reload_lets_an_earlier_as_needed_library_replace_a_common_that_displaced_an_ir_weak_definition": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit44_gnuharness::gnu_lto_ir_common_before_an_ir_weak_definition_yields_to_an_earlier_weak_library_definition": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit44_gnuharness::gnu_lto_ir_common_beats_a_later_native_weak_definition_beside_a_weak_library": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit44_gnuharness::gnu_lto_common_beside_an_ir_weak_member_displaced_by_a_library_extracts_no_later_definition": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit44_gnuharness::gnu_lto_reload_needs_a_strong_library_after_a_weak_one_for_a_later_ir_common": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit44_gnuharness::gnu_lto_reload_needs_an_as_needed_library_for_a_provided_name_an_ir_common_declares": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit44_gnuharness::gnu_defsym_does_not_hide_a_common_from_archive_and_as_needed_library_loading": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit44_gnuharness::gnu_lto_defsym_defined_ir_reference_does_not_need_an_as_needed_library": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit44_gnuharness::gnu_lto_script_conditional_reads_a_name_an_ir_common_defines": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      },
+      "audit44_gnuharness::gnu_clang_lto_weak_wrapped_reference_extracts_the_archive_wrapper": {
+        "path_prefix": [
+          "/dev/shm/open35-reference-sdk/bin-gcc13"
+        ]
+      }
+    },
+    "base_path": "/dev/shm/open-count-cdc-ar/bin:/dev/shm/open46-i686-gcc/bin:/tmp/open53-runtime-bin:/dev/shm/current-open-gxx/bin:/tmp/r17-expanded-bin:/workspace/.bald-tools/llvm/usr/lib/llvm-19/bin:/workspace/tooling/round14-cross/usr/bin:/tmp/open53-runtime-bin:/workspace/.bald-tools/cross-binutils-2.44/usr/bin:/workspace/tooling/tlsdesc/usr/bin:/workspace/.bald-tools/mingw/usr/bin:/workspace/.bald-tools/llvm/usr/lib/llvm-18/bin:/workspace/.bald-tools/uv-venv/bin:/workspace/.bald-tools/cargo/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/override:/opt/codex/runtimes/codex-primary-runtime/dependencies/python/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin:/opt/codex/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/home/agent/.local/bin:/opt/codex/runtimes/codex-primary-runtime/dependencies/bin/fallback",
+    "default_path": "/bin:/usr/bin",
+    "guard_verified_before_after": true,
+    "override_policy": "prepend selected PATH only"
+  },
+  "importer": {
+    "path": "/workspace/bald/docs/audit34/open28-2026-11-12/functional-evidence.py",
+    "sha256": "04dce01ff79ca933f7c7a4e11505a8ffb45e57c1be5c874bc57045821b9b217e"
+  },
+  "recorded_utc": "2026-11-12T13:45:06.017360+00:00",
+  "boundary": "Actual205 exact methods all passed, with58 original byte-identical suites and1 explicitly declared reference-only oracle correction against this private binary and source; selected28 plus177preservation. Historical harness compilation sources are separate from current production source. Importer performs no builds/tests/counters and changes no raw result/log/source bytes."
+}

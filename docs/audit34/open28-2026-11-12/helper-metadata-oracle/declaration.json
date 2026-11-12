@@ -1,0 +1,57 @@
+{
+  "status": "Prepared-only minimal oracle maintenance, backed by actual original baseline122 reproduction; patch not applied and maintained runs pending",
+  "path": "crates/bald-input-scan/tests/plain_metadata.rs",
+  "baseline_source": "122028b7de7abb9bb09ce0222cadffd3afc1dafb",
+  "reviewed_source": "3918568bc35bf3e13434e6542f050a6156fd7c7b",
+  "baseline_original_test_sha256": "3288190219625a480fd88a2121d7a2661a33469fa682a64cf0effa953eebf71f",
+  "original_sha256": "3288190219625a480fd88a2121d7a2661a33469fa682a64cf0effa953eebf71f",
+  "adapted_sha256": "e8236bc7abc05697f1e855f052b4df6ba30319998b638a54d079558516358439",
+  "patch": "/tmp/open28-plain-metadata-oracle.patch",
+  "patch_sha256": "c73081bcef00781ecd0a37bdcc64b54e20108584666602c42aded17a07eff71f",
+  "native_section_definition_bit": 1048576,
+  "not_replace_full_link_bit": 256,
+  "expected_observations": [
+    {
+      "actual": 1048712,
+      "old_expected": 136,
+      "new_expected": 1048712
+    },
+    {
+      "actual": 1048584,
+      "old_expected": 8,
+      "new_expected": 1048584
+    }
+  ],
+  "scope": "Two exact full-flag equality expectations gain the already-existing native section definition bit20; certificate-independence semantic mask gains the same bit. No fixture/object/flag/expected certificate policy changes.",
+  "static_evidence": {
+    "input_scan_production_and_original_test_git_unchanged_between_baseline_and_reviewed_source": true,
+    "baseline_defined_replace_flags_branch": "u32::from(other & 3) << 17 | u32::from(info >> 4 == 2) << 19 | 1 << 20",
+    "reviewed_defined_replace_flags_branch": "u32::from(other & 3) << 17 | u32::from(info >> 4 == 2) << 19 | 1 << 20",
+    "changed_input_types_behavior": "Only the SHN_UNDEF branch gained weak-binding bit19; these fixtures use defined shndx1, info0x12 and cannot enter that branch."
+  },
+  "required_baseline_evidence": {
+    "receipt": "/tmp/open28-plain-metadata-baseline122-receipt.json",
+    "receipt_sha256": "70d13894508d128ac22f26b6fad3e6b921349e54ad6c85e70dd864e1639daf3f",
+    "source": "122028b7de7abb9bb09ce0222cadffd3afc1dafb",
+    "original_test_sha256": "3288190219625a480fd88a2121d7a2661a33469fa682a64cf0effa953eebf71f",
+    "stdout": {
+      "path": "/tmp/open28-plain-metadata-baseline122.jsonl",
+      "sha256": "97419c93336b03f3ff796d9418fbb17bcd6bd61f7449fb1f0a81d79692cf7078"
+    },
+    "stderr": {
+      "path": "/tmp/open28-plain-metadata-baseline122.log",
+      "sha256": "734e8d65a0ea17a1472d86bd2c1d4b08ddc0b0bc30fb0616c2a9a642b308a4cb"
+    },
+    "passed": 5,
+    "failed": 2,
+    "ignored": 0,
+    "failed_methods": [
+      "only_the_first_of_multiple_global_rows_carries_the_certificate",
+      "plain_certificate_is_an_independent_first_row_bit"
+    ],
+    "actual_exact_flag_differences_confirmed": true,
+    "producer_restored_clean": true,
+    "all_private_executable_hashes_unchanged": true
+  },
+  "required_followup": "Root may apply the exact prepared patch after review, then rerun all7 maintained tests at baseline and current source; retain original baseline failure logs and all original/adapted hashes. This declaration grants no passing credit or source qualification."
+}

@@ -1,0 +1,10 @@
+{
+  "crates/bald-pe-driver-paths/tests/optional_imports.rs": {
+    "original_sha256": "c73342f3f2af9c7dcf1bff916d0a0110a34c5d32e559997aa7f51d40a59023ec",
+    "adapted_sha256": "430a6afa9b83417adddf5bb82199e3d040bb61b19c3758054f3bd8bd4b064443",
+    "reason": "Move backing COFF bytes before InputContext so Rust drop order outlives the borrowed context. Exact statement movement only; every assertion, fixture and flag unchanged.",
+    "diff": "--- crates/bald-pe-driver-paths/tests/optional_imports.rs (candidate2)\n+++ crates/bald-pe-driver-paths/tests/optional_imports.rs (lifetime-order-maintained)\n@@ -21,9 +21,9 @@\n \n #[test]\n fn selected_optional_import_roots_survive_gc_without_hardening_missing_names() {\n+    let bytes = bald_pe_driver_directives::object(0x8664, &[]).unwrap();\n     let storage = LinkStorage::new();\n     let context = InputContext::new(&storage, Default::default(), false, false, None);\n-    let bytes = bald_pe_driver_directives::object(0x8664, &[]).unwrap();\n     let mut objects = vec![CoffObject::parse(\"main.obj\", &bytes).unwrap()];\n     let imports = [imported(\"plugin\", IMPORT_TYPE_CODE), imported(\"data\", IMPORT_TYPE_DATA)];\n     let roots = [b\"plugin\".to_vec(), b\"__imp_data\".to_vec(), b\"data\".to_vec(), b\"missing\".to_vec()];\n",
+    "original_source": "/workspace/bald/docs/audit34/open28-2026-11-12/helper-maintenance/optional_imports.original.rs",
+    "adapted_source": "/workspace/bald/docs/audit34/open28-2026-11-12/helper-maintenance/optional_imports.adapted.rs"
+  }
+}

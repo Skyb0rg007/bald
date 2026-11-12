@@ -1,0 +1,25 @@
+{
+  "boundary": "Preserved exact former single-phase recipe bytes. Earlier failed/raw reports remain untouched and receive no acceptance credit in the new three-phase protocol.",
+  "files": [
+    {
+      "original_path": "/workspace/bald/docs/audit34/open28-2026-11-12/evidence-tools/make-focused-plan.py",
+      "sha256": "c464f79db51c5ef3250aa58fd62d20403cd35e6a686b524c353990400dff2fdf",
+      "snapshot": "focused-single-phase-history/make-focused-plan.py.c464f79db51c.txt"
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open28-2026-11-12/evidence-tools/run-focused.py",
+      "sha256": "e6da204842eebcca539fb4c7607c7a960b135550a0488773b0b17a0ae5a6de90",
+      "snapshot": "focused-single-phase-history/run-focused.py.e6da204842ee.txt"
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open28-2026-11-12/evidence-tools/import-focused-results.py",
+      "sha256": "8acf10d5fcb1db5ca858a9ed929008e918484b460abed99af4e02281bd17a7eb",
+      "snapshot": "focused-single-phase-history/import-focused-results.py.8acf10d5fcb1.txt"
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open28-2026-11-12/final-evidence47.py",
+      "sha256": "ecdd48acb3b100bdafb838350e85131baca6dcc71c2aad6d872e0c471e45e466",
+      "snapshot": "focused-single-phase-history/final-evidence47.py.ecdd48acb3b1.txt"
+    }
+  ]
+}

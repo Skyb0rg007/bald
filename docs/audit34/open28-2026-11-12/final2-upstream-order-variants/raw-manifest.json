@@ -1,0 +1,1436 @@
+{
+  "source_root": "/dev/shm/open28-final2-upstream-order-variants",
+  "recorded_utc": "2026-11-12T13:13:45.532524+00:00",
+  "files": {
+    "attempt/repeated-archive-gnu/bin-bald/ld": {
+      "kind": "symlink",
+      "target": "/dev/shm/open28-final2-optimized-bald",
+      "sha256": "36b137be95d24056972e1a9b857f9309dc2a862a3aa6028c05c4e398b8590ff5",
+      "size": 37,
+      "mode": "0o777"
+    },
+    "attempt/repeated-archive-gnu/bin-reference/ld": {
+      "kind": "symlink",
+      "target": "/usr/bin/x86_64-linux-gnu-ld.bfd",
+      "sha256": "161a1ff2ab431b1b52c12ea85fef9ebd8bf9c0466e92f5f94be892c7d1bc0a3b",
+      "size": 32,
+      "mode": "0o777"
+    },
+    "attempt/repeated-archive-gnu/cache": {
+      "kind": "file",
+      "sha256": "a7529a37c084eeda27ff26c30c73d707fc2562662bbaa7f6bf4f8b25883005f6",
+      "size": 25336,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/cache.build-id": {
+      "kind": "file",
+      "sha256": "2839bff74c41eb5e9a087eca069ddc593284f6d3cdf79976e16f96946d174b9e",
+      "size": 144,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/cache.elf-archives-reuse": {
+      "kind": "file",
+      "sha256": "262bc5f97944115672fb2c058c7598bdb334df0cb058d9241c429140553dbec0",
+      "size": 11094,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/cache.elf-churn": {
+      "kind": "file",
+      "sha256": "ac6f8ca8afe2354f9dda5203e307e638c91140f7414ecadebf2c34fa9251762e",
+      "size": 16,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "68ba553c26d6f476c188f3001e421542ba85bb183321baacc59bea5ed43366d5",
+      "size": 4743,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/edit.c": {
+      "kind": "file",
+      "sha256": "1e5d2ed3960288c7da604b0d88cb6bbfb1d3c7913c6137dc2947306e44c6f60e",
+      "size": 45,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/edit.o": {
+      "kind": "file",
+      "sha256": "66d76196fa7c35c268524de4e5beb94cc32fa66a2963a21b085613c2113b7eb4",
+      "size": 1424,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/final-fresh": {
+      "kind": "file",
+      "sha256": "33bd729a0b4ead42671d963f559783c805187f2cddb542ee0f029dbe2e76bd99",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-gnu/final-prog": {
+      "kind": "file",
+      "sha256": "c8565b4082c66089432055b8ec0b0b30c26ad0803c5c4c1cfb59faa5c3b3a332",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-gnu/final-reference": {
+      "kind": "file",
+      "sha256": "360db20f8c2745a3589d83b10b15e33015185cbfb17c60dd47f9b1618699a325",
+      "size": 16280,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-gnu/fresh": {
+      "kind": "file",
+      "sha256": "33bd729a0b4ead42671d963f559783c805187f2cddb542ee0f029dbe2e76bd99",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-gnu/initial-fresh": {
+      "kind": "file",
+      "sha256": "5ecf6bbe727355493e63d54aa18dbf6ef859568182017f27f8c99761b51320c9",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-gnu/initial-prog": {
+      "kind": "file",
+      "sha256": "964808ae0f676f9fe36e32fb970dd8c3137d30a86b26543612f0e54471614398",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-gnu/initial-reference": {
+      "kind": "file",
+      "sha256": "a1d449921b6df27b1f6ab8a1104067f7a19aefac9238632c54e5eb748df17f1a",
+      "size": 16280,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-gnu/libp.a": {
+      "kind": "file",
+      "sha256": "3c1781317128596453afde2cc9f4345be49d3f4f02205a6de14a24885f3ed307",
+      "size": 2256,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/000.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/000.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/001.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/001.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/002.stderr": {
+      "kind": "file",
+      "sha256": "ff9c679bf41af237c54d36ca8823644c7d55e45b36b199b07ee83f91027d5d3f",
+      "size": 993,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/002.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/003.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/003.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/004.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/004.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/005.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/005.stdout": {
+      "kind": "file",
+      "sha256": "1178c575ff6d748a9b3141377820bc8fa9d6f9ac1ce17cd4d9d5a3af69293b41",
+      "size": 11,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/006.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/006.stdout": {
+      "kind": "file",
+      "sha256": "1178c575ff6d748a9b3141377820bc8fa9d6f9ac1ce17cd4d9d5a3af69293b41",
+      "size": 11,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/007.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/007.stdout": {
+      "kind": "file",
+      "sha256": "1178c575ff6d748a9b3141377820bc8fa9d6f9ac1ce17cd4d9d5a3af69293b41",
+      "size": 11,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/008.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/008.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/009.stderr": {
+      "kind": "file",
+      "sha256": "e87b8697e3bb8c610c88fa733586bbca8c662fca06522e08f7a2bee1767e6ef9",
+      "size": 1410,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/009.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/010.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/010.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/011.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/011.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/012.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/012.stdout": {
+      "kind": "file",
+      "sha256": "cb21bec33627fcf877f98bfd0b694d84f1c77674ebb1c46ccd2772970cf83c01",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/013.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/013.stdout": {
+      "kind": "file",
+      "sha256": "cb21bec33627fcf877f98bfd0b694d84f1c77674ebb1c46ccd2772970cf83c01",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/014.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/logs/014.stdout": {
+      "kind": "file",
+      "sha256": "cb21bec33627fcf877f98bfd0b694d84f1c77674ebb1c46ccd2772970cf83c01",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/main.c": {
+      "kind": "file",
+      "sha256": "632892980d8bec9390b2eb7d56f77991d663ae5e9635e5f9afea29e84c1f8753",
+      "size": 130,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/main.o": {
+      "kind": "file",
+      "sha256": "d14e682572a78babcc2a84032ef5057fa850879a9f1ec4fabfd392e1639ced9d",
+      "size": 1704,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/middle.c": {
+      "kind": "file",
+      "sha256": "5880af1fbe2304028dcfbebcc17f36b066eb542a058a22fdd1a4acb6932e4cb7",
+      "size": 83,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/middle.o": {
+      "kind": "file",
+      "sha256": "e50263e992b734b668b076020d7923dcd1c5a08d9dfd31cdd60ba11a1ea5ba56",
+      "size": 1728,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/p.c": {
+      "kind": "file",
+      "sha256": "0ad507fef0f36734a44be9f859a4831d256cfb10215e9a295fc9b22c3d4ae16c",
+      "size": 129,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/p.o": {
+      "kind": "file",
+      "sha256": "f34c83887a3595a8a5bc9d25392f9a480e5fdec944114b25f3ee51275c93f4ff",
+      "size": 2112,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/prog": {
+      "kind": "file",
+      "sha256": "c8565b4082c66089432055b8ec0b0b30c26ad0803c5c4c1cfb59faa5c3b3a332",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-gnu/reference": {
+      "kind": "file",
+      "sha256": "360db20f8c2745a3589d83b10b15e33015185cbfb17c60dd47f9b1618699a325",
+      "size": 16280,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-gnu/steps.json": {
+      "kind": "file",
+      "sha256": "0633f9470b8abf51ea2bb54b6598e99587b4b2e0aed155518dd8431a53b3f381",
+      "size": 7019,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/user.c": {
+      "kind": "file",
+      "sha256": "7abefaf80f1808ace230dbf3d0f202b8d3134146e15252f0a124a3bd61c62fa0",
+      "size": 45,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-gnu/user.o": {
+      "kind": "file",
+      "sha256": "0b9376d2d445978b0a7ba9db51910289cbb9bd11184512dd5109d26d8d188f8b",
+      "size": 1424,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/bin-bald/ld": {
+      "kind": "file",
+      "sha256": "1143cccb9b19b27922fee34a121bb167f8dcfa790711d5ad786475bea6d8498e",
+      "size": 104,
+      "mode": "0o755"
+    },
+    "attempt/repeated-archive-lld/bin-bald/ld.lld": {
+      "kind": "symlink",
+      "target": "/dev/shm/open28-final2-optimized-bald",
+      "sha256": "36b137be95d24056972e1a9b857f9309dc2a862a3aa6028c05c4e398b8590ff5",
+      "size": 37,
+      "mode": "0o777"
+    },
+    "attempt/repeated-archive-lld/bin-reference/ld": {
+      "kind": "file",
+      "sha256": "e95d41c71ec23af0023b36829899fc33156f39661506488aee45dce1ccada382",
+      "size": 109,
+      "mode": "0o755"
+    },
+    "attempt/repeated-archive-lld/bin-reference/ld.lld": {
+      "kind": "symlink",
+      "target": "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "sha256": "be619f2f27c25217aa26123fd2e600154fde4634cc1528c376fa4eb77b2dbd1c",
+      "size": 122,
+      "mode": "0o777"
+    },
+    "attempt/repeated-archive-lld/cache": {
+      "kind": "file",
+      "sha256": "6e178243ba90a2e99e90216c4b3cd30678bb7ffd3e4956e82c6955aa0cdb5d99",
+      "size": 23280,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/cache.build-id": {
+      "kind": "file",
+      "sha256": "c2ecd88541c871fb28d7098111d68c59a098d118282027a46b97095a981a2874",
+      "size": 144,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/cache.elf-archives-reuse": {
+      "kind": "file",
+      "sha256": "d7bff922ad17bffe711fc18d226e132bc886f765cd6e1025a5624b11a7840ed7",
+      "size": 2468,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/cache.elf-churn": {
+      "kind": "file",
+      "sha256": "28928c84220472bc83c583ee8190e8e3c39b131319a6e462026e18fcc089dc56",
+      "size": 16,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "8a03bff35f8eb6e17699395bac05cb7be637ac3ceeb1633c204bde36c79f1d7b",
+      "size": 4744,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/edit.c": {
+      "kind": "file",
+      "sha256": "1e5d2ed3960288c7da604b0d88cb6bbfb1d3c7913c6137dc2947306e44c6f60e",
+      "size": 45,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/edit.o": {
+      "kind": "file",
+      "sha256": "66d76196fa7c35c268524de4e5beb94cc32fa66a2963a21b085613c2113b7eb4",
+      "size": 1424,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/final-fresh": {
+      "kind": "file",
+      "sha256": "4e95a235ff6275022d88310c2efa1c58377940e9293947a834c80541532b5ce5",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-lld/final-prog": {
+      "kind": "file",
+      "sha256": "d77ed7cadda292d9bc8cd494d9379db6567ca82342ea6f80e648107ffb077463",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-lld/final-reference": {
+      "kind": "file",
+      "sha256": "979b1938e114f249d75e9fc871ba0398179ef053069f4119414dbc9817353a0f",
+      "size": 7272,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-lld/fresh": {
+      "kind": "file",
+      "sha256": "4e95a235ff6275022d88310c2efa1c58377940e9293947a834c80541532b5ce5",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-lld/initial-fresh": {
+      "kind": "file",
+      "sha256": "9f9ff9a7a054a92ef437769717e53b383a4da865757470e0d9e6d3646eb2f82b",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-lld/initial-prog": {
+      "kind": "file",
+      "sha256": "5cc62d62ed231fcec458fc090496fd2848bd19ab8e0c81ec604330f8b43c8982",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-lld/initial-reference": {
+      "kind": "file",
+      "sha256": "e64dc76a0486498787f088cfa6d002c294c1cacba245641ec98df79fd24a55fc",
+      "size": 7272,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-lld/libp.a": {
+      "kind": "file",
+      "sha256": "3c1781317128596453afde2cc9f4345be49d3f4f02205a6de14a24885f3ed307",
+      "size": 2256,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/000.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/000.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/001.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/001.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/002.stderr": {
+      "kind": "file",
+      "sha256": "559ada7436f35d9c52b93c41b1ac2602d92cbab9902a9fd97aa9e6258c83405c",
+      "size": 990,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/002.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/003.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/003.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/004.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/004.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/005.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/005.stdout": {
+      "kind": "file",
+      "sha256": "1178c575ff6d748a9b3141377820bc8fa9d6f9ac1ce17cd4d9d5a3af69293b41",
+      "size": 11,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/006.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/006.stdout": {
+      "kind": "file",
+      "sha256": "1178c575ff6d748a9b3141377820bc8fa9d6f9ac1ce17cd4d9d5a3af69293b41",
+      "size": 11,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/007.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/007.stdout": {
+      "kind": "file",
+      "sha256": "1178c575ff6d748a9b3141377820bc8fa9d6f9ac1ce17cd4d9d5a3af69293b41",
+      "size": 11,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/008.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/008.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/009.stderr": {
+      "kind": "file",
+      "sha256": "250fad0db3806b8117a15492b6c343768c2aa554e556c23a16298356b14aed2c",
+      "size": 1422,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/009.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/010.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/010.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/011.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/011.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/012.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/012.stdout": {
+      "kind": "file",
+      "sha256": "cb21bec33627fcf877f98bfd0b694d84f1c77674ebb1c46ccd2772970cf83c01",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/013.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/013.stdout": {
+      "kind": "file",
+      "sha256": "cb21bec33627fcf877f98bfd0b694d84f1c77674ebb1c46ccd2772970cf83c01",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/014.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/logs/014.stdout": {
+      "kind": "file",
+      "sha256": "cb21bec33627fcf877f98bfd0b694d84f1c77674ebb1c46ccd2772970cf83c01",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/main.c": {
+      "kind": "file",
+      "sha256": "632892980d8bec9390b2eb7d56f77991d663ae5e9635e5f9afea29e84c1f8753",
+      "size": 130,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/main.o": {
+      "kind": "file",
+      "sha256": "d14e682572a78babcc2a84032ef5057fa850879a9f1ec4fabfd392e1639ced9d",
+      "size": 1704,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/middle.c": {
+      "kind": "file",
+      "sha256": "5880af1fbe2304028dcfbebcc17f36b066eb542a058a22fdd1a4acb6932e4cb7",
+      "size": 83,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/middle.o": {
+      "kind": "file",
+      "sha256": "e50263e992b734b668b076020d7923dcd1c5a08d9dfd31cdd60ba11a1ea5ba56",
+      "size": 1728,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/p.c": {
+      "kind": "file",
+      "sha256": "0ad507fef0f36734a44be9f859a4831d256cfb10215e9a295fc9b22c3d4ae16c",
+      "size": 129,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/p.o": {
+      "kind": "file",
+      "sha256": "f34c83887a3595a8a5bc9d25392f9a480e5fdec944114b25f3ee51275c93f4ff",
+      "size": 2112,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/prog": {
+      "kind": "file",
+      "sha256": "d77ed7cadda292d9bc8cd494d9379db6567ca82342ea6f80e648107ffb077463",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-lld/reference": {
+      "kind": "file",
+      "sha256": "979b1938e114f249d75e9fc871ba0398179ef053069f4119414dbc9817353a0f",
+      "size": 7272,
+      "mode": "0o700"
+    },
+    "attempt/repeated-archive-lld/steps.json": {
+      "kind": "file",
+      "sha256": "f94284eece4e93e4e9c7be0f24c6179b4bd7c291e3ddc8e77de303fddff4423a",
+      "size": 7019,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/user.c": {
+      "kind": "file",
+      "sha256": "7abefaf80f1808ace230dbf3d0f202b8d3134146e15252f0a124a3bd61c62fa0",
+      "size": 45,
+      "mode": "0o600"
+    },
+    "attempt/repeated-archive-lld/user.o": {
+      "kind": "file",
+      "sha256": "0b9376d2d445978b0a7ba9db51910289cbb9bd11184512dd5109d26d8d188f8b",
+      "size": 1424,
+      "mode": "0o600"
+    },
+    "attempt/report.json": {
+      "kind": "file",
+      "sha256": "8f378e8b2acc2a321e4a96b1517d37db53c84e71462efada6b8debbbf8cdad55",
+      "size": 11709,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/bin-bald/ld": {
+      "kind": "symlink",
+      "target": "/dev/shm/open28-final2-optimized-bald",
+      "sha256": "36b137be95d24056972e1a9b857f9309dc2a862a3aa6028c05c4e398b8590ff5",
+      "size": 37,
+      "mode": "0o777"
+    },
+    "attempt/weak-upgrade-gnu/bin-reference/ld": {
+      "kind": "symlink",
+      "target": "/usr/bin/x86_64-linux-gnu-ld.bfd",
+      "sha256": "161a1ff2ab431b1b52c12ea85fef9ebd8bf9c0466e92f5f94be892c7d1bc0a3b",
+      "size": 32,
+      "mode": "0o777"
+    },
+    "attempt/weak-upgrade-gnu/cache": {
+      "kind": "file",
+      "sha256": "60542162c76b29353120d638ee467ccdae8e2a03de29319dff2375f851e2418b",
+      "size": 25312,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/cache.build-id": {
+      "kind": "file",
+      "sha256": "e9efa064a9c8818525ab58929c340a5d45085198c289e724e06c1a9dac744335",
+      "size": 144,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/cache.elf-archives-reuse": {
+      "kind": "file",
+      "sha256": "87a49c872ceca766b0dd0c932fe7dfe502c4861c3543f7c4da29a6841f15f09a",
+      "size": 11092,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/cache.elf-churn": {
+      "kind": "file",
+      "sha256": "9a3c2fbab5a09dabd20c2b9b4dd6c6612be5d7d11765289cbe77fd27a3d5353f",
+      "size": 16,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "502e94a4b7aee35d4b56ff63902a0e153d737f0a9a1b8bc9f423fa58cffe51e1",
+      "size": 7230,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/edit.c": {
+      "kind": "file",
+      "sha256": "1e5d2ed3960288c7da604b0d88cb6bbfb1d3c7913c6137dc2947306e44c6f60e",
+      "size": 45,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/edit.o": {
+      "kind": "file",
+      "sha256": "66d76196fa7c35c268524de4e5beb94cc32fa66a2963a21b085613c2113b7eb4",
+      "size": 1424,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/final-fresh": {
+      "kind": "file",
+      "sha256": "c0e8b7577193c2e5a84cf744375c16c26c5728a5d2ab78b82f89b5943b70449d",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-gnu/final-prog": {
+      "kind": "file",
+      "sha256": "2f7257e692ae3823654a30f27262426aa2108c24eed922df1f25d061dc27af37",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-gnu/final-reference": {
+      "kind": "file",
+      "sha256": "513cfcbfdbfcd0e0614125c27cea73cdeda1d012ca6e6d11b165b6ad955b9193",
+      "size": 16280,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-gnu/fresh": {
+      "kind": "file",
+      "sha256": "c0e8b7577193c2e5a84cf744375c16c26c5728a5d2ab78b82f89b5943b70449d",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-gnu/initial-fresh": {
+      "kind": "file",
+      "sha256": "ddaec1641974fadf214917d914f12081bc6ee99fd517b2097b78ec5e07c1c48a",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-gnu/initial-prog": {
+      "kind": "file",
+      "sha256": "f4c981bdcff9667393ef1f5493f0a96678997c2e33abf35491342085841c22df",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-gnu/initial-reference": {
+      "kind": "file",
+      "sha256": "80e1edbc99eeaee1c0252106d97e87d012549b0ce848bed71bd8eb0b1fbf2a0c",
+      "size": 16280,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-gnu/libp.a": {
+      "kind": "file",
+      "sha256": "3c1781317128596453afde2cc9f4345be49d3f4f02205a6de14a24885f3ed307",
+      "size": 2256,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/000.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/000.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/001.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/001.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/002.stderr": {
+      "kind": "file",
+      "sha256": "79585ca4da14ff0bbfcc6857eed19ba214b974e95a812f5e8037e762d6d4a9b2",
+      "size": 990,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/002.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/003.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/003.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/004.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/004.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/005.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/005.stdout": {
+      "kind": "file",
+      "sha256": "cca45ea7ce256e1285f0c3ce4e0535c6f666ee3861a44a51169e4b75432c4644",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/006.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/006.stdout": {
+      "kind": "file",
+      "sha256": "cca45ea7ce256e1285f0c3ce4e0535c6f666ee3861a44a51169e4b75432c4644",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/007.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/007.stdout": {
+      "kind": "file",
+      "sha256": "cca45ea7ce256e1285f0c3ce4e0535c6f666ee3861a44a51169e4b75432c4644",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/008.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/008.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/009.stderr": {
+      "kind": "file",
+      "sha256": "a1e99081c5f74fa6c686c696fc75f41cd16dd58b6ebc063667faa896abc890b8",
+      "size": 1482,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/009.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/010.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/010.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/011.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/011.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/012.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/012.stdout": {
+      "kind": "file",
+      "sha256": "101086f5dc27d818370a5c5c62aae093976018de84d5d2ec90db94d741837d26",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/013.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/013.stdout": {
+      "kind": "file",
+      "sha256": "101086f5dc27d818370a5c5c62aae093976018de84d5d2ec90db94d741837d26",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/014.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/logs/014.stdout": {
+      "kind": "file",
+      "sha256": "101086f5dc27d818370a5c5c62aae093976018de84d5d2ec90db94d741837d26",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/main.c": {
+      "kind": "file",
+      "sha256": "632892980d8bec9390b2eb7d56f77991d663ae5e9635e5f9afea29e84c1f8753",
+      "size": 130,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/main.o": {
+      "kind": "file",
+      "sha256": "d14e682572a78babcc2a84032ef5057fa850879a9f1ec4fabfd392e1639ced9d",
+      "size": 1704,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/middle.c": {
+      "kind": "file",
+      "sha256": "5880af1fbe2304028dcfbebcc17f36b066eb542a058a22fdd1a4acb6932e4cb7",
+      "size": 83,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/middle.o": {
+      "kind": "file",
+      "sha256": "e50263e992b734b668b076020d7923dcd1c5a08d9dfd31cdd60ba11a1ea5ba56",
+      "size": 1728,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/p.c": {
+      "kind": "file",
+      "sha256": "0ad507fef0f36734a44be9f859a4831d256cfb10215e9a295fc9b22c3d4ae16c",
+      "size": 129,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/p.o": {
+      "kind": "file",
+      "sha256": "f34c83887a3595a8a5bc9d25392f9a480e5fdec944114b25f3ee51275c93f4ff",
+      "size": 2112,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/prog": {
+      "kind": "file",
+      "sha256": "2f7257e692ae3823654a30f27262426aa2108c24eed922df1f25d061dc27af37",
+      "size": 20448,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-gnu/reference": {
+      "kind": "file",
+      "sha256": "513cfcbfdbfcd0e0614125c27cea73cdeda1d012ca6e6d11b165b6ad955b9193",
+      "size": 16280,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-gnu/steps.json": {
+      "kind": "file",
+      "sha256": "1a126b83ed536d20c212893fd32cdd392bc872dfa748a88a6f4ea12977e2d548",
+      "size": 7059,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/user.c": {
+      "kind": "file",
+      "sha256": "32a5ff2875157226c073086895cb5f3151da7cacd82e29ca9043bb9a5166925e",
+      "size": 45,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-gnu/user.o": {
+      "kind": "file",
+      "sha256": "02eb602fa6e28aa0e5154e2c1c5e3253346bb4103bd16f46b35f22b62175d998",
+      "size": 1424,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/bin-bald/ld": {
+      "kind": "file",
+      "sha256": "9200f9db26b024b76e924d1cf6e240e87d8df46d2bef73867dfd64f973160ee2",
+      "size": 100,
+      "mode": "0o755"
+    },
+    "attempt/weak-upgrade-lld/bin-bald/ld.lld": {
+      "kind": "symlink",
+      "target": "/dev/shm/open28-final2-optimized-bald",
+      "sha256": "36b137be95d24056972e1a9b857f9309dc2a862a3aa6028c05c4e398b8590ff5",
+      "size": 37,
+      "mode": "0o777"
+    },
+    "attempt/weak-upgrade-lld/bin-reference/ld": {
+      "kind": "file",
+      "sha256": "5bbdfe4ea8610f34f2ba0ac0164ca841ba88bb1167a2d0c46b2efc3cfb6e69bb",
+      "size": 105,
+      "mode": "0o755"
+    },
+    "attempt/weak-upgrade-lld/bin-reference/ld.lld": {
+      "kind": "symlink",
+      "target": "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+      "sha256": "be619f2f27c25217aa26123fd2e600154fde4634cc1528c376fa4eb77b2dbd1c",
+      "size": 122,
+      "mode": "0o777"
+    },
+    "attempt/weak-upgrade-lld/cache": {
+      "kind": "file",
+      "sha256": "f3f7273dda888bc5d722a534125691ccaf4e20fc7e15d44875b853f06f6fa0eb",
+      "size": 23256,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/cache.build-id": {
+      "kind": "file",
+      "sha256": "9cf1264cdd5651cbf279ba9cabed0330d7f4a1e411572e2656cc09bda3763c7f",
+      "size": 144,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/cache.elf-archives-reuse": {
+      "kind": "file",
+      "sha256": "6b415edd8e9a26d1919fe683596304e0a4db1a82a54887649d72720c24e42a1f",
+      "size": 2466,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/cache.elf-churn": {
+      "kind": "file",
+      "sha256": "7fc28a34e20bcc007116bb37d391899f1e5b3c2b9abf33f1b9190097ee281138",
+      "size": 16,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/cache.elf-layout-reuse": {
+      "kind": "file",
+      "sha256": "194cdd193d6b66938ceae601cd6e913ce96a6bae69871130801aee8966e07e15",
+      "size": 7376,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/edit.c": {
+      "kind": "file",
+      "sha256": "1e5d2ed3960288c7da604b0d88cb6bbfb1d3c7913c6137dc2947306e44c6f60e",
+      "size": 45,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/edit.o": {
+      "kind": "file",
+      "sha256": "66d76196fa7c35c268524de4e5beb94cc32fa66a2963a21b085613c2113b7eb4",
+      "size": 1424,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/final-fresh": {
+      "kind": "file",
+      "sha256": "da92acece51c05e46656e6406bd24b0629c1e34a9b4549d639a4773702e0adfd",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-lld/final-prog": {
+      "kind": "file",
+      "sha256": "03578f42a5e2b78b68ad457f37d746339f597d622f5bf3ebfb52bfb2860aae14",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-lld/final-reference": {
+      "kind": "file",
+      "sha256": "8e1b9734fc3d86189ed648172fb2d3830f5ab79cdc9dd1cc3c8d2eac25d08f3e",
+      "size": 7272,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-lld/fresh": {
+      "kind": "file",
+      "sha256": "da92acece51c05e46656e6406bd24b0629c1e34a9b4549d639a4773702e0adfd",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-lld/initial-fresh": {
+      "kind": "file",
+      "sha256": "ebd58f49b4353f05b9bf9afb0debfb824f4fe5cb96e9eaeab1d2495c705d1892",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-lld/initial-prog": {
+      "kind": "file",
+      "sha256": "b4530f2f72b18d6dd97a70d846a24d82d853d1b056c303af84bd7fe716cdb3ed",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-lld/initial-reference": {
+      "kind": "file",
+      "sha256": "6dc89f989b95cdc18cd2c14ae14af86ebdb403c9dccd6d2cd559166174d5b4ae",
+      "size": 7288,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-lld/libp.a": {
+      "kind": "file",
+      "sha256": "3c1781317128596453afde2cc9f4345be49d3f4f02205a6de14a24885f3ed307",
+      "size": 2256,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/000.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/000.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/001.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/001.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/002.stderr": {
+      "kind": "file",
+      "sha256": "5f50bb3620b01cef70576566b3b1f33a39bfa9d0a8a63de0720d5581e4a36d7c",
+      "size": 1005,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/002.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/003.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/003.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/004.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/004.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/005.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/005.stdout": {
+      "kind": "file",
+      "sha256": "cca45ea7ce256e1285f0c3ce4e0535c6f666ee3861a44a51169e4b75432c4644",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/006.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/006.stdout": {
+      "kind": "file",
+      "sha256": "cca45ea7ce256e1285f0c3ce4e0535c6f666ee3861a44a51169e4b75432c4644",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/007.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/007.stdout": {
+      "kind": "file",
+      "sha256": "cca45ea7ce256e1285f0c3ce4e0535c6f666ee3861a44a51169e4b75432c4644",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/008.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/008.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/009.stderr": {
+      "kind": "file",
+      "sha256": "f70dbef9ccf5cceda49892747c604866e8cae576c4950c69df1bf303621fe274",
+      "size": 1479,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/009.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/010.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/010.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/011.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/011.stdout": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/012.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/012.stdout": {
+      "kind": "file",
+      "sha256": "101086f5dc27d818370a5c5c62aae093976018de84d5d2ec90db94d741837d26",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/013.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/013.stdout": {
+      "kind": "file",
+      "sha256": "101086f5dc27d818370a5c5c62aae093976018de84d5d2ec90db94d741837d26",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/014.stderr": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/logs/014.stdout": {
+      "kind": "file",
+      "sha256": "101086f5dc27d818370a5c5c62aae093976018de84d5d2ec90db94d741837d26",
+      "size": 12,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/main.c": {
+      "kind": "file",
+      "sha256": "632892980d8bec9390b2eb7d56f77991d663ae5e9635e5f9afea29e84c1f8753",
+      "size": 130,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/main.o": {
+      "kind": "file",
+      "sha256": "d14e682572a78babcc2a84032ef5057fa850879a9f1ec4fabfd392e1639ced9d",
+      "size": 1704,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/middle.c": {
+      "kind": "file",
+      "sha256": "5880af1fbe2304028dcfbebcc17f36b066eb542a058a22fdd1a4acb6932e4cb7",
+      "size": 83,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/middle.o": {
+      "kind": "file",
+      "sha256": "e50263e992b734b668b076020d7923dcd1c5a08d9dfd31cdd60ba11a1ea5ba56",
+      "size": 1728,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/p.c": {
+      "kind": "file",
+      "sha256": "0ad507fef0f36734a44be9f859a4831d256cfb10215e9a295fc9b22c3d4ae16c",
+      "size": 129,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/p.o": {
+      "kind": "file",
+      "sha256": "f34c83887a3595a8a5bc9d25392f9a480e5fdec944114b25f3ee51275c93f4ff",
+      "size": 2112,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/prog": {
+      "kind": "file",
+      "sha256": "03578f42a5e2b78b68ad457f37d746339f597d622f5bf3ebfb52bfb2860aae14",
+      "size": 20288,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-lld/reference": {
+      "kind": "file",
+      "sha256": "8e1b9734fc3d86189ed648172fb2d3830f5ab79cdc9dd1cc3c8d2eac25d08f3e",
+      "size": 7272,
+      "mode": "0o700"
+    },
+    "attempt/weak-upgrade-lld/steps.json": {
+      "kind": "file",
+      "sha256": "b6dac16ba4fa1ef5b6e12978530a264925a648ecf6bd579a04a2c6dcc11eb654",
+      "size": 7059,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/user.c": {
+      "kind": "file",
+      "sha256": "32a5ff2875157226c073086895cb5f3151da7cacd82e29ca9043bb9a5166925e",
+      "size": 45,
+      "mode": "0o600"
+    },
+    "attempt/weak-upgrade-lld/user.o": {
+      "kind": "file",
+      "sha256": "02eb602fa6e28aa0e5154e2c1c5e3253346bb4103bd16f46b35f22b62175d998",
+      "size": 1424,
+      "mode": "0o600"
+    }
+  }
+}

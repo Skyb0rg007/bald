@@ -1,0 +1,154 @@
+{
+  "status": "passed",
+  "binary": "/dev/shm/open28-final3-optimized-bald",
+  "binary_sha256": "8f3b7fd161f2f90626c725c50b376963fba742af1df868d01ca92956e0a1068a",
+  "tool_sha256": {
+    "/dev/shm/open28-final3-optimized-bald": "8f3b7fd161f2f90626c725c50b376963fba742af1df868d01ca92956e0a1068a",
+    "/dev/shm/open35-reference-sdk/bin-gcc13/gcc": "deb66163f31daa56a67df5442d4413e53a38c5da3f961ecf923aec489843f3e5",
+    "/usr/bin/x86_64-linux-gnu-ld.bfd": "d2766988b6a1b1d1518cdc09242e726d1f24e151e16410ada3092b11ffd9081b",
+    "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld": "4739514e3484915747c34b35007cd990235cc6b490b2d0525a61ac402ca16af9"
+  },
+  "scope": "Two initializer-order scenarios, each executed under GNU and LLD; one exact source edit per private cache.",
+  "cases": [
+    {
+      "status": "passed",
+      "kind": "weak-upgrade",
+      "flavor": "gnu",
+      "initial": {
+        "prog": "M\nP\nmain=10\n",
+        "fresh": "M\nP\nmain=10\n",
+        "reference": "M\nP\nmain=10\n"
+      },
+      "final": {
+        "prog": "P\nM\nmain=10\n",
+        "fresh": "P\nM\nmain=10\n",
+        "reference": "P\nM\nmain=10\n"
+      },
+      "observed_initial_constructor_order": [
+        "M",
+        "P"
+      ],
+      "observed_final_constructor_order": [
+        "P",
+        "M"
+      ],
+      "constructor_order_changed": true,
+      "fresh_candidate_and_genuine_reference_agree": true,
+      "changed_order_proof_declined": true,
+      "stats": "bald: replace-prove:    1.487 ms  x2.78 cpus     836 flt  +  0.0MB (total 1.487 ms)\nbald: replace-inputs:    0.190 ms  x1.00 cpus      25 flt  +  0.0MB (total 1.677 ms)\nbald: replace-declined:    0.374 ms  x0.97 cpus      20 flt  +  0.0MB (total 2.051 ms)\nbald: incremental re-place declined: a new reference has an unloaded provider that needs command-line resolution\nbald: fast relink declined: proof: changed inputs are not safely patchable\nbald:  startup:    0.045 ms  x1.00 cpus       2 flt  +  0.0MB (total 2.096 ms)\nbald:   expand:    2.392 ms  x1.02 cpus     276 flt  +  1.2MB (total 4.488 ms)\nbald:      lto:    0.522 ms  x1.14 cpus      93 flt  +  0.2MB (total 5.010 ms)\nbald:    parse:    0.119 ms  x0.40 cpus       3 flt  +  0.0MB (total 5.129 ms)\nbald: incremental archive-closure: reused 0 groups, rebuilt 1 groups\nbald:  extract:    2.780 ms  x1.00 cpus     415 flt  +  0.0MB (total 7.909 ms)\nbald:  resolve:    0.931 ms  x1.00 cpus      31 flt  +  0.0MB (total 8.840 ms)\nbald:       gc:    0.044 ms  x0.99 cpus       4 flt  +  0.0MB (total 8.885 ms)\nbald: incremental address-regions: reused 25 groups, rebuilt 2 groups\nbald: incremental layout: reused 0 groups, rebuilt 1 groups\nbald:   layout:    1.001 ms  x1.00 cpus     127 flt  +  0.0MB (total 9.885 ms)\nbald: compress-debug:    0.052 ms  x1.01 cpus       3 flt  +  0.0MB (total 9.938 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.442 ms  x1.00 cpus      42 flt  +  0.0MB (total 10.380 ms)\n",
+      "steps": "/dev/shm/open28-final3-upstream-order-variants/weak-upgrade-gnu/steps.json",
+      "fixture_sha256": {
+        "edit.c": "1e5d2ed3960288c7da604b0d88cb6bbfb1d3c7913c6137dc2947306e44c6f60e",
+        "user.c": "32a5ff2875157226c073086895cb5f3151da7cacd82e29ca9043bb9a5166925e",
+        "middle.c": "5880af1fbe2304028dcfbebcc17f36b066eb542a058a22fdd1a4acb6932e4cb7",
+        "p.c": "0ad507fef0f36734a44be9f859a4831d256cfb10215e9a295fc9b22c3d4ae16c",
+        "main.c": "632892980d8bec9390b2eb7d56f77991d663ae5e9635e5f9afea29e84c1f8753"
+      }
+    },
+    {
+      "status": "passed",
+      "kind": "weak-upgrade",
+      "flavor": "lld",
+      "initial": {
+        "prog": "M\nP\nmain=10\n",
+        "fresh": "M\nP\nmain=10\n",
+        "reference": "M\nP\nmain=10\n"
+      },
+      "final": {
+        "prog": "P\nM\nmain=10\n",
+        "fresh": "P\nM\nmain=10\n",
+        "reference": "P\nM\nmain=10\n"
+      },
+      "observed_initial_constructor_order": [
+        "M",
+        "P"
+      ],
+      "observed_final_constructor_order": [
+        "P",
+        "M"
+      ],
+      "constructor_order_changed": true,
+      "fresh_candidate_and_genuine_reference_agree": true,
+      "changed_order_proof_declined": true,
+      "stats": "bald: replace-prove:    1.047 ms  x3.55 cpus    1032 flt  +  0.0MB (total 1.047 ms)\nbald: replace-inputs:    0.240 ms  x1.00 cpus      27 flt  +  0.0MB (total 1.287 ms)\nbald: replace-declined:    2.131 ms  x0.09 cpus      17 flt  +  0.0MB (total 3.417 ms)\nbald: incremental re-place declined: a new reference has an unloaded provider that needs command-line resolution\nbald: fast relink declined: proof: changed inputs are not safely patchable\nbald:  startup:    0.043 ms  x1.01 cpus       9 flt  +  0.0MB (total 3.460 ms)\nbald:   expand:    1.893 ms  x1.00 cpus     253 flt  +  1.2MB (total 5.353 ms)\nbald:      lto:    0.167 ms  x1.00 cpus      16 flt  +  0.0MB (total 5.521 ms)\nbald:    parse:    1.106 ms  x0.03 cpus       1 flt  +  0.0MB (total 6.627 ms)\nbald: incremental archive-closure: reused 0 groups, rebuilt 1 groups\nbald:  extract:    1.430 ms  x1.00 cpus     306 flt  +  0.0MB (total 8.057 ms)\nbald:  resolve:    0.233 ms  x1.00 cpus      30 flt  +  0.0MB (total 8.290 ms)\nbald:       gc:    0.033 ms  x1.00 cpus       4 flt  +  0.0MB (total 8.323 ms)\nbald: incremental address-regions: reused 24 groups, rebuilt 3 groups\nbald: incremental layout: reused 0 groups, rebuilt 1 groups\nbald:   layout:    1.019 ms  x1.00 cpus     132 flt  +  0.0MB (total 9.342 ms)\nbald: compress-debug:    2.101 ms  x0.06 cpus       2 flt  +  0.0MB (total 11.442 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.363 ms  x1.00 cpus      42 flt  +  0.0MB (total 11.806 ms)\n",
+      "steps": "/dev/shm/open28-final3-upstream-order-variants/weak-upgrade-lld/steps.json",
+      "fixture_sha256": {
+        "edit.c": "1e5d2ed3960288c7da604b0d88cb6bbfb1d3c7913c6137dc2947306e44c6f60e",
+        "user.c": "32a5ff2875157226c073086895cb5f3151da7cacd82e29ca9043bb9a5166925e",
+        "middle.c": "5880af1fbe2304028dcfbebcc17f36b066eb542a058a22fdd1a4acb6932e4cb7",
+        "p.c": "0ad507fef0f36734a44be9f859a4831d256cfb10215e9a295fc9b22c3d4ae16c",
+        "main.c": "632892980d8bec9390b2eb7d56f77991d663ae5e9635e5f9afea29e84c1f8753"
+      }
+    },
+    {
+      "status": "passed",
+      "kind": "repeated-archive",
+      "flavor": "gnu",
+      "initial": {
+        "prog": "M\nP\nmain=7\n",
+        "fresh": "M\nP\nmain=7\n",
+        "reference": "M\nP\nmain=7\n"
+      },
+      "final": {
+        "prog": "P\nM\nmain=14\n",
+        "fresh": "P\nM\nmain=14\n",
+        "reference": "P\nM\nmain=14\n"
+      },
+      "observed_initial_constructor_order": [
+        "M",
+        "P"
+      ],
+      "observed_final_constructor_order": [
+        "P",
+        "M"
+      ],
+      "constructor_order_changed": true,
+      "fresh_candidate_and_genuine_reference_agree": true,
+      "changed_order_proof_declined": true,
+      "stats": "bald: replace-prove:    2.087 ms  x3.28 cpus     832 flt  +  0.0MB (total 2.087 ms)\nbald: replace-inputs:    0.548 ms  x1.00 cpus      26 flt  +  0.0MB (total 2.635 ms)\nbald: replace-declined:    0.328 ms  x0.95 cpus      18 flt  +  0.0MB (total 2.963 ms)\nbald: incremental re-place declined: a new reference has an unloaded provider that needs command-line resolution\nbald: fast relink declined: proof: changed inputs are not safely patchable\nbald:  startup:    0.070 ms  x0.99 cpus       3 flt  +  0.0MB (total 3.033 ms)\nbald:   expand:    2.872 ms  x1.02 cpus     279 flt  +  1.2MB (total 5.905 ms)\nbald:      lto:    0.681 ms  x1.00 cpus      94 flt  +  0.2MB (total 6.586 ms)\nbald:    parse:    0.050 ms  x0.99 cpus       2 flt  +  0.0MB (total 6.636 ms)\nbald: incremental archive-closure: reused 0 groups, rebuilt 1 groups\nbald:  extract:    3.748 ms  x1.00 cpus     417 flt  +  0.0MB (total 10.384 ms)\nbald:  resolve:    0.960 ms  x1.00 cpus      33 flt  +  0.0MB (total 11.344 ms)\nbald:       gc:    0.048 ms  x0.99 cpus       3 flt  +  0.0MB (total 11.392 ms)\nbald: incremental layout: reused 1 groups, rebuilt 0 groups\nbald:   layout:    1.209 ms  x1.00 cpus     128 flt  +  0.0MB (total 12.601 ms)\nbald: compress-debug:    0.052 ms  x1.01 cpus       2 flt  +  0.0MB (total 12.653 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.434 ms  x1.00 cpus      40 flt  +  0.0MB (total 13.087 ms)\n",
+      "steps": "/dev/shm/open28-final3-upstream-order-variants/repeated-archive-gnu/steps.json",
+      "fixture_sha256": {
+        "edit.c": "1e5d2ed3960288c7da604b0d88cb6bbfb1d3c7913c6137dc2947306e44c6f60e",
+        "user.c": "7abefaf80f1808ace230dbf3d0f202b8d3134146e15252f0a124a3bd61c62fa0",
+        "middle.c": "5880af1fbe2304028dcfbebcc17f36b066eb542a058a22fdd1a4acb6932e4cb7",
+        "p.c": "0ad507fef0f36734a44be9f859a4831d256cfb10215e9a295fc9b22c3d4ae16c",
+        "main.c": "632892980d8bec9390b2eb7d56f77991d663ae5e9635e5f9afea29e84c1f8753"
+      }
+    },
+    {
+      "status": "passed",
+      "kind": "repeated-archive",
+      "flavor": "lld",
+      "initial": {
+        "prog": "M\nP\nmain=7\n",
+        "fresh": "M\nP\nmain=7\n",
+        "reference": "M\nP\nmain=7\n"
+      },
+      "final": {
+        "prog": "P\nM\nmain=14\n",
+        "fresh": "P\nM\nmain=14\n",
+        "reference": "P\nM\nmain=14\n"
+      },
+      "observed_initial_constructor_order": [
+        "M",
+        "P"
+      ],
+      "observed_final_constructor_order": [
+        "P",
+        "M"
+      ],
+      "constructor_order_changed": true,
+      "fresh_candidate_and_genuine_reference_agree": true,
+      "changed_order_proof_declined": true,
+      "stats": "bald: replace-prove:    1.443 ms  x3.32 cpus    1033 flt  +  0.0MB (total 1.443 ms)\nbald: replace-inputs:    0.168 ms  x1.00 cpus      24 flt  +  0.0MB (total 1.611 ms)\nbald: replace-declined:    0.378 ms  x0.96 cpus      15 flt  +  0.0MB (total 1.988 ms)\nbald: incremental re-place declined: a new reference has an unloaded provider that needs command-line resolution\nbald: fast relink declined: proof: changed inputs are not safely patchable\nbald:  startup:    0.057 ms  x0.98 cpus       9 flt  +  0.0MB (total 2.045 ms)\nbald:   expand:    2.098 ms  x1.00 cpus     254 flt  +  1.2MB (total 4.143 ms)\nbald:      lto:    0.136 ms  x1.00 cpus      17 flt  +  0.0MB (total 4.279 ms)\nbald:    parse:    0.038 ms  x1.00 cpus       1 flt  +  0.0MB (total 4.317 ms)\nbald: incremental archive-closure: reused 0 groups, rebuilt 1 groups\nbald:  extract:    1.661 ms  x1.00 cpus     305 flt  +  0.0MB (total 5.978 ms)\nbald:  resolve:    0.297 ms  x1.00 cpus      27 flt  +  0.0MB (total 6.276 ms)\nbald:       gc:    0.034 ms  x0.99 cpus       4 flt  +  0.0MB (total 6.310 ms)\nbald: incremental layout: reused 1 groups, rebuilt 0 groups\nbald:   layout:    1.172 ms  x1.00 cpus     129 flt  +  0.0MB (total 7.481 ms)\nbald: compress-debug:    0.054 ms  x0.99 cpus       2 flt  +  0.0MB (total 7.536 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.422 ms  x1.00 cpus      41 flt  +  0.0MB (total 7.958 ms)\n",
+      "steps": "/dev/shm/open28-final3-upstream-order-variants/repeated-archive-lld/steps.json",
+      "fixture_sha256": {
+        "edit.c": "1e5d2ed3960288c7da604b0d88cb6bbfb1d3c7913c6137dc2947306e44c6f60e",
+        "user.c": "7abefaf80f1808ace230dbf3d0f202b8d3134146e15252f0a124a3bd61c62fa0",
+        "middle.c": "5880af1fbe2304028dcfbebcc17f36b066eb542a058a22fdd1a4acb6932e4cb7",
+        "p.c": "0ad507fef0f36734a44be9f859a4831d256cfb10215e9a295fc9b22c3d4ae16c",
+        "main.c": "632892980d8bec9390b2eb7d56f77991d663ae5e9635e5f9afea29e84c1f8753"
+      }
+    }
+  ]
+}

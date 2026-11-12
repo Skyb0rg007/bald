@@ -1,0 +1,13 @@
+{
+  "status": "passed",
+  "actual_build_source": "52c8c355dd76226320e9e0f5b34077030e5c1aad",
+  "qualified_source": "3918568bc35bf3e13434e6542f050a6156fd7c7b",
+  "reason": "Only the newly added external helper test fixture changed; complete production Git modes/types/blob IDs and all actual production file hashes are identical. Original debug build receipt and CLI bytes retained unchanged.",
+  "complete_production_path_count": 3946,
+  "production_git_entries_sha256": "27470e29bb5210434eb6e6790dfca3c488387308732d1ac44776b7ea8c36cd91",
+  "actual_build_receipt": {
+    "path": "/tmp/open28-candidate3-debug-build-receipt.json",
+    "sha256": "d11856c425c0437011d1f6b14bbd4491a17c51b55fbc7c3da00cd0c8c8f7ea55"
+  },
+  "private_binary_sha256": "415329e8c41062a2abffa074098e8c4381b4daa1909057bed90488bd23bba262"
+}

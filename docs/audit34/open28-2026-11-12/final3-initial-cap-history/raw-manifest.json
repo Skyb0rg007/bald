@@ -1,0 +1,138 @@
+{
+  "source_root": "/dev/shm/open28-final3-initial-cap-history",
+  "recorded_utc": "2026-11-12T13:27:17.420604+00:00",
+  "files": {
+    "attempt/open28-final3-archive-and-import.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-archive-and-import.py": {
+      "kind": "file",
+      "sha256": "ef71b76e1ea072bab23b6123fbac6a02f84eaa5963a946042592857ce90e64fc",
+      "size": 2751,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-build-debug.py": {
+      "kind": "file",
+      "sha256": "f53b6eae876a6237164a1ecd7dfb65a5f096b5236fd3c0247480cc11f4abea48",
+      "size": 5538,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-cache-reclamation.json": {
+      "kind": "file",
+      "sha256": "9507dacfa4f40afdec76664cfd3bcf7fda23a49826ab8a15855e0b5bba54dd1f",
+      "size": 221259,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-copy-evidence.py": {
+      "kind": "file",
+      "sha256": "58c27430b206004a4e851862c4dd9f44363613bffe6efd7caed5c3889b2e2822",
+      "size": 2262,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-debug-build-start.json": {
+      "kind": "file",
+      "sha256": "9fcb0557f9fec3aee239c8ee2af49360c746154583af8d989d1d370883445b15",
+      "size": 458200,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-debug-build.jsonl": {
+      "kind": "file",
+      "sha256": "65ae5bd6ebbcbdce56e3d30d334f14848206c346defa31325832e021cffbb138",
+      "size": 534985,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-debug-build.log": {
+      "kind": "file",
+      "sha256": "6841aff0ee9fa74919b6fa281e03e7d426357315730ff88f6f381a2c479f629d",
+      "size": 596692,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-debug-controller.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-extras.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-extras.py": {
+      "kind": "file",
+      "sha256": "da8325a692724478a66d8b7a0c1139c5cfc2f6efe6f214df636b84af7f62b0d4",
+      "size": 1424,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-focused-controller.py": {
+      "kind": "file",
+      "sha256": "2b6b3b0ef49e86a212e9fe62842a649b380df695a208c82913932fb3ef53bb13",
+      "size": 1319,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-focused-plan.json": {
+      "kind": "file",
+      "sha256": "be90c613f1b3e0b312f4cdc55f256f9e4847564b7bfeab378f4281df7fd19f12",
+      "size": 2612904,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-focused.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-freeze-and-measure.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-freeze-and-measure.py": {
+      "kind": "file",
+      "sha256": "8c986c30f993195a918c9ba3c24a84e2c8b59f8e0c557c76ebc40c5b57ab3eb1",
+      "size": 2720,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-functionals.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-functionals.py": {
+      "kind": "file",
+      "sha256": "6d14ef6e0180ed3efa1467ca56c46ea038b62ef5c7a380e24a1e12f15484a9ac",
+      "size": 1260,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-preflights.log": {
+      "kind": "file",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0,
+      "mode": "0o600"
+    },
+    "attempt/open28-final3-preflights.py": {
+      "kind": "file",
+      "sha256": "817635f69cdc5d9b93728303442d9a184c86c5d4da5ef2b7f087b1ecc14013c3",
+      "size": 1323,
+      "mode": "0o600"
+    },
+    "attempt/open28-final391-performance-rejection.json": {
+      "kind": "file",
+      "sha256": "163cc1e7a5662730c9a03264cc8e969774ae59afef4db4db8953684f4896bb9e",
+      "size": 2319,
+      "mode": "0o600"
+    },
+    "attempt/status.json": {
+      "kind": "file",
+      "sha256": "9ec00a5ff2dcbdd46b9d2d35dac76716675f874e626b8dc0ebcc3369a36171b4",
+      "size": 361,
+      "mode": "0o600"
+    }
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "boundary": "Exact earlier unfrozen WASM plan/recipe bytes retained. Native prerequisite passed but inheritedLLVM18 runtime could not read frozenLLVM19bitcode in attemptedLTOprobe; blocked attempts receive no acceptance credit. This change pins runtime prerequisites only.",
+  "files": [
+    {
+      "original_path": "/workspace/bald/docs/audit34/open28-2026-11-12/wasm-performance-plan.json",
+      "sha256": "9990f2d332be1f3f55433b66cc51ad0beeedab33ac09cdd6d47e849cc2231bb8",
+      "snapshot": "wasm-preparation-history/wasm-performance-plan.json.before-runtime-pin.9990f2d332be.txt"
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open28-2026-11-12/prepare-wasm-performance.py",
+      "sha256": "c1c9bf2dfe63a2812e50da47762bf6232d4da6268952916b2772788d0f334b97",
+      "snapshot": "wasm-preparation-history/prepare-wasm-performance.py.before-runtime-pin.c1c9bf2dfe63.txt"
+    },
+    {
+      "original_path": "/workspace/bald/docs/audit34/open28-2026-11-12/measure-wasm-performance.py",
+      "sha256": "2e98e436d61029e139952922160c20634744c3dc29ac8bf97c9bcf5daa1cd4a2",
+      "snapshot": "wasm-preparation-history/measure-wasm-performance.py.before-runtime-pin.2e98e436d610.txt"
+    }
+  ]
+}

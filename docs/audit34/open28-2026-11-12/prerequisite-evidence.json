@@ -1,0 +1,53 @@
+{
+  "status": "Existing authenticated provenance and fresh final3 build receipts rehashed; no new test or performance acceptance inferred.",
+  "recorded_utc": "2026-11-12T13:55:58.861876+00:00",
+  "baseline_source": "122028b7de7abb9bb09ce0222cadffd3afc1dafb",
+  "qualified_source": "0f849cf890231356580a4bc9b6498f0ac047dca6",
+  "receipts": [
+    {
+      "path": "/dev/shm/open35-reference-sdk/sdk-receipt.json",
+      "sha256": "d293838e3399d9839b3c2a832c3eda514b923592aa21f24a984e619bf3802884"
+    },
+    {
+      "path": "/dev/shm/open35-reference-sdk/download-receipt.json",
+      "sha256": "f74c52b04e701a5b412964aa0cb3771b829b5356c5fe7b5d5cbeea1adf4b4b7e"
+    },
+    {
+      "path": "/tmp/open31-global-tools-restoration.json",
+      "sha256": "e18ae4d12fbbd155a6acecef5ebeda76d78f282fea06aff2aa400b559ed1ab29"
+    },
+    {
+      "path": "/tmp/open31-global-tools-runtime-dll-repair.json",
+      "sha256": "71e5de2665211041a221eb7c9842a2389829e1d6a8b5cd032c136a0e49fb526c"
+    },
+    {
+      "path": "/dev/shm/open31-integration-original-harness-build/receipt.json",
+      "sha256": "3aa3cc8b55fc2ecebf91f3e308444974b317590be641c0d6832eb98144382be4"
+    },
+    {
+      "path": "/tmp/open28-functional/current59-artifact-map.json",
+      "sha256": "97738899aeb3ff5ff61f0701261b818afd824339aca7e5d34835e9fc19604f98"
+    },
+    {
+      "path": "/workspace/bald/docs/audit34/open28-2026-11-12/functional-case-environment.json",
+      "sha256": "0d8bbc0d8751a7aeedfbc5c00a05b2d0234f8edd1fce8387b5af22ff36bfb53f"
+    },
+    {
+      "path": "/workspace/bald/docs/audit34/open28-2026-11-12/baseline-build-receipt.json",
+      "sha256": "fa6f97f9eaf67d611bde363559ea1ce2422106f9a72c866d15f5c92a321cc84c"
+    },
+    {
+      "path": "/workspace/bald/docs/audit34/open28-2026-11-12/candidate-build-receipt.json",
+      "sha256": "92ef77e90fa15aa5bc39886fe84ab2ff0813fbd4c910fce8ed9c8bac1a75a31e"
+    },
+    {
+      "path": "/tmp/open28-final3-debug-build-receipt.json",
+      "sha256": "04b0b8ba72ab7592147ff5412015565d2df9ada79370d1438b67548f0951ef38"
+    },
+    {
+      "path": "/tmp/open28-final3-optimized-build-receipt.json",
+      "sha256": "92ef77e90fa15aa5bc39886fe84ab2ff0813fbd4c910fce8ed9c8bac1a75a31e"
+    }
+  ],
+  "boundary": "Current canonical and benchmark runs independently record actual tool/input hashes. Authentication receipts are retained historical provenance, not new downloads."
+}

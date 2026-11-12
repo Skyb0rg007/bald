@@ -1,0 +1,131 @@
+{
+  "status": "Baseline122 compiled inputs and Node1000/LLD23 probes passed; candidate/counters pending",
+  "scope": "Separate controls46and47; does not replace or mutate any original45 controls",
+  "baseline_source": "122028b7de7abb9bb09ce0222cadffd3afc1dafb",
+  "baseline_binary": "/dev/shm/main122-count-bald",
+  "baseline_binary_sha256": "525c62b3f3cfa8502fc1ddba197d98b91d7edc0402aa3bfde82fc788aceb7a1f",
+  "pairs": 3,
+  "order": [
+    "AB",
+    "BA",
+    "AB"
+  ],
+  "strict_instruction_budget_percent": 1.0,
+  "metric": "Ir",
+  "trace_children": false,
+  "strict_byte_equality": true,
+  "valgrind": "/workspace/tooling/valgrind/usr/bin/valgrind",
+  "valgrind_sha256": "4652774bd116cb49951ef74115ad4237cad5021b2bd4d80002f09d986ec438b9",
+  "valgrind_backend_sha256": {
+    "/workspace/tooling/valgrind/usr/bin/valgrind.bin": "333955eab1162f0b5031e7f238e0aece3ee5c6e1ea00f1b93cdb52baa3242179",
+    "/workspace/tooling/valgrind/usr/libexec/valgrind/callgrind-amd64-linux": "340065228e4a322aacbc4e11fcd39162a3e20fba4b4aa965708e50012175a8c5",
+    "/workspace/tooling/valgrind/usr/libexec/valgrind/vgpreload_core-amd64-linux.so": "065bd6808a42f8011c01fc7714c0bf025ebf209f652b5269e0a0d76fb92ce20f"
+  },
+  "valgrind_lib": "/workspace/tooling/valgrind/usr/libexec/valgrind",
+  "node": "/opt/codex/runtimes/codex-primary-runtime/dependencies/node/bin/node",
+  "node_sha256": "61ab14cd750fc24d5db53490ec5fc40f756e4b6e136b78cf7004265471d9bd1d",
+  "compiler": "/dev/shm/current-open-gxx/bin/clang",
+  "compiler_sha256": "97d9bc68c3502f1955818392e6a27e6054a3bde14e25cd254c42c04919319554",
+  "reference_lld": "/workspace/.bald-tools/rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld",
+  "reference_lld_sha256": "4739514e3484915747c34b35007cd990235cc6b490b2d0525a61ac402ca16af9",
+  "reference_version": "LLD 23.1.1 (/checkout/src/llvm-project/llvm 1b9c0d5ff9bbe7634aead059efe6b11a7eeba145)",
+  "compile_commands": [
+    [
+      "/dev/shm/current-open-gxx/bin/clang",
+      "--target=wasm32-unknown-unknown",
+      "-O2",
+      "-ffunction-sections",
+      "-fdata-sections",
+      "-fno-ident",
+      "-c",
+      "strong1000.c",
+      "-o",
+      "native.o"
+    ],
+    [
+      "/dev/shm/current-open-gxx/bin/clang",
+      "--target=wasm32-unknown-unknown",
+      "-O2",
+      "-ffunction-sections",
+      "-fdata-sections",
+      "-fno-ident",
+      "-flto",
+      "-c",
+      "strong1000.c",
+      "-o",
+      "lto.o"
+    ]
+  ],
+  "cases": [
+    {
+      "name": "wasm-strong-exports1000-native",
+      "mode": "native",
+      "input": "native.o",
+      "arguments": [
+        "--wasm",
+        "--threads=1",
+        "--stats",
+        "--no-entry",
+        "--strip-all",
+        "@exports.rsp",
+        "native.o",
+        "-o",
+        "native.wasm"
+      ],
+      "reference_arguments": [
+        "--no-entry",
+        "--strip-all",
+        "@exports.rsp",
+        "native.o",
+        "-o",
+        "native.wasm"
+      ],
+      "baseline_output_sha256": "68cb35d1b05227759f43c552afb64b2737b71e03a195bd7c9c109091c3d7f854",
+      "reference_output_sha256": "68cb35d1b05227759f43c552afb64b2737b71e03a195bd7c9c109091c3d7f854"
+    },
+    {
+      "name": "wasm-strong-exports1000-lto",
+      "mode": "lto",
+      "input": "lto.o",
+      "arguments": [
+        "--wasm",
+        "--threads=1",
+        "--stats",
+        "--no-entry",
+        "--strip-all",
+        "@exports.rsp",
+        "lto.o",
+        "-o",
+        "lto.wasm"
+      ],
+      "reference_arguments": [
+        "--no-entry",
+        "--strip-all",
+        "@exports.rsp",
+        "lto.o",
+        "-o",
+        "lto.wasm"
+      ],
+      "baseline_output_sha256": "68cb35d1b05227759f43c552afb64b2737b71e03a195bd7c9c109091c3d7f854",
+      "reference_output_sha256": "68cb35d1b05227759f43c552afb64b2737b71e03a195bd7c9c109091c3d7f854"
+    }
+  ],
+  "fixture_sha256": {
+    "wasm-performance-fixtures/lto-baseline.wasm": "68cb35d1b05227759f43c552afb64b2737b71e03a195bd7c9c109091c3d7f854",
+    "wasm-performance-fixtures/native.o": "6a4ef0384eb5bb66c0eeb69f1be7862ee74081738c46e47e61823f17bed08998",
+    "wasm-performance-fixtures/oracle.mjs": "8cba819848006f1b6ba99a909a9c5e93f3892b7105b5d0eac0cd80fa425539f3",
+    "wasm-performance-fixtures/exports.rsp": "58473336be742009d4cafb7b283fedd5d00683eea8ddab3433ff0e2cb0c356cc",
+    "wasm-performance-fixtures/native-baseline.wasm": "68cb35d1b05227759f43c552afb64b2737b71e03a195bd7c9c109091c3d7f854",
+    "wasm-performance-fixtures/native-reference.wasm": "68cb35d1b05227759f43c552afb64b2737b71e03a195bd7c9c109091c3d7f854",
+    "wasm-performance-fixtures/lto.o": "2cc898b734a417ccb48879b7e4d9fd0bb80e10366220b3110de365a4bd00ca4e",
+    "wasm-performance-fixtures/lto-reference.wasm": "68cb35d1b05227759f43c552afb64b2737b71e03a195bd7c9c109091c3d7f854",
+    "wasm-performance-fixtures/strong1000.c": "ceacb6f83362da0d402f765daaeb9db288633d263ee60d3e4287cbbb94408d19"
+  },
+  "helper_sha256": {
+    "prepare-wasm-performance.py": "c1c9bf2dfe63a2812e50da47762bf6232d4da6268952916b2772788d0f334b97",
+    "measure-wasm-performance.py": "2e98e436d61029e139952922160c20634744c3dc29ac8bf97c9bcf5daa1cd4a2"
+  },
+  "preflight_work": "/dev/shm/open28-baseline122-wasm-preflight-attempt2",
+  "instrumentation_boundary": "Parent bald CallgrindIr only; compiler/Node/oracle/reference work outside counters. In-process LTO counted; child workers excluded; no elapsed-time claim.",
+  "recorded_utc": "2026-11-12T10:39:59.874386+00:00"
+}

@@ -1,0 +1,133 @@
+{
+  "source": "122028b7de7abb9bb09ce0222cadffd3afc1dafb",
+  "methods": [
+    {
+      "suite": "audit44_coffharness",
+      "method": "lld_link_lto_selectany_data_yields_to_a_native_definition"
+    },
+    {
+      "suite": "audit44_coffharness",
+      "method": "lld_lto_weak_data_definition_replaces_a_native_common"
+    },
+    {
+      "suite": "audit44_coffharness",
+      "method": "lld_weak_reference_binds_to_an_import_thunk_another_object_loads"
+    },
+    {
+      "suite": "audit44_coffharness",
+      "method": "lld_archive_weak_definition_does_not_replace_an_import_thunk"
+    },
+    {
+      "suite": "audit44_coffharness",
+      "method": "lld_mingw_weak_definition_keeps_a_selectany_archive_member_lazy"
+    },
+    {
+      "suite": "audit44_gnuharness",
+      "method": "gnu_lto_ir_common_before_an_ir_weak_definition_yields_to_an_earlier_weak_library_definition"
+    },
+    {
+      "suite": "audit44_gnuharness",
+      "method": "gnu_lto_ir_common_beats_a_later_native_weak_definition_beside_a_weak_library"
+    },
+    {
+      "suite": "audit44_gnuharness",
+      "method": "gnu_lto_common_beside_an_ir_weak_member_displaced_by_a_library_extracts_no_later_definition"
+    },
+    {
+      "suite": "audit44_gnuharness",
+      "method": "gnu_lto_reload_needs_a_strong_library_after_a_weak_one_for_a_later_ir_common"
+    },
+    {
+      "suite": "audit44_gnuharness",
+      "method": "gnu_lto_reload_needs_an_as_needed_library_for_a_provided_name_an_ir_common_declares"
+    },
+    {
+      "suite": "audit44_gnuharness",
+      "method": "gnu_defsym_does_not_hide_a_common_from_archive_and_as_needed_library_loading"
+    },
+    {
+      "suite": "audit44_gnuharness",
+      "method": "gnu_lto_defsym_defined_ir_reference_does_not_need_an_as_needed_library"
+    },
+    {
+      "suite": "audit44_gnuharness",
+      "method": "gnu_lto_script_conditional_reads_a_name_an_ir_common_defines"
+    },
+    {
+      "suite": "audit44_gnuharness",
+      "method": "gnu_clang_lto_weak_wrapped_reference_extracts_the_archive_wrapper"
+    },
+    {
+      "suite": "audit44_incrharness",
+      "method": "patch_drops_an_archive_member_whose_name_a_changed_object_now_defines_weakly"
+    },
+    {
+      "suite": "audit44_incrharness",
+      "method": "patch_extracts_an_archive_member_for_a_new_reference_a_later_weak_definition_answers"
+    },
+    {
+      "suite": "audit44_incrharness",
+      "method": "lld_patch_imports_a_name_a_shared_library_stops_defining_but_still_calls"
+    },
+    {
+      "suite": "audit44_incrharness",
+      "method": "lld_patch_loads_a_thin_archive_member_for_a_new_reference_a_later_shared_library_also_defines"
+    },
+    {
+      "suite": "audit44_incrharness",
+      "method": "patch_drops_an_archive_member_whose_only_reference_turns_weak"
+    },
+    {
+      "suite": "audit44_machoharness",
+      "method": "ld64_chained_fixups_store_initializers_as_init_offsets"
+    },
+    {
+      "suite": "audit44_machoharness",
+      "method": "ld64_bundle_loader_definition_is_not_replaced_by_an_archive_member"
+    },
+    {
+      "suite": "audit44_machoharness",
+      "method": "ld64_archive_member_is_extracted_before_a_later_bitcode_definition"
+    },
+    {
+      "suite": "audit44_machoharness",
+      "method": "ld64_reexported_export_list_symbol_takes_weakness_from_the_dylib_it_binds_to"
+    },
+    {
+      "suite": "audit44_machoharness",
+      "method": "ld64_weak_hidden_native_copy_does_not_hide_a_bitcode_default_copy"
+    },
+    {
+      "suite": "audit45_coffharness",
+      "method": "lld_optional_include_imports_a_name_only_an_import_library_defines"
+    },
+    {
+      "suite": "audit45_coffharness",
+      "method": "lld_mingw_lto_pdb_modules_are_the_lto_objects_lld_names"
+    },
+    {
+      "suite": "audit45_machoharness",
+      "method": "ld64_flat_or_bundle_loader_import_takes_weakness_only_from_its_provider"
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "method": "wasm_lto_earlier_weak_definition_prevails_over_a_later_comdat_inline_definition"
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "method": "wasm_pie_ignore_all_calls_a_trap_stub_for_an_undefined_function"
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "method": "wasm_lto_weak_definition_does_not_replace_an_earlier_shared_library_definition"
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "method": "wasm_whole_archive_does_not_load_start_lib_objects"
+    },
+    {
+      "suite": "audit45_wasmharness",
+      "method": "wasm_bitcode_definition_satisfies_references_with_different_import_modules"
+    }
+  ]
+}

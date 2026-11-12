@@ -1,0 +1,12 @@
+{
+  "source_root": "/dev/shm/open28-final3-focused-normalized",
+  "recorded_utc": "2026-11-12T14:06:56.903772+00:00",
+  "files": {
+    "attempt/report.json": {
+      "kind": "file",
+      "sha256": "50142bd6a9213cf2ada1db5420988de7e41de6261ac207f2dcd72a3073193e16",
+      "size": 4785792,
+      "mode": "0o600"
+    }
+  }
+}

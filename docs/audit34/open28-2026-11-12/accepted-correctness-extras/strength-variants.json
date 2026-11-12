@@ -1,0 +1,207 @@
+{
+  "status": "passed",
+  "binary": "/dev/shm/open28-final-optimized-bald",
+  "binary_sha256": "444260c8991966d4ce97b43c7732581450941791024b0c8d1ba807141b185839",
+  "reference": "/usr/bin/x86_64-linux-gnu-ld.bfd",
+  "reference_sha256": "d2766988b6a1b1d1518cdc09242e726d1f24e151e16410ada3092b11ffd9081b",
+  "cases": [
+    {
+      "name": "stable-weak",
+      "status": "passed",
+      "mode": "stable",
+      "thin": false,
+      "initial": {
+        "prog": "main=102 c=102\n",
+        "fresh": "main=102 c=102\n",
+        "reference": "main=102 c=102\n"
+      },
+      "results": [
+        {
+          "label": "body1",
+          "expected": "main=102 c=103\n",
+          "outputs": {
+            "prog": "main=102 c=103\n",
+            "fresh": "main=102 c=103\n",
+            "reference": "main=102 c=103\n"
+          },
+          "actual_replace_required": true,
+          "stats": "bald: replace-prove:    1.316 ms  x2.38 cpus     832 flt  +  0.0MB (total 1.316 ms)\nbald: replace-inputs:    0.136 ms  x0.99 cpus      26 flt  +  0.0MB (total 1.452 ms)\nbald: replace-scan:    0.213 ms  x1.00 cpus      22 flt  +  0.0MB (total 1.665 ms)\nbald: incremental re-place: 1 objects changed, 0 added from unchanged inputs, 0 MB, after PatchProofFailed\nbald: replace-plan:    0.137 ms  x1.01 cpus      11 flt  +  0.0MB (total 1.802 ms)\nbald: replace-write:    1.562 ms  x1.00 cpus     601 flt  +  0.0MB (total 3.364 ms)\nbald: replace-link:    0.202 ms  x0.41 cpus       2 flt  +  0.0MB (total 3.566 ms)\n",
+          "image_sha256": {
+            "prog": "6512b0dd90d43131923bf8dd8dfed7b38ecacc2bc9781c86f8f4ac67a24a7cdd",
+            "fresh": "0ba036692635b63348a33243f3092883282026167d5f0ed3fa250dd7ca34fb01",
+            "reference": "e1a8bce27a426615a8fd9c2cca8560a003dbfeb3dd837b1610ec844425259029"
+          }
+        },
+        {
+          "label": "body2",
+          "expected": "main=102 c=104\n",
+          "outputs": {
+            "prog": "main=102 c=104\n",
+            "fresh": "main=102 c=104\n",
+            "reference": "main=102 c=104\n"
+          },
+          "actual_replace_required": true,
+          "stats": "bald: replace-prove:    1.141 ms  x2.75 cpus     803 flt  +  0.0MB (total 1.141 ms)\nbald: replace-inputs:    0.187 ms  x1.00 cpus      23 flt  +  0.0MB (total 1.328 ms)\nbald: replace-scan:    0.804 ms  x0.82 cpus      45 flt  +  0.0MB (total 2.132 ms)\nbald: incremental re-place: 1 objects changed, 0 added from unchanged inputs, 0 MB, after PatchProofFailed\nbald: replace-plan:    0.239 ms  x0.75 cpus      11 flt  +  0.0MB (total 2.371 ms)\nbald: replace-write:    0.522 ms  x0.97 cpus      48 flt  +  0.0MB (total 2.893 ms)\nbald: replace-link:    0.167 ms  x0.50 cpus       4 flt  +  0.0MB (total 3.060 ms)\n",
+          "image_sha256": {
+            "prog": "9cd6b36d97594e187db37d77fefd2f739bedd41709d09f690f5f4632e2ced804",
+            "fresh": "5dc0a35ff3d0b9608b5ad6fb6d91da1a4a3b48fd360501266d7bc408845e20fc",
+            "reference": "ec6d108a09978be0a9bbcefca3acbdf559c870e2e3135cbbe47ba9cf04ccca5f"
+          }
+        }
+      ],
+      "steps": "/dev/shm/open28-final-strength-variants/stable-weak/steps.json"
+    },
+    {
+      "name": "upgrade-full-regular",
+      "status": "passed",
+      "mode": "upgrade-full",
+      "thin": false,
+      "initial": {
+        "prog": "c=103\n",
+        "fresh": "c=103\n",
+        "reference": "c=103\n"
+      },
+      "results": [
+        {
+          "label": "strong-use",
+          "expected": "c=102\n",
+          "outputs": {
+            "prog": "c=102\n",
+            "fresh": "c=102\n",
+            "reference": "c=102\n"
+          },
+          "actual_replace_required": false,
+          "stats": "bald: replace-prove:    1.180 ms  x2.60 cpus     829 flt  +  0.0MB (total 1.180 ms)\nbald: replace-inputs:    0.139 ms  x1.00 cpus      25 flt  +  0.0MB (total 1.319 ms)\nbald: replace-declined:    0.201 ms  x0.98 cpus      20 flt  +  0.0MB (total 1.520 ms)\nbald: incremental re-place declined: a new strong reference to a weak definition needs command-line resolution\nbald: fast relink declined: proof: changed inputs are not safely patchable\nbald:  startup:    0.052 ms  x1.01 cpus       8 flt  +  0.0MB (total 1.572 ms)\nbald:   expand:    1.745 ms  x1.00 cpus     271 flt  +  1.2MB (total 3.317 ms)\nbald:      lto:    0.417 ms  x1.00 cpus      93 flt  +  0.2MB (total 3.734 ms)\nbald:    parse:    0.045 ms  x1.00 cpus       3 flt  +  0.0MB (total 3.779 ms)\nbald: incremental archive-closure: reused 0 groups, rebuilt 1 groups\nbald:  extract:    1.885 ms  x1.00 cpus     412 flt  +  0.0MB (total 5.664 ms)\nbald:  resolve:    0.645 ms  x1.00 cpus      31 flt  +  0.0MB (total 6.309 ms)\nbald:       gc:    0.048 ms  x1.00 cpus       4 flt  +  0.0MB (total 6.357 ms)\nbald: incremental address-regions: reused 16 groups, rebuilt 11 groups\nbald: incremental layout: reused 0 groups, rebuilt 1 groups\nbald:   layout:    0.918 ms  x0.99 cpus     130 flt  +  0.0MB (total 7.274 ms)\nbald: compress-debug:    0.053 ms  x1.00 cpus       3 flt  +  0.0MB (total 7.328 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.358 ms  x1.00 cpus      42 flt  +  0.0MB (total 7.685 ms)\n",
+          "image_sha256": {
+            "prog": "faf1e244f790db36ba28ad2ab2f23ebbaf799d742a238fddef6bd21480243301",
+            "fresh": "ee649103e4d0e886fe9bebc8bc4fe3608253ad3ecf06f764d20ed0c0d7b13cfe",
+            "reference": "17bd106825d3c8e5f88656dd283a4d30cb097ad89df5f6460f94905357e8dbe8"
+          }
+        }
+      ],
+      "steps": "/dev/shm/open28-final-strength-variants/upgrade-full-regular/steps.json"
+    },
+    {
+      "name": "upgrade-full-thin",
+      "status": "passed",
+      "mode": "upgrade-full",
+      "thin": true,
+      "initial": {
+        "prog": "c=103\n",
+        "fresh": "c=103\n",
+        "reference": "c=103\n"
+      },
+      "results": [
+        {
+          "label": "strong-use",
+          "expected": "c=102\n",
+          "outputs": {
+            "prog": "c=102\n",
+            "fresh": "c=102\n",
+            "reference": "c=102\n"
+          },
+          "actual_replace_required": false,
+          "stats": "bald: replace-prove:    1.189 ms  x2.58 cpus     829 flt  +  0.0MB (total 1.189 ms)\nbald: replace-inputs:    0.160 ms  x1.00 cpus      26 flt  +  0.0MB (total 1.349 ms)\nbald: replace-declined:    0.237 ms  x0.97 cpus      18 flt  +  0.0MB (total 1.586 ms)\nbald: incremental re-place declined: a new strong reference to a weak definition needs command-line resolution\nbald: fast relink declined: proof: changed inputs are not safely patchable\nbald:  startup:    0.042 ms  x0.99 cpus       9 flt  +  0.0MB (total 1.629 ms)\nbald:   expand:    1.677 ms  x1.00 cpus     278 flt  +  1.2MB (total 3.306 ms)\nbald:      lto:    0.409 ms  x1.00 cpus      95 flt  +  0.2MB (total 3.715 ms)\nbald:    parse:    0.223 ms  x0.26 cpus       1 flt  +  0.0MB (total 3.937 ms)\nbald: incremental archive-closure: reused 0 groups, rebuilt 1 groups\nbald:  extract:    1.986 ms  x0.95 cpus     399 flt  +  0.0MB (total 5.923 ms)\nbald:  resolve:    0.690 ms  x0.88 cpus      29 flt  +  0.0MB (total 6.614 ms)\nbald:       gc:    0.157 ms  x0.48 cpus       3 flt  +  0.0MB (total 6.771 ms)\nbald: incremental address-regions: reused 16 groups, rebuilt 11 groups\nbald: incremental layout: reused 0 groups, rebuilt 1 groups\nbald:   layout:    1.214 ms  x0.89 cpus     142 flt  +  0.0MB (total 7.986 ms)\nbald: compress-debug:    0.141 ms  x0.41 cpus       2 flt  +  0.0MB (total 8.126 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.490 ms  x0.81 cpus      36 flt  +  0.0MB (total 8.616 ms)\n",
+          "image_sha256": {
+            "prog": "faf1e244f790db36ba28ad2ab2f23ebbaf799d742a238fddef6bd21480243301",
+            "fresh": "ee649103e4d0e886fe9bebc8bc4fe3608253ad3ecf06f764d20ed0c0d7b13cfe",
+            "reference": "17bd106825d3c8e5f88656dd283a4d30cb097ad89df5f6460f94905357e8dbe8"
+          }
+        }
+      ],
+      "steps": "/dev/shm/open28-final-strength-variants/upgrade-full-thin/steps.json"
+    },
+    {
+      "name": "upgrade-state-regular",
+      "status": "passed",
+      "mode": "upgrade-state",
+      "thin": false,
+      "initial": {
+        "prog": "c=103\n",
+        "fresh": "c=103\n",
+        "reference": "c=103\n"
+      },
+      "results": [
+        {
+          "label": "weak-body",
+          "expected": "c=104\n",
+          "outputs": {
+            "prog": "c=104\n",
+            "fresh": "c=104\n",
+            "reference": "c=104\n"
+          },
+          "actual_replace_required": true,
+          "stats": "bald: replace-prove:    1.192 ms  x2.56 cpus     830 flt  +  0.0MB (total 1.192 ms)\nbald: replace-inputs:    0.147 ms  x1.00 cpus      26 flt  +  0.0MB (total 1.340 ms)\nbald: replace-scan:    0.235 ms  x1.00 cpus      21 flt  +  0.0MB (total 1.574 ms)\nbald: incremental re-place: 1 objects changed, 0 added from unchanged inputs, 0 MB, after PatchProofFailed\nbald: replace-plan:    0.148 ms  x1.00 cpus      14 flt  +  0.0MB (total 1.722 ms)\nbald: replace-write:    1.632 ms  x1.00 cpus     601 flt  +  0.0MB (total 3.354 ms)\nbald: replace-link:    0.065 ms  x0.99 cpus       3 flt  +  0.0MB (total 3.419 ms)\n",
+          "image_sha256": {
+            "prog": "c7d33e883adcbc1270d1796c5b52df7f14a678867c91f3dd83369c9f5545a5bb",
+            "fresh": "a80b10c0a182a8c293c5472c17d62c29b2d76e77f21e67ea18c89b39c3e1aa8d",
+            "reference": "bbf8e39b7cb1069f34f8b596cd6a5a4131f0b6cffea9a81809411ccee332f0ce"
+          }
+        },
+        {
+          "label": "strong-use",
+          "expected": "c=103\n",
+          "outputs": {
+            "prog": "c=103\n",
+            "fresh": "c=103\n",
+            "reference": "c=103\n"
+          },
+          "actual_replace_required": false,
+          "stats": "bald: replace-prove:    2.202 ms  x1.26 cpus     808 flt  +  0.0MB (total 2.202 ms)\nbald: replace-inputs:    0.460 ms  x1.00 cpus      53 flt  +  0.0MB (total 2.663 ms)\nbald: replace-declined:    0.202 ms  x1.00 cpus      17 flt  +  0.0MB (total 2.864 ms)\nbald: incremental re-place declined: a new strong reference to a weak definition needs command-line resolution\nbald: fast relink declined: proof: changed inputs are not safely patchable\nbald:  startup:    0.036 ms  x0.98 cpus       4 flt  +  0.0MB (total 2.900 ms)\nbald:   expand:    2.027 ms  x1.01 cpus     269 flt  +  1.2MB (total 4.927 ms)\nbald:      lto:    0.364 ms  x1.00 cpus      91 flt  +  0.2MB (total 5.292 ms)\nbald:    parse:    0.030 ms  x0.99 cpus       1 flt  +  0.0MB (total 5.322 ms)\nbald: incremental archive-closure: reused 0 groups, rebuilt 1 groups\nbald:  extract:    1.880 ms  x1.00 cpus     412 flt  +  0.0MB (total 7.202 ms)\nbald:  resolve:    0.687 ms  x1.00 cpus      32 flt  +  0.0MB (total 7.889 ms)\nbald:       gc:    0.026 ms  x0.99 cpus       3 flt  +  0.0MB (total 7.916 ms)\nbald: incremental address-regions: reused 16 groups, rebuilt 11 groups\nbald: incremental layout: reused 0 groups, rebuilt 1 groups\nbald:   layout:    1.118 ms  x1.00 cpus     128 flt  +  0.0MB (total 9.033 ms)\nbald: compress-debug:    0.035 ms  x0.96 cpus       2 flt  +  0.0MB (total 9.069 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.476 ms  x1.00 cpus      40 flt  +  0.0MB (total 9.544 ms)\n",
+          "image_sha256": {
+            "prog": "7519777ff68258ad082e4fe25b48ab9050228945618011e951cf54a488f50a4f",
+            "fresh": "971ee67e6ced2540c4c9b0c114412d6807fe3bb5442447c573a995b7ad2fc115",
+            "reference": "24a2b1bb08821ed40a870788a21c4aadcdb38f32287ff02629673d1c28915d89"
+          }
+        }
+      ],
+      "steps": "/dev/shm/open28-final-strength-variants/upgrade-state-regular/steps.json"
+    },
+    {
+      "name": "upgrade-state-thin",
+      "status": "passed",
+      "mode": "upgrade-state",
+      "thin": true,
+      "initial": {
+        "prog": "c=103\n",
+        "fresh": "c=103\n",
+        "reference": "c=103\n"
+      },
+      "results": [
+        {
+          "label": "weak-body",
+          "expected": "c=104\n",
+          "outputs": {
+            "prog": "c=104\n",
+            "fresh": "c=104\n",
+            "reference": "c=104\n"
+          },
+          "actual_replace_required": true,
+          "stats": "bald: replace-prove:    1.368 ms  x2.56 cpus     829 flt  +  0.0MB (total 1.368 ms)\nbald: replace-inputs:    0.318 ms  x1.00 cpus      26 flt  +  0.0MB (total 1.687 ms)\nbald: replace-scan:    0.354 ms  x1.00 cpus      21 flt  +  0.0MB (total 2.040 ms)\nbald: incremental re-place: 1 objects changed, 0 added from unchanged inputs, 0 MB, after PatchProofFailed\nbald: replace-plan:    0.324 ms  x1.00 cpus      13 flt  +  0.0MB (total 2.365 ms)\nbald: replace-write:    3.764 ms  x1.00 cpus     599 flt  +  0.0MB (total 6.129 ms)\nbald: replace-link:    0.092 ms  x1.00 cpus       3 flt  +  0.0MB (total 6.221 ms)\n",
+          "image_sha256": {
+            "prog": "c7d33e883adcbc1270d1796c5b52df7f14a678867c91f3dd83369c9f5545a5bb",
+            "fresh": "a80b10c0a182a8c293c5472c17d62c29b2d76e77f21e67ea18c89b39c3e1aa8d",
+            "reference": "bbf8e39b7cb1069f34f8b596cd6a5a4131f0b6cffea9a81809411ccee332f0ce"
+          }
+        },
+        {
+          "label": "strong-use",
+          "expected": "c=103\n",
+          "outputs": {
+            "prog": "c=103\n",
+            "fresh": "c=103\n",
+            "reference": "c=103\n"
+          },
+          "actual_replace_required": false,
+          "stats": "bald: replace-prove:    1.094 ms  x3.37 cpus     804 flt  +  0.0MB (total 1.094 ms)\nbald: replace-inputs:    0.472 ms  x1.03 cpus      50 flt  +  0.0MB (total 1.565 ms)\nbald: replace-declined:    0.458 ms  x0.74 cpus      18 flt  +  0.0MB (total 2.024 ms)\nbald: incremental re-place declined: a new strong reference to a weak definition needs command-line resolution\nbald: fast relink declined: proof: changed inputs are not safely patchable\nbald:  startup:    0.114 ms  x0.45 cpus       1 flt  +  0.0MB (total 2.138 ms)\nbald:   expand:    2.774 ms  x1.00 cpus     273 flt  +  1.2MB (total 4.911 ms)\nbald:      lto:    0.597 ms  x1.00 cpus      92 flt  +  0.2MB (total 5.509 ms)\nbald:    parse:    0.032 ms  x0.98 cpus       1 flt  +  0.0MB (total 5.540 ms)\nbald: incremental archive-closure: reused 0 groups, rebuilt 1 groups\nbald:  extract:    3.454 ms  x1.00 cpus     396 flt  +  0.0MB (total 8.994 ms)\nbald:  resolve:    0.604 ms  x1.00 cpus      30 flt  +  0.0MB (total 9.598 ms)\nbald:       gc:    0.038 ms  x0.99 cpus       3 flt  +  0.0MB (total 9.637 ms)\nbald: incremental address-regions: reused 16 groups, rebuilt 11 groups\nbald: incremental layout: reused 0 groups, rebuilt 1 groups\nbald:   layout:    1.034 ms  x1.00 cpus     137 flt  +  0.0MB (total 10.671 ms)\nbald: compress-debug:    0.037 ms  x1.00 cpus       2 flt  +  0.0MB (total 10.708 ms)\nbald: debug COMDAT twin map: not needed\nbald:    write:    0.500 ms  x1.00 cpus      38 flt  +  0.0MB (total 11.208 ms)\n",
+          "image_sha256": {
+            "prog": "7519777ff68258ad082e4fe25b48ab9050228945618011e951cf54a488f50a4f",
+            "fresh": "971ee67e6ced2540c4c9b0c114412d6807fe3bb5442447c573a995b7ad2fc115",
+            "reference": "24a2b1bb08821ed40a870788a21c4aadcdb38f32287ff02629673d1c28915d89"
+          }
+        }
+      ],
+      "steps": "/dev/shm/open28-final-strength-variants/upgrade-state-thin/steps.json"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "status": "passed",
+  "source_commit": "3918568bc35bf3e13434e6542f050a6156fd7c7b",
+  "binary": "/dev/shm/open28-final-optimized-bald",
+  "binary_sha256": "444260c8991966d4ce97b43c7732581450941791024b0c8d1ba807141b185839",
+  "method": "chained_constructor_tables_keep_plain_body_patches",
+  "command": [
+    "/dev/shm/open28-candidate2-macho-init-patch-test",
+    "--exact",
+    "chained_constructor_tables_keep_plain_body_patches",
+    "--nocapture",
+    "--test-threads=1"
+  ],
+  "returncode": 0,
+  "log": "/tmp/open28-final-macho-patch-test.log",
+  "log_sha256": "fd050e441edfc53ba582d2ee6440ee5548fe3c8fafc7272a5167a486151edd64",
+  "private_harness": "/dev/shm/open28-candidate2-macho-init-patch-test",
+  "private_harness_sha256": "e7830b87f928c060ef506df3c8098517464580aec832b7414f1fc80b0ede02ae",
+  "private_harness_link_count": 1,
+  "test_source": "crates/bald/tests/macho_init_offsets_patch.rs",
+  "test_source_sha256": "21c3f89b9963ab1f25a80c0c8e9056df1b703d020038040a37190c4dade061f6",
+  "build_jsonl": "/tmp/open28-candidate2-build.jsonl",
+  "build_jsonl_sha256": "c13f734692d80e54df80a1a9e3747cfccd597a82cdfd34ba1be9265a23b9fbfc",
+  "source_asserted_inner_patch_cases": 8,
+  "architectures": [
+    "arm64",
+    "x86_64"
+  ],
+  "incremental_modes": [
+    false,
+    true
+  ],
+  "sequential_same_shape_body_edits": [
+    2,
+    3
+  ],
+  "checks": "Each edit asserts actual patch-link stats, changed function value, correct header-relative initializer offset and absence of pointer initializer table, also verified against fresh candidate image.",
+  "compiled_test_source_commit": "9d5d1ee2b6c560f638f7b12b1b94df7f215b5311",
+  "compiled_test_source_bytes_identical_to_current": true
+}
