@@ -173,12 +173,23 @@ pub fn merge(
     }
     let pauth_core = if aarch64 {
         if has_aarch64_attributes.load(Ordering::Relaxed) {
-            for (index, file) in files.iter().enumerate() {
-                let Some(section) = file.attributes_section else {
+            // Parse every object's build attributes in parallel; the checks
+            // below keep file order for their warnings and errors.
+            let read: Vec<_> = files
+                .par_iter()
+                .map(|file| {
+                    let section = file.attributes_section?;
+                    Some(file.section_bytes(section.get() as usize).map(|data| {
+                        (pauth::attributes(data, file.big_endian), attribute_features(data, file.big_endian))
+                    }))
+                })
+                .collect();
+            for ((index, file), read) in files.iter().enumerate().zip(read) {
+                let Some(read) = read else {
                     continue;
                 };
-                let data = file.section_bytes(section.get() as usize)?;
-                let attributes = match pauth::attributes(data, file.big_endian) {
+                let (attributes, features) = read?;
+                let attributes = match attributes {
                     Ok(attributes) => attributes,
                     Err(error) if error.fatal => bail!("{}:(.ARM.attributes): {error}", file.name),
                     Err(error) => {
@@ -188,7 +199,7 @@ pub fn merge(
                 };
                 let note = pauth_inputs.get(index).copied().flatten();
                 if note.is_some()
-                    && let Some(bits) = attribute_features(data, file.big_endian).filter(|&bits| bits != 0)
+                    && let Some(bits) = features.filter(|&bits| bits != 0)
                     && pauth_note_bits[index] != bits
                 {
                     bail!("{} GNU properties and build attributes have conflicting AArch64 PAuth data", file.name);

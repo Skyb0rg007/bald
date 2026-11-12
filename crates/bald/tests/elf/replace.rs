@@ -3034,3 +3034,34 @@ fn asking_more_of_a_member_with_constructors_keeps_its_place() {
         assert_runs_like_fresh(&t, &inputs, &log, verdict);
     }
 }
+
+/// What an object has that no global name pins (a table of addresses, a
+/// table of constants) goes where the object had such a section before,
+/// while it fits: each patch took new room for it in a patch segment once,
+/// and the second or the sixth such edit linked in full.
+#[test]
+fn unnamed_tables_go_where_they_were_patch_after_patch() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let lib = |n: usize| {
+        let count = 25_000 - 8 * n;
+        format!(
+            "static int a = 1, b = 2;\n\
+             static int *const places[{count}] = {{ [0 ... {last}] = &a, [{n}] = &b }};\n\
+             static const long numbers[{count}] = {{ [0 ... {last}] = 7, [{n}] = {n} }};\n\
+             int value(int i) {{ return *places[i] + (int)numbers[i]; }}\n",
+            last = count - 1
+        )
+    };
+    let mut t = TestDir::new();
+    let main = "#include <stdio.h>\nint value(int);\n\
+                int main(int argc, char **argv) { printf(\"%d %d\\n\", value(argc), value(20)); return 0; }\n";
+    let inputs = [t.obj("main.c", main, FLAGS), t.obj("lib.c", &lib(0), FLAGS)];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for n in 1..=8 {
+        t.obj("lib.c", &lib(n), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    }
+}

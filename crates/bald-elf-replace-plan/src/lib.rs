@@ -401,8 +401,9 @@ pub fn plan(
             owner.entry(name.as_slice()).or_insert(k);
         }
     }
+    let made: FxHashSet<&[u8]> = defines.iter().flatten().copied().collect();
     for name in pinned.keys() {
-        if !defines.iter().any(|d| d.contains(name.as_slice())) && !options.unused.contains(name) {
+        if !made.contains(name.as_slice()) && !options.unused.contains(name) {
             return Err(format!("a changed object no longer defines {}", String::from_utf8_lossy(name)));
         }
     }
@@ -445,7 +446,7 @@ pub fn plan(
         )?);
     }
     let lives = liveness(objects, &discarded_sections, &definitions, options, image.pie)?;
-    let mut reused: Vec<(u64, u64)> = Vec::new();
+    let mut reused = bald_elf_replace_spans::Taken::default();
     if let Some(order) = &options.template {
         template(image, objects, order, &lives, areas, &mut plan)?;
     }
@@ -462,9 +463,10 @@ pub fn plan(
         .enumerate()
         .any(|(k, names)| names.keys().any(|name| owner.get(name.as_slice()).is_some_and(|&before| before != k)));
     // What the new layout no longer uses of the old one.
+    let reused = reused.holds();
     for (_, old) in objects {
         for &(start, size, executable) in old.replaced() {
-            if !reused.iter().any(|&(at, len)| at <= start && start + size <= at + len) {
+            if !reused(start, size) {
                 plan.freed.push((start, size, executable));
             }
         }
@@ -747,37 +749,31 @@ fn liveness(
             definers.entry(name.as_slice()).or_insert((k, section));
         }
     }
-    loop {
-        let lives = (objects.iter().zip(discarded).zip(&roots))
-            .map(|((&(object, old), discarded), roots)| live_from((object, old), discarded, roots.clone(), pic))
-            .collect::<Result<Vec<_>, String>>()?;
-        let mut grew = false;
-        for (k, (object, _)) in objects.iter().enumerate() {
-            for section in (0..object.elf.sections.len()).filter(|&i| lives[k].0[i]) {
-                for rela in object.applied_relocations_of(section) {
-                    let index = rela.sym as usize;
-                    let Some(symbol) = object.symbols.get(index) else {
-                        continue;
-                    };
-                    if symbol.binding() == bald_elf_types::STB_LOCAL {
-                        continue;
-                    }
-                    if let Some(&(j, at)) = definers.get(object.symbol_name(index))
-                        && j != k
-                        && !lives[j].0[at]
-                        && !roots[j].contains(&at)
-                        && !(objects[j].1.present.as_ref()).is_some_and(|p| p.contains_key(&at))
-                    {
-                        roots[j].push(at);
-                        grew = true;
-                    }
-                }
+    let uses = |k: usize, section: usize, ask: bald_elf_replace_settle::Ask<'_>| {
+        let object = objects[k].0;
+        for rela in object.applied_relocations_of(section) {
+            let index = rela.sym as usize;
+            if object.symbols.get(index).is_none_or(|symbol| symbol.binding() == bald_elf_types::STB_LOCAL) {
+                continue;
+            }
+            if let Some(&(j, at)) = definers.get(object.symbol_name(index))
+                && j != k
+                && !(objects[j].1.present.as_ref()).is_some_and(|p| p.contains_key(&at))
+            {
+                ask(j, at);
             }
         }
-        if !grew {
-            return Ok(lives);
-        }
-    }
+    };
+    bald_elf_replace_settle::settle(
+        roots,
+        &bald_elf_replace_settle::Kept {
+            keep: &|k, roots| live_from(objects[k], &discarded[k], roots.to_vec(), pic),
+            sections: &|k| objects[k].0.elf.sections.len(),
+            has: &|live: &Live, section| live.0[section],
+            uses: &uses,
+            whole: &|_, _, _| {},
+        },
+    )
 }
 #[allow(clippy::too_many_arguments)]
 fn lay_out(
@@ -788,7 +784,7 @@ fn lay_out(
     eh: Option<Selected>,
     areas: &mut Areas,
     plan: &mut Plan,
-    reused: &mut Vec<(u64, u64)>,
+    reused: &mut bald_elf_replace_spans::Taken,
     image: &Image<'_>,
 ) -> Result<Laid, String> {
     let sections = object.elf.sections.len();
@@ -807,6 +803,8 @@ fn lay_out(
             (old.ranges.iter().copied()).chain(old.tls.iter().map(|&(at, size)| (at, size, false))).collect();
         plan.retemplate |= bald_elf_replace_tls::same_template(object, &live, &owned, image, old.tls_shape).is_err();
     }
+    let pins = old.globals.values().map(|pin| pin.address);
+    let mut own = bald_elf_replace_own::places(&image.elf, old.replaced(), pins);
     let mut address = vec![None; sections];
     let mut verify = Vec::new();
     let mut moved = vec![false; sections];
@@ -919,7 +917,7 @@ fn lay_out(
                 && base % section.align.max(1) == 0
                 && permits
                 && pinned_in[i].iter().all(|&(v, p)| v <= section.size && section.size - v <= p.room);
-            let free = !(reused.iter()).any(|&(at, len)| base < at + len && at < base + section.size);
+            let free = !reused.meets(base, section.size);
             if fits && free {
                 address[i] = Some(base);
                 reused.push((base, section.size));
@@ -933,7 +931,16 @@ fn lay_out(
         } else {
             &mut areas.rodata
         };
-        let at = area.take(section.size, section.align)?;
+        // Where the object had such a section that no name pins, or new room.
+        let kinds = bald_elf_replace_own::kinds(object, i);
+        let again = if zeroed || section.size == 0 { None } else { own.take(kinds, section.size, section.align) };
+        let at = match again {
+            Some(at) => at,
+            None => area.take(section.size, section.align)?,
+        };
+        if again.is_some() {
+            reused.push((at, section.size));
+        }
         address[i] = Some(at);
         // Data has its new address, which the caller answers for; so has
         // what is folded no longer.
@@ -948,9 +955,7 @@ fn lay_out(
             if !(pinned.function && executable) || pinned.room < thunk_size {
                 return Err("a changed object's data moved, and something may refer to it".into());
             }
-            if reused.iter().any(|&(start, size)| {
-                pinned.address < start.saturating_add(size) && start < pinned.address.saturating_add(thunk_size)
-            }) {
+            if reused.meets(pinned.address, thunk_size) {
                 return Err("a pinned function has no room for a disjoint thunk".into());
             }
             identity.prove(object, i, value)?;

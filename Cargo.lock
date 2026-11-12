@@ -2851,6 +2851,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-ctf"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace",
+ "bald-elf-replace-elf",
+ "bald-elf-types",
+ "bald-input-cache-fingerprint",
+ "bald-input-cache-format",
+]
+
+[[package]]
 name = "bald-elf-replace-debug"
 version = "1.0.0"
 dependencies = [
@@ -3066,6 +3077,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-memo"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-elf-replace-notes"
 version = "1.0.0"
 dependencies = [
@@ -3132,6 +3151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-own"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-replace-object",
+ "bald-elf-replace-spans",
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-elf-replace-plan"
 version = "1.0.0"
 dependencies = [
@@ -3139,7 +3168,9 @@ dependencies = [
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-object",
+ "bald-elf-replace-own",
  "bald-elf-replace-reloc",
+ "bald-elf-replace-settle",
  "bald-elf-replace-spans",
  "bald-elf-replace-tls",
  "bald-elf-types",
@@ -3195,6 +3226,7 @@ dependencies = [
  "bald-elf-replace",
  "bald-elf-replace-churn",
  "bald-elf-replace-complete",
+ "bald-elf-replace-ctf",
  "bald-elf-replace-demand",
  "bald-elf-replace-elf",
  "bald-elf-replace-folds",
@@ -3203,6 +3235,7 @@ dependencies = [
  "bald-elf-replace-inputs",
  "bald-elf-replace-kept",
  "bald-elf-replace-localized",
+ "bald-elf-replace-memo",
  "bald-elf-replace-object",
  "bald-elf-replace-old",
  "bald-elf-replace-plan",
@@ -3277,6 +3310,7 @@ dependencies = [
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
+ "bald-elf-replace-settle",
  "bald-elf-replace-tls",
  "bald-elf-reserved-symbols",
  "bald-elf-types",
@@ -3294,6 +3328,13 @@ dependencies = [
  "bald-elf-replace-plan",
  "bald-elf-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-settle"
+version = "1.0.0"
+dependencies = [
+ "bald-rayon",
 ]
 
 [[package]]

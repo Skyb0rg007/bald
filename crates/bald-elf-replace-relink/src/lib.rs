@@ -2,7 +2,6 @@
 //! objects changed, where they are in the image now, and the commit.
 mod capacity;
 use bald_elf_replace_complete as complete;
-mod ctf;
 mod exports;
 pub mod verified;
 use bald_args_elf::{LinkArgs, OutputKind};
@@ -234,6 +233,24 @@ pub fn run(
     transaction: &bald_output_io::OutputTransaction,
     timer: &mut bald_timing::Timer,
 ) -> Result<(), String> {
+    let (noted, changed) = (cache.read().cache_path().map(std::path::Path::to_path_buf), attempt.changes.files.len());
+    if noted.as_deref().is_some_and(|cache| bald_elf_replace_memo::passes(cache, changed)) {
+        return Err("the last edits of this size were more than a patch places".into());
+    }
+    let made = patch(attempt, context, cache, output, transaction, timer);
+    if let Some(cache) = &noted {
+        bald_elf_replace_memo::note(cache, changed, made.as_ref().err().map(String::as_str));
+    }
+    made
+}
+fn patch(
+    attempt: &Attempt,
+    context: &InputContext<'_>,
+    cache: CacheCommit<'_>,
+    output: &std::path::Path,
+    transaction: &bald_output_io::OutputTransaction,
+    timer: &mut bald_timing::Timer,
+) -> Result<(), String> {
     timer.phase("replace-prove");
     let read = cache.read();
     let loaded = read.loaded().ok_or("the cache is unreadable")?;
@@ -312,6 +329,17 @@ pub fn run(
             "the edit changes {} objects, more than {}, which a full link places sooner",
             inputs.len(),
             complete::MOST_OBJECTS
+        ));
+    }
+    // A patch lays a megabyte of objects out some thirty times slower than
+    // a full link writes one of the image: an edit that rebuilds more than
+    // this of it is linked sooner in full.
+    let bytes: usize = inputs.iter().map(|input| input.data.len()).sum();
+    if bytes > (image.len() / 32).max(16 << 20) {
+        return Err(format!(
+            "the edit changes {} MiB of objects in an image of {} MiB, which a full link places sooner",
+            bytes >> 20,
+            image.len() >> 20
         ));
     }
     let mut changed = Vec::with_capacity(inputs.len());
@@ -427,7 +455,7 @@ pub fn run(
             );
         }
         if attempt.lld {
-            ctf::unchanged(&parsed.elf, loaded, &changed)?;
+            bald_elf_replace_ctf::unchanged(&parsed.elf, loaded, &changed)?;
         }
         let (gc, mut exports) = (attempt.gc, grows.then_some(exported));
         // GNU's RISC-V links export, from an image the loader binds, what

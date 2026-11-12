@@ -47,13 +47,17 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
     // The reserve holds them beside the constants where they are small. A
     // program that exports every name has megabytes of them: its reserve
     // is larger by twice their size, as a rewrite asks for each.
-    let reserve = (section_size(image, b".rodata") / 4).max(MIB);
+    // Exception tables are constants too: most of them, in unwinding code.
+    let read = section_size(image, b".rodata") + section_size(image, b".gcc_except_table");
+    let reserve = (read / 4).max(MIB);
     let sizes = bald_elf_replace_dynsym::NAMES.map(|name| section_size(image, name));
     let tables: u64 = sizes.iter().filter(|&&size| size != 0).map(|size| size * 2 + MIB / 8).sum();
     let constants = at.take(if tables > reserve / 2 { reserve + tables } else { reserve }, 16);
     let read_only = align(at.0 - start.0, page);
     at = At(start.0 + read_only, start.1 + read_only);
-    let data = at.take((section_size(image, b".data") / 4).max(MIB / 4), page);
+    // And what only the loader writes is most of some programs' data.
+    let written = [b".data".as_slice(), b".data.rel.ro", b".bss"].map(|name| section_size(image, name));
+    let data = at.take((written.iter().sum::<u64>() / 4).max(MIB / 4), page);
     State {
         generation,
         output_size: file_len,

@@ -76,38 +76,32 @@ pub fn names<'o>(objects: &[(&'o Object<'_>, &Old)], plan: &Plan, unnamed: &FxHa
         own.retain(|&section| laid_for_use(k, section));
         roots.push(own);
     }
-    let certain = loop {
-        let marked: Vec<Vec<bool>> = (objects.iter().enumerate())
-            .map(|(k, (object, _))| object.live(roots[k].iter().copied(), &|section| !laid_for_use(k, section)))
-            .collect();
-        let mut grew = false;
-        for (k, (object, _)) in objects.iter().enumerate() {
-            for section in (0..marked[k].len()).filter(|&section| marked[k][section]) {
-                for rela in object.relocations_of(section) {
-                    let to = definers.get(object.symbol_name(rela.sym as usize)).copied();
-                    let global = object.symbols.get(rela.sym as usize).is_some_and(|s| s.binding() != STB_LOCAL);
-                    if let Some((j, at)) =
-                        to.filter(|&(j, at)| global && j != k && laid_for_use(j, at) && !marked[j][at])
-                        && !roots[j].contains(&at)
-                    {
-                        roots[j].push(at);
-                        grew = true;
-                    }
-                }
+    let uses = |k: usize, section: usize, ask: bald_elf_replace_settle::Ask<'_>| {
+        let object = objects[k].0;
+        for rela in object.relocations_of(section) {
+            let to = definers.get(object.symbol_name(rela.sym as usize)).copied();
+            let global = object.symbols.get(rela.sym as usize).is_some_and(|s| s.binding() != STB_LOCAL);
+            if let Some((j, at)) = to.filter(|&(j, at)| global && j != k && laid_for_use(j, at)) {
+                ask(j, at);
             }
-            // The exception tables of functions all kept are kept.
-            let eh = plan.objects[k].eh.as_ref().filter(|eh| eh.functions.iter().all(|&f| marked[k][f]));
-            for &table in eh.iter().flat_map(|eh| &eh.lsdas).filter(|&&table| laid(k, table) && !marked[k][table]) {
-                if !roots[k].contains(&table) {
-                    roots[k].push(table);
-                    grew = true;
-                }
-            }
-        }
-        if !grew {
-            break marked;
         }
     };
+    // The exception tables of functions all kept are kept.
+    let whole = |k: usize, marked: &Vec<bool>, ask: bald_elf_replace_settle::Ask<'_>| {
+        let eh = plan.objects[k].eh.as_ref().filter(|eh| eh.functions.iter().all(|&f| marked[f]));
+        eh.iter().flat_map(|eh| &eh.lsdas).filter(|&&table| laid(k, table)).for_each(|&table| ask(k, table));
+    };
+    let certain = bald_elf_replace_settle::settle(
+        roots,
+        &bald_elf_replace_settle::Kept {
+            keep: &|k, roots| Ok(objects[k].0.live(roots.iter().copied(), &|section| !laid_for_use(k, section))),
+            sections: &|k| objects[k].0.elf.sections.len(),
+            has: &|marked: &Vec<bool>, section| marked[section],
+            uses: &uses,
+            whole: &whole,
+        },
+    )
+    .unwrap_or_default();
     let mut found = Names::default();
     let mut unsure = FxHashSet::default();
     for (k, &(object, old)) in objects.iter().enumerate() {

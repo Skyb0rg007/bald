@@ -145,6 +145,23 @@ Each segment has a fixed file and address capacity, gaps included. Its file
 space is a hole until written. A patch that would overflow one links in
 full. Later patches append to the same segments.
 
+The capacities follow what the image has of each kind: half its code, a
+quarter of its constants and exception tables together, a quarter of its
+data with what only the loader writes (`.data.rel.ro`) and `.bss`.
+
+A section takes room in a segment only when it has nowhere to go. One that
+a global name pins stays at its address while it fits. One that no name
+pins (a constant, an anonymous table of addresses, a static function) goes
+where the object had a section of its kind before, in the image or in a
+patch segment, while one of those places fits it: nothing outside the
+object knows where they were. Only the plain sections of a default layout
+are such places (`.text`, `.rodata`, `.gcc_except_table`, `.data.rel.ro`,
+`.data` and the patch segments' own), and a section the loader protects
+after relocation goes only where one was or into a patch segment. So an
+edit that rebuilds the same objects again and again, as every edit to a
+Rust program's generic code does, is patched each time: before, the
+second such patch found the writable segment full.
+
 The image's other loaded bytes stay where they are. Unchanged objects are
 never touched, so every address they use stays valid.
 
@@ -685,3 +702,26 @@ data) reads every input's table.
 The state a patch leaves (`<cache>.elf-replace`) names the re-placed objects'
 current placements and the moved tables' locations. It names its cache
 generation and the output identity it describes.
+
+## Edits too large to patch
+
+A patch is worth making while the edit is small beside the program. Laying
+a megabyte of objects out again takes some thirty times as long as a full
+link takes to write a megabyte of the image, so an edit that rebuilds more
+than a thirty-second of the image's size in objects (and more than 16 MiB)
+links in full, as does one that reaches more than 2,048 objects. A debug
+build of a Rust program whose generic library changes is the common case:
+one line rebuilds most of the program's code.
+
+Finding that out is not free: the patch has read and hashed the rebuilt
+archives by then, and one that runs out of room in a patch segment has
+planned the whole layout. So an attempt that fails for the edit's size is
+noted beside the cache (`<cache>.elf-declined`), with how many files had
+changed. After two in a row, a relink with as many changed files or more
+links in full at once, and only every eighth tries a patch again. A patch
+that is made clears the note.
+
+Where many objects are laid out again, what one keeps for another's use is
+worked out once per object asked for more, not once per round for all of
+them, and the places the layout has taken are looked up in an ordered map:
+with 340 objects the plan took 13.6 seconds before and takes 3.2 now.
