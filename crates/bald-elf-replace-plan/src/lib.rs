@@ -136,6 +136,8 @@ pub struct Areas {
     pub code: Cursor,
     pub rodata: Cursor,
     pub data: Cursor,
+    /// Room the loader protects once it has relocated it; none has no end.
+    pub relro: Cursor,
 }
 pub struct Options {
     pub gc: bool,
@@ -926,8 +928,11 @@ fn lay_out(
                 continue;
             }
         }
+        // What the loader protects once relocated goes where it does so.
         let area = if executable {
             &mut areas.code
+        } else if section.flags & SHF_WRITE != 0 && areas.relro.end != 0 && name.starts_with(b".data.rel.ro") {
+            &mut areas.relro
         } else if section.flags & SHF_WRITE != 0 {
             &mut areas.data
         } else {

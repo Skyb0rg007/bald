@@ -3332,3 +3332,55 @@ fn a_new_reference_to_a_weak_definition_minds_what_a_link_could_load() {
         assert_eq!(stdout(&t.path("out"), &[]), printed);
     }
 }
+
+/// The addresses `name` and the image's read-only-after-relocation range
+/// have in `image`.
+fn protected(image: &std::path::Path, name: &str) -> (u64, std::ops::Range<u64>) {
+    let run = |tool: &str, flag: &str| {
+        let out = Command::new(tool).arg(flag).arg(image).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let hex = |word: &str| u64::from_str_radix(word.trim_start_matches("0x"), 16).unwrap();
+    let symbols = run("nm", "--defined-only");
+    let at = symbols.lines().find(|line| line.split_whitespace().nth(2) == Some(name)).expect("the symbol");
+    let headers = run("readelf", "-lW");
+    let range: Vec<&str> =
+        headers.lines().find(|line| line.contains("GNU_RELRO")).unwrap().split_whitespace().collect();
+    (hex(at.split_whitespace().next().unwrap()), hex(range[2])..hex(range[2]) + hex(range[5]))
+}
+
+/// What the loader makes read-only once it has relocated it stays so in a
+/// patched image: a table of addresses that outgrows its place and a slot
+/// the patch adds to the global offset table go to the room the full link
+/// left at the table's end, inside the protected range, and not to a patch
+/// segment that stays writable. A full link after the patches clears it.
+#[test]
+fn relocated_data_a_patch_moves_stays_protected() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = "#include <stdio.h>\nint value(int);\nextern int *const table[];\n\
+                int main(int argc, char **argv) { printf(\"%d %d\\n\", value(argc), *table[0]); return 0; }\n";
+    let lib = |count: usize, extra: &str| {
+        format!(
+            "extern int other;\nint a = 4, b = 6;\nint *const table[{count}] = {{ &a, &b }};\n\
+             int value(int x) {{ return *table[x & 1] + x{extra}; }}\n"
+        )
+    };
+    let inputs =
+        [t.obj("main.c", main, FLAGS), t.obj("lib.c", &lib(2, ""), FLAGS), t.obj("other.c", "int other = 9;\n", FLAGS)];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for (count, extra) in [(300, ""), (500, " + other"), (800, " + other")] {
+        t.obj("lib.c", &lib(count, extra), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        let (at, range) = protected(&t.path("out"), "table");
+        assert!(range.contains(&at) && range.contains(&(at + 8 * count as u64 - 1)), "{at:#x} {range:#x?}");
+    }
+    // The same objects linked in full over the patched output: as a fresh link.
+    std::fs::remove_file(t.path("cache")).unwrap();
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    let (fresh, _) = link(&t, &inputs, true);
+    assert!(std::fs::read(t.path("out")).unwrap() == std::fs::read(fresh).unwrap(), "a patch's bytes stay in the room");
+}

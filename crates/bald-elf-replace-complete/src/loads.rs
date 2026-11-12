@@ -20,7 +20,7 @@ pub fn stands<'a>(
     state: Option<&State>,
     changed: &[Changed<'_>],
     (shelf, tables): (&'a Shelf<'_, '_, '_>, &std::cell::OnceCell<Tables<'a>>),
-    name: &[u8],
+    (name, collects): (&[u8], bool),
 ) -> Result<bool, String> {
     let hash = bald_input_name::name_bytes_hash(name);
     let placed = |key: &str| state.and_then(|state| state.objects.iter().find(|object| object.key == key));
@@ -49,15 +49,23 @@ pub fn stands<'a>(
     let users = tables.users(&wanted).ok_or("an input that may load an exported name is unreadable")?;
     for (recorded, data) in users {
         let key = stable(&recorded);
-        // Which sections of an object a patch placed are live is not kept.
-        if placed(&key).is_some()
+        // Which sections of an object a patch placed are live is not kept:
+        // all of them, where the patch laid the object out whole, as it
+        // is still, in a link that collects none.
+        let whole = |record: &bald_elf_replace_state::Object| {
+            !collects && record.present.is_none() && record.hash == bald_input_fingerprint::probe_hash(data)
+        };
+        if placed(&key).is_some_and(|record| !whole(record))
             || changed.iter().any(|c| c.key == key)
             || data.get(16..18) != Some(&ET_REL.to_le_bytes()[..])
         {
             continue;
         }
         let object = Object::parse(data)?;
-        let present = from_cache(loaded, image, state, &recorded, Some(&object), data)?.present.unwrap_or_default();
+        let present: rustc_hash::FxHashMap<usize, u64> = match placed(&key) {
+            Some(_) => (0..object.elf.sections.len()).filter(|&i| object.allocated(i)).map(|i| (i, 0)).collect(),
+            None => from_cache(loaded, image, state, &recorded, Some(&object), data)?.present.unwrap_or_default(),
+        };
         let loads = |section: &usize| {
             object.relocations_of(*section).iter().any(|rela| {
                 let global = |symbol: &bald_elf_replace_elf::Symbol| symbol.binding() != STB_LOCAL;

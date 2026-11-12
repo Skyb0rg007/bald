@@ -29,7 +29,13 @@ impl At {
 
 /// A fresh state: three segments above the image, each with room for the
 /// image's own share of what they hold to grow by a quarter.
-pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
+///
+/// `room` is where the full link left room that the loader protects after
+/// relocation (`bald_elf_replace_room`), if it did: no segment, but the end
+/// of the image's own global offset table.
+pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Option<(u64, u64)>) -> State {
+    let protected =
+        room.and_then(|(vaddr, capacity)| Some(Area { vaddr, offset: image.elf.offset_of(vaddr)?, used: 0, capacity }));
     let page =
         image.elf.segments.iter().filter(|s| s.kind == PT_LOAD).map(|s| s.align).max().unwrap_or(0x1000).max(0x1000);
     let mut at = At(align(image.loaded_end(), page) + page, align(file_len, page));
@@ -63,6 +69,7 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64) -> State {
         // Constants follow the tables: their space counts as used.
         rodata: Area { vaddr: start.0, offset: start.1, used: constants.vaddr - start.0, capacity: read_only },
         data,
+        relro: protected.unwrap_or_default(),
         eh_frame,
         eh_frame_hdr,
         rela_dyn,

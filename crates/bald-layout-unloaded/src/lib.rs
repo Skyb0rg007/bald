@@ -61,6 +61,34 @@ pub fn add_room(slack: bool, outsecs: &mut [OutputSection], order: &[OutputSecti
     cursor.max(end)
 }
 
+/// The output sections of addresses the loader makes read-only once it
+/// has relocated them, other than the global offset table.
+fn relocated(section: &&OutputSection) -> bool {
+    section.name.starts_with(b".data.rel.ro")
+}
+
+/// The room a link with these sections leaves for a patch at the end of
+/// its global offset table: a quarter of its relocated data, and 16 KiB.
+pub fn protected(outsecs: &[OutputSection]) -> u64 {
+    let size: u64 = outsecs.iter().filter(relocated).map(|section| section.size).sum();
+    align_up(size / 4, 16) + (16 << 10)
+}
+
+/// With `slack`, room at the end of a writable `.got`: zeros that the
+/// loader makes read-only after relocation with the table. What a patch
+/// must keep so (a slot it adds to the table, a changed object's
+/// `.data.rel.ro` that no longer fits where it was) goes there, and not
+/// in a patch segment that stays writable.
+pub fn protected_room(slack: bool, outsecs: &mut [OutputSection]) {
+    let room = protected(outsecs);
+    let table = |section: &&mut OutputSection| {
+        section.name.as_ref() == b".got" && section.flags & bald_elf_types::SHF_WRITE != 0 && !section.is_nobits()
+    };
+    if let Some(table) = outsecs.iter_mut().find(table).filter(|_| slack) {
+        table.size = align_up(table.size, 16) + room;
+    }
+}
+
 /// The rooms `add_room` left, up to `end`: no section covers them and a full
 /// link writes nothing there, so the finished file reads as zeros in them.
 pub fn rooms(outsecs: &[OutputSection], order: &[OutputSectionId], end: u64) -> Vec<(u64, u64)> {

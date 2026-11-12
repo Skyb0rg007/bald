@@ -48,7 +48,7 @@ pub(super) fn check(
     let state = match state {
         Some(state) => state,
         None => {
-            initial = bald_elf_replace::layout::first(&image, [0; 16], image.elf.data.len() as u64);
+            initial = bald_elf_replace_first::first(&image, [0; 16], image.elf.data.len() as u64, None);
             &initial
         }
     };

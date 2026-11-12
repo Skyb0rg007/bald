@@ -10,6 +10,8 @@ edition.workspace = true
 [dependencies]
 bald-elf-replace-kept = { path = "../bald-elf-replace-kept" }
 bald-elf-replace-reach = { path = "../bald-elf-replace-reach" }
+bald-elf-replace-room = { path = "../bald-elf-replace-room" }
+bald-layout-unloaded = { path = "../bald-layout-unloaded" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }

@@ -139,11 +139,23 @@ into `PT_LOAD` segments above the image's highest address:
 | --- | --- |
 | code (`R E`) | Re-placed code, and jumps (thunks) for moved functions |
 | read-only (`R`) | Constants, exception tables, the moved `.eh_frame`, `.eh_frame_hdr` and `.rela.dyn`, room for the dynamic symbol tables |
-| writable (`RW`) | Data, `.data.rel.ro`, GOT slots a patch adds |
+| writable (`RW`) | Data |
 
 Each segment has a fixed file and address capacity, gaps included. Its file
 space is a hole until written. A patch that would overflow one links in
 full. Later patches append to the same segments.
+
+What the loader makes read-only once it has relocated it stays so in a
+patched image. The loader protects one range (`PT_GNU_RELRO`), and no patch
+segment can be in it, so the full link leaves room inside: zeros at the
+end of its global offset table, a quarter of its `.data.rel.ro` and 16 KiB,
+whose place it notes beside the cache (`<cache>.elf-room`). A changed
+object's `.data.rel.ro` that no longer fits where it was goes there, and
+so does a slot a patch adds to the table. When the room is full the link
+runs in full; a link with no writable global offset table leaves none,
+and such data goes to the writable segment, unprotected. A thread-local
+template a patch lays out afresh is in the writable segment too: the
+loader copies it for each thread and the program does not read it.
 
 The capacities follow what the image has of each kind: half its code, a
 quarter of its constants and exception tables together, a quarter of its

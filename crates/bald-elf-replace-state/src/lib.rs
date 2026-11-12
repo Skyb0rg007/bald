@@ -116,6 +116,10 @@ pub struct State {
     pub code: Area,
     pub rodata: Area,
     pub data: Area,
+    /// Room the full link left inside the range the loader makes read-only
+    /// after relocation, for what a patch must keep so: none (no capacity)
+    /// where the link left none.
+    pub relro: Area,
     /// The moved `.eh_frame`, `.eh_frame_hdr` and `.rela.dyn`, in `rodata`.
     pub eh_frame: Area,
     pub eh_frame_hdr: Area,
@@ -185,7 +189,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x15";
+const MAGIC: &[u8; 8] = b"BALDERP\x16";
 
 struct Writer(Vec<u8>);
 
@@ -269,7 +273,7 @@ impl State {
         let mut w = Writer(MAGIC.to_vec());
         w.0.extend_from_slice(&self.generation);
         w.u64(self.output_size);
-        let fixed = [self.code, self.rodata, self.data, self.eh_frame, self.eh_frame_hdr, self.rela_dyn];
+        let fixed = [self.code, self.rodata, self.data, self.relro, self.eh_frame, self.eh_frame_hdr, self.rela_dyn];
         for area in fixed.into_iter().chain(self.dynamic) {
             w.area(area);
         }
@@ -366,6 +370,7 @@ impl State {
             code: r.area()?,
             rodata: r.area()?,
             data: r.area()?,
+            relro: r.area()?,
             eh_frame: r.area()?,
             eh_frame_hdr: r.area()?,
             rela_dyn: r.area()?,
