@@ -7,6 +7,7 @@ use std::{cell::RefCell, path::PathBuf, sync::Arc};
 type Member = (usize, u64);
 pub struct Providers {
     candidates: FxHashMap<usize, Vec<Member>>,
+    auto_imports: FxHashMap<usize, usize>,
     // Scan events retain the existing eight bytes per referenced name.
     references: RefCell<Vec<u64>>,
     ranks: Vec<usize>,
@@ -18,7 +19,7 @@ impl Providers {
         paths: &[PathBuf],
         groups: &FxHashMap<usize, u32>,
         archives: &FxHashMap<usize, CachedArchive<'_>>,
-        names: &ArchiveNames<'_>,
+        (names, auto_import): (&ArchiveNames<'_>, bool),
         summaries: &[Arc<ArchiveSymbols>],
         slots: &[usize],
         fallback: &[Option<Member>],
@@ -41,11 +42,21 @@ impl Providers {
             ends
         });
         let mut candidates: FxHashMap<usize, Vec<Member>> = FxHashMap::default();
+        let mut auto_imports = FxHashMap::default();
         let mut ordered: Vec<_> = archives.iter().collect();
         ordered.sort_unstable_by_key(|&(slot, _)| *slot);
         for (&slot, archive) in ordered {
             for &(name, offset) in &archive.index {
                 if let Some(id) = names.lookup(name) {
+                    // A data import may arrive before a later ordinary
+                    // archive defining the public name. Code imports index
+                    // both spellings in the same member and need no alias.
+                    if auto_import
+                        && let Some(public) = name.strip_prefix(b"__imp_").and_then(|name| names.lookup(name))
+                        && fallback.get(public).copied().flatten() != Some((slot, offset))
+                    {
+                        auto_imports.insert(public, id);
+                    }
                     if fallback.get(id).copied().flatten().is_some_and(|m| m.0 == slot) {
                         continue;
                     }
@@ -58,6 +69,7 @@ impl Providers {
         }
         let this = Self {
             candidates,
+            auto_imports,
             references: RefCell::new(vec![u64::MAX; names.symbol_count()]),
             ranks,
             group_ends,
@@ -124,15 +136,31 @@ impl Providers {
         (if arrival == 0 { self.event(slot) } else { self.events.borrow()[arrival as usize - 1] }, arrival)
     }
     pub fn resolve(&self, id: usize, fallback: &[Option<Member>]) -> Option<Member> {
-        let first = fallback.get(id).copied().flatten();
-        if first.is_some_and(|member| self.arrival(id, member.0) == self.event(member.0)) {
+        let direct = self.resolve_provider(id, id, fallback);
+        if self.auto_imports.is_empty() {
+            return direct;
+        }
+        let Some(&indirect) = self.auto_imports.get(&id) else {
+            return direct;
+        };
+        let imported = self.resolve_provider(id, indirect, fallback);
+        match (direct, imported) {
+            (Some(direct), Some(imported)) => {
+                Some(if self.arrival(id, imported.0) < self.arrival(id, direct.0) { imported } else { direct })
+            }
+            (direct, imported) => direct.or(imported),
+        }
+    }
+    fn resolve_provider(&self, reference: usize, provider: usize, fallback: &[Option<Member>]) -> Option<Member> {
+        let first = fallback.get(provider).copied().flatten();
+        if first.is_some_and(|member| self.arrival(reference, member.0) == self.event(member.0)) {
             return first;
         }
         first
             .into_iter()
-            .chain(self.candidates.get(&id).into_iter().flatten().copied())
+            .chain(self.candidates.get(&provider).into_iter().flatten().copied())
             .filter_map(|member| {
-                let event = self.arrival(id, member.0);
+                let event = self.arrival(reference, member.0);
                 (event != u64::MAX).then_some((event, member))
             })
             .min_by_key(|&(event, member)| (event, member))
@@ -168,13 +196,15 @@ mod tests {
         let summaries = [Arc::new(ArchiveSymbols { undefined: vec![id], ..Default::default() })];
         let fallback = [Some((0, 42))];
         let forward =
-            Providers::new(&paths, &FxHashMap::default(), &archives, &names, &summaries, &[1], &fallback).unwrap();
+            Providers::new(&paths, &FxHashMap::default(), &archives, (&names, false), &summaries, &[1], &fallback)
+                .unwrap();
         assert_eq!(forward.resolve(id, &fallback), Some((2, 42)));
         let groups = [(0, 1), (1, 1)].into_iter().collect();
-        let grouped = Providers::new(&paths, &groups, &archives, &names, &summaries, &[1], &fallback).unwrap();
+        let grouped = Providers::new(&paths, &groups, &archives, (&names, false), &summaries, &[1], &fallback).unwrap();
         assert_eq!(grouped.resolve(id, &fallback), Some((0, 42)));
         assert_eq!(grouped.arrival(id, 0), 2, "a backward group member follows its referencing input");
-        let selected = Providers::new(&paths, &FxHashMap::default(), &archives, &names, &[], &[], &fallback).unwrap();
+        let selected =
+            Providers::new(&paths, &FxHashMap::default(), &archives, (&names, false), &[], &[], &fallback).unwrap();
         selected.references(&summaries[0], 1);
         assert_eq!(selected.resolve(id, &fallback), Some((2, 42)));
     }
@@ -186,7 +216,8 @@ mod tests {
         let paths: Vec<PathBuf> = ["main.o", "a.a", "b.a", "inside.o", "c.a"].into_iter().map(Into::into).collect();
         let groups = (1..paths.len()).map(|slot| (slot, 1)).collect();
         let summaries = [Arc::new(ArchiveSymbols { undefined: vec![initial], ..Default::default() })];
-        let providers = Providers::new(&paths, &groups, &FxHashMap::default(), &names, &summaries, &[0], &[]).unwrap();
+        let providers =
+            Providers::new(&paths, &groups, &FxHashMap::default(), (&names, false), &summaries, &[0], &[]).unwrap();
         assert_eq!(providers.arrival(initial, 1), 1 << 32, "initial archive load precedes later direct inputs");
         let b = providers.arrival(initial, 2);
         providers.references_at(&ArchiveSymbols { undefined: vec![backward], ..Default::default() }, 2, b);
@@ -209,7 +240,8 @@ mod tests {
         let archives = [(0, archive()), (2, archive())].into_iter().collect();
         let summaries = [Arc::new(ArchiveSymbols { undefined: vec![id], ..Default::default() })];
         let fallback = [Some((0, 42))];
-        let providers = Providers::new(&paths, &groups, &archives, &names, &summaries, &[1], &fallback).unwrap();
+        let providers =
+            Providers::new(&paths, &groups, &archives, (&names, false), &summaries, &[1], &fallback).unwrap();
         assert_eq!(providers.event(0), 0);
         assert_eq!(providers.event(2), 2 << 32);
         assert_eq!(providers.resolve(id, &fallback), Some((2, 42)));

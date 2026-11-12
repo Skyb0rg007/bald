@@ -154,6 +154,30 @@ impl<'a> Selection<'a> {
                 }
                 let replacement = if !self.anti.is_empty() { self.anti.remove(alias.name) } else { None };
                 let anti = replacement.is_some();
+                // GNU's generated data-import alias supplants an optional
+                // weak default just as a real archive definition does.
+                if self.gnu_ld && alias.fallback.strip_prefix(b"__imp_") == Some(alias.name) {
+                    entry.insert(alias.fallback);
+                    if ORDERED {
+                        for (name, target) in &mut self.ordered {
+                            if *name == alias.name {
+                                *target = alias.fallback;
+                            }
+                        }
+                    }
+                    self.zero.remove(alias.name);
+                    if let Some(index) = self.local.iter().position(|old| old.name == alias.name) {
+                        self.local.remove(index);
+                        for (_, _, local) in self.zero.values_mut().chain(self.anti.values_mut()) {
+                            if *local == index {
+                                *local = usize::MAX;
+                            } else if *local != usize::MAX && *local > index {
+                                *local -= 1;
+                            }
+                        }
+                    }
+                    return;
+                }
                 let replacement = replacement
                     .or_else(|| (self.last || prefer_nonzero && !zero).then(|| self.zero.remove(alias.name)).flatten());
                 let Some((old, index, local)) = replacement else {

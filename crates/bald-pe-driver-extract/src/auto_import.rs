@@ -65,7 +65,7 @@ impl Aliases {
         for name in candidates {
             if name.starts_with(b"__imp_")
                 || defined.contains(name)
-                || aliases.contains(name)
+                || !cache.gnu_auto_import && aliases.contains(name)
                 || code_imports.contains(name)
             {
                 continue;
@@ -74,14 +74,16 @@ impl Aliases {
                 continue;
             }
             // A name an archive defines, such as a CONST import's bare
-            // name (its slot), loads rather than auto-imports, as in lld.
+            // name (its slot), normally loads rather than auto-imports.
+            // An IAT already selected earlier in GNU input order retains
+            // its alias even when a later, still-lazy archive defines it.
             let archived = |name: &[u8]| {
                 (cache.names.lookup(name)).is_some_and(|i| cache.definers.get(i).is_some_and(Option::is_some))
             };
-            if archived(name) && !data_imports.contains(name) {
+            let indirect = [b"__imp_".as_slice(), name].concat();
+            if archived(name) && !data_imports.contains(name) && !defined.contains(indirect.as_slice()) {
                 continue;
             }
-            let indirect = [b"__imp_".as_slice(), name].concat();
             let available =
                 data_imports.contains(name) || defined.contains(indirect.as_slice()) || archived(indirect.as_slice());
             if !available {

@@ -47,3 +47,28 @@ fn selected_import_thunk_overrides_weak_alias_in_either_input_order() {
         assert_eq!(selection.names.get(b"hook".as_slice()), Some(&b"zero".as_slice()));
     }
 }
+
+#[test]
+fn gnu_auto_import_alias_supplants_an_existing_optional_default() {
+    let old_bytes = weak();
+    let mut imported_bytes = weak();
+    imported_bytes[56..64].fill(0);
+    imported_bytes[60..64].copy_from_slice(&4u32.to_le_bytes());
+    imported_bytes[68..70].fill(0);
+    imported_bytes[72] = 2;
+    imported_bytes[74..78].copy_from_slice(&15u32.to_le_bytes());
+    imported_bytes.extend_from_slice(b"__imp_hook\0");
+    let objects = [
+        CoffObject::parse("optional.obj", &old_bytes).unwrap(),
+        CoffObject::parse("<auto-import>", &imported_bytes).unwrap(),
+    ];
+    for gnu in [false, true] {
+        let mut selection = Selection::default().gnu_ld(gnu);
+        selection.add_object::<true>(&objects, 0, false, None).unwrap();
+        selection.add_object::<true>(&objects, 1, false, None).unwrap();
+        let expected: &[u8] = if gnu { b"__imp_hook" } else { b"zero" };
+        assert_eq!(selection.names.get(b"hook".as_slice()), Some(&expected));
+        assert_eq!(selection.ordered, [(b"hook".as_slice(), expected)]);
+        assert_eq!(selection.local.is_empty(), gnu);
+    }
+}

@@ -591,6 +591,7 @@ pub fn load<'link>(
     let mut extraction_cache = ExtractionCache {
         scan_groups,
         gnu_export_slots,
+        gnu_auto_import: !pe_args.lld_link && !request.ld_lld && (pe_args.auto_import || !pe_args.auto_import_disabled),
         archive_origins,
         same_bytes: same_bytes.clone(),
         rewrite_member,

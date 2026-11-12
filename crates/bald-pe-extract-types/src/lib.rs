@@ -117,6 +117,8 @@ pub struct ExtractionCache<'a> {
     pub scan_groups: rustc_hash::FxHashMap<usize, u32>,
     /// Parallel to GNU explicit exports: each DEF request's input slot.
     pub gnu_export_slots: Vec<usize>,
+    /// GNU data-import discovery participates in the ordered archive scan.
+    pub gnu_auto_import: bool,
     /// GNU scan events indexed by object load order, retained across LTO.
     pub gnu_member_events: Vec<u64>,
     /// Validated identical native COFF bytes; distinct files retain their identities.
@@ -153,6 +155,7 @@ impl<'a> ExtractionCache<'a> {
             archive_origins: self.archive_origins.clone(),
             scan_groups: self.scan_groups.clone(),
             gnu_export_slots: self.gnu_export_slots.clone(),
+            gnu_auto_import: self.gnu_auto_import,
             gnu_member_events: std::mem::take(&mut self.gnu_member_events),
             same_bytes: self.same_bytes.clone(),
             eager_imports: self.eager_imports.clone(),
