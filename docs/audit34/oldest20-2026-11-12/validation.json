@@ -1,0 +1,44 @@
+{
+  "selected_regressions": {
+    "count": 20,
+    "debug_commit": "87d0ba38d1",
+    "optimized_commit": "87d0ba38d1",
+    "all_passed": true,
+    "prerequisite_skips": 0
+  },
+  "delay_import_guard": {
+    "passed": true,
+    "commit": "87d0ba38d1"
+  },
+  "helper_tests": {
+    "passed": 84,
+    "profile": "debug",
+    "scope": "initial integrated repairs"
+  },
+  "post_performance_helper_tests": {
+    "passed": 13,
+    "commit": "87d0ba38d1"
+  },
+  "broader_preservation": {
+    "passed": 68,
+    "suite_directory": "preservation",
+    "ordinary_suite_commit": "36963c5a5b",
+    "complete_lifecycle_commit": "40fc111f4d"
+  },
+  "independent_pe_controls": {
+    "passed": 6,
+    "commit": "87d0ba38d1"
+  },
+  "independent_optional_comdat_controls": {
+    "passed": 8,
+    "commit": "87d0ba38d1"
+  },
+  "canonical_sources_unchanged": true,
+  "performance": {
+    "rows": 8,
+    "rounds": 3,
+    "limit_percent": 1.5,
+    "maximum_increase_percent": 0.9662279243544347,
+    "complete": true
+  }
+}

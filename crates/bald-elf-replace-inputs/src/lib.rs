@@ -473,7 +473,7 @@ impl Shelf<'_, '_, '_> {
     ) -> Result<(), String> {
         // Only a member the link selected that defines one of them can go:
         // the cache's records say whether there is one, with no input read.
-        let defines = |m: &bald_input_types::GsymMeta| m.flags & 1 << 20 != 0 && risky.contains(&m.c);
+        let defines = |m: &bald_input_types::GsymMeta| m.flags & (1 << 20 | 256) != 0 && risky.contains(&m.c);
         let member = |(key, entry): &(&&[u8], &bald_input_cache_format::EntryView<'_>)| {
             key.ends_with(b")") && entry.meta.iter().any(defines)
         };

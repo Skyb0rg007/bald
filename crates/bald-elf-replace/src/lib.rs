@@ -1,7 +1,6 @@
 //! Re-place changed ELF objects in added image segments; see `docs/elf-incremental.md`.
 mod apply;
 use bald_elf_replace_headers as headers;
-pub mod layout;
 mod tables;
 use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::Writes;
@@ -39,6 +38,8 @@ pub struct Options<'a> {
     /// The data names the patch may move: every object that names one is
     /// among the changed ones.
     pub movable: &'a rustc_hash::FxHashSet<Vec<u8>>,
+    /// Where the full link left room the loader protects after relocation.
+    pub room: Option<(u64, u64)>,
     /// The output is a shared library.
     pub shared: bool,
     /// Set to lay the thread-local template out afresh: the place in the
@@ -191,12 +192,13 @@ pub fn patch(
     if first && image.spare_segments().len() < 3 {
         return Err("the image has no spare program headers".into());
     }
-    let mut state = state.unwrap_or_else(|| layout::first(image, generation, data.len() as u64));
+    let mut state =
+        state.unwrap_or_else(|| bald_elf_replace_first::first(image, generation, data.len() as u64, options.room));
     ownership(&state, changed)?;
     let rodata_end = bald_elf_replace_dynsym::rodata_limit(&state)?;
     let mut rodata = cursor(state.rodata);
     rodata.end = rodata_end;
-    let mut areas = Areas { code: cursor(state.code), rodata, data: cursor(state.data) };
+    let mut areas = Areas { code: cursor(state.code), rodata, data: cursor(state.data), relro: cursor(state.relro) };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     if machine == Machine::Riscv64 {
         bald_elf_replace_riscv::check(image, &objects)?;
@@ -287,6 +289,7 @@ pub fn patch(
     state.code.used = areas.code.next - state.code.vaddr;
     state.rodata.used = areas.rodata.next - state.rodata.vaddr;
     state.data.used = areas.data.next - state.data.vaddr;
+    state.relro.used = areas.relro.next - state.relro.vaddr;
     let bindings = bald_elf_replace_symtab::Bindings {
         hidden: hidden_form,
         localized: &localized,

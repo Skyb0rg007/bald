@@ -110,7 +110,8 @@ pub fn unchanged(
         std::str::from_utf8(path).is_ok_and(|path| !path.ends_with(')') && !eager.contains_key(stable(path).as_str()))
     };
     let drops = |entry: &bald_input_cache_format::EntryView<'_>| {
-        entry.meta.iter().any(|m| m.flags & 1 << 20 != 0 && dropped.contains(&(m.len, m.h, m.c)))
+        // A tentative definition (bit 8) loads an input as any other does.
+        entry.meta.iter().any(|m| m.flags & (1 << 20 | 256) != 0 && dropped.contains(&(m.len, m.h, m.c)))
     };
     if !dropped.is_empty() && recorded.par_iter().any(|&(path, entry)| drops(entry) && asked_for(path)) {
         return Err("the edit no longer asks for a name that may have had an input loaded".into());

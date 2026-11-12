@@ -67,6 +67,12 @@ fn run(triple: &str, pe: bool) {
             );
         }
         link(dir, pe, true);
+        // A re-placed ELF image is the scratch link's to the loader, not
+        // byte for byte: it has patch segments.
+        if log.contains("replace-link") {
+            bald_test_support_incremental::loader_view::assert_loads_like(&dir.join("out"), &dir.join("scratch/out"));
+            continue;
+        }
         assert_eq!(std::fs::read(dir.join("out")).unwrap(), std::fs::read(dir.join("scratch/out")).unwrap());
     }
 }

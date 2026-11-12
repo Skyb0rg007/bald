@@ -261,7 +261,10 @@ fn slot_for(
     if let Some(&slot) = slots.get(key) {
         return Ok(slot);
     }
-    let at = areas.data.take(8, 8)?;
+    // A slot of the global offset table is read-only once the loader has
+    // filled it, where the link left room that is.
+    let area = if areas.relro.end != 0 { &mut areas.relro } else { &mut areas.data };
+    let at = area.take(8, 8)?;
     plan.slots.push((at, value));
     slots.insert(key.to_vec(), at);
     Ok(at)

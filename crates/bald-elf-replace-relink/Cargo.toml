@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-replace-first = { path = "../bald-elf-replace-first" }
+bald-elf-replace-room = { path = "../bald-elf-replace-room" }
 bald-input-member-hashes = { path = "../bald-input-member-hashes" }
 bald-elf-replace-properties = { path = "../bald-elf-replace-properties" }
 bald-elf-replace-complete = { path = "../bald-elf-replace-complete" }

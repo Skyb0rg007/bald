@@ -33,7 +33,9 @@ fn kind(image: &Elf<'_>, start: u64, size: u64) -> Option<usize> {
     let kind = match image.section_name(index)? {
         b".text" | b".bald.text" => CODE,
         b".rodata" | b".gcc_except_table" | b".bald.rodata" => CONSTANTS,
-        b".data.rel.ro" => RELOCATED,
+        // The table's own slots are no object's: what is one's there is in
+        // the room the link left after them.
+        b".data.rel.ro" | b".got" => RELOCATED,
         b".data" => DATA,
         b".bald.data" => PATCHED,
         _ => return None,

@@ -1,0 +1,23 @@
+{
+  "base": {
+    "checksum": 48593,
+    "calculated": 48593,
+    "valid": true
+  },
+  "cand": {
+    "checksum": 81424,
+    "calculated": 81424,
+    "valid": true
+  },
+  "reference": {
+    "checksum": 156443,
+    "calculated": 156443,
+    "valid": true
+  },
+  "only_reference_idata_header_and_derived_checksum_differ": true,
+  "idata_characteristics": {
+    "baseline": "0xc0000000",
+    "candidate": "0x40000040",
+    "gnu_ld_2_44": "0x40000040"
+  }
+}

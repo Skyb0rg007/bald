@@ -2780,6 +2780,7 @@ dependencies = [
  "bald-elf-replace-dynsym",
  "bald-elf-replace-eh",
  "bald-elf-replace-elf",
+ "bald-elf-replace-first",
  "bald-elf-replace-headers",
  "bald-elf-replace-image",
  "bald-elf-replace-object",
@@ -2957,6 +2958,16 @@ dependencies = [
  "bald-elf-types",
  "bald-rayon",
  "memchr",
+]
+
+[[package]]
+name = "bald-elf-replace-first"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-dynsym",
+ "bald-elf-replace-image",
+ "bald-elf-replace-state",
+ "bald-elf-types",
 ]
 
 [[package]]
@@ -3222,6 +3233,7 @@ dependencies = [
  "bald-elf-replace-ctf",
  "bald-elf-replace-demand",
  "bald-elf-replace-elf",
+ "bald-elf-replace-first",
  "bald-elf-replace-folds",
  "bald-elf-replace-image",
  "bald-elf-replace-imports",
@@ -3234,6 +3246,7 @@ dependencies = [
  "bald-elf-replace-properties",
  "bald-elf-replace-reach",
  "bald-elf-replace-resolve",
+ "bald-elf-replace-room",
  "bald-elf-replace-state",
  "bald-elf-replace-symtab",
  "bald-elf-types",
@@ -3321,6 +3334,14 @@ dependencies = [
  "bald-elf-replace-plan",
  "bald-elf-types",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-room"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "tempfile",
 ]
 
 [[package]]
@@ -11342,9 +11363,11 @@ version = "1.0.0"
 dependencies = [
  "bald-elf-replace-kept",
  "bald-elf-replace-reach",
+ "bald-elf-replace-room",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-types",
+ "bald-layout-unloaded",
  "bald-output-build",
  "bald-rayon",
  "bald-resolve-types",

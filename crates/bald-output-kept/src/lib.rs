@@ -124,3 +124,18 @@ pub fn reach(
 pub fn write(kept: Option<&Kept>, cache: &std::path::Path, generation: [u8; 16]) {
     Kept::write(kept, cache, generation);
 }
+
+/// Leave beside `cache` where the link left room at the end of its global
+/// offset table (`bald_layout_unloaded::protected_room`), if it did: the
+/// table is then longer than its slots by just that room, and the slots
+/// end where the room starts.
+pub fn room(layout: &Layout<'_>, cache: &std::path::Path, generation: [u8; 16]) {
+    let outsecs = &layout.sections.outsecs;
+    let size = bald_layout_unloaded::protected(outsecs);
+    let table = outsecs.iter().find(|section| section.name.as_ref() == b".got" && !section.is_nobits());
+    let room = table.and_then(|table| {
+        let slots = table.size.checked_sub(size).filter(|&slots| slots >= layout.synthetic.got.size)?;
+        (slots - layout.synthetic.got.size < 4096).then_some((table.addr + slots, size))
+    });
+    bald_elf_replace_room::write(cache, generation, room);
+}

@@ -1,0 +1,229 @@
+{
+  "baseline_commit": "0e4fb7783f1aa23ed6c04cba4d1b7b683e836047",
+  "selection_rule": "Oldest confirmed-open audit findings by introduction commit timestamp; source order within a commit. The revised GNU PE idata expectation dates from its revision commit.",
+  "selected_count": 20,
+  "cases": [
+    {
+      "order": 1,
+      "suite": "audit46_gnupeharness",
+      "method": "gnu_singleton_import_address_table_lies_in_a_writable_section",
+      "introduced_commit": "8b342c4bcb",
+      "introduced_utc": "2026-11-12T11:40:39Z",
+      "source": "crates/bald/tests/audit46_gnupeharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_gnupeharness.log"
+    },
+    {
+      "order": 2,
+      "suite": "audit46_gnupeharness",
+      "method": "gnu_import_library_member_extracted_before_a_later_definition_stays_imported",
+      "introduced_commit": "8b342c4bcb",
+      "introduced_utc": "2026-11-12T11:40:39Z",
+      "source": "crates/bald/tests/audit46_gnupeharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_gnupeharness.log"
+    },
+    {
+      "order": 3,
+      "suite": "audit46_gnupeharness",
+      "method": "gnu_import_library_definition_replaces_a_weak_default",
+      "introduced_commit": "8b342c4bcb",
+      "introduced_utc": "2026-11-12T11:40:39Z",
+      "source": "crates/bald/tests/audit46_gnupeharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_gnupeharness.log"
+    },
+    {
+      "order": 4,
+      "suite": "audit46_scriptharness",
+      "method": "gnu_static_empty_aligned_insert_after_rodata_keeps_rodata_read_only",
+      "introduced_commit": "fb0bd07f60",
+      "introduced_utc": "2026-11-12T12:29:07Z",
+      "source": "crates/bald/tests/audit46_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_scriptharness.log"
+    },
+    {
+      "order": 5,
+      "suite": "audit46_scriptharness",
+      "method": "gnu_labels_of_an_empty_insert_after_an_absent_anchor_stay_at_the_anchor",
+      "introduced_commit": "fb0bd07f60",
+      "introduced_utc": "2026-11-12T12:29:07Z",
+      "source": "crates/bald/tests/audit46_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_scriptharness.log"
+    },
+    {
+      "order": 6,
+      "suite": "audit46_scriptharness",
+      "method": "lld_insert_after_bss_of_an_assignment_only_section_ends_the_image_at_the_marker",
+      "introduced_commit": "fb0bd07f60",
+      "introduced_utc": "2026-11-12T12:29:07Z",
+      "source": "crates/bald/tests/audit46_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_scriptharness.log"
+    },
+    {
+      "order": 7,
+      "suite": "audit46_scriptharness",
+      "method": "gnu_removed_empty_section_with_an_aligned_address_still_advances_the_location_counter",
+      "introduced_commit": "fb0bd07f60",
+      "introduced_utc": "2026-11-12T12:29:07Z",
+      "source": "crates/bald/tests/audit46_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_scriptharness.log"
+    },
+    {
+      "order": 8,
+      "suite": "audit46_scriptharness",
+      "method": "gnu_page_aligned_insert_inside_relro_keeps_the_got_in_relro",
+      "introduced_commit": "fb0bd07f60",
+      "introduced_utc": "2026-11-12T12:29:07Z",
+      "source": "crates/bald/tests/audit46_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_scriptharness.log"
+    },
+    {
+      "order": 9,
+      "suite": "audit46_scriptharness",
+      "method": "lld_reservation_only_insert_section_lies_inside_the_file_image",
+      "introduced_commit": "fb0bd07f60",
+      "introduced_utc": "2026-11-12T12:29:07Z",
+      "source": "crates/bald/tests/audit46_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_scriptharness.log"
+    },
+    {
+      "order": 10,
+      "suite": "audit46_scriptharness",
+      "method": "gnu_zero_size_dot_advance_in_an_insert_section_does_not_make_code_writable",
+      "introduced_commit": "fb0bd07f60",
+      "introduced_utc": "2026-11-12T12:29:07Z",
+      "source": "crates/bald/tests/audit46_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_scriptharness.log"
+    },
+    {
+      "order": 11,
+      "suite": "audit46_scriptharness",
+      "method": "lld_aarch64_aligned_insert_between_tdata_and_tbss_keeps_tls_working",
+      "introduced_commit": "fb0bd07f60",
+      "introduced_utc": "2026-11-12T12:29:07Z",
+      "source": "crates/bald/tests/audit46_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_scriptharness.log"
+    },
+    {
+      "order": 12,
+      "suite": "audit46_relocharness",
+      "method": "aarch64_lazy_pie_ifunc_address_through_a_small_pic_got_slot_links",
+      "introduced_commit": "f8f10f842f",
+      "introduced_utc": "2026-11-12T12:42:55Z",
+      "source": "crates/bald/tests/audit46_relocharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_relocharness.log"
+    },
+    {
+      "order": 13,
+      "suite": "audit46_relocharness",
+      "method": "gnu_ppc64le_shared_library_from_non_pic_objects_binds_toc_references_locally",
+      "introduced_commit": "f8f10f842f",
+      "introduced_utc": "2026-11-12T12:42:55Z",
+      "source": "crates/bald/tests/audit46_relocharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_relocharness.log"
+    },
+    {
+      "order": 14,
+      "suite": "audit46_relocatableharness",
+      "method": "lld_partial_link_keeps_input_symbol_order_that_later_dynamic_relocations_follow",
+      "introduced_commit": "601e3fa033",
+      "introduced_utc": "2026-11-12T12:47:20Z",
+      "source": "crates/bald/tests/audit46_relocatableharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit46_relocatableharness.log"
+    },
+    {
+      "order": 15,
+      "suite": "audit34_pegnu",
+      "method": "gnu_pe_idata_is_read_only",
+      "introduced_commit": "3c2b332b5d",
+      "introduced_utc": "2026-11-12T13:42:47Z",
+      "source": "crates/bald/tests/audit34_pegnu.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit34_pegnu.log"
+    },
+    {
+      "order": 16,
+      "suite": "audit47_rerun_nonelf",
+      "method": "lld_optional_include_satisfied_by_a_native_comdat_member_keeps_its_definition",
+      "introduced_commit": "98fd98c145",
+      "introduced_utc": "2026-11-12T14:37:06Z",
+      "source": "crates/bald/tests/audit47_rerun_nonelf.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit47_rerun_nonelf.log"
+    },
+    {
+      "order": 17,
+      "suite": "audit47_scriptharness",
+      "method": "lld_relro_split_by_a_read_only_script_section_protects_the_got",
+      "introduced_commit": "53bc9670b3",
+      "introduced_utc": "2026-11-12T16:01:01Z",
+      "source": "crates/bald/tests/audit47_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit47_scriptharness.log"
+    },
+    {
+      "order": 18,
+      "suite": "audit47_scriptharness",
+      "method": "lld_insert_section_with_an_align_keeps_relro_page_padded",
+      "introduced_commit": "53bc9670b3",
+      "introduced_utc": "2026-11-12T16:01:01Z",
+      "source": "crates/bald/tests/audit47_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit47_scriptharness.log"
+    },
+    {
+      "order": 19,
+      "suite": "audit47_scriptharness",
+      "method": "gnu_orphan_joins_an_insert_section_whose_patterns_match_nothing",
+      "introduced_commit": "53bc9670b3",
+      "introduced_utc": "2026-11-12T16:01:01Z",
+      "source": "crates/bald/tests/audit47_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit47_scriptharness.log"
+    },
+    {
+      "order": 20,
+      "suite": "audit47_scriptharness",
+      "method": "gnu_static_insert_of_a_tls_section_after_tdata_keeps_the_got_in_relro",
+      "introduced_commit": "53bc9670b3",
+      "introduced_utc": "2026-11-12T16:01:01Z",
+      "source": "crates/bald/tests/audit47_scriptharness.rs",
+      "baseline_status": "failed",
+      "baseline_log": "baseline/audit47_scriptharness.log"
+    }
+  ],
+  "canonical_source_sha256": {
+    "crates/bald/tests/audit46_gnupeharness.rs": "f830ba3c1e1241e4821e8c8ceda8d7c87c00ea054980096abea04d9eaa68af9f",
+    "crates/bald/tests/audit46_scriptharness.rs": "a5a4f95368d55e391354b23a2e365978431b0f8ccd209432749efb67fae3bfa8",
+    "crates/bald/tests/audit46_relocharness.rs": "93c8194ec05caa3ca0112ac91cf2b7bc3c274b4c12cfc126c6ed0ecb348f8591",
+    "crates/bald/tests/audit46_relocatableharness.rs": "7e7f7fc14d553e0ce72b6260b2f3edfc19b2995da8032027611dadc760411838",
+    "crates/bald/tests/audit34_pegnu.rs": "414d552454447548ef813c63615c0b5c8e18b5b9fbec63c54533b09c183bcd08",
+    "crates/bald/tests/audit47_rerun_nonelf.rs": "2100404598606c1009d4d7a3a5434070baad56be6a62998b2b1a3e3d9c18a722",
+    "crates/bald/tests/audit47_scriptharness.rs": "95b2568278b7a2752da0e39d3a35b3ce8f29df619ef3b304c60ca9cdf9e526ad"
+  },
+  "excluded": [
+    {
+      "suite": "audit47_gnupedelay",
+      "method": "gnu_pe_delay_loaded_call_writes_its_address_slot",
+      "reason": "Passes fetched-main baseline; preservation check."
+    },
+    {
+      "suite": "audit47_scriptharness",
+      "method": "lld_phdrs_segment_starting_with_an_empty_section_has_a_valid_file_range",
+      "reason": "Confirmed failing but follows the selected four methods in the same introduction commit; outside oldest 20."
+    }
+  ],
+  "invalid_initial_results": "Runs before the launcher mounted /dev properly silently skipped compiler probes. The original audit34_pegnu result also skipped because i686 binutils were absent. They are not evidence for this scope."
+}

@@ -318,17 +318,6 @@ pub fn run(
             complete::MOST_OBJECTS
         ));
     }
-    // A patch lays a megabyte of objects out some thirty times slower than
-    // a full link writes one of the image: an edit that rebuilds more than
-    // this of it is linked sooner in full.
-    let bytes: usize = inputs.iter().map(|input| input.data.len()).sum();
-    if bytes > (image.len() / 48).max(16 << 20) {
-        return Err(format!(
-            "the edit changes {} MiB of objects in an image of {} MiB, which a full link places sooner",
-            bytes >> 20,
-            image.len() >> 20
-        ));
-    }
     let mut changed = Vec::with_capacity(inputs.len());
     let keys = cache.name_hash_keys().ok_or("no cache name keys")?;
     let mut visibility = bald_elf_replace_imports::Visibility::default();
@@ -463,7 +452,7 @@ pub fn run(
             if attempt.exports.as_ref().is_some_and(policy) {
                 return Ok(true);
             }
-            complete::loads::stands(loaded, &parsed, state.as_ref(), &changed, (&shelf, &tables), name)
+            complete::loads::stands(loaded, &parsed, state.as_ref(), &changed, (&shelf, &tables), (name, attempt.gc))
         };
         let (hidden, localized) =
             exports::Policy::hidden(attempt.exports.as_deref(), attempt.lld, parsed.dynsym.is_some(), &changed);
@@ -502,6 +491,7 @@ pub fn run(
             imports,
             unimported,
             movable: &movable,
+            room: bald_elf_replace_room::read(cache_path, &loaded.generation),
             template: template.as_ref(),
             shared: attempt.shared,
             export_stands: if loads { Some(&stands) } else { None },
