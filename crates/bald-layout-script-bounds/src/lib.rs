@@ -169,7 +169,12 @@ pub fn for_script(
                 })
                 .map_or(Bound::Base(base), Bound::Stop),
             Bound::BssStart if arch.is_riscv() => named(outputs, b".sbss").map_or(original, Bound::Start),
-            _ => original,
+            Bound::Base(_)
+            | Bound::FileBackedEnd
+            | Bound::BssStart
+            | Bound::ImageEnd
+            | Bound::Start(_)
+            | Bound::Stop(_) => original,
         });
     }
     let follows_edata = |section: &[u8], after: bool| {

@@ -48,11 +48,9 @@ fn kept_empty_inputs_advance_bounds_but_removed_labels_do_not() {
 
 #[test]
 fn empty_keep_without_inputs_and_zero_reservations_do_not_own_permissions() {
-    for body in [
-        ". = ALIGN(64); start = .; KEEP(*(.table)) stop = .;",
-        "start = .; . += 0; stop = .;",
-        "start = .; . = . + 0; stop = .;",
-    ] {
+    for body in
+        ["start = .; KEEP(*(.table)) stop = .;", "start = .; . += 0; stop = .;", "start = .; . = . + 0; stop = .;"]
+    {
         let script = bald_script_parse::parse(&format!("SECTIONS {{ .table : {{ {body} }} }} INSERT AFTER .text;"))
             .unwrap()
             .sections
@@ -63,6 +61,21 @@ fn empty_keep_without_inputs_and_zero_reservations_do_not_own_permissions() {
         outputs.secs[table].size = 1;
         assert!(!bald_layout_insert_contract::empty_label(Some(&script), &outputs.secs[table]), "{body}");
     }
+}
+
+#[test]
+fn body_alignment_is_not_classified_as_an_unconditional_empty_label() {
+    let script = bald_script_parse::parse(
+        "SECTIONS { .table : { . = ALIGN(64); start = .; KEEP(*(.table)) stop = .; } } INSERT AFTER .text;",
+    )
+    .unwrap()
+    .sections
+    .unwrap();
+    let mut outputs = OutSecs::default();
+    let table = outputs.get_script_sec(b".table", SHF_ALLOC | SHF_WRITE, SHT_NOBITS, 0);
+    // GNU 2.44 can retain actual padding. A provisional zero size does not
+    // license discarding this body's alignment or its eventual allocation.
+    assert!(!bald_layout_insert_contract::empty_label(Some(&script), &outputs.secs[table]));
 }
 
 #[test]
