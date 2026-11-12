@@ -17,6 +17,7 @@ enum Key {
 }
 #[derive(Default)]
 struct Facts {
+    late_common: bool,
     reference: Option<usize>,
     definition: Option<usize>,
     weak_reference: Option<usize>,
@@ -71,6 +72,7 @@ pub struct Commands<'a> {
     pub reads: &'a [Read],
     pub positions: &'a [bald_input_script::opening::Position],
 }
+#[derive(Default)]
 pub struct State {
     libraries: Vec<(usize, Option<usize>)>,
     end: usize,
@@ -103,21 +105,7 @@ impl State {
         {
             return None;
         }
-        let mut state = Self {
-            libraries: Vec::new(),
-            end: files.len(),
-            pending: FxHashSet::default(),
-            providers: Vec::new(),
-            facts: FactTable::default(),
-            active: FxHashMap::default(),
-            defaults: FxHashMap::default(),
-            names: FxHashMap::default(),
-            suppressed: FxHashSet::default(),
-            changed: FxHashSet::default(),
-            sources: FxHashMap::default(),
-            undefined: Vec::new(),
-            next: 0,
-        };
+        let mut state = Self { end: files.len(), ..Default::default() };
         let mut ends = FxHashMap::default();
         let mut group_end = |position: usize, start: usize, group: bool| {
             if !group || start >= files.len() {
@@ -234,6 +222,12 @@ impl State {
                 state.facts.ensure(key);
             }
         }
+        let late: FxHashSet<_> = state
+            .providers
+            .iter()
+            .filter(|p| !p.provide && p.external.is_none() && p.order & 1 == 0)
+            .map(|p| p.key)
+            .collect();
         for (index, file) in files.iter().enumerate() {
             let index = if let ExtractionView::Dso(dso) = file.extraction_view()
                 && dso.as_needed
@@ -249,7 +243,7 @@ impl State {
             } else {
                 index
             };
-            let mut note = |name: &[u8], reference, weak| {
+            let mut note = |name: &[u8], reference, weak, common| {
                 let name = if reference { rename(name).unwrap_or(name) } else { name };
                 if let Some(key) = lazy
                     .entry_by_name(keys, name)
@@ -257,6 +251,7 @@ impl State {
                     .or_else(|| state.names.get(name).copied())
                     && let Some(fact) = state.facts.get_mut(&key)
                 {
+                    fact.late_common |= common && late.contains(&key);
                     earlier(
                         if weak {
                             &mut fact.weak_reference
@@ -276,34 +271,36 @@ impl State {
                             object.sym_name(symbol),
                             symbol.is_undef(),
                             symbol.is_undef() && symbol.binding() == bald_elf_types::STB_WEAK,
+                            symbol.is_common(),
                         );
                     }
                 }
                 ExtractionView::Summary { lazy: false, syms, .. } => {
                     for symbol in syms {
                         match symbol {
-                            LazySym::StrongUndef(name) => note(name, true, false),
-                            LazySym::WeakUndef(name) => note(name, true, true),
-                            LazySym::Def(name) | LazySym::StrongDef(name) => note(name, false, false),
+                            LazySym::StrongUndef(name) => note(name, true, false, false),
+                            LazySym::WeakUndef(name) => note(name, true, true, false),
+                            LazySym::Def(name) | LazySym::StrongDef(name) => note(name, false, false, false),
                             LazySym::Common(name) => note(
                                 name,
                                 file.is_plugin_input()
                                     && state.names.get(*name).is_some_and(|key| state.defaults.contains_key(key)),
                                 false,
+                                true,
                             ),
                         }
                     }
                 }
                 ExtractionView::Dso(dso) => {
                     for name in dso.defs.keys() {
-                        note(name, false, false);
+                        note(name, false, false, false);
                     }
                     for (name, _) in &dso.strong_undefs {
-                        note(name, true, false);
+                        note(name, true, false, false);
                     }
                     for reference in &dso.refs {
                         if matches!(reference.kind, bald_dynamic::DsoRefKind::Weak) {
-                            note(reference.name, true, true);
+                            note(reference.name, true, true, false);
                         }
                     }
                 }
@@ -478,7 +475,7 @@ impl State {
         self.process(order, true, Visit::default());
         let mut events = Vec::new();
         for (name, key) in &self.names {
-            if let Some(&at) = self.active.get(key) {
+            if let Some(&at) = self.active.get(key).filter(|_| !self.facts.get(key).is_some_and(|f| f.late_common)) {
                 events.push((name.as_slice(), at, true));
             }
             if let Some(at) = self.facts.get(key).and_then(|f| f.external_reference)
@@ -545,10 +542,11 @@ impl State {
             return true;
         }
         !cause.is_some_and(|cause| self.suppressed.contains(&(cause.as_ptr() as usize)))
-            && !self
-                .active
-                .get(&Key::Table(entry.entry.key()))
-                .is_some_and(|&position| position <= entry.target() || entry.after_provider)
+            && !self.active.get(&Key::Table(entry.entry.key())).is_some_and(|&position| {
+                (position <= entry.target() || entry.after_provider)
+                    && !(entry.upgrade_common
+                        && self.facts.get(&Key::Table(entry.entry.key())).is_some_and(|f| f.late_common))
+            })
     }
     pub fn finish(&mut self, order: &ScanOrder) -> Option<Vec<Name>> {
         self.process(order, true, Visit::default());

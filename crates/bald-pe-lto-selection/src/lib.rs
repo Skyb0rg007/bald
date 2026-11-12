@@ -110,32 +110,28 @@ impl Selection {
                 }
             }
         }
-        // A native non-COMDAT-strength definition outranks an IR selectany
-        // definition. Probe codegen's ANY vs NODUPLICATES mismatch must not
-        // turn that symbol-strength election into a COMDAT selection error.
-        let mut native_strong = rustc_hash::FxHashSet::default();
+        // Native NODUPLICATES and IR selectany contributions elect their
+        // first copy before final COFF selection. Probe codegen's different
+        // selection modes must not turn this election into a mismatch error.
+        let mut native_strong = FxHashMap::default();
         let mut counts = FxHashMap::<&[u8], (usize, bool)>::default();
         for &index in &inverse[..native.len()] {
-            for role in &roles[index] {
+            for (section, role) in roles[index].iter().enumerate() {
                 if let Some(Comdat::Leader { key, selection }) = role {
                     counts.entry(key).or_default().1 = true;
                     if *selection == bald_coff_types::IMAGE_COMDAT_SELECT_NODUPLICATES {
-                        native_strong.insert(*key);
+                        native_strong.entry(*key).or_insert((index, section));
                     }
                 }
             }
         }
         if !native_strong.is_empty() {
-            for (i, probe) in probes.iter().enumerate() {
-                for role in &mut roles[inverse[native.len() + i]] {
-                    if let Some(Comdat::Leader { key, selection: bald_coff_types::IMAGE_COMDAT_SELECT_ANY }) = role
-                        && native_strong.contains(*key)
-                    {
-                        rejected.push((probe.module, key.to_vec()));
-                        *role = Some(Comdat::Discarded);
-                    }
-                }
-            }
+            elect_selectany(
+                &mut roles,
+                &native_strong,
+                probes.iter().enumerate().map(|(i, probe)| (inverse[native.len() + i], probe.module)),
+                &mut rejected,
+            );
         }
         for row in &roles {
             for role in row {
@@ -190,5 +186,51 @@ impl Selection {
             }
         }
         Ok(rejected)
+    }
+}
+
+fn elect_selectany<'a>(
+    roles: &mut [Vec<Option<Comdat<'a>>>],
+    native: &FxHashMap<&'a [u8], (usize, usize)>,
+    probes: impl Iterator<Item = (usize, usize)>,
+    rejected: &mut Vec<(usize, Vec<u8>)>,
+) {
+    for (index, module) in probes {
+        for section in 0..roles[index].len() {
+            if let Some(Comdat::Leader { key, selection: bald_coff_types::IMAGE_COMDAT_SELECT_ANY }) =
+                roles[index][section]
+                && let Some(&(native_index, native_section)) = native.get(key)
+            {
+                if native_index < index {
+                    rejected.push((module, key.to_vec()));
+                    roles[index][section] = Some(Comdat::Discarded);
+                } else {
+                    roles[native_index][native_section] = Some(Comdat::Discarded);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod ordered {
+    use super::{Comdat, FxHashMap, elect_selectany};
+    use bald_coff_types::{IMAGE_COMDAT_SELECT_ANY, IMAGE_COMDAT_SELECT_NODUPLICATES};
+
+    #[test]
+    fn native_and_ir_selectany_keep_the_first_input_contribution() {
+        for native_first in [true, false] {
+            let native_index = usize::from(!native_first);
+            let ir_index = 1 - native_index;
+            let mut roles = vec![Vec::new(); 2];
+            roles[native_index] = vec![Some(Comdat::Leader { key: b"s", selection: IMAGE_COMDAT_SELECT_NODUPLICATES })];
+            roles[ir_index] = vec![Some(Comdat::Leader { key: b"s", selection: IMAGE_COMDAT_SELECT_ANY })];
+            let native = FxHashMap::from_iter([(b"s".as_slice(), (native_index, 0))]);
+            let mut rejected = Vec::new();
+            elect_selectany(&mut roles, &native, [(ir_index, 7)].into_iter(), &mut rejected);
+            assert!(matches!(roles[0][0], Some(Comdat::Leader { .. })));
+            assert!(matches!(roles[1][0], Some(Comdat::Discarded)));
+            assert_eq!(rejected, if native_first { vec![(7, b"s".to_vec())] } else { Vec::new() });
+        }
     }
 }

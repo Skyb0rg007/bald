@@ -59,7 +59,7 @@ fn verify(image: &Path, arch: &str, expected: u32) {
     let data = std::fs::read(image).unwrap();
     let value =
         bald_test_support_incremental::constant_return_value(sym_addr(image, "_value"), arch == "arm64", |address| {
-            read_at_vmaddr(&data, address, 8).unwrap().to_vec()
+            read_at_vmaddr(&data, address, if arch == "arm64" { 4 } else { 5 }).unwrap().to_vec()
         });
     assert_eq!(value, expected);
     let segments = segments(&data);

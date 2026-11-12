@@ -274,7 +274,7 @@ pub fn from_cache(
         let room = start + size - symbol.value;
         // `GsymMeta::replace_flags` marks a weak section definition.
         let meta = (input.index().checked_sub(entry.first_global as usize)).and_then(|at| entry.meta.get(at));
-        let weak = meta.is_some_and(|meta| meta.flags & (1 << 19) != 0);
+        let weak = meta.is_some_and(|meta| meta.flags & (1 << 19 | 1 << 20) == (1 << 19 | 1 << 20));
         old.globals.insert(
             name.to_vec(),
             Pinned {

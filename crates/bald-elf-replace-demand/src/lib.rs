@@ -110,8 +110,14 @@ fn lost(old: &bald_elf_replace_state::Object, data: &[u8], keys: &NameHashKeys, 
             unchanged.insert(name_confirm(keys, name));
         }
     }
-    let removed: Vec<_> =
-        old.undefined.iter().map(|name| name_confirm(keys, name)).filter(|hash| !unchanged.contains(hash)).collect();
+    let weak: FxHashSet<&[u8]> = old.weak_undefined.iter().map(Vec::as_slice).collect();
+    let removed: Vec<_> = old
+        .undefined
+        .iter()
+        .filter(|name| !weak.contains(name.as_slice()))
+        .map(|name| name_confirm(keys, name))
+        .filter(|hash| !unchanged.contains(hash))
+        .collect();
     // The late proof skips a placed member with identical bytes altogether.
     // Only hash the rare candidate whose symbol table suggests a lost demand.
     if !removed.is_empty() && bald_input_fingerprint::probe_hash(data) != old.hash {

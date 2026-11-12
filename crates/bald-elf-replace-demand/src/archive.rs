@@ -58,9 +58,11 @@ pub fn transitions<'s>(
             }
         }
         if let Some(old) = placed {
+            let weak: FxHashSet<&[u8]> = old.weak_undefined.iter().map(Vec::as_slice).collect();
             risky.extend(
                 old.undefined
                     .iter()
+                    .filter(|name| !weak.contains(name.as_slice()))
                     .map(|n| bald_input_name::name_confirm(shelf.keys, n))
                     .filter(|hash| !unchanged.contains(hash)),
             );
@@ -72,9 +74,7 @@ pub fn transitions<'s>(
             // Nor is a definition in a section (bit 20 of a record a
             // patching link's cache keeps), which the link may have
             // collected or folded away.
-            let demand = |m: &&bald_input_types::GsymMeta| {
-                m.flags & (bald_input_types::GsymMeta::GROUPED_DEFINITION | 1 << 20) == 0 && !grouped.contains(&m.c)
-            };
+            let demand = |m: &&bald_input_types::GsymMeta| strong_reference(m) && !grouped.contains(&m.c);
             risky.extend((entry.meta.iter()).filter(demand).filter(|m| !unchanged.contains(&m.c)).map(|m| m.c));
         }
     }
@@ -85,21 +85,27 @@ pub fn transitions<'s>(
             symbol.binding() != STB_LOCAL && symbol.binding() != STB_WEAK && symbol.shndx == u32::from(SHN_UNDEF)
         });
         let Some(first) = uses.next() else { continue };
-        // A body edit can keep thousands of references. Index the previous
-        // revision once instead of scanning its names for each current use.
+        // Only a previous strong reference already made the archive demand.
+        // Index it once: a body edit can keep thousands of references.
         let placed = shelf.state.and_then(|s| s.objects.iter().find(|o| o.key == c.key));
-        let previous: FxHashSet<&[u8]> = placed
-            .into_iter()
-            .flat_map(|o| o.undefined.iter().chain(o.names.iter().map(|n| &n.name)))
-            .map(Vec::as_slice)
-            .collect();
+        let mut previous: FxHashSet<&[u8]> =
+            placed.into_iter().flat_map(|o| o.undefined.iter().map(Vec::as_slice)).collect();
+        for name in placed.into_iter().flat_map(|o| &o.weak_undefined) {
+            previous.remove(name.as_slice());
+        }
         let recorded: FxHashSet<_> = if placed.is_none() {
             shelf
                 .loaded
                 .index
                 .get(c.key.as_bytes())
                 .into_iter()
-                .flat_map(|entry| entry.meta.iter().map(|meta| (meta.len as usize, meta.h, meta.c)))
+                .flat_map(|entry| {
+                    entry
+                        .meta
+                        .iter()
+                        .filter(|meta| strong_reference(meta))
+                        .map(|meta| (meta.len as usize, meta.h, meta.c))
+                })
                 .collect()
         } else {
             FxHashSet::default()
@@ -131,4 +137,15 @@ pub fn transitions<'s>(
         return Err("a new reference has an unloaded provider that needs command-line resolution".into());
     }
     Ok(())
+}
+
+fn strong_reference(meta: &bald_input_types::GsymMeta) -> bool {
+    use bald_input_types::GsymMeta;
+    meta.flags
+        & (GsymMeta::GROUPED_DEFINITION
+            | GsymMeta::REPLACE_FULL_LINK
+            | GsymMeta::PLUGIN_IR_DEFINITION
+            | 1 << 19
+            | 1 << 20)
+        == 0
 }

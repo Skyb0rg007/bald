@@ -8,8 +8,6 @@ fn tracker(key: Key, at: Visit, external: bool) -> State {
     facts.ensure(key);
     State {
         end: usize::MAX,
-        libraries: Vec::new(),
-        pending: FxHashSet::default(),
         providers: vec![Provider {
             key,
             operands: Vec::new(),
@@ -26,14 +24,7 @@ fn tracker(key: Key, at: Visit, external: bool) -> State {
             cause: None,
         }],
         facts,
-        active: FxHashMap::default(),
-        defaults: FxHashMap::default(),
-        names: FxHashMap::default(),
-        suppressed: FxHashSet::default(),
-        changed: FxHashSet::default(),
-        sources: FxHashMap::default(),
-        undefined: Vec::new(),
-        next: 0,
+        ..Default::default()
     }
 }
 #[test]

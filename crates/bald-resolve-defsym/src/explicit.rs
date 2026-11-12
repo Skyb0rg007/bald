@@ -153,6 +153,12 @@ pub fn inject<'link>(
             if conditional && !inputs.lld && lookup_gidx(shards, name_hash_keys, name).is_none() {
                 continue;
             }
+            if !conditional
+                && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
+                && matches!(globals[index.index()].def, Definition::Common { .. })
+            {
+                originals.entry(index).or_insert(globals[index.index()].def);
+            }
             if let Some((provider, symbol)) =
                 inputs.dsos.iter().enumerate().find_map(|(i, dso)| dso.defs.get(name).map(|symbol| (i, symbol)))
             {

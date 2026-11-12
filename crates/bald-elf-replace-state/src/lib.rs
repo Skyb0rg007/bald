@@ -73,6 +73,8 @@ pub struct Object {
     pub names: Vec<Name>,
     /// Undefined names in this placed revision, for archive selection checks.
     pub undefined: Vec<Vec<u8>>,
+    /// The subset of undefined names that did not demand archive extraction.
+    pub weak_undefined: Vec<Vec<u8>>,
     /// The global names its sections a patch laid out refer to, of those a
     /// full link would keep too, where the link collects unused sections:
     /// for an object patches only added sections to, those of the added.
@@ -91,6 +93,18 @@ pub struct Object {
     pub tls_shape: u64,
     /// A hash of its loaded note sections (`bald_input_fingerprint::notes`).
     pub notes: u64,
+}
+
+/// Retain reference order and the weak subset in one input-symbol walk.
+pub fn undefined_names<'a>(names: impl Iterator<Item = (&'a [u8], bool)>) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let (mut all, mut weak) = (Vec::new(), Vec::new());
+    for (name, is_weak) in names {
+        all.push(name.to_vec());
+        if is_weak {
+            weak.push(name.to_vec());
+        }
+    }
+    (all, weak)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -171,7 +185,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x14";
+const MAGIC: &[u8; 8] = b"BALDERP\x15";
 
 struct Writer(Vec<u8>);
 
@@ -310,7 +324,7 @@ impl State {
                 );
                 w.u64(name.body);
             }
-            for names in [&object.undefined, &object.used] {
+            for names in [&object.undefined, &object.weak_undefined, &object.used] {
                 w.u64(names.len() as u64);
                 names.iter().for_each(|name| w.bytes(name));
             }
@@ -396,6 +410,9 @@ impl State {
             }
             for _ in 0..r.count()? {
                 object.undefined.push(r.bytes()?.to_vec());
+            }
+            for _ in 0..r.count()? {
+                object.weak_undefined.push(r.bytes()?.to_vec());
             }
             for _ in 0..r.count()? {
                 object.used.push(r.bytes()?.to_vec());
@@ -509,7 +526,8 @@ mod tests {
                     shared: true,
                     body: 0x9000,
                 }],
-                undefined: vec![b"archive_function".to_vec()],
+                undefined: vec![b"archive_function".to_vec(), b"optional".to_vec()],
+                weak_undefined: vec![b"optional".to_vec()],
                 used: vec![b"called".to_vec()],
                 owner: 7,
                 debug: vec![(b".debug_info".to_vec(), 6, 7)],

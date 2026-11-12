@@ -73,6 +73,12 @@ pub fn select_needed<'link>(
                 .flatten()
                 .filter(|fact| fact.kind == bald_script_early::FactKind::Assignment)
                 .filter_map(|fact| {
+                    let id = resolution.lookup_idx(&fact.name)?;
+                    if resolution.defsym_aliases.binary_search(&id).is_ok()
+                        && matches!(resolution.original_script_defs.get(&id), Some(Definition::Common { .. }))
+                    {
+                        return None;
+                    }
                     let global = resolution.lookup(&fact.name)?;
                     Some((fact.boundary, RegularEvent::ScriptDefinition(global.name)))
                 }),
@@ -304,6 +310,11 @@ fn collect_history_events<'link>(
         }
         let global = &resolution.globals[global_index.index()];
         if let Definition::Section(definition) = global.def {
+            if resolution.defsym_aliases.binary_search(&global_index).is_ok()
+                && matches!(resolution.original_script_defs.get(&global_index), Some(Definition::Common { .. }))
+            {
+                continue;
+            }
             schedule.scheduled_definitions.insert(global_index);
             schedule.events.push((
                 order.file_positions.get(definition.file.index()).copied().unwrap_or(0),

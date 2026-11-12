@@ -44,6 +44,19 @@ fn losing_a_strong_undefined_demand_includes_weakening_it() {
 }
 
 #[test]
+fn an_already_weak_reference_never_demands_archive_reselection() {
+    let context = NameHashContext::default();
+    let old =
+        Object { undefined: vec![b"needed".to_vec()], weak_undefined: vec![b"needed".to_vec()], ..Default::default() };
+    for (binding, section) in [(STB_WEAK, 0), (STB_GLOBAL, 0), (STB_LOCAL, 0), (STB_GLOBAL, 1)] {
+        let bytes = object(binding, section);
+        let mut risky = FxHashSet::default();
+        lost(&old, &bytes, context.keys(), &mut risky);
+        assert!(risky.is_empty(), "a weak reference selected no member before the edit");
+    }
+}
+
+#[test]
 fn owned_definitions_and_unreadable_symbols_do_not_trigger_the_probe() {
     let context = NameHashContext::default();
     let old = Object {

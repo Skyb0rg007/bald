@@ -313,13 +313,13 @@ impl GsymMeta {
         if section >= 0xff00 {
             Self::REPLACE_FULL_LINK
         } else if section == 0 {
-            u32::from(other & 3) << 9
+            u32::from(other & 3) << 9 | u32::from(info >> 4 == 2) << 19
         } else {
             u32::from(other & 3) << 17 | u32::from(info >> 4 == 2) << 19 | 1 << 20
         }
     }
     pub const DEFINITION_VISIBILITY: u32 = 3 << 17;
-    /// Visibility: bits 9-10 of an undefined reference, 17-18 of a section definition (19: weak, 20: set).
+    /// Visibility: bits 9-10 of a reference, 17-18 of a definition (19: weak binding, 20: definition).
     pub const REFERENCE_VISIBILITY: u32 = 3 << 9;
     /// A hidden, internal or protected global declaration or definition.
     pub const LOCAL_REFERENCE: u32 = 2;

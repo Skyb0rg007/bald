@@ -278,6 +278,16 @@ pub fn record(
             body: plan.thunks.iter().find(|&&(at, _)| at == pinned.address).map_or(pinned.address, |&(_, to)| to),
         })
         .collect();
+    let (undefined, weak_undefined) = bald_elf_replace_state::undefined_names(
+        object
+            .symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                s.binding() != bald_elf_types::STB_LOCAL && s.shndx == u32::from(bald_elf_types::SHN_UNDEF)
+            })
+            .map(|(i, s)| (object.symbol_name(i), s.binding() == bald_elf_types::STB_WEAK)),
+    );
     bald_elf_replace_state::Object {
         tls_shape: bald_elf_replace_tls::shape(object),
         notes: bald_elf_replace_image::notes(&object.elf),
@@ -301,15 +311,8 @@ pub fn record(
             })
             .collect(),
         names,
-        undefined: object
-            .symbols
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| {
-                s.binding() != bald_elf_types::STB_LOCAL && s.shndx == u32::from(bald_elf_types::SHN_UNDEF)
-            })
-            .map(|(i, _)| object.symbol_name(i).to_vec())
-            .collect(),
+        undefined,
+        weak_undefined,
         debug: if present.is_some() { changed.old.debug.clone() } else { debug },
         present,
         used: Vec::new(),
