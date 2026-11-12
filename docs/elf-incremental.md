@@ -145,6 +145,23 @@ Each segment has a fixed file and address capacity, gaps included. Its file
 space is a hole until written. A patch that would overflow one links in
 full. Later patches append to the same segments.
 
+The capacities follow what the image has of each kind: half its code, a
+quarter of its constants and exception tables together, a quarter of its
+data with what only the loader writes (`.data.rel.ro`) and `.bss`.
+
+A section takes room in a segment only when it has nowhere to go. One that
+a global name pins stays at its address while it fits. One that no name
+pins (a constant, an anonymous table of addresses, a static function) goes
+where the object had a section of its kind before, in the image or in a
+patch segment, while one of those places fits it: nothing outside the
+object knows where they were. Only the plain sections of a default layout
+are such places (`.text`, `.rodata`, `.gcc_except_table`, `.data.rel.ro`,
+`.data` and the patch segments' own), and a section the loader protects
+after relocation goes only where one was or into a patch segment. So an
+edit that rebuilds the same objects again and again, as every edit to a
+Rust program's generic code does, is patched each time: before, the
+second such patch found the writable segment full.
+
 The image's other loaded bytes stay where they are. Unchanged objects are
 never touched, so every address they use stays valid.
 

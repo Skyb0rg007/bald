@@ -14,6 +14,7 @@ bald-elf-replace-object = { path = "../bald-elf-replace-object" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
 bald-elf-replace-tls = { path = "../bald-elf-replace-tls" }
 bald-elf-replace-spans = { path = "../bald-elf-replace-spans" }
+bald-elf-replace-own = { path = "../bald-elf-replace-own" }
 bald-elf-replace-settle = { path = "../bald-elf-replace-settle" }
 bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
 bald-elf-replace-eh = { path = "../bald-elf-replace-eh" }

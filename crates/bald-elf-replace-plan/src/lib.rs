@@ -803,6 +803,8 @@ fn lay_out(
             (old.ranges.iter().copied()).chain(old.tls.iter().map(|&(at, size)| (at, size, false))).collect();
         plan.retemplate |= bald_elf_replace_tls::same_template(object, &live, &owned, image, old.tls_shape).is_err();
     }
+    let pins = old.globals.values().map(|pin| pin.address);
+    let mut own = bald_elf_replace_own::places(&image.elf, old.replaced(), pins);
     let mut address = vec![None; sections];
     let mut verify = Vec::new();
     let mut moved = vec![false; sections];
@@ -929,7 +931,16 @@ fn lay_out(
         } else {
             &mut areas.rodata
         };
-        let at = area.take(section.size, section.align)?;
+        // Where the object had such a section that no name pins, or new room.
+        let kinds = bald_elf_replace_own::kinds(object, i);
+        let again = if zeroed || section.size == 0 { None } else { own.take(kinds, section.size, section.align) };
+        let at = match again {
+            Some(at) => at,
+            None => area.take(section.size, section.align)?,
+        };
+        if again.is_some() {
+            reused.push((at, section.size));
+        }
         address[i] = Some(at);
         // Data has its new address, which the caller answers for; so has
         // what is folded no longer.

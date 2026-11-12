@@ -1,0 +1,17 @@
+[package]
+name = "bald-elf-replace-own"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-replace-object = { path = "../bald-elf-replace-object" }
+bald-elf-replace-spans = { path = "../bald-elf-replace-spans" }
+
+[lints]
+workspace = true
