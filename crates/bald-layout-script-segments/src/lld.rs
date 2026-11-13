@@ -5,7 +5,7 @@ use bald_address_domains::FileOffset;
 use bald_elf_types::SHF_ALLOC;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_script_output::congruent;
-use bald_layout_script_phdr_members::load_members_with_anchors;
+use bald_layout_script_phdr_members::file_members_with_anchors;
 
 pub(super) fn offsets(
     outputs: &mut [OutputSection],
@@ -13,7 +13,7 @@ pub(super) fn offsets(
     headers: u64,
     policy: &SegmentPolicy<'_>,
 ) -> Result<u64> {
-    let membership = load_members_with_anchors(policy.script, outputs, order, policy.anchors)?;
+    let membership = file_members_with_anchors(policy.script, outputs, order, policy.anchors)?;
     let tls_first = policy
         .script
         .phdrs()

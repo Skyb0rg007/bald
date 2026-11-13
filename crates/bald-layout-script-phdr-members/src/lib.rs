@@ -34,8 +34,41 @@ pub fn load_members_with_anchors(
     order: &[OutputSectionId],
     anchors: &[i64],
 ) -> Result<LoadMembership> {
+    load_members(sc, outsecs, order, anchors, false)
+}
+
+/// LLD places retained empty inputs at their LOAD's congruent file offset,
+/// even though those inputs alone cannot keep a LOAD in the output table.
+pub fn file_members_with_anchors(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+) -> Result<LoadMembership> {
+    let mut membership = load_members(sc, outsecs, order, anchors, true)?;
+    for (group, members) in membership.members.iter().enumerate() {
+        if members.first().is_some_and(|&first| outsecs[first].size == 0)
+            && members.iter().all(|&section| outsecs[section].size == 0)
+        {
+            for &section in members {
+                if membership.owners[section] == Some(group) {
+                    membership.owners[section] = None;
+                }
+            }
+        }
+    }
+    Ok(membership)
+}
+
+fn load_members(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+    include_empty: bool,
+) -> Result<LoadMembership> {
     let mut owners = vec![None; outsecs.len()];
-    let members = collect(sc, outsecs, order, anchors, false, |section, assigned| {
+    let members = collect(sc, outsecs, order, anchors, include_empty, |section, assigned| {
         owners[section] = assigned
             .iter()
             .rev()
@@ -168,8 +201,8 @@ fn collect(
                 }
             }
         }
-        // Empty inputs contribute LLD header flags, but never open file-placement
-        // groups. GNU strips them, along with unused linker-generated tables.
+        // Empty inputs contribute LLD flags and file offsets, but cannot keep
+        // a LOAD alive. GNU strips them and unused linker-generated tables.
         if output.size == 0 && !(include_empty && sc.lld && output.inputs.any()) || unassigned_noload {
             continue;
         }
