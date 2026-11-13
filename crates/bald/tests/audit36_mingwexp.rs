@@ -63,7 +63,10 @@ fn gnu_i386_version_script_local_star_hides_stdcall_decorated_auto_exports() {
     .unwrap();
     std::fs::write(t.path("api.map"), "LIBAPI_1 {\n  global: api_*;\n  local: *;\n};\n").unwrap();
     run(Command::new("i686-w64-mingw32-gcc").current_dir(t.path("")).args(["-O2", "-c", "api.c"]));
-    let reference = Path::new("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld");
+    let reference = std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(
+        || PathBuf::from("/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld"),
+        PathBuf::from,
+    );
     let bald = bald_as(&t, "i686-w64-mingw32-ld");
     for (extra, expected) in [(&[][..], ["api_close@4", "api_open@4"]), (&["--kill-at"][..], ["api_close", "api_open"])]
     {
@@ -78,7 +81,7 @@ fn gnu_i386_version_script_local_star_hides_stdcall_decorated_auto_exports() {
             exports(&t.path(out))
         };
         if reference.is_file() {
-            assert_eq!(link(reference, "ref.dll"), expected, "GNU ld 2.44 {extra:?}");
+            assert_eq!(link(&reference, "ref.dll"), expected, "GNU ld 2.44 {extra:?}");
         }
         assert_eq!(
             link(&bald, "bald.dll"),

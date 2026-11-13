@@ -5,11 +5,15 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_pe::pe::{P, has, readobj};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// GNU ld 2.44 for x86_64 MinGW, the GNU personality's reference.
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
+
+fn gnu_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_LD), PathBuf::from)
+}
 
 fn tools(extra: &[&str]) -> bool {
     for tool in ["clang", "llvm-readobj"].iter().chain(extra) {
@@ -101,9 +105,9 @@ fn gnu_script_idata_holds_a_directly_linked_dll_beside_import_libraries() {
             .output()
             .unwrap()
     };
-    if Path::new(GNU_LD).exists() {
+    if gnu_ld().exists() {
         let reference = t.path("ref.exe");
-        let output = link(&mut Command::new(GNU_LD), &reference);
+        let output = link(&mut Command::new(gnu_ld()), &reference);
         assert!(output.status.success(), "GNU ld: {}", text(&output));
         assert_eq!(imported_dlls(&reference), ["lib2.dll", "lib.dll"]);
     }
@@ -163,8 +167,8 @@ fn gnu_direct_dll_import_descriptors_follow_the_dll_names() {
         assert!(output.status.success(), "{}", text(&output));
         imported_dlls(image)
     };
-    if Path::new(GNU_LD).exists() {
-        assert_eq!(link(&mut Command::new(GNU_LD), &t.path("ref.exe")), ["alpha.dll", "zeta.dll"], "GNU ld");
+    if gnu_ld().exists() {
+        assert_eq!(link(&mut Command::new(gnu_ld()), &t.path("ref.exe")), ["alpha.dll", "zeta.dll"], "GNU ld");
     }
     assert_eq!(link(&mut bald_as(&t, "x86_64-w64-mingw32-ld"), &t.path("bald.exe")), ["alpha.dll", "zeta.dll"]);
 }

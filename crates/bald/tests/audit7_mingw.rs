@@ -11,6 +11,10 @@ use std::process::{Command, Output};
 /// GNU ld 2.44 for x86_64 MinGW, the GNU personality's reference.
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
 
+fn gnu_ld() -> PathBuf {
+    std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_LD), PathBuf::from)
+}
+
 fn tools(extra: &[&str]) -> bool {
     for tool in ["llvm-mc", "llvm-readobj"].iter().chain(extra) {
         if !has(tool) {
@@ -158,8 +162,8 @@ fn gnu_pe_script_buildid_section_receives_the_debug_directory() {
     )
     .unwrap();
     let mut linkers: Vec<(&str, Command)> = vec![("bald", bald_as(&t, "x86_64-w64-mingw32-ld"))];
-    if Path::new(GNU_LD).exists() {
-        linkers.insert(0, ("gnu", Command::new(GNU_LD)));
+    if gnu_ld().exists() {
+        linkers.insert(0, ("gnu", Command::new(gnu_ld())));
     }
     for (linker, mut command) in linkers {
         let image: PathBuf = t.path(&format!("{linker}.efi"));
@@ -217,8 +221,8 @@ fn gnu_pe_script_dot_symbols_outside_sections_stay_relocatable() {
     )
     .unwrap();
     let mut linkers: Vec<(&str, Command)> = vec![("bald", bald_as(&t, "x86_64-w64-mingw32-ld"))];
-    if Path::new(GNU_LD).exists() {
-        linkers.insert(0, ("gnu", Command::new(GNU_LD)));
+    if gnu_ld().exists() {
+        linkers.insert(0, ("gnu", Command::new(gnu_ld())));
     }
     for (linker, mut command) in linkers {
         let image: PathBuf = t.path(&format!("{linker}.exe"));
