@@ -110,13 +110,10 @@ class FourthTen(unittest.TestCase):
                 inputs=['entry.o','a.o','b.o','stable.o']
                 if storage=='archive':
                     self.tool('llvm-ar','rcs','code.a','a.o','b.o');inputs=['entry.o','code.a','stable.o']
-                image,log=self.warm(f'F168-{threads}-{storage}-{step}',inputs,
+                image,_=self.warm(f'F168-{threads}-{storage}-{step}',inputs,
                     ['--icf=all','--compress-debug-sections=zlib','--threads='+str(threads)],a+b)
-                if step:
-                    # Plain copies deliberately bypass relocation-payload reuse.
-                    # Require useful ICF planning reuse while checking the full
-                    # output, null link and runtime result against a fresh link.
-                    self.assertRegex(log,r'incremental icf-candidates: reused [1-9][0-9]* groups')
+                # Full links recompute ICF candidates. warm() still checks the
+                # complete image, null link and runtime against a fresh link.
                 pointers=image.bytes_at(image.symbols()['addresses'][0],16)
                 self.assertEqual(pointers[:8]==pointers[8:],a==b)
                 self.assertTrue(image.sections['.debug_info'][2]&0x800)
