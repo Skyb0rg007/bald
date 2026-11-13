@@ -74,6 +74,41 @@ pub fn undef_overrides(
     overrides
 }
 
+/// Preserve earlier GNU DSO metadata for zero-sized or weak native exports.
+#[inline]
+pub fn gnu_export_overrides(
+    files: &[bald_input_types::FileRef<'_>],
+    dsos: &[bald_dynamic::SharedObject<'_>],
+    resolution: &Resolution<'_>,
+    exports: &[GlobalId],
+    overrides: &mut FxHashMap<GlobalId, (u16, u64)>,
+) {
+    for &id in exports {
+        let global = &resolution.globals[id.index()];
+        let bald_resolve_types::Definition::Section(origin) = global.def else { continue };
+        let file = &files[origin.file.index()];
+        let symbol = &file.symbols[origin.sym.index()];
+        if symbol.st_size != 0 && symbol.binding() != bald_elf_types::STB_WEAK {
+            continue;
+        }
+        if let Some(prior) = dsos
+            .iter()
+            .filter(|dso| dso.rank != 0 && dso.rank < file.origin.rank())
+            .find_map(|dso| dso.defs.get(global.name))
+        {
+            let functions = [bald_elf_types::STT_FUNC, bald_elf_types::STT_GNU_IFUNC];
+            let kind = if symbol.binding() == bald_elf_types::STB_WEAK
+                && !(functions.contains(&symbol.sym_type()) && functions.contains(&prior.sym_type))
+            {
+                prior.sym_type
+            } else {
+                symbol.sym_type()
+            };
+            overrides.insert(id, (u16::from(kind), if symbol.st_size == 0 { prior.size } else { symbol.st_size }));
+        }
+    }
+}
+
 const _: [(); std::mem::size_of::<(u8, u64)>()] = [(); std::mem::size_of::<(u16, u64)>()];
 
 /// Preserve target-specific provider attributes in the existing sparse metadata.
