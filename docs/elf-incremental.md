@@ -814,8 +814,12 @@ and laying 14 MiB of its objects out again took 320.
 Such an edit is told before its objects are read. The relink's first look
 at the inputs knows which files changed size, and a loose object that
 did has changed: when those alone are over the limit, nothing is hashed.
-Objects rebuilt at their old size are hashed one by one, and the look
-stops at the limit. A C++ project whose every source is compiled for
+Objects rebuilt at their old size are taken one by one, and the look
+stops at the limit. Those among them that are what they were (a header's
+edit rebuilds hundreds so) are found first, thirty-two at a time, each
+hashed in pieces through storage its thread keeps: 417 such objects of
+1.4 GB took 200 ms of a 250 ms relink read one by one, and take 32.
+A C++ project whose every source is compiled for
 twenty targets rebuilt 1.4 GB for most edits: the attempt cost its 0.35 s
 links another 0.3 s, and costs them nothing now.
 

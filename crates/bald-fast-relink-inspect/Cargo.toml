@@ -12,6 +12,7 @@ bald-input-probe-digests = { path = "../bald-input-probe-digests" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-input-name = { path = "../bald-input-name" }
@@ -24,4 +25,3 @@ workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-bald-input-cache-io = { path = "../bald-input-cache-io" }

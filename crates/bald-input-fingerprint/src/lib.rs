@@ -28,9 +28,39 @@ pub fn probe_hash(bytes: &[u8]) -> u64 {
     fold_hash(twox_hash::XxHash3_128::oneshot(bytes))
 }
 
+/// [`probe_hash`] of bytes that arrive in pieces.
+pub struct ProbeHasher(twox_hash::XxHash3_128);
+
+impl Default for ProbeHasher {
+    fn default() -> Self {
+        Self(twox_hash::XxHash3_128::new())
+    }
+}
+
+impl ProbeHasher {
+    pub fn write(&mut self, bytes: &[u8]) {
+        self.0.write(bytes);
+    }
+
+    pub fn finish(self) -> u64 {
+        fold_hash(self.0.finish_128())
+    }
+}
+
 fn fold_hash(wide: u128) -> u64 {
     let folded = (wide as u64) ^ ((wide >> 64) as u64);
     if folded == UNKNOWN_CONTENT_HASH { 1 } else { folded }
+}
+
+#[test]
+fn pieces_hash_as_the_whole_does() {
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i * 31 % 251) as u8).collect();
+    for size in [1, 7, 4096, 65_536, 300_000] {
+        let mut pieces = ProbeHasher::default();
+        bytes.chunks(size).for_each(|piece| pieces.write(piece));
+        assert_eq!(pieces.finish(), probe_hash(&bytes));
+    }
+    assert_eq!(ProbeHasher::default().finish(), probe_hash(&[]));
 }
 
 #[test]

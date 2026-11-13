@@ -291,6 +291,33 @@ pub fn read_stable_patch_candidate(
     Some((data, time))
 }
 
+/// [`read_stable_patch_candidate`] for a caller that keeps none of the
+/// bytes: each piece read into `piece` is given to `each` in order.
+pub fn scan_stable_patch_candidate(
+    path: &str,
+    before: MetadataIdentity,
+    piece: &mut [u8],
+    mut each: impl FnMut(&[u8]),
+) -> Option<NoteTime> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut left = before.size;
+    loop {
+        match file.read(piece) {
+            // The file ends where it was said to, and not before.
+            Ok(0) if left == 0 => break,
+            Ok(count) if count as u64 <= left && count != 0 => {
+                each(&piece[..count]);
+                left -= count as u64;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            _ => return None,
+        }
+    }
+    let (after, time) = stat_file_timed(&file)?;
+    (before == after).then_some(time)
+}
+
 #[cfg(unix)]
 fn read_candidate_bytes(file: &mut std::fs::File, expected: usize) -> Option<Vec<u8>> {
     use std::os::fd::AsRawFd;
@@ -377,6 +404,28 @@ mod stable_read_tests {
                 assert!(data.is_none());
             }
             worker.join().unwrap();
+        }
+    }
+
+    /// A candidate scanned in pieces is all of the file it was said to be,
+    /// in order, or nothing.
+    #[test]
+    fn a_scanned_patch_candidate_is_the_whole_file_or_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("object");
+        let bytes: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let name = path.to_str().unwrap();
+        let before = stat_file(&std::fs::File::open(&path).unwrap()).unwrap();
+        for piece in [1, 4096, 10_000, 65_536] {
+            let (mut storage, mut seen) = (vec![0; piece], Vec::<u8>::new());
+            let time = super::scan_stable_patch_candidate(name, before, &mut storage, |bytes| seen.extend(bytes));
+            assert!(time.is_some() && seen == bytes, "{piece}");
+        }
+        let mut storage = vec![0; 4096];
+        for size in [before.size - 1, before.size + 1] {
+            let other = super::MetadataIdentity { size, ..before };
+            assert!(super::scan_stable_patch_candidate(name, other, &mut storage, |_| {}).is_none());
         }
     }
 

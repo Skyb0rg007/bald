@@ -4,7 +4,7 @@ use bald_fast_relink_plan::input::{Candidate, CandidateKind, FileCheck};
 use bald_fast_relink_plan::{CacheMtimeRepair, FastRelinkMiss};
 use bald_input_cache_format::{CacheEntryRecord, Loaded};
 use bald_input_cache_patch::PatchFile;
-use bald_input_fingerprint::{UNKNOWN_CONTENT_HASH, probe_hash};
+use bald_input_fingerprint::{ProbeHasher, UNKNOWN_CONTENT_HASH, probe_hash};
 use bald_input_name::{MetadataIdentity, NoteTime};
 use bald_input_patch_bytes::InputBytes;
 use bald_performance_policy::fast_relink::{InspectionRoute, PRODUCTION as FAST_RELINK_POLICY, PatchBackend};
@@ -74,6 +74,29 @@ fn read_candidate(
         return None;
     }
     Some((data, time))
+}
+
+/// When a rebuilt object is what the cache has it as, the time it was read
+/// at: found by hashing it piece by piece through storage its thread keeps.
+/// A header's edit rebuilds hundreds of objects to what they were (417 of
+/// 1.4 GB), and mapping each had every thread wait for the address space.
+fn unchanged(check: &FileCheck<'_>, observed: Option<MetadataIdentity>) -> Option<NoteTime> {
+    thread_local!(static PIECE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) });
+    let path = std::path::Path::new(check.disk_path.as_ref());
+    let before = observed.or_else(|| bald_input_cache_io::stat_path(path).map(|(_, id)| id))?;
+    if !cfg!(target_os = "linux") || check.renamed || check.chash == UNKNOWN_CONTENT_HASH || before.size != check.size {
+        return None;
+    }
+    PIECE.with_borrow_mut(|piece| {
+        piece.resize(256 << 10, 0);
+        // An archive's digest is noted where it is read whole.
+        let (mut hash, mut archive, mut first) = (ProbeHasher::default(), false, true);
+        let time = bald_input_cache_io::scan_stable_patch_candidate(&check.disk_path, before, piece, |bytes| {
+            archive |= std::mem::take(&mut first) && bytes.starts_with(b"!<");
+            hash.write(bytes);
+        })?;
+        (!archive && hash.finish() == check.chash).then_some(time)
+    })
 }
 
 fn resize_fits(candidate: &Candidate<'_, '_>, data: &[u8], reads: Reads<'_>) -> bool {
@@ -179,39 +202,50 @@ fn inspect_candidate<P>(
     Ok(Inspected::Patch(patch_file))
 }
 
-fn inspect_serial<P>(
+/// The repair of a rebuilt object that is what it was, if it is.
+fn repaired<P>(loaded: &Loaded<'_>, candidate: &Candidate<'_, '_>, stable: bool) -> Option<Inspected<P>> {
+    let observed = (stable || cfg!(target_os = "macos")).then_some(candidate.observed).flatten();
+    let time = (candidate.kind == CandidateKind::SameSize).then(|| unchanged(candidate.check, observed))??;
+    Some(Inspected::Repair(cache_repair(loaded, candidate.check, Some(time))))
+}
+
+fn inspect_serial<P: Send>(
     loaded: &Loaded<'_>,
     candidates: &[Candidate<'_, '_>],
     limit: Reads<'_>,
     build: &Build<'_, P>,
 ) -> Result<Inspection<P>, FastRelinkMiss> {
+    use rayon::prelude::*;
     let mut result = Inspection::empty();
     let mut rebuilt = 0u64;
-    for candidate in candidates {
-        // If the sweep found more candidates than the measured patch ceiling,
-        // inspect at most eight actual edits before falling back. Timestamp-
-        // only rebuilds do not count against that early sample.
-        let can_patch =
-            FAST_RELINK_POLICY.can_patch_within(limit.max_files, candidates.len(), result.patch_files.len());
-        let inspected = inspect_candidate(
-            loaded,
-            candidate,
-            can_patch,
-            candidates.len(),
-            cfg!(target_os = "macos").then_some(candidate.observed).flatten(),
-            limit,
-            build,
-        )?;
-        // Objects that keep their size when rebuilt are found changed one
-        // by one: past what the backend places sooner than a full link,
-        // the rest are not read.
-        if matches!(inspected, Inspected::Patch(_)) && loose(loaded, candidate) {
-            rebuilt = rebuilt.saturating_add(candidate.observed.map_or(candidate.check.size, |id| id.size));
-            if let Some(limit) = limit.rebuilt_limit.filter(|&most| rebuilt > most) {
-                return Err(FastRelinkMiss::InspectionBytePolicy { bytes: rebuilt, limit });
+    // Candidates are taken in order, each after the last. Those that are
+    // what they were are found some at a time first: a header's edit
+    // rebuilds hundreds of objects so, and hashing them one by one was
+    // most of such a relink (200 ms of 250 for 417 objects).
+    for some in candidates.chunks(32) {
+        let same: Vec<Option<Inspected<P>>> = some.par_iter().map(|c| repaired(loaded, c, false)).collect();
+        for (candidate, same) in some.iter().zip(same) {
+            // If the sweep found more candidates than the measured patch ceiling,
+            // inspect at most eight actual edits before falling back. Timestamp-
+            // only rebuilds do not count against that early sample.
+            let can_patch =
+                FAST_RELINK_POLICY.can_patch_within(limit.max_files, candidates.len(), result.patch_files.len());
+            let observed = cfg!(target_os = "macos").then_some(candidate.observed).flatten();
+            let inspected = match same {
+                Some(same) => same,
+                None => inspect_candidate(loaded, candidate, can_patch, candidates.len(), observed, limit, build)?,
+            };
+            // Objects that keep their size when rebuilt are found changed one
+            // by one: past what the backend places sooner than a full link,
+            // the rest are not read.
+            if matches!(inspected, Inspected::Patch(_)) && loose(loaded, candidate) {
+                rebuilt = rebuilt.saturating_add(candidate.observed.map_or(candidate.check.size, |id| id.size));
+                if let Some(limit) = limit.rebuilt_limit.filter(|&most| rebuilt > most) {
+                    return Err(FastRelinkMiss::InspectionBytePolicy { bytes: rebuilt, limit });
+                }
             }
+            result.push(inspected);
         }
-        result.push(inspected);
     }
     Ok(result)
 }
@@ -233,6 +267,9 @@ fn inspect_parallel<P: Send>(
         && candidates.iter().any(|c| (64 << 10..=256 << 10).contains(&c.observed.map_or(c.check.size, |id| id.size)));
     let prefix = if eligible { candidates.len().min(8) } else { 0 };
     let inspect = |candidate: &Candidate<'_, '_>, reads| {
+        if let Some(same) = repaired(loaded, candidate, stable_reads) {
+            return Ok(same);
+        }
         inspect_candidate(
             loaded,
             candidate,
