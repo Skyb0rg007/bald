@@ -192,6 +192,14 @@ pub fn allocate(
         copy.address = addresses[slot];
         copy.duplicate =
             slots[slot].zero_initialized || slots[slot].size == 0 || slots[slot].largest != Largest::Copy(index);
+        // Slot/alias selection uses the provider's binding; only the emitted
+        // COPY symbol keeps its prevailing IR COMMON's original strong binding.
+        if copy.weak
+            && !lld
+            && resolution.globals[copy.global.index()].undef_type & bald_resolve_types::IR_COMMON_PROVIDER != 0
+        {
+            copy.weak = false;
+        }
     }
     Ok(())
 }
