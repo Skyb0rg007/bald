@@ -1,5 +1,24 @@
 use bald_input_types::{LazySym, LtoUnit, RawInput};
-use bald_link_lto_select::wrapping::{optimizer_names, undefined};
+use bald_link_lto_select::wrapping::{optimizer_names, strong_definitions, undefined};
+use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, PluginSym};
+
+#[test]
+fn original_binding_history_is_limited_to_unique_wrapped_strong_definitions() {
+    let symbols: Vec<_> = [
+        ("strong", LDPK_DEF),
+        ("weak", LDPK_WEAKDEF),
+        ("common", LDPK_COMMON),
+        ("unwrapped", LDPK_DEF),
+        ("strong", LDPK_DEF),
+        ("undefined", LDPK_UNDEF),
+    ]
+    .map(|(name, kind)| PluginSym { name: name.into(), kind, visibility: 0, size: 0, has_comdat: false })
+    .into_iter()
+    .collect();
+    let wrap = ["strong".to_owned(), "weak".to_owned(), "common".to_owned(), "undefined".to_owned()];
+    assert_eq!(strong_definitions(symbols.iter(), &wrap), [b"strong".to_vec(), b"common".to_vec()]);
+    assert!(strong_definitions(symbols.iter(), &[]).is_empty());
+}
 
 fn input<'a>(symbols: Option<&'a [LazySym<'a>]>) -> LtoUnit<'a> {
     LtoUnit {

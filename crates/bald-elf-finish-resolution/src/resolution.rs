@@ -184,7 +184,7 @@ pub fn run<'link>(
             mid,
             bald_resolve_run::ResolveInputs {
                 storage: input_context.storage(),
-                plugin_definitions: resolve.lto_ir.map_or(&[], |ir| ir.plugin_definitions.as_slice()),
+                lto_ir: resolve.lto_ir,
                 lazy_definitions: resolve.lazy_definitions,
                 excluded_libraries: resolve.archive_visibility.map_or(&[], |policy| policy.libraries),
                 excluded_lto: resolve.archive_visibility.map(|policy| policy.lto_symbols),

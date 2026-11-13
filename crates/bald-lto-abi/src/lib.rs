@@ -151,6 +151,8 @@ pub struct IrFacts {
     pub common_exclusions: Vec<(Vec<u8>, bool)>,
     pub common_bindings: Vec<CommonBinding>,
     pub definitions: Vec<(Vec<u8>, u8)>,
+    /// LLD creates wrapper demands with the binding from before codegen.
+    pub strong_wrapped_definitions: Vec<Vec<u8>>,
     /// GNU IR placeholders have no TLS type while pre-codegen references are read.
     pub plugin_definitions: Vec<Vec<u8>>,
     pub weak_undefined: Vec<Vec<u8>>,
@@ -164,6 +166,7 @@ impl IrFacts {
         common_exclusions: Vec::new(),
         common_bindings: Vec::new(),
         definitions: Vec::new(),
+        strong_wrapped_definitions: Vec::new(),
         plugin_definitions: Vec::new(),
         weak_undefined: Vec::new(),
         shared_definitions: Vec::new(),

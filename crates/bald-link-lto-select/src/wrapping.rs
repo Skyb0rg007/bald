@@ -1,7 +1,21 @@
 //! LLVMgold wrapping barriers and post-codegen reference identities.
 use bald_input_types::RawInput;
+use bald_lto_abi::{LDPK_COMMON, LDPK_DEF, PluginSym};
 use bald_script_name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Preserve only configured strong IR bindings, once per wrapped name.
+/// Inspect only selected modules, before codegen can weaken their symbols.
+pub fn strong_definitions<'a>(symbols: impl Iterator<Item = &'a PluginSym>, wrap: &[String]) -> Vec<Vec<u8>> {
+    if wrap.is_empty() {
+        return Vec::new();
+    }
+    let mut pending: FxHashSet<&[u8]> = wrap.iter().map(|name| name.as_bytes()).collect();
+    symbols
+        .filter(|symbol| matches!(symbol.kind, LDPK_DEF | LDPK_COMMON) && pending.remove(symbol.name.as_slice()))
+        .map(|symbol| symbol.name.clone())
+        .collect()
+}
 
 pub fn optimizer_names(raw: &[RawInput<'_>], configured: &[String], wrapped: &[String]) -> Vec<String> {
     if wrapped.is_empty() {

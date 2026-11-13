@@ -561,6 +561,10 @@ pub fn run<'link: 'options, 'options>(
         bald_lto_symbols::initial_bindings::cross_plugin(storage, &claimed, &mut native);
     }
     let (lto_references, mut lto_undefined, mut ir) = strong_references(&claimed, options.symbols.extraction.ld_lld);
+    if let Some(ir) = ir.as_mut().filter(|_| !options.symbols.wrap.is_empty()) {
+        ir.strong_wrapped_definitions =
+            wrapping::strong_definitions(claimed.iter().flat_map(|file| &file.symbols), options.symbols.wrap);
+    }
     if !options.symbols.extraction.ld_lld {
         bald_lto_rescan::reload::reopen_commons(&mut kept, &kept_positions, &claimed, &mut native);
         bald_lto_symbols::initial_bindings::preserve_with_native_history(

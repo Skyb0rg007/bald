@@ -8,6 +8,7 @@ license-file.workspace = true
 description.workspace = true
 
 [dependencies]
+bald-lto-abi = { path = "../bald-lto-abi" }
 bald-dynamic = { path = "../bald-dynamic" }
 bald-resolve-group-growing = { path = "../bald-resolve-group-growing" }
 bald-script-name = { path = "../bald-script-name" }

@@ -132,6 +132,17 @@ fn lld_thinlto_wrapped_bitcode_definition_keeps_a_strong_wrapper_import() {
     let want = dynsym(&work, "ref", "__wrap_compute");
     assert_eq!(want, ["GLOBAL DEFAULT UND __wrap_compute"], "LLD 23 imports the wrapper strongly");
     let got = dynsym(&work, "out", "__wrap_compute");
+    let compute_binding = |image: &str| {
+        work.stdout("readelf", &["--syms", "-W", image])
+            .lines()
+            .find_map(|line| {
+                let fields: Vec<_> = line.split_whitespace().collect();
+                (fields.get(7) == Some(&"compute")).then(|| fields[4].to_owned())
+            })
+            .expect("wrapped compute definition")
+    };
+    assert_eq!(compute_binding("ref"), "WEAK", "ThinLTO weakens the wrapped definition");
+    assert_eq!(compute_binding("out"), "WEAK", "preserve wrapper demand without strengthening compute");
     let run = work.run(&work.path("out"), &[]);
     assert!(
         got == want && String::from_utf8_lossy(&run.stdout) == "1004\n",

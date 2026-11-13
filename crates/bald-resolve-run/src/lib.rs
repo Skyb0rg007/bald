@@ -19,7 +19,7 @@ pub struct ResolveInputs<'a, 'link> {
     /// Plain-name version bindings, for folding `foo` into `foo@V`.
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub storage: &'link LinkStorage,
-    pub plugin_definitions: &'a [Vec<u8>],
+    pub lto_ir: Option<&'a bald_lto_abi::IrFacts>,
     pub excluded_libraries: &'a [String],
     pub excluded_lto: Option<&'a rustc_hash::FxHashSet<Vec<u8>>>,
     pub lazy_definitions: &'a [&'a [u8]],
@@ -305,7 +305,7 @@ pub fn resolve_finish<'link>(
 ) -> Result<Resolution<'link>> {
     let ResolveInputs {
         storage,
-        plugin_definitions,
+        lto_ir,
         excluded_libraries,
         excluded_lto,
         files,
@@ -398,7 +398,14 @@ pub fn resolve_finish<'link>(
     });
     let merged_len = if symbols.ld_lld { merged_len } else { globals.len() };
     if symbols.ld_lld {
-        bald_resolve_wrappers::intern(storage, name_hash_keys, &mut shards, &mut globals, wrap);
+        bald_resolve_wrappers::intern(
+            storage,
+            name_hash_keys,
+            &mut shards,
+            &mut globals,
+            wrap,
+            lto_ir.map_or(&[], |ir| ir.strong_wrapped_definitions.as_slice()),
+        );
     }
     let literal_roots = undefined_names;
     let real_roots = symbols
@@ -588,7 +595,7 @@ pub fn resolve_finish<'link>(
             &globals,
             &file_globals,
             &tls_candidates,
-            (symbols.ld_lld, plugin_definitions),
+            (symbols.ld_lld, lto_ir.map_or(&[], |ir| ir.plugin_definitions.as_slice())),
             diagnostics,
             &mut errors,
         );

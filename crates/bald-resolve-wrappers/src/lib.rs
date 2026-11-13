@@ -7,6 +7,7 @@ pub fn intern<'link>(
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
     wrap: &[String],
+    strong_ir: &[Vec<u8>],
 ) {
     storage.with_arena(|arena| {
         for name in wrap {
@@ -26,7 +27,11 @@ pub fn intern<'link>(
             };
             // LLD transfers the resolved original binding, even when a strong
             // reference selected a weak definition. Direct wrapper demands stay.
-            let reference = if global.rank == RANK_WEAK { None } else { reference };
+            // ThinLTO may weaken a strong IR definition. Wrapping preceded
+            // codegen, so retain its original demand without changing the
+            // generated definition's binding.
+            let preserved = strong_ir.iter().any(|original| original.as_slice() == name.as_bytes());
+            let reference = if global.rank == RANK_WEAK && !preserved { None } else { reference };
             let name = arena.aligned_copy(format!("__wrap_{name}").as_bytes());
             let wrapper = intern_extra(shards, globals, keys, name);
             globals[wrapper.index()].strong_ref = globals[wrapper.index()].strong_ref.or(reference);
