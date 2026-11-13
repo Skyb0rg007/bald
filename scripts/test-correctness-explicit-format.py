@@ -2,6 +2,7 @@
 """F184–F196 selected explicit-format, binning and dynamic-binding audits."""
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -43,8 +44,10 @@ class Audit(AuditBase):
                             self.assertEqual((image.data[4], image.data[5], struct.unpack_from(image.endian+'H', image.data,18)[0]), (cls,endian,machine))
                             flags=struct.unpack_from(image.endian+'I',image.data,48 if cls==2 else 36)[0]
                             if expected_flags is None: expected_flags=flags
-                            if name=='ppc64' and driver=='bald-gnu':
-                                self.assertEqual(flags & 3,1) # GNU ELFv1 versus LLD ELFv2 default
+                            if name.startswith('ppc64') and driver=='bald-gnu':
+                                # BFD preserves unspecified ABI flags from neutral
+                                # assembly; LLD instead supplies its ELFv2 default.
+                                self.assertEqual(flags,0)
                             else:
                                 self.assertEqual(flags,expected_flags)
             for spec in [wrong, 'elf64-powerpc' if name=='ppc64le' else 'elf64-bigriscv' if name.startswith('riscv') else 'elf64-littleriscv']:
@@ -58,6 +61,33 @@ class Audit(AuditBase):
                             self.assertIn(f'unknown output format `{spec}`', r.stderr)
                         else:
                             self.assertIn('linker script is written for', r.stderr)
+
+    def test_f184_ppc64_abi_flags_match_gnu(self):
+        reference = shutil.which('powerpc64le-linux-gnu-ld')
+        if reference is None:
+            self.skipTest('GNU PowerPC64 cross linker is required for ABI comparison')
+        for triple,emulation,fmt in [
+                ('powerpc64le-linux-gnu','elf64lppc','elf64-powerpcle'),
+                ('powerpc64-linux-gnu','elf64ppc','elf64-powerpc')]:
+            script = self.root/'abi.ld'
+            script.write_text(f'OUTPUT_FORMAT({fmt})\n')
+            for abi in (0,1,2):
+                obj = self.source('abi.s',f'.abiversion {abi}\n.text\n.globl _start\n_start: nop\n',
+                                  ['-target',triple])
+                archive = self.root/'abi.a'
+                archive.unlink(missing_ok=True)
+                self.run_tool(['llvm-ar','rcs',archive,obj])
+                for inputs in ([obj],[archive]):
+                    with self.subTest(target=triple,abi=abi,archive=inputs==[archive]):
+                        expected = self.root/'gnu-abi'
+                        self.run_tool([reference,'-m',emulation,'-u','_start','-T',script,
+                                       *inputs,'-o',expected])
+                        output,_ = self.link('bald-gnu',inputs,['-m',emulation,'-u','_start','-T',script])
+                        observed = []
+                        for path in (expected,output):
+                            image = Elf(path)
+                            observed.append(struct.unpack_from(image.endian+'I',image.data,48)[0])
+                        self.assertEqual(observed,[abi,abi])
 
 
     def test_f184_input_evidence_and_conflicts(self):
