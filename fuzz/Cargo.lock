@@ -122,6 +122,7 @@ dependencies = [
  "bald-args-implicit-directives",
  "bald-args-lto",
  "bald-args-native",
+ "bald-args-ordering-fragment",
  "bald-args-parse-a",
  "bald-args-parse-b",
  "bald-args-parse-c",
@@ -287,6 +288,20 @@ dependencies = [
  "anyhow",
  "bald-args-state",
  "bald-native-argv",
+]
+
+[[package]]
+name = "bald-args-ordering-fragment"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-script-append",
+ "bald-script-decls",
+ "bald-script-file-match",
+ "bald-script-sections",
+ "bald-script-sort-kind",
+ "bald-symbol-pattern",
 ]
 
 [[package]]
@@ -1040,6 +1055,7 @@ dependencies = [
  "bald-input-patch-bytes",
  "bald-input-storage",
  "bald-input-types",
+ "bald-rayon",
  "bald-rustc-unit-name",
  "rustc-hash",
 ]
@@ -1362,6 +1378,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-gnu-default-order"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-gnu-property-metadata"
 version = "1.0.0"
 dependencies = [
@@ -1408,6 +1431,7 @@ dependencies = [
  "bald-ar",
  "bald-byte-search",
  "bald-error",
+ "bald-input-cache-state",
  "bald-input-file-name",
  "bald-input-load",
  "bald-input-origin",
@@ -1416,6 +1440,7 @@ dependencies = [
  "bald-performance-policy",
  "bald-rayon",
  "bald-script-text",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1431,6 +1456,7 @@ dependencies = [
  "bald-input-ppc64-opd",
  "bald-input-storage",
  "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1582,6 +1608,7 @@ dependencies = [
  "bald-input-cache-state",
  "bald-input-cache-types",
  "bald-input-fingerprint",
+ "bald-input-member-hashes",
  "bald-input-name",
  "bald-input-snapshots",
  "bald-input-types",
@@ -1648,6 +1675,7 @@ dependencies = [
  "bald-input-ppc64-opd",
  "bald-input-storage",
  "bytemuck",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1688,6 +1716,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-common",
+ "bald-args-diagnostics",
  "bald-args-gnu-defaults",
  "bald-args-values",
  "bald-cache-path-policy",
@@ -1702,8 +1731,10 @@ dependencies = [
  "bald-input-io",
  "bald-input-name",
  "bald-input-note",
+ "bald-input-origin",
  "bald-input-snapshots",
  "bald-input-storage",
+ "bald-input-types",
  "bald-memory-advice",
  "bald-performance-policy",
  "bald-rayon",
@@ -1715,6 +1746,15 @@ dependencies = [
  "libc",
  "memmap2",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-input-member-hashes"
+version = "1.0.0"
+dependencies = [
+ "bald-atomic-write",
+ "bald-input-cache-io",
+ "bald-input-fingerprint",
 ]
 
 [[package]]
@@ -1871,6 +1911,7 @@ dependencies = [
  "bald-byte-search",
  "bald-dynamic",
  "bald-elf-abi",
+ "bald-elf-crel",
  "bald-elf-types",
  "bald-elf64-view",
  "bald-error",
@@ -1924,6 +1965,8 @@ dependencies = [
  "bald-arena-core",
  "bald-arena-counter",
  "bald-byte-search",
+ "bald-elf-abi",
+ "bald-elf-types",
  "bald-input-origin",
  "bald-input-policy",
  "bald-rayon",
@@ -2031,6 +2074,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-default-names"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-layout-merge-types"
 version = "1.0.0"
 dependencies = [
@@ -2076,6 +2126,7 @@ dependencies = [
  "bald-gnu-section-policy",
  "bald-id",
  "bald-input-types",
+ "bald-layout-default-names",
  "bald-layout-merge-types",
  "bald-layout-section-init",
  "bald-plt-unwind-types",
@@ -3183,6 +3234,7 @@ name = "bald-script-inserts"
 version = "1.0.0"
 dependencies = [
  "bald-error",
+ "bald-gnu-default-order",
  "bald-script-decls",
  "bald-script-expr",
  "bald-script-sections",
@@ -3306,6 +3358,7 @@ dependencies = [
 name = "bald-script-parse-policy"
 version = "1.0.0"
 dependencies = [
+ "bald-script-number",
  "bald-script-operators",
 ]
 
@@ -3371,8 +3424,10 @@ dependencies = [
 name = "bald-script-sections"
 version = "1.0.0"
 dependencies = [
+ "bald-gnu-default-order",
  "bald-id",
  "bald-input-origin",
+ "bald-layout-default-names",
  "bald-script-aliases",
  "bald-script-assignments",
  "bald-script-class-state",
@@ -4260,6 +4315,7 @@ name = "bald-wasm-incr-snapshot"
 version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-binary-read",
  "bald-cache-codec",
  "bald-input-cache-io",
  "bald-input-fingerprint",
