@@ -278,10 +278,13 @@ fn replay(
                 let symbol = dso.definition(name)?;
                 // A later hidden weak can replace storage inherited from BSS.
                 // Otherwise leave copy-site and enlargement policy to native replay.
-                if symbol.weak && matches!(source, Source::Ir(claim, _) if claimed[claim].position.extracted == 0) {
-                    // A direct plugin COMMON owns its storage even when an
-                    // earlier weak DSO satisfied native references. Preserve
-                    // native and group-extraction copy-site chronology below.
+                if symbol.weak
+                    && symbol.is_absolute()
+                    && matches!(source, Source::Ir(claim, _) if claimed[claim].position.extracted == 0)
+                {
+                    // Absolute aliases do not supply initialized storage.
+                    // Real weak data retains its original provider below;
+                    // native replay decides whether generated accesses need COPY.
                     State::Common(source, size)
                 } else if dso.enlarges_common(symbol) && !dso.displaces_common(symbol) {
                     State::CopyCommon(source, size)

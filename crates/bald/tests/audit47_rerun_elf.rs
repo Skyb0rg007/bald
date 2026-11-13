@@ -24,6 +24,10 @@ impl Case {
     /// A scratch directory with `bald/ld` and `gnu/ld` driver directories;
     /// `None` (test skipped) when gcc cannot build `-flto` objects.
     fn new() -> Option<Self> {
+        Self::with_gnu(Path::new(GNU_LD))
+    }
+
+    fn with_gnu(reference: &Path) -> Option<Self> {
         let tmp = tempfile::tempdir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
         std::fs::write(dir.join("probe.c"), "int probe(void) { return 0; }\n").unwrap();
@@ -36,7 +40,7 @@ impl Case {
             eprintln!("skipping: gcc -flto unavailable");
             return None;
         }
-        for (name, linker) in [("bald", bald_executable()), ("gnu", PathBuf::from(GNU_LD))] {
+        for (name, linker) in [("bald", bald_executable()), ("gnu", reference.to_path_buf())] {
             let bin = dir.join(name);
             std::fs::create_dir(&bin).unwrap();
             for alias in ["ld", "ld.bfd"] {
@@ -210,4 +214,96 @@ fn incremental_relink_drops_an_archive_member_whose_common_main_no_longer_reads(
     let (fresh, _) = link("fresh", Path::new("0"), false);
     assert_eq!(fresh, "no d\n", "the fresh link selects no member");
     assert_eq!(relinked, fresh, "the relink keeps a member nothing selects\n{stats}");
+}
+
+/// Preserve original COMMON chronology after LTO moves its generated object.
+/// Only direct PIE accesses to an earlier weak initialized provider use COPY;
+/// PIC, BSS, reverse-order and native cases remain exact GNU controls.
+#[test]
+fn gnu_ir_common_copy_and_pic_follow_original_weak_provider_order() {
+    let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() else {
+        eprintln!("skipping: GNU reference unavailable for COMMON chronology");
+        return;
+    };
+    let Some(case) = Case::with_gnu(&reference) else { return };
+    case.write("main.c", "#include <stdio.h>\nextern long s[]; long m2(void);\nlong read_value(void) { return s[0]; }\nint main(void) { printf(\"s=%ld m2=%ld\\n\", s[0], m2()); return 0; }\n");
+    case.write("common.c", "__attribute__((common)) long s[1]; long m2(void) { return s[0]; }\n");
+    for (kind, definition) in [
+        ("weak-data", "__attribute__((weak)) long s[1] = {12};\n"),
+        ("weak-bss", "__attribute__((weak)) long s[1];\n"),
+        ("strong-data", "long s[1] = {12};\n"),
+    ] {
+        case.write("provider.c", definition);
+        case.run("gcc", &["-O1", "-fPIC", "-shared", "provider.c", "-Wl,-soname,provider.so", "-o", "provider.so"]);
+        for ir in [false, true] {
+            for shared in [false, true] {
+                let code = if shared { "-fPIC" } else { "-fPIE" };
+                let mut compile = vec!["-O1", code, "-c", "main.c", "common.c"];
+                if ir {
+                    compile.push("-flto");
+                }
+                case.run("gcc", &compile);
+                for provider_first in [false, true] {
+                    let context = format!("{kind} ir={ir} shared={shared} provider_first={provider_first}");
+                    let value =
+                        if kind == "strong-data" || kind == "weak-data" && !shared && provider_first { 12 } else { 0 };
+                    let expected = if shared { format!("{value}\n") } else { format!("s={value} m2={value}\n") };
+                    let mut results = Vec::new();
+                    for linker in ["gnu", "bald"] {
+                        let name = format!("{linker}.{}", if shared { "so" } else { "exe" });
+                        let mut args = vec![
+                            "-O1",
+                            "-flto",
+                            if shared { "-shared" } else { "-pie" },
+                            "-Wl,--no-as-needed",
+                            "main.o",
+                        ];
+                        args.extend(if provider_first {
+                            ["provider.so", "common.o"]
+                        } else {
+                            ["common.o", "provider.so"]
+                        });
+                        let linked = Command::new("gcc")
+                            .arg(format!("-B{}/{linker}/", case.dir.display()))
+                            .args(args)
+                            .args(["-Wl,-rpath,$ORIGIN", "-o", &name])
+                            .current_dir(&case.dir)
+                            .env("BALD_CACHE", "0")
+                            .output()
+                            .unwrap();
+                        assert!(linked.status.success(), "{context} {linker}: {linked:?}");
+                        let mut command = if shared {
+                            let mut command = Command::new("python3");
+                            command.args(["-c", &format!("import ctypes; x = ctypes.CDLL('./{name}'); x.read_value.restype = ctypes.c_long; print(x.read_value())")]);
+                            command
+                        } else {
+                            Command::new(case.dir.join(&name))
+                        };
+                        let run = command.current_dir(&case.dir).output().unwrap();
+                        assert!(run.status.success(), "{context} {linker}: {run:?}");
+                        let relocations =
+                            Command::new("readelf").args(["-rW", &name]).current_dir(&case.dir).output().unwrap();
+                        assert!(relocations.status.success(), "{context} {linker}: {relocations:?}");
+                        let kinds: Vec<String> = String::from_utf8_lossy(&relocations.stdout)
+                            .lines()
+                            .filter_map(|line| {
+                                let fields: Vec<_> = line.split_whitespace().collect();
+                                (fields.get(4) == Some(&"s")).then(|| fields[2].to_owned())
+                            })
+                            .collect();
+                        results.push((run.stdout, run.stderr, kinds));
+                    }
+                    let kinds = if shared {
+                        vec!["R_X86_64_GLOB_DAT".to_owned()]
+                    } else if kind == "strong-data" || provider_first {
+                        vec!["R_X86_64_COPY".to_owned()]
+                    } else {
+                        Vec::new()
+                    };
+                    assert_eq!(results[0], (expected.into_bytes(), Vec::new(), kinds), "GNU reference: {context}");
+                    assert_eq!(results[1], results[0], "Bald/GNU COMMON provenance: {context}");
+                }
+            }
+        }
+    }
 }

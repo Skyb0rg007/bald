@@ -361,10 +361,31 @@ pub fn bind(
             Some(CommonProvider::IrWeak | CommonProvider::NativeWeak { .. }) => {
                 preferred_weak.map_or(state, Binding::Weak)
             }
-            Some(CommonProvider::Dynamic { .. }) => preferred_dso.map_or(state, |provider| {
-                bound_common = true;
-                Binding::Dynamic { source: provider, binding: provider }
-            }),
+            Some(CommonProvider::Dynamic { .. }) => {
+                if let Some(provider) = preferred_dso {
+                    // LTO may move COMMON before its original weak provider.
+                    // Preserve that provenance for direct COPY accesses, while
+                    // PIC/GOT references retain the program's COMMON storage.
+                    if candidate.ir_common
+                        && dsos[provider].defs[name].weak
+                        && !super::references::needs_copy(
+                            &mut copy_references,
+                            files,
+                            resolution,
+                            candidate.global,
+                            input.discarded,
+                            |global| by_global.contains_key(&global),
+                        )?
+                    {
+                        Binding::Common { size: common_size, align: common_align, provider: None }
+                    } else {
+                        bound_common = true;
+                        Binding::Dynamic { source: provider, binding: provider }
+                    }
+                } else {
+                    state
+                }
+            }
             None => state,
         };
         let (copy_size, copy_align) = match state {

@@ -146,10 +146,21 @@ fn group_rescan_common_uses_its_load_rank_after_a_weak_dso() {
 }
 
 #[test]
-fn direct_ir_common_keeps_storage_after_an_earlier_weak_dso() {
+fn direct_ir_common_preserves_earlier_weak_storage_provenance() {
     let storage = LinkStorage::new();
-    let data = image(true);
-    for referenced in [false, true] {
+    for (absolute, referenced) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut data = image(true);
+        if !absolute {
+            // A real initialized data section, rather than the absolute alias
+            // used by the surrounding chronology fixtures.
+            data[260..264].copy_from_slice(&1u32.to_le_bytes());
+            data[264..272].copy_from_slice(&3u64.to_le_bytes());
+            data[280..288].copy_from_slice(&376u64.to_le_bytes());
+            data[288..296].copy_from_slice(&4u64.to_le_bytes());
+            data[304..312].copy_from_slice(&4u64.to_le_bytes());
+            data[358..360].copy_from_slice(&3u16.to_le_bytes());
+            data.extend_from_slice(&12u32.to_le_bytes());
+        }
         let dso = SharedObject::parse(&storage, "weak.so".into(), "weak.so", &data, false).unwrap();
         let inputs = [RawInput::Dso(Box::new(dso))];
         let claimed = [claim(LDPK_COMMON, 2)];
@@ -162,7 +173,11 @@ fn direct_ir_common_keeps_storage_after_an_earlier_weak_dso() {
         preserve_definitions(&inputs, &[1], &claimed, &mut native);
         assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Ir(0, 0)));
         let [binding] = native.common_bindings.as_slice() else { panic!("one collision fact") };
-        assert!(matches!(binding.provider, CommonProvider::Common));
+        if absolute {
+            assert!(matches!(binding.provider, CommonProvider::Common));
+        } else {
+            assert!(matches!(&binding.provider, CommonProvider::Dynamic { library } if library == "weak.so"));
+        }
     }
 }
 
