@@ -200,7 +200,8 @@ pub fn patch(
     let rodata_end = bald_elf_replace_dynsym::rodata_limit(&state)?;
     let mut rodata = cursor(state.rodata);
     rodata.end = rodata_end;
-    let mut areas = Areas { code: cursor(state.code), rodata, data: cursor(state.data), relro: cursor(state.relro) };
+    let (relro, room) = (cursor(state.relro), state.relro.vaddr);
+    let mut areas = Areas { code: cursor(state.code), rodata, data: cursor(state.data), relro, room };
     let objects: Vec<_> = changed.iter().map(|c| (&c.object, &c.old)).collect();
     if machine == Machine::Riscv64 {
         bald_elf_replace_riscv::check(image, &objects)?;

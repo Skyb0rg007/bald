@@ -55,6 +55,7 @@ pub fn resolve(
         thread_pointer: bald_elf_replace_tls::thread_pointer(image, plan.template, options.lld),
     };
     let escaped_data = std::cell::OnceCell::new();
+    let held = std::cell::OnceCell::new();
     // Where the jump at a moved function's old address goes.
     let bodies: FxHashMap<u64, u64> =
         if machine.calls_bodies() { plan.thunks.iter().copied().collect() } else { FxHashMap::default() };
@@ -219,7 +220,15 @@ pub fn resolve(
                     } else {
                         name.clone()
                     };
-                    target.got = Some(slot_for(&mut slots, &key, areas, plan, value)?);
+                    // The image's own slot for the address serves as well.
+                    let own = match value {
+                        Slot::Address(address) => held.get_or_init(|| slots_held(image, areas.room)).get(&address),
+                        _ => None,
+                    };
+                    target.got = Some(match own {
+                        Some(&slot) => slot,
+                        None => slot_for(&mut slots, &key, areas, plan, value)?,
+                    });
                 }
             }
         }
@@ -269,6 +278,33 @@ fn exported_thread_locals(
     }
     found
 }
+/// The slots of the full link's global offset table that hold an address
+/// of the image's own, by that address: `.got` up to the room a patch adds
+/// its slots in (`room`, if the link left any). No patch writes them
+/// again, and the loader makes of each the address it would make of
+/// another slot for the same symbol. A debug build of Rust loads through
+/// 740,000 of them, and a patch of 42 objects added 32,000 slots for
+/// addresses the table already held: the room for them lasted one patch.
+fn slots_held(image: &Image<'_>, room: u64) -> FxHashMap<u64, u64> {
+    let Some(table) = image.elf.find(b".got").map(|i| image.elf.sections[i]) else {
+        return FxHashMap::default();
+    };
+    let end = if room == 0 { table.addr + table.size } else { room.min(table.addr + table.size) };
+    let within = |at: u64| table.addr <= at && at < end;
+    let relocated = image.dynamic_relocations().iter().filter(|rela| within(rela.offset));
+    if image.elf.header.kind == bald_elf_types::ET_DYN {
+        let relative = image.machine.unwrap_or(bald_elf_replace_arch::Machine::X86_64).kinds().relative;
+        let addressed = relocated.filter(|rela| rela.kind == relative && rela.sym == 0);
+        return addressed.map(|rela| (rela.addend as u64, rela.offset)).collect();
+    }
+    // Where nothing is relocated at load, a slot holds its address already.
+    let filled: FxHashSet<u64> = relocated.map(|rela| rela.offset).collect();
+    let bytes = table.bytes(image.elf.data).unwrap_or_default();
+    let slot = |(i, word): (usize, &[u8])| Some((u64::from_le_bytes(word.try_into().ok()?), table.addr + 8 * i as u64));
+    let held = bytes.chunks_exact(8).enumerate().filter_map(slot);
+    held.filter(|&(address, at)| address != 0 && within(at) && !filled.contains(&at)).collect()
+}
+
 fn slot_for(
     slots: &mut FxHashMap<Vec<u8>, u64>,
     key: &[u8],

@@ -174,6 +174,41 @@ fn the_first_patch_leaves_the_names_where_they_are() {
     assert!(String::from_utf8_lossy(&symbols.stdout).contains("a_function_with_a_name_the_image_lacked"));
 }
 
+/// A load through the global offset table that no link relaxes reads the
+/// slot the image has for the address: a patch adds none for it, patch
+/// after patch, and adds one for an address the table lacks.
+#[test]
+fn a_load_through_the_table_reads_the_slot_the_image_has() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let probe = |more: &str, after: &str| {
+        format!(
+            ".text\n.globl probe\n.type probe,@function\nprobe:\n leaq value(%rip), %rax\n{more}\
+              cmpq value@GOTPCREL(%rip), %rax\n sete %al\n movzbl %al, %eax\n ret\n.size probe,.-probe\n{after}\
+             .section .note.GNU-stack,\"\",@progbits\n"
+        )
+    };
+    let main = "#include <stdio.h>\nint probe(void); int value(int x) { return x; }\n\
+                int main(void) { printf(\"%d\\n\", probe()); return 0; }\n";
+    let mut t = TestDir::new();
+    let inputs = [t.obj("main.c", main, FLAGS), t.obj("probe.s", &probe("", ""), &[])];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "1\n");
+    for more in [" nop\n", " nop\n nop\n nop\n", ""] {
+        t.obj("probe.s", &probe(more, ""), &[]);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        assert!(log.contains("relocated 0 of"), "{log}");
+    }
+    // The address of a function the edit adds has no slot yet.
+    let added = probe(" cmpq added@GOTPCREL(%rip), %rax\n", ".globl added\n.type added,@function\nadded: ret\n");
+    t.obj("probe.s", &added, &[]);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    assert!(log.contains("relocated 8 of"), "{log}");
+}
+
 #[test]
 fn replaced_local_symbols_do_not_become_global_definitions() {
     if !elf_x86_64_host() {

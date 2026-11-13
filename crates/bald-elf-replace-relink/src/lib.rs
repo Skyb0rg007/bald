@@ -588,6 +588,11 @@ pub fn run(
         placed.for_each(|object| (object.used, object.owner) = (names.clone(), owner));
     }
     remember(&mut state, verified);
+    if attempt.stats {
+        let of = |area: bald_elf_replace_state::Area| format!("{} of {}", area.used, area.capacity);
+        let (code, constants, data, relocated) = (of(state.code), of(state.rodata), of(state.data), of(state.relro));
+        eprintln!("bald: patch segments: code {code}, read-only {constants}, data {data}, relocated {relocated} bytes");
+    }
     save_state(cache_path, &state);
     bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
     timer.phase("replace-link");

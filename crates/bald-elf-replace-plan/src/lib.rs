@@ -93,7 +93,8 @@ impl Cursor {
         let align = align.max(1);
         let at = self.next.div_ceil(align) * align;
         if at.saturating_add(size) > self.end {
-            return Err("a patch segment is full".into());
+            let left = self.end.saturating_sub(self.next);
+            return Err(format!("a patch segment is full: {size} bytes asked at {at:#x}, where {left} are left"));
         }
         self.next = at + size;
         Ok(at)
@@ -105,6 +106,8 @@ pub struct Areas {
     pub data: Cursor,
     /// Room the loader protects once it has relocated it; none has no end.
     pub relro: Cursor,
+    /// Where that room starts: the full link's own slots end there.
+    pub room: u64,
 }
 pub struct Options {
     pub gc: bool,

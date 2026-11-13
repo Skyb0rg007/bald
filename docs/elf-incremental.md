@@ -533,8 +533,11 @@ made it so has dropped that view.
 
 * **Relocations** of the changed objects. On x86-64: absolute, PC-relative,
   PLT and GOT forms. A GOT load of a defined name is relaxed as a full link
-  relaxes it. Otherwise it uses the import's existing GOT slot, or a slot the
-  patch adds. Thread-local accesses become local-exec, as an executable's are: the
+  relaxes it. Otherwise it uses the import's existing GOT slot, the slot
+  the full link's table has for the address (one the loader relocates as
+  it would the symbol's own, or in an image nothing relocates one that
+  holds the address), or a slot the patch adds. A debug build of Rust
+  loads through 740,000 slots, and its edits add few addresses. Thread-local accesses become local-exec, as an executable's are: the
   general- and local-dynamic sequences lose their `__tls_get_addr` call,
   and initial-exec loads become immediates. An initial-exec access to a shared
   library's variable reads the offset the loader puts in a GOT slot, the
@@ -638,7 +641,7 @@ relocation arithmetic. What differs:
   linkage table links in full, as does any patch of an image whose entries
   authenticate the pointers they load.
 * **GOT loads** (`adrp`, `ldr`) keep their load, through the image's slot
-  for an import or one the patch adds; whether a full link relaxes one
+  for an import or for the address, or one the patch adds; whether a full link relaxes one
   shows only in layout. One with an addend links in full.
 * **Thread-locals.** Local-exec accesses are applied. An initial-exec or
   descriptor (TLSDESC) access to the image's own variable becomes
