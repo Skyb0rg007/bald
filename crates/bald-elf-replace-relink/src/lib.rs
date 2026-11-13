@@ -215,10 +215,11 @@ pub fn run(
     timer: &mut bald_timing::Timer,
 ) -> Result<(), String> {
     timer.phase("replace-prove");
-    let size = std::fs::metadata(output).map_or(0, |meta| meta.len() as usize);
-    bald_elf_replace_old::sooner(bald_elf_replace_old::loose(&attempt.changes), size)?;
     let read = cache.read();
     let loaded = read.loaded().ok_or("the cache is unreadable")?;
+    let size = std::fs::metadata(output).map_or(0, |meta| meta.len() as usize);
+    let loose = bald_elf_replace_old::loose(&attempt.changes);
+    bald_elf_replace_old::sooner(loose, size, bald_elf_replace_old::rustc(loaded))?;
     let cache_path = read.cache_path().ok_or("no relink cache")?;
     let state = load_state(read)?;
     let remembered = if state.is_none() { verified::load(cache_path, loaded) } else { Vec::new() };

@@ -435,6 +435,12 @@ fn candidate(input: &ChangedInput) -> PatchCandidate<'_> {
     }
 }
 
+/// Whether `rustc` drove the link the cache records: its objects cost a
+/// patch more for their size than a C compiler's, and a full link less.
+pub fn rustc(loaded: &Loaded<'_>) -> bool {
+    let direct = loaded.index.keys().filter(|key| !key.contains(&b'(')).filter_map(|key| std::str::from_utf8(key).ok());
+    direct.into_iter().any(|path| matches!(bald_input_name::stable_input_name(path), std::borrow::Cow::Owned(_)))
+}
 /// The bytes of the loose objects an edit rebuilt.
 pub fn loose(changes: &ForeignChanges) -> usize {
     let loose = |file: &&ChangedInput| !file.data.starts_with(b"!<arch>\n");
@@ -443,8 +449,8 @@ pub fn loose(changes: &ForeignChanges) -> usize {
 /// An edit that rebuilds more than a patch places sooner than a link is told
 /// so before anything of the image or its cache is read: that took a fifth
 /// of a second of such an edit's full link.
-pub fn sooner(bytes: usize, size: usize) -> Result<(), String> {
-    match bytes as u64 > bald_performance_policy::fast_relink::PRODUCTION.replace_sooner_bytes(size as u64) {
+pub fn sooner(bytes: usize, size: usize, rustc: bool) -> Result<(), String> {
+    match bytes as u64 > bald_performance_policy::fast_relink::PRODUCTION.replace_sooner_bytes(size as u64, rustc) {
         true => Err(format!(
             "the edit changes {} MiB of objects in an image of {} MiB, which a full link places sooner",
             bytes >> 20,
@@ -513,7 +519,8 @@ pub fn changed_objects<'a>(
     // A member not proved to be what it was changed: an edit of more than
     // a patch places is told so before any of them is found in the image.
     let differing: usize = proved.iter().filter(|&(_, &same)| !same).map(|(&(_, size), _)| size).sum();
-    sooner(loose(changes) + differing, image.elf.data.len())?;
+    let rustc = rustc(loaded);
+    sooner(loose(changes) + differing, image.elf.data.len(), rustc)?;
     // A codegen unit rustc stopped making defines nothing now; one it
     // started making is a new object.
     let (added, units_removed) = match &changes.churn {
@@ -521,7 +528,7 @@ pub fn changed_objects<'a>(
         None => (&[][..], &[][..]),
     };
     let mut rebuilt = loose(changes);
-    let sooner = |bytes: usize| sooner(bytes, image.elf.data.len());
+    let sooner = |bytes: usize| sooner(bytes, image.elf.data.len(), rustc);
     sooner(rebuilt)?;
     for path in units_removed {
         let key = stable(path);

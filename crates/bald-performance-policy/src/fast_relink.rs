@@ -72,13 +72,20 @@ impl FastRelinkPolicy {
     }
 
     /// The changed objects an ELF re-placing patch lays out sooner than a
-    /// full link writes an image of `image` bytes: a forty-eighth of it. A
-    /// patch took 10 to 15 ms for each MiB of objects, a full link 0.5 to
-    /// 0.8 ms for each MiB of image. Under 1 MiB either takes too little
-    /// to tell apart.
+    /// full link writes an image of `image` bytes. Under 1 MiB either takes
+    /// too little to tell apart.
+    ///
+    /// A patch of a C++ debug build's objects took 6 to 12 ms for each MiB
+    /// of them, and a link in full, written over its last output, 0.25 ms
+    /// for each MiB of image: a forty-eighth of the image is patched
+    /// sooner (edits of mold a twenty-seventh of its image took a patch
+    /// and a link the same 240 ms; ones a seventeenth, half as long again).
+    /// `rustc`'s objects are code and symbols in thousands of sections,
+    /// 20 ms a MiB to patch, and its link in full writes over the copy
+    /// kept of the output at 0.3 ms a MiB: a sixty-fourth.
     #[inline]
-    pub fn replace_sooner_bytes(self, image: u64) -> u64 {
-        (image / 48).max(1 << 20)
+    pub fn replace_sooner_bytes(self, image: u64, rustc: bool) -> u64 {
+        (image / if rustc { 64 } else { 48 }).max(1 << 20)
     }
 
     #[inline]
@@ -148,6 +155,18 @@ impl FastRelinkPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// mold's Rust build, a 3 GiB image: its 43 MiB edits are patched in
+    /// 0.9 s and its 63 MiB one links in full in 1.1 s, where a patch took
+    /// 1.4. Its C++ build, 1 GiB: 21 MiB of objects is its limit.
+    #[test]
+    fn rustcs_objects_are_patched_up_to_less_of_the_image() {
+        const MIB: u64 = 1 << 20;
+        let rust = PRODUCTION.replace_sooner_bytes(3065 * MIB, true);
+        assert!((43 * MIB..63 * MIB).contains(&rust), "{rust}");
+        assert_eq!(PRODUCTION.replace_sooner_bytes(1008 * MIB, false), 21 * MIB);
+        assert_eq!(PRODUCTION.replace_sooner_bytes(MIB, true), MIB);
+    }
 
     #[test]
     fn inspection_routes_preserve_crossovers() {

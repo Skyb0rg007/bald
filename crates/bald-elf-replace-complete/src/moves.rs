@@ -35,7 +35,8 @@ pub fn dependents<'a>(
     let relocatable = |data: &[u8]| data.get(16..18) == Some(&bald_elf_types::ET_REL.to_le_bytes());
     let fresh = users.iter().filter(|(recorded, data)| relocatable(data) && !held.contains(stable(recorded).as_str()));
     let bytes = fresh.map(|(_, data)| data.len()).chain(changed.iter().map(|c| c.object.elf.data.len())).sum::<usize>();
-    if bytes as u64 > PRODUCTION.replace_sooner_bytes(image.elf.data.len() as u64) {
+    let rustc = bald_elf_replace_old::rustc(loaded);
+    if bytes as u64 > PRODUCTION.replace_sooner_bytes(image.elf.data.len() as u64, rustc) {
         return Err(format!("what moves reaches {} MiB of objects, which a full link places sooner", bytes >> 20));
     }
     for (recorded, data) in users {

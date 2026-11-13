@@ -230,8 +230,8 @@ reading them.
   ones are), one whose jump another's would overlap. Every unchanged
   object that names it is laid out again and calls it where it is, so it
   has one address still. What that reaches is held to the limit an edit
-  is: more than a forty-eighth of the image's size in objects links in
-  full. A name
+  is: more than a forty-eighth of the image's size in objects (of
+  rustc's, a sixty-fourth) links in full. A name
   keeps its address when it moves to another changed object, as rustc moves
   generic instantiations between codegen units.
 * Pinned data that no longer fits where it was (a table that grew, a
@@ -814,10 +814,15 @@ stay.
 ## Edits too large to patch
 
 A patch is worth making while the edit is small beside the program. Laying
-a megabyte of objects out again takes some thirty times as long as a full
-link takes to write a megabyte of the image, so an edit that rebuilds more
-than a forty-eighth of the image's size in objects (and more than 1 MiB)
-links in full, as does one that reaches more than 2,048 objects. A debug
+a megabyte of a C or C++ debug build's objects out again takes some thirty
+times as long as a full link takes to write a megabyte of the image over
+its last output, so an edit that rebuilds more than a forty-eighth of the
+image's size in objects (and more than 1 MiB) links in full. A megabyte of
+rustc's objects is code and symbols in thousands of sections and takes
+twice as long again to lay out, and a full link of them writes over the
+copy kept of the output rustc deleted: of those the limit is a
+sixty-fourth. An edit that reaches more than 2,048 objects links in full
+too. A debug
 build of a Rust program whose generic library changes is the common case:
 one line rebuilds most of the program's code. So is a C++ program whose
 edited template twenty objects instantiate: an 80 MB image links in 60 ms,

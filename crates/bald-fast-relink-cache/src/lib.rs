@@ -171,7 +171,10 @@ pub fn foreign_relink_manifest(
 /// the image (`docs/elf-incremental.md`). A project whose every edit
 /// rebuilds more is told so before a byte of them is read.
 fn rebuilt_limit(cache: CacheRead<'_>) -> Option<u64> {
-    Some(FAST_RELINK_POLICY.replace_sooner_bytes(cache.loaded()?.output().identity().size))
+    let loaded = cache.loaded()?;
+    let direct = loaded.index.keys().filter(|key| !key.contains(&b'(')).filter_map(|key| std::str::from_utf8(key).ok());
+    let rustc = bald_output_retain::driven_by_rustc(direct);
+    Some(FAST_RELINK_POLICY.replace_sooner_bytes(loaded.output().identity().size, rustc))
 }
 
 /// The patch keeps the changed inputs' bytes for the rest of the process,
