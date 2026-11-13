@@ -90,8 +90,13 @@ Undefined globals, tables and tags are imported under `--allow-undefined`,
 | `--import-undefined` | Imported | Error |
 | `--allow-undefined` | Imported | Address 0 |
 | `--allow-undefined-file=FILE` | Like `--allow-undefined`, for listed names only | |
-| `--unresolved-symbols=ignore-all` | Trapping stub; its address is a table slot when the first live relocation against it takes it, else null (imported in `--shared`/`--pie` links) | Address 0 |
+| `--unresolved-symbols=ignore-all` | Trapping stub; its address is a table slot when the first live relocation against it takes it, else null. Direct PIC calls also retain an unused function import. | Address 0 |
 | `--unresolved-symbols=import-dynamic` | Imported; in non-PIC output, an address stored in data comes from a `GOT.func` import that `__wasm_apply_data_relocs` stores, and an address taken in code is rejected | Mutable `GOT.mem` imports: PIC code reads them, and `__wasm_apply_data_relocs` stores them in data; absolute code relocations are rejected |
+
+`--shared` and `--pie` use the same ignore-all function call policy as non-PIC
+output while retaining imports for direct calls, matching wasm-ld 23. Use
+`--import-undefined`, `--allow-undefined` or `--unresolved-symbols=import-dynamic`
+to call imported functions.
 
 ### Diagnostics and signature mismatches
 

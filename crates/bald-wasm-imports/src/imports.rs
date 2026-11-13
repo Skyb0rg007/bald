@@ -440,8 +440,8 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
             }
             // As in wasm-ld, only an explicit import name exempts an undefined
             // function; its import module just names where the import comes
-            // from. Ignore-all stubs missing functions in PIC output too;
-            // only an explicit import policy or a shared provider imports them.
+            // from. Ignore-all calls still use stubs in PIC output; an explicit
+            // import policy or shared provider binds calls to the import instead.
             (0, _)
                 if (weak(s) && (!opts.pic() || (s.flags & 4 != 0 && shared.is_none())))
                     || (((opts.ignore_undefined() && shared.is_none()) || warn_unresolved)
@@ -457,6 +457,14 @@ pub fn run<'ctx, 'a>(input: ImportsInputs<'ctx, 'a>) -> Result<Imports<'a>> {
                 let ty = type_maps[r.0][o.imports[s.index as usize].ty as usize];
                 weak_functions.push((*r, ty, weak(s)));
                 opts.trace_weak_definition(s.name, weak(s));
+                // wasm-ld keeps an unused PIC import while calls bind to the stub.
+                if opts.pic() && opts.ignore_undefined() && called_directly().contains(r) {
+                    let import = import_spelling(opts, spelling(&import_names, s.name, &o.imports[s.index as usize]));
+                    import_ids.entry((import.module, import.name, ty)).or_insert_with(|| {
+                        imports.push((import, ty));
+                        imports.len() as u32 - 1
+                    });
+                }
             }
             (0, _)
                 if dynamic

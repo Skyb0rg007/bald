@@ -3244,14 +3244,32 @@ helper:
                 names = self.function_names(out)
                 self.assertEqual(sorted([names[0], names[1]]), ['baz', 'foo'], (linker, inputs))
 
-    def test_pic_ignore_all_imports_undefined_functions(self):
-        # A loader may still supply an ignored function, so PIC links import
-        # it rather than linking a trap.
+    def test_pic_ignore_all_traps_without_an_import_policy(self):
+        # Pinned wasm-ld 23 retains the PIC function import but binds ignored
+        # calls to a trap. An explicit import policy calls the loader's function.
         a = self.obj('pic_ignore_all', 'extern int callback(int); int result(void) { return callback(21); }', '-fPIC')
+        address = self.obj('pic_ignore_all_address',
+                           'extern int callback(int); long result(void) { return (long)callback; }', '-fPIC')
+        policies = [(['--unresolved-symbols=ignore-all'], False),
+                    (['--unresolved-symbols=ignore-all', '--import-undefined'], True),
+                    (['--unresolved-symbols=import-dynamic'], True)]
+        expression = '''[a,b].map(e => {
+            try { return e.result(); }
+            catch (error) { return error instanceof WebAssembly.RuntimeError ? 'trap' : error.message; }
+        })'''
         for mode in ['--shared', '--pie']:
             for linker in (BINARY, LLD):
-                out = self.link([a], mode, '--export=result', '--unresolved-symbols=ignore-all', linker=linker)
-                self.assertIn('env.callback', self.function_imports(out), (mode, linker))
+                for policy, calls_host in policies:
+                    with self.subTest(mode=mode, linker=linker, policy=policy):
+                        out = self.link([a], mode, '--export=result', *policy, linker=linker)
+                        self.assertEqual(self.function_imports(out), ['env.callback'])
+                        self.assertEqual(self.shared_execute(out, expression), [42, 42] if calls_host else ['trap', 'trap'])
+                # Address-only references use GOT.func rather than retaining
+                # an unused function import for the trapping call target.
+                out = self.link([address], mode, '--export=result',
+                                '--unresolved-symbols=ignore-all', linker=linker)
+                self.assertEqual(self.function_imports(out), [])
+                self.assertEqual(self.shared_execute(out, '[a.result(),b.result()]'), [1, 1])
 
     def test_export_attribute(self):
         a = self.obj('a', '__attribute__((export_name("answer"))) int result(void) { return 42; }')
