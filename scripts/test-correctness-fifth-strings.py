@@ -157,6 +157,21 @@ int $0x80
                 obj=self.object(wide);self.mutate(obj,bad,global_name=True)
                 archive=self.root/'summary.a';archive.unlink(missing_ok=True)
                 self.run_tool(['ar','rcS',archive,obj])
+                # Missing and empty indexes have earlier GNU diagnostic/skip
+                # paths. Give summary probing a valid index entry pointing at
+                # this member; the index's own name is independent of the
+                # member's deliberately empty symbol string table.
+                contents=archive.read_bytes()
+                self.assertEqual(contents[:8],b'!<arch>\n')
+                name=b'following\0'
+                size=8+len(name)
+                member=8+60+size+(size&1)
+                body=struct.pack('>II',1,member)+name
+                index=(b'/'.ljust(16)+b'0'.ljust(12)+b'0'.ljust(6)+
+                       b'0'.ljust(6)+b'0'.ljust(8)+str(size).encode().ljust(10)+b'`\n'+
+                       body+(b'\n' if size&1 else b''))
+                archive.write_bytes(contents[:8]+index+contents[8:])
+                self.assertEqual(archive.read_bytes()[member:member+60],contents[8:68])
                 for binary in [self.root/'ld',self.root/'ld.lld']:
                     r=self.run_tool([binary,'--no-fork','-r','--start-group',archive,'--end-group','-o',self.root/'partial'],False)
                     self.assertNotEqual(r.returncode,0,r.stderr.decode(errors='replace'))
