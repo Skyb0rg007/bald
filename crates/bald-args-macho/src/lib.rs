@@ -629,10 +629,28 @@ impl MachoArgs {
 }
 
 fn sdk_from_root(root: &std::path::Path) -> Option<u32> {
-    let name = root.file_name()?.to_str()?;
-    let end = name.rfind(|c: char| c.is_ascii_digit())? + 1;
-    let start = name[..end].rfind(|c: char| !c.is_ascii_digit() && c != '.').map_or(0, |at| at + 1);
-    let mut parts = name[start..end].split('.');
+    let name = root.file_name()?.to_str()?.strip_suffix(".sdk")?;
+    let name = name.strip_suffix(".Internal").unwrap_or(name);
+    let version = [
+        "MacOSX",
+        "iPhoneOS",
+        "iPhoneSimulator",
+        "AppleTVOS",
+        "AppleTVSimulator",
+        "WatchOS",
+        "WatchSimulator",
+        "XROS",
+        "XRSimulator",
+        "DriverKit",
+        "BridgeOS",
+        "bridgeOS",
+    ]
+    .iter()
+    .find_map(|platform| name.strip_prefix(platform))?;
+    if !version.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.') {
+        return None;
+    }
+    let mut parts = version.split('.');
     let major = parts.next()?.parse::<u32>().ok().filter(|&n| n <= 0xffff)?;
     let minor = parts.next().unwrap_or("0").parse::<u32>().ok().filter(|&n| n <= 0xff)?;
     let patch = parts.next().unwrap_or("0").parse::<u32>().ok().filter(|&n| n <= 0xff)?;
