@@ -237,3 +237,48 @@ fn shared_image() -> Vec<u8> {
     image[text..].copy_from_slice(&[0xc3, 0xc3]);
     image
 }
+
+#[test]
+fn original_dynamic_common_binding_cannot_restore_a_late_local_import() {
+    for visibility in [0, 1, 2, 3] {
+        for provider_at in [1, 3] {
+            let storage = LinkStorage::new();
+            let image = shared_image();
+            let dso = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, false).unwrap();
+            let mut resolution = resolution(&storage);
+            let id = intern_extra(&mut resolution.shards, &mut resolution.globals, storage.name_hash().keys(), b"f3");
+            let global = &mut resolution.globals[id.index()];
+            global.def = Definition::Common { size: 4, align: 4 };
+            global.rank = bald_resolve_types::RANK_COMMON;
+            // Archive exclusion can constrain the merged symbol after codegen,
+            // without changing any original object's visibility declaration.
+            global.visibility = visibility;
+            resolution.has_common = true;
+            let bindings = [bald_lto_abi::CommonBinding {
+                name: b"f3".to_vec(),
+                provider: bald_lto_abi::CommonProvider::Dynamic { library: "provider.so".into() },
+            }];
+            bald_resolve_dso_commons::bind(
+                &mut resolution,
+                &[dso],
+                &[],
+                &bald_resolve_dso_commons::CommonInputs {
+                    common_bindings: &bindings,
+                    file_positions: &[],
+                    dso_positions: &[provider_at],
+                    discarded: &[],
+                },
+                false,
+            )
+            .unwrap();
+            if visibility == 0 {
+                assert!(matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. }));
+            } else {
+                assert!(
+                    matches!(resolution.globals[id.index()].def, Definition::Common { size: 4, align: 4 }),
+                    "visibility={visibility} provider_at={provider_at}"
+                );
+            }
+        }
+    }
+}

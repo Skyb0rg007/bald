@@ -362,7 +362,7 @@ pub fn bind(
                 preferred_weak.map_or(state, Binding::Weak)
             }
             Some(CommonProvider::Dynamic { .. }) => {
-                if let Some(provider) = preferred_dso {
+                if let Some(provider) = preferred_dso.filter(|_| !local) {
                     // LTO may move COMMON before its original weak provider.
                     // Preserve that provenance for direct COPY accesses, while
                     // PIC/GOT references retain the program's COMMON storage.
