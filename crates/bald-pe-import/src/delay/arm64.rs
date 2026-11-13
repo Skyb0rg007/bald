@@ -30,3 +30,6 @@ pub(super) fn thunk(bytes: &mut [u8], at: usize, rva: u64, slot: u64, resolver: 
     bytes[at + 8..at + 12].copy_from_slice(&branch.to_le_bytes());
     Ok(())
 }
+
+// LLVM SEH encoding for the unchanged 116-byte resolver: FP/LR frame224, epilogue instruction27.
+pub(super) const UNWIND: &[u8] = b"\x1d\x00\x40\x10\x1b\x00\xc0\x00\xe1\x9b\xe4\x9b\xe3\xe4\xe3\xe3";

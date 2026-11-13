@@ -66,16 +66,36 @@ fn borrowed_groups_preserve_normal_mixed_and_delayed_plans_and_bytes() {
                 assert_eq!(p.load_thunks, q.load_thunks.clone().into_iter().map(|(k, v)| (k.into(), v)).collect());
                 assert_eq!(p.dlls.len(), q.dlls.len());
                 assert_eq!(p.code_symbols(), q.code_symbols());
-                assert_eq!(p.unwind_size(), q.unwind_size());
+                if arm64 {
+                    assert_eq!((p.unwind_size(), q.unwind_size()), (16, 0));
+                } else {
+                    assert_eq!(p.unwind_size(), q.unwind_size());
+                }
                 let (a, b) = (p.code_chunks(), q.code_chunks());
-                assert_eq!((a.text, a.pdata), (b.text, b.pdata));
+                assert_eq!(a.text, b.text);
+                if arm64 {
+                    assert!(b.pdata.is_empty());
+                    assert_eq!(a.pdata, (0..p.dlls.len()).map(|i| (i as u64 * 8, 8)).collect::<Vec<_>>());
+                } else {
+                    assert_eq!(a.pdata, b.pdata);
+                }
                 let a = delay::write(&p, (0x1000, 0x100000), 0x200000, 0x300000, 0x10000000, 0x400000).unwrap();
                 let b =
                     reference::delay::write(&q, (0x1000, 0x100000), 0x200000, 0x300000, 0x10000000, 0x400000).unwrap();
                 assert_eq!(
-                    (a.data, a.writable, a.text, a.pdata, a.xdata, a.base_relocations),
-                    (b.data, b.writable, b.text, b.pdata, b.xdata, b.base_relocations)
+                    (a.data, a.writable, a.text, a.base_relocations),
+                    (b.data, b.writable, b.text, b.base_relocations)
                 );
+                // ARM64's newly supplied unwind data is decoded against its
+                // actual frame and epilogue in arm64_unwind.rs. Keep the old
+                // oracle for every unchanged byte and the other ABIs.
+                if arm64 {
+                    assert!(b.pdata.is_empty() && b.xdata.is_empty());
+                    assert_eq!(a.pdata.len(), p.dlls.len() * 8);
+                    assert_eq!(a.xdata.len(), 16);
+                } else {
+                    assert_eq!((a.pdata, a.xdata), (b.pdata, b.xdata));
+                }
             }
         }
     }

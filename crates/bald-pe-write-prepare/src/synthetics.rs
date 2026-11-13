@@ -101,7 +101,7 @@ pub(super) fn plan(
             imports.delay.text_size,
         );
         // x86 has no table-based unwinding: its resolvers need no records.
-        let ((pdata, pdata_off), (xdata, xdata_off)) = if imports.delay.i386 || imports.delay.arm64 {
+        let ((pdata, pdata_off), (xdata, xdata_off)) = if imports.delay.i386 {
             ((data, 0), (data, 0))
         } else {
             (
@@ -110,9 +110,15 @@ pub(super) fn plan(
                     b".pdata",
                     IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
                     4,
-                    imports.delay.dlls.len() as u64 * 12,
+                    imports.delay.dlls.len() as u64 * if imports.delay.arm64 { 8 } else { 12 },
                 ),
-                reserve(sections, b".xdata", IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ, 4, 8),
+                reserve(
+                    sections,
+                    b".xdata",
+                    IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ,
+                    4,
+                    imports.delay.unwind_size(),
+                ),
             )
         };
         Some(crate::DelayLayout { data, writable, writable_off, text, text_off, pdata, pdata_off, xdata, xdata_off })

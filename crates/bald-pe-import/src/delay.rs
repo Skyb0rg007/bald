@@ -34,7 +34,6 @@ struct Import {
 pub fn plan(needed: &[Needed], arm64: bool, i386: bool) -> Result<Plan> {
     plan_with_guard(needed, arm64, i386, false)
 }
-
 /// CFG call targets, including synthetic load thunks, occupy 16-byte slots.
 pub fn plan_with_guard(needed: &[Needed], arm64: bool, i386: bool, guard_cf: bool) -> Result<Plan> {
     let word = if i386 { 4 } else { 8 };
@@ -114,7 +113,6 @@ pub fn plan_with_guard(needed: &[Needed], arm64: bool, i386: bool, guard_cf: boo
     );
     Ok(Plan { arm64, i386, size, writable_size, directory_size, text_size, slots, load_thunks, dlls })
 }
-
 /// Resolver, load-thunk and unwind-record chunks, as (offset, size).
 /// Shared unwind information occupies [`Plan::unwind_size`] bytes.
 pub struct CodeChunks {
@@ -141,13 +139,12 @@ impl Plan {
             for import in &dll.imports {
                 chunks.text.push((import.thunk, thunk));
             }
-            if !self.i386 && !self.arm64 {
+            if !self.i386 {
                 chunks.pdata.push((i as u64 * record, record));
             }
         }
         chunks
     }
-
     /// lld-link's `__tailMerge_<dll>` and `__imp___load_<name>` code symbols.
     pub fn code_symbols(&self) -> Vec<(String, u64)> {
         let mut out = Vec::new();
@@ -159,12 +156,13 @@ impl Plan {
         }
         out
     }
-
     pub fn unwind_size(&self) -> u64 {
-        if self.i386 || self.arm64 { 0 } else { 8 }
+        if self.i386 {
+            return 0;
+        }
+        if self.arm64 { 16 } else { 8 }
     }
 }
-
 /// RVA-dependent data/code plus the base relocation sites for initialized IAT pointers.
 pub struct Output {
     pub data: Vec<u8>,
@@ -174,7 +172,6 @@ pub struct Output {
     pub xdata: Vec<u8>,
     pub base_relocations: Vec<(u64, u16)>,
 }
-
 pub fn write(
     plan: &Plan,
     (data_rva, writable_rva): (u64, u64),
@@ -231,13 +228,11 @@ pub fn write(
             rel32(&mut text, start + desc_patch, text_rva, data_rva + dll.descriptor)?;
             rel32(&mut text, start + helper_patch, text_rva, helper_rva)?;
         }
-        if !plan.i386 && !plan.arm64 {
+        if !plan.i386 {
             pdata.extend_from_slice(&u32::try_from(text_rva + dll.resolver)?.to_le_bytes());
-        }
-        if !plan.arm64 && !plan.i386 {
-            pdata.extend_from_slice(&u32::try_from(text_rva + dll.resolver + resolver.len() as u64)?.to_le_bytes());
-        }
-        if !plan.i386 && !plan.arm64 {
+            if !plan.arm64 {
+                pdata.extend_from_slice(&u32::try_from(text_rva + dll.resolver + resolver.len() as u64)?.to_le_bytes());
+            }
             pdata.extend_from_slice(&u32::try_from(xdata_rva)?.to_le_bytes());
         }
         for (i, import) in dll.imports.iter().enumerate() {
@@ -273,7 +268,11 @@ pub fn write(
             }
         }
     }
-    let xdata = if plan.arm64 || plan.i386 { Vec::new() } else { vec![1, 0x18, 1, 0, 0x18, 0xc2, 0, 0] };
+    let xdata = match (plan.i386, plan.arm64) {
+        (true, _) => Vec::new(),
+        (false, true) => arm64::UNWIND.to_vec(),
+        (false, false) => vec![1, 0x18, 1, 0, 0x18, 0xc2, 0, 0],
+    };
     Ok(Output { data, writable, text, pdata, xdata, base_relocations })
 }
 fn put32(bytes: &mut [u8], at: usize, value: u64) -> Result<()> {
@@ -301,7 +300,6 @@ fn resolver_code() -> (Vec<u8>, usize, usize) {
         59,
     )
 }
-
 /// lld-link's x86 `__tailMerge_<dll>`: keep the fastcall registers across
 /// `___delayLoadHelper2@8(descriptor, slot)` and jump to what it bound.
 fn tail_merge_x86() -> (Vec<u8>, usize, usize) {

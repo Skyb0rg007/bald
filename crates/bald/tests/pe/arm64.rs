@@ -850,21 +850,20 @@ int entry(void){
 }
 "#);
     let image = t.path("arm-delay.exe");
-    run(Command::new(bald_executable())
-        .args([
-            "--no-fork",
-            "/ENTRY:entry",
-            "/SUBSYSTEM:CONSOLE",
-            "--section-alignment=16384",
-            "/DELAYLOAD:delay-provider.dll",
-            "/OPT:REF,ICF",
-        ])
-        .arg(format!("/OUT:{}", image.display()))
+    run(bald_msvc("entry", &image)
+        .args(["--section-alignment=16384", "/DELAYLOAD:delay-provider.dll", "/OPT:REF,ICF"])
         .args([&object, &library]));
     let dump = readobj(&["--coff-imports", "--unwind", "--coff-basereloc"], &image);
-    for expected in
-        ["DelayImport {", "delay-provider.dll", "FunctionLength: 120", "str x30, [sp, #72]", "sub sp, #208", "DIR64"]
-    {
+    for expected in [
+        "DelayImport {",
+        "delay-provider.dll",
+        "FunctionLength: 116",
+        "mov fp, sp",
+        "stp x29, x30, [sp, #-224]!",
+        "ldp x29, x30, [sp], #224",
+        "StartOffset: 27",
+        "DIR64",
+    ] {
         assert!(dump.contains(expected), "missing {expected}: {dump}");
     }
     assert_eq!(pe_data_directory(&image, 13).1, 64);
