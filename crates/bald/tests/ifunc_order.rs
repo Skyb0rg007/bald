@@ -62,24 +62,79 @@ fn ifunc_binding_aliases_and_slot_order() {
             "uses",
             "extern int alias(void),alias2(void); void *a(void){return alias;} void *b(void){return alias2;}",
         );
-        let exe = dir.path().join("alias.so");
-        output(
-            Command::new(bald_executable())
-                .args(["--no-fork", "-shared", "-Bsymbolic", "-o"])
-                .arg(&exe)
-                .arg(&obj)
-                .arg(uses)
-                .arg(script),
-        );
-        let syms = output(Command::new("readelf").args(["-sW"]).arg(&exe));
-        let resolver =
-            syms.lines().find(|l| l.contains("IFUNC") && l.ends_with(" g")).unwrap().split_whitespace().nth(1).unwrap();
-        for name in ["alias", "alias2"] {
-            let alias = syms.lines().find(|l| l.contains("IFUNC") && l.ends_with(&format!(" {name}"))).unwrap();
-            assert_eq!(alias.split_whitespace().nth(1).unwrap(), resolver, "{syms}");
+        for lld in [false, true] {
+            let exe = dir.path().join("alias.so");
+            output(
+                Command::new(bald_executable())
+                    .arg(if lld { "--personality=lld" } else { "--personality=gnu" })
+                    .args(["--no-fork", "-shared", "-Bsymbolic", "-o"])
+                    .arg(&exe)
+                    .arg(&obj)
+                    .arg(&uses)
+                    .arg(&script),
+            );
+            let syms = output(Command::new("readelf").args(["-sW"]).arg(&exe));
+            let resolver = syms
+                .lines()
+                .find(|l| l.contains("IFUNC") && l.ends_with(" g"))
+                .unwrap()
+                .split_whitespace()
+                .nth(1)
+                .unwrap();
+            for name in ["alias", "alias2"] {
+                let alias = syms.lines().find(|l| l.contains("IFUNC") && l.ends_with(&format!(" {name}"))).unwrap();
+                assert_eq!(alias.split_whitespace().nth(1).unwrap(), resolver, "{syms}");
+            }
+            let relocs = output(Command::new("readelf").args(["-rW"]).arg(&exe));
+            // Both aliases may share one canonical GOT slot. Decode their getters
+            // and require every slot they use to be bound to g's actual resolver.
+            // GNU RISC-V duplicates these slots; LLD also allocates local f/g slots.
+            // GNU 2.44 AArch64 aborts in BFD for this alias-script fixture.
+            for name in ["a", "b"] {
+                let row = syms.lines().find(|line| line.ends_with(&format!(" {name}"))).unwrap();
+                let fields: Vec<_> = row.split_whitespace().collect();
+                let address = u64::from_str_radix(fields[1], 16).unwrap();
+                let size = fields[2].parse().unwrap();
+                let code = bald_test_support_base::elf_tools::read_at_va(&exe, address, size);
+                let mut slots = Vec::new();
+                for offset in (0..code.len().saturating_sub(7)).step_by(if target.starts_with("riscv") { 2 } else { 4 })
+                {
+                    let hi = u32::from_le_bytes(code[offset..offset + 4].try_into().unwrap());
+                    let lo = u32::from_le_bytes(code[offset + 4..offset + 8].try_into().unwrap());
+                    let pc = address + offset as u64;
+                    if target.starts_with("riscv")
+                        && hi & 0x7f == 0x17
+                        && lo & 0x707f == 0x3003
+                        && (lo >> 7) & 31 == 10
+                        && (lo >> 15) & 31 == (hi >> 7) & 31
+                    {
+                        let page = i64::from((hi & 0xfffff000) as i32);
+                        let displacement = i64::from((lo as i32) >> 20);
+                        slots.push(pc.wrapping_add_signed(page + displacement));
+                    } else if target.starts_with("aarch64")
+                        && hi & 0x9f000000 == 0x90000000
+                        && lo & 0xffc0001f == 0xf9400000
+                        && (lo >> 5) & 31 == hi & 31
+                    {
+                        let immediate = ((hi >> 29) & 3) | (((hi >> 5) & 0x7ffff) << 2);
+                        let page = i64::from(((immediate << 11) as i32) >> 11) << 12;
+                        slots.push((pc & !4095).wrapping_add_signed(page) + u64::from((lo >> 10) & 0xfff) * 8);
+                    }
+                }
+                assert_eq!(slots.len(), 1, "{target}: {name} getter has no unique GOT load: {code:x?}");
+                let slot = slots[0];
+                assert!(
+                    relocs.lines().any(|line| {
+                        let fields: Vec<_> = line.split_whitespace().collect();
+                        fields.len() >= 4
+                            && fields[2].contains("IRELATIVE")
+                            && u64::from_str_radix(fields[0], 16) == Ok(slot)
+                            && u64::from_str_radix(fields[3], 16) == u64::from_str_radix(resolver, 16)
+                    }),
+                    "{target}: {name} slot {slot:x} does not resolve g: {relocs}"
+                );
+            }
         }
-        let relocs = output(Command::new("readelf").args(["-rW"]).arg(&exe));
-        assert!(relocs.lines().filter(|l| l.contains("IRELATIVE")).count() >= 2, "{target}: {relocs}");
     }
 }
 
@@ -175,6 +230,45 @@ fn aarch64_nonalloc_import_values_follow_output_kind() {
     }
 }
 
+// Compare symbol and relocation meaning without requiring cosmetic table/slot
+// permutations to match LLD (docs/output-order-policy.md, requirement 4).
+fn dynamic_symbol_records(image: &Path) -> Vec<String> {
+    let text = output(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(image));
+    let mut records: Vec<_> = text
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            (fields.len() == 8 && matches!(fields[4], "GLOBAL" | "WEAK")).then(|| {
+                format!(
+                    "{} {} {} {} {} {}",
+                    fields[7],
+                    fields[3],
+                    fields[4],
+                    fields[5],
+                    if fields[6] == "UND" { "UND" } else { "DEF" },
+                    fields[2]
+                )
+            })
+        })
+        .collect();
+    records.sort();
+    records
+}
+
+fn dynamic_relocation_records(image: &Path) -> Vec<String> {
+    let text = output(Command::new("readelf").args(["-rW"]).arg(image));
+    let mut records: Vec<_> = text
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            (fields.len() >= 7 && fields[2].starts_with("R_"))
+                .then(|| format!("{} {}", fields[2], fields[4..].join(" ")))
+        })
+        .collect();
+    records.sort();
+    records
+}
+
 #[test]
 fn lld_raw_symbol_insertion_order() {
     let dir = tempfile::tempdir().unwrap();
@@ -185,9 +279,57 @@ fn lld_raw_symbol_insertion_order() {
         let b = object(dir.path(), target, "b", "int b1=3,b2=4;");
         for hash in ["sysv", "gnu", "both"] {
             for extra in [None, Some("--wrap=b2"), Some("-u"), Some("--trace-symbol=b1")] {
-                let exe = dir.path().join("order.so");
-                let mut cmd = Command::new(&linker);
-                cmd.args(["--no-fork", "-shared", "-o"]).arg(&exe).arg(format!("--hash-style={hash}"));
+                let mut expected = None;
+                let mut bytes = None;
+                for threads in [None, Some(1), Some(4)] {
+                    let exe = dir.path().join("order.so");
+                    let mut cmd = Command::new(&linker);
+                    cmd.args(["--no-fork", "-shared", "-o"]).arg(&exe).arg(format!("--hash-style={hash}"));
+                    if let Some(threads) = threads {
+                        cmd.arg(format!("--threads={threads}"));
+                    }
+                    if let Some(arg) = extra {
+                        cmd.arg(arg);
+                        if arg == "-u" {
+                            cmd.arg("b1");
+                        }
+                    }
+                    output(cmd.arg(&a).arg(&b));
+                    let records = (dynamic_symbol_records(&exe), dynamic_relocation_records(&exe));
+                    if let Some(expected) = &expected {
+                        assert_eq!(&records, expected);
+                    } else {
+                        expected = Some(records);
+                    }
+                    let current = std::fs::read(&exe).unwrap();
+                    if let Some(bytes) = &bytes {
+                        assert_eq!(&current, bytes, "{target}: {hash}, {extra:?}, {threads:?}");
+                    } else {
+                        bytes = Some(current);
+                    }
+                    // Ordinary SysV tables follow input appearance, independent
+                    // of -u/trace options. GNU hash may permute bucket members.
+                    if hash == "sysv" {
+                        let syms = output(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(&exe));
+                        let names: Vec<_> = syms
+                            .lines()
+                            .filter(|line| line.contains("GLOBAL"))
+                            .filter_map(|line| line.split_whitespace().last())
+                            .collect();
+                        assert_eq!(
+                            names,
+                            if extra == Some("--wrap=b2") {
+                                vec!["a1", "a2", "ref", "__wrap_b2", "b1", "b2"]
+                            } else {
+                                vec!["a1", "a2", "ref", "b2", "b1"]
+                            },
+                            "{syms}"
+                        );
+                    }
+                }
+                let reference = dir.path().join("reference.so");
+                let mut cmd = bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld);
+                cmd.args(["-shared", "-o"]).arg(&reference).arg(format!("--hash-style={hash}"));
                 if let Some(arg) = extra {
                     cmd.arg(arg);
                     if arg == "-u" {
@@ -195,17 +337,11 @@ fn lld_raw_symbol_insertion_order() {
                     }
                 }
                 output(cmd.arg(&a).arg(&b));
-                let syms = output(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(&exe));
-                let names: Vec<_> =
-                    syms.lines().filter(|s| s.contains("GLOBAL")).filter_map(|s| s.split_whitespace().last()).collect();
-                let pos = |n| names.iter().position(|s| *s == n).unwrap();
-                if hash == "sysv" {
-                    if matches!(extra, Some("-u" | "--trace-symbol=b1")) {
-                        assert!(pos("b1") < pos("a1"), "{syms}");
-                    } else {
-                        assert!(pos("b2") < pos("b1"), "{syms}");
-                    }
-                }
+                assert_eq!(
+                    expected.unwrap(),
+                    (dynamic_symbol_records(&reference), dynamic_relocation_records(&reference)),
+                    "{target}: {hash}, {extra:?}"
+                );
             }
         }
         let g = object(
@@ -381,30 +517,60 @@ fn lld_selected_archive_members_insert_undefined_names_at_load_time() {
         let _ = std::fs::remove_file(&archive);
         output(Command::new("ar").arg("rcs").arg(&archive).args([&first, &second]));
         for backward in [false, true] {
-            let mut tables = Vec::new();
-            for reference in [true, false] {
-                let image = dir.path().join(if reference { "reference.so" } else { "candidate.so" });
-                let mut cmd = if reference { reference_lld(Flavor::LdLld) } else { Command::new(&linker) };
-                if !reference {
-                    cmd.arg("--no-fork");
+            let mut reference_records = None;
+            let mut candidate_bytes = None;
+            for threads in [None, Some(1), Some(4)] {
+                for reference in [true, false] {
+                    if reference && threads.is_some() {
+                        continue;
+                    }
+                    let image = dir.path().join(if reference { "reference.so" } else { "candidate.so" });
+                    let mut cmd = if reference { reference_lld(Flavor::LdLld) } else { Command::new(&linker) };
+                    if !reference {
+                        cmd.arg("--no-fork");
+                    }
+                    if let Some(threads) = threads {
+                        cmd.arg(format!("--threads={threads}"));
+                    }
+                    cmd.args(["-shared", "--hash-style=sysv", "-o"]).arg(&image);
+                    if backward {
+                        cmd.arg(&archive).arg(&root);
+                    } else {
+                        cmd.arg(&root).arg(&archive);
+                    }
+                    output(cmd.arg(&library));
+                    let records = (dynamic_symbol_records(&image), dynamic_relocation_records(&image));
+                    if reference {
+                        reference_records = Some(records);
+                    } else {
+                        // No IFUNC is defined here: selected-member insertion
+                        // order is cosmetic, but loaded definitions/imports and
+                        // all their types/bindings/relocations must match LLD.
+                        assert_eq!(Some(&records), reference_records.as_ref(), "{target}, backward={backward}");
+                        let bytes = std::fs::read(&image).unwrap();
+                        if let Some(expected) = &candidate_bytes {
+                            assert_eq!(&bytes, expected, "{target}: {threads:?}");
+                        } else {
+                            candidate_bytes = Some(bytes);
+                        }
+                        if target == "x86_64-linux-gnu" {
+                            let main = dir.path().join("main.c");
+                            let exe = dir.path().join("run");
+                            std::fs::write(&main, "int api(void); int main(void){return api();}\n").unwrap();
+                            output(
+                                Command::new("clang")
+                                    .arg(&main)
+                                    .arg(&image)
+                                    .arg(&library)
+                                    .arg(format!("-Wl,-rpath,{}", dir.path().display()))
+                                    .arg("-o")
+                                    .arg(&exe),
+                            );
+                            assert_eq!(Command::new(exe).status().unwrap().code(), Some(3));
+                        }
+                    }
                 }
-                cmd.args(["-shared", "--hash-style=sysv", "-o"]).arg(&image);
-                if backward {
-                    cmd.arg(&archive).arg(&root);
-                } else {
-                    cmd.arg(&root).arg(&archive);
-                }
-                output(cmd.arg(&library));
-                let symbols = output(Command::new("readelf").args(["--dyn-syms", "-W"]).arg(&image));
-                tables.push(
-                    symbols
-                        .lines()
-                        .filter(|line| line.contains("GLOBAL"))
-                        .map(|line| line.split_whitespace().last().unwrap().to_owned())
-                        .collect::<Vec<_>>(),
-                );
             }
-            assert_eq!(tables[1], tables[0], "{target}, backward={backward}");
         }
     }
 }
