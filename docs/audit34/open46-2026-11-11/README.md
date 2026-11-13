@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # Original 46 findings repaired
 
 All **46 previously confirmed findings** are fixed and verified at production source `038c3387f4e29f6426dde86b73facda174e71b7c`, against fixed pre-repair main `7aa9e89c49496ae2734298d1cfd0f4a5392d2de1`. Eleven specialist agents contributed. The initial documentation commits preserve those qualified production inputs. The [pushed-main qualification](integration-96ad-2026-11-11/README.md) records the subsequent upstream integration and its full verification.

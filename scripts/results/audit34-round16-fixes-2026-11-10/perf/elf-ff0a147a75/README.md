@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../../docs/audit34/ARTIFACTS.md).
+
 # Native ELF refresh through ff0a147a75
 
 Compared exact task-start main `561bf7433f` with the final production snapshot

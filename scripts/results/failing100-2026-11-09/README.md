@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../docs/audit34/ARTIFACTS.md).
+
 # One hundred genuinely failing regressions
 
 **Result: 100 failed before, 100 passed after, zero skipped.** The final optimized production source is `8883f999a00d28edc28cbcb381f93c4f497690ef`; 14 current-source expanded/GC/ICF controls also pass. See [checks.json](checks.json) for compilation, Clippy, formatting, unit tests, and repository guards.

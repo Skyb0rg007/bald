@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # Round 15 optimized ELF performance check
 
 Compared exact pre-task main `3dee9e1b84` with the source through

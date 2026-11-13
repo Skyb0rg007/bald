@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # Empty-section address and AArch64 GOT verification
 
 Both new `audit35_a64` regressions reproduce on exact optimized main

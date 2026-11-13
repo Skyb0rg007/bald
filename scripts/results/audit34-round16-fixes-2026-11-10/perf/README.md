@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 Latest native ELF refresh: [ff0a147a75 results](elf-ff0a147a75/README.md)
 includes the final `ce2cf9746d` fixes and preplanned independent-copy checks.
 The report below retains the historical `5e34fdb011` evidence, including the

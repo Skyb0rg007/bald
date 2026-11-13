@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # Open53 repairs and validation
 
 All 53 findings were addressed: **52 new repairs and one verified existing repair**. See the [finding report](findings.md). The final code was qualified at `98aa38cbfe4a5916b5568a486074cf1ef743904f` using the immutable optimized executable SHA256 `30441108043ff4948790ef48de32f2eec7fbcc4a05ce2fbcf866f92eb771d707`. All [54 primary regression methods](optimized-candidate-primary-results.json) pass without skips.

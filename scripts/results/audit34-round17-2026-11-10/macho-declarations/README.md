@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # Mach-O dead import declaration policy
 
 The frozen pre-repair `/dev/shm/round17-cohort-candidate` reproduces six cached

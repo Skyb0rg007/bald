@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../ARTIFACTS.md).
+
 The original Audit44 COFF selectany test asserted that pinned LLD23 always returns101. An independent matrix with genuine LLVM18/19 compilers, full/ThinLTO and both input orders instead observed101for native-first and102for bitcode-first in all eight reference cases. The original native-first product rejection had masked the false reference assertion on the later branch.
 
 The authorized correction changes exactly that reference expected-value expression and its reference-only diagnostic. The `assert_eq!(actual, reference, ...)` product assertion, all other assertions, input sources, flags, loops, methods and205/28/177counts remain unchanged. `declaration.json` and both complete source files record exact hashes and the one-statement diff. All59original source hashes and original private harnesses remain recorded separately;58current suite files are byte-identical, one has this correction.

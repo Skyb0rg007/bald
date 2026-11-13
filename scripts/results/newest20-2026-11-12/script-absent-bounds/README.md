@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # GNU absent-marker pipeline diagnosis
 
 The canonical `-T` INSERT script is parsed with `default_precedes=false`,

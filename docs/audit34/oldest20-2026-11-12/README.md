@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # Oldest 20 open audit findings — 2026-11-12
 
 Fetched main: `0e4fb7783f1aa23ed6c04cba4d1b7b683e836047`. All 20 selected canonical regressions failed against that revision with the required tools available. Selection follows finding introduction time, then source order within each commit. The PE `.idata` finding uses the date its expected behavior was revised.

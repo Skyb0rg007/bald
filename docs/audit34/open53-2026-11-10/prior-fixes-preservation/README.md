@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # Prior-fix preservation
 
 The frozen packet contains 217 methods across 25 historical suites. Every harness matches its original `15e53a1287db8943203a0333402ac1974db674c8` build receipt; copies execute against the binary named by each new receipt. These methods preserve prior repairs and do not add findings to the 53-finding scope or independently support a performance claim.

@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # Protected GNU IFUNC resolver identity
 
 The baseline has wrong protected-library addresses under full symbolic, function-only symbolic and unlisted dynamic-list binding on PPC32/SPARC64. `baseline/results.json` retains 90 metadata/control cases and 20 SPARC runtime cases plus 20 preloads. Actual GNU 2.44 is authoritative; LLD23 SPARC rejects IFUNC R_SPARC_64 in this fixture, recorded as an explicit reference-backend refusal. PPC32 is checked structurally; SPARC64 uses the installed private loader and QEMU.

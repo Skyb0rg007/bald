@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../docs/audit34/ARTIFACTS.md).
+
 # Ninety-nine selected failing regressions
 
 All 99 selected methods failed at `0d6ae9922b` and now pass at `24d4b4bc63`, with zero skips, process errors or timeouts. The previous 100 repaired regressions also pass. Ten agents worked on the repairs, in staggered groups within the concurrency limit. Source changes have been pushed to main.

@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # GNU partial-link GC preservation
 
 The entry calls `livefn`, whose return value becomes process exit status 42.

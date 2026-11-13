@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # 28 audited fixes
 
 The fixes were pushed at `3bce1f9ad5`. The [final concurrent-update check](latest-concurrent-update/README.md) covers all 28 selected regressions, ten affected checks, and four changed-cache performance controls on that revision. Full qualification results below retain their exact source scopes.

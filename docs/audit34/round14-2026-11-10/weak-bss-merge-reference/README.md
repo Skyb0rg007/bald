@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # GNU x86 INSERT data-bound reconciliation
 
 Upstream `140f72ec5a` places x86 `_edata` at the `.data1` statement, before an AFTER `.data1` fragment. The earlier DEFSCRIPTT regression also requires orphan `.sdata` to remain below `_edata`. Actual GNU ld 2.44 places x86 orphan `.sdata` after `.data` and before `.data1`, so retaining both rules requires physical ordering and statement-event identity to agree.

@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # Optimized ELF link-time check for AArch64 inputs
 
 Compared initial pulled main `bb60f0066a` with completed repair

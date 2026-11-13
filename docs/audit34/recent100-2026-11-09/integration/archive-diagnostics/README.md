@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../ARTIFACTS.md).
+
 # Supplemental archive diagnostics
 
 Both supplemental workloads passed on exact frozen source

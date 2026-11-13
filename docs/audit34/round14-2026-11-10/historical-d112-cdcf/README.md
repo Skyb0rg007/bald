@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # Round14 repair campaign preparation
 
 The campaign begins at main `80b81388053ac3400d449b1bb4c4852a826bd4fb`. This directory currently contains preparation only; it claims no repaired finding, accepted candidate, or performance counters.

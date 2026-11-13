@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # Qualified dynamic compatibility replay
 
 The exact `5995fb96fa85` debug binary passed the declared dynamic preservation checks. Its SHA-256 is `4fabb69ae02f95ff28b78c353601f698a09ac2b0832b190e3abf4ffe93568ee4`.

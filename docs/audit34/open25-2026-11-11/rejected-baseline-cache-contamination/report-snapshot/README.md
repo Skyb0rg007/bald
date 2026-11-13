@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../ARTIFACTS.md).
+
 # Original 25 findings: fixed baseline and preparation
 
 This new task fixes exactly the 25 confirmed findings selected at

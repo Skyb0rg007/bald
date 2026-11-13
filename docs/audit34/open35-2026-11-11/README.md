@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # Original 35 audit findings — completed
 
 All **35 selected findings** pass, together with **77 preservation methods**, in

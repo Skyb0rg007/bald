@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # GNU ARM TLS binding proof
 
 TLSRULES01 is verified through both general-dynamic and initial-exec library accesses. Each model runs five symbol bindings/visibilities (default, weak, protected, hidden and file-local) against six policies (plain, unlisted dynamic list, explicitly listed TLS, dynamic-list-data, Bsymbolic-functions and full Bsymbolic). A freestanding executable defines the same TLS name with value100; the library defines value6. Actual GNU2.44 and bald images run through the private ARM glibc loader under QEMU. Every library is checked structurally for symbolic TLS records, and every executable checks the observed TLS value by its exit status.

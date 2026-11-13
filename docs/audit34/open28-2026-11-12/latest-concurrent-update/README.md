@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # Concurrent update validation
 
 Published source `3bce1f9ad5c636b529370cf79634343757402292` builds and passes the original 28 selected regressions, ten directly affected target/method invocations, and four cache-path performance controls. Their maximum paired-median parent instruction increase is +0.280374%, below 1% each, with identical outputs and 24 verified positive traces.

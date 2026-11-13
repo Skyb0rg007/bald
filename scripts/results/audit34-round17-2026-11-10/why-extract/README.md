@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 The harness compares actual LLD 23.1.1 with the candidate binary recorded by
 SHA-256 in each log. It checks recursive attribution and completion order,
 independent roots, future members in one/two archives, and existing defsym,

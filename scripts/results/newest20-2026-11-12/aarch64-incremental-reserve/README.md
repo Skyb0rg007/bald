@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # Incremental AArch64 IFUNC reach preservation
 
 `verify.py LABEL BINARY FRESH_DIRECTORY` generates 1,024 distinct IFUNC resolver

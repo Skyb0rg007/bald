@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # GNURES native cases 01, 02 and 08
 
 All three exact regression methods pass with real GNU ld 2.44 references,

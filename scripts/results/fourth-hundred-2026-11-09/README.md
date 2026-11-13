@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../docs/audit34/ARTIFACTS.md).
+
 # Fourth hundred most recent audit findings
 
 `selection.json` freezes the requested 100 distinct findings at source commit

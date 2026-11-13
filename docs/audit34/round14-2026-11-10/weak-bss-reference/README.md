@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # Weak binding and BSS reference controls
 
 The GNU weak-policy probe linked 36 cases on nine targets using GNU ld 2.44. x86 and PowerPC accept both switch values; AArch64, ARM, SPARC64, RISC-V and LoongArch warn and ignore both values. The policy unit matrix also covers the other supported architectures, both personalities, all option states and both normalization entry points. This reference probe is not a candidate runtime claim.

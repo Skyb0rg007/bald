@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # Historical accepted candidate 3
 
 This is the complete accepted verification context for `51e6e0bdf5266c6bb1234af88fa24b0937ae5246`, preserved before a later integration changed the source and required a new qualification. It is historical evidence and does not qualify a later candidate or independently advancing main.

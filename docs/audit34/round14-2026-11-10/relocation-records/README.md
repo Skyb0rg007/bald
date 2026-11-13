@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # Retained relocation and ARM unwind references
 
 Before repairs, the current debug main binary links the merge fixture to the correct runtime bytes but produces five invalid retained relocation records. GNU ld 2.44 and LLD 23 produce five correct records and the same runtime output. `merge-baseline-reference.json` records all field/record equations.

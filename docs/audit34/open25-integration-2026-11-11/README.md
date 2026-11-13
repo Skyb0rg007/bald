@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # Original25 findings: final qualification
 
 All **25 selected findings** pass at 4b65180d3cb190e510a8232546bcac4f2759c16f. Thirteen agents contributed.

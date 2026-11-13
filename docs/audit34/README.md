@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](ARTIFACTS.md).
+
 # Audit 34 — summary
 
 The original inventory below and the REPORTS, SCRIPTLAYOUT, VERSIONS,

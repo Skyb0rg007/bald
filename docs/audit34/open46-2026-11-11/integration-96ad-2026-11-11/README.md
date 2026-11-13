@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # Pushed main qualification — 46 repairs
 
 The fixes are pushed to main at **`06c97906ed6a1e8153af8ac0056a4326b042c53d`**. All **46 originally selected findings** remain fixed after integrating upstream `96ad89bc87` and the later test-only commits through `e84037174c`. The task baseline remains **`7aa9e89c49496ae2734298d1cfd0f4a5392d2de1`**. The [initial qualification](../README.md) and its raw evidence are retained.

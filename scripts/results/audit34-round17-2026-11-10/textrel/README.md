@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # Text-relocation and load-bias-anchor verification
 
 The baseline is immutable `4864b8ef41`; the relevant relocation-recovery and

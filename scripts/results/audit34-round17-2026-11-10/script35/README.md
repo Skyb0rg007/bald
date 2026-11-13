@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 The harness compares actual GNU ld 2.44 runtime output and section sizes with
 frozen candidate binaries; no tools or cases are skipped. The baseline cohort
 has SHA-256 `784dfdf360daad9a79b4b12fdc2b98f2daee8d0993f53625f8213402de77bcbb`.

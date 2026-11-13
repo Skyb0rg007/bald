@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 The late merge b4c10080bc8994e2cc1dd1b536575b5b09e214b4 incorporates upstream ba0eaa9cb47ea84b49cee119b257f99c5b24b797. Its production delta from the fully qualified 28d snapshot is exactly Cargo.lock, crates/bald-elf-replace/Cargo.toml and crates/bald-elf-replace/src/tables.rs. The 49 non-lock production paths of the selected fixes remain unchanged.
 
 A fresh optimized CLI built at the fixed producer path passes 43 original exact methods: all 31 selected findings plus the original replacement-suite preservation methods. [functional43.json](functional43.json) records the actual executable and harness identities.

@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # PPC64 RELRO claim verification
 
 The fresh `bb60f0066a` executable and the preserved `4864b8ef41` baseline

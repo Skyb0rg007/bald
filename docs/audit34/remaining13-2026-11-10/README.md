@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # Remaining Round13 campaign
 
 This directory records the campaign beginning at main `02a73ac90b4502682123976b67d3f3ba7b7bc7cf`. The 13 selected Round13 findings are repaired in production commit `3c817515d04c3bc3cbe6ef58d5ae9d281d1daada`. Debug and optimized functional qualification and all 43 strict performance controls passed. The production fix commit is pushed to main.

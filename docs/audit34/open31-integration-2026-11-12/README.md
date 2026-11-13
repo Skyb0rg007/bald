@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 This report covers repairs for the 31 selected Audit42/43 findings, qualified at merged production source 28d38d8f293f5acab434b02239ec381c2983bab4 against the separate integration baseline 994a7c0c317fd0544a233468e21514c27c2b27c8.
 
 The fixes preserve GNU LTO COMMON, archive-claim order and as-needed library resolution; correct ELF versioned and hidden-symbol resolution; retain Mach-O weak IR and COFF optional-include definitions through LTO; handle WebAssembly section-bound exports correctly; and repair zero-size linker-script marker and orphan placement. [scope.json](scope.json) lists the exact 31 findings. Audit44/45 findings and other findings outside that selection are not claimed repaired.

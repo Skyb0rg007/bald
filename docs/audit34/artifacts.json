@@ -1,0 +1,8 @@
+{
+  "filename": "bald-before-artifact-cleanup.bundle",
+  "sha256": "55288d7be50e415b3cce1ce68d696ccc170ff003aad560a6133b494605e9f73f",
+  "bytes": 706171862,
+  "source_main": "59e5320e3c8bed854798dfb5b965a6525bd0e9a9",
+  "format": "complete Git bundle, all 114 branches",
+  "retrieval": "Obtain the named bundle from the repository maintainer; the cleanup workspace retains it outside this repository."
+}

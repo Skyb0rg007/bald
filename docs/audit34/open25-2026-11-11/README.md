@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # Original 25 findings: qualified source50
 
 All **25 selected findings** pass at `50ca9c89dea6ec0e1bdab12146a9fcdae79f400f`.

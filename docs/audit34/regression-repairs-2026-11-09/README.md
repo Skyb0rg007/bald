@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # Regression repairs, 2026-11-09
 
 Repaired the 100 newest distinct confirmed findings in the audited scope and validated six older repairs. Production baseline: `0911b0fb0d63746d68602acf9744c24c1e8849c8`. Validated production source: `2e10f1ce6ebfb4bffc87ddf27db68a88265dfc55`; optimized driver SHA256: `96aef144e00181a715b99223eb62e4040c463ea0bbc9825e14ec83ff0a750344`. Validation ran locally with the `ci-test` profile. Documentation-only integration after that source is recorded separately in provenance.

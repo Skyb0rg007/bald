@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # SPARC INSERT RELRO boundaries
 
 `baseline-reference.json` records 96 successful paired structural links against actual GNU ld 2.44: lazy/eager binding, static/non-PIE/PIE/shared output, BEFORE/AFTER six default anchors. The PIE fixture is compiler-generated PIC; the shared fixture includes a real writable/executable PLT. The baseline matches 84 of 96 page-protection decisions. Eight mismatches are the selected lazy AFTER `.got` / eager BEFORE `.data` finding. Four eager BEFORE `.plt` mismatches are a separate existing placement problem: the generic INSERT position assigns `.plt` a text rank and places the inserted writable output in an RX segment. This campaign leaves that neighbor unchanged, rather than marking the wrongly placed section RELRO.

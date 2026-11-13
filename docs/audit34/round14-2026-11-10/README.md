@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # Round 14: thirteen confirmed findings repaired
 
 All 13 findings selected from `80b81388053ac3400d449b1bb4c4852a826bd4fb` are resolved in published checkpoint `eb667045e93d67c5d86cb79a679f0593355e519a` through the combined batch and concurrent upstream repairs. All 13 failed on the original 80b813 baseline, the e155 upstream baseline, and the fixed measured upstream baseline `7fb2679b26b4f2acdfa9a5549607999526a95ba1`. The performance baseline stays fixed at the measured7fb checkpoint across subsequent upstream integrations. The qualified source is `eb667045e93d67c5d86cb79a679f0593355e519a`, including the intervening upstream optimizations and the module moves needed to keep every first-party crate within its 1,000-line limit. Ten distinct specialist agents contributed; root integrated and qualified the complete checkpoint. Final verification is bound to this published snapshot; later upstream changes are outside that frozen verification and are recorded separately if relevant at publication.

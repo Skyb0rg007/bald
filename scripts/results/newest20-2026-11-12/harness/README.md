@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # Frozen regression harness
 
 `prepare.py` restores ten suites from their recorded Git commits and generates

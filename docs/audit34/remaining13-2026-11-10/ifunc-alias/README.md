@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # IFUNCRUN 02/03 supplemental verification
 
 The fresh debug and immutable optimized candidate 90d10e each pass all 40 comparisons in `candidate-debug-verification.json` and `candidate-optimized-verification.json`; the main-equivalent immutable baseline 3044 passes 27/40. These are additional scenarios for the existing two findings, not additional bug IDs.

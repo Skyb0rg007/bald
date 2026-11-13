@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../ARTIFACTS.md).
+
 # Selected 18 findings: repairs and verification
 
 The original 18 findings selected at `6ad4a6bbe8d7af60e85bc6579f9d48a99f9cf1ce` reproduce on the fixed baseline `4b63f534c69696ee53a8a23912b16cf40cb63f68`. They pass in both debug and optimized builds of `cbddef8161ed09687366cd9481ec0475ad531bf4`, the exact source snapshot for this qualification. This combines batch work with independently implemented upstream repairs and preserves the newer incremental-link features. At least ten distinct specialists contributed implementation, independent reviews and evidence work.

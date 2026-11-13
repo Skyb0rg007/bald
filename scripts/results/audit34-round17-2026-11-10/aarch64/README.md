@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # AArch64 GOT reach regression evidence
 
 Commit `bb60f0066a` added a file-filtering shortcut for short AArch64 images:

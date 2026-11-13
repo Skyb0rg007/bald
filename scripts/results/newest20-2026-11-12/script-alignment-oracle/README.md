@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../../../docs/audit34/ARTIFACTS.md).
+
 # GNU alignment oracle control
 
 The original `gnu_static_empty_aligned_insert_after_rodata_keeps_rodata_read_only`

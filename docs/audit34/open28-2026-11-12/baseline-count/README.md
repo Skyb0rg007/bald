@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 **28 confirmed open audit bugs** on main `122028b7de7abb9bb09ce0222cadffd3afc1dafb`.
 
 - Audit44:20 (5 COFF,5 GNU,5 incremental,5 Mach-O).

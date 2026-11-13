@@ -1,3 +1,5 @@
+> Raw audit artifacts referenced here are archived outside Git. See [archive retrieval](../../ARTIFACTS.md).
+
 # Current integrated qualification
 
 Frozen production `15e53a1287db8943203a0333402ac1974db674c8` passes the [functional qualification](15e53a1287db-functional/validation.md) and [all 38 performance controls](performance.md). The complete 237-path production manifest, both immutable linker hashes, all 230 input hashes, and start/end source guards bind this acceptance to that source. Later publication commits require an explicit production-content comparison; these receipts are not reattributed to another source.
