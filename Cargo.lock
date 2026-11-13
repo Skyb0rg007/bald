@@ -2857,6 +2857,7 @@ dependencies = [
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-layout-bin-attrs",
+ "bald-performance-policy",
  "bald-rayon",
  "rustc-hash",
 ]
@@ -2975,6 +2976,7 @@ name = "bald-elf-replace-first"
 version = "1.0.0"
 dependencies = [
  "bald-elf-replace-dynsym",
+ "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-state",
  "bald-elf-types",
@@ -3294,7 +3296,6 @@ dependencies = [
  "bald-input-name",
  "bald-output-io",
  "bald-output-patch",
- "bald-performance-policy",
  "bald-rayon",
  "bald-rustc-unit-name",
  "bald-timing",

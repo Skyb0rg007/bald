@@ -581,8 +581,13 @@ made it so has dropped that view.
   and the jump at its pinned address has no name. `.dynsym` and every
   reference keep the pinned address, which the state records beside the
   body's, so a later patch binds to the same one. `.strtab` keeps the names it has and the changed objects' are
-  appended; it moves, with room to grow, on the first patch and when that
-  room runs out.
+  appended. Where only the section names and the section headers follow
+  it in the file, which every patch writes anew elsewhere, it grows where
+  it is, past the end the file had: a quarter of its size and 64 KiB are
+  kept for it before the patch segments. Otherwise (a `.gdb_index`
+  follows it), and when that room runs out, it moves to the end of the
+  file with room to grow: 75 MB of a 1 GB debug image, which was 60 ms of
+  a first patch's 140.
 * **Debug sections.** The changed objects' contributions are appended to
   each debug section they add to, in the room after it, and relocated. A
   section whose room runs out moves to the end of the file, with room to

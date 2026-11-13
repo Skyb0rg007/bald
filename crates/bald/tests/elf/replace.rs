@@ -139,6 +139,41 @@ fn code_gets_no_slots_where_edits_are_re_placed() {
     assert!(text(&["-Wl,--incremental", "-Wl,--wrap=nothing"]) > plain);
 }
 
+/// The first patch adds its names to `.strtab` where the full link wrote
+/// it: nothing a patch keeps follows it in the file.
+#[test]
+fn the_first_patch_leaves_the_names_where_they_are() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let inputs = [t.obj("main.c", MAIN, FLAGS), t.obj("lib.c", "int value(int x) { return x * 3; }\n", FLAGS)];
+    let greet = "const char *greet(void) { return \"hello\"; }\n";
+    t.obj("lib.c", &format!("int value(int x) {{ return x * 3; }}\n{greet}"), FLAGS);
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    let names = |image: &std::path::Path| {
+        let sections = Command::new("readelf").args(["-W", "-S"]).arg(image).output().unwrap();
+        let sections = String::from_utf8_lossy(&sections.stdout).into_owned();
+        let row = sections.lines().find(|line| line.contains(" .strtab ")).expect("no .strtab");
+        let mut fields = row.split(" .strtab ").nth(1).unwrap().split_whitespace().skip(2);
+        let mut hex = || u64::from_str_radix(fields.next().unwrap(), 16).unwrap();
+        (hex(), hex())
+    };
+    let (at, size) = names(&t.path("out"));
+    let added = "int a_function_with_a_name_the_image_lacked(int x) { return x + 4; }\n";
+    t.obj(
+        "lib.c",
+        &format!("{added}int value(int x) {{ return a_function_with_a_name_the_image_lacked(x); }}\n{greet}"),
+        FLAGS,
+    );
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    let (now, grown) = names(&t.path("out"));
+    assert!(now == at && grown > size, "{at:#x}+{size:#x} became {now:#x}+{grown:#x}");
+    let symbols = Command::new("nm").arg(t.path("out")).output().unwrap();
+    assert!(String::from_utf8_lossy(&symbols.stdout).contains("a_function_with_a_name_the_image_lacked"));
+}
+
 #[test]
 fn replaced_local_symbols_do_not_become_global_definitions() {
     if !elf_x86_64_host() {

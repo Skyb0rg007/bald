@@ -525,10 +525,6 @@ pub fn run(
         round += 1;
         movable.extend(names);
         complete::moves::dependents(loaded, &parsed, state.as_ref(), &mut changed, &shelf, &tables, &movable)?;
-        let bytes: usize = changed.iter().map(|c| c.object.elf.data.len()).sum();
-        if bytes as u64 > bald_performance_policy::fast_relink::PRODUCTION.replace_sooner_bytes(image.len() as u64) {
-            return Err(format!("what moves reaches {} MiB of objects, which a full link places sooner", bytes >> 20));
-        }
     };
     shelf.others.none_wanted(&patched.unexported)?;
     bald_elf_replace_needed::unchanged(&parsed, &shelf, &changed)?;

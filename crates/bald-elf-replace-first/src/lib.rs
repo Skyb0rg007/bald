@@ -1,8 +1,8 @@
 //! Where the first re-placing patch puts its segments and moved tables.
 
 use bald_elf_replace_image::Image;
-use bald_elf_replace_state::{Area, State};
-use bald_elf_types::PT_LOAD;
+use bald_elf_replace_state::{Area, Region, State};
+use bald_elf_types::{PT_LOAD, SHT_NOBITS};
 
 const MIB: u64 = 1 << 20;
 
@@ -38,7 +38,10 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Optio
         room.and_then(|(vaddr, capacity)| Some(Area { vaddr, offset: image.elf.offset_of(vaddr)?, used: 0, capacity }));
     let page =
         image.elf.segments.iter().filter(|s| s.kind == PT_LOAD).map(|s| s.align).max().unwrap_or(0x1000).max(0x1000);
-    let mut at = At(align(image.loaded_end(), page) + page, align(file_len, page));
+    // The names grow where they are when nothing a patch keeps follows them.
+    let names = names(image);
+    let reserved = names.as_ref().map_or(0, |region| region.offset + region.capacity);
+    let mut at = At(align(image.loaded_end(), page) + page, align(file_len.max(reserved), page));
     let text = section_size(image, b".text");
     // An object without function sections moves its whole text.
     let code = at.take((text / 2).max(2 * MIB), page);
@@ -74,7 +77,7 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Optio
         eh_frame_hdr,
         rela_dyn,
         dynamic,
-        regions: Vec::new(),
+        regions: names.into_iter().collect(),
         original_symbols: original_symbols(image),
         empty_abbreviations: None,
         bounds_unused: false,
@@ -83,6 +86,31 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Optio
         objects: Vec::new(),
         unchanged: Vec::new(),
     }
+}
+
+/// `.strtab` as a region where the full link wrote it, with room to grow
+/// past the end of the file: only its section names and section headers
+/// follow it there, and every patch writes those anew elsewhere. A debug
+/// build's names are tens of megabytes that the first patch copied to the
+/// end of the file (75 MB of a 1 GB image, 60 ms of its 140).
+fn names(image: &Image<'_>) -> Option<Region> {
+    let elf = &image.elf;
+    let names = *elf.sections.get(usize::try_from(elf.sections[image.symtab?].link).ok()?)?;
+    let end = names.offset + names.size;
+    let follows = |(i, s): (usize, &bald_elf_replace_elf::Section)| {
+        i != elf.header.shstrndx && s.kind != SHT_NOBITS && s.size != 0 && s.offset >= end
+    };
+    if names.size == 0 || elf.header.shoff < end || elf.sections.iter().enumerate().any(follows) {
+        return None;
+    }
+    Some(Region {
+        name: b".strtab".to_vec(),
+        offset: names.offset,
+        size: names.size,
+        capacity: names.size + names.size / 4 + (64 << 10),
+        origin: names.offset,
+        origin_size: names.size,
+    })
 }
 
 fn original_symbols(image: &Image<'_>) -> [u64; 5] {

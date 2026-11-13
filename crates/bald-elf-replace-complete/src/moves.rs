@@ -8,6 +8,7 @@ use bald_elf_replace_old::{from_cache, from_state, stable};
 use bald_elf_replace_plan::Old;
 use bald_elf_replace_state::State;
 use bald_input_cache_format::Loaded;
+use bald_performance_policy::fast_relink::PRODUCTION;
 use rustc_hash::FxHashSet;
 
 /// Add to `changed` the unchanged objects that name one of `names`, data
@@ -29,6 +30,13 @@ pub fn dependents<'a>(
     let held: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
     if users.iter().filter(|(recorded, _)| !held.contains(stable(recorded).as_str())).count() > MOST_OBJECTS {
         return Err(format!("an edit that lays more than {MOST_OBJECTS} objects out again needs a full link"));
+    }
+    // Told before a user is read: laying them out is most of what this costs.
+    let relocatable = |data: &[u8]| data.get(16..18) == Some(&bald_elf_types::ET_REL.to_le_bytes());
+    let fresh = users.iter().filter(|(recorded, data)| relocatable(data) && !held.contains(stable(recorded).as_str()));
+    let bytes = fresh.map(|(_, data)| data.len()).chain(changed.iter().map(|c| c.object.elf.data.len())).sum::<usize>();
+    if bytes as u64 > PRODUCTION.replace_sooner_bytes(image.elf.data.len() as u64) {
+        return Err(format!("what moves reaches {} MiB of objects, which a full link places sooner", bytes >> 20));
     }
     for (recorded, data) in users {
         adopt(loaded, image, state, changed, &recorded, data, &shelf.copies)?;
