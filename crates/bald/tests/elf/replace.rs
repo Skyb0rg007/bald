@@ -2179,6 +2179,40 @@ fn a_thread_locals_alignment_is_the_blocks() {
     assert!(aligned.status.success());
 }
 
+/// What follows the thread-local template in memory starts at the address
+/// of its zero-filled part, which takes no room there: a changed object's
+/// relocated constants at such an address are not thread-local data of its
+/// own, and its edit leaves each thread's block, and the objects that have
+/// part in it, alone. (An edit to any of mold's 65 such objects linked in
+/// full.)
+#[test]
+fn what_shares_the_zeroed_templates_addresses_is_not_thread_local_data() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    let other = t.obj("other.c", "__thread char zeros[512];\nchar *zero(void) { return zeros; }\n", FLAGS);
+    let lib = |add: i32| {
+        format!(
+            "char *zero(void);\n__thread int seed = 7;\n\
+             static const char *const names[] = {{\"a\", \"b\"}};\n\
+             int value(int x) {{ return seed + zero()[x & 1] + names[x & 1][0] + {add}; }}\n\
+             const char *greet(void) {{ return \"hi\"; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib(0), FLAGS);
+    let inputs = [main, t.path("lib.o"), other];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for add in [100, 200] {
+        t.obj("lib.c", &lib(add), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        // Laid out afresh, the template takes the other object with it.
+        assert!(!log.contains("1 objects changed, 1 added"), "{log}");
+    }
+}
+
 #[test]
 fn a_changed_objects_weak_hidden_copy_yields_to_the_strong_one() {
     if !elf_x86_64_host() {

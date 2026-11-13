@@ -781,9 +781,8 @@ fn lay_out(
     let identity = bald_elf_replace_object::identity::Proof::default();
     let k = plan.objects.len();
     if old.present.is_none() && plan.template.is_none() {
-        let owned: Vec<(u64, u64, bool)> =
-            (old.ranges.iter().copied()).chain(old.tls.iter().map(|&(at, size)| (at, size, false))).collect();
-        plan.retemplate |= bald_elf_replace_tls::same_template(object, &live, &owned, image, old.tls_shape).is_err();
+        let owned = (old.ranges.as_slice(), old.tls.as_slice());
+        plan.retemplate |= bald_elf_replace_tls::same_template(object, &live, owned, image, old.tls_shape).is_err();
     }
     // Pinned sections that still fit need no inventory of unnamed places.
     let mut own = std::cell::LazyCell::new(|| {
