@@ -38,7 +38,7 @@ impl Pending {
     }
     /// Only committed image and main-cache state may publish these source facts.
     pub fn record(&self) {
-        for (key, bytes) in &self.rows {
+        for (key, bytes) in self.rows.iter().rev() {
             self.session.record(*key, bytes);
         }
         self.session.save();
