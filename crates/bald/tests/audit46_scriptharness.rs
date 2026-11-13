@@ -153,54 +153,55 @@ fn load_flags_of(image: &Path, section: &str) -> (String, bool) {
     (String::new(), relro)
 }
 
-/// Severity: wrong-output. Input: real-script (a project `INSERT AFTER
-/// .rodata` fragment for an optional, cache-line aligned table) with
-/// compiler-generated C; found by the round-46 script-layout harness (space
-/// I.gnu, 4 configs: `AFTER .rodata` and `BEFORE .eh_frame`, leading or
-/// trailing `ALIGN`).
-/// Rule: GNU ld 2.44 removes
-/// `.tbl : { . = ALIGN(64); __tbl_start = .; KEEP(*(.tbl)) __tbl_end = .; }`
-/// when nothing feeds it: in a `-static` x86-64 program `.rodata`,
-/// `.eh_frame` and the other read-only sections stay in a read-only PT_LOAD
-/// and `.data.rel.ro`/`.got` keep their PT_GNU_RELRO. bald keeps the empty
-/// description as a writable NOBITS section between `.rodata` and
-/// `.eh_frame`, merges every read-only section from `.rodata` on into the
-/// one `RW` PT_LOAD with `.data` and `.bss`, and drops PT_GNU_RELRO. With
-/// `-pie`/`-no-pie`, with one table entry, and on AArch64/RISC-V bald
-/// matches. Distinct from the fixed
-/// audit40_arch::gnu_insert_of_an_empty_writable_section_does_not_make_code_writable
-/// (dynamic links, code segment) - this is the `-static` read-only data form.
-/// Consequence: constant data and unwind tables become writable and RELRO
-/// protection is lost for every static program whose table is empty.
-/// Likely crate: empty INSERT description kept for its `ALIGN` in static
-/// layouts (`crates/bald-layout-segments/src/lib.rs` `drop_empty_sections`).
+/// Output alignment makes the body's leading ALIGN a no-op regardless of
+/// differences in libc input sizes and default linker section ordering. An
+/// unfed body must then leave read-only data and RELRO permissions intact.
+/// Without output alignment, ALIGN may allocate real writable padding even
+/// when the table's two labels have the same value.
 #[test]
 fn gnu_static_empty_aligned_insert_after_rodata_keeps_rodata_read_only() {
+    check_static_aligned_insert_after_rodata(
+        ". = ALIGN(64); __tbl_start = .; KEEP(*(.tbl)) __tbl_end = .;",
+        ("R".to_owned(), true),
+        "rc=Some(0) ro 0",
+    );
+}
+
+#[test]
+fn gnu_static_nonempty_alignment_padding_after_rodata_remains_writable() {
+    check_static_aligned_insert_after_rodata(
+        "__tbl_start = .; . += 1; . = ALIGN(64); __tbl_end = .;",
+        ("RW".to_owned(), false),
+        "rc=Some(0) ro 64",
+    );
+}
+
+fn check_static_aligned_insert_after_rodata(body: &str, expected_flags: (String, bool), expected_run: &str) {
     let main = "#include <stdio.h>\nextern const char __tbl_start[], __tbl_end[];\nconst char msg[] = \"ro\";\n\
         int main(void) { printf(\"%s %d\\n\", msg, (int)(__tbl_end - __tbl_start)); return 0; }\n";
-    let script =
-        "SECTIONS { .tbl : { . = ALIGN(64); __tbl_start = .; KEEP(*(.tbl)) __tbl_end = .; } } INSERT AFTER .rodata;\n";
+    let script = format!("SECTIONS {{ .tbl : ALIGN(64) {{ {body} }} }} INSERT AFTER .rodata;\n");
     let mut failures = Vec::new();
     each_target(
         &[X86_64],
         Personality::Gnu,
-        &[("m.c", main), ("tbl.ld", script)],
+        &[("m.c", main), ("tbl.ld", &script)],
         &["-static", "m.c", "-Wl,-T,tbl.ld"],
         |target, reference, bald| {
             if let Some(reference) = reference {
                 let reference = reference.expect("GNU ld 2.44 links");
-                assert_eq!(load_flags_of(&reference, ".rodata"), ("R".to_owned(), true), "GNU ld 2.44");
-                assert_eq!(run(target, &reference), "rc=Some(0) ro 0");
+                assert_eq!(load_flags_of(&reference, ".rodata"), expected_flags, "GNU ld 2.44");
+                assert_eq!(run(target, &reference), expected_run);
             }
             match bald {
                 Ok(image) => {
                     let flags = load_flags_of(&image, ".rodata");
-                    if flags != ("R".to_owned(), true) {
+                    if flags != expected_flags {
                         failures.push(format!(
-                            "{}: .rodata PT_LOAD flags / GNU_RELRO present: {flags:?}, GNU ld: (\"R\", true)",
+                            "{}: .rodata PT_LOAD flags / GNU_RELRO present: {flags:?}, GNU ld: {expected_flags:?}",
                             target.cc
                         ));
                     }
+                    assert_eq!(run(target, &image), expected_run);
                 }
                 Err(error) => failures.push(format!("{}: bald rejects: {error}", target.cc)),
             }

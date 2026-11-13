@@ -13,7 +13,7 @@ pub fn empty_label(sc: Option<&Sections>, section: &bald_layout_merge_types::Out
             .and_then(|sc| section.script_index().and_then(|command| sc.commands()[command].output()))
             .is_some_and(|output| {
                 output.addr.is_none()
-                    && output.align.is_none()
+                    && (output.align.is_none() || output.body.iter().all(|item| item.input().is_some()))
                     && output.region.is_none()
                     && output.at.is_none()
                     && output.lma_region.is_none()
@@ -50,6 +50,13 @@ pub fn empty_marker(sc: Option<&Sections>, section: &bald_layout_merge_types::Ou
 #[inline]
 pub fn packing_alignment(sc: Option<&Sections>, section: &bald_layout_merge_types::OutputSection) -> u64 {
     if empty_label(sc, section) { 1 } else { section.align }
+}
+
+/// An unfed, zero-size body owns no LOAD permissions while INSERT replay
+/// evaluates its dot statements. A later nonzero size restores its permissions.
+#[inline]
+pub fn empty_load_permissions(sc: Option<&Sections>, section: &bald_layout_merge_types::OutputSection) -> bool {
+    empty_label(sc, section) || !section.inputs.any() && empty_marker(sc, section)
 }
 
 /// GNU evaluates an aligned, symbol-bearing empty description's address

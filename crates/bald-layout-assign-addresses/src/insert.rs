@@ -32,7 +32,14 @@ fn split_addresses(
                 segments.push(Segment {
                     first,
                     last: end,
-                    flags: order[first..=end].iter().fold(0, |flags, id| flags | outputs[*id].perm()),
+                    flags: order[first..=end].iter().fold(0, |flags, id| {
+                        flags
+                            | if bald_layout_insert_contract::empty_load_permissions(Some(script), &outputs[*id]) {
+                                0
+                            } else {
+                                outputs[*id].perm()
+                            }
+                    }),
                     vaddr: 0,
                     paddr: 0,
                     offset: 0,
@@ -45,6 +52,7 @@ fn split_addresses(
         }
     }
 }
+
 pub(super) fn assign(
     input: AddressInputs<'_, '_, '_>,
     outputs: &mut [OutputSection],

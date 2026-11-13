@@ -71,7 +71,7 @@ pub fn build_load_segments(
             }
             let grouping_perm = gnu_insert.filter(|_| outsecs[i].script_index().is_some()).map_or(perm, |script| {
                 let (rank, after) = bald_layout_builtin_segments::insert_position(script, &outsecs[i], outsecs);
-                if bald_layout_insert_contract::empty_label(Some(script), &outsecs[i]) {
+                if bald_layout_insert_contract::empty_load_permissions(Some(script), &outsecs[i]) {
                     perm = 0;
                 }
                 bald_layout_builtin_segments::insert_perm(rank, after)

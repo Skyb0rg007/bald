@@ -76,6 +76,33 @@ fn body_alignment_is_not_classified_as_an_unconditional_empty_label() {
     // GNU 2.44 can retain actual padding. A provisional zero size does not
     // license discarding this body's alignment or its eventual allocation.
     assert!(!bald_layout_insert_contract::empty_label(Some(&script), &outputs.secs[table]));
+    assert!(bald_layout_insert_contract::empty_load_permissions(Some(&script), &outputs.secs[table]));
+    outputs.secs[table].size = 1;
+    assert!(!bald_layout_insert_contract::empty_load_permissions(Some(&script), &outputs.secs[table]));
+}
+
+#[test]
+fn output_alignment_of_removed_input_labels_does_not_align_the_image() {
+    for keep in [false, true] {
+        let input = if keep { "KEEP(*(.hooks))" } else { "*(.hooks)" };
+        let script = bald_script_parse::parse(&format!(
+            "SECTIONS {{ .hooks : ALIGN(65536) {{ {input} }} }} INSERT BEFORE .data;"
+        ))
+        .unwrap()
+        .sections
+        .unwrap();
+        let mut outputs = OutSecs::default();
+        let hooks = outputs.get_script_sec(b".hooks", SHF_ALLOC, SHT_PROGBITS, 0);
+        outputs.secs[hooks].align = 65536;
+        outputs.secs[hooks].inputs.add_ordinary();
+        assert_eq!(bald_layout_insert_contract::empty_label(Some(&script), &outputs.secs[hooks]), !keep);
+        assert_eq!(
+            bald_layout_insert_contract::packing_alignment(Some(&script), &outputs.secs[hooks]),
+            if keep { 65536 } else { 1 }
+        );
+        outputs.secs[hooks].size = 1;
+        assert!(!bald_layout_insert_contract::empty_label(Some(&script), &outputs.secs[hooks]));
+    }
 }
 
 #[test]
