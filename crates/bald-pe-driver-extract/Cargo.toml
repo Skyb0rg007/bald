@@ -22,5 +22,8 @@ bald-pe-extract-types = { path = "../bald-pe-extract-types" }
 anyhow.workspace = true
 rustc-hash.workspace = true
 
+[dev-dependencies]
+bald-pe-command-symbols = { path = "../bald-pe-command-symbols" }
+
 [lints]
 workspace = true

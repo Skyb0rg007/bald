@@ -12458,6 +12458,7 @@ dependencies = [
  "bald-error",
  "bald-input-file-name",
  "bald-input-load",
+ "bald-pe-command-symbols",
  "bald-pe-driver-directives",
  "bald-pe-driver-lto",
  "bald-pe-extract-load",
@@ -13496,7 +13497,9 @@ version = "1.0.0"
 dependencies = [
  "bald-coff",
  "bald-coff-types",
+ "bald-input-cache-state",
  "bald-pe-comdat",
+ "bald-pe-incr-absolute",
  "bald-pe-incr-image",
  "bald-pe-incr-model",
  "bald-pe-incr-place",
@@ -13504,6 +13507,7 @@ dependencies = [
  "bald-pe-incr-pseudo-state",
  "bald-pe-incr-refs",
  "bald-pe-incr-roots",
+ "bald-pe-incr-source-state",
  "bald-pe-incr-state",
  "bald-relink-reason",
 ]
@@ -15649,6 +15653,7 @@ dependencies = [
  "bald-input-script",
  "bald-input-storage",
  "bald-input-types",
+ "bald-lto-abi",
  "bald-performance-policy",
  "bald-rayon",
  "bald-resolve-extract-chosen",

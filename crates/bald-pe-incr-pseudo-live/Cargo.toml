@@ -6,6 +6,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-pe-incr-absolute = { path = "../bald-pe-incr-absolute" }
+bald-pe-incr-source-state = { path = "../bald-pe-incr-source-state" }
+bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-pe-incr-roots = { path = "../bald-pe-incr-roots" }
 bald-pe-incr-refs = { path = "../bald-pe-incr-refs" }
 
