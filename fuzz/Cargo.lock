@@ -1313,6 +1313,7 @@ dependencies = [
  "bald-elf-archive-patch",
  "bald-fast-relink-plan",
  "bald-input-cache-format",
+ "bald-input-cache-io",
  "bald-input-cache-patch",
  "bald-input-fingerprint",
  "bald-input-name",
