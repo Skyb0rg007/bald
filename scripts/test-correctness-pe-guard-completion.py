@@ -97,19 +97,34 @@ class Completion(Audit):
 
 
     def test_f50_guard_auxiliary_record_and_merge(self):
+        # LLD skips auxiliary rows silently, and ignores a malformed index
+        # section or an out-of-range index with a warning. These are accepted
+        # inputs; compare the emitted guard counts as well as diagnostics.
+        kinds = [('.gfids$y', 'guard_fids', 0x50, 0x80),
+                 ('.giats$y', 'guard_iat', 0x68, 0xa0),
+                 ('.gljmp$y', 'guard_longjmp', 0x70, 0xb0),
+                 ('.gehcont$y', 'guard_eh_cont', 0xa4, 0x108),
+                 ('.sxdata', 'safe_se_handler', 0x40, None)]
+        feat='.def @feat.00; .scl 3; .type 0; .endef\n.globl @feat.00\n.set @feat.00,0x4801\n'
         for arch in ['x86_64','i686','aarch64']:
             prefix='_' if arch=='i686' else ''
-            for kind in ['.gfids$y','.giats$y','.gljmp$y','.gehcont$y','.sxdata']:
+            width=4 if arch=='i686' else 8
+            word='.long' if width==4 else '.quad'
+            for kind,table,pe32_field,pe64_field in kinds:
                 if kind=='.sxdata' and arch!='i686':continue
-                source=f'.def @feat.00; .scl 3; .type 0; .endef\n.globl @feat.00\n.set @feat.00,0x4801\n.text\n.globl {prefix}entry\n{prefix}entry:ret\n'
-                source+=f'.section {kind},"dr"\n.symidx {prefix}entry\n'
+                field=pe32_field if width==4 else pe64_field
+                source=feat+f'.text\n.globl {prefix}entry\n{prefix}entry:ret\n'
+                source+=f'.globl {prefix}target\n{prefix}target:ret\n.section {kind},"dr"\n.symidx {prefix}target\n'
                 good=self.obj('good',source,arch+'-windows-msvc')
-                data=bytearray(good.read_bytes()); table,count=struct.unpack_from('<II',data,8)
-                # Any section definition has an auxiliary row; replace the
-                # metadata index with that row, whose raw bytes are not symbols.
+                config=self.obj('config',feat+f'.section .rdata$config,"dr"\n.p2align 3\n'
+                    +f'.globl {prefix}_load_config_used\n{prefix}_load_config_used:\n.long 0x140\n.zero {field-4}\n'
+                    +f'{word} {prefix}__{table}_table,{prefix}__{table}_count\n.zero {0x140-field-2*width}\n',arch+'-windows-msvc')
+                data=bytearray(good.read_bytes()); symbols,count=struct.unpack_from('<II',data,8)
+                # A section definition has an auxiliary row whose raw bytes
+                # must never be interpreted as a guard-table symbol.
                 i=0;aux=None
                 while i<count:
-                    n=data[table+i*18+17]
+                    n=data[symbols+i*18+17]
                     if n:aux=i+1;break
                     i+=n+1
                 self.assertIsNotNone(aux)
@@ -118,29 +133,40 @@ class Completion(Audit):
                     row=20+i*40
                     name=data[row:row+8].rstrip(b'\0')
                     if name.startswith(b'/'):
-                        start=table+count*18+int(name[1:])
+                        start=symbols+count*18+int(name[1:])
                         name=data[start:].split(b'\0')[0]
                     if name==kind.encode():
-                        raw=struct.unpack_from('<I',data,row+20)[0]
-                        struct.pack_into('<I',data,raw,aux);break
+                        raw=struct.unpack_from('<I',data,row+20)[0];break
                 else:self.fail('metadata section missing')
-                bad=self.root/'bad.obj';bad.write_bytes(data)
+                auxiliary=bytearray(data);struct.pack_into('<I',auxiliary,raw,aux)
+                short=bytearray(data);struct.pack_into('<I',short,row+16,3)
+                missing=bytearray(data);struct.pack_into('<I',missing,raw,count+99)
+                bad=self.root/'bad.obj'
                 for merge in [False,True]:
                     flags=['/entry:entry','/subsystem:console','/nodefaultlib','/guard:cf,longjmp,ehcont',
-                           '/safeseh' if kind=='.sxdata' else '/safeseh:no']+(['/merge:.rdata=.text'] if merge else [])
-                    self.compare('lld-link',[good],flags)
-                    r,_=self.link('lld-link',[bad],flags,warm=True)
-                    self.assertNotEqual(r.returncode,0,(arch,kind,merge,r.stderr))
-                    self.assertIn(b'auxiliary',r.stderr)
-                    # A partial symbol-index word is invalid too. The full
-                    # SafeSEH reader must not silently drop its trailing bytes.
-                    short=bytearray(good.read_bytes())
-                    struct.pack_into('<I',short,row+16,3)
-                    bad.write_bytes(short)
-                    r,_=self.link('lld-link',[bad],flags,warm=True)
-                    self.assertNotEqual(r.returncode,0,(arch,kind,merge,r.stderr))
-                    self.assertIn(b'malformed',r.stderr)
-                    bad.write_bytes(data)
+                           '/safeseh' if kind=='.sxdata' else '/safeseh:no','/timestamp:0']+(['/merge:.rdata=.text'] if merge else [])
+                    baseline=None
+                    for label,payload,warn in [('good',data,False),('auxiliary',auxiliary,False),
+                                               ('short',short,True),('missing',missing,True),('good-again',data,False)]:
+                        with self.subTest(arch=arch,kind=kind,merge=merge,label=label):
+                            bad.write_bytes(payload)
+                            out,log=self.compare('lld-link',[bad,config],flags)
+                            reference,ref=self.link('lld-link',[bad,config],flags,reference=True,output='reference')
+                            self.assertEqual(reference.returncode,0,reference.stderr)
+                            for diagnostic in [log,reference.stderr.decode()]:
+                                warnings=[line for line in diagnostic.splitlines() if 'symbol table index' in line]
+                                self.assertEqual(bool(warnings),warn,diagnostic)
+                                if warn:self.assertTrue(any(kind in warning for warning in warnings),diagnostic)
+                            counts=[]
+                            for path in [out,ref]:
+                                pe=Pe(path);cfg,size=pe.directory(10)
+                                self.assertEqual(size,0x140)
+                                counts.append(pe.integer(cfg+field+width))
+                            self.assertEqual(*counts)
+                            if label=='good':
+                                baseline=counts[0]
+                                self.assertGreater(baseline,0)
+                            else:self.assertEqual(counts[0],baseline if label=='good-again' else baseline-1)
 
 
 if __name__=='__main__':unittest.main()
