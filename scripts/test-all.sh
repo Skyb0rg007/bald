@@ -21,6 +21,12 @@ export DEBUGINFOD_URLS=
 # LLD-named drivers and explicit personality tests override this themselves.
 export BALD_PERSONALITY=gnu
 
+# Keep orphaned linker cleanup processes out of a container's PID 1.
+# The launcher leaves the production fork and teardown paths unchanged.
+if [ "$(uname -s)" = Linux ] && [ "${BALD_TEST_SUBREAPER:-}" != 1 ]; then
+    exec uv run --managed-python --script scripts/test-subreaper.py bash scripts/test-all.sh "$@"
+fi
+
 FULL=0
 [ "${1:-}" = "--full" ] && FULL=1
 # Per-fuzzer budget in the --full sweep. Short by default so the gate stays
@@ -41,6 +47,12 @@ trap cleanup_test_all EXIT
 source scripts/test-tmpdir.sh
 select_test_tmpdir || exit 1
 LOG=$(mktemp) || exit 1
+
+if [ "$(uname -s)" = Linux ]; then
+    echo "== test process reaping =="
+    uv run --managed-python --script scripts/test-test-subreaper.py || exit 1
+    echo
+fi
 
 echo "== Rust crate-size guard =="
 uv run --managed-python --script scripts/check-crate-size.py || exit 1
