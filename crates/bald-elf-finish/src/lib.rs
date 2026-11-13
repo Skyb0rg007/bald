@@ -726,7 +726,9 @@ pub fn finish_link_expanded<'link>(
     if opts.dynamic.no_copy_reloc && layout.dynamic.info.as_ref().is_some_and(|info| !info.metadata.copies.is_empty()) {
         anyhow::bail!("-z nocopyreloc: input requires a COPY relocation; recompile with -fPIC");
     }
-    let ir = (lto_ir.as_ref().map_or(&[][..], |ir| &ir.weak_undefined[..]), &lto_undefined[..]);
+    let ir = lto_ir.as_ref();
+    let (weak, defs) = ir.map_or((&[][..], &[][..]), |ir| (&ir.weak_undefined[..], &ir.plugin_definitions[..]));
+    let ir = (weak, &lto_undefined[..], defs);
     bald_elf_diagnostics::check(
         bald_elf_diagnostics::PostLayoutChecks {
             diagnostics,
@@ -886,11 +888,9 @@ pub fn finish_link_expanded<'link>(
     } else {
         rayon::join(write, collect_pubs)
     };
-    let pending_unmap = written?;
-    let input_pubs = input_pubs?;
+    let (pending_unmap, input_pubs) = (written?, input_pubs?);
     let staged = output_transaction.resolve(&args.common.output);
-    let outsecs = &layout.sections.outsecs;
-    let placements = &layout.sections.placements;
+    let (outsecs, placements) = (&layout.sections.outsecs, &layout.sections.placements);
     let output_name = args.common.output.to_string_lossy();
     match args.elf.optimization.oformat {
         Some(bald_args_elf_formats::RawFormat::Binary) => bald_output_binary::write_binary_image(&staged, outsecs)?,

@@ -293,6 +293,8 @@ fn claim_inputs<'link: 'names, 'names>(
                 if symbol_options.extraction.ld_lld || !dso.as_needed {
                     record_shared(&mut native, &dso);
                     native.references.extend(dso_references(&dso));
+                } else {
+                    native.shared_references.extend(dso_references(&dso));
                 }
                 kept_positions.push(index);
                 kept.push(RawInput::Dso(dso));

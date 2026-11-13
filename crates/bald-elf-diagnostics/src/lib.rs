@@ -69,6 +69,7 @@ pub struct SharedObjectOptions<'a> {
     /// Optional IR declarations retain their binding after backend deletion.
     pub strong_ir: &'a [bald_script_name::Name],
     pub weak_ir: &'a [Vec<u8>],
+    pub ir_definitions: &'a [Vec<u8>],
     pub check_undefined: bool,
     pub ignore_regular: bool,
     pub dynamic_linker: &'a str,
@@ -83,7 +84,7 @@ impl<'a> SharedObjectOptions<'a> {
     pub fn from_args(
         elf: &'a bald_args_elf::ElfArgs,
         interp: &'a str,
-        (weak_ir, strong_ir): (&'a [Vec<u8>], &'a [bald_script_name::Name]),
+        (weak_ir, strong_ir, ir_definitions): (&'a [Vec<u8>], &'a [bald_script_name::Name], &'a [Vec<u8>]),
         has_lto: bool,
     ) -> Self {
         let ignore_regular = matches!(
@@ -100,6 +101,7 @@ impl<'a> SharedObjectOptions<'a> {
                 .then_some(elf),
             weak_ir,
             strong_ir,
+            ir_definitions,
             check_undefined: elf.checks_shlib_undefined(),
             ignore_regular,
             dynamic_linker: interp,
@@ -637,7 +639,7 @@ fn check_shared_objects<'link>(
         options.dynamic_linker,
         (dsos, &kept, options.ld_lld),
         resolution,
-        (options.gc_sections, options.ignore_regular, options.weak_ir),
+        (options.gc_sections, options.ignore_regular, options.weak_ir, options.ir_definitions),
         options.warn,
     )
 }

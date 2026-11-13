@@ -209,22 +209,175 @@ fn copy_dt_needed_entries_binds_to_needed_libraries() {
     }
 }
 
-/// Under LTO the plugin is told what a needed library references, so the
-/// program's cb stays exported and the program runs. (GNU ld 2.42 with
-/// GCC's plugin loses cb: its program fails to start.)
+/// GNU's original IR definition can satisfy a late library check after codegen
+/// omits its body. Explicit shared inputs preserve exportable callbacks before
+/// codegen; preservation and final dynamic export are separate decisions.
 #[test]
-fn an_lto_definition_a_needed_library_references_stays_exported() {
+fn lto_callbacks_follow_explicit_shared_inputs_and_the_gnu_plugin_policy() {
+    if skip() || !installed("ld.bfd") {
+        eprintln!("skipping: GNU ld reference unavailable");
+        return;
+    }
+    fn callback_symbols(image: &Path, dynamic: bool) -> Vec<Vec<String>> {
+        let mut result: Vec<Vec<String>> =
+            readelf_stdout(&[if dynamic { "--dyn-syms" } else { "--syms" }, "-W"], image)
+                .lines()
+                .filter_map(|line| {
+                    let fields: Vec<_> = line.split_whitespace().collect();
+                    (fields.len() >= 8 && fields[7] == "cb" && fields[6] != "UND")
+                        .then(|| fields[2..6].iter().map(|field| field.to_string()).collect())
+                })
+                .collect();
+        result.sort();
+        result.dedup();
+        for symbol in &result {
+            assert!(symbol[0].parse::<u64>().unwrap() > 0, "{symbol:?}");
+            assert_eq!(symbol[1], "FUNC", "{symbol:?}");
+        }
+        result
+    }
+    // (name, explicit child, weak shared reference, retained parent,
+    //  allow-shlib-undefined, callback attribute, unresolved callback body)
+    for (name, explicit, weak, parent, allow, attribute, missing) in [
+        ("indirect", false, false, true, false, "", false),
+        ("used", false, false, true, false, "used", false),
+        ("visible", false, false, true, false, "externally_visible", false),
+        ("explicit", true, false, true, false, "", false),
+        ("indirect_weak", false, true, true, false, "", false),
+        ("explicit_weak", true, true, true, false, "", false),
+        ("dropped_parent", true, false, false, false, "", false),
+        ("allow", true, false, true, true, "", false),
+        ("allow_weak", true, true, true, true, "", false),
+        ("used_allow", false, false, true, true, "used", false),
+        ("indirect_dead_body", false, false, true, false, "", true),
+        ("dropped_indirect_dead_body", false, false, false, false, "", true),
+        ("explicit_dead_body", true, false, true, false, "", true),
+        ("dropped_explicit_dead_body", true, false, false, true, "", true),
+        ("used_dead_body", false, false, true, false, "used", true),
+        ("hidden", true, false, true, false, "visibility(\"hidden\")", false),
+        ("protected", true, false, true, false, "visibility(\"protected\")", false),
+    ] {
+        let t = TestDir::new();
+        let libl = if weak {
+            "extern int cb(void) __attribute__((weak)); int lfun(void){return cb ? cb() : 43;}"
+        } else {
+            LIBL
+        };
+        library(&t, "dep", "l", libl, &[]);
+        library(&t, "dep", "a", LIBA, &["-Ldep", "-ll"]);
+        let attribute = if attribute.is_empty() { String::new() } else { format!("__attribute__(({attribute}))") };
+        let body = if missing { "missing_callback_helper()" } else { "42" };
+        std::fs::write(
+            t.path("main.c"),
+            format!(
+                "int afun(void), missing_callback_helper(void); {attribute} int cb(void){{return {body};}}\n\
+             int main(void){{return {};}}\n",
+                if parent { "afun()" } else { "0" }
+            ),
+        )
+        .unwrap();
+        let mut args = vec!["-flto", "-O2", "main.c", "-o", "out", "-Wl,--as-needed", "-Ldep", "-la"];
+        if explicit {
+            args.push("-ll");
+        }
+        if allow {
+            args.push("-Wl,--allow-shlib-undefined");
+        }
+        args.push("-Wl,-rpath-link,dep");
+        let mut observations = Vec::new();
+        for linker in [Linker::Bfd, Linker::Bald] {
+            let out = link(&t, linker, &args, &[]);
+            if !out.status.success() {
+                assert!(
+                    missing && stderr(&out).contains("missing_callback_helper"),
+                    "{name} {linker:?}: {}",
+                    stderr(&out)
+                );
+                observations.push(None);
+                continue;
+            }
+            let image = t.path("out");
+            let body = callback_symbols(&image, false);
+            let dynamic = callback_symbols(&image, true);
+            let ran = run_with_library_path(&image, t.path("dep"));
+            if !missing {
+                if !parent {
+                    assert_eq!(ran.status.code(), Some(0), "{name} {linker:?}: {}", stderr(&ran));
+                    assert!(dynamic.is_empty(), "{name} {linker:?}: {dynamic:?}");
+                } else if allow || name == "hidden" {
+                    assert_eq!(
+                        ran.status.code(),
+                        Some(if weak { 43 } else { 127 }),
+                        "{name} {linker:?}: {}",
+                        stderr(&ran)
+                    );
+                    assert!(dynamic.is_empty(), "{name} {linker:?}: {dynamic:?}");
+                } else if explicit || !attribute.is_empty() {
+                    assert_eq!(ran.status.code(), Some(42), "{name} {linker:?}: {}", stderr(&ran));
+                    assert_eq!(dynamic.len(), 1, "{name} {linker:?}: {dynamic:?}");
+                    assert_eq!(dynamic[0][2], "GLOBAL", "{name} {linker:?}: {dynamic:?}");
+                    assert!(!body.is_empty(), "{name} {linker:?}");
+                } else if dynamic.is_empty() {
+                    // GCC14/GNU2.44 omit an unannotated indirect callback.
+                    // A newer plugin may preserve it; compare its actual policy.
+                    assert!(body.is_empty(), "{name} {linker:?}: {body:?}");
+                    assert_eq!(
+                        ran.status.code(),
+                        Some(if weak { 43 } else { 127 }),
+                        "{name} {linker:?}: {}",
+                        stderr(&ran)
+                    );
+                } else {
+                    assert!(!body.is_empty(), "{name} {linker:?}");
+                    assert_eq!(ran.status.code(), Some(42), "{name} {linker:?}: {}", stderr(&ran));
+                }
+            }
+            observations.push(Some((
+                ran.status.code(),
+                String::from_utf8_lossy(&ran.stdout).into_owned(),
+                body,
+                dynamic,
+            )));
+        }
+        assert_eq!(observations[0], observations[1], "{name}: GNU then Bald");
+    }
+}
+
+/// Explicit callback exports survive LTO in Bald's LLD personality and GNU ld
+/// when the only consumer is a transitive library. Implicit GNU policy is above.
+#[test]
+fn an_explicit_callback_export_survives_lto_for_a_transitive_library() {
     if skip() {
         return;
     }
     let t = TestDir::new();
     callback_chain(&t);
-    let args = ["-flto", "-O2", "main.c", "-o", "out", "-Ldep", "-la", "-Wl,-rpath-link,dep"];
-    let out = link(&t, Linker::Bald, &args, &[]);
-    assert!(out.status.success(), "{}", stderr(&out));
-    assert!(exported(&t.path("out")).contains(&"cb".to_string()));
-    let ran = run_with_library_path(&t.path("out"), t.path("dep"));
-    assert_eq!(ran.status.code(), Some(42), "{}", stderr(&ran));
+    let args = [
+        "-flto",
+        "-O2",
+        "main.c",
+        "-o",
+        "out",
+        "-Ldep",
+        "-la",
+        "-Wl,-rpath-link,dep",
+        "-Wl,--export-dynamic-symbol=cb",
+    ];
+    for linker in [Linker::BaldLld, Linker::Bfd] {
+        if linker == Linker::Bfd && !installed("ld.bfd") {
+            continue;
+        }
+        let out = link(&t, linker, &args, &[]);
+        assert!(out.status.success(), "{linker:?}: {}", stderr(&out));
+        assert!(exported(&t.path("out")).contains(&"cb".to_string()), "{linker:?}");
+        let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
+        let callback = symbols.lines().find(|line| line.split_whitespace().nth(7) == Some("cb")).unwrap();
+        let fields: Vec<_> = callback.split_whitespace().collect();
+        assert_eq!((&fields[3], &fields[4]), (&"FUNC", &"GLOBAL"), "{callback}");
+        assert!(fields[2].parse::<u64>().unwrap() > 0, "{callback}");
+        let ran = run_with_library_path(&t.path("out"), t.path("dep"));
+        assert_eq!(ran.status.code(), Some(42), "{linker:?}: {}", stderr(&ran));
+    }
 }
 
 /// -rpath-link before -rpath before LD_LIBRARY_PATH before the needing

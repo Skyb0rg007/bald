@@ -61,6 +61,8 @@ pub struct NativeSymbols<'a> {
     pub dynamic: FxHashSet<&'a [u8]>,
     pub dynamic_commons: FxHashSet<&'a [u8]>,
     pub references: FxHashSet<&'a [u8]>,
+    /// Explicit shared-input references preserve only exportable IR definitions.
+    pub shared_references: FxHashSet<&'a [u8]>,
     /// Nondefault native references; definition visibility shares its existing row.
     pub local_references: FxHashSet<&'a [u8]>,
     pub weak_references: Option<Box<FxHashSet<&'a [u8]>>>,
@@ -696,6 +698,7 @@ fn resolve_one(
                     && options.version_script.is_none_or(|script| script.classify(name).is_some());
                 if options.preserve_all && options.lld
                     || native.references.contains(lookup)
+                    || (!options.lld && exportable && native.shared_references.contains(lookup))
                     || native.definitions.contains_key(lookup)
                     // LLD treats an explicit export as visible to regular
                     // objects, even for omittable linkonce_odr definitions.
