@@ -178,6 +178,26 @@ extern "C" fn on_interrupt(signal: libc::c_int) {
     }
 }
 
+/// Let an active signal handler terminate the process before normal exit.
+/// Call after link work and its scoped working-file guards have finished.
+#[inline]
+pub fn wait_for_active_interrupt() {
+    #[cfg(unix)]
+    if CHANGES.load(std::sync::atomic::Ordering::Acquire) & INTERRUPTING != 0 {
+        wait_for_termination();
+    }
+}
+
+#[cfg(unix)]
+#[cold]
+fn wait_for_termination() -> ! {
+    loop {
+        // SAFETY: pause only waits for a signal. The cleanup handler restores
+        // the default action and raises its signal to terminate the process.
+        unsafe { libc::pause() };
+    }
+}
+
 /// Unlink this process's working files if it is interrupted (SIGINT,
 /// SIGTERM, SIGHUP) or its output mapping faults (SIGBUS on a full file
 /// system), then die of that signal. Install before forking: the link

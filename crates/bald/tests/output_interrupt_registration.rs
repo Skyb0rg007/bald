@@ -16,6 +16,8 @@ const SHIM: &str = r#"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 static atomic_int fired;
 static void *interrupt(void *unused) {
@@ -24,7 +26,6 @@ static void *interrupt(void *unused) {
     sigemptyset(&signals);
     sigaddset(&signals, SIGTERM);
     pthread_sigmask(SIG_UNBLOCK, &signals, 0);
-    atomic_store(&fired, 1);
     raise(SIGTERM);
     return 0;
 }
@@ -57,6 +58,42 @@ int rename(const char *from, const char *to) {
     int result = real_rename(from, to);
     if (!result) inject(to, "rename");
     return result;
+}
+
+// Delay an active cleanup after its mutation guard has finished. This makes
+// a small link expose a main-thread exit racing its worker's signal handler.
+static _Thread_local int in_handler;
+static int delay_handler;
+static void (*saved_handler)(int);
+static int (*real_sigaction)(int, const struct sigaction *, struct sigaction *);
+static int (*real_unlink)(const char *);
+__attribute__((constructor)) static void init_signal_hooks(void) {
+    real_sigaction = dlsym(RTLD_NEXT, "sigaction");
+    real_unlink = dlsym(RTLD_NEXT, "unlink");
+    delay_handler = getenv("INTERRUPT_DELAY_HANDLER") != 0;
+}
+static void signal_wrapper(int signal) {
+    in_handler = 1;
+    atomic_store(&fired, 1);
+    saved_handler(signal);
+    in_handler = 0;
+}
+int sigaction(int signal, const struct sigaction *action, struct sigaction *old) {
+    if (signal == SIGTERM && action && action->sa_handler != SIG_DFL &&
+        action->sa_handler != SIG_IGN && !(action->sa_flags & SA_SIGINFO)) {
+        saved_handler = action->sa_handler;
+        struct sigaction wrapped = *action;
+        wrapped.sa_handler = signal_wrapper;
+        return real_sigaction(signal, &wrapped, old);
+    }
+    return real_sigaction(signal, action, old);
+}
+int unlink(const char *path) {
+    if (in_handler && delay_handler && strstr(path, ".bald-")) {
+        struct timespec delay = { .tv_nsec = 100000000 };
+        syscall(SYS_nanosleep, &delay, 0);
+    }
+    return real_unlink(path);
 }
 "#;
 
@@ -105,6 +142,9 @@ fn interrupts_between_working_file_mutation_and_registration_leave_no_files() {
                         .arg(&start);
                     if big {
                         command.arg(&large);
+                    }
+                    if !big && thread == "other" {
+                        command.env("INTERRUPT_DELAY_HANDLER", "1");
                     }
                     let result = command.output().unwrap();
                     if result.status.signal() != Some(libc::SIGTERM) {
