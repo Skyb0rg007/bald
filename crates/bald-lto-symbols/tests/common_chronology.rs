@@ -237,3 +237,45 @@ fn explicit_common_reload_winner_survives_original_weak_common_replay() {
     let [binding] = native.common_bindings.as_slice() else { panic!("one explicit reload binding") };
     assert!(matches!(&binding.provider, CommonProvider::Dynamic { library } if library == "reload.so"));
 }
+
+#[test]
+fn a_later_weak_definition_cannot_erase_the_preceding_ir_common() {
+    let storage = LinkStorage::new();
+    for absolute in [false, true] {
+        for weak_ir in [false, true] {
+            for common_first in [false, true] {
+                let mut data = image(true);
+                if !absolute {
+                    data[260..264].copy_from_slice(&1u32.to_le_bytes());
+                    data[264..272].copy_from_slice(&3u64.to_le_bytes());
+                    data[280..288].copy_from_slice(&376u64.to_le_bytes());
+                    data[288..296].copy_from_slice(&4u64.to_le_bytes());
+                    data[304..312].copy_from_slice(&4u64.to_le_bytes());
+                    data[358..360].copy_from_slice(&3u16.to_le_bytes());
+                    data.extend_from_slice(&12u32.to_le_bytes());
+                }
+                let dso = SharedObject::parse(&storage, "weak.so".into(), "weak.so", &data, false).unwrap();
+                let inputs = [RawInput::Dso(Box::new(dso))];
+                let (common_at, weak_at) = if common_first { (2, 3) } else { (3, 2) };
+                let mut claimed = vec![claim(LDPK_COMMON, common_at)];
+                if weak_ir {
+                    claimed.push(claim(LDPK_WEAKDEF, weak_at));
+                }
+                let mut native = NativeSymbols::default();
+                native.dynamic.insert(b"f");
+                prepare_commons(&claimed, &mut native);
+                if !weak_ir {
+                    native.record(LazySym::Def(b"f"), "weak.o", Place::at(weak_at), true);
+                }
+                preserve_definitions(&inputs, &[1], &claimed, &mut native);
+                assert_eq!(native.common_winners.get(b"f".as_slice()), Some(&Winner::Ir(0, 0)));
+                let [binding] = native.common_bindings.as_slice() else { panic!("one collision fact") };
+                if common_first && weak_ir && !absolute {
+                    assert!(matches!(&binding.provider, CommonProvider::Dynamic { library } if library == "weak.so"));
+                } else {
+                    assert!(matches!(binding.provider, CommonProvider::Common));
+                }
+            }
+        }
+    }
+}

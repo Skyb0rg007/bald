@@ -129,6 +129,7 @@ enum State {
     Weak(Source),
     Common(Source, u64),
     CopyCommon(Source, u64),
+    SharedCommon(Source, u64, usize),
     Shared(usize),
 }
 
@@ -211,6 +212,9 @@ fn settle<'link: 'names, 'names>(
         let (winner, provider) = match state {
             State::Empty | State::CopyCommon(..) => continue,
             State::Common(source, _) => (winner(source), CommonProvider::Common),
+            State::SharedCommon(source, _, library) => {
+                (winner(source), CommonProvider::Dynamic { library: libraries[library].1.name.clone() })
+            }
             State::Weak(source) => (
                 winner(source),
                 match source {
@@ -259,6 +263,8 @@ fn replay(
         state = match (state, event) {
             (State::Empty | State::Shared(_), Event::Weak(source, _))
             | (State::CopyCommon(..), Event::Weak(source, true)) => State::Weak(source),
+            (State::SharedCommon(source, size, _), Event::Weak(Source::Native(_), _)) => State::Common(source, size),
+            (State::SharedCommon(..), Event::Weak(Source::Ir(..), _)) => state,
             (State::Weak(_), Event::Weak(..))
             | (State::Common(..), Event::Weak(..))
             | (State::CopyCommon(..), Event::Weak(_, false)) => state,
@@ -272,6 +278,11 @@ fn replay(
                 let preferred =
                     matches!(next, Source::Ir(..)) && (matches!(source, Source::Native(_)) || next_size > size);
                 State::CopyCommon(if preferred { next } else { source }, size.max(next_size))
+            }
+            (State::SharedCommon(source, size, library), Event::Common(next, next_size)) => {
+                let preferred =
+                    matches!(next, Source::Ir(..)) && (matches!(source, Source::Native(_)) || next_size > size);
+                State::SharedCommon(if preferred { next } else { source }, size.max(next_size), library)
             }
             (State::Shared(library), Event::Common(source, size)) => {
                 let dso = libraries[library].1;
@@ -290,6 +301,10 @@ fn replay(
                     State::CopyCommon(source, size)
                 } else if !dso.displaces_common(symbol) && !(symbol.weak && matches!(source, Source::Ir(..))) {
                     return None;
+                } else if symbol.weak && matches!(source, Source::Ir(..)) {
+                    // Preserve COMMON precedence while remembering the original
+                    // weak data provider for generated COPY/PIC access policy.
+                    State::SharedCommon(source, size, library)
                 } else {
                     state
                 }
@@ -306,7 +321,9 @@ fn replay(
                     state
                 }
             }
-            (State::Weak(_) | State::Shared(_) | State::CopyCommon(..), Event::Shared(_)) => state,
+            (State::Weak(_) | State::Shared(_) | State::CopyCommon(..) | State::SharedCommon(..), Event::Shared(_)) => {
+                state
+            }
         };
     }
     Some(state)
