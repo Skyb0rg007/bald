@@ -195,8 +195,7 @@ impl<'link> Source<'link> {
         if state.load(Ordering::Acquire) != 2 {
             if state.compare_exchange(0, 1, Ordering::Acquire, Ordering::Acquire).is_ok() {
                 let sym = &self.lookup.symbols()[index];
-                let (_, raw) = self.lookup.visible(index).unwrap_or_default();
-                let vndx = raw & !VERSYM_HIDDEN;
+                let vndx = self.lookup.versym(index) & !VERSYM_HIDDEN;
                 let version = (vndx > VER_NDX_GLOBAL).then(|| self.lookup.version_name(vndx)).flatten();
                 let record = DsoSym::new(sym, vndx, readonly(self.sections, self.relro, sym), version);
                 // SAFETY: index < count; this thread alone writes this record
@@ -421,6 +420,19 @@ impl<'link> Definitions<'link> {
         source.lookup.find(name).map(|index| source.record(index))
     }
 
+    /// The version of the definition `name` resolves to (as `get` would),
+    /// without filling its record: None when there is no such definition.
+    pub fn version_of(&self, name: &[u8]) -> Option<Option<&'link [u8]>> {
+        match self.source.as_deref() {
+            Some(source) if self.cell().get().is_none() && source.lookup.hashed() => {
+                let index = source.lookup.find(name)?;
+                let vndx = source.lookup.versym(index) & !VERSYM_HIDDEN;
+                Some((vndx > VER_NDX_GLOBAL).then(|| source.lookup.version_name(vndx)).flatten())
+            }
+            _ => self.get(name).map(|symbol| symbol.version),
+        }
+    }
+
     /// The symbol index the library's `.gnu.hash` resolves `name` to, or
     /// None when there is no covering table.
     pub fn hashed(&self, name: &[u8]) -> Option<Option<usize>> {
@@ -508,6 +520,12 @@ impl<'link> Definitions<'link> {
     /// [`Definitions::for_each_key`]; zero otherwise.
     pub fn key_count(&self) -> usize {
         self.exact().filter(|_| !self.edited).map_or(0, |source| source.list().keys.len())
+    }
+
+    /// Symbol `index`'s raw `.dynsym` entry, for an exact library: what a walk
+    /// can test before it pays for the record.
+    pub fn raw_symbol(&self, index: usize) -> Option<&'link Sym> {
+        self.exact().and_then(|source| source.lookup.symbols().get(index))
     }
 
     /// The record of symbol `index` of an exact library, as a walk yields it.

@@ -149,6 +149,12 @@ impl<'a> Lookup<'a> {
         (!name.is_empty()).then(|| (name, self.versym.and_then(|v| v.get(index).copied()).unwrap_or(0)))
     }
 
+    /// Symbol `index`'s `.gnu.version` entry, hidden bit included; 0 without one.
+    #[inline]
+    pub fn versym(&self, index: usize) -> u16 {
+        self.versym.and_then(|v| v.get(index).copied()).unwrap_or(0)
+    }
+
     /// The `.dynsym` entries.
     pub fn symbols(&self) -> &'a [Sym] {
         self.syms

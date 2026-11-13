@@ -106,11 +106,14 @@ pub(super) fn build_copy_aliases<'link>(
     for (index, source) in dsos.iter().enumerate() {
         let dso = DsoId::from_usize_unchecked(index);
         if let Some(addresses) = by_dso.get_mut(&dso) {
-            for (ordinal, (&name, &symbol)) in source.defs.iter().enumerate() {
+            let consider = |addresses: &mut FxHashMap<u64, AddressAliases<'link>>,
+                            ordinal: usize,
+                            name: &'link [u8],
+                            symbol: &'link DsoSym<'link>| {
                 if symbol.sym_type != STT_OBJECT || is_version_lookup_key(name, symbol.version) {
-                    continue;
+                    return;
                 }
-                let Some(aliases) = addresses.get_mut(&symbol.value) else { continue };
+                let Some(aliases) = addresses.get_mut(&symbol.value) else { return };
                 if !policy.lld
                     && !symbol.weak
                     && aliases.weak
@@ -129,6 +132,26 @@ pub(super) fn build_copy_aliases<'link>(
                         .any(|&(copied, version, _)| copied == name && (!policy.lld || version == symbol.version))
                 {
                     aliases.records.push((name, symbol, policy.dso_name_globals.get(offset + ordinal).copied()));
+                }
+            };
+            // An exact library's walk tests each raw symbol first and fills
+            // only the records of candidates, at the positions a full walk has.
+            let keys = source.defs.key_count();
+            if keys > 0 {
+                let mut ordinal = 0;
+                source.defs.for_each_key(0..keys, |name, index| {
+                    let raw = source.defs.raw_symbol(index).expect("an exact library");
+                    if raw.sym_type() == STT_OBJECT
+                        && addresses.contains_key(&{ raw.st_value })
+                        && let Some(&symbol) = source.defs.record(index)
+                    {
+                        consider(addresses, ordinal, name, symbol);
+                    }
+                    ordinal += 1;
+                });
+            } else {
+                for (ordinal, (&name, &symbol)) in source.defs.iter().enumerate() {
+                    consider(addresses, ordinal, name, symbol);
                 }
             }
         }

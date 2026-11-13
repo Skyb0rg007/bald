@@ -223,8 +223,9 @@ pub fn check_shlib_undefined<'link>(
     };
     let defined = |name: &[u8]| resolution.lookup(name).is_some_and(|g| regular(&g.def));
     let versioned = |name: &[u8], version: &[u8]| -> Option<Vec<u8>> {
-        let default = |dso: &&&bald_dynamic::SharedObject| {
-            (dso.definition(name)).is_some_and(|symbol| symbol.version == Some(version))
+        let default = |dso: &&&bald_dynamic::SharedObject| match name.windows(2).any(|pair| pair == b"@@") {
+            true => (dso.definition(name)).is_some_and(|symbol| symbol.version == Some(version)),
+            false => dso.defs.version_of(name) == Some(Some(version)),
         };
         if providers.iter().any(|dso| default(&dso)) {
             return None;
