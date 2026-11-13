@@ -156,7 +156,10 @@ fn executable_stack_and_rwx_segments_are_reported() {
     let sc = script.to_str().unwrap().to_string();
     let (_, out) = t2.link(&["-T", &sc]);
     let stderr = assert_success(&out);
-    assert!(!stderr.contains("RWX permissions"), "{stderr}");
+    assert!(stderr.contains("RWX permissions"), "GNU warns about the script's RWX LOAD: {stderr}");
+    let (_, out) = t2.link(&["-T", &sc, "--personality=lld"]);
+    let stderr = assert_success(&out);
+    assert!(!stderr.contains("RWX permissions"), "LLD leaves this warning disabled: {stderr}");
     let (_, out) = t2.link(&["-T", &sc, "--warn-rwx-segments"]);
     let stderr = assert_success(&out);
     assert!(stderr.contains("RWX permissions"), "{stderr}");
@@ -543,23 +546,37 @@ fn legacy_constructor_and_destructor_contributions_reverse_their_entries() {
                 vec!["-static"],
                 vec!["-no-pie"],
                 vec!["-pie"],
-                vec!["-pie", "-Wl,--pack-dyn-relocs=relr"],
+                // Generic --pack-dyn-relocs=relr intentionally omits glibc's
+                // loader-version dependency, as LLD does. Exercise packed
+                // constructors with the libc-compatible option instead.
+                vec!["-pie", "-Wl,-z,pack-relative-relocs"],
                 vec!["-pie", "-Wl,--no-apply-dynamic-relocs"],
                 vec!["-pie", "-Wl,--emit-relocs"],
             ] {
                 let expected =
                     if section.starts_with(".ctors") { "second\nfirst\nmain\n" } else { "main\nfirst\nsecond\n" };
                 let reference = t.path("reference");
-                output_ok(
-                    Command::new("gcc").arg(input).args(&flags[..1]).arg("-o").arg(&reference),
-                    "GNU reference link",
-                );
+                let packed = flags.contains(&"-Wl,-z,pack-relative-relocs");
+                let mut reference_link = Command::new("gcc");
+                reference_link.arg(input).args(&flags[..1]);
+                if packed {
+                    reference_link.arg("-Wl,-z,pack-relative-relocs");
+                }
+                output_ok(reference_link.arg("-o").arg(&reference), "GNU reference link");
                 assert_eq!(String::from_utf8_lossy(&run(&reference).stdout), expected);
                 let exe = t.path("legacy");
                 output_ok(with_bald("gcc", &t).arg(input).args(&flags).arg("-o").arg(&exe), "Bald legacy link");
                 let output = run(&exe);
                 assert!(output.status.success(), "{section} {flags:?}: {output:?}");
                 assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{section} {flags:?}");
+                if packed {
+                    for image in [&reference, &exe] {
+                        let dynamic = readelf_stdout(&["-dW"], image);
+                        assert!(dynamic.contains("(RELR)"), "{section}: {dynamic}");
+                        let versions = readelf_stdout(&["-WV"], image);
+                        assert!(versions.contains("GLIBC_ABI_DT_RELR"), "{section}: {versions}");
+                    }
+                }
                 if flags.contains(&"-Wl,--emit-relocs") {
                     let relocs = readelf_stdout(&["-rW"], &exe);
                     let symbol = |name| symbol_value(&exe, name).unwrap();
@@ -1493,7 +1510,7 @@ fn replacing_script_leaves_standard_bounds_undefined() {
     std::fs::write(&insert, "SECTIONS { .foo : { *(.foo) } } INSERT AFTER .data;\n").unwrap();
     let exe = t.link_ok(&["-T", replacing.to_str().unwrap()]);
     for name in names {
-        assert_eq!(symbol_value(&exe, name), Some(0), "{name} defined under a replacing script");
+        assert_eq!(symbol_value(&exe, name), None, "{name} defined under a replacing script");
     }
     let exe = t.link_ok(&["-T", insert.to_str().unwrap()]);
     for name in names {

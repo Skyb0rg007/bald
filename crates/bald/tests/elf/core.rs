@@ -358,7 +358,7 @@ fn gotpcrel_relaxation_keeps_the_slot_out_of_reach() {
     let mut t = TestDir::new();
     t.compile(
         "far.s",
-        r"
+        r#"
     .text
     .globl _start
 _start:
@@ -380,7 +380,11 @@ near: .quad 4
 far: .quad 7
     .globl absy
     .set absy, 0x10
-",
+    # A read-only section between GOT and data keeps LLD from mapping their
+    # multi-gigabyte virtual gap into one enormous writable file range.
+    .section .bridge,"a",@progbits
+    .byte 0
+"#,
         &[],
     );
     // The opcode byte of each GOT load in order (`call *` reads ff, its
@@ -389,16 +393,64 @@ far: .quad 7
         let start = sym_addr(exe, "_start");
         [1, 11, 21, 31].map(|at| read_at_va(exe, start + at, 1)[0])
     };
-    let far = ["--section-start=.data=0x100001000"];
-    let exe = t.link_ok(&far);
-    assert_eq!(run(&exe).status.code(), Some(30));
-    assert_eq!(opcodes(&exe), [0x8d, 0x8b, 0xc7, 0xe8]);
-    let exe = t.link_ok(&["--section-start=.data=0x100001000", "--no-relax"]);
-    assert_eq!(run(&exe).status.code(), Some(30));
-    assert_eq!(opcodes(&exe), [0x8b, 0x8b, 0x8b, 0x15]);
-    let exe = t.link_ok(&[]);
-    assert_eq!(run(&exe).status.code(), Some(30));
-    assert_eq!(opcodes(&exe), [0x8d, 0x8d, 0xc7, 0xe8]);
+    let check = |exe: &Path, lld: bool, far: bool, relax: bool, reference: bool| {
+        assert!(
+            std::fs::metadata(exe).unwrap().len() < 1024 * 1024,
+            "fixture must keep its large virtual gap out of the file"
+        );
+        assert_eq!(run(exe).status.code(), Some(30));
+        if far {
+            assert!(sym_addr(exe, "far") - sym_addr(exe, "_start") > 0x8000_0000);
+        }
+        let expected = if !relax {
+            [0x8b, 0x8b, 0x8b, 0x15]
+        } else {
+            let near = if lld { 0x8d } else { 0xc7 };
+            // LLD keeps the absolute symbol's GOT slot; Bald can encode its
+            // fitting value directly, like GNU's MOV-imm relaxation.
+            [near, if far { 0x8b } else { near }, if lld && reference { 0x8b } else { 0xc7 }, 0xe8]
+        };
+        assert_eq!(opcodes(exe), expected, "lld={lld} far={far} relax={relax} reference={reference}");
+    };
+    for lld in [false, true] {
+        let personality = if lld { "--personality=lld" } else { "--personality=gnu" };
+        let reference = if lld {
+            Some(bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld))
+        } else {
+            bald_test_support_elf::elf_script::system_ld_path()
+        };
+        for (far, relax) in [(true, true), (true, false), (false, true)] {
+            // Keep .text low in both personalities: otherwise LLD can place
+            // orphan code next to the high .data, hiding the reach boundary.
+            let mut flags = vec![
+                "--section-start=.text=0x401000",
+                "--section-start=.rodata=0x402000",
+                "--section-start=.got=0x403000",
+                "--section-start=.bridge=0x404000",
+            ];
+            flags.push(if far { "--section-start=.data=0x100001000" } else { "--section-start=.data=0x405000" });
+            if !relax {
+                flags.push("--no-relax");
+            }
+            let mut bald_flags = flags.clone();
+            bald_flags.extend(["--no-fork", "--threads=1", personality]);
+            let exe = t.link_ok(&bald_flags);
+            check(&exe, lld, far, relax, false);
+            if let Some(reference) = &reference {
+                let output =
+                    Command::new(reference).args(&flags).args(&t.objects).arg("-o").arg(&exe).output().unwrap();
+                if !output.status.success() && !lld && far && relax {
+                    // GNU's relaxer may refuse a far target instead of keeping
+                    // its GOT load; Bald retains that slot in either mode.
+                    assert!(!output.status.success());
+                    assert!(String::from_utf8_lossy(&output.stderr).contains("relink with --no-relax"));
+                } else {
+                    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+                    check(&exe, lld, far, relax, true);
+                }
+            }
+        }
+    }
 }
 
 #[test]

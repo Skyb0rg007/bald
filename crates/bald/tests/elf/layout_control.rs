@@ -571,19 +571,83 @@ fn assert_loads_apart(exe: &Path) -> Vec<Load> {
     l
 }
 
-/// GNU's runtime prefix sections keep their own default-script addresses.
-/// Moving only .text onto that prefix must diagnose the overlapping mappings.
+/// GNU refuses its overlapping default-script runtime prefix here. Bald
+/// instead follows its documented header-below-text policy and LLD's safe
+/// acceptance. A static image with actual metadata overlap remains refused.
 #[test]
-fn text_at_the_image_base_rejects_overlapping_runtime_sections() {
+fn text_at_the_image_base_keeps_runtime_mappings_safe() {
     if !x86_64_host() {
         return;
     }
     let t = TestDir::new();
+    let check_mapping = |image: &Path| {
+        let output = run(image);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "hi 42 0 3\n");
+        let l = assert_loads_apart(image);
+        for load in &l {
+            assert_eq!(load.offset % PAGE, load.vaddr % PAGE, "{load:x?}");
+            assert!(load.filesz <= load.memsz, "{load:x?}");
+        }
+        let bytes = std::fs::read(image).unwrap();
+        let phoff = u64::from_le_bytes(bytes[32..40].try_into().unwrap());
+        let phentsize = u16::from_le_bytes(bytes[54..56].try_into().unwrap()) as u64;
+        let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as u64;
+        assert_eq!(l[0].offset, 0, "{l:x?}");
+        assert!(l[0].filesz >= phoff + phentsize * phnum, "headers not mapped: {l:x?}");
+        assert!(l[0].vaddr < 0x40_0000, "headers not below text: {l:x?}");
+        assert_eq!(section(image, ".text").addr, 0x40_0000);
+        for name in [
+            ".note.gnu.build-id",
+            ".interp",
+            ".dynsym",
+            ".dynstr",
+            ".init",
+            ".plt",
+            ".text",
+            ".fini",
+            ".rodata",
+            ".eh_frame",
+            ".init_array",
+            ".fini_array",
+            ".dynamic",
+            ".got",
+            ".data",
+            ".bss",
+        ] {
+            let sec = section(image, name);
+            let load = l
+                .iter()
+                .find(|load| load.vaddr <= sec.addr && sec.addr + sec.size <= load.vaddr + load.memsz)
+                .unwrap_or_else(|| panic!("{name} not mapped: {sec:x?} {l:x?}"));
+            if name != ".bss" {
+                assert_eq!(sec.offset - load.offset, sec.addr - load.vaddr, "{name}: {sec:x?} {load:x?}");
+                assert!(sec.offset + sec.size <= load.offset + load.filesz, "{name}: {sec:x?} {load:x?}");
+            }
+        }
+    };
     for flags in [&["-no-pie"][..], &["-static"]] {
         let options = [flags, &["-Wl,-Ttext=0x400000", "-Wl,--build-id"]].concat();
-        let (_, out) = gcc_link(&t, "ttext.c", HELLO, &options);
-        assert!(!out.status.success(), "{}", stderr(&out));
-        assert!(stderr(&out).contains("share a 0x1000-byte page"), "{}", stderr(&out));
+        let (exe, out) = gcc_link(&t, "ttext.c", HELLO, &options);
+        if flags.contains(&"-static") {
+            assert!(!out.status.success(), "{}", stderr(&out));
+            assert!(stderr(&out).contains("section .text overlaps the metadata preceding it"), "{}", stderr(&out));
+        } else {
+            assert!(out.status.success(), "{}", stderr(&out));
+            check_mapping(&exe);
+            assert_eq!(loads(&exe)[0].vaddr, 0x3f_f000);
+            let lld = t.path("lld");
+            let reference = Command::new("gcc")
+                .args(bald_test_support_lld::fuse_ld_lld())
+                .arg(t.path("ttext.c"))
+                .args(&options)
+                .arg("-o")
+                .arg(&lld)
+                .output()
+                .unwrap();
+            assert!(reference.status.success(), "{}", stderr(&reference));
+            check_mapping(&lld);
+        }
         let reference = Command::new("gcc")
             .arg("-fuse-ld=bfd")
             .arg(t.path("ttext.c"))
@@ -629,7 +693,8 @@ fn an_orphan_placed_below_the_image_loads_first() {
             if far.addr < 0x40_0000 {
                 // The headers lead the lowest LOAD, below the orphan.
                 assert_eq!(l[0].offset, 0, "{l:#x?}");
-                assert!(l[0].vaddr <= far.addr && far.addr < l[0].vaddr + l[0].memsz);
+                assert!(l[0].vaddr < far.addr);
+                assert!(l.iter().any(|load| load.vaddr <= far.addr && far.addr < load.vaddr + load.memsz));
             }
         }
     }
