@@ -738,7 +738,11 @@ pub fn add_pdb_states(state: &mut State, pdb_states: &[Vec<u8>]) {
 // namespaces share an output. Loader-owned tables and executable storage do
 // not gain admission through this path.
 fn ordered_registry(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], name: &[u8], target: usize) -> bool {
-    if matches!(name, b".idata" | b".didat" | b".edata" | b".00cfg" | b".pdata" | b".tls" | b".CRT")
+    // Callback rows already carry an ordered proof even with one subsection;
+    // the target may also hold ordinary data or reserved capacity.
+    let crt = name == b".CRT" && prepared.outsecs[target].name == b".rdata";
+    if matches!(name, b".idata" | b".didat" | b".edata" | b".00cfg" | b".pdata" | b".tls")
+        || name == b".CRT" && !crt
         || prepared.outsecs[target].chars & IMAGE_SCN_MEM_EXECUTE != 0
     {
         return false;
@@ -756,7 +760,11 @@ fn ordered_registry(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], name: &
             }
             if placement.out.index() != target
                 || object.sections[si].characteristics & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE) != 0
-                || bald_pe_incr_refs::policy::group_of(section) != Some(name)
+                || if crt {
+                    !section.starts_with(b".CRT$X")
+                } else {
+                    bald_pe_incr_refs::policy::group_of(section) != Some(name)
+                }
             {
                 return false;
             }
@@ -767,7 +775,7 @@ fn ordered_registry(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], name: &
             }
         }
     }
-    joined
+    joined || crt && first.is_some()
 }
 
 /// Admit generated directories tracked by image coordinates, native ordered
@@ -809,6 +817,11 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
                 (0..object.sections.len()).all(|si| bald_pe_write_plan::canonical(object.section_name_at(si)) != name)
             })
         {
+            continue;
+        }
+        // Ordinary contributions already keep canonical output coordinates,
+        // including zero storage following a transitive .data -> .rdata merge.
+        if matches!((name, target), (b".rdata", b".text") | (b".data", b".rdata") | (b".bss", b".rdata")) {
             continue;
         }
         if ordered_registry(prepared, objects, name, merged.target.index()) {
