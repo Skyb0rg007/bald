@@ -340,7 +340,12 @@ pub fn start(
                         // Never past the file: a chunk claimed below its end
                         // stops there, rather than at a page it does not back.
                         let end = (off + CHUNK).min(len).min(control.end.load(Ordering::Acquire));
-                        if reused && empty(off, end) {
+                        // Nor is what it stores as zeros: room an earlier
+                        // link cleared, or that something read since.
+                        // SAFETY: inside the mapping, which nothing writes
+                        // until these workers join.
+                        let zeros = || unsafe { std::slice::from_raw_parts((address + off) as *const u8, end - off) };
+                        if reused && (empty(off, end) || zeros().iter().all(|&byte| byte == 0)) {
                             continue;
                         }
                         if reused {
