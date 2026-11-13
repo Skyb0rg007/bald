@@ -174,7 +174,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if let Some(command) = command {
                     self.dot = insert_entry(inputs, self.outsecs, command, self.dot)?;
                 }
-                let ignored = self.ignored_dot.take();
+                let (cursor, ignored) = ((self.dot, self.ignored_dot, self.section_resume), self.ignored_dot.take());
                 if let Some(dot) = self.rejected_resume.take() {
                     self.dot = dot;
                 }
@@ -211,10 +211,12 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 }
                 let output = &self.outsecs[index];
                 let stripped = inputs.stripped_output(index, output);
-                if stripped && inputs.ignored_empty_address(output, stripped) {
-                    self.ignored_dot = ignored.or(Some(before));
-                    self.section_resume = self.ignored_dot;
-                }
+                (self.dot, self.ignored_dot, self.section_resume) = inputs.removed_cursor(
+                    output,
+                    (stripped, before, ignored),
+                    cursor,
+                    (self.dot, self.ignored_dot, self.section_resume),
+                );
                 if inputs.lld {
                     if !bald_layout_script_segments::lld::absent(output, script, &inputs.empty_retention)
                         && (output.inputs.any() || output.inputs.boundary() || !stripped)

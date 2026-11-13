@@ -836,6 +836,24 @@ impl PassInputs<'_> {
             && bald_layout_script_types::output_description(self.layout.sections, output)
                 .is_some_and(|description| description.addr.is_some() && !self.body_symbols(description))
     }
+    /// An absent backend input cannot consume a removed description's two cursors.
+    #[inline]
+    pub fn removed_cursor(
+        &self,
+        output: &OutputSection,
+        (stripped, before, ignored): (bool, u64, Option<u64>),
+        prior: (u64, Option<u64>, Option<u64>),
+        current: (u64, Option<u64>, Option<u64>),
+    ) -> (u64, Option<u64>, Option<u64>) {
+        if prior.1.is_some() && self.empty_backend_orphan(output) {
+            prior
+        } else if stripped && self.ignored_empty_address(output, stripped) {
+            let ignored = ignored.or(Some(before));
+            (current.0, ignored, ignored)
+        } else {
+            current
+        }
+    }
     pub fn retained_empty_output(&self, output: &OutputSection) -> bool {
         output.size == 0
             && self.lld
