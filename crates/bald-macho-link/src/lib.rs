@@ -122,6 +122,7 @@ pub fn link<'link>(
         stub_size,
         mode,
         mut dylib_uses,
+        previous_dylibs,
         mut names,
         mut object_names,
         mut import_ordinal,
@@ -142,6 +143,7 @@ pub fn link<'link>(
         hidden_weak,
     } = prepare(
         PrepareOptions {
+            previous_dylibs: opts.previous_dylibs,
             lto_references: opts.lto_references,
             lto_strong_references: opts.lto_strong_references,
             sectcreate: opts.sectcreate,
@@ -323,6 +325,7 @@ pub fn link<'link>(
     let unused_dylibs =
         (unused.iter()).filter(|_| opts.warn_unused_dylibs).map(|&index| dylibs[index].install_name.clone()).collect();
     bald_macho_dylib_plan::weaken_optional(&mut dylib_uses, dylib_imports(), &import_ordinal, &weak_imports);
+    bald_macho_dylib_plan::fulfil_previous(&previous_dylibs, dylib_imports(), &import_ordinal, &names, &mut dylib_uses);
     let removed_weak = bald_macho_dylib_plan::strip(
         &unused,
         opts.dead_strip_dylibs,

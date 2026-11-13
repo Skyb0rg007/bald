@@ -201,6 +201,55 @@ class Followup(unittest.TestCase):
                         decoded.append((libraries, binding))
                     self.assertEqual(*decoded, (arch, directive, version))
 
+    def test_previous_provider_fulfils_only_referenced_explicit_linkage(self):
+        for arch in ARCHES:
+            stub = self.stub(arch, 'original',
+                f'exports:\n  - targets: [ {arch}-macos ]\n'
+                '    symbols: [ _value, _other, "$ld$previous$/prior$2.0$1$11.0$12.0$_value$" ]\n')
+            for redirected in [False, True]:
+                for ordinary in [False, True]:
+                    caller = self.cc(arch, '.data\n.globl _pointer\n_pointer:.quad '
+                                     + ('_value' if redirected else '0') + '\n.quad '
+                                     + ('_other' if ordinary else '0') + '\n')
+                    for needed in [False, True]:
+                        for dead_strip in [False, True]:
+                            flags = (['-needed_library', stub] if needed else [])
+                            flags += ['-dead_strip'] if dead_strip else []
+                            expected = (['/original'] if not redirected or ordinary or needed else [])
+                            expected += ['/prior'] if redirected else []
+                            for reference in [True, False]:
+                                with self.subTest(arch=arch, redirected=redirected, ordinary=ordinary,
+                                                  needed=needed, dead_strip=dead_strip, reference=reference):
+                                    path = self.link(arch, [caller, stub], flags, reference=reference)
+                                    loads = self.tool('llvm-objdump', '--macho', '--dylibs-used', path)
+                                    self.assertEqual(loads.returncode, 0, loads.stderr)
+                                    actual = [line.strip().split(' (compatibility')[0]
+                                              for line in loads.stdout.splitlines()[1:] if 'image-' not in line]
+                                    self.assertEqual(actual, expected)
+
+    def test_previous_provider_identity_survives_shared_install_names(self):
+        for arch in ARCHES:
+            original = self.stub(arch, 'original',
+                f'exports:\n  - targets: [ {arch}-macos ]\n'
+                '    symbols: [ _value, "$ld$previous$/prior$2.0$1$11.0$12.0$_value$" ]\n')
+            prior = self.stub(arch, 'prior',
+                f'exports:\n  - targets: [ {arch}-macos ]\n    symbols: [ _value, _other ]\n')
+            for symbol in ['_value', '_other']:
+                caller = self.cc(arch, '.data\n.globl _pointer\n_pointer:.quad '+symbol+'\n')
+                for earlier in [False, True]:
+                    inputs = [original, prior] if earlier else [prior, original]
+                    expected = ['/original', '/prior'] if earlier else ['/prior', '/original']
+                    if earlier and symbol == '_value':
+                        expected = ['/prior']
+                    for reference in [True, False]:
+                        with self.subTest(arch=arch, symbol=symbol, earlier=earlier, reference=reference):
+                            path = self.link(arch, [caller, *inputs], reference=reference)
+                            loads = self.tool('llvm-objdump', '--macho', '--dylibs-used', path)
+                            self.assertEqual(loads.returncode, 0, loads.stderr)
+                            actual = [line.strip().split(' (compatibility')[0]
+                                      for line in loads.stdout.splitlines()[1:] if 'image-' not in line]
+                            self.assertEqual(actual, expected)
+
     def test_f241_hide_add_weak_and_malformed_directives(self):
         for arch in ARCHES:
             caller = self.cc(arch, '.data\n.globl _pointer\n_pointer:.quad _value\n')

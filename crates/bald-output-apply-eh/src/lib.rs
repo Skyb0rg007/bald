@@ -812,32 +812,51 @@ pub fn write_eh_frame<'link>(
     }
     header[1] = 0x1b; // DW_EH_PE_pcrel | sdata4
     header[3] = 0x3b; // DW_EH_PE_datarel | sdata4
-    let eh_pointer = signed32(eh_pointer as i64)
+    let modulo32 = !layout.lld && layout.arch.is_32bit();
+    let eh_pointer = if modulo32 { header_offset32::<true>(eh_pointer) } else { header_offset32::<false>(eh_pointer) }
         .ok_or_else(|| missing(".eh_frame pointer is out of .eh_frame_hdr's signed 32-bit range"))?;
     write32(header, 4, eh_pointer);
     write32(header, 8, fde_count);
-    header[12..].par_chunks_mut(8 * 4096).zip(fde_table.par_chunks(4096)).try_for_each(
-        |(entries, table)| -> Result<()> {
-            for (i, (pc, fde)) in table.iter().enumerate() {
-                let pc = signed32(pc.wrapping_sub(hdr.addr) as i64)
-                    .ok_or_else(|| missing("FDE address is out of .eh_frame_hdr's signed 32-bit range"))?;
-                let fde = signed32(fde.wrapping_sub(hdr.addr) as i64)
-                    .ok_or_else(|| missing("FDE record is out of .eh_frame_hdr's signed 32-bit range"))?;
-                write32(entries, i * 8, pc);
-                write32(entries, 4 + i * 8, fde);
-            }
-            // Everything after the four encoding bytes is a 32-bit word.
-            if big {
-                bald_elf_byteorder::swap_words(entries, 4);
-            }
-            Ok(())
-        },
-    )?;
+    if modulo32 {
+        write_header_entries::<true>(&mut header[12..], &fde_table, hdr.addr, big)?;
+    } else {
+        write_header_entries::<false>(&mut header[12..], &fde_table, hdr.addr, big)?;
+    }
     if big {
         bald_elf_byteorder::swap_words(&mut header[4..12], 4);
     }
     Ok(())
 }
+
+#[inline]
+fn header_offset32<const MODULO32: bool>(offset: u64) -> Option<u32> {
+    if MODULO32 { Some(offset as u32) } else { signed32(offset as i64) }
+}
+// Select wrapping once per table; ordinary 64-bit entries keep the same
+// signed-range checks without a target-policy branch inside their loop.
+fn write_header_entries<const MODULO32: bool>(
+    entries: &mut [u8],
+    fde_table: &[(u64, u64)],
+    header_addr: u64,
+    big: bool,
+) -> Result<()> {
+    entries.par_chunks_mut(8 * 4096).zip(fde_table.par_chunks(4096)).try_for_each(|(entries, table)| -> Result<()> {
+        for (i, (pc, fde)) in table.iter().enumerate() {
+            let pc = header_offset32::<MODULO32>(pc.wrapping_sub(header_addr))
+                .ok_or_else(|| missing("FDE address is out of .eh_frame_hdr's signed 32-bit range"))?;
+            let fde = header_offset32::<MODULO32>(fde.wrapping_sub(header_addr))
+                .ok_or_else(|| missing("FDE record is out of .eh_frame_hdr's signed 32-bit range"))?;
+            write32(entries, i * 8, pc);
+            write32(entries, 4 + i * 8, fde);
+        }
+        // Everything after the four encoding bytes is a 32-bit word.
+        if big {
+            bald_elf_byteorder::swap_words(entries, 4);
+        }
+        Ok(())
+    })
+}
+
 // Only unused synthetic rows belong to this writer. Input sections and
 // script data can occupy the rest of the output .eh_frame_hdr section.
 fn clear_header_tail(out: &mut [u8], start: usize, rows: usize, reserved: usize, width: usize) -> Result<usize> {
@@ -863,6 +882,16 @@ fn eh_header_size(rows: usize, width: usize) -> Result<usize> {
 mod tests {
     use super::*;
     use bald_elf_types::{R_386_32, R_AARCH64_ABS32, R_RISCV_32, R_X86_64_32};
+    #[test]
+    fn gnu_elf32_header_offsets_wrap_at_the_target_address_width() {
+        let offset = 0xfff0_0000u64.wrapping_sub(0x0804_9000);
+        assert_eq!(header_offset32::<true>(offset), Some(0xf7eb_7000));
+        assert_eq!(header_offset32::<false>(offset), None);
+        let reverse = 0x10000u64.wrapping_sub(0xfff0_0000);
+        assert_eq!(header_offset32::<true>(reverse), Some(0x0011_0000));
+        assert_eq!(header_offset32::<false>(reverse), None);
+        assert_eq!(header_offset32::<false>((-16i64) as u64), Some(0xffff_fff0));
+    }
     #[test]
     fn unused_header_rows_clear_without_touching_input_payload() {
         for width in [4, 8] {

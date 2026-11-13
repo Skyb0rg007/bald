@@ -136,7 +136,16 @@ class Retained(Audit):
             self.assertEqual(self.tool([self.root/'out']).returncode, 0)
 
     def test_second_patch_removes_zero_filled_tls(self):
-        self.compile('main', 'int g(int); int main(void){return g(3)<0;}', '-O1')
+        self.check_tls_removal(keep_template=True)
+
+    def test_removing_last_tls_segment_uses_cold_geometry(self):
+        self.check_tls_removal(keep_template=False)
+
+    def check_tls_removal(self, keep_template):
+        main = ('__thread int retained_tls=1; int g(int); '
+                'int main(void){return g(3)<0 || retained_tls!=1;}' if keep_template else
+                'int g(int); int main(void){return g(3)<0;}')
+        self.compile('main', main, '-O1')
         sources = [
             '__thread int tl_a=3; __thread int tl_z; int g(int x){volatile int y=x;tl_z+=y;return y+1+tl_a+tl_z;}',
             '__thread int tl_a=3; __thread int tl_z; int g(int x){volatile int y=x;tl_z+=y;y=y*y*7+5;return y+1+tl_a+tl_z;}',
@@ -145,13 +154,19 @@ class Retained(Audit):
         for step, source in enumerate(sources):
             self.compile('edit', source, '-O1')
             stats = self.relink()
-            if step:
+            if step == 1 or (step == 2 and keep_template):
                 self.assertIn('replace-link:', stats)
+            elif step == 2:
+                self.assertNotIn('replace-link:', stats)
+                self.assertIn('the last thread-local data goes, and its segment with it', stats)
         self.relink(cold=True)
         for name in ('out','cold'):
             report = self.checked(['readelf', '-sW', self.root/name]).decode()
             self.assertNotIn('tl_z', report)
             self.assertNotIn('tl_a', report)
+            headers = self.checked(['readelf', '-lW', self.root/name]).decode()
+            self.assertEqual(bool(re.search(r'^\s*TLS\s', headers, re.M)), keep_template)
+            self.assertEqual(self.tool([self.root/name]).returncode, 0)
 
     def test_search_dir_is_visible_to_later_includes(self):
         obj = self.obj('includes', '.text\n.globl _start\n_start: ret\n')

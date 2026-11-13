@@ -700,6 +700,7 @@ fn link_inner(
         dead_strip_dylibs: macho_args.dead_strip_dylibs,
         loader_exports: &loader_exports,
         loader_weak_exports: &loader_weak_exports,
+        previous_dylibs: &parsed_dylibs.previous_dylibs,
         why_live: &macho_args.why_live,
         undefined,
         static_executable,

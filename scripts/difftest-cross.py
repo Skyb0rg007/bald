@@ -83,7 +83,7 @@ TARGETS = {
         "aarch64",
         "aarch64-linux-gnu-",
         "qemu-aarch64-static",
-        "/usr/aarch64-linux-gnu",
+        os.environ.get("BALD_TEST_SYSROOT_PREFIX", "") + "/usr/aarch64-linux-gnu",
         "AArch64",
         "R_AARCH64_",
     ),
@@ -91,7 +91,7 @@ TARGETS = {
         "riscv64",
         "riscv64-linux-gnu-",
         "qemu-riscv64-static",
-        "/usr/riscv64-linux-gnu",
+        os.environ.get("BALD_TEST_SYSROOT_PREFIX", "") + "/usr/riscv64-linux-gnu",
         "RISC-V",
         "R_RISCV_",
         ("-march=rv64gc", "-mabi=lp64d"),
@@ -100,7 +100,7 @@ TARGETS = {
         "ppc64le",
         "powerpc64le-linux-gnu-",
         "qemu-ppc64le-static",
-        "/usr/powerpc64le-linux-gnu",
+        os.environ.get("BALD_TEST_SYSROOT_PREFIX", "") + "/usr/powerpc64le-linux-gnu",
         "PowerPC64",
         "R_PPC64_",
     ),
@@ -181,10 +181,16 @@ void _start(void) {
 }
 """
     else:
+        # A freestanding entry has no CRT to establish gp before relaxed
+        # small-data accesses. Protect this setup from relaxing to gp itself.
         start = r"""
 extern long feature_data;
 extern int verify(long);
 void _start(void) {
+    asm volatile(".option push\n.option norelax\n"
+                 "1: auipc gp, %%pcrel_hi(__global_pointer$)\n"
+                 "   addi gp, gp, %%pcrel_lo(1b)\n"
+                 ".option pop" ::: "gp", "memory");
     int rc = verify(feature_data);
     register long a7 asm("a7") = 93;
     register long a0 asm("a0") = rc;

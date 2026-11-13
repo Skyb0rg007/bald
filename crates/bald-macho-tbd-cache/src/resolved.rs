@@ -7,7 +7,7 @@ use std::path::PathBuf;
 pub struct Rows {
     pub dylibs: Vec<MachoDylib>,
     pub implicit_parents: Vec<usize>,
-    pub redirected_inputs: Vec<usize>,
+    pub previous_dylibs: Vec<bald_macho_types::PreviousDylib>,
 }
 
 pub struct Ticket {
@@ -50,13 +50,20 @@ fn encode(rows: &Rows, identity: u64, key: &[u8; 32]) -> Vec<u8> {
     for dylib in &rows.dylibs {
         write_blob(&mut payload, &super::wire::encode(dylib, identity, key));
     }
-    for indices in [&rows.implicit_parents, &rows.redirected_inputs] {
-        write_usize(&mut payload, indices.len());
-        for &index in indices {
-            write_usize(&mut payload, index);
+    write_usize(&mut payload, rows.implicit_parents.len());
+    for &index in &rows.implicit_parents {
+        write_usize(&mut payload, index);
+    }
+    write_usize(&mut payload, rows.previous_dylibs.len());
+    for edge in &rows.previous_dylibs {
+        write_usize(&mut payload, edge.provider);
+        write_usize(&mut payload, edge.parent);
+        write_usize(&mut payload, edge.symbols.len());
+        for symbol in &edge.symbols {
+            write_blob(&mut payload, symbol);
         }
     }
-    let mut bytes = Vec::from(*b"BTBDRES1");
+    let mut bytes = Vec::from(*b"BTBDRES2");
     bytes.extend_from_slice(&bald_sha256::sha256(&payload));
     bytes.extend_from_slice(&payload);
     bytes
@@ -64,7 +71,7 @@ fn encode(rows: &Rows, identity: u64, key: &[u8; 32]) -> Vec<u8> {
 
 fn decode(bytes: &[u8], identity: u64, key: &[u8; 32], inputs: usize) -> Option<Rows> {
     let mut header = Cursor::new(bytes);
-    if header.take(8)? != b"BTBDRES1" {
+    if header.take(8)? != b"BTBDRES2" {
         return None;
     }
     let hash = header.take(32)?;
@@ -81,14 +88,23 @@ fn decode(bytes: &[u8], identity: u64, key: &[u8; 32], inputs: usize) -> Option<
         })
     };
     let implicit_parents = indices()?;
-    let redirected_inputs = indices()?;
+    let previous_dylibs = reader.list(24, |r| {
+        let provider = r.num()?;
+        let parent = r.num()?;
+        let symbols = r.list(8, |r| Some(r.blob()?.to_vec()))?;
+        (provider < dylibs.len() && parent < inputs).then_some(bald_macho_types::PreviousDylib {
+            provider,
+            parent,
+            symbols,
+        })
+    })?;
     if dylibs.len() != inputs.checked_add(implicit_parents.len())?
         || reader.remaining_len() != 0
         || dylibs.iter().any(|d| !d.reexported.is_empty() || !d.inlined.is_empty())
     {
         return None;
     }
-    Some(Rows { dylibs, implicit_parents, redirected_inputs })
+    Some(Rows { dylibs, implicit_parents, previous_dylibs })
 }
 
 #[cfg(test)]
@@ -110,7 +126,11 @@ mod tests {
                 MachoDylib { install_name: "/inner".into(), ..MachoDylib::default() },
             ],
             implicit_parents: vec![0],
-            redirected_inputs: vec![0],
+            previous_dylibs: vec![bald_macho_types::PreviousDylib {
+                provider: 1,
+                parent: 0,
+                symbols: vec![b"_weak".to_vec()],
+            }],
         };
         let bytes = encode(&rows, 17, &[3; 32]);
         let parsed = decode(&bytes, 17, &[3; 32], 1).unwrap();
@@ -128,7 +148,16 @@ mod tests {
         for (identity, key, inputs) in [(0, [3; 32], 1), (18, [3; 32], 1), (17, [4; 32], 1), (17, [3; 32], 2)] {
             assert!(decode(&bytes, identity, &key, inputs).is_none());
         }
+        let mut old = bytes.clone();
+        old[..8].copy_from_slice(b"BTBDRES1");
+        assert!(decode(&old, 17, &[3; 32], 1).is_none());
         let mut bad = rows;
+        bad.previous_dylibs[0].provider = 2;
+        assert!(decode(&encode(&bad, 17, &[3; 32]), 17, &[3; 32], 1).is_none());
+        bad.previous_dylibs[0].provider = 1;
+        bad.previous_dylibs[0].parent = 1;
+        assert!(decode(&encode(&bad, 17, &[3; 32]), 17, &[3; 32], 1).is_none());
+        bad.previous_dylibs[0].parent = 0;
         bad.implicit_parents[0] = 1;
         assert!(decode(&encode(&bad, 17, &[3; 32]), 17, &[3; 32], 1).is_none());
         bad.implicit_parents[0] = 0;

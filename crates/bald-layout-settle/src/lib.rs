@@ -149,6 +149,11 @@ pub fn wide_eh_frame_hdr(files: &[FileRef<'_>], layout: &Layout<'_>) -> Result<b
     let (Some(eh_sec), Some(hdr_sec)) = (synthetic.eh_sec, synthetic.eh_hdr_sec) else {
         return Ok(false);
     };
+    // GNU's ELF32 consumer adds sdata4 offsets modulo the target address
+    // width, so every valid address is reachable without a wider table.
+    if !layout.target.lld && layout.target.arch.is_32bit() {
+        return Ok(false);
+    }
     let outsecs = &layout.sections.outsecs;
     let hdr = outsecs[hdr_sec].addr;
     let fits = |address: u64| i32::try_from(address.wrapping_sub(hdr) as i64).is_ok();

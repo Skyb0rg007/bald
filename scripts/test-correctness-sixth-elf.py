@@ -181,6 +181,7 @@ int main(){pthread_t t;void *r;pthread_create(&t,0,check,0);pthread_join(t,&r);i
                     self.assertEqual(elf.section_bytes(section),b'\x90\xc3')
                 h=elf.sections['.eh_frame_hdr'];data=elf.section_bytes(h)
                 self.assertEqual(data[0],1);self.assertEqual(data[2],3)
+                if linker in self.linkers[:2]:self.assertEqual(data[3],0x3b)
                 wide=data[3]==0x3c;table=16 if wide else 12;stride=16 if wide else 8
                 count=struct.unpack_from('<I',data,12 if wide else 8)[0];self.assertEqual(count,3)
                 found=[]
