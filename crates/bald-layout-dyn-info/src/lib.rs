@@ -102,31 +102,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         });
     let mut dynsym_undef_overrides = base::undef_overrides(resolution, &effective_dynamic);
     if !options.lld && !dsos.is_empty() {
-        for &id in &exports {
-            let global = &resolution.globals[id.index()];
-            let bald_resolve_types::Definition::Section(origin) = global.def else { continue };
-            let file = &files[origin.file.index()];
-            let symbol = &file.symbols[origin.sym.index()];
-            if symbol.st_size != 0 && symbol.binding() != bald_elf_types::STB_WEAK {
-                continue;
-            }
-            if let Some(prior) = dsos
-                .iter()
-                .filter(|dso| dso.rank != 0 && dso.rank < file.origin.rank())
-                .find_map(|dso| dso.defs.get(global.name))
-            {
-                let functions = [bald_elf_types::STT_FUNC, bald_elf_types::STT_GNU_IFUNC];
-                let kind = if symbol.binding() == bald_elf_types::STB_WEAK
-                    && !(functions.contains(&symbol.sym_type()) && functions.contains(&prior.sym_type))
-                {
-                    prior.sym_type
-                } else {
-                    symbol.sym_type()
-                };
-                dynsym_undef_overrides
-                    .insert(id, (u16::from(kind), if symbol.st_size == 0 { prior.size } else { symbol.st_size }));
-            }
-        }
+        base::gnu_export_overrides(files, dsos, resolution, &exports, &mut dynsym_undef_overrides);
     }
     let mut imports = bald_layout_dyn_imports::classify(
         files,
