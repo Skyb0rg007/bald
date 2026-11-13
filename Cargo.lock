@@ -1372,8 +1372,21 @@ dependencies = [
 name = "bald-dso-aliases"
 version = "1.0.0"
 dependencies = [
+ "bald-dso-definitions",
  "bald-dynamic",
  "bald-elf-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-dso-definitions"
+version = "1.0.0"
+dependencies = [
+ "bald-dso-gnu-hash",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-input-storage",
+ "bald-rayon",
  "rustc-hash",
 ]
 
@@ -1430,6 +1443,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-dso-definitions",
  "bald-dso-gnu-hash",
  "bald-elf-abi",
  "bald-elf-types",
@@ -6238,6 +6252,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-dso-aliases",
+ "bald-dso-definitions",
  "bald-dynamic",
  "bald-elf-types",
  "bald-error",
@@ -6258,6 +6273,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-bumpalloc",
+ "bald-dso-definitions",
  "bald-dso-selection-policy",
  "bald-dynamic",
  "bald-elf-abi",
@@ -8146,6 +8162,7 @@ dependencies = [
 name = "bald-lto-initial-bindings"
 version = "1.0.0"
 dependencies = [
+ "bald-dso-definitions",
  "bald-dynamic",
  "bald-input-types",
  "bald-lto-abi",
@@ -15610,6 +15627,7 @@ dependencies = [
 name = "bald-resolve-demand-state"
 version = "1.0.0"
 dependencies = [
+ "bald-dso-definitions",
  "bald-dynamic",
  "rustc-hash",
 ]
@@ -15821,6 +15839,7 @@ dependencies = [
 name = "bald-resolve-extract-seed-inputs"
 version = "1.0.0"
 dependencies = [
+ "bald-dso-definitions",
  "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",

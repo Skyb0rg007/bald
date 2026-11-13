@@ -102,7 +102,7 @@ fn fresh_retention_reuses_first_read_only_outside_groups() {
                         library.grouped = grouped;
                         let mut definition = *library.defs[b"hook".as_slice()];
                         definition.version = versioned.then_some(b"V".as_slice());
-                        library.defs.insert(b"hook", &definition);
+                        library.defs.map_mut().insert(b"hook", &definition);
                         let symbols = [if weak { LazySym::WeakUndef(b"hook") } else { LazySym::StrongUndef(b"hook") }];
                         let metadata =
                             [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
@@ -165,7 +165,7 @@ fn definitions_only_groups_reuse_actual_first_read_answers() {
                             provider.grouped = grouped;
                             let mut definition = *provider.defs[b"hook".as_slice()];
                             definition.version = versioned.then_some(b"V".as_slice());
-                            provider.defs.insert(b"hook", &definition);
+                            provider.defs.map_mut().insert(b"hook", &definition);
                             let mut later =
                                 SharedObject::parse(&storage, "later.so".into(), "later.so", &image, false).unwrap();
                             if suffix == 1 || suffix == 2 {
@@ -257,8 +257,8 @@ fn default_version_alias_distinguishes_native_ir_and_explicit_version_references
                 let mut symbol = *library.defs[b"hook".as_slice()];
                 symbol.version = versioned.then_some(b"V".as_slice());
                 let versioned_symbol = symbol;
-                library.defs.insert(b"hook", &versioned_symbol);
-                library.defs.insert(b"hook@V", &versioned_symbol);
+                library.defs.map_mut().insert(b"hook", &versioned_symbol);
+                library.defs.map_mut().insert(b"hook@V", &versioned_symbol);
                 let name = if explicit { b"hook@V".as_slice() } else { b"hook" };
                 let symbols = [LazySym::StrongUndef(name)];
                 let metadata = [GsymMeta {
@@ -294,7 +294,7 @@ fn version_alias_only_defers_unneeded_plugin_archive_shadows() {
             let mut symbol = *library.defs[b"hook".as_slice()];
             symbol.version = versioned.then_some(b"V".as_slice());
             let versioned_symbol = symbol;
-            library.defs.insert(b"hook", &versioned_symbol);
+            library.defs.map_mut().insert(b"hook", &versioned_symbol);
             let references = [LazySym::StrongUndef(b"hook")];
             let definitions = [LazySym::StrongDef(b"hook")];
             let metadata = [GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") }];
@@ -360,7 +360,7 @@ fn demand_boundary_distinguishes_native_plugin_and_explicit_aliases() {
                         SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
                     let mut symbol = *library.defs[b"hook".as_slice()];
                     symbol.version = versioned.then_some(b"V".as_slice());
-                    library.defs.insert(name, &symbol);
+                    library.defs.map_mut().insert(name, &symbol);
                     let symbols = [LazySym::StrongUndef(name)];
                     let metadata = [GsymMeta {
                         len: name.len() as u32,
@@ -615,11 +615,11 @@ fn shared_referrer_intersection_preserves_sparse_dense_aliases_and_rescans() {
                                     .unwrap();
                             let mut symbol = *provider.defs[b"hook".as_slice()];
                             symbol.version = Some(b"V");
-                            provider.defs.clear();
-                            provider.defs.insert(name, &symbol);
-                            provider.defs.insert(b"hook", &symbol);
+                            provider.defs.map_mut().clear();
+                            provider.defs.map_mut().insert(name, &symbol);
+                            provider.defs.map_mut().insert(b"hook", &symbol);
                             provider.grouped = grouped;
-                            referrer.defs.clear();
+                            referrer.defs.map_mut().clear();
                             referrer.refs[0].name = name;
                             referrer.refs[0].versioned = name.contains(&b'@');
                             // Repeated referrers must not change the kept set.
@@ -630,7 +630,7 @@ fn shared_referrer_intersection_preserves_sparse_dense_aliases_and_rescans() {
                             let noise: Vec<Vec<u8>> = (0..16).map(|n| format!("unrelated{n}").into_bytes()).collect();
                             for other in &noise {
                                 if sparse {
-                                    provider.defs.insert(other, &symbol);
+                                    provider.defs.map_mut().insert(other, &symbol);
                                 } else {
                                     let mut reference = referrer.refs[0];
                                     reference.name = other;
@@ -646,7 +646,7 @@ fn shared_referrer_intersection_preserves_sparse_dense_aliases_and_rescans() {
                             }];
                             for remove_plain in [false, true] {
                                 if remove_plain {
-                                    provider.defs.remove(b"hook".as_slice());
+                                    provider.defs.map_mut().remove(b"hook".as_slice());
                                 }
                                 let files: Vec<_> = (0..6)
                                     .map(|index| Input {

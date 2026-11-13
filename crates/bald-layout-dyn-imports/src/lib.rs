@@ -384,7 +384,7 @@ fn dso_def<'d, 'link>(
     resolution: &Resolution,
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     global_index: GlobalId,
-) -> Option<(&'d bald_dynamic::SharedObject<'link>, &'link bald_dynamic::DsoSym<'link>)> {
+) -> Option<(&'d bald_dynamic::SharedObject<'link>, &'link bald_dso_definitions::DsoSym<'link>)> {
     let name = resolution.globals[global_index.index()].name;
     let source = dynamic_metadata(global_index, resolution, effective)?.source;
     let dso = &dsos[source.dso()?.index()];

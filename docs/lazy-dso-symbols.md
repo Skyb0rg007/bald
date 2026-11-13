@@ -42,16 +42,28 @@ it answers each lookup from the library's `.gnu.hash`.
 Each stage lands separately, gated by the full suite against a control at the same base, README
 byte identity in both personalities where order does not change, and the scorecard harness.
 
-1. **Lookup over `.gnu.hash`**, with a test that checks it against the eager map for every name
-   (base and versioned) of every system library on the host. No caller changes.
-2. **Point lookups move to `definition()`**: `defs.get`/`contains_key` callers. Output unchanged.
-3. **Enumeration moves to symbol order**: `defs.keys()/iter()` callers, including the positional
-   ones (`dso_name_globals`, aliases, start/stop counts, demand candidates) that rely on two walks
-   giving the same order. Output may change where order leaks (.dynsym export order); allowed by
-   docs/output-order-policy.md, checked for determinism and runtime behaviour.
-4. **Extraction stops inserting library names into the lazy table**; an unresolved name probes the
+1. **Lookup over `.gnu.hash`** (done, 53d26c74c0), with a test that checks it against the eager map
+   for every key of every system library on the host. No caller changes.
+2. **(done with 3) `defs` becomes `bald_dso_definitions::Definitions`**: point lookups answer from the table and
+   fill only the records they reach; the map is built on the first walk or edit, by the inserts the
+   parse used to make, so its order is unchanged. `BALD_DEFS_TRACE=1` prints every walk's call site.
+3. **(done with 2) Exact libraries walk in symbol order.** A library is exact when its table covers every
+   definition and no two definitions claim one key (checked within each hash bucket, comparing
+   names only on equal hashes). Its `keys()`/`iter()`/`len()` then come from a key list in symbol
+   order, never from the map, even after an edit builds one (edits filter the list), so passes that
+   pair positions across walks (`dso_name_globals` with aliases, start/stop counts) stay aligned.
+   Order leaks into .dynsym export order; allowed by docs/output-order-policy.md, checked for
+   determinism and runtime behaviour.
+4. **Walk-heavy passes stop walking**: archive seeding, the export-candidate scan and as-needed
+   selection probe by name where the other side is smaller.
+5. **Extraction stops inserting library names into the lazy table**; an unresolved name probes the
    libraries in command-line order and competes with archive providers by position.
-5. **The eager map goes** (kept only for the fallback and the LTO paths that edit it); the parse
-   reads headers only.
 
-The parse gain arrives only at stage 5; stages 1-4 must not regress.
+Stages 2-3 landed together: no pass builds a map in a small link in either personality; the
+parse builds the key list in its one pass. Small C++ link 4.7 -> 4.5 ms (expand 1.06 -> 0.86,
+resolve 0.29 -> 0.22, but the post-layout shared-library check 0.05 -> 0.13, now on lookups);
+README links byte-identical except ClickHouse (libc imports in symbol order; deterministic).
+
+In a default (LLD) small link, the passes that walk are: `export_candidate_names`, layout aliases
+(`bald-layout-dyn-info/src/aliases.rs`), as-needed selection (`bald-layout-dyn-select`), and archive
+seeding (`bald-resolve-extract-seed-inputs`). GNU mode walks in about fifteen more places.

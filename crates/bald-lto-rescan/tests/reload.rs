@@ -137,7 +137,7 @@ fn needed_duplicate_is_skipped_only_when_it_is_the_original_ir_provider() {
             let storage = LinkStorage::new();
             let image = library_image();
             let mut parent = SharedObject::parse(&storage, "parent.so".into(), "parent.so", &image, false).unwrap();
-            parent.defs.clear();
+            parent.defs.map_mut().clear();
             // retain_shared kept this originally as-needed library for IR demand.
             parent.common_checked = true;
             if dependency {
@@ -177,8 +177,8 @@ fn only_retained_conditional_libraries_acquired_a_dependency_before_reload() {
         let storage = LinkStorage::new();
         let image = library_image();
         let mut parent = SharedObject::parse(&storage, "parent.so".into(), "parent.so", &image, as_needed).unwrap();
-        let definition = parent.defs.remove(b"target".as_slice()).unwrap();
-        parent.defs.insert(b"parent_hook", definition);
+        let definition = parent.defs.map_mut().remove(b"target".as_slice()).unwrap();
+        parent.defs.map_mut().insert(b"parent_hook", definition);
         parent.common_checked = common_checked;
         parent.needed.push(b"child.so");
         let child = SharedObject::parse(&storage, "child.so".into(), "child.so", &image, false).unwrap();
@@ -228,7 +228,7 @@ fn needed_dependency_releases_provisional_ir_retention() {
     let storage = LinkStorage::new();
     let image = library_image();
     let mut parent = SharedObject::parse(&storage, "parent.so".into(), "parent.so", &image, false).unwrap();
-    parent.defs.clear();
+    parent.defs.map_mut().clear();
     parent.common_checked = true;
     parent.needed.push(b"child.so");
     let mut child = SharedObject::parse(&storage, "child.so".into(), "child.so", &image, false).unwrap();

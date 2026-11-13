@@ -59,7 +59,7 @@ fn common_rescan_preserves_a_library_already_needed_before_late_member_reference
     let native = parse_object(&storage, "native.o", &native_image).unwrap();
     let image = shared_image();
     let mut library = SharedObject::parse(&storage, "libd.so".into(), "libd.so", &image, true).unwrap();
-    library.defs.remove(b"f1".as_slice());
+    library.defs.map_mut().remove(b"f1".as_slice());
     library.rank = 10;
     let raw = [
         RawInput::Lto(&units[0]),

@@ -99,7 +99,7 @@ fn embedded_native_reference_keeps_default_alias_as_native() {
         let mut library = SharedObject::parse(&storage, "provider.so".into(), "provider.so", &image, true).unwrap();
         let mut symbol = *library.defs[b"hook".as_slice()];
         symbol.version = Some(b"V");
-        library.defs.insert(b"hook", &symbol);
+        library.defs.map_mut().insert(b"hook", &symbol);
         let references = [LazySym::StrongUndef(b"ir_unused"), LazySym::StrongUndef(b"hook")];
         let definitions = [LazySym::StrongDef(b"hook")];
         let hook = GsymMeta { len: 4, flags: 0, h: name_hash(b"hook"), c: name_confirm(keys, b"hook") };

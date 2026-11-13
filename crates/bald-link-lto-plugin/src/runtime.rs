@@ -413,7 +413,7 @@ pub fn retain_shared(
         if let RawInput::Dso(dso) = &mut raw[index] {
             dso.common_checked = true;
             if duplicate.as_ref().is_some_and(|rows| rows[slot]) {
-                dso.defs.clear();
+                dso.defs.map_mut().clear();
             } else if keep {
                 dso.as_needed = false;
             }

@@ -1,5 +1,6 @@
 //! GNU's preferred strong object alias, indexed only for actual weak references.
-use bald_dynamic::{DsoSym, SharedObject};
+use bald_dynamic::SharedObject;
+use bald_dso_definitions::DsoSym;
 use bald_elf_types::STT_OBJECT;
 use rustc_hash::FxHashMap;
 use std::sync::OnceLock;

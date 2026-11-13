@@ -1,5 +1,5 @@
 use anyhow::Result;
-use bald_dynamic::DsoSym;
+use bald_dso_definitions::DsoSym;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_args_elf::HashStyle;

@@ -3,6 +3,7 @@ mod security;
 mod warnings;
 use anyhow::{Context, Result};
 use bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND;
+use bald_dso_definitions::{Definitions, DsoSym, KeyListBuilder, Map};
 use bald_elf_abi::{Dyn, Ehdr, Shdr, Sym, Verdaux, Verdef, Vernaux, Verneed, valid_section_header_entsize};
 use bald_elf_types::{
     Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EM_AARCH64, ET_DYN,
@@ -13,56 +14,12 @@ use bald_elf_types::{
 use bald_error::implementation::{integer_context_message, message as msg, missing, missing_message};
 use bald_input_storage::LinkStorage;
 use rustc_hash::FxHashMap;
-#[derive(Clone, Copy)]
-pub struct DsoSym<'link> {
-    pub other: u8,
-    pub weak: bool,
-    /// STV_PROTECTED: the library binds it locally, so a copy in an executable would split it in two.
-    pub protected: bool,
-    pub readonly: bool,
-    pub sym_type: u8,
-    pub first_version: bool,
-    /// The defining section's index, for the alignment a copy keeps (see [`SharedObject::copy_alignment`]). Fits in the padding.
-    shndx: u16,
-    pub size: u64,
-    /// Address within the DSO — used to find aliases for COPY relocations.
-    pub value: u64,
-    /// Exact runtime version name, or None for an unversioned symbol.
-    pub version: Option<&'link [u8]>,
-}
-const _: [(); std::mem::size_of::<(u64, u64, u64, Option<&[u8]>)>()] = [(); std::mem::size_of::<DsoSym<'_>>()];
 #[cold]
 fn unsupported_machine(name: &str, machine: u16) -> anyhow::Error {
     bald_error::unsupported(format!(
         "{name}: shared object has unsupported machine {machine} (bald links {})",
         bald_elf_types::Arch::SUPPORTED_MACHINES
     ))
-}
-impl DsoSym<'_> {
-    #[inline]
-    pub fn variant_cc(self) -> bool {
-        self.other & 0x80 != 0
-    }
-    /// An absolute exported version-node marker has no allocated DSO section.
-    pub fn is_absolute(self) -> bool {
-        self.shndx == bald_elf_types::SHN_ABS
-    }
-    pub fn is_common(self) -> bool {
-        self.shndx == bald_elf_types::SHN_COMMON
-    }
-    /// COPY aliases must designate the same storage, not merely equal values.
-    pub fn same_location(self, other: Self) -> bool {
-        self.shndx == other.shndx && self.value == other.value
-    }
-    #[inline]
-    pub fn location(self) -> (u16, u64) {
-        (self.shndx, self.value)
-    }
-    /// Consumers import IFUNCs as FUNC; the loader reads provider semantics.
-    #[inline]
-    pub fn import_type(self) -> u8 {
-        if self.sym_type == STT_GNU_IFUNC { STT_FUNC } else { self.sym_type }
-    }
 }
 /// A version an undefined reference asks for, and the library its `.gnu.version_r` entry names (`vn_file`).
 #[derive(Clone, Copy)]
@@ -105,7 +62,7 @@ pub struct SharedObject<'link> {
     pub has_version_definitions: bool,
     pub name: String,
     pub soname: Vec<u8>,
-    pub defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>,
+    pub defs: Definitions<'link>,
     /// Strong undefined dynsym names, with any requested version and provider.
     pub strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)>,
     /// Undefined names resolved by the GNU DT_NEEDED closure during extraction.
@@ -150,7 +107,7 @@ pub struct SharedObject<'link> {
 impl<'link> SharedObject<'link> {
     /// A copy with `defs` in place of this library's definitions, sparing
     /// the clone of a large table that is about to be filtered.
-    pub fn with_defs(&self, defs: FxHashMap<&'link [u8], &'link DsoSym<'link>>) -> Self {
+    pub fn with_defs(&self, defs: Map<'link>) -> Self {
         let Self {
             dynsym_base,
             rank,
@@ -193,7 +150,7 @@ impl<'link> SharedObject<'link> {
             has_version_definitions: *has_version_definitions,
             name: name.clone(),
             soname: soname.clone(),
-            defs,
+            defs: Definitions::eager(defs),
             strong_undefs: strong_undefs.clone(),
             extraction_resolved: extraction_resolved.clone(),
             needed: needed.clone(),
@@ -220,14 +177,17 @@ impl<'link> SharedObject<'link> {
 /// DSO definition/reference nominations in library order; GNU's final policy
 /// filters incompatible late definitions before exporting regular symbols.
 pub fn export_candidate_names<'link>(dsos: &[SharedObject<'link>], needed: &[SharedObject<'link>]) -> Vec<&'link [u8]> {
-    (dsos.iter().chain(needed))
-        .flat_map(|dso| {
-            let refs = (dso.refs.iter())
-                .filter(|reference| reference.kind != DsoRefKind::Needed)
-                .map(|reference| reference.name);
-            dso.defs.keys().copied().chain(refs)
-        })
-        .collect()
+    let capacity = (dsos.iter().chain(needed)).map(|dso| dso.defs.len() + dso.refs.len()).sum();
+    let mut names = Vec::with_capacity(capacity);
+    for dso in dsos.iter().chain(needed) {
+        match dso.defs.key_slice() {
+            Some(keys) => names.extend_from_slice(keys),
+            None => names.extend(dso.defs.keys().copied()),
+        }
+        let refs = dso.refs.iter().filter(|reference| reference.kind != DsoRefKind::Needed);
+        names.extend(refs.map(|reference| reference.name));
+    }
+    names
 }
 impl<'link> SharedObject<'link> {
     /// Resolve @@ requests through the default definition, without extra DSO keys.
@@ -243,7 +203,7 @@ impl<'link> SharedObject<'link> {
     }
     /// The index `.gnu.hash` resolves `name` to, as `defs` would; None without a covering table.
     pub fn hashed_definition(&self, name: &[u8]) -> Option<Option<u32>> {
-        self.sections.lookup.map(|lookup| lookup.find(name).map(|index| index as u32))
+        self.defs.hashed(name).map(|index| index.map(|index| index as u32))
     }
     pub fn definition_index(&self, symbol: &DsoSym<'_>) -> u32 {
         (((std::ptr::from_ref(symbol) as usize).saturating_sub(self.dynsym_base)) / std::mem::size_of::<DsoSym<'_>>())
@@ -269,8 +229,8 @@ impl<'link> SharedObject<'link> {
     /// LLD copy alignment: trailing address zeros capped by section alignment.
     pub fn copy_alignment(&self, symbol: &DsoSym<'_>) -> u64 {
         let mut log2 = if symbol.value == 0 { u32::MAX } else { symbol.value.trailing_zeros() };
-        if symbol.shndx != 0
-            && let Some(section) = self.sections.headers.get(usize::from(symbol.shndx))
+        if symbol.location().0 != 0
+            && let Some(section) = self.sections.headers.get(usize::from(symbol.location().0))
         {
             log2 = log2.min(section.sh_addralign.max(1).trailing_zeros());
         }
@@ -281,7 +241,7 @@ impl<'link> SharedObject<'link> {
     pub fn displaces_common(&self, symbol: &DsoSym<'_>) -> bool {
         self.enlarges_common(symbol)
             && !symbol.is_common()
-            && (self.sections.headers.get(usize::from(symbol.shndx)))
+            && (self.sections.headers.get(usize::from(symbol.location().0)))
                 .is_none_or(|section| symbol.size == 0 || section.sh_type != SHT_NOBITS)
     }
     /// Only non-TLS strong data definitions enlarge regular COMMON storage.
@@ -371,19 +331,12 @@ impl<'link> SharedObject<'link> {
         };
         security::validate(data, phdrs, ehdr, lld)
             .with_context(|| format!("{name}: invalid AArch64 PAuth property"))?;
-        let readonly = |sym: &Sym| {
-            sections.get(sym.st_shndx as usize).is_some_and(|s| s.sh_flags & bald_elf_types::SHF_WRITE == 0)
-                || phdrs.iter().any(|p| {
-                    p.p_type == bald_elf_types::PT_GNU_RELRO
-                        && sym.st_value >= p.p_vaddr
-                        && sym.st_value - p.p_vaddr < p.p_memsz
-                })
-        };
         let mut dynsym_base = 0;
         let mut tls_definition = false;
         let mut ifunc_definition = false;
         let mut common_definition = false;
-        let mut defs: FxHashMap<&'link [u8], &'link DsoSym<'link>> = FxHashMap::default();
+        let mut defs = Definitions::default();
+        let mut has_variant_cc_definition = false;
         let mut strong_undefs: Vec<(&'link [u8], Option<NeededVersion<'link>>)> = Vec::new();
         // The versions references ask for, read once one does.
         let mut verneed_names: Option<FxHashMap<u16, NeededVersion<'link>>> = None;
@@ -392,7 +345,6 @@ impl<'link> SharedObject<'link> {
         let (mut runpath, mut rpath): (Vec<&'link [u8]>, Vec<&'link [u8]>) = Default::default();
         let mut refs: Vec<DsoRef<'link>> = Vec::new();
         let mut soname: Option<Vec<u8>> = None;
-        let mut lookup = None;
         // Locate the version sections first so dynsym parsing can attach the
         // version name to each definition.
         let verdef_names = parse_verdef(&name, data, sections)?;
@@ -434,29 +386,21 @@ impl<'link> SharedObject<'link> {
                     let hash = (sections.iter().find(|s| s.sh_type == SHT_GNU_HASH))
                         .and_then(|h| cast_slice::<u8>(data, h.sh_offset, usize::try_from(h.sh_size).ok()?, "").ok())
                         .and_then(|bytes| bald_dso_gnu_hash::GnuHash::parse(bytes, count));
-                    if let Some(hash) = hash {
-                        let top = verdef_names.keys().max().map_or(0, |&index| usize::from(index) + 1);
-                        let mut versions = vec![None; top];
-                        verdef_names.iter().for_each(|(&index, &name)| versions[usize::from(index)] = Some(name));
-                        let versions = storage.with_arena(|arena| arena.copy_slice(&versions));
-                        let first = shdr.sh_info as usize;
-                        lookup =
-                            bald_dso_gnu_hash::Lookup::new(syms, strtab, versym, versions, first, ehdr.e_machine, hash);
-                    }
-                    // Pre-size to the dynsym count (libc etc. export thousands
-                    // of symbols) so the maps don't grow-and-rehash repeatedly.
-                    // `defs` also holds a "base@version" key per versioned symbol
-                    // — nearly all of glibc — so it needs room for ~2x count, or
-                    // it rehashes once the versioned keys push it past `count`.
-                    defs.reserve(2 * count);
-                    // Versioned symbols are indexed under a second "base@version"
-                    // key. Rather than leak each key separately (thousands of
-                    // tiny allocations for glibc), collect them and pack every
-                    // key into one buffer below.
-                    let mut versioned: Vec<(&'link [u8], &'link [u8], &'link DsoSym<'link>)> = Vec::new();
+                    let top = verdef_names.keys().max().map_or(0, |&index| usize::from(index) + 1);
+                    let mut versions = vec![None; top];
+                    verdef_names.iter().for_each(|(&index, &name)| versions[usize::from(index)] = Some(name));
+                    let versions = storage.with_arena(|arena| arena.copy_slice(&versions));
+                    let first = shdr.sh_info as usize;
+                    let lookup =
+                        bald_dso_gnu_hash::Lookup::new(syms, strtab, versym, versions, first, ehdr.e_machine, hash);
+                    // Records are filled as lookups and walks reach them (see
+                    // bald_dso_definitions); this pass only validates the table
+                    // and reads its references and flags.
                     let entries = storage.with_arena(|arena| arena.slice_uninit::<DsoSym<'link>>(count));
                     dynsym_base = entries.as_ptr() as usize;
-                    for (i, (sym, entry_slot)) in syms.iter().zip(entries).enumerate().skip(1) {
+                    let (mut any, mut variant) = (false, false);
+                    let mut keys = KeyListBuilder::with_capacity(count);
+                    for (i, sym) in syms.iter().enumerate().skip(1) {
                         // SPARC application-register reservations are ABI metadata,
                         // even though their symbols have SHN_UNDEF.
                         if ehdr.e_machine == bald_elf_types::EM_SPARCV9 && sym.sym_type() == 13 {
@@ -534,56 +478,27 @@ impl<'link> SharedObject<'link> {
                         } else {
                             None
                         };
-                        let entry: &'link DsoSym<'link> = entry_slot.write(DsoSym {
-                            other: sym.st_other,
-                            weak: sym.binding() == STB_WEAK,
-                            protected: sym.st_other & 3 == 3,
-                            readonly: readonly(sym),
-                            sym_type: sym.sym_type(),
-                            first_version: vndx <= 2,
-                            shndx: sym.st_shndx,
-                            size: sym.st_size,
-                            value: sym.st_value,
-                            version,
-                        });
                         // A hidden versym is a non-default compatibility
-                        // definition (`name@VERSION`). It may satisfy an
-                        // explicit versioned reference below, but it cannot
-                        // satisfy an ordinary reference to `name`; the runtime
-                        // loader deliberately excludes it from base-name
-                        // lookup. Index only unversioned/default definitions
-                        // under the base name, preferring strong over weak.
-                        if !hidden {
-                            defs.entry(nm)
-                                .and_modify(|cur| {
-                                    if cur.weak && !entry.weak {
-                                        *cur = entry;
-                                    }
-                                })
-                                .or_insert(entry);
-                        }
-                        // Defer the explicit versioned name (`base@version`),
-                        // which lets a client request a specific version via
-                        // `.symver` — including a non-default one the base-name
-                        // entry above would hide.
-                        if let Some(v) = version {
-                            versioned.push((nm, v, entry));
-                        }
+                        // definition (`name@VERSION`): the map holds it only
+                        // under its explicit versioned name.
+                        let held = !hidden || version.is_some();
+                        keys.push(nm, i, hidden, version);
+                        any |= held;
+                        variant |= held && sym.st_other & 0x80 != 0;
                     }
-                    // Pack explicit-version keys into one buffer, first key winning.
-                    let total: usize = versioned.iter().map(|(nm, v, _)| nm.len() + 1 + v.len()).sum();
-                    let mut buf: Vec<u8> = Vec::with_capacity(total);
-                    for (nm, v, _) in &versioned {
-                        buf.extend_from_slice(nm);
-                        buf.push(b'@');
-                        buf.extend_from_slice(v);
-                    }
-                    let buf: &'link [u8] = storage.retain(buf);
-                    let mut off = 0;
-                    for (nm, v, entry) in &versioned {
-                        let end = off + nm.len() + 1 + v.len();
-                        defs.entry(&buf[off..end]).or_insert(*entry);
-                        off = end;
+                    let relro = storage.with_arena(|arena| {
+                        let ranges: Vec<(u64, u64)> = (phdrs.iter())
+                            .filter(|p| p.p_type == bald_elf_types::PT_GNU_RELRO)
+                            .map(|p| (p.p_vaddr, p.p_memsz))
+                            .collect();
+                        arena.copy_slice(&ranges)
+                    });
+                    let hashed = lookup.hashed();
+                    defs = Definitions::lazy(storage, lookup, entries, sections, relro, any, keys);
+                    // Without a covering table, and where a variant-PCS flag
+                    // must be read off the map's own records, build it now.
+                    if !hashed || variant {
+                        has_variant_cc_definition = defs.map().values().any(|symbol| symbol.variant_cc());
                     }
                 }
                 SHT_DYNAMIC => {
@@ -671,7 +586,7 @@ impl<'link> SharedObject<'link> {
             runpath = rpath;
         }
         let has_variant_cc = matches!(ehdr.e_machine, bald_elf_types::EM_AARCH64 | bald_elf_types::EM_RISCV)
-            && (defs.values().any(|symbol| symbol.variant_cc()) || refs.iter().any(|symbol| symbol.variant_cc));
+            && (has_variant_cc_definition || refs.iter().any(|symbol| symbol.variant_cc));
         Ok(SharedObject {
             indirect: false,
             dynsym_base,
@@ -689,7 +604,7 @@ impl<'link> SharedObject<'link> {
             big_endian: ehdr.e_ident[bald_elf_types::EI_TRANSCODED_MSB] == bald_elf_types::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             aarch64_features: aarch64_features(data, sections, ehdr),
-            sections: warnings::sections(storage, data, sections, ehdr, lld, common_definition, lookup)?,
+            sections: warnings::sections(storage, data, sections, ehdr, lld, common_definition)?,
             defs,
             extraction_resolved: Default::default(),
             strong_undefs,

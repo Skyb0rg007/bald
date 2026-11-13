@@ -21,6 +21,7 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-name = { path = "../bald-input-name" }
 bald-dso-gnu-hash = { path = "../bald-dso-gnu-hash" }
+bald-dso-definitions = { path = "../bald-dso-definitions" }
 
 [lints]
 workspace = true

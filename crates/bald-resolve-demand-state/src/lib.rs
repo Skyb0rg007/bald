@@ -2,7 +2,7 @@ pub mod candidates;
 pub mod catalog;
 pub mod hits;
 
-use bald_dynamic::DsoSym;
+use bald_dso_definitions::DsoSym;
 
 #[derive(Clone, Default)]
 pub struct FirstSeen {
