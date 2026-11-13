@@ -63,6 +63,20 @@ fn strong_reference(names: &FxHashSet<&[u8]>, name: &[u8], spelled: Option<&[u8]
     names.contains(name) || spelled.is_some_and(|spelled| names.contains(spelled))
 }
 
+/// Whether an address is in a range the patch replaces of `changed`. Each
+/// range ends where the farthest of those that start no later does: an
+/// image's bindings are many, and so are an edit's sections.
+pub(crate) fn owned(changed: &[Changed<'_>]) -> impl Fn(u64) -> bool {
+    let ranges = changed.iter().flat_map(|c| c.old.replaced());
+    let mut taken: Vec<(u64, u64)> = ranges.map(|&(start, size, _)| (start, start + size.max(1))).collect();
+    taken.sort_unstable();
+    taken.iter_mut().fold(0, |reach, range| {
+        range.1 = range.1.max(reach);
+        range.1
+    });
+    move |at| taken[..taken.partition_point(|&(start, _)| start <= at)].last().is_some_and(|&(_, end)| at < end)
+}
+
 /// Returns the imports among `removable` (those earlier patches added,
 /// which a patch can take out again) that nothing refers to any more.
 pub fn prove<'s>(
@@ -116,17 +130,7 @@ pub fn prove<'s>(
     // A shared library binds its own exports as it does imports: the
     // last reference to one takes its slot with it.
     // A binding in a changed object's own slots goes with them.
-    // Each range ends where the farthest of those that start no later
-    // does: an image's bindings are many, and so are an edit's sections.
-    let ranges = changed.iter().flat_map(|c| c.old.replaced());
-    let mut taken: Vec<(u64, u64)> = ranges.map(|&(start, size, _)| (start, start + size.max(1))).collect();
-    taken.sort_unstable();
-    taken.iter_mut().fold(0, |reach, range| {
-        range.1 = range.1.max(reach);
-        range.1
-    });
-    let own =
-        |at: u64| taken[..taken.partition_point(|&(start, _)| start <= at)].last().is_some_and(|&(_, end)| at < end);
+    let own = owned(changed);
     let bound = image.bound_exports(&own);
     // One of them the objects define is referred to where a relocation
     // of theirs names it.

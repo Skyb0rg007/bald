@@ -119,6 +119,20 @@ impl Reach {
     /// through no object `changed` holds of (by that entry too), the
     /// section's own aside.
     pub fn holds(&self, owner: u32, section: usize, changed: &dyn Fn(u32) -> bool) -> bool {
+        self.holds_noting(owner, section, changed, &mut std::collections::HashMap::default())
+    }
+
+    /// [`Self::holds`], asked of many sections for the same `changed`:
+    /// `noted` keeps what each section on a chain came to, and a chain that
+    /// meets one already asked of stops there. An edit asks of thousands
+    /// of sections whose chains are long and mostly shared.
+    pub fn holds_noting(
+        &self,
+        owner: u32,
+        section: usize,
+        changed: &dyn Fn(u32) -> bool,
+        noted: &mut std::collections::HashMap<u32, bool>,
+    ) -> bool {
         let file = self.by_owner.get(&owner).copied().filter(|_| owner != u32::MAX);
         let start = file.and_then(|file| {
             let (first, next) = (self.base(file)?, self.base(file + 1)?);
@@ -127,22 +141,29 @@ impl Reach {
         let Some(mut at) = start else {
             return false;
         };
+        let unchanged = |file: usize| self.owner(file).is_some_and(|owner| owner != u32::MAX && !changed(owner));
+        let mut chain = Vec::new();
+        let mut held = false;
         // Each step is to a section marked earlier: a chain ends.
         for _ in 0..=self.map.len() / 4 {
-            let unchanged = |file: usize| self.owner(file).is_some_and(|owner| owner != u32::MAX && !changed(owner));
-            match self.parent(at) {
-                Some(ROOT) => return true,
-                Some(file) if file & FILE != 0 => return unchanged((file & !FILE) as usize),
-                Some(parent) if parent >= SECTION => {
-                    at = parent - SECTION;
-                    if !self.file_of(at).is_some_and(unchanged) {
-                        return false;
-                    }
-                }
-                Some(_) | None => return false,
+            if let Some(&known) = noted.get(&at) {
+                held = known;
+                break;
             }
+            chain.push(at);
+            match self.parent(at) {
+                Some(ROOT) => held = true,
+                Some(file) if file & FILE != 0 => held = unchanged((file & !FILE) as usize),
+                Some(parent) if parent >= SECTION && self.file_of(parent - SECTION).is_some_and(unchanged) => {
+                    at = parent - SECTION;
+                    continue;
+                }
+                Some(_) | None => {}
+            }
+            break;
         }
-        false
+        noted.extend(chain.into_iter().map(|at| (at, held)));
+        held
     }
 }
 
@@ -167,5 +188,21 @@ mod tests {
         assert!(!reach.holds(9, 1, &|owner| owner == 1) && reach.holds(9, 0, &|owner| owner == 9));
         assert!(!reach.holds(20, 0, &none) && !reach.holds(20, 1, &none));
         assert!(!reach.holds(u32::MAX, 0, &none) && !reach.holds(7, 0, &none));
+        // Asked of every section with what the others came to kept, in
+        // either order, a chain comes to what it does asked alone.
+        for changed in [None, Some(1), Some(9), Some(20)] {
+            let changed = |owner: u32| Some(owner) == changed;
+            for backwards in [false, true] {
+                let mut noted = std::collections::HashMap::new();
+                let mut asked: Vec<(u32, usize)> = [1, 9, 20].into_iter().flat_map(|o| [(o, 0), (o, 1)]).collect();
+                if backwards {
+                    asked.reverse();
+                }
+                for (owner, section) in asked {
+                    let alone = reach.holds(owner, section, &changed);
+                    assert_eq!(reach.holds_noting(owner, section, &changed, &mut noted), alone, "{owner} {section}");
+                }
+            }
+        }
     }
 }

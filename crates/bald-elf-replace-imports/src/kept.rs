@@ -153,17 +153,14 @@ pub fn settle(
     // lost a use if a changed object named it and names it no longer, or
     // names it in unwind records.
     let unwound: FxHashSet<&[u8]> = whole.iter().flat_map(|c| unwinding(&c.object)).collect();
-    let held = |name: &[u8]| whole.iter().any(|c| shelf.previously_named(&c.key, name));
+    let held = shelf.named_before(whole.iter().map(|c| c.key.as_str()));
     let lost_use = |name: &[u8]| match &went {
         Some(went) => went.contains(&key(name)) || unwound.contains(name) || held(name) && !now.contains(name),
         None => now.contains(name) || held(name),
     };
     // A shared library binds its own exports as it does imports; a binding
     // in a changed object's own slots goes with them.
-    let own = |at: u64| {
-        let within = |&(start, size, _): &(u64, u64, bool)| start <= at && at - start < size.max(1);
-        changed.iter().any(|c| c.old.replaced().iter().any(within))
-    };
+    let own = crate::owned(changed);
     let bound: FxHashSet<&[u8]> = image.import_names().into_iter().chain(image.bound_exports(&own)).collect();
     let unsure: FxHashSet<Vec<u8>> = (bound.iter().copied())
         .filter(|name| !gone.iter().any(|gone| gone == name))
@@ -219,10 +216,12 @@ pub fn settle(
         let order = || bald_elf_replace_old::order(shelf.loaded, key).and_then(|order| u32::try_from(order).ok());
         record.map_or_else(order, |record| Some(record.owner)).unwrap_or(u32::MAX)
     };
+    let noted = std::cell::RefCell::new(std::collections::HashMap::new());
     let held = |key: &str, section: usize| {
         let owner = *owners.borrow_mut().entry(key.to_owned()).or_insert_with(|| recorded(key));
         let reach = reach.filter(|_| !moved.contains(&u32::MAX));
-        reach.is_some_and(|reach| reach.holds(owner, section, &|other| moved.contains(&other)))
+        let changed = |other: u32| moved.contains(&other);
+        reach.is_some_and(|reach| reach.holds_noting(owner, section, &changed, &mut noted.borrow_mut()))
     };
     let users = (&skip, &keys, &held as &bald_elf_replace_inputs::live::Kept<'_>);
     let live = shelf.live_users(&asked, users).ok_or("the sections that still use a name are not told")?;

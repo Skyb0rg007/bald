@@ -223,7 +223,7 @@ pub fn resolve(
                     // The image's own slot for the address serves as well.
                     let own = match value {
                         Slot::Address(address) => held.get_or_init(|| slots_held(image, areas.room)).get(&address),
-                        _ => None,
+                        Slot::Absolute(_) | Slot::Import(_) | Slot::ThreadImport(_) => None,
                     };
                     target.got = Some(match own {
                         Some(&slot) => slot,
@@ -300,8 +300,8 @@ fn slots_held(image: &Image<'_>, room: u64) -> FxHashMap<u64, u64> {
     // Where nothing is relocated at load, a slot holds its address already.
     let filled: FxHashSet<u64> = relocated.map(|rela| rela.offset).collect();
     let bytes = table.bytes(image.elf.data).unwrap_or_default();
-    let slot = |(i, word): (usize, &[u8])| Some((u64::from_le_bytes(word.try_into().ok()?), table.addr + 8 * i as u64));
-    let held = bytes.chunks_exact(8).enumerate().filter_map(slot);
+    let slot = |(i, word): (usize, &[u8; 8])| (u64::from_le_bytes(*word), table.addr + 8 * i as u64);
+    let held = bytes.as_chunks::<8>().0.iter().enumerate().map(slot);
     held.filter(|&(address, at)| address != 0 && within(at) && !filled.contains(&at)).collect()
 }
 
