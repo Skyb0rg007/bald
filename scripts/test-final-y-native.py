@@ -1,6 +1,7 @@
 #!/usr/bin/env -S uv run --managed-python --script
 """Final Y findings across PE/COFF, Mach-O and WebAssembly."""
 import struct
+import subprocess
 import unittest
 from script_support import load_script
 from reference_lld import reference_lld
@@ -11,7 +12,11 @@ base = previous.base
 
 class FinalY(previous.FinalY):
     def test_final_Y27_6_librarian_refused(self):
-        result = self.run_tool([self.root / 'lld-link', '/lib', '/out:out.lib', 'entry.o'], success=False)
+        # The common runner prepends --no-fork, but librarian mode requires
+        # /lib to be the first argument. Exercise that exact driver spelling.
+        result = subprocess.run(
+            [str(self.root / 'lld-link'), '/lib', '/out:out.lib', 'entry.o'],
+            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=90)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('use llvm-lib', result.stderr)
         self.assertFalse((self.root / 'out.lib').exists())
