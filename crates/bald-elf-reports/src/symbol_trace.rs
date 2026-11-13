@@ -4,6 +4,7 @@
 use bald_input_types::LazySym;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use std::collections::HashSet;
+mod chronology;
 
 /// Buffer speculative LTO observations until the accepted pass is known.
 /// Errors emit their observations on scope exit; retries explicitly discard them.
@@ -36,25 +37,25 @@ pub fn report<'link, T: ExtractionInput<'link>>(
     units: &[T],
     live: &[bool],
     requested: &[String],
-    lld: bool,
+    roots: &bald_resolve_extract_types::Roots<'_>,
     ir: Option<&[bool]>,
 ) {
-    visit(units, live, requested, lld, ir, |line| eprintln!("{line}"));
+    visit(units, live, requested, roots, ir, |line| eprintln!("{line}"));
 }
 pub fn observe<'link, T: ExtractionInput<'link>>(
     units: &[T],
     live: &[bool],
     requested: &[String],
-    lld: bool,
+    roots: &bald_resolve_extract_types::Roots<'_>,
     ir: Option<&[bool]>,
     pending: Option<&mut Deferred>,
 ) {
     if let Some(pending) = pending {
         let mut lines = Vec::new();
-        visit(units, live, requested, lld, ir, |line| lines.push(line.to_string()));
+        visit(units, live, requested, roots, ir, |line| lines.push(line.to_string()));
         pending.set(lines);
     } else {
-        report(units, live, requested, lld, ir);
+        report(units, live, requested, roots, ir);
     }
 }
 
@@ -62,32 +63,22 @@ fn visit<'link, T: ExtractionInput<'link>>(
     units: &[T],
     live: &[bool],
     requested: &[String],
-    lld: bool,
+    roots: &bald_resolve_extract_types::Roots<'_>,
     ir: Option<&[bool]>,
     mut output: impl FnMut(std::fmt::Arguments<'_>),
 ) {
     if requested.is_empty() {
         return;
     }
+    if roots.ld_lld {
+        return chronology::visit(units, live, requested, roots, ir, output);
+    }
     let names: HashSet<&[u8]> = requested.iter().map(|name| name.as_bytes()).collect();
-    let mut resolved = HashSet::new();
-    let mut lazy = HashSet::new();
-    let mut ir_defined = HashSet::new();
     let mut emit = |file: &str, name: &'link [u8], what: &str| {
-        if !names.contains(name) || what == "lazy definition of" && resolved.contains(name) {
+        if !names.contains(name) {
             return;
         }
-        match what {
-            "lazy definition of" => {
-                lazy.insert(name);
-            }
-            "definition of" | "shared definition of" => {
-                resolved.insert(name);
-            }
-            _ => {}
-        }
-        let prefix = if lld { "" } else { "bald: " };
-        output(format_args!("{prefix}{file}: {what} {}", String::from_utf8_lossy(name)));
+        output(format_args!("bald: {file}: {what} {}", String::from_utf8_lossy(name)));
     };
     for (index, unit) in units.iter().enumerate() {
         match unit.extraction_view() {
@@ -102,22 +93,14 @@ fn visit<'link, T: ExtractionInput<'link>>(
             }
             ExtractionView::Summary { name, syms, .. } => {
                 let is_ir = ir.is_some_and(|flags| flags[index]);
-                let display = if is_ir && !lld { format!("{name} (symbol from plugin)") } else { name.to_owned() };
+                let display = if is_ir { format!("{name} (symbol from plugin)") } else { name.to_owned() };
                 for symbol in syms {
                     let (symbol, defined) = match symbol {
                         LazySym::Def(name) | LazySym::StrongDef(name) | LazySym::Common(name) => (*name, true),
                         LazySym::StrongUndef(name) | LazySym::WeakUndef(name) => (*name, false),
                     };
                     if live[index] {
-                        if lld && defined {
-                            emit(name, symbol, "lazy definition of");
-                        }
-                        if is_ir && defined && names.contains(symbol) {
-                            ir_defined.insert(symbol);
-                        }
                         emit(&display, symbol, if defined { "definition of" } else { "reference to" });
-                    } else if lld && defined {
-                        emit(name, symbol, "lazy definition of");
                     }
                 }
             }
@@ -128,20 +111,10 @@ fn visit<'link, T: ExtractionInput<'link>>(
                 let mut matches: Vec<_> = dso.defs.iter().filter(|(name, _)| names.contains(**name)).collect();
                 matches.sort_unstable_by_key(|(name, symbol)| (**symbol as *const _ as usize, **name));
                 for (&symbol, _) in matches {
-                    emit(&dso.name, symbol, if lld { "shared definition of" } else { "definition of" });
+                    emit(&dso.name, symbol, "definition of");
                 }
             }
             ExtractionView::Object(_) => {}
-        }
-    }
-    // LLD's trace-only unresolved placeholders do not extract a lazy member.
-    if lld {
-        for name in requested {
-            if ir_defined.remove(name.as_bytes())
-                || (lazy.remove(name.as_bytes()) && !resolved.contains(name.as_bytes()))
-            {
-                output(format_args!("<internal>: reference to {name}"));
-            }
         }
     }
 }

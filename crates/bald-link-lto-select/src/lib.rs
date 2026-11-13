@@ -32,7 +32,7 @@ pub fn select_archive_ir<'link>(
                 &raw,
                 &vec![true; raw.len()],
                 trace,
-                roots.ld_lld,
+                &roots,
                 Some(&ir),
                 trace_output,
             );
@@ -85,7 +85,7 @@ pub fn select_archive_ir<'link>(
     }
     if !trace.is_empty() {
         let ir: Vec<_> = raw.iter().map(|u| matches!(u, RawInput::Lto(_))).collect();
-        bald_elf_reports::symbol_trace::observe(&raw, &selection.live, trace, roots.ld_lld, Some(&ir), trace_output);
+        bald_elf_reports::symbol_trace::observe(&raw, &selection.live, trace, &roots, Some(&ir), trace_output);
     }
     let index_order = (!probed.is_empty()
         || !selection.order.is_empty()

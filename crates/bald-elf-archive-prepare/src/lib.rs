@@ -481,7 +481,7 @@ fn prepare_population<'link, P: ArchivePopulation<'link>>(
         &population.units()[start..start + count],
         &live[start..start + count],
         options.trace_symbols,
-        options.roots.ld_lld,
+        &bald_resolve_extract_types::Roots { undefined: &roots, ..root_options },
         None,
     );
     let fresh = !order.is_empty();

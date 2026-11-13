@@ -485,6 +485,8 @@ print(json.dumps(result))
         provider = self.source('trace-provider.s', '.text\n.globl provider,alias\nprovider:ret\n.set alias,provider\n')
         unused = self.source('trace-unused.s', '.text\n.globl unused\nunused:ret\n')
         weak = self.source('trace-weak.s', '.text\n.weak provider\nprovider:ret\n')
+        weak_entry = self.source('trace-weak-entry.s', '.text\n.globl _start\n.weak provider\n'
+                                 '_start:lea provider(%rip),%rax\nret\n')
         archive = self.root / 'trace.a'
         self.tool(['llvm-ar', 'rcs', archive, provider, unused])
         dso = self.link('gnu', [provider], ['-shared', '-soname', 'provider.so'])[0]
@@ -493,8 +495,12 @@ print(json.dumps(result))
             return [re.sub(r'^.*?(trace-[^/: ]+\.o|trace\.a\([^)]*\)|image-\d+): ', r'\1: ', line)
                     for line in text.splitlines() if re.search(r'(?:definition of|reference to|lazy definition of) (provider|alias|unused)$', line)]
         for personality in ['gnu', 'lld']:
-            for inputs in [[entry, archive], [entry, weak, archive], [entry, '--as-needed', dso],
+            for inputs in [[entry, archive], [archive, entry], [archive, entry, '--undefined=provider'], [weak_entry, archive],
+                           [entry, weak, archive], [entry, '--as-needed', dso],
                            [entry, '--no-as-needed', dso, weak], [entry, provider]]:
+                if personality == 'gnu' and inputs == [archive, entry]:
+                    # This row exercises LLD's backward archive extraction.
+                    continue
                 for symbol in ['provider', 'alias', 'unused']:
                     with self.subTest(personality=personality, inputs=list(map(str, inputs)), symbol=symbol):
                         _, reference = self.link(personality, inputs, ['--trace-symbol='+symbol])
