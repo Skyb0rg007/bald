@@ -37,6 +37,23 @@ fn main() {
     if probe(&source, &output, &driver, &["-no-pie"]) {
         println!("cargo:rustc-link-arg-bin=bald=-no-pie");
     }
+    // A link runs a few MB of this binary's code, scattered across 60 MB:
+    // each first touch of a 64 KiB stretch faults, about 400 times in a
+    // small link. LLD places the functions scripts/symbol-order.py saw run
+    // first and together, and orders the rest as before; a name the source
+    // no longer has is skipped.
+    let order = Path::new(&env::var_os("CARGO_MANIFEST_DIR").expect("Cargo supplies CARGO_MANIFEST_DIR"))
+        .join("symbol-order")
+        .join(format!("{target}.txt"));
+    println!("cargo:rerun-if-changed={}", order.display());
+    if order.is_file() {
+        let flags = [format!("-Wl,--symbol-ordering-file={}", order.display()), "-Wl,--no-warn-symbol-ordering".into()];
+        if probe(&source, &output, &driver, &flags.each_ref().map(String::as_str)) {
+            for flag in flags {
+                println!("cargo:rustc-link-arg-bin=bald={flag}");
+            }
+        }
+    }
 }
 
 fn probe(source: &Path, directory: &Path, driver: &str, flags: &[&str]) -> bool {

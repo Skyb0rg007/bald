@@ -1,6 +1,6 @@
 [package]
 name = "bald"
-include.workspace = true
+include = ["/src/**", "/LICENSE", "/build.rs", "/symbol-order/**"]
 license.workspace = true
 license-file.workspace = true
 description = "A linker for ELF, Mach-O, PE/COFF and WebAssembly."
