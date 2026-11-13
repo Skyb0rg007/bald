@@ -156,9 +156,11 @@ class ThirdTen(f.Scripts):
                     self.assertNotIn('panicked', p.stderr)
                     outcomes.append((p.returncode == 0, [n for n,r in self.sections() if n in ('.first','.second','.text')] if p.returncode == 0 else []))
                 with self.subTest(lld=lld, case=case):
-                    if '.second;' in case and 'AFTER .first;' in case or ('BEFORE .second;' in case and 'BEFORE .first;' in case):
-                        # Circular placement has no independent anchor; references
-                        # differ in accepting it. Bald rejects either direction.
+                    cyclic = ('.second;' in case and 'AFTER .first;' in case or
+                              'BEFORE .second;' in case and 'BEFORE .first;' in case)
+                    if cyclic and not lld:
+                        # GNU rejects cycles without an independent anchor; LLD
+                        # applies INSERT groups in document order, checked below.
                         self.assertFalse(outcomes[1][0])
                     elif case.startswith('.second') and not lld:
                         # GNU drops .second here. Keep both explicit BYTE payloads
