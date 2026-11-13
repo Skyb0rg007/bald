@@ -297,6 +297,13 @@ pub fn positions(
     for (oi, o) in orphans {
         let flags = flags_of(o);
         let class = Class::of(o, flags);
+        // GNU notes share the first existing hold: .interp, .rodata, or .text.
+        // Its insertion cursor also controls later ordinary orphans of that class.
+        let class = if class == Class::Interp && class_anchor[6].is_none() {
+            if class_anchor[1].is_some() { Class::Rodata } else { Class::Text }
+        } else {
+            class
+        };
         let ci = CLASSES.iter().position(|c| *c == class).unwrap_or(0);
         let entry = Entry::Orphan(oi);
         let mut after = class_last[ci].or(class_anchor[ci]).or_else(|| {
