@@ -261,6 +261,11 @@ pub fn icf_field(rtype: u32) -> (usize, u64) {
     (field.width(), keep as u64)
 }
 
+/// glibc's loader name for the effective ARM floating-point calling convention.
+pub const fn default_interpreter(e_flags: u32) -> &'static str {
+    if e_flags & EF_ARM_ABI_FLOAT_HARD != 0 { "/lib/ld-linux-armhf.so.3" } else { "/lib/ld-linux.so.3" }
+}
+
 /// Merge ARM EABI headers. Versions 4 and 5 interoperate; the first input
 /// selects the output version and float bits. Attributes determine whether
 /// floating-point argument conventions are compatible.

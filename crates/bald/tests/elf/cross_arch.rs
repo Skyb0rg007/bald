@@ -6,7 +6,7 @@ use std::process::Command;
 
 use bald_test_support_base::cross::sysroot_path;
 use bald_test_support_base::elf_core::{TestDir, output_ok, run};
-use bald_test_support_base::elf_tools::{available, readelf, readelf_stdout};
+use bald_test_support_base::elf_tools::{available, clang_object, readelf, readelf_stdout};
 use bald_test_support_dynamic::elf_cross_dynamic::{
     EXC_CPP, cross_cxx_exceptions, cross_dso_polymorphism, gc_keeps_definitions_dsos_reference,
     interpose_intra_dso_call, nopie_dynamic_lazy_binding, protected_function_pointer_in_writable_data,
@@ -463,6 +463,7 @@ fn default_interpreter_follows_the_target() {
         ("riscv64-linux-gnu", &[], "/lib/ld-linux-riscv64-lp64d.so.1"),
         ("riscv64-linux-gnu", &["-march=rv64imac", "-mabi=lp64"], "/lib/ld-linux-riscv64-lp64.so.1"),
         ("armv7a-linux-gnueabihf", &[], "/lib/ld-linux-armhf.so.3"),
+        ("armv7a-linux-gnueabihf", &["-mfloat-abi=soft"], "/lib/ld-linux.so.3"),
         ("armv7a-linux-gnueabi", &[], "/lib/ld-linux.so.3"),
         ("powerpc64le-linux-gnu", &[], "/lib64/ld64.so.2"),
         ("powerpc64-linux-gnu", &[], "/lib64/ld64.so.1"),
@@ -502,5 +503,49 @@ fn default_interpreter_follows_the_target() {
         );
         let headers = readelf_stdout(&["-lW"], &exe);
         assert!(headers.contains(&format!("interpreter: {interpreter}]")), "{target} {flags:?}:\n{headers}");
+    }
+}
+
+#[test]
+fn arm_merged_float_abi_preserves_explicit_and_static_interpreter_policy() {
+    if !available("clang") || !available(readelf()) {
+        return;
+    }
+    let t = TestDir::new();
+    let flags = ["--target=armv7a-linux-gnueabihf", "-fPIC"];
+    let main = clang_object(&t.path("arm-main.c"), "int f(void); int _start(void){return f();}", &flags);
+    let provider = clang_object(&t.path("arm-provider.c"), "int f(void){return 1;}", &flags);
+    let library = t.path("arm-provider.so");
+    output_ok(
+        std::process::Command::new(bald_test_support_base::bald_executable())
+            .env("BALD_PERSONALITY", "gnu")
+            .args(["--no-fork", "-shared", "-o"])
+            .arg(&library)
+            .arg(&provider),
+        "ARM hard-float provider",
+    );
+    for (name, options, expected, static_output) in [
+        ("auto", &[][..], Some("/lib/ld-linux-armhf.so.3"), false),
+        ("explicit", &["--dynamic-linker=/custom/loader"], Some("/custom/loader"), false),
+        ("none", &["--no-dynamic-linker"], None, false),
+        ("static", &["-static"], None, true),
+    ] {
+        let image = t.path(name);
+        output_ok(
+            std::process::Command::new(bald_test_support_base::bald_executable())
+                .env("BALD_PERSONALITY", "gnu")
+                .args(["--no-fork", "-e", "_start", "-o"])
+                .arg(&image)
+                .args(options)
+                .arg(&main)
+                .arg(if static_output { &provider } else { &library }),
+            "ARM interpreter policy",
+        );
+        let headers = readelf_stdout(&["-lW"], &image);
+        if let Some(expected) = expected {
+            assert!(headers.contains(&format!("interpreter: {expected}]")), "{headers}");
+        } else {
+            assert!(!headers.contains("interpreter:"), "{headers}");
+        }
     }
 }

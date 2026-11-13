@@ -493,8 +493,15 @@ pub fn is_m_profile(merged: &[u8], big: bool) -> bool {
 
 /// Whether the input contract excludes ARM-state instructions.
 pub fn thumb_only(merged: &[u8], big: bool) -> bool {
-    parse(merged, big, &mut BTreeMap::new()).is_ok_and(|parsed| {
-        int(&parsed, 8) == 0 && (int(&parsed, 9) != 0 || int(&parsed, TAG_CPU_ARCH_PROFILE) == 0x4d)
+    thumb_and_float_flags(merged, big).0
+}
+
+fn thumb_and_float_flags(merged: &[u8], big: bool) -> (bool, u32) {
+    parse(merged, big, &mut BTreeMap::new()).map_or((false, EF_ARM_ABI_FLOAT_SOFT), |parsed| {
+        (
+            int(&parsed, 8) == 0 && (int(&parsed, 9) != 0 || int(&parsed, TAG_CPU_ARCH_PROFILE) == 0x4d),
+            if int(&parsed, TAG_ABI_VFP_ARGS) == VFP_ARGS_VFP { EF_ARM_ABI_FLOAT_HARD } else { EF_ARM_ABI_FLOAT_SOFT },
+        )
     })
 }
 
@@ -557,9 +564,17 @@ fn merge_lld(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: 
 #[derive(Clone, Copy, Default)]
 pub struct Summary {
     pub cpu_arch: u64,
+    pub float_abi: u32,
     pub v7a: bool,
     pub m_profile: bool,
     pub thumb_only: bool,
+}
+
+impl Summary {
+    /// Only GNU's inferred interpreter follows merged attributes; explicit and absent paths stay fixed.
+    pub fn interpreter<'a>(&self, path: &'a str, given: bool, lld: bool) -> &'a str {
+        if !lld && !given && !path.is_empty() { bald_elf_arm::default_interpreter(self.float_abi) } else { path }
+    }
 }
 
 /// LLD validates and merges requirements, but emits the first attributes verbatim.
@@ -572,7 +587,7 @@ pub fn merge_output(
     let (lld, _) = policy;
     let merged = merge_attributes_for(files, inputs, policy, warn)?;
     let big = inputs.first().is_some_and(|s| files[s.file().index()].big_endian);
-    let thumb = thumb_only(&merged, big);
+    let (thumb, float_abi) = thumb_and_float_flags(&merged, big);
     let m_profile = is_m_profile(&merged, big);
     let mut arch = cpu_arch(&merged, big);
     if m_profile && !thumb {
@@ -588,8 +603,13 @@ pub fn merge_output(
         }
         arch = arm_arch.unwrap_or(arch);
     }
-    let summary =
-        Summary { cpu_arch: arch, v7a: is_v7a(&merged, big), m_profile: m_profile && thumb, thumb_only: thumb };
+    let summary = Summary {
+        cpu_arch: arch,
+        float_abi,
+        v7a: is_v7a(&merged, big),
+        m_profile: m_profile && thumb,
+        thumb_only: thumb,
+    };
     let bytes = if lld && let Some(first) = inputs.first() {
         files[first.file().index()].section_bytes(first.section().index())?.to_vec()
     } else {
@@ -609,6 +629,24 @@ mod tests {
     use bald_binary_write::write_uleb128;
 
     const TAG_CPU_UNALIGNED_ACCESS: u64 = 34;
+
+    #[test]
+    fn merged_float_fact_selects_only_automatic_gnu_interpreters() {
+        assert_eq!(std::mem::size_of::<Summary>(), 16);
+        assert_eq!(std::mem::size_of::<Option<Summary>>(), 16);
+        for (vfp, flags, expected) in
+            [(0, EF_ARM_ABI_FLOAT_SOFT, "/lib/ld-linux.so.3"), (1, EF_ARM_ABI_FLOAT_HARD, "/lib/ld-linux-armhf.so.3")]
+        {
+            let (thumb, float_abi) = thumb_and_float_flags(&section(&[(8, 0), (9, 2), (28, vfp)]), false);
+            assert!(thumb);
+            assert_eq!(float_abi, flags);
+            let summary = Summary { float_abi, ..Summary::default() };
+            assert_eq!(summary.interpreter("/old/default", false, false), expected);
+            assert_eq!(summary.interpreter("/custom/loader", true, false), "/custom/loader");
+            assert_eq!(summary.interpreter("", false, false), "");
+            assert_eq!(summary.interpreter("/lld/loader", false, true), "/lld/loader");
+        }
+    }
 
     #[test]
     fn waived_float_mismatch_keeps_the_first_explicit_contract() {

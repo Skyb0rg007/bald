@@ -714,6 +714,7 @@ pub fn finish_link_expanded<'link>(
     )?;
     timer.phase("layout");
     gc_report::merge_sections(args, &files, &discarded, &layout.sections.merge_inputs, &layout.sections.merge)?;
+    let effective_interp = bald_elf_link_options::interpreter(args, arch, layout.target.e_flags, opts.dynamic.interp);
     if arch.is_aarch64() {
         bald_gnu_properties::report_dynamic(
             diagnostics,
@@ -757,7 +758,7 @@ pub fn finish_link_expanded<'link>(
                     error: args.elf.diagnostics.error_rwx_segments,
                     output: &args.common.output_name,
                 },
-                shared_objects: SharedObjectOptions::from_args(args.elf, opts.dynamic.interp, ir, lto.is_some()),
+                shared_objects: SharedObjectOptions::from_args(args.elf, effective_interp, ir, lto.is_some()),
                 no_cross_refs: &args.elf.linking.no_cross_refs,
                 no_cross_refs_from: cross_ref_from,
                 map: bald_elf_diagnostics::MapOptions {
@@ -854,7 +855,7 @@ pub fn finish_link_expanded<'link>(
                 resolution: &resolution,
                 layout: &layout,
                 strip_all: args.common.strip_all && !(args.elf.optimization.emit_relocs && !args.elf.linking.ld_lld),
-                dynamic_linker: opts.dynamic.interp,
+                dynamic_linker: effective_interp,
                 debug_blobs: &debug_blobs,
                 prepared_output: layout_prepopulate,
                 tail_follows: bald_elf_link_options::omit_gnu_pubnames(args, arch),

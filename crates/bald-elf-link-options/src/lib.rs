@@ -27,19 +27,15 @@ pub struct LinkOptionsInputs<'a> {
     /// validated these inputs' merge strings.
     pub merge_strings_checked: bool,
 }
+#[inline]
+pub fn interpreter<'a>(args: &'a LinkArgs<'_, '_>, arch: Arch, e_flags: u32, initial: &'a str) -> &'a str {
+    if arch.is_arm() { bald_elf_target_defaults::dynamic_linker(args, arch, e_flags) } else { initial }
+}
+
 pub fn ignores_byte_order(elf: &bald_args_elf::ElfArgs, arch: Arch) -> bool {
+    use Arch::{LoongArch32, LoongArch64, M68k, S390x, Sparc64, X86, X86_64};
     elf.optimization.big_endian.is_some_and(|big| big != arch.big_endian())
-        && (elf.linking.ld_lld
-            || matches!(
-                arch,
-                Arch::X86
-                    | Arch::X86_64
-                    | Arch::LoongArch64
-                    | Arch::LoongArch32
-                    | Arch::Sparc64
-                    | Arch::M68k
-                    | Arch::S390x
-            ))
+        && (elf.linking.ld_lld || matches!(arch, X86 | X86_64 | LoongArch64 | LoongArch32 | Sparc64 | M68k | S390x))
 }
 pub fn omit_gnu_pubnames(args: &LinkArgs<'_, '_>, arch: Arch) -> bool {
     args.elf.diagnostics.gdb_index

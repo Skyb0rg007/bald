@@ -804,9 +804,13 @@ fn prepare_shape<'d, 'link>(
     let bin_finish = options.bin_finish;
     let scan_options = options.scan;
     let eh_frame_hdr = options.eh_frame_hdr;
-    dynamic_options.output.ibt_plt |= bin.metadata.landing_pads;
-    bin.metadata.landing_pads |= dynamic_options.output.ibt_plt;
-    dynamic_options.output.arm_thumb = bin.metadata.arm_thumb(dynamic_options.output.arch);
+    let output = &mut dynamic_options.output;
+    output.ibt_plt |= bin.metadata.landing_pads;
+    bin.metadata.landing_pads |= output.ibt_plt;
+    output.arm_thumb = bin.metadata.arm_thumb(output.arch);
+    if let Some(arm) = bin.metadata.arm_attributes {
+        output.interp = arm.interpreter(output.interp, output.interp_given, output.lld);
+    }
     dynamic_options.info.diagnostics = Some(diagnostics);
     let shape_pre = Some(scanned);
     if let Some(bases) = hints.absolute.as_deref() {
