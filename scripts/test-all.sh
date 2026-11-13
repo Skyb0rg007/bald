@@ -17,6 +17,10 @@ cd "$(dirname "$0")/.." || exit 1
 # Tests inspect local fixtures; inherited debug servers can stall objdump.
 export DEBUGINFOD_URLS=
 
+# Direct Python suites need the GNU personality just as Cargo tests do.
+# LLD-named drivers and explicit personality tests override this themselves.
+export BALD_PERSONALITY=gnu
+
 FULL=0
 [ "${1:-}" = "--full" ] && FULL=1
 # Per-fuzzer budget in the --full sweep. Short by default so the gate stays
