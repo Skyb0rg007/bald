@@ -177,7 +177,9 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
         // even in thin archives.
         if name_field.starts_with(b"/ ") || name_field.starts_with(b"/SYM64/") {
             has_index = true;
-            if gnu_index {
+            // COFF archives carry a second, little-endian linker member with
+            // the same name. Their first member is the GNU-compatible index.
+            if gnu_index && index.is_none() {
                 index = Some(
                     index::Index::deferred(
                         member_body(data, body_start, size, archive_name)?,
