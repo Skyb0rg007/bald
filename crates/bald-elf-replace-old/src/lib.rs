@@ -497,6 +497,10 @@ pub fn changed_objects<'a>(
     }
     // Where each loose object was, and its hash: for all of them at once.
     // An edit to a C++ template rebuilds an object for every instantiation.
+    // What the image reads once for them all it reads first: read on the
+    // way, by one of them for the rest, it is read on every core, and the
+    // others wait for it holding the work it waits for.
+    image.dynamic_relocations();
     let placed = |input: &ChangedInput| -> Option<Result<Input<'a>, String>> {
         let bytes: &'static [u8] = input.data;
         let key = (!bytes.starts_with(b"!<arch>\n")).then(|| stable(&input.cache_path))?;
