@@ -252,6 +252,16 @@ pub fn patch(
     if plan.retemplate {
         return Err(Refused::Template);
     }
+    // Data that moves is the caller's to answer for before anything else
+    // is asked of this layout: it lays out what names the data and plans
+    // again, or finds that too much to patch. Resolving the names and
+    // settling what is kept first took as long as the plan, for nothing.
+    let moves = |plan: &bald_elf_replace_plan::Plan| -> Vec<Vec<u8>> {
+        plan.moved.iter().map(|(name, ..)| name).filter(|name| !movable.contains(*name)).cloned().collect()
+    };
+    if let moves @ [_, ..] = moves(&plan).as_slice() {
+        return Err(Refused::Moves(moves.to_vec()));
+    }
     bald_elf_replace_resolve::resolve(image, &objects, &mut areas, &options, &mut plan)?;
     kept.map_or(Ok(()), |kept| kept(&objects, &plan))?;
     if let Some(stands) = options_stands {
@@ -264,8 +274,7 @@ pub fn patch(
     if machine == Machine::Aarch64 && !plan.stubs.is_empty() && image.dynamic.as_ref().is_some_and(|d| !linkage(d)) {
         return Err("a first procedure linkage entry needs a full link's dynamic tags".into());
     }
-    let mut moves: Vec<Vec<u8>> = plan.moved.iter().map(|(name, ..)| name.clone()).collect();
-    moves.retain(|name| !movable.contains(name));
+    let moves = moves(&plan);
     if !moves.is_empty() {
         return Err(Refused::Moves(moves));
     }
