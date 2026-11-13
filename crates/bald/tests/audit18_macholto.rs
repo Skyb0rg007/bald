@@ -201,6 +201,13 @@ fn native_default_visibility_copy_keeps_a_weak_definition_exported_after_a_bitco
             &format!("{header}int registry_count() {{ return Registry::count; }}\n"),
             &["-std=c++17", "-O1"],
         );
+        let strong = t.compile(
+            &["clang", "-target", &target],
+            &format!("strong_{arch}.s"),
+            ".section __DATA,__data\n.globl __ZN8Registry5countE\n.private_extern __ZN8Registry5countE\n\
+             .p2align 2\n__ZN8Registry5countE: .long 9\n",
+            &[],
+        );
         for lto in ["-flto=full", "-flto=thin"] {
             let tag = format!("{arch}_{}", &lto[6..]);
             let b = t.compile(
@@ -231,6 +238,26 @@ fn native_default_visibility_copy_keeps_a_weak_definition_exported_after_a_bitco
             let types = symbol_types(&ours, "__ZN8Registry5countE");
             if !exported || types.iter().any(|ty| ty & N_EXT == 0 || ty & N_PEXT != 0) {
                 failures.push(format!("{tag}: exported {exported}, n_type {types:x?}"));
+            }
+            for (label, objects, visible) in [
+                ("hidden_only", vec![&a, &b], false),
+                ("ir_only", vec![&b], false),
+                ("public_first", vec![&api, &b, &a], true),
+                ("strong_hidden", vec![&strong, &a, &b, &api], false),
+            ] {
+                let mut args = vec!["-dylib".as_ref()];
+                args.extend(objects.iter().map(|object| object.as_os_str()));
+                args.push("-lSystem".as_ref());
+                let theirs = t.path(&format!("ref_{tag}_{label}.dylib"));
+                assert_success(&ld64(&reference, arch, &root, &theirs, &args), "ld64.lld visibility control");
+                let ours = t.path(&format!("bald_{tag}_{label}.dylib"));
+                assert_success(&ld64(&bald_executable(), arch, &root, &ours, &args), "bald visibility control");
+                assert_eq!(exports(&ours), exports(&theirs), "{tag}/{label}");
+                assert_eq!(
+                    exports(&ours).iter().any(|entry| entry == "__ZN8Registry5countE [weak_def]"),
+                    visible,
+                    "{tag}/{label}: only coalesced weak definitions with a public copy export the counter"
+                );
             }
         }
     }

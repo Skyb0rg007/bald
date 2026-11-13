@@ -148,6 +148,36 @@ pub fn run_lto<'link>(
             backend: &backend,
             tuning: tuning.as_ref(),
         };
+        let (native, commons) = {
+            let mut native = std::collections::BTreeSet::new();
+            let mut commons = std::collections::BTreeSet::new();
+            for object in &mut state.objects {
+                for index in 0..object.symbols.len() {
+                    let symbol = object.symbols[index];
+                    // Losing weak bodies still vote on the prevailing native copy's visibility.
+                    if !symbol.is_stab()
+                        && symbol.is_ext()
+                        && symbol.is_weak_def()
+                        && (symbol.is_private_ext() || symbol.n_desc & bald_macho_types::N_WEAK_REF != 0)
+                        && native_visible.contains(object.sym_name(&symbol))
+                    {
+                        object.symbols[index].n_type &= !bald_macho_types::N_PEXT;
+                        object.symbols[index].n_desc &= !bald_macho_types::N_WEAK_REF;
+                    }
+                    if !object.is_lto_weak_loser(index)
+                        && !symbol.is_stab()
+                        && symbol.is_ext()
+                        && (!symbol.is_undef() || symbol.is_common())
+                    {
+                        // A tentative definition needs an external IR body but
+                        // cannot prevail over it, even when that body is weak.
+                        let definitions = if symbol.is_common() { &mut commons } else { &mut native };
+                        definitions.insert(std::str::from_utf8(object.sym_name(&symbol))?.to_owned());
+                    }
+                }
+            }
+            (native, commons)
+        };
         let bitcode = match eager.as_ref().filter(|_| index_only) {
             Some(eager) => order::indices(state, &lto, eager, roots, request.options.objc_load, None)?,
             None => state.bitcode.iter().collect(),
@@ -169,22 +199,6 @@ pub fn run_lto<'link>(
         };
         let mut auto_hidden: FxHashMap<&[u8], bool> = FxHashMap::default();
         let objects = {
-            let mut native = std::collections::BTreeSet::new();
-            let mut commons = std::collections::BTreeSet::new();
-            for object in &state.objects {
-                for (index, symbol) in object.symbols.iter().enumerate() {
-                    if !object.is_lto_weak_loser(index)
-                        && !symbol.is_stab()
-                        && symbol.is_ext()
-                        && (!symbol.is_undef() || symbol.is_common())
-                    {
-                        // A tentative definition needs an external IR body but
-                        // cannot prevail over it, even when that body is weak.
-                        let definitions = if symbol.is_common() { &mut commons } else { &mut native };
-                        definitions.insert(std::str::from_utf8(object.sym_name(symbol))?.to_owned());
-                    }
-                }
-            }
             let preserve = lto_preserve_set(state, request, roots, &lto)?;
             let mut visible =
                 preserve.iter().map(|name| Ok(std::str::from_utf8(name)?.to_owned())).collect::<Result<Vec<_>>>()?;
