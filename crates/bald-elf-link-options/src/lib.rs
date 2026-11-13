@@ -97,20 +97,22 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             "--symbol-ordering-file and --call-graph-ordering-file may not be used together",
         ));
     }
+    let script_arch = || args.elf.script.script_targets.first().and_then(|s| bald_script_targets::format_arch(s));
     if args.elf.linking.ld_lld
         && args.elf.optimization.emulation.is_none()
         && files.iter().all(|f| f.e_machine == 0)
         && dsos.is_empty()
+        && script_arch().is_none()
     {
         anyhow::bail!("target emulation unknown: -m or at least one .o file required");
     }
-    // Infer the target from the first object, or DSO if there are no objects.
-    // Every input must match it.
+    // Infer from inputs before emulation or input-free LLD formats; all inputs must match.
     let arch = files
         .iter()
         .find_map(|f| Arch::from_ident(f.e_machine, f.elf32, f.big_endian))
         .or_else(|| dsos.iter().find_map(|dso| Arch::from_ident(dso.e_machine, dso.elf32, dso.big_endian)))
         .or(args.elf.optimization.emulation)
+        .or_else(|| args.elf.linking.ld_lld.then(script_arch).flatten())
         .unwrap_or(Arch::X86_64);
     let arch = if arch == Arch::Ppc64V1 {
         let abi = files

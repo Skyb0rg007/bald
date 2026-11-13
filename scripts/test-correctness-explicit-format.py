@@ -89,6 +89,28 @@ class Audit(AuditBase):
                             observed.append(struct.unpack_from(image.endian+'I',image.data,48)[0])
                         self.assertEqual(observed,[abi,abi])
 
+    def test_f184_input_free_formats_match_lld(self):
+        archive = self.root/'format-empty.a'
+        self.run_tool(['llvm-ar','crs',archive])
+        formats = ['elf64-x86-64','elf32-i386','elf64-littleaarch64',
+                   'elf64-bigaarch64','elf32-littleriscv','elf64-powerpcle','elf64-powerpc']
+        for fmt in [*formats,None,'elf64-little','unknown']:
+            with self.subTest(format=fmt):
+                script = self.root/'input-free.ld'
+                script.write_text(('' if fmt is None else f'OUTPUT_FORMAT({fmt})\n')+
+                                  'SECTIONS { .data : { QUAD(7); } }')
+                observed = []
+                for driver in ['lld','bald-lld']:
+                    output,result = self.link(driver,[archive],['-T',script],ok=False)
+                    self.assertEqual(result.returncode==0,fmt in formats,(driver,result.stderr))
+                    if result.returncode == 0:
+                        image = Elf(output)
+                        observed.append((image.data[4:6],image.data[18:20],
+                                         struct.unpack_from(image.endian+'I',image.data,
+                                                            48 if image.data[4]==2 else 36)[0]))
+                if fmt in formats:
+                    self.assertEqual(observed[0],observed[1])
+
 
     def test_f184_input_evidence_and_conflicts(self):
         for triple,fmt,arch in [('x86_64-linux-gnu','elf64-x86-64','i386:x86-64'),
