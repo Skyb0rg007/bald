@@ -111,7 +111,7 @@ fn gc_sections_drops_unused_code() {
 }
 
 #[test]
-fn gc_sections_collects_individual_merge_fragments() {
+fn gc_sections_collects_merge_sections_and_keeps_live_section_fragments() {
     if !x86_64_host() {
         return;
     }
@@ -120,9 +120,12 @@ fn gc_sections_collects_individual_merge_fragments() {
 .Ldead_duplicate:
     .asciz "MERGE_DUPLICATE_LIVES"
 .Ldead_unique:
-    .asciz "MERGE_UNIQUE_MUST_DIE"
+    .asciz "MERGE_UNREFERENCED_NEIGHBOR_LIVES"
 .Llive_duplicate:
     .asciz "MERGE_DUPLICATE_LIVES"
+.section .rodata.str.dead,"aMS",@progbits,1
+.Lwhole_dead:
+    .asciz "WHOLE_MERGE_SECTION_MUST_DIE"
 
 .section .text.start,"ax",@progbits
 .globl _start
@@ -136,10 +139,12 @@ _start:
 .Ldead_code:
     lea .Ldead_duplicate(%rip), %rax
     lea .Ldead_unique(%rip), %rax
+    lea .Lwhole_dead(%rip), %rax
     ret
 "#;
-    // Non-allocated merge fragments all survive while the allocated ones
-    // are filtered.
+    // Bald intentionally follows GNU's whole-section merge GC in both
+    // personalities (docs/output-order-policy.md), rather than LLD's
+    // fragment GC. Non-allocated merge sections survive too.
     const NONALLOC: &str = r#"
 .section .debug_str,"MS",@progbits,1
     .asciz "DEBUG_MERGE_ONE_MUST_LIVE"
@@ -150,7 +155,7 @@ _start:
     kept.compile("merge.s", SOURCE, &[]);
     kept.compile("nonalloc.s", NONALLOC, &[]);
     let kept_exe = link_lld_ok(&kept, &[]);
-    assert!(contains(&std::fs::read(kept_exe).unwrap(), b"MERGE_UNIQUE_MUST_DIE"));
+    assert!(contains(&std::fs::read(kept_exe).unwrap(), b"WHOLE_MERGE_SECTION_MUST_DIE"));
 
     let mut gcd = TestDir::new();
     gcd.compile("merge.s", SOURCE, &[]);
@@ -159,7 +164,8 @@ _start:
     assert_eq!(run(&gcd_exe).status.code(), Some(b'M' as i32));
     let gcd_bytes = std::fs::read(gcd_exe).unwrap();
     assert!(contains(&gcd_bytes, b"MERGE_DUPLICATE_LIVES"));
-    assert!(!contains(&gcd_bytes, b"MERGE_UNIQUE_MUST_DIE"));
+    assert!(contains(&gcd_bytes, b"MERGE_UNREFERENCED_NEIGHBOR_LIVES"));
+    assert!(!contains(&gcd_bytes, b"WHOLE_MERGE_SECTION_MUST_DIE"));
     for expected in [b"DEBUG_MERGE_ONE_MUST_LIVE".as_slice(), b"DEBUG_MERGE_TWO_MUST_LIVE".as_slice()] {
         assert!(
             contains(&gcd_bytes, expected),
@@ -170,7 +176,7 @@ _start:
 }
 
 #[test]
-fn merge_gc_retained_runs_preserve_neighbors_across_bitmap_words() {
+fn merge_gc_keeps_live_sections_across_fragment_count_boundaries() {
     if !elf_x86_64_host() {
         return;
     }
@@ -183,7 +189,8 @@ fn merge_gc_retained_runs_preserve_neighbors_across_bitmap_words() {
             for i in 0..count {
                 let text = format!("MERGE_{side}_{i:04}_BITMAP_EDGE");
                 source.push_str(&format!(".L{side}_{i}: .asciz \"{text}\"\n"));
-                expected.push((format!("{text}\0"), keep || (side == "right" && i == 64)));
+                // A single live reference keeps its entire input section.
+                expected.push((format!("{text}\0"), keep || side == "right"));
             }
             if side == "right" {
                 source.push_str(
@@ -228,8 +235,12 @@ _start:
     mov .Llive_constant(%rip), %rdi
     mov $60, %eax
     syscall
+.section .rodata.cst8.dead,"aM",@progbits,8
+.Lwhole_dead_constant:
+    .quad 0x8877665544332211
 .section .text.dead,"ax",@progbits
     mov .Ldead_constant(%rip), %rax
+    mov .Lwhole_dead_constant(%rip), %rax
     ret
 "#,
         &[],
@@ -238,7 +249,8 @@ _start:
     assert_eq!(run(&exe).status.code(), Some(42));
     let bytes = std::fs::read(exe).unwrap();
     assert!(contains(&bytes, &42u64.to_le_bytes()));
-    assert!(!contains(&bytes, &0x1122_3344_5566_7788u64.to_le_bytes()));
+    assert!(contains(&bytes, &0x1122_3344_5566_7788u64.to_le_bytes()));
+    assert!(!contains(&bytes, &0x8877_6655_4433_2211u64.to_le_bytes()));
 }
 
 #[test]
@@ -1020,7 +1032,7 @@ _start:
 .Lduplicate: .asciz "{live}"
 .globl named_merge_root
 named_merge_root: .asciz "{named}"
-.Lspacer: .asciz "UNREFERENCED_SPACER_MUST_DIE"
+.Lspacer: .asciz "UNREFERENCED_SPACER_MUST_SURVIVE"
 .globl another_merge_root
 another_merge_root: .asciz "{second}"
 .local local_merge_root
@@ -1038,16 +1050,22 @@ merge_roots:
             ),
             &[],
         );
+        t.compile(
+            "unreferenced.s",
+            ".section .rodata.str.dead,\"aMS\",@progbits,1\n.asciz \"WHOLE_UNREFERENCED_MERGE_MUST_DIE\"\n",
+            &[],
+        );
         let exe = link_lld_ok(&t, &["--gc-sections", "--build-id=none"]);
         assert_eq!(run(&exe).status.code(), Some(b'A' as i32));
         let bytes = std::fs::read(&exe).unwrap();
         let occurrences = |needle: &[u8]| bytes.windows(needle.len()).filter(|w| *w == needle).count();
         assert_eq!(occurrences(live.as_bytes()), 1);
-        assert_eq!(occurrences(dead.as_bytes()), 0);
+        assert_eq!(occurrences(dead.as_bytes()), 1);
         assert_eq!(occurrences(named.as_bytes()), 1);
         assert_eq!(occurrences(second.as_bytes()), 1);
         assert_eq!(occurrences(local.as_bytes()), 1);
-        assert_eq!(occurrences(b"UNREFERENCED_SPACER_MUST_DIE"), 0);
+        assert_eq!(occurrences(b"UNREFERENCED_SPACER_MUST_SURVIVE"), 1);
+        assert_eq!(occurrences(b"WHOLE_UNREFERENCED_MERGE_MUST_DIE"), 0);
         assert_eq!(occurrences(b"UNREFERENCED_DEBUG_MUST_SURVIVE"), 1);
 
         // A prior no-GC parse must not hide named roots when the same cache
@@ -1079,6 +1097,7 @@ merge_roots:
             assert!(contains(&current, named.as_bytes()));
             assert!(contains(&current, second.as_bytes()));
             assert!(contains(&current, local.as_bytes()));
+            assert_eq!(contains(&current, b"WHOLE_UNREFERENCED_MERGE_MUST_DIE"), !gc);
             assert_eq!(run(&exe).status.code(), Some(b'A' as i32));
             if gc {
                 assert_eq!(current, fresh_gc);

@@ -18,16 +18,27 @@ class MarkerGC(Audit):
                         '1: cmp %rdx,%rsi\nje 2f\nadd (%rsi),%edi\nadd $4,%rsi\njmp 1b\n'
                         '2: mov $60,%eax\nsyscall\n' + dead)
 
-    def check(self, objects, flags, flavors=('bald', 'ld.lld'), sections=('registry',)):
+    def check(self, objects, flags, flavors=('bald', 'ld.lld'), sections=('registry',), whole_merge=False):
         for flavor in flavors:
             with self.subTest(flavor=flavor, flags=flags):
                 reference, image = self.link(flavor, objects, ['--gc-sections', *flags],
                                              reference=True, output='reference')
                 expected = self.tool([image]).returncode if reference.returncode == 0 else None
+                if whole_merge and flavor == 'ld.lld' and 'nostart-stop-gc' in flags:
+                    # Intentional divergence: Bald keeps a live merge section
+                    # whole, like GNU, in both personalities. LLD sweeps its
+                    # unreferenced pieces (docs/output-order-policy.md).
+                    self.assertEqual(expected, 0, 'LLD collects the unreferenced merge pieces')
+                    reference, image = self.link('bald', objects, ['--gc-sections', *flags],
+                                                 reference=True, output='whole-merge-reference')
+                    self.assertEqual(reference.returncode, 0, reference.stderr.decode())
+                    expected = self.tool([image]).returncode
+                    self.assertNotEqual(expected, 0, 'GNU keeps the live merge section whole')
                 actual, _ = self.compare(flavor, objects, ['--gc-sections', *flags],
                                          success=reference.returncode == 0)
                 if expected is not None:
                     self.assertEqual(self.tool([actual]).returncode, expected)
+                    self.assertNotIn(b'MARKER_WHOLE_DEAD_MERGE_MUST_DIE', actual.read_bytes())
                     ref, out = Elf(image), Elf(actual)
                     for name in sections:
                         # Merge order is independent of which entries GC retains.
@@ -39,13 +50,15 @@ class MarkerGC(Audit):
         for kind, payload in [('a', '.long 1,8'), ('aM', '.long 1,8'),
                               ('aMS', '.asciz "abc"\n.asciz "def"')]:
             entry = ',4' if kind == 'aM' else ',1' if kind == 'aMS' else ''
-            items = self.obj('items', '.section registry,"' + kind + '",@progbits' + entry + '\n' + payload + '\n')
+            items = self.obj('items', '.section registry,"' + kind + '",@progbits' + entry + '\n' + payload + '\n'
+                             '.section .rodata.deadmerge,"aMS",@progbits,1\n'
+                             '.asciz "MARKER_WHOLE_DEAD_MERGE_MUST_DIE"\n')
             for weak in (False, True):
                 for repeated in ('', '__start_registry', '__stop_registry'):
                     start = self.start(weak, 'lea ' + repeated + '(%rip),%rax' if repeated else '')
                     for policy in ([], ['-z', 'start-stop-gc'], ['-z', 'nostart-stop-gc']):
                         with self.subTest(kind=kind, weak=weak, repeated=repeated, policy=policy):
-                            self.check([start, items], policy)
+                            self.check([start, items], policy, whole_merge=kind != 'a')
 
     def test_separate_live_and_dead_referrers(self):
         first = self.obj('first', '.section registry,"a",@progbits\n.long 1\n')

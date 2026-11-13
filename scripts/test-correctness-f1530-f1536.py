@@ -79,14 +79,20 @@ class ThirdSeven(Audit):
                 for reference in (True, False):
                     image = self.image(flavor,[obj],['--gc-sections','-T',script],reference)
                     self.assertEqual(b'deadstring' in image.read_bytes(), keep)
-        obj = self.obj('pieces', '.globl _start\n.text\n_start: lea live(%rip),%rax\nmovzbl (%rax),%edi\nmov $60,%eax\nsyscall\n.section .rodata.str1.1,"aMS",@progbits,1\n.asciz "deadstring"\nlive: .asciz "live"\n')
+        obj = self.obj('pieces', '.globl _start\n.text\n_start: lea live(%rip),%rax\nmovzbl (%rax),%edi\nmov $60,%eax\nsyscall\n.section .rodata.str1.1,"aMS",@progbits,1\n.asciz "deadstring"\nlive: .asciz "live"\n.section .rodata.str.dead,"aMS",@progbits,1\n.asciz "WHOLE_DEAD_MERGE_MUST_DIE"\n')
         # Separate RX and R LOADs must not share a page: the later R mapping
         # otherwise removes execute permission from _start in both linkers.
         script.write_text('ENTRY(_start) SECTIONS { . = 0x10000; .text : { *(.text*) } . = ALIGN(0x1000); .rodata : { *(.rodata*) } }')
-        for reference in (True, False):
-            image = self.image('ld.lld',[obj],['--gc-sections','-T',script],reference)
-            self.assertNotIn(b'deadstring',image.read_bytes()); self.assertIn(b'live\0',image.read_bytes())
-            self.assertEqual(self.tool([image]).returncode,108)
+        for flavor in ('bald', 'ld.lld'):
+            for reference in (True, False):
+                image = self.image(flavor,[obj],['--gc-sections','-T',script],reference)
+                # Bald follows GNU's whole-section GC in both personalities;
+                # LLD alone collects pieces within a live merge section.
+                data = image.read_bytes()
+                self.assertEqual(b'deadstring' in data, flavor == 'bald' or not reference)
+                self.assertNotIn(b'WHOLE_DEAD_MERGE_MUST_DIE', data)
+                self.assertIn(b'live\0', data)
+                self.assertEqual(self.tool([image]).returncode,108)
 
     def test_f1534_memory_counter(self):
         obj = self.obj('memory', '.globl _start\n.text\n_start: ret\n.section .rodata,"a"\n.quad 1,2\n.data\n.quad 3\n')
