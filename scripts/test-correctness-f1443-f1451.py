@@ -29,7 +29,9 @@ class Backlog(Audit):
                                         'int api2(void){return v+f();}',
                                         'x86_64-linux-gnu', '-fPIC', '-flto')
                 archive = self.root / 'lib.a'
-                self.checked(['ar', 'rcs', archive, member])
+                # LLVM's archiver indexes the LLVM bitcode produced above even when
+                # the host GNU ar has no compatible LTO plugin.
+                self.checked(['llvm-ar', 'rcs', archive, member])
                 for flavor in ['ld.lld', 'bald']:
                     for reference in ([False, True] if flavor == 'ld.lld' else [False]):
                         result, path = self.link(flavor, [first, archive],
@@ -47,24 +49,26 @@ class Backlog(Audit):
             obj = self.compile_c('use', 'long weakfn(long); long use(long x){return weakfn(x);}',
                                  arch + '-apple-macos11')
             tbd = self.root / 'libw.tbd'
-            tbd.write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ ' + arch +
-                           '-macos ]\ninstall-name: /libw.dylib\nexports:\n  - targets: [ ' +
-                           arch + '-macos ]\n    weak-symbols: [ _weakfn ]\n...\n')
-            for kind in ['-dylib', '-bundle']:
-                for reference in [False, True]:
-                    result, path = self.link('ld64.lld', [obj, tbd],
-                                             ['-arch', arch, '-platform_version', 'macos', '13', '13',
-                                              kind, '-undefined', 'dynamic_lookup'],
-                                             reference=reference)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    dump = self.checked(['llvm-objdump', '--macho', '--chained-fixups', path])
-                    self.assertIn(b'lib_ordinal = -3', dump)
-                result, path = self.link('ld64.lld', [obj, tbd],
-                                         ['-arch', arch, '-platform_version', 'macos', '13', '13',
-                                          kind, '-flat_namespace', '-undefined', 'dynamic_lookup'])
-                self.assertEqual(result.returncode, 0, result.stderr)
-                dump = self.checked(['llvm-objdump', '--macho', '--chained-fixups', path])
-                self.assertIn(b'lib_ordinal = -2', dump)
+            for weak_provider in [False, True]:
+                tbd.write_text('--- !tapi-tbd\ntbd-version: 4\ntargets: [ ' + arch +
+                               '-macos ]\ninstall-name: /libw.dylib\nexports:\n  - targets: [ ' +
+                               arch + '-macos ]\n    ' + ('weak-symbols' if weak_provider else 'symbols') +
+                               ': [ _weakfn ]\n...\n')
+                for kind in ['-dylib', '-bundle']:
+                    for flat in [False, True]:
+                        for reference in [False, True]:
+                            result, path = self.link('ld64.lld', [obj, tbd],
+                                                     ['-arch', arch, '-platform_version', 'macos', '13', '13',
+                                                      kind, '-undefined', 'dynamic_lookup',
+                                                      *(['-flat_namespace'] if flat else [])],
+                                                     reference=reference)
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            dump = self.checked(['llvm-objdump', '--macho', '--chained-fixups', path])
+                            # Weak definitions coalesce even under flat lookup;
+                            # ordinary flat imports use the flat-lookup ordinal.
+                            ordinal = -3 if weak_provider else -2 if flat else 1
+                            self.assertIn(f'lib_ordinal = {ordinal} '.encode(), dump)
+                            self.assertIn(b'weak_import = 0', dump)
 
     def test_F1445_symlinked_inputs_survive_failure(self):
         for target, flags in [('x86_64-linux-gnu', []),

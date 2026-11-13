@@ -40,21 +40,41 @@ class Withdrawn(Audit):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('dead_global', Elf(image).symbols())
 
-    def test_f759_dead_fragments_in_a_live_merge_input(self):
+    def test_f759_live_merge_sections_keep_neighbors_but_dead_sections_are_collected(self):
         for value in ['A', 'B']:
             source = '.text\n.globl _start\n_start: movzbl live(%rip), %edi\nmovl $60, %eax\nsyscall\n'
             source += '.section .rodata.str,"aMS",@progbits,1\n.globl live\n'
             source += f'live: .asciz "{value}"\ndead_local: .asciz "DROP-SAME-INPUT"\n'
-            source += '.section .debug_info,"",@progbits\n.quad dead_local\n'
+            source += '.section .rodata.str.dead,"aMS",@progbits,1\n'
+            source += 'wholly_dead: .asciz "DROP-WHOLE-INPUT"\n'
+            source += '.section .debug_info,"",@progbits\n.quad dead_local, wholly_dead\n'
             source += '.section .note.GNU-stack,"",@progbits\n'
             obj = self.obj('same', source)
             for flavor in ['bald', 'ld.lld']:
-                image, _ = self.compare(flavor, [obj], ['--gc-sections', '-e', '_start'])
-                elf = Elf(image)
-                self.assertEqual(elf.section_bytes(elf.sections['.rodata']), value.encode() + b'\0')
-                self.assertNotIn('dead_local', elf.symbols())
-                self.assertEqual(self.tool([image]).returncode, ord(value))
-                self.assertEqual(elf.section_bytes(elf.sections['.debug_info']), bytes(8))
+                flags = ['--gc-sections', '-e', '_start']
+                for reference in [True, False]:
+                    if reference:
+                        result, image = self.link(flavor, [obj], flags, reference=True)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    else:
+                        image, _ = self.compare(flavor, [obj], flags)
+                    elf = Elf(image)
+                    # Bald follows GNU's whole-section merge GC in both
+                    # personalities; pinned LLD alone collects live-section pieces.
+                    whole_section = flavor == 'bald' or not reference
+                    strings = elf.section_bytes(elf.sections['.rodata']).split(b'\0')
+                    expected = [value.encode(), b'DROP-SAME-INPUT'] if whole_section else [value.encode()]
+                    self.assertEqual(sorted(strings), sorted([*expected, b'']))
+                    symbols = elf.symbols()
+                    self.assertEqual('dead_local' in symbols, whole_section)
+                    self.assertNotIn('wholly_dead', symbols)
+                    self.assertEqual(self.tool([image]).returncode, ord(value))
+                    # Whole-section outputs retain the precise local target.
+                    # LLD maps this omitted fragment's section-relative debug
+                    # relocation to the surviving section's start instead.
+                    self.assertEqual(struct.unpack('<2Q', elf.section_bytes(elf.sections['.debug_info'])),
+                                     (symbols['dead_local' if whole_section else 'live'][0], 0),
+                                     (flavor, reference, symbols))
 
     def test_f759_explicit_and_exported_merge_roots_survive(self):
         source = '.text\n.globl _start\n_start: movl $7, %edi\nmovl $60, %eax\nsyscall\n'
