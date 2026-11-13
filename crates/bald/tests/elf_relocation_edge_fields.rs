@@ -470,10 +470,9 @@ fn riscv64_preemptible_ifunc_word_with_addend_is_refused_in_gnu_mode() {
     );
     success(link_as(&t, false, &image, &[&local], &["-shared"]));
 }
-/// GNU ld's RISC-V position-dependent executable points a writable word at
-/// a library's IFUNC through a canonical PLT entry: a symbolic record with
-/// an addend would have glibc call the resolver plus it (Y33-1). ld.lld
-/// mode keeps lld's symbolic record.
+/// GNU ld's RISC-V position-dependent executable canonicalizes both ordinary
+/// functions and IFUNCs in writable address words. Their addends apply to
+/// PLT entries; ld.lld instead keeps both words symbolic (Y33-1).
 #[test]
 fn riscv64_gnu_nopie_word_naming_library_ifunc_uses_canonical_plt() {
     if !ready() {
@@ -489,7 +488,7 @@ fn riscv64_gnu_nopie_word_naming_library_ifunc_uses_canonical_plt() {
          .globl f\n.type f,@function\nf: ret\n",
     );
     let library = t.path("libdef.so");
-    success(link(&library, &[&lib], &["-shared", "-soname", "libdef.so"]));
+    success(link(&library, &[&lib], &["--personality=gnu", "-shared", "-soname", "libdef.so"]));
     let object = cross_object(
         &t,
         target,
@@ -497,16 +496,49 @@ fn riscv64_gnu_nopie_word_naming_library_ifunc_uses_canonical_plt() {
         ".text\n.globl _start\n_start: ret\n.data\n.globl word\nword: .dword i+8\n.dword f+8\n",
     );
     let image = t.path("image");
-    success(link_as(&t, false, &image, &[&object, &library], &["-no-pie"]));
-    let symbolic = records(&image, "R_RISCV_64");
-    assert_eq!(symbolic.len(), 1, "{symbolic:?}");
-    assert!(symbolic[0].contains(" f + 8"), "{symbolic:?}");
-    assert_eq!(records(&image, "R_RISCV_JUMP_SLOT").len(), 1);
-    let word = le_words(&image, "word", 1)[0].wrapping_sub(8);
-    let plt = section_range(&image, ".plt");
-    assert!(plt.contains(&word), "{word:#x} not in .plt {plt:x?}");
-    success(link_as(&t, true, &image, &[&object, &library], &["-no-pie"]));
-    assert_eq!(records(&image, "R_RISCV_64").len(), 2);
+    let check = |image: &Path, lld: bool| {
+        let symbolic = records(image, "R_RISCV_64");
+        if lld {
+            assert_eq!(symbolic.len(), 2, "{symbolic:?}");
+            for name in ["i", "f"] {
+                assert!(symbolic.iter().any(|line| line.contains(&format!(" {name} + 8"))), "{symbolic:?}");
+            }
+        } else {
+            assert!(symbolic.is_empty(), "{symbolic:?}");
+            let slots = records(image, "R_RISCV_JUMP_SLOT");
+            assert_eq!(slots.len(), 2, "{slots:?}");
+            for name in ["i", "f"] {
+                assert!(slots.iter().any(|line| line.contains(&format!(" {name} + 0"))), "{slots:?}");
+            }
+            let plt = section_range(image, ".plt");
+            for word in le_words(image, "word", 2) {
+                let entry = word.wrapping_sub(8);
+                assert!(plt.contains(&entry), "{entry:#x} not in .plt {plt:x?}");
+            }
+        }
+    };
+    for lld in [false, true] {
+        let personality = if lld { "--personality=lld" } else { "--personality=gnu" };
+        success(link_as(&t, lld, &image, &[&object, &library], &["-no-pie", personality]));
+        check(&image, lld);
+        let reference = if lld {
+            Some(bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld))
+        } else {
+            available("riscv64-linux-gnu-ld").then(|| std::path::PathBuf::from("riscv64-linux-gnu-ld"))
+        };
+        if let Some(reference) = reference {
+            success(
+                Command::new(reference)
+                    .arg("-no-pie")
+                    .args([&object, &library])
+                    .arg("-o")
+                    .arg(&image)
+                    .output()
+                    .unwrap(),
+            );
+            check(&image, lld);
+        }
+    }
 }
 /// ld.lld checks R_RISCV_SET32 as a signed 32-bit field, as LLD 23 does;
 /// GNU ld writes the low 32 bits (Y33-5).
@@ -1218,26 +1250,83 @@ fn ppc64_gnu_nopie_weak_fields_take_loader_records() {
         target,
         "weak.s",
         ".abiversion 2\n.globl _start\n_start: blr\n.data\n.weak w\n\
-         .reloc ., R_PPC64_ADDR32, w+8\n.long 0\n.reloc ., R_PPC64_ADDR16, w\n.short 0\n\
-         .balign 8\n.reloc ., R_PPC64_REL64, w+8\n.quad 0\n.reloc ., R_PPC64_REL32, w\n.long 0\n\
-         .reloc ., R_PPC64_ADDR64, w\n.quad 0\n",
+         .globl a32,a16,r64,r32,unaligned,aligned\n\
+         a32: .reloc ., R_PPC64_ADDR32, w+8\n.long 0\na16: .reloc ., R_PPC64_ADDR16, w\n.short 0\n\
+         .balign 8\nr64: .reloc ., R_PPC64_REL64, w+8\n.quad 0\nr32: .reloc ., R_PPC64_REL32, w\n.long 0\n\
+         unaligned: .reloc ., R_PPC64_ADDR64, w\n.quad 0\n\
+         .balign 8\naligned: .reloc ., R_PPC64_ADDR64, w\n.quad 0\n",
     );
+    let fields = [
+        ("a32", "R_PPC64_ADDR32", 4, 8u64, false),
+        ("a16", "R_PPC64_ADDR16", 2, 0, false),
+        ("r64", "R_PPC64_REL64", 8, 8, true),
+        ("r32", "R_PPC64_REL32", 4, 0, true),
+        // The input ADDR64 at .data+20 is unaligned, so GNU converts its
+        // loader record to UADDR64. An aligned word keeps ADDR64.
+        ("unaligned", "R_PPC64_UADDR64", 8, 0, false),
+        ("aligned", "R_PPC64_ADDR64", 8, 0, false),
+    ];
+    let verify = |image: &Path, dynamic: bool| {
+        let relocations = readelf_stdout(&["-rW"], image);
+        assert_eq!(
+            relocations.lines().filter(|line| line.contains("R_PPC64_")).count(),
+            if dynamic { fields.len() } else { 0 },
+            "{relocations}"
+        );
+        for (name, kind, width, addend, relative) in fields {
+            let address = sym_addr(image, name);
+            if dynamic {
+                assert!(
+                    relocations.lines().any(|line| {
+                        let fields: Vec<_> = line.split_whitespace().collect();
+                        fields.len() == 7
+                            && u64::from_str_radix(fields[0], 16) == Ok(address)
+                            && fields[2] == kind
+                            && fields[4] == "w"
+                            && u64::from_str_radix(fields[6], 16) == Ok(addend)
+                    }),
+                    "{name}: {relocations}"
+                );
+            } else {
+                let value = if relative { addend.wrapping_sub(address) } else { addend };
+                assert_eq!(read_at_va(image, address, width), value.to_le_bytes()[..width], "{name}");
+            }
+        }
+    };
     let image = t.path("image");
-    success(link_as(&t, false, &image, &[&object, &library], &["-no-pie"]));
-    for (record, count) in [
-        ("R_PPC64_ADDR32", 1),
-        ("R_PPC64_ADDR16 ", 1),
-        ("R_PPC64_REL64", 1),
-        ("R_PPC64_REL32", 1),
-        ("R_PPC64_ADDR64", 1),
-    ] {
-        let found = records(&image, record);
-        assert_eq!(found.len(), count, "{record}: {found:?}");
-        assert!(found.iter().all(|r| r.contains(" w")), "{found:?}");
+    for flags in [&[][..], &["-z", "dynamic-undefined-weak"], &["-z", "nodynamic-undefined-weak"]] {
+        let dynamic = flags.last() != Some(&"nodynamic-undefined-weak");
+        let mut options = vec!["-no-pie"];
+        options.extend_from_slice(flags);
+        success(link_as(&t, false, &image, &[&object, &library], &options));
+        verify(&image, dynamic);
+        if available("powerpc64le-linux-gnu-ld") {
+            let reference = t.path("reference");
+            success(
+                Command::new("powerpc64le-linux-gnu-ld")
+                    .args(&options)
+                    .args([&object, &library])
+                    .arg("-o")
+                    .arg(&reference)
+                    .output()
+                    .unwrap(),
+            );
+            verify(&reference, dynamic);
+        }
     }
     success(link_as(&t, true, &image, &[&object, &library], &["-no-pie"]));
-    assert!(records(&image, "R_PPC64_ADDR32").is_empty());
-    assert!(records(&image, "R_PPC64_REL64").is_empty());
+    verify(&image, false);
+    let reference = t.path("lld-reference");
+    success(
+        bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LdLld)
+            .arg("-no-pie")
+            .args([&object, &library])
+            .arg("-o")
+            .arg(&reference)
+            .output()
+            .unwrap(),
+    );
+    verify(&reference, false);
 }
 /// In ld.lld mode a narrow absolute ppc64 field cannot name a symbol the
 /// loader may bind (lld refuses); GNU ld links it (Y30-13).

@@ -235,6 +235,8 @@ fn explicit_stack_warnings_and_default_script_rwx_policy() {
     let script = t.path("rwx.ld");
     std::fs::write(&script, "SECTIONS { . = 0x401000; .text : { *(.text) } .data : { *(.data) } }").unwrap();
     let result = bald_ok(&image, &["-T", script.to_str().unwrap()], &[&obj]);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("RWX"));
+    let result = bald_ok(&image, &["-T", script.to_str().unwrap(), "--personality=lld"], &[&obj]);
     assert!(result.stderr.is_empty(), "{}", String::from_utf8_lossy(&result.stderr));
     let result = bald_ok(&image, &["-T", script.to_str().unwrap(), "--warn-rwx-segments"], &[&obj]);
     assert!(String::from_utf8_lossy(&result.stderr).contains("RWX"));
@@ -367,7 +369,7 @@ fn losing_comdat_weak_names_survive_only_with_live_references() {
     let loser = t.obj("loser.s", ".section .text.keep,\"axG\",@progbits,key,comdat\n.weak losing_only\n.type losing_only,@function\n.globl losing_strong\nlosing_strong:\nlosing_only: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
     let reference = t.obj(
         "reference.s",
-        ".weak losing_only\n.data\n.quad losing_only\n.section .note.GNU-stack,\"\",@progbits\n",
+        ".weak losing_only\n.data\n.globl pointer\npointer: .quad losing_only\n.section .note.GNU-stack,\"\",@progbits\n",
         &[],
     );
     let main = t.obj(
@@ -376,17 +378,28 @@ fn losing_comdat_weak_names_survive_only_with_live_references() {
         &[],
     );
     let image = t.path("out");
-    bald_ok(&image, &[], &[&main, &winner, &loser, &reference]);
-    assert_eq!(symbol(&image, "losing_only")[6], "UND");
-    bald_ok(&image, &["--gc-sections"], &[&main, &winner, &loser, &reference]);
-    assert!(!readelf_stdout(&["-Ws"], &image).contains("losing_only"));
-    assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
-    bald_ok(
-        &image,
-        &["--gc-sections", "-u", "losing_only", "--unresolved-symbols=ignore-all"],
-        &[&main, &winner, &loser, &reference],
-    );
-    assert!(!readelf_stdout(&["-Ws"], &image).contains("losing_only"));
+    for lld in [false, true] {
+        let mode = if lld { "--personality=lld" } else { "--personality=gnu" };
+        bald_ok(&image, &[mode], &[&main, &winner, &loser, &reference]);
+        if lld {
+            assert_eq!(symbol(&image, "losing_only")[6], "UND");
+        } else {
+            assert!(!readelf_stdout(&["-Ws"], &image).contains("losing_only"));
+        }
+        // Either symtab policy must resolve the surviving weak reference to zero.
+        assert_eq!(read_at_va(&image, sym_addr(&image, "pointer"), 8), [0; 8]);
+        assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+        bald_ok(&image, &[mode, "--gc-sections"], &[&main, &winner, &loser, &reference]);
+        assert!(!readelf_stdout(&["-Ws"], &image).contains("losing_only"));
+        assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+        bald_ok(
+            &image,
+            &[mode, "--gc-sections", "-u", "losing_only", "--unresolved-symbols=ignore-all"],
+            &[&main, &winner, &loser, &reference],
+        );
+        assert!(!readelf_stdout(&["-Ws"], &image).contains("losing_only"));
+        assert_eq!(Command::new(&image).status().unwrap().code(), Some(42));
+    }
 }
 
 #[test]
