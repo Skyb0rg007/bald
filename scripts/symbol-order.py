@@ -3,9 +3,11 @@
 
 A link touches a few MB of bald's 60 MB of code, scattered across it, and
 every first touch of a 64 KiB stretch is a page fault: about 400 per small
-link, a sixth of its time. crates/bald/build.rs passes the committed list to
-LLD's --symbol-ordering-file, which places these functions first and
-together, so the same work faults a few dozen times.
+link, a sixth of its time. scripts/link-ordered.sh, the workspace linker,
+matches the committed list against the link's own symbols (ignoring crate
+hashes, which dependency edits change) and passes them to LLD's
+--symbol-ordering-file, which places these functions first and together, so
+the same work faults a few dozen times. Regenerate when coverage decays.
 
 The list holds the functions branch-record sampling sees run while the given
 bald links the scorecard's trained workloads, then small C and C++ programs
