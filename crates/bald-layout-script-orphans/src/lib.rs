@@ -299,8 +299,14 @@ pub fn positions(
         let class = Class::of(o, flags);
         // GNU notes share the first existing hold: .interp, .rodata, or .text.
         // Its insertion cursor also controls later ordinary orphans of that class.
-        let class = if class == Class::Interp && class_anchor[6].is_none() {
-            if class_anchor[1].is_some() { Class::Rodata } else { Class::Text }
+        let named_hold = |class: usize, name: &[u8]| {
+            class_anchor[class].is_some()
+                || list
+                    .iter()
+                    .any(|entry| matches!(entry, Entry::Orphan(index) if outsecs[*index].name.as_ref() == name))
+        };
+        let class = if class == Class::Interp && !named_hold(6, b".interp") {
+            if named_hold(1, b".rodata") { Class::Rodata } else { Class::Text }
         } else {
             class
         };
@@ -330,11 +336,6 @@ pub fn positions(
             && matches!(o.name.as_ref(), b".rela.dyn" | b".rel.dyn" | b".relr.dyn" | b".relr.auth.dyn")
         {
             after = class_last[0].or(class_anchor[0]).or(after);
-        }
-        // Classes sharing an anchor append after the orphans already attached
-        // there, as GNU's per-anchor insertion cursor does.
-        if let Some(index) = class_anchor.iter().position(|anchor| anchor.is_some() && *anchor == after) {
-            after = class_last[index].or(after);
         }
         if o.sh_type == SHT_NOTE && flags & LOAD != 0 {
             if o.name.as_ref() == b".note.gnu.build-id" && class_last[ci].is_none() {
