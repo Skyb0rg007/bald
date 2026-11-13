@@ -7,6 +7,7 @@ use anyhow::{Context, Result, bail};
 use bald_pe_write_types::ExportSymbol;
 use bstr::{BStr, BString, ByteSlice};
 
+pub mod deferred;
 mod rva;
 
 const IMAGE_FILE_DLL: u16 = 0x2000;
@@ -192,7 +193,18 @@ pub fn definition_imports(
     imports: &[bald_pe_definition_types::DefImport],
 ) -> Result<Vec<(BString, Vec<u8>)>> {
     let mut modules: Vec<(BString, Vec<ExportSymbol>)> = Vec::new();
-    for import in imports {
+    let mut seen = std::collections::HashSet::new();
+    let latest: std::collections::HashMap<_, _> = imports
+        .iter()
+        .enumerate()
+        .filter_map(|(index, import)| {
+            seen.insert((import.symbol(), &import.module)).then_some((import.symbol(), index))
+        })
+        .collect();
+    for (index, import) in imports.iter().enumerate() {
+        if latest[import.symbol()] != index {
+            continue;
+        }
         let symbol = import.symbol().to_owned();
         let imported = import.its_name.as_deref().or(import.name.as_deref());
         let renames = (import.ordinal.is_none() && imported != Some(&*symbol)).then(|| {
@@ -221,7 +233,7 @@ pub fn definition_imports(
     modules
         .into_iter()
         .map(|(name, exports)| {
-            let archive = bald_pe_implib::import_library(machine, &name, &exports)?;
+            let archive = bald_pe_implib::dll_import_library(machine, &name, &exports)?;
             Ok((name, archive))
         })
         .collect()

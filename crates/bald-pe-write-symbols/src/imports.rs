@@ -94,6 +94,7 @@ pub fn plan<'a>(
                 if let Some(import) = available.get(slot.unwrap_or(name))
                     && (slot.is_some() || import.import_type != bald_coff_archive::IMPORT_TYPE_DATA)
                     && (keep_unused || needed_seen.contains(import.name.as_slice()))
+                    && !(gnu_ld && import.direct_dll && slot.is_none())
                 {
                     anyhow::bail!(
                         "duplicate symbol: {} is defined by an object and an import library",
@@ -102,7 +103,7 @@ pub fn plan<'a>(
                 }
             }
         } else {
-            super::symbols::check_import_duplicates(imports, defined, |name| {
+            super::symbols::check_import_duplicates(imports, defined, gnu_ld, |name| {
                 keep_unused || needed_seen.contains(name)
             })?;
         }

@@ -556,6 +556,7 @@ pub fn common_alignment(value: &[u8]) -> Option<(&[u8], u64)> {
 pub fn check_import_duplicates(
     imports: &[ShortImport],
     defined: &NameMap<'_, ()>,
+    gnu_direct: bool,
     live: impl Fn(&[u8]) -> bool,
 ) -> Result<()> {
     let mut slot = Vec::new();
@@ -568,7 +569,8 @@ pub fn check_import_duplicates(
         slot.extend_from_slice(&import.name);
         anyhow::ensure!(
             (import.import_type == bald_coff_archive::IMPORT_TYPE_DATA
-                || !defined.contains_key(import.name.as_slice()))
+                || !defined.contains_key(import.name.as_slice())
+                || gnu_direct && import.direct_dll)
                 && !defined.contains_key(slot.as_slice()),
             "duplicate symbol: {} is defined by an object and an import library",
             String::from_utf8_lossy(&import.name)

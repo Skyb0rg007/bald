@@ -121,6 +121,7 @@ pub fn load<'link>(
     let mut module_definition: Option<ModuleDefinition> = None;
     let mut definition_inputs: rustc_hash::FxHashSet<std::path::PathBuf> = Default::default();
     let mut definition_ranges = Vec::new();
+    let mut import_definitions = Vec::new();
     for input in inputs {
         match &input.kind {
             kind @ (InputKind::File(_) | InputKind::ScriptFile(_) | InputKind::NativeFile(_)) => {
@@ -167,6 +168,7 @@ pub fn load<'link>(
                     })?;
                     let next = parse_module_definition(&path.display().to_string(), data, gnu)?;
                     if gnu {
+                        bald_pe_dll_import::deferred::record(&mut import_definitions, &path, &next.imports);
                         let start = module_definition.as_ref().map_or(0, |d| d.exports.len());
                         definition_ranges.push((path.clone(), start..start + next.exports.len()));
                         definition_inputs.insert(path.clone());
@@ -294,6 +296,7 @@ pub fn load<'link>(
     let mut type_server_inputs = Vec::new();
     let mut dll_cdecl = rustc_hash::FxHashSet::default();
     let mut resource_paths = Vec::new();
+    let import_order = (!import_definitions.is_empty()).then(|| paths.clone());
     for ((path, data), mode) in paths.into_iter().zip(datas).zip(modes) {
         if pe_args.lld_link && data.starts_with(b"Microsoft C/C++ MSF 7.00") {
             let server = bald_pdb_type_server::type_server::Server::read(data)?;
@@ -303,9 +306,8 @@ pub fn load<'link>(
             // conversion, after the shared input read.
             resource_paths.push(path);
         } else if (!pe_args.lld_link || pe_args.lld_mingw) && bald_pe_dll_import::is_dll(data) {
-            // GNU ld imports from a DLL after loading every other input, so an archive anywhere on
-            // the command line defines a name first; a DLL whose export directory names a DLL
-            // already linked adds nothing (`pe_implied_import_dll`).
+            // GNU reads direct DLL providers after ordinary archives; repeated DLL names
+            // add nothing (`pe_implied_import_dll`).
             let imports = bald_pe_dll_import::import_library(data)
                 .map_err(|e| ctx(e, format!("cannot import from {}", path.display())))?;
             if let Some(imports) = imports
@@ -339,6 +341,14 @@ pub fn load<'link>(
             object_modes.push(mode);
         }
     }
+    if let Some(order) = import_order {
+        let machine = (pe_args.machine)
+            .or_else(|| object_datas.iter().find_map(|data| library_data_machine(data)))
+            .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
+        bald_pe_dll_import::deferred::definitions(&mut dlls, &import_definitions, &order, machine, |bytes| {
+            input_context.storage().retain(bytes).as_slice()
+        })?;
+    }
     if gnu {
         dlls.reverse();
     }
@@ -347,16 +357,6 @@ pub fn load<'link>(
         object_paths.push(path);
         object_datas.push(archive);
         object_modes.push(InputMode::default());
-    }
-    if let Some(definition) = module_definition.as_ref().filter(|d| !d.imports.is_empty()) {
-        let machine = (pe_args.machine)
-            .or_else(|| object_datas.iter().find_map(|data| library_data_machine(data)))
-            .unwrap_or(bald_coff_types::IMAGE_FILE_MACHINE_AMD64);
-        for (name, archive) in bald_pe_dll_import::definition_imports(machine, &definition.imports)? {
-            object_paths.push(format!("<IMPORTS {name}>").into());
-            object_datas.push(input_context.storage().retain(archive).as_slice());
-            object_modes.push(InputMode::default());
-        }
     }
     paths = object_paths;
     datas = object_datas;

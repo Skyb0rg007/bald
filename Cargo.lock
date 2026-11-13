@@ -12387,6 +12387,7 @@ dependencies = [
  "bald-error",
  "bald-pe-definition-types",
  "bald-pe-implib",
+ "bald-pe-implib-archive",
  "bald-pe-write-types",
  "bstr",
 ]
