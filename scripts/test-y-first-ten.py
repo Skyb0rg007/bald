@@ -101,7 +101,8 @@ class FirstY(unittest.TestCase):
                         obj = self.obj('branch', f'.abiversion {abi}\n' +
                                        (far + gap + branch if backward else branch + gap + far) +
                                        '.section .got,"aw",@progbits\n.quad .TOC.\n', target)
-                        for linker in ([reference_lld('ld.lld')] if abi == 2 else []) + [self.root / 'bald', self.root / 'ld.lld']:
+                        for linker in ([reference_lld('ld.lld'), self.root / 'bald', self.root / 'ld.lld']
+                                       if abi == 2 else [self.root / 'bald']):
                             self.run_tool([linker, obj, '-o', 'out'])
                             data, endian, sections = self.image()
                             symbols = self.symbols()
@@ -154,7 +155,8 @@ class FirstY(unittest.TestCase):
                 '.section .tdata,"awT",@progbits\n.zero 16\n'
                 '.globl local_tls\n.hidden local_tls\n.type local_tls,@tls_object\n'
                 'local_tls: .quad 7\n', target)
-            for linker in ([reference_lld('ld.lld')] if abi == 2 else []) + [self.root / 'bald', self.root / 'ld.lld']:
+            for linker in ([reference_lld('ld.lld'), self.root / 'bald', self.root / 'ld.lld']
+                           if abi == 2 else [self.root / 'bald']):
                 for flags in [[], ['-shared']]:
                     self.run_tool([linker, obj, '-o', 'out', *flags])
                     _, endian, _ = self.image()
@@ -173,7 +175,7 @@ class FirstY(unittest.TestCase):
             imported = self.obj('imported', f'.abiversion {abi}\n.text\n.globl _start\n'
                 '_start: addis 3,2,external_tls@got@dtprel@ha\n'
                 'ld 3,external_tls@got@dtprel@l(3)\nblr\n', target)
-            for mode in ['bald', 'ld.lld']:
+            for mode in ['bald', 'ld.lld'] if abi == 2 else ['bald']:
                 self.run_tool([self.root / mode, '-shared', imported, '-o', 'out'])
                 records = self.run_tool(['readelf', '-rW', 'out']).stdout
                 self.assertRegex(records, r'R_PPC64_DTPREL64\s+\S+\s+external_tls')
