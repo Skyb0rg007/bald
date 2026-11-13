@@ -1564,6 +1564,43 @@ fn a_patch_changes_only_the_exports_its_link_says_it_may() {
     assert!(log.contains("a shared library uses used, which goes"), "{log}");
 }
 
+/// A link with no policy for exports exports what a shared library names.
+/// An object with such an export may gain a definition none names, which
+/// stays unexported; one a library names takes a full link.
+#[test]
+fn an_object_with_an_export_gains_definitions_no_library_names() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = "int plugin(int);\nint main(int argc, char **argv) { return plugin(argc) == 0; }\n";
+    let main = t.obj("main.c", main, FLAGS);
+    let lib = |more: &str| format!("int used(int x) {{ return x * 3; }}\n{more}");
+    t.obj("lib.c", &lib(""), FLAGS);
+    let plugin = "int used(int);\n__attribute__((weak)) int late(int);\nint plugin(int x) { return used(x) + (late ? late(x) : 0); }\n";
+    let plugin = t.obj("plugin.c", plugin, &["-fPIC"]);
+    output_ok(driver(&t, "cc").arg("-shared").arg("-o").arg(t.path("libplugin.so")).arg(&plugin), "plugin");
+    let inputs = [main, t.path("lib.o"), t.path("libplugin.so")];
+    let relink = |t: &TestDir, cold: bool| {
+        let mut command = driver(t, "cc");
+        command.args(["-pie", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-Wl,-rpath,$ORIGIN", "-o"]);
+        let (image, cache) = if cold { (t.path("fresh"), "0".into()) } else { (t.path("out"), t.path("cache")) };
+        let out = command.arg(&image).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, false)), "full");
+    t.obj("lib.c", &lib("int unnamed_by_any_library(int x) { return x + 1; }\n"), FLAGS);
+    let log = relink(&t, false);
+    assert_eq!(route(&log), "replace", "{log}");
+    relink(&t, true);
+    assert_loads_like(&t.path("out"), &t.path("fresh"));
+    t.obj("lib.c", &lib("int late(int x) { return x + 2; }\n"), FLAGS);
+    let log = relink(&t, false);
+    assert_eq!(route(&log), "full", "{log}");
+    assert!(log.contains("the image would export late to a shared library"), "{log}");
+}
+
 #[test]
 fn a_shared_librarys_thread_local_is_read_through_a_slot() {
     if !elf_x86_64_host() {
@@ -2443,6 +2480,19 @@ fn thread_locals_come_and_go_with_a_template_laid_out_afresh() {
         let (_, log) = link(&t, &inputs, false);
         assert_eq!(stdout(&t.path("out"), &[]), says, "{log}");
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        // The template is where the loader protects it once it has
+        // relocated the image, as a full link's is.
+        let segments = Command::new("readelf").args(["-W", "-l"]).arg(t.path("out")).output().unwrap();
+        let segments = String::from_utf8_lossy(&segments.stdout).into_owned();
+        let extent = |kind: &str| {
+            let row = segments.lines().find(|line| line.trim_start().starts_with(kind)).expect(kind);
+            let hex = |field: usize| {
+                u64::from_str_radix(row.split_whitespace().nth(field).unwrap().trim_start_matches("0x"), 16).unwrap()
+            };
+            (hex(2), hex(2) + hex(4))
+        };
+        let (template, protected) = (extent("TLS"), extent("GNU_RELRO"));
+        assert!(protected.0 <= template.0 && template.1 <= protected.1, "{template:x?} in {protected:x?}");
     }
 }
 

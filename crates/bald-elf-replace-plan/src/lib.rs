@@ -245,22 +245,6 @@ pub fn plan(
     image_globals.retain(|name, _| !options.unused.contains(name));
     let mut imports = image.imports(&names);
     imports.extend(options.imports.iter().cloned());
-    let exports = image.exports(&names);
-    // Changed exported names require a full dynamic-symbol rebuild.
-    for (object, old) in objects {
-        if options.exports.is_some() || !old.globals.keys().any(|name| exports.contains(name)) {
-            continue;
-        }
-        let new = (object.symbols.iter().enumerate()).find(|(i, symbol)| {
-            symbol.binding() != bald_elf_types::STB_LOCAL
-                && symbol.in_section()
-                && matches!(symbol.visibility(), 0 | 3)
-                && !old.globals.contains_key(object.symbol_name(*i))
-        });
-        if let Some((i, _)) = new {
-            return Err(format!("the image would export {}", String::from_utf8_lossy(object.symbol_name(i))));
-        }
-    }
     let owned = Spans::new((objects.iter()).flat_map(|(_, old)| &old.ranges).map(|&(start, size, _)| (start, size)));
     let in_old = |address: u64| owned.contains(address);
     // Each kept group's signature, so that another object's copy is discarded.
@@ -467,8 +451,9 @@ pub fn plan(
     (plan.globals, plan.imports) = (image_globals, imports);
     Ok(plan)
 }
-/// Lay the thread-local template out afresh, in the data segment: the
-/// objects' live thread-local sections in the link's order.
+/// Lay the thread-local template out afresh, in the room the full link
+/// left for relocated data or else the data segment: the objects' live
+/// thread-local sections in the link's order.
 fn template(
     image: &Image<'_>,
     objects: &[(&Object<'_>, &Old)],
@@ -503,7 +488,9 @@ fn template(
         return Err("the last thread-local data goes, and its segment with it".into());
     }
     let (offsets, laid) = bald_elf_replace_tls::Rebuilt::lay_out(&shapes);
-    let start = areas.data.take(laid.initialized.max(1), laid.align)?;
+    // Where the loader protects it once relocated, as a full link's is.
+    let area = if areas.relro.end != 0 { &mut areas.relro } else { &mut areas.data };
+    let start = area.take(laid.initialized.max(1), laid.align)?;
     for (&((_, i), k, _), offset) in sections.iter().zip(offsets) {
         plan.thread_local.insert((k, i), start + offset);
     }

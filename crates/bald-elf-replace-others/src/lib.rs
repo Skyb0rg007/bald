@@ -170,6 +170,10 @@ impl<'link> Others<'_, '_, 'link> {
         let mut facts = bald_elf_replace_dso::Facts::default();
         for (path, data) in self.all()? {
             let data = data.ok_or_else(|| format!("{path} is unreadable"))?;
+            // Told from the objects by its header alone: there are thousands.
+            if data.get(16..18) != Some(&bald_elf_types::ET_DYN.to_le_bytes()[..]) {
+                continue;
+            }
             // A cross link's search finds the host's libraries first.
             if self.machine.is_some_and(|machine| data.get(18..20) != Some(&machine.to_le_bytes()[..])) {
                 continue;

@@ -62,6 +62,11 @@ list, or `--exclude-libs`, which may hide what the policy exports; an image whos
 `.dynsym` has a SysV `.hash` table or no `.gnu.hash`; and an export that goes
 while a shared library of the link still uses it.
 
+A link with no such policy exports the definitions a shared library of
+the link names, to use them or to define them too. A changed object may
+add definitions none of them names, beside ones the image exports: they
+are not exported. One a library names takes a full link.
+
 A shared library is re-placed too. Its default-visibility exports are
 interposable: whatever is loaded before the library may define them, so the
 library's own references to them go through the loader, as its references
@@ -167,11 +172,10 @@ segment can be in it, so the full link leaves room inside: zeros at the
 end of its global offset table, a quarter of its `.data.rel.ro` and 16 KiB,
 whose place it notes beside the cache (`<cache>.elf-room`). A changed
 object's `.data.rel.ro` that no longer fits where it was goes there, and
-so does a slot a patch adds to the table. When the room is full the link
-runs in full; a link with no writable global offset table leaves none,
-and such data goes to the writable segment, unprotected. A thread-local
-template a patch lays out afresh is in the writable segment too: the
-loader copies it for each thread and the program does not read it.
+so do a slot a patch adds to the table and a thread-local template a
+patch lays out afresh. When the room is full the link runs in full; a
+link with no writable global offset table leaves none, and such data
+goes to the writable segment, unprotected.
 
 The capacities follow what the image has of each kind: half its code, a
 quarter of its constants and exception tables together, a quarter of its
@@ -419,8 +423,8 @@ tell that it leaves these so, it links in full:
   thread-local sections are, in size, alignment and number, the ones the
   image has of it (the cache records a hash of them with each object,
   `tls_shape`, and the patch state after it), they stay where they are.
-  Otherwise the template is laid out afresh in the data segment, as a full
-  link lays it out: the `.tdata*` sections of every object in the link's
+  Otherwise the template is laid out afresh in the protected room (the
+  data segment where the image has none), as a full link lays it out: the `.tdata*` sections of every object in the link's
   order, then the `.tbss*` ones from their strictest alignment on. The
   order is that of the objects' local symbols in the full link's symbol
   table. Every object that has thread-local data or names a thread-local
