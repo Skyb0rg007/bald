@@ -245,9 +245,22 @@ class Inputs(Audit):
                     self.assertIn(b'ignored', result.stderr)
                     self.assertRegex(result.stderr, b'not found|No such file')
                     continue
-                _, log = self.compare('ld64.lld', [obj], flags)
+                image, log = self.compare('ld64.lld', [obj], flags)
                 if not REFERENCE_ONLY:
-                    self.assertIn('ignored by bald', log)
+                    if option in ['-add_source_version', '-no_source_version']:
+                        commands = {command for command, _ in macho(image)['commands']}
+                        self.assertEqual(0x2a in commands, option == '-add_source_version')
+                    elif option == '-version_load_command':
+                        # Bald implements the command switch; the pinned LLD
+                        # warning does not describe Bald's static-output policy.
+                        static = ['-arch', 'arm64', '-static', '-e', '_root',
+                                  '-platform_version', 'macos', '11', '11', '-no_uuid']
+                        for extra in [[], [option]]:
+                            output, _ = self.compare('ld64.lld', [obj], [*static, *extra])
+                            commands = {command for command, _ in macho(output)['commands']}
+                            self.assertEqual(0x32 in commands, bool(extra))
+                    else:
+                        self.assertIn('ignored by bald', log)
                 for present in range(count):
                     binary = reference_lld('ld64.lld') if REFERENCE_ONLY else self.root/'ld64.lld'
                     result = self.tool([binary, *self.flags(), obj, '-o', self.root/'missing', option, *(['ignored']*present)])
