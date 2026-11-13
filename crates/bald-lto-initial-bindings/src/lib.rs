@@ -73,12 +73,12 @@ fn preserve_bindings<'link>(
                         claimed.iter().map(|file| rank(file.position.index)).min().unwrap_or(usize::MAX)
                     });
                     if rank(positions[index]) < *first {
-                        dso.defs.clear();
+                        dso.defs.map_mut().clear();
                         continue;
                     }
                 }
                 let original = original.get_or_insert_with(|| references.iter().copied().collect::<FxHashSet<_>>());
-                let mut remove = |name: &[u8], _symbol: &bald_dynamic::DsoSym<'_>| {
+                let mut remove = |name: &[u8], _symbol: &bald_dso_definitions::DsoSym<'_>| {
                     if !original.contains(name) {
                         return false;
                     }
@@ -98,11 +98,11 @@ fn preserve_bindings<'link>(
                 if original.len() < dso.defs.len() {
                     for &name in original.iter() {
                         if dso.defs.get(name).is_some_and(|symbol| remove(name, symbol)) {
-                            dso.defs.remove(name);
+                            dso.defs.map_mut().remove(name);
                         }
                     }
                 } else {
-                    dso.defs.retain(|name, symbol| !remove(name, symbol));
+                    dso.defs.map_mut().retain(|name, symbol| !remove(name, symbol));
                 }
             }
             RawInput::Dso(dso) => {
@@ -164,7 +164,7 @@ fn preserve_bindings<'link>(
     if bound.is_empty() {
         return;
     }
-    let displaced = |name: &[u8], symbol: &bald_dynamic::DsoSym<'_>, version: Option<&[u8]>| {
+    let displaced = |name: &[u8], symbol: &bald_dso_definitions::DsoSym<'_>, version: Option<&[u8]>| {
         !name.contains(&b'@')
             && if native_only.contains(name) {
                 symbol.version.is_some() || version.is_some()
@@ -187,11 +187,12 @@ fn preserve_bindings<'link>(
             if bound.len() < dso.defs.len() {
                 for (&name, &version) in &bound {
                     if dso.defs.get(name).is_some_and(|symbol| displaced(name, symbol, version)) {
-                        dso.defs.remove(name);
+                        dso.defs.map_mut().remove(name);
                     }
                 }
             } else {
                 dso.defs
+                    .map_mut()
                     .retain(|name, symbol| bound.get(name).is_none_or(|&version| !displaced(name, symbol, version)));
             }
         }

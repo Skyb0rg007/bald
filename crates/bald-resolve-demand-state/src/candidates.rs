@@ -1,6 +1,7 @@
 //! Filter immutable first-read facts without changing demand-query publication order.
 use crate::FirstSeen;
-use bald_dynamic::{DsoSym, SharedObject};
+use bald_dynamic::SharedObject;
+use bald_dso_definitions::DsoSym;
 use rustc_hash::FxHashMap;
 
 /// Each strongly referenced name's id, and each id's referrers.
@@ -42,7 +43,7 @@ impl Referrers {
             // A large library with few referenced names: probe it per name.
             None if self.ids.len() < dso.defs.len() => {
                 return (self.ids.iter())
-                    .filter(|&(name, _)| dso.defs.contains_key(&**name) && lookup(name).is_some_and(&keep))
+                    .filter(|&(name, _)| dso.defs.contains_key(name) && lookup(name).is_some_and(&keep))
                     .flat_map(|(_, &id)| self.lists[id as usize].iter().copied())
                     .collect();
             }

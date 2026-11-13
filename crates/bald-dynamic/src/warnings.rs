@@ -8,8 +8,6 @@ pub(super) struct Sections<'link> {
     pub has_common: bool,
     pub headers: &'link [Shdr],
     pub warnings: &'link [(&'link [u8], &'link [u8])],
-    /// `.gnu.hash` lookups equivalent to `defs`, where the table covers them.
-    pub lookup: Option<bald_dso_gnu_hash::Lookup<'link>>,
 }
 /// Keep optional diagnostics outside the hot DSO record, with its existing
 /// headers. Libraries without warning names need no per-section name scan.
@@ -20,7 +18,6 @@ pub(super) fn sections<'link>(
     ehdr: &Ehdr,
     lld: bool,
     has_common: bool,
-    lookup: Option<bald_dso_gnu_hash::Lookup<'link>>,
 ) -> Result<&'link Sections<'link>> {
     let mut warnings = Vec::new();
     let names = if ehdr.e_shstrndx == 0xffff {
@@ -51,6 +48,6 @@ pub(super) fn sections<'link>(
     }
     Ok(storage.with_arena(|arena| {
         let warnings = arena.copy_slice(&warnings);
-        &arena.slice(1, Sections { headers, warnings, osabi: ehdr.e_ident[7], has_common, lookup })[0]
+        &arena.slice(1, Sections { headers, warnings, osabi: ehdr.e_ident[7], has_common })[0]
     }))
 }

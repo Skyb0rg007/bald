@@ -216,6 +216,50 @@ pub fn fit_to_file(control: &Control, map: MmapMut) -> MmapMut {
     map
 }
 
+/// The data the file holds in `start..end`, as its file system reports it
+/// (dirty pages of a mapping included); `None` where it cannot say.
+#[cfg(target_os = "linux")]
+pub fn stored_extents(file: &std::fs::File, start: usize, end: usize) -> Option<Vec<(usize, usize)>> {
+    use std::os::fd::AsRawFd as _;
+    let fd = file.as_raw_fd();
+    let (first, last) = (libc::off_t::try_from(start).ok()?, libc::off_t::try_from(end).ok()?);
+    // SAFETY: seeks on an open descriptor; its position is put back below.
+    let position = unsafe { libc::lseek(fd, 0, libc::SEEK_CUR) };
+    let mut extents = Vec::new();
+    let mut at = first;
+    let complete = loop {
+        // SAFETY: as above.
+        let data = unsafe { libc::lseek(fd, at, libc::SEEK_DATA) };
+        if data < 0 {
+            // No data from `at` to the end of the file.
+            break std::io::Error::last_os_error().raw_os_error() == Some(libc::ENXIO);
+        }
+        if data >= last {
+            break true;
+        }
+        // SAFETY: as above.
+        let hole = unsafe { libc::lseek(fd, data, libc::SEEK_HOLE) };
+        if hole <= data {
+            break false;
+        }
+        extents.push((data.max(first) as usize, hole.min(last) as usize));
+        if hole >= last {
+            break true;
+        }
+        at = hole;
+    };
+    if position >= 0 {
+        // SAFETY: as above.
+        unsafe { libc::lseek(fd, position, libc::SEEK_SET) };
+    }
+    complete.then_some(extents)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn stored_extents(_file: &std::fs::File, _start: usize, _end: usize) -> Option<Vec<(usize, usize)>> {
+    None
+}
+
 pub fn start(
     file: std::fs::File,
     mut map: MmapMut,
@@ -245,12 +289,23 @@ pub fn start(
         let started = if deferred { std::time::Instant::now() } else { started };
         const CHUNK: usize = 2 << 20;
         let len = map.len();
+        // What a reused output does not store (an `--incremental` link's
+        // room after its debug sections) is not prepared: the next image
+        // leaves it empty too, and a prepared page is one to write out.
+        let stored = reused.then(|| stored_extents(&file, 0, len)).flatten();
+        let stored = stored.as_deref();
         let address = map.as_mut_ptr() as usize;
         let next = AtomicUsize::new(0);
         std::thread::scope(|scope| {
             for _ in 0..workers {
                 let next = &next;
                 let control = &control;
+                let empty = move |off: usize, end: usize| {
+                    stored.is_some_and(|stored| {
+                        let after = stored.partition_point(|&(_, stop)| stop <= off);
+                        stored.get(after).is_none_or(|&(start, _)| start >= end)
+                    })
+                };
                 scope.spawn(move || {
                     loop {
                         if control.stopped() {
@@ -285,6 +340,9 @@ pub fn start(
                         // Never past the file: a chunk claimed below its end
                         // stops there, rather than at a page it does not back.
                         let end = (off + CHUNK).min(len).min(control.end.load(Ordering::Acquire));
+                        if reused && empty(off, end) {
+                            continue;
+                        }
                         if reused {
                             #[cfg(target_os = "linux")]
                             // SAFETY: the map remains owned by this thread until
@@ -421,6 +479,26 @@ mod tests {
         receiver.recv_timeout(Duration::from_secs(2)).unwrap();
         control.extend();
         assert_eq!(control.file_len(), Some(8192));
+    }
+
+    /// An `--incremental` image's room after its debug sections is a third
+    /// of it: prepared, every link of it wrote that third out again.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_reused_outputs_empty_room_is_not_prepared() {
+        use std::os::unix::fs::FileExt as _;
+        const MIB: usize = 1 << 20;
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(24 * MIB as u64).unwrap();
+        file.write_all_at(&[1; 4096], 0).unwrap();
+        file.write_all_at(&[1; 4096], 20 * MIB as u64).unwrap();
+        // SAFETY: the test's own file, mapped while nothing else holds it.
+        let map = unsafe { MmapMut::map_mut(&file) }.unwrap();
+        let (file, map) = start(file, map, Arc::new(Control::new(24 * MIB)), 2, true).join().unwrap();
+        let stored = stored_extents(&file, 0, 24 * MIB).unwrap();
+        assert!(stored.iter().any(|&(start, _)| start == 0) && stored.iter().any(|&(_, end)| end > 20 * MIB));
+        assert!(stored.iter().all(|&(start, end)| end <= 4 * MIB || start >= 16 * MIB), "{stored:?}");
+        assert_eq!((map[0], map[8 * MIB], map[20 * MIB]), (1, 0, 1));
     }
 
     #[test]

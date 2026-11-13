@@ -79,14 +79,15 @@ pub struct Lookup<'a> {
     versions: &'a [Option<&'a [u8]>],
     first_global: usize,
     sparc: bool,
-    hash: GnuHash<'a>,
+    /// The table, when it covers every definition the eager map would hold.
+    hash: Option<GnuHash<'a>>,
 }
 
 impl<'a> Lookup<'a> {
-    /// A lookup equivalent to the eager map, or `None` when the table cannot
-    /// vouch for every definition: a visible definition below `symoffset`
-    /// (which the hash never reaches), or an `@` among the dynamic strings
-    /// (a name the eager map would also index as `base@version`).
+    /// The library's definitions, answerable by name ([`Lookup::find`]) when
+    /// `hash` covers them all: no visible definition below `symoffset` (which
+    /// the hash never reaches) and no `@` among the dynamic strings (a name the
+    /// eager map would also index as `base@version`).
     pub fn new(
         syms: &'a [Sym],
         strtab: &'a [u8],
@@ -94,15 +95,45 @@ impl<'a> Lookup<'a> {
         versions: &'a [Option<&'a [u8]>],
         first_global: usize,
         machine: u16,
-        hash: GnuHash<'a>,
-    ) -> Option<Self> {
-        let lookup = Lookup { syms, strtab, versym, versions, first_global, sparc: machine == EM_SPARCV9, hash };
-        let uncovered = (0..hash.symoffset().min(syms.len())).any(|index| lookup.visible(index).is_some());
-        (!uncovered && memchr::memchr(b'@', strtab).is_none()).then_some(lookup)
+        hash: Option<GnuHash<'a>>,
+    ) -> Self {
+        let mut lookup = Lookup { syms, strtab, versym, versions, first_global, sparc: machine == EM_SPARCV9, hash };
+        lookup.hash = hash.filter(|hash| {
+            !(0..hash.symoffset().min(syms.len())).any(|index| lookup.visible(index).is_some())
+                && memchr::memchr(b'@', strtab).is_none()
+        });
+        lookup
+    }
+
+    /// Whether [`Lookup::find`] can answer.
+    pub fn hashed(&self) -> bool {
+        self.hash.is_some()
+    }
+
+    /// Whether symbol `index` is named `name` and is a definition the eager
+    /// map indexes; its versym entry if so. Compares in place, without
+    /// measuring the name.
+    #[inline]
+    fn named(&self, index: usize, name: &[u8]) -> Option<u16> {
+        let sym = self.syms.get(index)?;
+        let start = sym.st_name as usize;
+        let end = start.checked_add(name.len())?;
+        if name.is_empty() || self.strtab.get(start..end)? != name || self.strtab.get(end) != Some(&0) {
+            return None;
+        }
+        if index < self.first_global
+            || (self.sparc && sym.sym_type() == 13)
+            || sym.binding() == STB_LOCAL
+            || matches!(sym.st_other & 3, 1 | 2)
+            || sym.is_undef()
+        {
+            return None;
+        }
+        Some(self.versym.and_then(|v| v.get(index).copied()).unwrap_or(0))
     }
 
     /// The name of a definition the eager map indexes, with its versym entry.
-    fn visible(&self, index: usize) -> Option<(&'a [u8], u16)> {
+    pub fn visible(&self, index: usize) -> Option<(&'a [u8], u16)> {
         let sym = self.syms.get(index)?;
         if index == 0
             || index < self.first_global
@@ -118,14 +149,65 @@ impl<'a> Lookup<'a> {
         (!name.is_empty()).then(|| (name, self.versym.and_then(|v| v.get(index).copied()).unwrap_or(0)))
     }
 
-    /// The symbol index `name` resolves to, as `SharedObject::defs` would.
+    /// The `.dynsym` entries.
+    pub fn symbols(&self) -> &'a [Sym] {
+        self.syms
+    }
+
+    /// The name of definition version `index`, if `.gnu.version_d` has one.
+    pub fn version_name(&self, index: u16) -> Option<&'a [u8]> {
+        self.versions.get(usize::from(index)).copied().flatten()
+    }
+
+    /// Whether no two definitions claim one key of the eager map: two visible
+    /// non-hidden definitions of one name, or two of one name and version.
+    /// Such a pair shares a hash, so only symbols of one bucket with equal
+    /// hashes are compared. False without a covering table.
+    pub fn distinct(&self) -> bool {
+        let Some(hash) = self.hash else { return false };
+        let symoffset = hash.symoffset();
+        let mut chain: Vec<(u32, usize)> = Vec::new();
+        for &start in hash.buckets {
+            let mut index = start as usize;
+            if start == 0 || index < symoffset {
+                continue;
+            }
+            chain.clear();
+            while let Some(&value) = hash.chains.get(index - symoffset) {
+                chain.push((value | 1, index));
+                if value & 1 != 0 {
+                    break;
+                }
+                index += 1;
+            }
+            for (at, &(value, first)) in chain.iter().enumerate() {
+                for &(_, second) in chain[at + 1..].iter().filter(|(other, _)| *other == value) {
+                    if let (Some((name, raw)), Some((other, raw_other))) = (self.visible(first), self.visible(second))
+                        && name == other
+                    {
+                        let (ndx, ndx_other) = (raw & !VERSYM_HIDDEN, raw_other & !VERSYM_HIDDEN);
+                        let both_default = raw & VERSYM_HIDDEN == 0 && raw_other & VERSYM_HIDDEN == 0;
+                        let one_version = ndx > VER_NDX_GLOBAL
+                            && ndx_other > VER_NDX_GLOBAL
+                            && self.version_name(ndx).is_some()
+                            && self.version_name(ndx) == self.version_name(ndx_other);
+                        if both_default || one_version {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// The symbol index `name` resolves to, as `SharedObject::defs` would;
+    /// None as well without a covering table (see [`Lookup::hashed`]).
     pub fn find(&self, name: &[u8]) -> Option<usize> {
+        let hash = self.hash?;
         let mut weak = None;
-        for index in self.hash.candidates(bald_elf_hash::gnu_hash(name)) {
-            if let Some((candidate, raw)) = self.visible(index)
-                && candidate == name
-                && raw & VERSYM_HIDDEN == 0
-            {
+        for index in hash.candidates(bald_elf_hash::gnu_hash(name)) {
+            if self.named(index, name).is_some_and(|raw| raw & VERSYM_HIDDEN == 0) {
                 if self.syms[index].binding() != STB_WEAK {
                     return Some(index);
                 }
@@ -137,12 +219,10 @@ impl<'a> Lookup<'a> {
         }
         let at = memchr::memchr(b'@', name)?;
         let (base, version) = (&name[..at], &name[at + 1..]);
-        self.hash.candidates(bald_elf_hash::gnu_hash(base)).find(|&index| {
-            self.visible(index).is_some_and(|(candidate, raw)| {
+        hash.candidates(bald_elf_hash::gnu_hash(base)).find(|&index| {
+            self.named(index, base).is_some_and(|raw| {
                 let ndx = raw & !VERSYM_HIDDEN;
-                candidate == base
-                    && ndx > VER_NDX_GLOBAL
-                    && self.versions.get(usize::from(ndx)).copied().flatten() == Some(version)
+                ndx > VER_NDX_GLOBAL && self.version_name(ndx) == Some(version)
             })
         })
     }

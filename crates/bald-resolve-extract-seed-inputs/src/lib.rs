@@ -398,7 +398,7 @@ pub fn collect_dso_definitions<'link, 'table>(
     // dynsym state. Publish its definitions at the ordinary input boundary,
     // avoiding an ordinal vector/sort for definition-only providers.
     let ordered = lld && !dso.refs.is_empty();
-    let mut record = |target: EntryRef<'table>, name: &[u8], symbol: Option<&bald_dynamic::DsoSym<'link>>| {
+    let mut record = |target: EntryRef<'table>, name: &[u8], symbol: Option<&bald_dso_definitions::DsoSym<'link>>| {
         if ordered {
             seed.ordered_dso.push(
                 DefinitionSeed::shared(lazy, target, Definition::Real)
@@ -432,7 +432,34 @@ pub fn collect_dso_definitions<'link, 'table>(
                 .push((target, symbol.unwrap_or_else(|| dso.defs[name]).version.is_some() && !name.contains(&b'@')));
         }
     };
-    if bald_performance_policy::extraction::PRODUCTION.parallel_dso_seeds(dso.defs.len(), rayon::current_num_threads())
+    // An exact library is probed key by key without building its keys or
+    // records; seeds do not depend on the order (ordered ones carry their
+    // symbol, the rest only raise states).
+    let symbols = dso.defs.key_count();
+    if symbols > 0 {
+        let probe = |range: std::ops::Range<usize>| {
+            let mut hits = Vec::new();
+            dso.defs.for_each_key(range, |key, index| {
+                if let Some(target) = lazy.entry_by_name(name_hash_keys, key) {
+                    hits.push((target, key, index));
+                }
+            });
+            hits
+        };
+        const CHUNK: usize = 1024;
+        let hits: Vec<_> =
+            if bald_performance_policy::extraction::PRODUCTION.parallel_dso_seeds(symbols, rayon::current_num_threads()) {
+                (0..symbols.div_ceil(CHUNK))
+                    .into_par_iter()
+                    .flat_map_iter(|chunk| probe(chunk * CHUNK..symbols.min((chunk + 1) * CHUNK)))
+                    .collect()
+            } else {
+                probe(0..symbols)
+            };
+        for (target, key, index) in hits {
+            record(target, key, dso.defs.record(index).copied());
+        }
+    } else if bald_performance_policy::extraction::PRODUCTION.parallel_dso_seeds(dso.defs.len(), rayon::current_num_threads())
     {
         // Parallel probes preserve key order; states are applied in order.
         let names: Vec<_> = dso.defs.keys().copied().collect();

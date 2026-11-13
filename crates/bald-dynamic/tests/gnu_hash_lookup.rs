@@ -23,7 +23,7 @@ fn host_libraries() -> Vec<PathBuf> {
 #[test]
 fn hashed_lookups_match_the_eager_map() {
     let storage = LinkStorage::new();
-    let (mut libraries, mut covered, mut keys) = (0, 0, 0);
+    let (mut libraries, mut covered, mut keys, mut ordered) = (0, 0, 0, 0);
     for path in host_libraries() {
         let Ok(data) = std::fs::read(&path) else { continue };
         let data: &[u8] = storage.retain(data);
@@ -37,7 +37,17 @@ fn hashed_lookups_match_the_eager_map() {
             continue;
         }
         covered += 1;
-        for (&key, &symbol) in &dso.defs {
+        ordered += usize::from(dso.defs.in_symbol_order());
+        // A walk yields the map's keys and records, each once, without building it.
+        let walked: Vec<(&[u8], *const bald_dso_definitions::DsoSym<'_>)> =
+            dso.defs.iter().map(|(&key, &symbol)| (key, std::ptr::from_ref(symbol))).collect();
+        assert_eq!(walked.len(), dso.defs.len(), "{name}");
+        let map = dso.defs.map();
+        assert_eq!(walked.len(), map.len(), "{name}");
+        for (key, symbol) in &walked {
+            assert_eq!(map.get(key).map(|&found| std::ptr::from_ref(found)), Some(*symbol), "{name}: {key:?}");
+        }
+        for (&key, &symbol) in map {
             keys += 1;
             assert_eq!(dso.hashed_definition(key), Some(Some(dso.definition_index(symbol))), "{name}: {key:?}");
         }
@@ -47,7 +57,9 @@ fn hashed_lookups_match_the_eager_map() {
             }
         }
     }
-    eprintln!("{covered} of {libraries} libraries covered by .gnu.hash, {keys} keys checked");
+    eprintln!(
+        "{covered} of {libraries} libraries covered by .gnu.hash, {ordered} walked in symbol order, {keys} keys checked"
+    );
     if libraries > 0 {
         assert!(covered * 2 > libraries, "most host libraries should be covered");
     }

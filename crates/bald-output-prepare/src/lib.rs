@@ -524,6 +524,10 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         populate_write(map.as_mut_ptr().cast(), mapped_len);
         None
     } else {
+        // Nothing is stored in a large gap (an `--incremental` link's room):
+        // preparing its pages would dirty a third of such an image for nothing.
+        let rooms: Vec<(usize, usize)> =
+            upfront_ranges.iter().flatten().copied().filter(|&(start, end)| end - start >= ROOM).collect();
         populate.then(|| {
             let base = map.as_mut_ptr() as usize;
             let len = mapped_len;
@@ -537,6 +541,10 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
                             return false;
                         }
                         let len = POP_CHUNK.min(to - offset);
+                        if rooms.iter().any(|&(start, end)| start <= offset && offset + len <= end) {
+                            offset += len;
+                            continue;
+                        }
                         populate_write((base + offset) as *mut _, len);
                         offset += len;
                     }
@@ -565,7 +573,14 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
         pieces.par_iter().for_each(|&(start, end)| {
             // SAFETY: `pieces` partitions the selected upfront ranges into
             // disjoint, in-bounds chunks.
-            unsafe { output.range(start..end).fill(0) };
+            let bytes = unsafe { output.range(start..end) };
+            // A page that is zero already is not stored to: a room cleared
+            // by an earlier link stays clean, and is not written out again.
+            for page in bytes.chunks_mut(ZERO_PAGE.len()) {
+                if *page != ZERO_PAGE[..page.len()] {
+                    page.fill(0);
+                }
+            }
         });
         for (start, end) in code_ranges.into_iter().flatten() {
             bald_elf_code_fill::code_fill_for(arch, lld, &mut map[start..end], start as u64);
@@ -575,6 +590,10 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
     Ok(MappedOutput { map, prepared_covers_output, population: Population { stop, handle } })
 }
 
+/// The least gap between sections taken for room left to grow into.
+const ROOM: usize = 8 << 20;
+static ZERO_PAGE: [u8; 4096] = [0; 4096];
+
 /// The parts of `start..end` still to clear by writing. A large gap (an
 /// `--incremental` link's room after a debug section) is a hole wherever
 /// nothing was stored since the link that made it, and a hole reads as the
@@ -582,54 +601,10 @@ pub fn map_output(request: MapRequest<'_>) -> Result<MappedOutput> {
 /// rest out instead flushed and unmapped every prepared page of it, on one
 /// thread (1.6 s of a 2.8 GB image's link).
 fn stored_parts(file: &std::fs::File, start: usize, end: usize) -> Vec<(usize, usize)> {
-    if end - start < 8 << 20 {
+    if end - start < ROOM {
         return vec![(start, end)];
     }
-    stored_extents(file, start, end).unwrap_or_else(|| vec![(start, end)])
-}
-
-/// The data the file holds in `start..end`, as its file system reports it
-/// (dirty pages of a mapping included); `None` where it cannot say.
-#[cfg(target_os = "linux")]
-fn stored_extents(file: &std::fs::File, start: usize, end: usize) -> Option<Vec<(usize, usize)>> {
-    use std::os::fd::AsRawFd as _;
-    let fd = file.as_raw_fd();
-    let (first, last) = (libc::off_t::try_from(start).ok()?, libc::off_t::try_from(end).ok()?);
-    // SAFETY: seeks on an open descriptor; its position is put back below.
-    let position = unsafe { libc::lseek(fd, 0, libc::SEEK_CUR) };
-    let mut extents = Vec::new();
-    let mut at = first;
-    let complete = loop {
-        // SAFETY: as above.
-        let data = unsafe { libc::lseek(fd, at, libc::SEEK_DATA) };
-        if data < 0 {
-            // No data from `at` to the end of the file.
-            break std::io::Error::last_os_error().raw_os_error() == Some(libc::ENXIO);
-        }
-        if data >= last {
-            break true;
-        }
-        // SAFETY: as above.
-        let hole = unsafe { libc::lseek(fd, data, libc::SEEK_HOLE) };
-        if hole <= data {
-            break false;
-        }
-        extents.push((data.max(first) as usize, hole.min(last) as usize));
-        if hole >= last {
-            break true;
-        }
-        at = hole;
-    };
-    if position >= 0 {
-        // SAFETY: as above.
-        unsafe { libc::lseek(fd, position, libc::SEEK_SET) };
-    }
-    complete.then_some(extents)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn stored_extents(_file: &std::fs::File, _start: usize, _end: usize) -> Option<Vec<(usize, usize)>> {
-    None
+    bald_output_populate::stored_extents(file, start, end).unwrap_or_else(|| vec![(start, end)])
 }
 
 fn grow_prepared_mapping(map: MmapMut, file: &std::fs::File, path: &Path, len: usize) -> Result<MmapMut> {
