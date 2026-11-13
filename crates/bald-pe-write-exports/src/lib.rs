@@ -129,7 +129,27 @@ pub fn plan(
         merge_gnu_requests(requests, directives, warn)?
     };
     if opts.all_symbols && !input_edata {
-        add_all_symbols(&mut requests, objects, placements, commons, opts.filter, i386, &mut replace_directives);
+        if !opts.filter.lld && !opts.filter.libraries.is_empty() {
+            add_all_symbols::<true>(
+                &mut requests,
+                objects,
+                placements,
+                commons,
+                opts.filter,
+                i386,
+                &mut replace_directives,
+            );
+        } else {
+            add_all_symbols::<false>(
+                &mut requests,
+                objects,
+                placements,
+                commons,
+                opts.filter,
+                i386,
+                &mut replace_directives,
+            );
+        }
     }
     if i386 || !opts.stdcall.msvc {
         stdcall_names(&mut requests, opts.stdcall);
@@ -313,7 +333,7 @@ fn spec(request: &ExportRequest) -> String {
     spec
 }
 
-fn add_all_symbols(
+fn add_all_symbols<const ELIGIBLE_COMDATS: bool>(
     requests: &mut FxHashMap<BString, ExportRequest>,
     objects: &[CoffObject<'_>],
     placements: &[Vec<Placement>],
@@ -322,18 +342,53 @@ fn add_all_symbols(
     i386: bool,
     replace_directives: &mut rustc_hash::FxHashSet<BString>,
 ) {
+    // Specialize at the call site so ordinary links do not test COMDAT
+    // eligibility for every exported symbol or build an eligibility set.
     // A symbol an import library defines comes with its `__imp_` pointer:
-    // it is the DLL's import, not its export.
-    let defined = |object: &CoffObject<'_>| {
-        object
-            .symbols
+    // it is the DLL's import, not its export. When GNU --exclude-libs needs
+    // eligible discarded COMDAT names too, collect both in one traversal.
+    let (imported, eligible_comdats) = if ELIGIBLE_COMDATS {
+        let mut imported = rustc_hash::FxHashSet::default();
+        let mut eligible = rustc_hash::FxHashSet::default();
+        for (oi, object) in objects.iter().enumerate() {
+            let plain = !object.name.ends_with(')');
+            for symbol in &object.symbols {
+                if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
+                    continue;
+                }
+                let name = object.symbol_name(symbol);
+                if let Some(name) = name.strip_prefix(b"__imp_") {
+                    imported.insert(name.to_vec());
+                }
+                let si = symbol.section_number as usize - 1;
+                if plain
+                    && placements[oi].get(si).is_some_and(Placement::discarded)
+                    && object.sections[si].characteristics & bald_coff_types::IMAGE_SCN_LNK_COMDAT != 0
+                    && filter.allows(&object.name, name)
+                {
+                    // Eligibility belongs to the public name. The surviving
+                    // copy below still supplies its final type and address.
+                    eligible.insert(name);
+                }
+            }
+        }
+        (imported, eligible)
+    } else {
+        let defined = |object: &CoffObject<'_>| {
+            object
+                .symbols
+                .iter()
+                .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
+                .map(|s| object.symbol_name(s).to_vec())
+                .collect::<Vec<_>>()
+        };
+        let imported: rustc_hash::FxHashSet<Vec<u8>> = objects
             .iter()
-            .filter(|s| s.storage_class == IMAGE_SYM_CLASS_EXTERNAL && s.section_number > 0)
-            .map(|s| object.symbol_name(s).to_vec())
-            .collect::<Vec<_>>()
+            .flat_map(defined)
+            .filter_map(|name| name.strip_prefix(b"__imp_").map(<[u8]>::to_vec))
+            .collect();
+        (imported, rustc_hash::FxHashSet::default())
     };
-    let imported: rustc_hash::FxHashSet<Vec<u8>> =
-        objects.iter().flat_map(defined).filter_map(|name| name.strip_prefix(b"__imp_").map(<[u8]>::to_vec)).collect();
     for (object_index, object) in objects.iter().enumerate() {
         for (index, symbol) in object.symbols.iter().enumerate() {
             let definition = if symbol.storage_class == IMAGE_SYM_CLASS_EXTERNAL {
@@ -370,7 +425,10 @@ fn add_all_symbols(
             } else {
                 continue;
             };
-            if !filter.allows(&object.name, symbol_name) || imported.contains(symbol_name) {
+            if !(filter.allows(&object.name, symbol_name)
+                || (ELIGIBLE_COMDATS && eligible_comdats.contains(symbol_name)))
+                || imported.contains(symbol_name)
+            {
                 continue;
             }
             let c_name = c_name(symbol_name, i386);
