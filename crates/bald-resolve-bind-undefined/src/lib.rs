@@ -37,9 +37,15 @@ pub fn classify<'link, const HEADER_START: bool>(
     inputs: Inputs<'_, 'link>,
 ) -> UndefinedClassification<'link> {
     let mut regular_strong: Option<FxHashSet<&[u8]>> = None;
-    let mut dso_lookup = |name: &[u8], weak: bool, forced: bool| -> Option<Definition> {
-        for (index, dso) in inputs.dsos.iter().enumerate() {
-            if let Some(definition) = dso.definition(name) {
+    // `found` is the first library (on the line, in order) defining `name`,
+    // looked up for every candidate in parallel before the ordered pass.
+    let mut dso_lookup = |name: &[u8],
+                          found: Option<(usize, &bald_dso_definitions::DsoSym<'_>)>,
+                          weak: bool,
+                          forced: bool|
+     -> Option<Definition> {
+        {
+            if let Some((index, definition)) = found {
                 // LLD glob roots mark shared symbols used without strengthening
                 // a weak provider's binding. Explicit -u and a real strong
                 // declaration still strengthen it, even when forcing replaced its
@@ -120,7 +126,22 @@ pub fn classify<'link, const HEADER_START: bool>(
     if !inputs.symbols.ld_lld {
         reference_lost_strong(globals, &undefined, inputs.files, inputs.discarded, inputs.relocatable);
     }
-    for index in undefined {
+    let provider = |name: &&'link [u8]| {
+        (inputs.dsos.iter().enumerate()).find_map(|(index, dso)| dso.definition(name).map(|symbol| (index, *symbol)))
+    };
+    let names: Vec<&'link [u8]> = undefined.iter().map(|&index| globals[index].name).collect();
+    // A probe walks the libraries in order, so its cost is names times
+    // libraries: Blender's 3k names in 41 libraries repay a parallel pass,
+    // a small link's few dozen in a handful do not.
+    let providers: Vec<Option<(usize, &bald_dso_definitions::DsoSym<'link>)>> = if inputs.dsos.is_empty() {
+        vec![None; names.len()]
+    } else if names.len().saturating_mul(inputs.dsos.len()) >= 32 << 10 {
+        use rayon::prelude::*;
+        names.par_iter().with_min_len(256).map(provider).collect()
+    } else {
+        names.iter().map(provider).collect()
+    };
+    for (index, found) in undefined.into_iter().zip(providers) {
         let global = &mut globals[index];
         if inputs.symbols.ld_lld
             && global.lost_copy == bald_resolve_types::LostCopy::Weak
@@ -205,7 +226,8 @@ pub fn classify<'link, const HEADER_START: bool>(
                 global.visibility = 3;
             }
         } else if (global.visibility == 0 || inputs.relocatable)
-            && let Some(dynamic) = dso_lookup(global.name, weak_ref, global.strong_ref == Some(StrongReference::Forced))
+            && let Some(dynamic) =
+                dso_lookup(global.name, found, weak_ref, global.strong_ref == Some(StrongReference::Forced))
         {
             if let Definition::Dynamic { sym_type, .. } = dynamic
                 && tls_mismatch(global.tls, sym_type == STT_TLS)

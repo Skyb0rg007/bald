@@ -15561,11 +15561,13 @@ version = "1.0.0"
 dependencies = [
  "bald-args-elf",
  "bald-byte-search",
+ "bald-dso-definitions",
  "bald-dynamic",
  "bald-elf-reserved-symbols",
  "bald-elf-types",
  "bald-input-storage",
  "bald-input-types",
+ "bald-rayon",
  "bald-resolve-section-names",
  "bald-resolve-shard-state",
  "bald-resolve-types",
