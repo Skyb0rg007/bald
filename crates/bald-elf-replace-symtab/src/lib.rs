@@ -125,6 +125,14 @@ pub fn rewrite(
         let ranges = old.ranges.iter().map(|&(start, size, _)| (start, size)).chain(old.tls.iter().copied());
         ranges.into_iter().any(|(start, size)| start <= at && at - start < size.max(1))
     };
+    // And one the image holds global but hidden, where the link leaves
+    // hidden names global, stays hidden though its own object's view of
+    // it is default: another object's view hid it.
+    let was_hidden: rustc_hash::FxHashMap<&[u8], u8> = (old.iter().skip(first_global))
+        .filter(|symbol| symbol.in_section() && matches!(symbol.visibility(), 1 | 2))
+        .filter_map(|symbol| Some((string(strings, symbol.name)?, symbol.visibility())))
+        .filter(|(name, _)| pins.contains_key(name))
+        .collect();
     let mut was_local: rustc_hash::FxHashMap<&[u8], u8> = rustc_hash::FxHashMap::default();
     for symbol in old.iter().take(first_global).filter(|symbol| symbol.in_section()) {
         let at = image.addressed(*symbol).value;
@@ -244,12 +252,15 @@ pub fn rewrite(
             // one stays global, and exported where the link exports.
             let form = if bindings.localized.contains(name) { Hidden::LocalDefault } else { bindings.hidden };
             let kept = was_local.get(name).copied().filter(|_| !local);
+            if let Some(&hidden) = was_hidden.get(name).filter(|_| !local && symbol.visibility() == 0) {
+                entry.other = (entry.other & !3) | hidden;
+            }
             if kept.is_some() || (!local && bindings.scripted.contains(name)) {
                 entry.info = (STB_LOCAL << 4) | symbol.kind();
                 entry.other =
                     kept.unwrap_or(if bindings.hidden == Hidden::Local { entry.other } else { entry.other & !3 });
                 locals.push(entry);
-            } else if !local && matches!(symbol.visibility(), 1 | 2) && form == Hidden::Global {
+            } else if !local && matches!(entry.visibility(), 1 | 2) && form == Hidden::Global {
                 globals.push(entry);
             } else if !local && matches!(symbol.visibility(), 1 | 2) {
                 entry.info = (STB_LOCAL << 4) | symbol.kind();

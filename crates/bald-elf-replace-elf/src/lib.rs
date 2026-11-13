@@ -121,6 +121,21 @@ impl Writes {
     }
 }
 
+/// `cell`'s value, which `make` makes if it has none yet. The value is made
+/// before the cell is entered, not inside it: a maker that works on every
+/// core, asked for by several of them at once, would have the first wait
+/// for work that the others hold while they wait for the cell. Two may
+/// then make it, and one is kept.
+pub fn made<T>(cell: &std::sync::OnceLock<T>, make: impl FnOnce() -> T) -> &T {
+    match cell.get() {
+        Some(value) => value,
+        None => {
+            let value = make();
+            cell.get_or_init(|| value)
+        }
+    }
+}
+
 /// The NUL-terminated string at `at` of `table`.
 pub fn string(table: &[u8], at: u32) -> Option<&[u8]> {
     let tail = table.get(usize::try_from(at).ok()?..)?;
@@ -439,5 +454,24 @@ impl<'a> Elf<'a> {
             .iter()
             .find(|s| s.kind == bald_elf_types::PT_LOAD && s.vaddr <= vaddr && vaddr < s.vaddr.saturating_add(s.filesz))
             .map(|s| s.offset + (vaddr - s.vaddr))
+    }
+}
+
+#[cfg(test)]
+mod made_tests {
+    use rayon::iter::{IntoParallelIterator as _, ParallelIterator as _};
+
+    /// Every core asks at once for a value whose maker works on every core.
+    /// Made inside the cell, that waits for ever now and then.
+    #[test]
+    fn a_value_made_on_every_core_is_asked_for_by_every_core() {
+        for _ in 0..200 {
+            let cell = std::sync::OnceLock::new();
+            let sums: Vec<u64> = (0..64u64)
+                .into_par_iter()
+                .map(|_| *super::made(&cell, || (0..50_000u64).into_par_iter().map(|n| n % 7).sum()))
+                .collect();
+            assert!(sums.iter().all(|&sum| sum == sums[0]));
+        }
     }
 }

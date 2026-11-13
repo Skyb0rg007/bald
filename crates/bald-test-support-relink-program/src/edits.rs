@@ -13,6 +13,9 @@ pub enum Edit {
     BodyConstant(usize, usize),
     /// A body gains or loses operations.
     BodyResize(usize, usize),
+    /// A function of every unit gains an operation: the edit of a header
+    /// they all include, which a first patch lays out on every core.
+    Wide(usize),
     /// A data, rodata or TLS global's initial values change.
     DataValues(usize, usize),
     GlobalResize(usize, usize),
@@ -61,10 +64,10 @@ impl Edit {
     /// something to toggle).
     pub fn random(rng: &mut Rng, link_edits: bool) -> Edit {
         let (a, b) = (rng.below(64), rng.below(64));
-        let weights = [14, 8, 8, 3, 3, 3, 3, 3, 3, 4, 3, 3, 4, 2, 2, 2, 3, 2, 2, 3, 4, 4, 0, 0, 0, 0];
+        let weights = [14, 8, 8, 3, 3, 3, 3, 3, 3, 4, 3, 3, 4, 2, 2, 2, 3, 2, 2, 3, 4, 4, 0, 0, 0, 0, 3];
         let mut weights = weights.to_vec();
         if link_edits {
-            weights[22..].copy_from_slice(&[6, 2, 2, 2]);
+            weights[22..26].copy_from_slice(&[6, 2, 2, 2]);
         }
         match rng.weighted(&weights) {
             0 => Edit::BodyConstant(a, b),
@@ -92,7 +95,8 @@ impl Edit {
             22 => Edit::LinkFlag(a),
             23 => Edit::Order,
             24 => Edit::Script,
-            _ => Edit::VersionScript,
+            25 => Edit::VersionScript,
+            _ => Edit::Wide(a),
         }
     }
 }
@@ -135,6 +139,14 @@ pub fn apply(program: &mut Program, edit: Edit, rng: &mut Rng, dialect: &Dialect
                 }
             }
             format!("{} {} to {} ops", if grow { "grow" } else { "shrink" }, func.name, func.ops.len())
+        }
+        Edit::Wide(f) => {
+            for unit in &mut program.units {
+                if let Some(func) = nth(&mut unit.funcs, f) {
+                    func.ops.push((rng.below(5) as u8, rng.range(1, 100)));
+                }
+            }
+            "an operation more in every unit".into()
         }
         Edit::DataValues(u, g) => {
             let unit = &mut program.units[unit(u)];
