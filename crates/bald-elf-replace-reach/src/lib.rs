@@ -12,6 +12,8 @@
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"BALDRCH\x01";
+/// A chain noted as held; one more, as not.
+const HELD: u8 = 1;
 /// A section the collection did not keep, or kept for a reason it did not
 /// note.
 pub const UNKNOWN: u32 = 0;
@@ -119,20 +121,21 @@ impl Reach {
     /// through no object `changed` holds of (by that entry too), the
     /// section's own aside.
     pub fn holds(&self, owner: u32, section: usize, changed: &dyn Fn(u32) -> bool) -> bool {
-        self.holds_noting(owner, section, changed, &mut std::collections::HashMap::default())
+        self.walk(owner, section, changed, None)
     }
 
     /// [`Self::holds`], asked of many sections for the same `changed`:
     /// `noted` keeps what each section on a chain came to, and a chain that
     /// meets one already asked of stops there. An edit asks of thousands
     /// of sections whose chains are long and mostly shared.
-    pub fn holds_noting(
-        &self,
-        owner: u32,
-        section: usize,
-        changed: &dyn Fn(u32) -> bool,
-        noted: &mut std::collections::HashMap<u32, bool>,
-    ) -> bool {
+    pub fn holds_noting(&self, owner: u32, section: usize, changed: &dyn Fn(u32) -> bool, noted: &mut Vec<u8>) -> bool {
+        if noted.is_empty() {
+            noted.resize(self.map.len() / 4, 0);
+        }
+        self.walk(owner, section, changed, Some(noted))
+    }
+
+    fn walk(&self, owner: u32, section: usize, changed: &dyn Fn(u32) -> bool, mut noted: Option<&mut Vec<u8>>) -> bool {
         let file = self.by_owner.get(&owner).copied().filter(|_| owner != u32::MAX);
         let start = file.and_then(|file| {
             let (first, next) = (self.base(file)?, self.base(file + 1)?);
@@ -146,8 +149,8 @@ impl Reach {
         let mut held = false;
         // Each step is to a section marked earlier: a chain ends.
         for _ in 0..=self.map.len() / 4 {
-            if let Some(&known) = noted.get(&at) {
-                held = known;
+            if let Some(&known) = noted.as_ref().and_then(|noted| noted.get(at as usize)).filter(|&&known| known != 0) {
+                held = known == HELD;
                 break;
             }
             chain.push(at);
@@ -162,7 +165,11 @@ impl Reach {
             }
             break;
         }
-        noted.extend(chain.into_iter().map(|at| (at, held)));
+        for at in chain {
+            if let Some(known) = noted.as_mut().and_then(|noted| noted.get_mut(at as usize)) {
+                *known = if held { HELD } else { HELD + 1 };
+            }
+        }
         held
     }
 }
@@ -193,7 +200,7 @@ mod tests {
         for changed in [None, Some(1), Some(9), Some(20)] {
             let changed = |owner: u32| Some(owner) == changed;
             for backwards in [false, true] {
-                let mut noted = std::collections::HashMap::new();
+                let mut noted = Vec::new();
                 let mut asked: Vec<(u32, usize)> = [1, 9, 20].into_iter().flat_map(|o| [(o, 0), (o, 1)]).collect();
                 if backwards {
                     asked.reverse();

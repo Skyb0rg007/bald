@@ -17,6 +17,7 @@ bald-elf-replace-object = { path = "../bald-elf-replace-object" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
 bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
+rayon.workspace = true
 rustc-hash.workspace = true
 
 [lints]

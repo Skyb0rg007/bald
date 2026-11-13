@@ -210,13 +210,18 @@ pub fn settle(
     // An unchanged object is asked of by its key in the cache, which finds
     // its record at once: by a codegen unit's stable name every record is
     // looked through, and a Rust program's edit asks of thousands.
+    let orders = std::cell::OnceCell::new();
+    let records: rustc_hash::FxHashMap<&str, _> =
+        shelf.state.iter().flat_map(|state| &state.objects).map(|object| (object.key.as_str(), object)).collect();
     let recorded = |key: &str| {
-        let stable = bald_elf_replace_old::stable(key);
-        let record = shelf.state.and_then(|state| state.objects.iter().find(|object| object.key == stable));
-        let order = || bald_elf_replace_old::order(shelf.loaded, key).and_then(|order| u32::try_from(order).ok());
+        let record = records.get(bald_elf_replace_old::stable(key).as_str());
+        let order = || {
+            let told = orders.get_or_init(|| bald_elf_replace_old::orders(shelf.loaded)).get(key.as_bytes()).copied();
+            told.or_else(|| bald_elf_replace_old::order(shelf.loaded, key)).and_then(|order| u32::try_from(order).ok())
+        };
         record.map_or_else(order, |record| Some(record.owner)).unwrap_or(u32::MAX)
     };
-    let noted = std::cell::RefCell::new(std::collections::HashMap::new());
+    let noted = std::cell::RefCell::new(Vec::new());
     let held = |key: &str, section: usize| {
         let owner = *owners.borrow_mut().entry(key.to_owned()).or_insert_with(|| recorded(key));
         let reach = reach.filter(|_| !moved.contains(&u32::MAX));

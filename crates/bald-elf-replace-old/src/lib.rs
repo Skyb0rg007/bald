@@ -72,10 +72,20 @@ pub fn recorded<'a, 'l>(loaded: &'a Loaded<'l>, key: &str) -> Option<&'a bald_in
 /// is in the link's order: its local symbols' place in the full link's
 /// symbol table, which lists each object's in turn.
 pub fn order(loaded: &Loaded<'_>, key: &str) -> Option<u64> {
-    let entry = recorded(loaded, key)?;
+    order_of(recorded(loaded, key)?)
+}
+
+fn order_of(entry: &bald_input_cache_format::EntryView<'_>) -> Option<u64> {
     let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)?;
     let locals = blob.sym_slots.iter().filter(|(input, _)| input.index() < entry.first_global as usize);
     locals.map(|(_, slot)| slot.index() as u64).min()
+}
+
+/// [`order`] of every object the cache records, by its key there, read on
+/// every core: an edit of a hundred objects asks it of thousands.
+pub fn orders<'l>(loaded: &Loaded<'l>) -> FxHashMap<&'l [u8], u64> {
+    let entries: Vec<_> = loaded.index.iter().collect();
+    entries.par_iter().filter_map(|&(&key, entry)| Some((key, order_of(entry)?))).collect()
 }
 
 pub fn from_state(state: &State, key: &str) -> Option<Old> {
@@ -425,6 +435,24 @@ fn candidate(input: &ChangedInput) -> PatchCandidate<'_> {
     }
 }
 
+/// The bytes of the loose objects an edit rebuilt.
+pub fn loose(changes: &ForeignChanges) -> usize {
+    let loose = |file: &&ChangedInput| !file.data.starts_with(b"!<arch>\n");
+    changes.files.iter().filter(loose).map(|file| file.data.len()).sum()
+}
+/// An edit that rebuilds more than a patch places sooner than a link is told
+/// so before anything of the image or its cache is read: that took a fifth
+/// of a second of such an edit's full link.
+pub fn sooner(bytes: usize, size: usize) -> Result<(), String> {
+    match bytes as u64 > bald_performance_policy::fast_relink::PRODUCTION.replace_sooner_bytes(size as u64) {
+        true => Err(format!(
+            "the edit changes {} MiB of objects in an image of {} MiB, which a full link places sooner",
+            bytes >> 20,
+            size >> 20
+        )),
+        false => Ok(()),
+    }
+}
 /// The objects of `changes` that changed, with where each is now; and the
 /// archive members found to hold what the image has, with their hashes.
 pub fn changed_objects<'a>(
@@ -482,28 +510,18 @@ pub fn changed_objects<'a>(
             })
         })
         .collect();
+    // A member not proved to be what it was changed: an edit of more than
+    // a patch places is told so before any of them is found in the image.
+    let differing: usize = proved.iter().filter(|&(_, &same)| !same).map(|(&(_, size), _)| size).sum();
+    sooner(loose(changes) + differing, image.elf.data.len())?;
     // A codegen unit rustc stopped making defines nothing now; one it
     // started making is a new object.
     let (added, units_removed) = match &changes.churn {
         Some(churn) => (churn.added.as_slice(), churn.removed.as_slice()),
         None => (&[][..], &[][..]),
     };
-    // An edit that rebuilds more than a patch places sooner than a link is
-    // told so before each changed object is found in the image: that took
-    // half a second of such an edit's full link.
-    let loose = |file: &&ChangedInput| !file.data.starts_with(b"!<arch>\n");
-    let mut rebuilt: usize = changes.files.iter().filter(loose).map(|file| file.data.len()).sum();
-    let size = image.elf.data.len();
-    let sooner = |bytes: usize| match bytes as u64
-        > bald_performance_policy::fast_relink::PRODUCTION.replace_sooner_bytes(size as u64)
-    {
-        true => Err(format!(
-            "the edit changes {} MiB of objects in an image of {} MiB, which a full link places sooner",
-            bytes >> 20,
-            size >> 20
-        )),
-        false => Ok(()),
-    };
+    let mut rebuilt = loose(changes);
+    let sooner = |bytes: usize| sooner(bytes, image.elf.data.len());
     sooner(rebuilt)?;
     for path in units_removed {
         let key = stable(path);

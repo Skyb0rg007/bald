@@ -3417,6 +3417,7 @@ dependencies = [
  "bald-elf-replace-state",
  "bald-elf-reserved-symbols",
  "bald-elf-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 
