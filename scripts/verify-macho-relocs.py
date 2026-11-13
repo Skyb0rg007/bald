@@ -289,7 +289,9 @@ class Verifier:
                 self.globals.setdefault(f"section${kind}${section['seg']}${section['sect']}", addr)
         for index, obj in self.objects.items():
             for sym in obj.symbols:
-                if sym["type"] & N_EXT and sym["type"] & N_TYPE == N_SECT and sym["name"] in self.out.atoms[index]:
+                defined = sym["type"] & N_TYPE == N_SECT
+                common = sym["type"] & N_TYPE == N_UNDF and sym["value"] != 0
+                if sym["type"] & N_EXT and (defined or common) and sym["name"] in self.out.atoms[index]:
                     self.globals.setdefault(sym["name"], self.out.atoms[index][sym["name"]][0])
                     if sym["desc"] & 0x80:  # N_WEAK_DEF
                         self.weak.add(sym["name"])

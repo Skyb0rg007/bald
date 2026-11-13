@@ -26,7 +26,7 @@ fn x86_64_got_load_to_far_target_keeps_the_got_slot() {
         let far = t.cc_for(
             target,
             "far.s",
-            ".globl _far_var,_far_var2\n.zerofill __DATA,__zz,_far_var,8,4\n.zerofill __DATA,__zz,_far_var2,8,4\n",
+            ".globl _far_var,_far_var2\n.zerofill __FAR,__zz,_far_var,8,4\n.zerofill __FAR,__zz,_far_var2,8,4\n",
         );
         let sdk = Sdk::or_stand_in();
         let mut flags = sdk.libs().to_vec();
@@ -80,7 +80,7 @@ fn x86_64_got_load_rechecks_reach_after_incremental_layout_changes() {
     let dir = tmp.path();
     let triple = "x86_64-apple-macos11";
     compile_asm(dir, triple, "main", ".text\n.globl _main\n_main: movq _far_var@GOTPCREL(%rip), %rax\nret\n");
-    compile_asm(dir, triple, "far", ".globl _far_var\n.zerofill __DATA,__zz,_far_var,8,4\n");
+    compile_asm(dir, triple, "far", ".globl _far_var\n.zerofill __FAR,__zz,_far_var,8,4\n");
     let args = [
         "--no-fork",
         "--threads=1",

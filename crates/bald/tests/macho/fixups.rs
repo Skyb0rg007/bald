@@ -463,6 +463,8 @@ fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
         }
         let p = starts_off + so;
         let page_size = le16(p + 4) as u64;
+        let pointer_format = le16(p + 6);
+        assert!(matches!(pointer_format, 2 | 6), "unsupported chained pointer format {pointer_format}");
         let seg_off = le64(b, p + 8);
         let page_count = le16(p + 20) as usize;
         for pg in 0..page_count {
@@ -482,8 +484,12 @@ fn chained_fixups_stay_in_writable_segments_and_point_somewhere_real() {
                 let site = seg.vmaddr + (cur - seg_off);
                 assert!(in_sec(site), "fixup site {site:#x} is in no section — nothing there needs fixing");
                 if raw >> 63 == 0 {
-                    // Rebase: the 36-bit target is an image offset.
-                    let target = base + (raw & 0xF_FFFF_FFFF);
+                    let low = raw & 0xF_FFFF_FFFF;
+                    let target = match pointer_format {
+                        2 => low | (((raw >> 36) & 0xff) << 56), // DYLD_CHAINED_PTR_64: absolute.
+                        6 => base + low,                         // DYLD_CHAINED_PTR_64_OFFSET: image-relative.
+                        _ => unreachable!(),
+                    };
                     assert!(
                         target < image_end && in_sec(target),
                         "rebase at {site:#x} targets {target:#x}, which is in no section"

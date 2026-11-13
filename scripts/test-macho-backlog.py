@@ -78,6 +78,11 @@ class Backlog(unittest.TestCase):
                         *(['--incremental', '--stats'] if cache else []), *flags, *objects, '-o', path, cache=cache)
         return Image(path), log
 
+    def link_patchable(self, arch, objects, flags=(), **kwargs):
+        # Converted __init_offsets tables retain a same-shape byte proof,
+        # not the general incremental placer (docs/macho-incremental.md).
+        return self.link(arch, objects, [*flags, '-no_fixup_chains'], **kwargs)
+
     def test_incremental_member_losing_its_selected_definition_is_unloaded(self):
         for arch in ('arm64', 'x86_64'):
             with self.subTest(arch=arch):
@@ -94,13 +99,13 @@ class Backlog(unittest.TestCase):
                 archive = self.root / 'selected.a'
                 archive.unlink(missing_ok=True)
                 self.tool('llvm-ar', 'rcs', archive, obj)
-                original, _ = self.link(arch, [pad, main, archive, provider], cache=True)
+                original, _ = self.link_patchable(arch, [pad, main, archive, provider], cache=True)
                 self.assertTrue(any(s[3] & 0xff == 9 for s in original.sections.values()))
                 member('_spare')
                 self.tool('llvm-ar', 'rcs', archive, obj)
-                patched, _ = self.link(arch, [pad, main, archive, provider], cache=True)
-                cold, _ = self.link(arch, [pad, main, archive, provider])
-                reference, _ = self.link(arch, [pad, main, archive, provider], reference=True)
+                patched, _ = self.link_patchable(arch, [pad, main, archive, provider], cache=True)
+                cold, _ = self.link_patchable(arch, [pad, main, archive, provider])
+                reference, _ = self.link_patchable(arch, [pad, main, archive, provider], reference=True)
                 for image in (cold, reference, patched):
                     self.assertFalse(any(s[3] & 0xff in (9, 22) for s in image.sections.values()))
                     self.assertNotIn('_spare', image.symbols)
@@ -127,12 +132,12 @@ class Backlog(unittest.TestCase):
                     archive = self.root / 'lib.a'
                     archive.unlink(missing_ok=True)
                     self.tool('llvm-ar', 'rcs', archive, member, *([helper] if edit in ('member', 'cycle') else []))
-                    original, _ = self.link(arch, [pad, main, archive], cache=True)
+                    original, _ = self.link_patchable(arch, [pad, main, archive], cache=True)
                     dropped = '_helper' if edit == 'member' else '_libfn'
                     self.assertIn(dropped, original.symbols)
                     # A body edit retaining its references remains patchable.
                     self.assemble(arch, main_source + '.quad 1\n', 'main.s')
-                    _, log = self.link(arch, [pad, main, archive], cache=True)
+                    _, log = self.link_patchable(arch, [pad, main, archive], cache=True)
                     self.assertIn('patch-link:', log)
                     if edit == 'member':
                         self.assemble(arch, '.text\n.globl _libfn\n_libfn: ret\n', 'member.s')
@@ -142,11 +147,11 @@ class Backlog(unittest.TestCase):
                                        'define': '.quad _libfn\n.globl _libfn\n_libfn: .quad 0\n',
                                        'weaken': '.quad _libfn\n.weak_reference _libfn\n'}[edit]
                         self.assemble(arch, '.data\n.globl _ref\n_ref: ' + replacement, 'main.s')
-                    patched, log = self.link(arch, [pad, main, archive], cache=True)
+                    patched, log = self.link_patchable(arch, [pad, main, archive], cache=True)
                     if edit == 'weaken':
                         self.assertIn('patch-link:', log)
-                    cold, _ = self.link(arch, [pad, main, archive])
-                    reference, _ = self.link(arch, [pad, main, archive], reference=True)
+                    cold, _ = self.link_patchable(arch, [pad, main, archive])
+                    reference, _ = self.link_patchable(arch, [pad, main, archive], reference=True)
                     for mode, image in (('cold', cold), ('reference', reference), ('patched', patched)):
                         self.assertEqual(any(value[3] & 0xff in (9, 22) for value in image.sections.values()), edit == 'weaken', mode)
                         if edit not in ('define', 'weaken'):
@@ -173,12 +178,12 @@ class Backlog(unittest.TestCase):
                     self.tool('llvm-ar', 'rcs', archive, member, *([bridge] if root in ('transitive', 'cycle') else []))
                     objects = [pad, main, *([other] if root != 'command' else []), archive]
                     flags = ['-u', '_libfn'] if root == 'command' else []
-                    self.link(arch, objects, flags, cache=True)
+                    self.link_patchable(arch, objects, flags, cache=True)
                     self.assemble(arch, '.data\n.globl _ref\n_ref: .quad 0\n', 'main.s')
-                    patched, log = self.link(arch, objects, flags, cache=True)
+                    patched, log = self.link_patchable(arch, objects, flags, cache=True)
                     self.assertIn('patch-link:', log)
-                    cold, _ = self.link(arch, objects, flags)
-                    reference, _ = self.link(arch, objects, flags, reference=True)
+                    cold, _ = self.link_patchable(arch, objects, flags)
+                    reference, _ = self.link_patchable(arch, objects, flags, reference=True)
                     for image in (patched, cold, reference):
                         self.assertIn('_libfn', image.symbols)
                         self.assertTrue(any(s[3] & 0xff in (9, 22) for s in image.sections.values()))
@@ -250,18 +255,31 @@ class Backlog(unittest.TestCase):
                 archive = self.root / 'transitive.a'
                 archive.unlink(missing_ok=True)
                 self.tool('llvm-ar', 'rcs', archive, left, right, helper)
-                self.link(arch, [pad, main, archive], cache=True)
+                self.link_patchable(arch, [pad, main, archive], cache=True)
                 arm('left', False)
                 self.tool('llvm-ar', 'rcs', archive, left, right, helper)
-                patched, log = self.link(arch, [pad, main, archive], cache=True)
+                patched, log = self.link_patchable(arch, [pad, main, archive], cache=True)
                 self.assertIn('patch-link:', log)
-                cold, _ = self.link(arch, [pad, main, archive])
-                reference, _ = self.link(arch, [pad, main, archive], reference=True)
+                cold, _ = self.link_patchable(arch, [pad, main, archive])
+                reference, _ = self.link_patchable(arch, [pad, main, archive], reference=True)
                 for image in (patched, cold, reference):
                     self.assertIn('_helper', image.symbols)
                     self.assertTrue(any(s[3] & 0xff in (9, 22) for s in image.sections.values()))
 
-    def test_legacy_initializer_moves_independently_of_executable_entry(self):
+    def test_init_is_rejected_for_an_executable(self):
+        for arch in ('arm64', 'x86_64'):
+            with self.subTest(arch=arch):
+                obj = self.assemble(arch, '.text\n.globl _main,_first\n_main:ret\n_first:ret\n')
+                output = self.root / 'invalid-init'
+                result = subprocess.run([BALD, '--no-fork', '-arch', arch, '-platform_version',
+                                         'macos', '11', '11', '-static', '-e', '_main',
+                                         '-init', '_first', obj, '-o', output],
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('-init can only be used with -dynamiclib', result.stderr)
+                self.assertFalse(output.exists())
+
+    def test_legacy_initializer_moves_independently_of_another_export(self):
         for arch in ('arm64', 'x86_64'):
             with self.subTest(arch=arch):
                 import shutil
@@ -274,7 +292,7 @@ class Backlog(unittest.TestCase):
                 for nops in (0, 512, 0):
                     init = self.assemble(arch, '.text\n.globl _first\n_first:\n' + 'nop\n' * nops + 'ret\n.subsections_via_symbols\n', 'init.s')
                     log = self.tool(BALD, '--no-fork', '--threads=1', '--incremental', '--stats', '-arch', arch,
-                                    '-platform_version', 'macos', '11', '11', '-e', '_entry', '-init', '_first',
+                                    '-platform_version', 'macos', '11', '11', '-dylib', '-init', '_first',
                                     '-no_fixup_chains', pad, init, provider, '-o', output, cache=True)
                     if entry is not None:
                         self.assertIn('patch-link:', log)
@@ -283,7 +301,6 @@ class Backlog(unittest.TestCase):
                     if entry is None:
                         entry = image.symbols['_entry']
                     self.assertEqual(image.symbols['_entry'], entry)
-                    self.assertEqual(struct.unpack_from('<Q', image.commands[0x80000028], 8)[0] + 0x100000000, entry)
 
     def test_retaining_old_members_must_not_select_an_extra_provider(self):
         for arch in ('arm64', 'x86_64'):
@@ -351,8 +368,15 @@ class Backlog(unittest.TestCase):
                 for extra in ([], ['-no_fixup_chains']):
                     with self.subTest(arch=arch, version=version, extra=extra):
                         image, _ = self.link(arch, [obj], ['-init', '_first', *extra], version=version)
-                        self.assertNotIn(('__TEXT', '__init_offsets'), image.sections)
                         self.assertEqual(struct.unpack_from('<Q', image.commands[0x1a], 8)[0], image.symbols['_first'])
+                        converted = version == '13' and not extra
+                        self.assertEqual(('__TEXT', '__init_offsets') in image.sections, converted)
+                        if converted:
+                            start, size, offset, kind = image.sections['__TEXT', '__init_offsets']
+                            self.assertEqual(kind & 0xff, 22)
+                            pointers = list(struct.unpack_from('<' + 'I' * (size // 4), image.data, offset))
+                            self.assertEqual(pointers, [image.symbols['_second'], image.symbols['_third']])
+                            continue
                         sections = [(key, value) for key, value in image.sections.items() if value[3] & 0xff == 9]
                         sections.sort(key=lambda item: item[1][0])
                         pointers = [image.read(start + offset) for _, (start, size, _, _) in sections for offset in range(0, size, 8)]

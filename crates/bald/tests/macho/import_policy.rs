@@ -1,6 +1,6 @@
 //! Cached edits preserve import policy, bindings, and section interpretation.
 use bald_test_support_macho::image::{c_str, le32, load_commands};
-use bald_test_support_macho::macho::{Md, assert_success, fixups_text, have_tools};
+use bald_test_support_macho::macho::{Md, assert_success, fixups_text, have_tools, sym_addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -177,14 +177,16 @@ fn custom_section(path: &Path) -> (u32, Vec<u8>) {
         }
         for index in 0..le32(&bytes, command.offset + 64) as usize {
             let at = command.offset + 72 + index * 80;
-            if c_str(&bytes, at) == "__custom" {
+            let name = c_str(&bytes, at);
+            if name == "__custom" || name == "__init_offsets" {
                 let flags = le32(&bytes, at + 64);
                 let offset = le32(&bytes, at + 48) as usize;
-                return (flags, if flags & 0xff == 1 { vec![0; 8] } else { bytes[offset..offset + 8].to_vec() });
+                let width = if flags & 0xff == 22 { 4 } else { 8 };
+                return (flags, if flags & 0xff == 1 { vec![0; 8] } else { bytes[offset..offset + width].to_vec() });
             }
         }
     }
-    panic!("no __custom section");
+    panic!("no __custom section or converted initializer offsets");
 }
 
 #[test]
@@ -225,6 +227,17 @@ fn changed_section_type_updates_contents_and_initializer_metadata() {
             assert_eq!(custom_section(&cached).0, custom_section(&fresh).0, "stale section type, {name}");
             if !init {
                 assert_eq!(custom_section(&cached).1, 42u64.to_le_bytes(), "initialized data was left zerofilled");
+            } else {
+                for image in [&cached, &fresh] {
+                    let (flags, contents) = custom_section(image);
+                    assert_eq!(flags & 0xff, if chained { 22 } else { 9 });
+                    let address = if chained {
+                        u64::from(u32::from_le_bytes(contents.try_into().unwrap()))
+                    } else {
+                        u64::from_le_bytes(contents.try_into().unwrap())
+                    };
+                    assert_eq!(address, sym_addr(image, "_other"), "initializer targets the edited function");
+                }
             }
         }
     }

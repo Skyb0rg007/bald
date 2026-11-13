@@ -4,7 +4,7 @@ use bald_test_support_macho::image::{
     LC_BUILD_VERSION, LC_CODE_SIGNATURE, be32, le32, le64, load_commands, read_at_vmaddr, section,
 };
 use bald_test_support_macho::macho::{
-    Md, exports_text, file_headers, fixups_text, have_clangxx, have_tools, ld64, nm, objdump, objdump_d, sym_addr,
+    Md, Sdk, exports_text, file_headers, fixups_text, have_clangxx, have_tools, ld64, nm, objdump, objdump_d, sym_addr,
 };
 use std::process::Command;
 
@@ -618,7 +618,11 @@ fn adhoc_code_signature_is_well_formed() {
     }
     let t = Md::new();
     let o = t.cc("p.c", "int g=5; int _start(void){return g;}");
-    let exe = t.link_ok(&[&o], &["-static", "-e", "__start"]);
+    let unsigned = t.link_to_ok("unsigned", &[&o], &["-static", "-e", "__start"]);
+    let data = std::fs::read(&unsigned).unwrap();
+    assert!(!load_commands(&data).iter().any(|command| command.cmd == LC_CODE_SIGNATURE));
+    let sdk = Sdk::or_stand_in();
+    let exe = t.link_to_ok("signed", &[&o], &sdk.with(&["-e", "__start", "-adhoc_codesign"]));
     let data = std::fs::read(&exe).unwrap();
 
     let sig = load_commands(&data).into_iter().rfind(|c| c.cmd == LC_CODE_SIGNATURE).expect("no LC_CODE_SIGNATURE");

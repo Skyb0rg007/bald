@@ -263,19 +263,12 @@ fn search_dylibs_first_prefers_any_dylib() {
     t.archive("a/libq.a", &[&lib]);
     std::fs::copy(t.path("libq.dylib"), dylib_dir.join("libq.dylib")).unwrap();
     let main = t.cc("use.c", "int lib_fn(void); int main(void) { return lib_fn(); }");
+    let sdk = Sdk::or_stand_in();
     for (first, expected) in [(false, false), (true, true)] {
-        let mut flags = vec![
-            "-arch",
-            "arm64",
-            "-static",
-            "-e",
-            "_main",
-            "-L",
-            archive_dir.to_str().unwrap(),
-            "-L",
-            dylib_dir.to_str().unwrap(),
-            "-lq",
-        ];
+        // A dylib search requires a dynamic output; static images reject
+        // dylib inputs rather than demonstrating the search precedence.
+        let mut flags = base(&sdk).to_vec();
+        flags.extend(["-L", archive_dir.to_str().unwrap(), "-L", dylib_dir.to_str().unwrap(), "-lq"]);
         if first {
             flags.push("-search_dylibs_first");
         }

@@ -1163,53 +1163,52 @@ fn branch_target(at: u64, word: u32) -> Option<u64> {
     })
 }
 
-/// The entry point and the `-init` function the image's own tables name
-/// keep reaching their functions when a patch moves them, through the
-/// thunk left at the old address; the rest of the old code traps.
+/// Metadata and an unchanged object's call keep reaching moved functions
+/// through the thunk left at each public address; the freed code traps.
 #[test]
-fn incremental_patches_keep_the_entry_and_init_and_trap_freed_code() {
+fn incremental_patches_keep_the_entry_and_trap_freed_code() {
     let Some(p) = Project::new() else { return };
     const BASE: u64 = 0x1_0000_0000;
     let body = |steps: usize| {
         let mut source = String::from(
-            "int printf(const char *, ...);\nint scale(int x) { return x * 3; }\n\
+            "int printf(const char *, ...);\nint retained_setup(void);\nint scale(int x) { return x * 3; }\n\
              int setup(void) { volatile int a = 1;\n",
         );
         for _ in 0..steps {
             source.push_str("a = a + 1;\n");
         }
-        source.push_str("return a; }\nint main(int argc, char **argv) { volatile int a = scale(argc);\n");
+        source.push_str(
+            "return a; }\nint main(int argc, char **argv) { retained_setup(); volatile int a = scale(argc);\n",
+        );
         for _ in 0..steps {
             source.push_str("a = a * 3;\n");
         }
         source.push_str("printf(\"%d\\n\", a); return 0; }\n");
         source
     };
-    let init = ["-init", "_setup"];
-    let (out, _) = link_incremental_with(&p, &[&p.object("main.c", &body(1))], true, &init);
+    // -init is dylib-only; valid LC_ROUTINES movement is covered separately.
+    let flags = ["-no_fixup_chains"];
+    // References within a changed object move with their target. Keep an
+    // unchanged caller so setup's old public entry must remain callable.
+    let retained = p.object("retained.c", "int setup(void); int retained_setup(void) { return setup(); }");
+    let (out, _) = link_incremental_with(&p, &[&p.object("main.c", &body(1)), &retained], true, &flags);
     let entry_of = |image: &Path| {
         let headers = objdump(&["--macho", "--private-headers"], image);
         (headers.lines()).find_map(|line| line.trim().strip_prefix("entryoff ")).unwrap().trim().parse::<u64>().unwrap()
     };
-    // `-init` is LC_ROUTINES_64's address, as an offset like the entry's.
-    let init_of = |image: &Path| {
-        let headers = objdump(&["--macho", "--private-headers"], image);
-        let address = (headers.lines()).find_map(|line| line.trim().strip_prefix("init_address 0x")).unwrap().trim();
-        u64::from_str_radix(address, 16).unwrap() - BASE
-    };
-    let (entry, init_at) = (entry_of(&out), init_of(&out));
+    let entry = entry_of(&out);
     let old_main = bald_test_support_macho::macho::sym_addr(&out, "_main");
     let old_setup = bald_test_support_macho::macho::sym_addr(&out, "_setup");
-    assert_eq!((BASE + entry, BASE + init_at), (old_main, old_setup));
+    assert_eq!(BASE + entry, old_main);
     p.settle();
-    let (out, stats) = link_incremental_with(&p, &[&p.object("main.c", &body(80))], true, &init);
+    let (out, stats) = link_incremental_with(&p, &[&p.object("main.c", &body(80)), &retained], true, &flags);
     assert!(patched(&stats), "{stats}");
     let new_main = bald_test_support_macho::macho::sym_addr(&out, "_main");
     let new_setup = bald_test_support_macho::macho::sym_addr(&out, "_setup");
     assert_eq!((new_main, new_setup), (old_main, old_setup), "public addresses moved");
     let mut moved = 0;
-    for (offset, public) in [(entry_of(&out), new_main), (init_of(&out), new_setup)] {
-        assert_eq!(BASE + offset, public, "image metadata lost the public entry");
+    assert_eq!(BASE + entry_of(&out), new_main, "image metadata lost the public entry");
+    for public in [new_main, new_setup] {
         if let Some(body) = branch_target(public, word_at(&out, public - BASE)) {
             assert_ne!(body, public, "the function branches to itself");
             moved += 1;
