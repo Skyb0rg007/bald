@@ -23,19 +23,46 @@ pub struct Renames {
 
 impl Renames {
     pub fn new(wrap: &[String], i386: bool, lld: bool, aliases: &[(String, String)]) -> Self {
-        Self {
-            wrapped: import_wrap::renames(wrap, i386, lld),
-            weak: aliases
-                .iter()
-                .filter(|_| !lld)
-                .map(|(name, target)| (name.as_bytes().to_vec(), target.as_bytes().to_vec()))
-                .collect(),
-            gnu: !lld,
+        let aliases: FxHashMap<Vec<u8>, Vec<u8>> = aliases
+            .iter()
+            .filter(|_| !lld)
+            .map(|(name, target)| (name.as_bytes().to_vec(), target.as_bytes().to_vec()))
+            .collect();
+        let resolved = aliases
+            .iter()
+            .map(|(name, target)| {
+                let mut target = target;
+                for _ in 0..aliases.len() {
+                    let Some(next) = aliases.get(target) else { break };
+                    target = next;
+                }
+                (name.clone(), target.clone())
+            })
+            .collect::<FxHashMap<_, _>>();
+        let mut wrapped = import_wrap::renames(wrap, i386, lld);
+        if !resolved.is_empty() {
+            for target in wrapped.values_mut() {
+                if let Some(alias) = resolved.get(target) {
+                    *target = alias.clone();
+                }
+            }
         }
+        Self { wrapped, weak: resolved, gnu: !lld }
     }
 
     pub fn rewrite(&self, data: &[u8]) -> Option<Vec<u8>> {
         if self.gnu { rewrite_with_weak::<true>(data, &self.wrapped, &self.weak) } else { rewrite(data, &self.wrapped) }
+    }
+}
+
+/// Expression targets are required in assignment order, including intermediate
+/// names a later assignment aliases. Ordinary /alternatename stays optional.
+pub fn append_alias_directives(output: &mut Vec<String>, aliases: &[(String, String)], gnu: bool) {
+    for (name, target) in aliases {
+        output.push(format!("/alternatename:{name}={target}"));
+        if gnu {
+            output.push(format!("/include:{target}"));
+        }
     }
 }
 
@@ -105,7 +132,7 @@ fn rewrite_with_weak<const WEAK: bool>(
             // BFD wraps weak externals too. A GNU --defsym definition also
             // takes precedence over their COFF fallback, unlike /alternatename.
             let wrapped = renames.get(name);
-            if let Some(new) = wrapped.or_else(|| weak.then(|| weak_aliases.get(name)).flatten()) {
+            if let Some(new) = wrapped.or_else(|| WEAK.then(|| weak_aliases.get(name)).flatten()) {
                 renamed.push((table + index * size, new, weak && wrapped.is_none()));
             }
         }

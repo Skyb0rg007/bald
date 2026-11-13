@@ -1,6 +1,7 @@
 //! Exact auto-import absolute providers; unrelated directives remain invariant.
 #![forbid(unsafe_code)]
 mod facts;
+pub mod import_order;
 pub mod plan;
 use bald_coff::CoffObject;
 use bald_coff_types::{IMAGE_SYM_ABSOLUTE, IMAGE_SYM_CLASS_EXTERNAL};

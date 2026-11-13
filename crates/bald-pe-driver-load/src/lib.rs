@@ -513,9 +513,7 @@ pub fn load<'link>(
     for name in require_defined {
         command_directives.push(format!("/include:{name}"));
     }
-    for (name, target) in defsym_aliases {
-        command_directives.push(format!("/alternatename:{name}={target}"));
-    }
+    bald_pe_command_symbols::append_alias_directives(&mut command_directives, defsym_aliases, gnu);
     let source_input_count = paths.len();
     if !command_directives.is_empty() || !whole_directives.is_empty() || !defsyms.is_empty() {
         let machine = pe_args.machine.or_else(|| {
@@ -897,6 +895,7 @@ pub fn load<'link>(
     let runtime_relocator_known =
         (pe_args.lld_link || request.ld_lld) && extraction_cache.names.lookup(relocator).is_some();
     let roots = std::mem::take(&mut extraction_cache.optional_gc_roots);
+    let auto_import_linear = extraction_cache.scan_groups.is_empty();
     drop(extraction_cache);
     // Keep the selected bitcode inputs' directive-only views: exports remain
     // effective even when codegen discarded their defining COMDAT copy.
@@ -988,6 +987,7 @@ pub fn load<'link>(
             module_definition,
             explicit_exports,
             auto_import_names: auto_imports.names,
+            auto_import_linear,
             runtime_relocator_known,
             auto_export_exclusions,
             subsystem,

@@ -6,7 +6,7 @@ use bald_pe_write_prepare::Prepared;
 
 pub fn record(
     bytes: &[u8],
-    candidates: &[(u128, u128, Vec<u8>)],
+    candidates: &[(u128, u128, Vec<u8>, u32)],
     prepared: &Prepared<'_>,
     opts: &PeOptions,
     objects: &[bald_coff::CoffObject<'_>],
@@ -21,7 +21,7 @@ pub fn record(
     }
     let bytes = bald_pe_incr_pseudo_state::candidates::record(
         bytes,
-        candidates.iter().map(|(base, import, name)| (*base, *import, name.as_slice())),
+        candidates.iter().map(|(base, import, name, _)| (*base, *import, name.as_slice())),
         std::iter::empty(),
         std::iter::empty(),
     )?;
@@ -39,7 +39,7 @@ pub fn record(
         .collect();
     let bytes = bald_pe_incr_pseudo_state::candidates::record(
         &bytes,
-        candidates.iter().map(|(base, key, name)| (*base, *key, name.as_slice())),
+        candidates.iter().map(|(base, key, name, _)| (*base, *key, name.as_slice())),
         prepared
             .forced_symbols
             .iter()
@@ -58,6 +58,13 @@ pub fn record(
     )?;
     let view = bald_pe_incr_pseudo_state::View::parse(&bytes)?;
     if let Some(session) = &opts.replan {
+        bald_pe_incr_absolute::import_order::record(
+            session,
+            opts.incremental_generation,
+            objects,
+            candidates,
+            opts.gnu_ld,
+        );
         let _ = bald_pe_incr_absolute::record(
             session,
             opts.incremental_generation,

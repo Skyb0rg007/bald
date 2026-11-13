@@ -61,7 +61,9 @@ impl Aliases {
                         .then_some(o.symbol_name(s))
                 })
             })
-            .chain(mappings.iter().map(|&(_, to)| to))
+            .chain(mappings.iter().filter_map(|&(_, to)| {
+                cache.names.lookup(to).filter(|id| cache.active_alias_targets.contains(id)).map(|_| to)
+            }))
             .chain(objects.iter().flat_map(|o| o.directive_values(b"include")));
         for name in candidates {
             if name.starts_with(b"__imp_")

@@ -71,6 +71,7 @@ pub fn finish<'link>(
         module_definition,
         explicit_exports,
         auto_import_names,
+        auto_import_linear,
         runtime_relocator_known,
         auto_export_exclusions,
         subsystem: inferred_subsystem,
@@ -542,7 +543,13 @@ pub fn finish<'link>(
             let (paths, datas, delay_load) = (&paths, &datas, &pe_args.delay_load);
             let auto_import = opts.auto_import;
             scope.spawn(move || {
-                let _ = sender.send(bald_pe_incr_archive::record(paths, datas, delay_load, auto_import));
+                let _ = sender.send(bald_pe_incr_archive::record(
+                    paths,
+                    datas,
+                    delay_load,
+                    auto_import,
+                    auto_import_linear,
+                ));
             });
         }
         Ok(if let Some(path) = &pe_args.pdb {

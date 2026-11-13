@@ -18,15 +18,25 @@ pub struct Plan {
 // Keep absent-feature checks in the caller: entering the full repair routine
 // needlessly faults in its code and stack on ordinary warm links.
 #[inline(always)]
-pub fn prepare(state: &mut State<'_>, affected: impl Iterator<Item = u128>) -> Result<Plan, Decline> {
+pub fn prepare(
+    state: &mut State<'_>,
+    affected: impl Iterator<Item = u128>,
+    cache: bald_input_cache_state::CacheRead<'_>,
+    pending: &mut Option<bald_pe_incr_source_state::Pending>,
+) -> Result<Plan, Decline> {
     if state.pseudo.is_none() {
         return Ok(Plan::default());
     }
-    prepare_present(state, affected)
+    prepare_present(state, affected, cache, pending)
 }
 
 #[inline(never)]
-fn prepare_present(state: &mut State<'_>, affected: impl Iterator<Item = u128>) -> Result<Plan, Decline> {
+fn prepare_present(
+    state: &mut State<'_>,
+    affected: impl Iterator<Item = u128>,
+    cache: bald_input_cache_state::CacheRead<'_>,
+    pending: &mut Option<bald_pe_incr_source_state::Pending>,
+) -> Result<Plan, Decline> {
     let affected: BTreeSet<_> = affected.collect();
     if affected.is_empty() || state.pseudo.is_none() {
         return Ok(Plan::default());
@@ -46,15 +56,19 @@ fn prepare_present(state: &mut State<'_>, affected: impl Iterator<Item = u128>) 
             bases.extend(aliases.rows().filter(|a| a.import == key).map(|a| a.base));
         }
     }
+    let ordered_imports = bald_pe_incr_absolute::import_order::required(state, &bases, cache, pending)?;
     let used =
         |key| scopes.users(key).ok_or("unreadable auto-import reverse source scope").map(|users| !users.is_empty());
     let mut owned = BTreeMap::new();
-    let mut needed_imports = BTreeSet::new();
+    let mut needed_imports = ordered_imports;
     let mut plan = Plan::default();
     let mut values = BTreeMap::new();
     for base in bases {
         let alias = aliases.get(base).ok_or("an auto-import group has no canonical base proof")?;
         let real = !alias.owned && state.resolve_key(base).is_some();
+        if real && needed_imports.contains(&alias.import) && state.resolve_key(alias.import).is_none() {
+            plan.requests.push(base);
+        }
         let need = if real {
             false
         } else {

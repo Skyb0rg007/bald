@@ -20,6 +20,8 @@ pub struct LoadedInputs<'link> {
     pub module_definition: Option<ModuleDefinition>,
     pub explicit_exports: Vec<bald_pe_export_request::ExportRequest>,
     pub auto_import_names: Vec<Vec<u8>>,
+    /// Exact linear GNU scan positions can be reused for import side effects.
+    pub auto_import_linear: bool,
     /// LLD's symbol table knows the MinGW relocator, possibly only lazily.
     pub runtime_relocator_known: bool,
     pub auto_export_exclusions: rustc_hash::FxHashSet<Vec<u8>>,
