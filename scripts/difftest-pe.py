@@ -282,7 +282,9 @@ def normalized_text_addressed(path):
         line = SYMBOL_RE.sub("", line)
         line = ADDR_RE.sub(lambda m: sym(int(m.group(1), 16)), line)
         if line.strip():
-            out.append((addr, line.strip()))
+            # Objdump pads comments according to the raw operand width; after
+            # replacing a layout-dependent displacement that spacing is noise.
+            out.append((addr, " ".join(line.split())))
     return out
 
 
