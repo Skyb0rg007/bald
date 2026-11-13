@@ -54,7 +54,6 @@ pub fn fold_versions<'link>(
     inputs: SymverInputs<'_, 'link>,
     errors: &mut Vec<String>,
 ) -> dynamic_defaults::Pending {
-    let mut dynamic_defaults = dynamic_defaults::Pending::default();
     let SymverInputs {
         storage,
         lazy_definitions,
@@ -564,82 +563,131 @@ pub fn fold_versions<'link>(
             global.visibility = STV_HIDDEN;
         }
     }
-    if !lld_duplicates || !explicit_names.is_empty() {
-        for source in 0..globals.len() {
-            if globals[source].rank != RANK_UNDEF && !matches!(globals[source].def, Definition::Dynamic { .. }) {
-                continue;
+    let dynamic_defaults = if !lld_duplicates || !explicit_names.is_empty() {
+        fold_undefined_versions(
+            globals,
+            &mut aliases,
+            UndefinedVersionInputs {
+                files,
+                dsos,
+                shards,
+                name_hash_keys,
+                version_script,
+                lld_duplicates,
+                explicit_names: &explicit_names,
+                positional_history,
+            },
+        )
+    } else {
+        dynamic_defaults::Pending::default()
+    };
+    aliases.apply(globals, file_globals, tls_candidates, files);
+    dynamic_defaults
+}
+
+struct UndefinedVersionInputs<'a, 'link> {
+    files: &'a [FileRef<'link>],
+    dsos: &'a [bald_dynamic::SharedObject<'link>],
+    shards: &'a mut [Shard],
+    name_hash_keys: &'a NameHashKeys,
+    version_script: Option<&'a VersionScript>,
+    lld_duplicates: bool,
+    explicit_names: &'a FxHashSet<&'a [u8]>,
+    positional_history: &'a mut Vec<PositionalHistory>,
+}
+
+// Separate this walk from definition folding so its common skip loop
+// need not carry the much larger pass's live values.
+#[inline(never)]
+fn fold_undefined_versions<'link>(
+    globals: &mut [Global<'link>],
+    aliases: &mut Aliases,
+    inputs: UndefinedVersionInputs<'_, 'link>,
+) -> dynamic_defaults::Pending {
+    let UndefinedVersionInputs {
+        files,
+        dsos,
+        shards,
+        name_hash_keys,
+        version_script,
+        lld_duplicates,
+        explicit_names,
+        positional_history,
+    } = inputs;
+    let mut dynamic_defaults = dynamic_defaults::Pending::default();
+    for source in 0..globals.len() {
+        if globals[source].rank != RANK_UNDEF && !matches!(globals[source].def, Definition::Dynamic { .. }) {
+            continue;
+        }
+        let name = globals[source].name;
+        let Some(at) = bald_byte_search::find(b'@', name) else {
+            continue;
+        };
+        let base = &name[..at];
+        let Some(target) = lookup_gidx(shards, name_hash_keys, base) else {
+            continue;
+        };
+        let assigned =
+            explicit_names.contains(base) || matches!(globals[target.index()].def, Definition::LinkerDefined);
+        if !lld_duplicates
+            && !assigned
+            && version_script.is_some_and(|script| {
+                matches!(script.classify(base), Some(bald_version_script::ExportVersion::Node(_)))
+            })
+        {
+            continue;
+        }
+        // A regular plain definition can override a DSO's default; the
+        // provider check below keeps non-default requests independent.
+        // An unresolved plain spelling has not chosen a version. Folding
+        // it here would let another library's default answer name@VER.
+        if !assigned
+            && !matches!(
+                globals[target.index()].def,
+                Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
+            )
+        {
+            if !lld_duplicates {
+                // Keep the spellings independent until their actual DSO
+                // providers have been selected by undefined classification.
+                dynamic_defaults.0.push((GlobalId::from_usize_unchecked(source), target));
             }
-            let name = globals[source].name;
-            let Some(at) = bald_byte_search::find(b'@', name) else {
-                continue;
-            };
-            let base = &name[..at];
-            let Some(target) = lookup_gidx(shards, name_hash_keys, base) else {
-                continue;
-            };
-            let assigned =
-                explicit_names.contains(base) || matches!(globals[target.index()].def, Definition::LinkerDefined);
-            if !lld_duplicates
-                && !assigned
-                && version_script.is_some_and(|script| {
-                    matches!(script.classify(base), Some(bald_version_script::ExportVersion::Node(_)))
-                })
-            {
-                continue;
-            }
-            // A regular plain definition can override a DSO's default; the
-            // provider check below keeps non-default requests independent.
-            // An unresolved plain spelling has not chosen a version. Folding
-            // it here would let another library's default answer name@VER.
-            if !assigned
-                && !matches!(
-                    globals[target.index()].def,
-                    Definition::Section(_) | Definition::Common { .. } | Definition::Absolute { .. }
+            continue;
+        }
+        if !assigned && (lld_duplicates || matches!(globals[target.index()].visibility, 1 | 2)) {
+            continue;
+        }
+        // Only the first provider matters, and only its default version
+        // redirects through the regular plain-name definition.
+        let default = dsos
+            .iter()
+            .find_map(|dso| {
+                let versioned = dso.definition(name)?;
+                Some(
+                    dso.definition(base)
+                        .is_some_and(|plain| plain.version == versioned.version && plain.value == versioned.value),
                 )
-            {
-                if !lld_duplicates {
-                    // Keep the spellings independent until their actual DSO
-                    // providers have been selected by undefined classification.
-                    dynamic_defaults.0.push((GlobalId::from_usize_unchecked(source), target));
+            })
+            .unwrap_or(false);
+        if default || explicit_names.contains(base) || lld_duplicates && assigned {
+            let source = GlobalId::from_usize_unchecked(source);
+            if let Some(reference) = globals[source.index()].strong_ref {
+                if !lld_duplicates && let StrongReference::File(file) = reference {
+                    // Keep the original versioned demand before a later
+                    // regular winner redirects its relocations to plain.
+                    positional_history.push(PositionalHistory::Demand { global: source, file });
                 }
-                continue;
-            }
-            if !assigned && (lld_duplicates || matches!(globals[target.index()].visibility, 1 | 2)) {
-                continue;
-            }
-            // Only the first provider matters, and only its default version
-            // redirects through the regular plain-name definition.
-            let default = dsos
-                .iter()
-                .find_map(|dso| {
-                    let versioned = dso.definition(name)?;
-                    Some(
-                        dso.definition(base)
-                            .is_some_and(|plain| plain.version == versioned.version && plain.value == versioned.value),
-                    )
-                })
-                .unwrap_or(false);
-            if default || explicit_names.contains(base) || lld_duplicates && assigned {
-                let source = GlobalId::from_usize_unchecked(source);
-                if let Some(reference) = globals[source.index()].strong_ref {
-                    if !lld_duplicates && let StrongReference::File(file) = reference {
-                        // Keep the original versioned demand before a later
-                        // regular winner redirects its relocations to plain.
-                        positional_history.push(PositionalHistory::Demand { global: source, file });
-                    }
-                    globals[target.index()].strong_ref = Some(reference);
-                    if let Definition::Dynamic { weak, .. } = &mut globals[target.index()].def {
-                        *weak = false;
-                    }
+                globals[target.index()].strong_ref = Some(reference);
+                if let Definition::Dynamic { weak, .. } = &mut globals[target.index()].def {
+                    *weak = false;
                 }
-                globals[source.index()].strong_ref = None;
-                aliases.insert(source, target, globals, files);
-                globals[source.index()].version_alias = true;
-                intern_alias(shards, name_hash_keys, name, target);
             }
+            globals[source.index()].strong_ref = None;
+            aliases.insert(source, target, globals, files);
+            globals[source.index()].version_alias = true;
+            intern_alias(shards, name_hash_keys, name, target);
         }
     }
-    aliases.apply(globals, file_globals, tls_candidates, files);
     dynamic_defaults
 }
 
