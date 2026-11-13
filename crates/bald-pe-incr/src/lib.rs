@@ -331,6 +331,7 @@ fn once<D: AsRef<[u8]>>(
     let headers = tls_headers.as_ref().unwrap_or(headers);
     bald_pe_incr_symtab::refresh_bounds(&mut state);
     let tables = Tables {
+        cache: source.cache,
         weak,
         invariants: binding_plan.invariants,
         selection_proven,
@@ -354,7 +355,8 @@ fn once<D: AsRef<[u8]>>(
 /// What `finish` needs besides the state and objects: the image's headers,
 /// its chunk hashes (`image::chunk_hashes`), and the names the patch
 /// retires.
-struct Tables<'a> {
+struct Tables<'a, 'cache> {
+    cache: bald_input_cache_state::CacheRead<'cache>,
     weak: Option<Box<weak::Prepared>>,
     invariants: Vec<u64>,
     selection_proven: bool,
@@ -368,7 +370,7 @@ struct Tables<'a> {
 fn finish(
     mut state: State,
     objects: Vec<(usize, bald_coff::CoffObject<'_>)>,
-    mut tables: Tables<'_>,
+    mut tables: Tables<'_, '_>,
     mut image: image::Image<'_>,
     append_import_dlls: bool,
     pdb: Option<bald_pe_incr_pdb::PdbInput<'_>>,
@@ -468,6 +470,8 @@ fn finish(
     let auto_lifecycle = bald_pe_incr_pseudo_live::lifecycle::prepare(
         &mut state,
         auto_scope_changes.into_iter().chain(auto_definitions.keys()),
+        tables.cache,
+        &mut tables.absolute.pending,
     )?;
     bald_pe_incr_directories::retire::imports(&mut state, tables.headers, &mut image, &auto_lifecycle.retired_slots)?;
     tables.retired.extend(auto_lifecycle.retired_slots.iter().map(|&(key, _)| key));

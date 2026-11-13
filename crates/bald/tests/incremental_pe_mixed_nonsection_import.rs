@@ -141,6 +141,32 @@ fn mixed_nonsection_providers_coalesce_select_retire_and_restore_imports() {
                             let state = State::decode(&bytes).unwrap();
                             let fresh_bytes = std::fs::read(t.path("fresh.cache.pe-incr")).unwrap();
                             let fresh_state = State::decode(&fresh_bytes).unwrap();
+                            let import = format!("__imp_{base}");
+                            assert_eq!(
+                                state.resolve(import.as_bytes()).is_some(),
+                                fresh_state.resolve(import.as_bytes()).is_some(),
+                                "{target} generation={generation} derived={derived} absolute_first={absolute_first}: IAT binding membership"
+                            );
+                            let imports = |prefix: &str| {
+                                let output = Command::new("llvm-readobj")
+                                    .arg("--coff-imports")
+                                    .arg(t.path(&format!("{prefix}.exe")))
+                                    .output()
+                                    .unwrap();
+                                assert!(output.status.success());
+                                String::from_utf8(output.stdout)
+                                    .unwrap()
+                                    .lines()
+                                    .map(str::trim)
+                                    .filter(|line| line.starts_with("Name:") || line.starts_with("Symbol:"))
+                                    .map(str::to_owned)
+                                    .collect::<Vec<_>>()
+                            };
+                            assert_eq!(
+                                imports("warm"),
+                                imports("fresh"),
+                                "{target} generation={generation} derived={derived} absolute_first={absolute_first}: loader import membership"
+                            );
                             let size = one.into_iter().chain(two).max();
                             let view = View::parse(state.pseudo.as_deref().unwrap()).unwrap();
                             assert_eq!(view.table.used, u32::from(size.is_none() && absolute.is_none()));
@@ -326,4 +352,150 @@ fn pdb_publics(pdb: &std::path::Path, image: &std::path::Path) -> std::collectio
         assert!(result.insert(name, (u64::from(base) + u64::from(word32(record, 8)), word32(record, 4))).is_none());
     }
     result
+}
+
+#[test]
+fn late_common_provider_preserves_warm_cold_import_consistency() {
+    late_real_provider_import_consistency(true);
+}
+
+#[test]
+fn late_section_provider_preserves_warm_cold_import_consistency() {
+    late_real_provider_import_consistency(false);
+}
+
+fn late_real_provider_import_consistency(common: bool) {
+    if !tools() || !has("llvm-dlltool") || !has("llvm-pdbutil") {
+        return;
+    }
+    for (target, machine, dll_machine, base, pointer, width) in [
+        ("x86_64-w64-windows-gnu", "x64", "i386:x86-64", "values", ".quad", 8usize),
+        ("i686-w64-windows-gnu", "x86", "i386", "_values", ".long", 4),
+        ("aarch64-pc-windows-msvc", "arm64", "arm64", "values", ".quad", 8),
+    ] {
+        let t = P::new();
+        std::fs::write(t.path("provider.def"), "LIBRARY provider.dll\nEXPORTS\nvalues DATA\n").unwrap();
+        run(Command::new("llvm-dlltool")
+            .args(["-m", dll_machine, "-d"])
+            .arg(t.path("provider.def"))
+            .arg("-l")
+            .arg(t.path("provider.lib")));
+        let compile = |name: &str, source: String| {
+            std::fs::write(t.path(&format!("{name}.s")), source).unwrap();
+            run(Command::new("clang")
+                .args(["-target", target, "-c"])
+                .arg(t.path(&format!("{name}.s")))
+                .arg("-o")
+                .arg(t.path(&format!("{name}.obj"))));
+        };
+        let runtime = if machine == "x86" { "__pei386_runtime_relocator" } else { "_pei386_runtime_relocator" };
+        compile(
+            "consumer",
+            format!(
+                ".text\n.globl entry,{runtime}\nentry:\n{runtime}: ret\n.data\n.globl pointer\npointer: {pointer} {base}+12\n.zero 65536\n"
+            ),
+        );
+        let link = |fresh: bool| {
+            let prefix = if fresh { "fresh" } else { "warm" };
+            if fresh {
+                let _ = std::fs::remove_file(t.path("fresh.cache"));
+                let _ = std::fs::remove_file(t.path("fresh.cache.pe-incr"));
+            }
+            let output = Command::new(bald_executable())
+                .args([
+                    "--no-fork",
+                    "--threads=1",
+                    "--stats",
+                    "--enable-auto-import",
+                    "/incremental",
+                    "/nodefaultlib",
+                    "/entry:entry",
+                    "/subsystem:console",
+                    "/opt:noref",
+                    "/safeseh:no",
+                    "/debug:full",
+                ])
+                .arg(format!("/machine:{machine}"))
+                .arg(format!("/out:{}", t.path(&format!("{prefix}.exe")).display()))
+                .arg(format!("/pdb:{}", t.path(&format!("{prefix}.pdb")).display()))
+                .arg(t.path("consumer.obj"))
+                .arg(t.path("provider.lib"))
+                // This real provider arrives after the import archive.
+                .arg(t.path("late.obj"))
+                .env("BALD_CACHE", t.path(&format!("{prefix}.cache")))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{target} common={common}: {}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8(output.stderr).unwrap()
+        };
+        let imports = |prefix: &str| {
+            let output = Command::new("llvm-readobj")
+                .arg("--coff-imports")
+                .arg(t.path(&format!("{prefix}.exe")))
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .map(str::trim)
+                .filter(|line| line.starts_with("Name:") || line.starts_with("Symbol:"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        for generation in 0..2 {
+            let binding = if generation == 0 {
+                String::new()
+            } else if common {
+                format!(".comm {base},64,2\n")
+            } else {
+                format!(".globl {base}\n{base}: {pointer} 0\n")
+            };
+            compile("late", format!(".data\n.long {generation}\n{binding}"));
+            let log = link(false);
+            assert!(generation == 0 || log.contains("patch-link:"), "{target} common={common}: {log}");
+            link(true);
+            let warm = std::fs::read(t.path("warm.cache.pe-incr")).unwrap();
+            let fresh = std::fs::read(t.path("fresh.cache.pe-incr")).unwrap();
+            let warm = State::decode(&warm).unwrap();
+            let fresh = State::decode(&fresh).unwrap();
+            let import = format!("__imp_{base}");
+            assert_eq!(
+                warm.resolve(import.as_bytes()).is_some(),
+                fresh.resolve(import.as_bytes()).is_some(),
+                "{target} common={common} generation={generation}: IAT membership"
+            );
+            assert_eq!(
+                imports("warm"),
+                imports("fresh"),
+                "{target} common={common} generation={generation}: loader import membership"
+            );
+            let publics = pdb_publics(&t.path("warm.pdb"), &t.path("warm.exe"));
+            let expected = pdb_publics(&t.path("fresh.pdb"), &t.path("fresh.exe"));
+            assert_eq!(
+                publics.keys().collect::<Vec<_>>(),
+                expected.keys().collect::<Vec<_>>(),
+                "{target} common={common} generation={generation}: PDB public membership"
+            );
+            for (prefix, state, symbols) in [("warm", &warm, &publics), ("fresh", &fresh, &expected)] {
+                for (name, (rva, flags)) in symbols {
+                    if let Some(Resolved::Defined { rva: binding, .. } | Resolved::Address(binding)) =
+                        state.resolve(name.as_bytes())
+                    {
+                        assert_eq!(*rva, binding, "{target} {prefix}: stale public {name}");
+                    }
+                    assert_eq!(*flags, expected[name].1, "{target} {prefix}: public flags {name}");
+                }
+                let value = match state.resolve(base.as_bytes()).unwrap() {
+                    Resolved::Defined { rva, .. } | Resolved::Address(rva) => state.image_base + rva + 12,
+                    other => panic!("{target}: unexpected provider {other:?}"),
+                };
+                let Some(Resolved::Defined { rva, .. }) = state.resolve(b"pointer") else { panic!("missing pointer") };
+                assert_eq!(read_at_rva(&t.path(&format!("{prefix}.exe")), rva, width), &value.to_le_bytes()[..width]);
+            }
+            let before = std::fs::read(t.path("warm.exe")).unwrap();
+            assert!(link(false).contains("null-link:"));
+            assert_eq!(std::fs::read(t.path("warm.exe")).unwrap(), before);
+        }
+    }
 }

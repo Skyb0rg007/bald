@@ -14,6 +14,15 @@ impl Pending {
     pub fn session(&self) -> Arc<Session> {
         self.session.clone()
     }
+    /// Read the current transaction's exact facts before their publication.
+    pub fn retained(&self, key: [u8; 16]) -> Option<Arc<[u8]>> {
+        self.rows
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == key)
+            .map(|(_, bytes)| Arc::from(bytes.as_slice()))
+            .or_else(|| self.session.retained(key))
+    }
     pub fn push(&mut self, row: ([u8; 16], Vec<u8>)) {
         self.rows.push(row);
     }

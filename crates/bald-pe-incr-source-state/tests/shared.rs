@@ -17,7 +17,10 @@ fn independent_binding_components_publish_all_their_nodes_in_one_session() {
     absolute.record([1; 16], b"absolute owner nodes");
     let weak = Pending::ensure(cache, &mut pending).unwrap();
     weak.record([2; 16], b"weak election nodes");
+    pending.as_mut().unwrap().push(([3; 16], b"superseded owner index".to_vec()));
     pending.as_mut().unwrap().push(([3; 16], b"committed owner index".to_vec()));
+    assert_eq!(pending.as_ref().unwrap().retained([3; 16]).unwrap().as_ref(), b"committed owner index");
+    assert!(pending.as_ref().unwrap().retained([4; 16]).is_none());
     pending.unwrap().record();
     let reopened = Session::open_proven(cache, "pe").unwrap();
     assert_eq!(reopened.retained([1; 16]).unwrap().as_ref(), b"absolute owner nodes");

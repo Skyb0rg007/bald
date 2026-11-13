@@ -61,7 +61,7 @@ fn wrapped_weak_symbols_preserve_trailing_payload_and_absolute_fallback() {
 }
 
 #[test]
-fn gnu_defsym_redirects_weak_names_without_changing_strong_or_lld_policy() {
+fn gnu_defsym_redirects_undefined_names_and_preserves_defined_records_and_lld_policy() {
     let aliases = [("t".into(), "target_function".into())];
     let gnu = Renames::new(&[], false, false, &aliases);
     let lld = Renames::new(&[], false, true, &aliases);
@@ -74,8 +74,26 @@ fn gnu_defsym_redirects_weak_names_without_changing_strong_or_lld_policy() {
         assert!(lld.rewrite(&bytes).is_none());
     }
     let mut strong = absolute_object(0x8664, &[("t".into(), 0)]).unwrap();
-    strong[32..34].fill(0);
     assert!(gnu.rewrite(&strong).is_none());
+    strong[32..34].fill(0);
+    let rewritten = gnu.rewrite(&strong).unwrap();
+    let object = CoffObject::parse("strong-alias.obj", &rewritten).unwrap();
+    assert_eq!(object.symbol_name(&object.symbols[0]), b"target_function");
+    assert!(lld.rewrite(&strong).is_none());
+}
+
+#[test]
+fn command_aliases_compose_after_wrapping_and_keep_immediate_expression_roots() {
+    let aliases = [("t".into(), "t2".into()), ("t2".into(), "t3".into())];
+    let rewrites = Renames::new(&["t".into()], false, false, &aliases);
+    let mut bytes = absolute_object(0x8664, &[("__real_t".into(), 0)]).unwrap();
+    bytes[32..34].fill(0);
+    let rewritten = rewrites.rewrite(&bytes).unwrap();
+    let object = CoffObject::parse("wrapped-alias.obj", &rewritten).unwrap();
+    assert_eq!(object.symbol_name(&object.symbols[0]), b"t3");
+    let mut directives = Vec::new();
+    bald_pe_command_symbols::append_alias_directives(&mut directives, &aliases, true);
+    assert_eq!(directives, ["/alternatename:t=t2", "/include:t2", "/alternatename:t2=t3", "/include:t3"]);
 }
 
 // A BigObj with a normal section, a defined f, and an undefined f. Both

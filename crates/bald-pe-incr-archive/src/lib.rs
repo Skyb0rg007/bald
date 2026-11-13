@@ -136,6 +136,7 @@ pub fn record(
     datas: &[&[u8]],
     delay_load: &[String],
     auto_import: bool,
+    linear: bool,
 ) -> bald_pe_write_plan::ArchiveRecord {
     use rayon::prelude::*;
     let parsed: Vec<(String, Option<bald_coff_archive::Archive<'_>>)> = paths
@@ -153,6 +154,29 @@ pub fn record(
         .unzip();
     let archives: Vec<_> = parsed.into_iter().filter_map(|(path, archive)| Some((path, archive?))).collect();
     let (importable, auto_imports) = import_candidates(&archives, delay_load, auto_import);
+    let ranks = (!auto_imports.is_empty() && linear).then(|| {
+        let mut ranks = rustc_hash::FxHashMap::default();
+        for (rank, path) in paths.iter().enumerate() {
+            if let (Some(path), Ok(rank)) = (path.to_str(), u32::try_from(rank)) {
+                // Repeated archive occurrences need their individual scan events.
+                ranks.entry(path).and_modify(|old| *old = u32::MAX).or_insert(rank);
+            }
+        }
+        ranks
+    });
+    let auto_imports = auto_imports
+        .into_iter()
+        .map(|(base, key, name)| {
+            let rank = (|| {
+                let ranks = ranks.as_ref()?;
+                let at = importable.names.binary_search_by_key(&key, |entry| entry.0).ok()?;
+                let spec = importable.specs.get((importable.names[at].1 >> 1) as usize)?;
+                ranks.get(spec.library.as_str()).copied()
+            })()
+            .unwrap_or(u32::MAX);
+            (base, key, name, rank)
+        })
+        .collect();
     bald_pe_write_plan::ArchiveRecord {
         auto_imports,
         digests,

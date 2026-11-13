@@ -45,8 +45,10 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         rewrite_member,
         missing_definers,
         pending_export_mangles,
+        active_alias_targets,
         ..
     } = cache;
+    active_alias_targets.clear();
     let mut imports = eager_imports.clone();
     // The public and `__imp_` name IDs of each selected import.
     let mut import_ids: Vec<(usize, usize)> = imports
@@ -512,13 +514,12 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         for &(from, to) in &alternate_names {
             let from = names.intern(from);
             let to = names.intern(to);
-            if live_state.referenced_undefined(from)
-                && !archive_claims.contains(&from)
-                && !coff_weak.contains(&from)
-                && !live_state.is_defined(to)
-                && !archive_claims.contains(&to)
-                && alternate_roots.insert(to)
-            {
+            let requested =
+                live_state.referenced_undefined(from) && !archive_claims.contains(&from) && !coff_weak.contains(&from);
+            if requested {
+                active_alias_targets.insert(to);
+            }
+            if requested && !live_state.is_defined(to) && !archive_claims.contains(&to) && alternate_roots.insert(to) {
                 if let Some(g) = &gnu {
                     g.reference_at(to, g.reference(from));
                 }

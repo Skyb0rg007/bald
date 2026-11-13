@@ -189,7 +189,7 @@ pub struct Importable {
 #[derive(Default)]
 pub struct ArchiveRecord {
     /// Proven bare data names and their canonical IAT providers, auto-import links only.
-    pub auto_imports: Vec<(u128, u128, Vec<u8>)>,
+    pub auto_imports: Vec<(u128, u128, Vec<u8>, u32)>,
     pub digests: Vec<(String, [u8; 16])>,
     pub indexes: Vec<ArchiveIndex>,
     pub importable: Importable,

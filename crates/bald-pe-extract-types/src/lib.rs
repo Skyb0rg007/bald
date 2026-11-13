@@ -143,6 +143,8 @@ pub struct ExtractionCache<'a> {
     pub missing_definers: rustc_hash::FxHashSet<usize>,
     /// A later library can introduce a decorated spelling not yet indexed.
     pub pending_export_mangles: bool,
+    /// Optional directive targets demanded by the current extraction frontier.
+    pub active_alias_targets: rustc_hash::FxHashSet<usize>,
     pub completed: Option<CompletedExtraction<'a>>,
     /// `--wrap`: each archive member's bytes with its references renamed,
     /// or `None` to keep them.
