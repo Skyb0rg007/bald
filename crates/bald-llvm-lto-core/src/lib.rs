@@ -68,6 +68,11 @@ impl Lib {
     }
     pub fn open(path: &Path) -> Result<Self> {
         bald_lto_built::require_lto()?;
+        Self::open_for_metadata(path)
+    }
+    /// Read the GNU plugin's matching runtime without requiring an embedded
+    /// code-generation helper. The plugin host owns its LTO capability check.
+    pub fn open_for_metadata(path: &Path) -> Result<Self> {
         let _operation = runtime::operation()?;
         let handle = DynamicLibrary::open(path)?;
         Ok(Self {

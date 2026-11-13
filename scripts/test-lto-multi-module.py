@@ -81,6 +81,7 @@ class MultipleModules(unittest.TestCase):
         sources = {
             'first': 'extern int second(void); int first(void){return second()+1;} '
                      '__attribute__((noinline)) int preserved(void){return 34;} '
+                     'int unneeded_by_dependency(void){return 99;} '
                      '__attribute__((weak,noinline)) int choice(void){return 7;} int shared_common;',
             'second': '#pragma comment(lib, "extra")\n'
                       'extern int dep(void); int second(void){return dep()+1;}',
@@ -149,19 +150,27 @@ class MultipleModules(unittest.TestCase):
         for inputs in [['first.bc', 'second.bc'], ['all.bc'], ['all.a']]:
             for linker in [BINARY, self.alias, REF]:
                 with self.subTest(dynamic_inputs=inputs, linker=str(linker)):
-                    # GNU exports definitions required by indirect DSOs. LLD
-                    # needs an explicit export root for that policy control.
-                    export = [] if linker == BINARY else ['--export-dynamic-symbol=preserved']
+                    # GNU's LLVMgold plugin and LLD can omit an unannotated
+                    # callback used only by an indirect DSO. Export it explicitly
+                    # so this case checks dependency replay and execution.
+                    export = ['--export-dynamic-symbol=preserved']
                     out = self.link(linker, ['start.o', *inputs], ['-pie', '-L' + str(dso), '-L.',
                         '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', str(dso),
                         '-rpath-link', str(dso), *export])
-                    self.assertIn('preserved', self.tool(['llvm-nm', '-D', out]).stdout)
+                    symbols = self.tool(['llvm-nm', '-D', out]).stdout
+                    self.assertIn('preserved', symbols)
+                    self.assertNotIn('unneeded_by_dependency', symbols)
                     self.assertEqual(subprocess.run([out], timeout=10).returncode, 42)
-        reference = self.link(REF, ['start.o', 'all.bc'], ['-pie', '-L' + str(dso),
-            '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', str(dso), '-rpath-link', str(dso)])
-        split = subprocess.run([reference], capture_output=True, text=True, timeout=10)
-        self.assertEqual(split.returncode, 127)
-        self.assertIn('undefined symbol: preserved', split.stderr)
+        # Linking succeeds without an explicit export, as with GNU LLVMgold
+        # and LLD, but codegen has dropped the callback the loader still needs.
+        for linker in [BINARY, self.alias, REF]:
+            with self.subTest(implicit_callback=str(linker)):
+                image = self.link(linker, ['start.o', 'all.bc'], ['-pie', '-L' + str(dso),
+                    '--dynamic-linker=/lib64/ld-linux-x86-64.so.2', '-rpath', str(dso), '-rpath-link', str(dso)])
+                self.assertNotIn('preserved', self.tool(['llvm-nm', '-D', image]).stdout)
+                split = subprocess.run([image], capture_output=True, text=True, timeout=10)
+                self.assertEqual(split.returncode, 127)
+                self.assertIn('undefined symbol: preserved', split.stderr)
 
     def test_corrupt_serialized_tables_reconstruct_valid_ir(self):
         (self.root / 'second.c').write_text('#pragma comment(lib, "extra")\n'

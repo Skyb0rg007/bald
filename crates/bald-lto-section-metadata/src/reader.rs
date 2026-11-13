@@ -23,7 +23,7 @@ impl Reader {
             .map(|s| directory.join(s))
             .find(|p| p.is_file())
             .context("LLVMgold needs its matching libLTO for section metadata")?;
-        let runtime = Lib::open(&library)?;
+        let runtime = Lib::open_for_metadata(&library)?;
         let path = Options { build_missing: true, ..Default::default() }.tables_helper(&library, runtime.runtime())?;
         let helper = DynamicLibrary::open(&path)?;
         runtime.runtime().check_helper(&helper)?;
