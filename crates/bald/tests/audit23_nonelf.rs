@@ -147,6 +147,7 @@ fn strong_override_of_a_reexported_weak_definition_is_announced() {
                   extern \"C\" void *malloc(size_t);\nextern \"C\" void free(void *);\n\
                   void *operator new(size_t n) { return malloc(n); }\n\
                   void operator delete(void *p) noexcept { free(p); }\n\
+                  void operator delete(void *p, size_t) noexcept { free(p); }\n\
                   int main() { int *volatile p = new int(3); int r = *p; delete p; return r - 3; }\n";
     let mut failures = Vec::new();
     for arch in ["arm64", "x86_64"] {
