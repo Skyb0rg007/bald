@@ -70,7 +70,7 @@ fn fresh_link_observations_do_not_persist_symbol_edits_in_shared_sections() {
     }
 }
 #[test]
-fn retained_dso_position_cannot_be_revived_by_a_later_regular_provider() {
+fn retained_dso_definitions_are_visible_independently_of_input_position() {
     for body in [false, true] {
         for name in [b"input".as_slice(), b"\xffinput"] {
             let sections = sections(name, body);
@@ -84,9 +84,10 @@ fn retained_dso_position_cannot_be_revived_by_a_later_regular_provider() {
                 for position in [0, 1, 2] {
                     let retained = vec![(name.to_vec(), position)];
                     let completed = bald_script_early::with_dso_definitions(Some(&facts), &retained);
-                    let visible = regular_before || position < 1;
-                    assert_eq!(completed.is_some(), !regular_before && position < 1);
-                    assert_eq!(fails(&sections, completed.unwrap_or_else(|| facts.clone())), !visible);
+                    // GNU sees a retained DSO definition even when the DSO
+                    // appears after the script; regular inputs stay ordered.
+                    assert_eq!(completed.is_some(), !regular_before);
+                    assert!(!fails(&sections, completed.unwrap_or_else(|| facts.clone())));
                 }
                 // Reusing the parsed script after discarding/restoring a DSO
                 // cannot alter the original per-link observations.

@@ -80,6 +80,18 @@ pub fn write_named(
         second.extend_from_slice(name);
         second.push(0);
     }
+    // COFF counts linker-member padding as payload, rather than ar's external
+    // newline padding. Match the canonical container policy, independently of
+    // the production writer's direct-to-output implementation.
+    if first.len() & 1 != 0 {
+        first.push(0);
+    }
+    if second.len() & 1 != 0 {
+        second.push(0);
+    }
+    if long_names.len() & 1 != 0 {
+        long_names.push(b'\n');
+    }
     let mut out = Vec::with_capacity(cursor);
     out.extend_from_slice(b"!<arch>\n");
     push_member(&mut out, "/", &first, false)?;
