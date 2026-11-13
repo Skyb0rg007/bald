@@ -236,16 +236,18 @@ fn plan(
         .then(|| section_rank(output))
     };
     let retention = lld.then(bald_script_empty_policy::Retention::default);
-    // An inputless description with assignments can survive without being
-    // eligible as a rank-proximity anchor. It still ends the orphan gap.
+    // Retained descriptions can remember absent synthetic inputs or selectors.
+    // Ordinary symbol/byte-only descriptions never hosted an input.
     let live_description = |entry: Entry| {
         anchor_rank(entry).is_some()
             || lld
                 && matches!(entry, Entry::Command(ci) if !sc.dropped(ci)
                 && sc.commands()[ci].output().is_some_and(|output| {
                     let retention = retention.as_ref().unwrap();
-                    retention.has_statements(output) || retention.keeps(sc, ci)
-                        || by_command[ci].is_some_and(|oi| outsecs[oi].inputs.any())
+                    (retention.has_statements(output) || retention.keeps(sc, ci)
+                        || by_command[ci].is_some_and(|oi| outsecs[oi].inputs.any()))
+                        && (output.body.iter().any(|item| matches!(item, SecCommand::Input(_)))
+                            || bald_layout_insert_contract::lld_synthetic(arch, output.name.as_bytes()))
                 }))
     };
     // LLD leaves the initial image-start assignment ahead of every orphan.
