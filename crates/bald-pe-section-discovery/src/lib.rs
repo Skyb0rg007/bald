@@ -222,15 +222,21 @@ pub fn discover<'a>(
                     contributions.push((input, idx, key));
                 }
             }
-            let delay: Vec<_> = if delay_descriptor {
-                o.symbols
-                    .iter()
-                    .filter(|symbol| symbol.section_number > 0)
-                    .filter_map(|symbol| o.symbol_name(symbol).strip_prefix(b"__DELAY_IMPORT_DESCRIPTOR_"))
-                    .flat_map(|stem| {
-                        [[b"__tailMerge_".as_slice(), stem].concat(), [b"__".as_slice(), stem, b"_iname"].concat()]
-                    })
-                    .collect()
+            let delay = if delay_descriptor {
+                let mut families = Vec::new();
+                let mut descriptor = false;
+                for symbol in o.symbols.iter().filter(|symbol| symbol.section_number > 0) {
+                    let name = o.symbol_name(symbol);
+                    if let Some(stem) = name.strip_prefix(b"__DELAY_IMPORT_DESCRIPTOR_") {
+                        descriptor = true;
+                        families.push([b"__".as_slice(), stem, b"_iname"].concat());
+                    } else if name.starts_with(b"__tailMerge_") || name.starts_with(b"___tailMerge_") {
+                        // i386's leading-underscore option decorates this
+                        // private thunk too. Retain its actual defined name.
+                        families.push(name.to_vec());
+                    }
+                }
+                if descriptor { families } else { Vec::new() }
             } else {
                 Vec::new()
             };
