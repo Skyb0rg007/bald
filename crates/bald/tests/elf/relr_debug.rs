@@ -169,8 +169,9 @@ fn relr_marker_follows_needed_libc() {
     }
 }
 
-/// Packed pointers at odd addresses: `.relr.dyn` can only describe
-/// word-aligned places, so these must stay R_X86_64_RELATIVE in `.rela.dyn`.
+/// Packed pointers at odd addresses cannot be RELR address entries. The even
+/// sub-word site is representable directly, although not in the same bitmap
+/// run as the word-aligned sites.
 const MISALIGNED_PROG: &str = r#"
 #include <stdio.h>
 __attribute__((visibility("hidden"))) char arr[4096];
@@ -206,8 +207,20 @@ fn relr_keeps_misaligned_relative_sites_in_rela_dyn() {
     let relr = ["-Wl,-z,pack-relative-relocs"];
     let check = |image: &Path| {
         let relocations = readelf_stdout(&["-r", "-W"], image);
-        let unpacked = relocations.lines().filter(|line| line.contains("R_X86_64_RELATIVE")).count();
-        assert_eq!(unpacked, 3, "{}:\n{relocations}", image.display());
+        let mut unpacked: Vec<_> = relocations
+            .lines()
+            .filter(|line| line.contains("R_X86_64_RELATIVE"))
+            .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
+            .collect();
+        unpacked.sort_unstable();
+        let un = sym_addr(image, "un");
+        let al = sym_addr(image, "al");
+        assert_eq!(un % 8, 0, "fixture must align the packed array's base");
+        assert_eq!(unpacked, [un + 1, un + 19], "{}:\n{relocations}", image.display());
+        let packed = relr_places(image);
+        let packed_un: Vec<_> = packed.iter().copied().filter(|&site| un <= site && site < un + 27).collect();
+        assert_eq!(packed_un, [un + 10]);
+        assert!([al, al + 8, al + 16].iter().all(|site| packed.contains(site)));
         assert!(readelf_dynamic(image).contains("(RELR)"));
     };
 

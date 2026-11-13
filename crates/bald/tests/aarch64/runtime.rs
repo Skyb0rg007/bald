@@ -53,9 +53,9 @@ int main(int argc, char **argv) {
     run_glibc(gcc, qemu, &dyn_exe, true, want);
 }
 
-/// `.relr.dyn` describes word-aligned places only: packed pointers at odd
-/// addresses must stay R_AARCH64_RELATIVE records or the loader relocates
-/// the wrong bytes.
+/// Odd-addressed packed pointers must remain R_AARCH64_RELATIVE records.
+/// An even sub-word address is a valid direct RELR entry, separate from the
+/// bitmap runs of word-aligned sites; execute both forms under QEMU.
 #[test]
 fn relr_keeps_misaligned_relative_sites_in_rela_dyn() {
     let Some(t) = Cross::glibc(
@@ -85,7 +85,22 @@ int main(void) {
     );
     t.cc(&["-O1", "-fPIE", "-pie", "-Wl,-z,pack-relative-relocs", "m.c", "-o", "m"]);
     let relocations = t.dynamic_relocations("m", "R_AARCH64_RELATIVE");
-    assert_eq!(relocations.len(), 3, "{relocations:?}");
+    assert_eq!(relocations.len(), 2, "{relocations:?}");
+    let un = t.symbol("m", "un").unwrap();
+    let al = t.symbol("m", "al").unwrap();
+    assert_eq!(un % 8, 0, "fixture must align the packed array's base");
+    let listing = t.readelf(&["-r"], "m");
+    let mut unpacked: Vec<_> = listing
+        .lines()
+        .filter(|line| line.contains("R_AARCH64_RELATIVE"))
+        .map(|line| u64::from_str_radix(line.split_whitespace().next().unwrap(), 16).unwrap())
+        .collect();
+    unpacked.sort_unstable();
+    assert_eq!(unpacked, [un + 1, un + 19], "{listing}");
+    let packed = bald_test_support_elf::elf_debug::relr_places(&t.path("m"));
+    let packed_un: Vec<_> = packed.iter().copied().filter(|&site| un <= site && site < un + 27).collect();
+    assert_eq!(packed_un, [un + 10]);
+    assert!([al, al + 8, al + 16].iter().all(|site| packed.contains(site)));
     assert!(t.dynamic_tag("m", "RELR").is_some());
     t.expect("m", "0 0\n1 1\n2 2\n");
 }
