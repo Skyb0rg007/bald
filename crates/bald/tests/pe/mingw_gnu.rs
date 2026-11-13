@@ -1,6 +1,7 @@
 //! MinGW (GNU ld-style) links driven by gcc, checked against GNU ld.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::gcc_bald_command as gcc_bald;
 use bald_test_support_pe::pe::{P, assert_ok, bald_as_lld_link, has, pe_command, run, stderr};
 use std::process::Command;
@@ -98,7 +99,7 @@ fn dlltool_delay_import_libraries_keep_their_tables_in_order() {
 
 /// windres objects each carry a whole `.rsrc` directory. Several merge
 /// into one tree, as GNU ld and lld's MinGW mode merge them, instead of
-/// the first directory hiding the rest; a resource defined twice is
+/// the first directory hiding the rest; conflicting resource contents are
 /// lld's error, and lld-link-style links refuse the merge as lld-link does.
 #[test]
 fn resource_objects_merge_into_one_directory() {
@@ -124,12 +125,33 @@ fn resource_objects_merge_into_one_directory() {
     );
     run(&mut gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "b.o", "-o", "m.exe"]));
     assert_eq!(output(&t, "m.exe"), "1:one 33:thirty-three\r\n");
-    let error = gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "a.o", "-o", "d.exe"]).output().unwrap();
-    assert!(
-        String::from_utf8_lossy(&error.stderr)
-            .contains("duplicate resource: type STRINGTABLE (ID 6)/name ID 1/language 1033, in a.o and in a.o"),
-        "{error:?}"
-    );
+    // Identical repeated input coalesces. Real content conflicts below
+    // still receive the strict LLD resource diagnostic.
+    let duplicate = gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "a.o", "-o", "d.exe"]).output().unwrap();
+    assert_ok(&duplicate);
+    assert_eq!(output(&t, "d.exe"), "1:one 33:-\r\n");
+    let reference = gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "a.o", "-o", "reference.exe"]);
+    let duplicate =
+        Command::new("x86_64-w64-mingw32-ld").current_dir(t.dir.path()).args(reference.get_args()).output().unwrap();
+    assert_ok(&duplicate);
+    assert_eq!(output(&t, "reference.exe"), "1:one 33:-\r\n");
+    std::fs::write(t.path("conflict.rc"), r#"STRINGTABLE { 1 "different" }"#).unwrap();
+    run(Command::new(windres).current_dir(t.dir.path()).args(["conflict.rc", "-o", "conflict.o"]));
+    let conflict = gcc_bald(gcc, t.dir.path(), &["m.o", "a.o", "conflict.o", "-o", "conflict.exe"]);
+    for mut command in [Command::new(bald_executable()), Command::new(reference_lld_path(Flavor::LdLld)), {
+        let mut command = Command::new(bald_executable());
+        command.args(["-flavor", "gnu"]);
+        command
+    }] {
+        let error = command.current_dir(t.dir.path()).args(conflict.get_args()).output().unwrap();
+        assert!(!error.status.success(), "LLD must reject conflicting resources");
+        assert!(
+            String::from_utf8_lossy(&error.stderr).contains(
+                "duplicate resource: type STRINGTABLE (ID 6)/name ID 1/language 1033, in a.o and in conflict.o"
+            ),
+            "{error:?}"
+        );
+    }
     let error = Command::new(bald_executable())
         .current_dir(t.dir.path())
         .args(["/entry:main", "/subsystem:console", "/out:l.exe", "a.o", "b.o"])
@@ -195,7 +217,12 @@ fn undefined_wrap_and_defsym_options_apply_to_pe() {
             assert_eq!(output(&t, "e.exe"), expected, "{arch}");
         }
         let error = gcc_bald(&gcc, t.dir.path(), &["e.o", "-Wl,--defsym,x=main+1", "-o", "x.exe"]).output().unwrap();
-        assert!(String::from_utf8_lossy(&error.stderr).contains("--defsym takes only a number"), "{error:?}");
+        assert!(!error.status.success(), "PE --defsym must reject arithmetic expressions");
+        assert!(
+            String::from_utf8_lossy(&error.stderr)
+                .contains("--defsym takes only numeric assignments or a unique symbol name"),
+            "{error:?}"
+        );
     }
 }
 
@@ -221,7 +248,7 @@ fn executables_export_all_symbols() {
     );
     run(&mut gcc_bald(gcc, t.dir.path(), &["m.o", "-Wl,--export-all-symbols,--output-def,m.def", "-o", "m.exe"]));
     assert_eq!(output(&t, "m.exe"), "1\r\n");
-    assert_eq!(std::fs::read_to_string(t.path("m.def")).unwrap(), "EXPORTS\n  main @1\n  plugin_api @2\n");
+    assert_eq!(std::fs::read_to_string(t.path("m.def")).unwrap(), "EXPORTS\n    main @1\n    plugin_api @2\n");
 }
 
 /// A GCC `-flto` object holds only GIMPLE, which bald cannot compile for
@@ -481,14 +508,48 @@ fn ld_lld_mingw_options_apply() {
             .contains("parameter --guard-longjmp only takes effect when used with --guard-cf")
     );
     assert!(link("l.exe", &["--dependent-load-flag=0x800"]).contains("/dependentloadflag will have no effect"));
-    // `--functionpadmin` is lld-link's `/functionpadmin`, which pads no
-    // function of GCC's objects there either.
-    link("p0.exe", &[]);
-    link("p1.exe", &["--functionpadmin"]);
-    link("p2.exe", &["--functionpadmin=16", "--Xlink=/functionpadmin:5"]);
-    let text = |image: &str| bald_test_support_pe::pe::pe_section_bytes(&t.path(image), b".text");
-    assert_eq!(text("p0.exe"), text("p1.exe"));
-    assert_eq!(text("p0.exe"), text("p2.exe"));
+    // GCC functions remain in place, but LLD 23 pads the import thunk.
+    // Compare that movement with the reference, and check each actual call.
+    let layout = |image: &str| {
+        let symbols = run(Command::new("llvm-nm").arg(t.path(image)));
+        let address = |name| {
+            symbols
+                .lines()
+                .find_map(|line| {
+                    let words: Vec<_> = line.split_whitespace().collect();
+                    (words.len() == 3 && words[2] == name).then(|| u64::from_str_radix(words[0], 16).unwrap())
+                })
+                .unwrap_or_else(|| panic!("no {name}: {symbols}"))
+        };
+        (address("main"), address("dfunc"), address("__imp_dfunc"))
+    };
+    let mut actual = Vec::new();
+    let mut expected = Vec::new();
+    for (index, options) in
+        [&[][..], &["--functionpadmin"], &["--functionpadmin=16", "--Xlink=/functionpadmin:5"]].into_iter().enumerate()
+    {
+        let image = format!("p{index}.exe");
+        link(&image, options);
+        assert_eq!(output(&t, &image), "22\r\n", "{options:?}");
+        actual.push(layout(&image));
+        let image = format!("reference-p{index}.exe");
+        let source = gcc_bald(gcc, t.dir.path(), &["m.o", "-L.", "-ld", "-o", &image]);
+        let out = Command::new(reference_lld_path(Flavor::LdLld))
+            .current_dir(t.dir.path())
+            .args(source.get_args())
+            .args(options)
+            .output()
+            .unwrap();
+        assert_ok(&out);
+        expected.push(layout(&image));
+    }
+    for index in [1, 2] {
+        assert_eq!(actual[index].0, actual[0].0, "GCC main moved");
+        assert_eq!(actual[index].2, actual[0].2, "import slot moved");
+        assert_eq!(expected[index].0, expected[0].0, "reference main moved");
+        assert_eq!(expected[index].2, expected[0].2, "reference import slot moved");
+        assert_eq!(actual[index].1 - actual[0].1, expected[index].1 - expected[0].1, "import thunk padding");
+    }
 }
 
 /// GNU ld's `--enable-long-section-names` (its default for images) and
@@ -561,9 +622,8 @@ fn gnu_long_section_names_and_duplicate_export_warnings() {
     }
 }
 
-/// GNU ld's `--leading-underscore` on i386 and `--no-leading-underscore`
-/// elsewhere name its default and change nothing; the other naming is
-/// refused rather than ignored.
+/// Default naming flags change nothing. AMD64 also supports GNU's leading
+/// underscore naming; the opposite i386 convention remains unsupported.
 #[test]
 fn leading_underscore_options_match_the_default_or_are_refused() {
     let gcc = "x86_64-w64-mingw32-gcc";
@@ -594,9 +654,21 @@ fn leading_underscore_options_match_the_default_or_are_refused() {
             std::fs::read(t.path("b.exe")).unwrap(),
             "{emulation} {same}"
         );
-        let refused = link("c.exe", &[other]);
-        assert!(!refused.status.success());
-        assert!(String::from_utf8_lossy(&refused.stderr).contains("is not supported"));
+        let changed = link("c.exe", &[other]);
+        if emulation == "i386pe" {
+            assert!(!changed.status.success());
+            assert!(String::from_utf8_lossy(&changed.stderr).contains("is not supported"));
+        } else {
+            assert_ok(&changed);
+            let reference = Command::new("x86_64-w64-mingw32-ld")
+                .current_dir(t.dir.path())
+                .args(["-m", emulation, "-e", entry, "-o", "reference.exe", object, other])
+                .output()
+                .unwrap();
+            assert_ok(&reference);
+            let text = |image| bald_test_support_pe::pe::pe_section_bytes(&t.path(image), b".text");
+            assert_eq!(text("a.exe"), text("c.exe"), "naming does not rewrite the input function");
+        }
     }
 }
 
@@ -823,7 +895,7 @@ fn gnu_relocation_reach_follows_bfd() {
 /// `--require-defined`, `.def` sizes against the command line, numeric
 /// `-e`, native checksums, `--output-def` internal names, i386's
 /// `--enable-auto-image-base=VALUE`, `--no-default-excludes`, and the
-/// refusals of `-r`, `--section-start` and `-b binary`.
+/// GNU section placement/raw inputs, with `-r` and LLD-mode refusals.
 #[test]
 fn gnu_pe_option_semantics() {
     let (gcc, gcc32, objdump) = ("x86_64-w64-mingw32-gcc", "i686-w64-mingw32-gcc", "x86_64-w64-mingw32-objdump");
@@ -838,6 +910,8 @@ fn gnu_pe_option_semantics() {
         let table = text.split("[Ordinal/Name Pointer] Table").nth(1).unwrap_or("");
         (table.lines().skip(1))
             .take_while(|line| !line.trim().is_empty())
+            // Binutils 2.44 also prints an Ordinal/Hint/Name heading.
+            .filter(|line| line.trim_start().starts_with('['))
             .filter_map(|line| line.split_whitespace().last())
             .map(str::to_owned)
             .collect::<Vec<_>>()
@@ -882,17 +956,86 @@ fn gnu_pe_option_semantics() {
     assert!(!out.status.success());
     assert!(stderr(&out).contains("missing_sym"), "{}", stderr(&out));
     assert_ok(&bald(&["-m", "i386pep", "--dll", "--require-defined=api_open", "lib.o", "-o", "r.dll"]));
-    // Refusals.
+    // GNU placement and raw inputs are supported; LLD keeps its refusals.
     std::fs::write(t.path("blob.txt"), "blob").unwrap();
-    for (args, message) in [
-        (&["-r", "lib.o", "-o", "r.o"][..], "relocatable output"),
-        (&["--section-start=.data=0x140100000", "lib.o", "-o", "s.exe"], "--section-start"),
-        (&["-Tdata=0x140100000", "lib.o", "-o", "s.exe"], "--section-start"),
-        (&["lib.o", "-b", "binary", "blob.txt", "-b", "pe-x86-64", "-o", "b.exe"], "-b binary"),
+    let out = bald(&["-m", "i386pep", "-r", "lib.o", "-o", "r.o"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("relocatable output"), "{}", stderr(&out));
+    let section_address = |image: &str, section: &str| {
+        let text = run(Command::new(objdump).arg("-h").arg(t.path(image)));
+        text.lines()
+            .find_map(|line| {
+                let words: Vec<_> = line.split_whitespace().collect();
+                (words.len() >= 4 && words[1] == section).then(|| u64::from_str_radix(words[3], 16).unwrap())
+            })
+            .unwrap_or_else(|| panic!("no {section}: {text}"))
+    };
+    for option in ["--section-start=.data=0x140100000", "-Tdata=0x140100000"] {
+        let args = ["-m", "i386pep", option, "lib.o", "-e", "api_open", "-o", "placed.exe"];
+        assert_ok(&bald(&args));
+        let reference = Command::new("x86_64-w64-mingw32-ld")
+            .current_dir(t.dir.path())
+            .args(&args[..args.len() - 1])
+            .arg("reference-placed.exe")
+            .output()
+            .unwrap();
+        assert_ok(&reference);
+        for image in ["placed.exe", "reference-placed.exe"] {
+            assert_eq!(section_address(image, ".data"), 0x140100000);
+            let data = bald_test_support_pe::pe::pe_section_bytes(&t.path(image), b".data");
+            assert_eq!(&data[..4], &4u32.to_le_bytes());
+        }
+    }
+    for (option, diagnostic) in [
+        ("--section-start=.data=0x140001000", "sections overlap"),
+        ("--section-start=.data=0x140100001", "not a multiple of its alignment"),
     ] {
-        let out = bald(&[&["-m", "i386pep"][..], args].concat());
-        assert!(!out.status.success(), "{args:?}");
-        assert!(stderr(&out).contains(message), "{args:?}: {}", stderr(&out));
+        let out = bald(&["-m", "i386pep", option, "lib.o", "-e", "api_open", "-o", "bad.exe"]);
+        assert!(!out.status.success());
+        assert!(stderr(&out).contains(diagnostic), "{}", stderr(&out));
+    }
+    for image in ["binary-bald.exe", "binary-gnu.exe"] {
+        let args =
+            ["-m", "i386pep", "lib.o", "-b", "binary", "blob.txt", "-b", "pe-x86-64", "-e", "api_open", "-o", image];
+        let out = if image == "binary-bald.exe" {
+            bald(&args)
+        } else {
+            Command::new("x86_64-w64-mingw32-ld").current_dir(t.dir.path()).args(args).output().unwrap()
+        };
+        assert_ok(&out);
+        let symbols = run(Command::new("llvm-nm").arg(t.path(image)));
+        let address = |name| {
+            symbols
+                .lines()
+                .find_map(|line| {
+                    let words: Vec<_> = line.split_whitespace().collect();
+                    (words.len() == 3 && words[2] == name).then(|| u64::from_str_radix(words[0], 16).unwrap())
+                })
+                .unwrap_or_else(|| panic!("no {name}: {symbols}"))
+        };
+        let start = address("_binary_blob_txt_start");
+        assert_eq!(address("_binary_blob_txt_end") - start, 4);
+        assert_eq!(address("_binary_blob_txt_size"), 4);
+        let base = u64::from_str_radix(&field(image, "ImageBase"), 16).unwrap();
+        assert_eq!(bald_test_support_pe::pe::read_at_rva(&t.path(image), start - base, 4), b"blob");
+        assert_eq!(
+            bald_test_support_pe::pe::read_at_rva(&t.path(image), address("internal_table") - base, 4),
+            4u32.to_le_bytes()
+        );
+    }
+    for (args, message) in [
+        (&["--section-start=.data=0x140100000", "lib.o", "-o", "s.exe"][..], "--section-start"),
+        (&["-Tdata=0x140100000", "lib.o", "-o", "s.exe"], "unknown argument: -Tdata=0x140100000"),
+        (&["lib.o", "-b", "binary", "blob.txt", "-b", "pe-x86-64", "-o", "b.exe"], "unknown argument: -b"),
+    ] {
+        let out = Command::new(bald_executable())
+            .current_dir(t.dir.path())
+            .args(["-flavor", "gnu", "--no-fork", "-m", "i386pep"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "LLD {args:?}");
+        assert!(stderr(&out).contains(message), "LLD {args:?}: {}", stderr(&out));
     }
     // A `.def` file's sizes yield to the command line's; VERSION is ignored.
     std::fs::write(
