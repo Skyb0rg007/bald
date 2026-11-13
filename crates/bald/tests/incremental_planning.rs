@@ -34,7 +34,9 @@ fn link(dir: &Path, shared: bool, scratch: bool) -> String {
     let mut command = Command::new(env!("CARGO_BIN_EXE_bald"));
     command.args(["--no-fork", "--stats", "--incremental", "--no-relax", "--build-id=sha1", "--icf=all"]);
     if shared {
-        command.arg("-shared");
+        // Exercise the reusable full-link planner. A re-placing patch retains
+        // existing addresses and may grow metadata into its reserved space.
+        command.args(["-shared", "--print-map"]);
     } else {
         command.args(["-e", "edit"]);
     }
@@ -915,6 +917,7 @@ fn nonallocated_comdat_twins_reuse_across_unrelated_symbol_edits() {
                 "--no-fork",
                 "--stats",
                 "--incremental",
+                "--print-map",
                 "--icf=all",
                 "--build-id=none",
                 "-e",
