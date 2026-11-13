@@ -427,8 +427,39 @@ pub fn adjusted(
     wrap_args
 }
 
+// INSERT changes layout order after GNU has already opened its PROVIDEs.
+// Preserve ordinary source chronology; generated OVERLAY fallbacks still use
+// the final effective selection rather than the first generated spelling.
+fn opening_provides(script: &bald_script_sections::Sections) -> FxHashSet<bald_script_expr::AssignId> {
+    let mut selected = FxHashSet::default();
+    if script.symbol_assignments().any(|a| a.overlay_boundary) {
+        selected.extend(script.effective_assignments().filter(|a| a.provide && a.overlay_boundary).map(|a| a.id));
+    }
+    let mut first = FxHashMap::default();
+    for (command, statement) in script.commands().iter().enumerate() {
+        let (top, body): (Option<&bald_script_expr::Assign>, &[bald_script_sections::SecCommand]) = match statement {
+            bald_script_sections::Command::Assign(a) => (Some(a), &[]),
+            bald_script_sections::Command::Output(output) => (None, &output.body),
+            bald_script_sections::Command::Discard(_) | bald_script_sections::Command::Assert(..) => (None, &[]),
+        };
+        let position =
+            script.cli_defined.positions().and_then(|positions| positions.get(command)).copied().unwrap_or(0);
+        for assignment in top.into_iter().chain(body.iter().filter_map(bald_script_sections::SecCommand::assign)) {
+            if !assignment.is_dot() && !assignment.overlay_boundary {
+                let key = (position, assignment.id);
+                let prior = first.entry(assignment.name.as_bytes()).or_insert((key, assignment));
+                if key < prior.0 {
+                    *prior = (key, assignment);
+                }
+            }
+        }
+    }
+    selected.extend(first.into_values().filter_map(|(_, assignment)| assignment.provide.then_some(assignment.id)));
+    selected
+}
+
 fn activate_provides(script: &mut bald_script_sections::Sections, early_defined: Option<&Vec<Defined>>) {
-    let effective: FxHashSet<_> = script.effective_assignments().filter(|a| a.provide).map(|a| a.id).collect();
+    let effective = opening_provides(script);
     script.edit_commands(|commands| {
         let activate = |a: &mut bald_script_expr::Assign| {
             // An input reference cannot revive a PROVIDE suppressed by an
@@ -573,6 +604,53 @@ mod tests {
                 activate_provides(&mut script, Some(&facts));
                 let actual: Vec<_> = script.symbol_assignments().map(|a| a.provide).collect();
                 assert_eq!(actual, expected, "provides={provides:?} overlays={overlays:?} hidden={hidden}");
+                assert!(script.symbol_assignments().all(|a| a.hidden == hidden));
+            }
+        }
+    }
+    #[test]
+    fn input_activation_preserves_opening_order_after_insert_permutations() {
+        for (identities, provides, positions, expected) in [
+            ([1, 0], [false, true], None, [false, false]),
+            ([1, 0], [true, false], None, [true, false]),
+            ([1, 0], [true, true], None, [true, false]),
+            ([0, 1], [false, true], Some([8, 2]), [false, false]),
+            ([0, 1], [true, false], Some([8, 2]), [true, false]),
+            ([0, 1], [false, true], Some([2, 2]), [false, true]),
+        ] {
+            for hidden in [false, true] {
+                let commands = (0..2)
+                    .map(|index| {
+                        Command::Assign(Assign {
+                            wrapped_name: None,
+                            id: AssignId::from_u32(identities[index]),
+                            name: "__stack_size".into(),
+                            expr: Expr::Num(1 + index as u64),
+                            provide: provides[index],
+                            overlay_boundary: false,
+                            hidden,
+                        })
+                    })
+                    .collect();
+                let mut script = Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
+                if let Some(positions) = positions {
+                    script.cli_defined.set_positions(positions.to_vec());
+                }
+                let facts = (0..2)
+                    .map(|identity| Defined {
+                        kind: FactKind::Provide,
+                        boundary: 0,
+                        assignment: Some(AssignId::from_u32(identity)),
+                        name: b"__stack_size".to_vec(),
+                        value: true,
+                    })
+                    .collect();
+                activate_provides(&mut script, Some(&facts));
+                assert_eq!(
+                    script.symbol_assignments().map(|a| a.provide).collect::<Vec<_>>(),
+                    expected,
+                    "identities={identities:?} provides={provides:?} positions={positions:?} hidden={hidden}"
+                );
                 assert!(script.symbol_assignments().all(|a| a.hidden == hidden));
             }
         }
