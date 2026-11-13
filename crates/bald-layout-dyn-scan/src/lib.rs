@@ -201,7 +201,7 @@ pub fn scan_prepare(
                     .push((GlobalId::from_usize_unchecked(index), (version.to_vec(), default)));
             }
         };
-        let exported_vis = |g: &Global| {
+        let exported_vis = |id: GlobalId, g: &Global| {
             if g.version_alias {
                 return false;
             }
@@ -247,22 +247,23 @@ pub fn scan_prepare(
                         || (resolution.linker_aliases.iter()).any(|&(alias, _)| alias == g.name) =>
                 {
                     matches!(g.visibility(), 0 | 3)
+                        || !lld_exports
+                            && resolution.start_stop_defined.contains(&id)
+                            && !resolution.is_defsym_alias(id)
                 }
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
                 Definition::WeakUndef if gnu_weak_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 => {
                     matches!(g.visibility(), 0 | 3)
                 }
-                Definition::LinkerDefined
-                | Definition::WeakUndef
-                | Definition::DeferredUndef
-                | Definition::Dynamic { .. } => false,
+                Definition::LinkerDefined | Definition::WeakUndef => false,
+                Definition::DeferredUndef | Definition::Dynamic { .. } => false,
             }
         };
         if version_script.is_none() {
             use std::sync::atomic::{AtomicBool, Ordering};
             let has_symver = AtomicBool::new(false);
             let classify = |(gidx, g): (usize, &Global)| {
-                if !exported_vis(g) {
+                if !exported_vis(GlobalId::from_usize_unchecked(gidx), g) {
                     remember_nonexported(gidx, g, None);
                     return None;
                 }
@@ -305,7 +306,7 @@ pub fn scan_prepare(
             }
         } else if let Some(vs) = version_script {
             let classify = |(gidx, g): (usize, &Global)| {
-                if !exported_vis(g) {
+                if !exported_vis(GlobalId::from_usize_unchecked(gidx), g) {
                     remember_nonexported(gidx, g, None);
                     return None;
                 }
@@ -436,14 +437,15 @@ pub fn scan_prepare(
                     matches!(g.visibility(), 0 | 3)
                 }
                 Definition::LinkerDefined => {
-                    matches!(g.visibility(), 0 | 3)
-                        && (g.name == b"__global_pointer$"
-                            || script_defined.contains(g.name)
-                            || resolution.is_defsym_alias(gidx)
-                            || resolution.start_stop_defined.contains(&gidx)
-                            || ((bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
-                                || !lld_exports && bald_elf_reserved_symbols::gnu_export_bound(g.name))
-                                || !lld_exports && !shared && g.name == b"__executable_start"))
+                    !lld_exports && resolution.start_stop_defined.contains(&gidx) && !resolution.is_defsym_alias(gidx)
+                        || matches!(g.visibility(), 0 | 3)
+                            && (g.name == b"__global_pointer$"
+                                || script_defined.contains(g.name)
+                                || resolution.is_defsym_alias(gidx)
+                                || resolution.start_stop_defined.contains(&gidx)
+                                || ((bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
+                                    || !lld_exports && bald_elf_reserved_symbols::gnu_export_bound(g.name))
+                                    || !lld_exports && !shared && g.name == b"__executable_start"))
                 }
                 Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
                 Definition::WeakUndef => {

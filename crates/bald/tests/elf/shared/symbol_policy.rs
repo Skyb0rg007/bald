@@ -98,25 +98,44 @@ fn start_stop_visibility_decides_whether_a_library_exports_its_markers() {
          long count(void) { return __stop_items - __start_items; }\n",
         &["-fPIC"],
     );
-    for flags in [&["-shared"][..], &["-shared", "-z", "start-stop-visibility=protected"]] {
-        let so = t.link_ok(flags);
-        let exported = text(&so, "--dyn-syms");
-        assert!(
-            exported.lines().any(|line| line.contains("PROTECTED") && line.ends_with(" __start_items")),
-            "{exported}"
-        );
+    for lld in [false, true] {
+        for export_dynamic in [false, true] {
+            for visibility in [None, Some("default"), Some("internal"), Some("hidden"), Some("protected")] {
+                let mut flags = vec![if lld { "--personality=lld" } else { "--personality=gnu" }, "-shared"];
+                if export_dynamic {
+                    flags.push("--export-dynamic");
+                }
+                let option = visibility.map(|visibility| format!("start-stop-visibility={visibility}"));
+                if let Some(option) = &option {
+                    flags.extend(["-z", option]);
+                }
+                let so = t.link_ok(&flags);
+                let shown = visibility.unwrap_or("protected").to_ascii_uppercase();
+                let hidden = matches!(visibility, Some("hidden" | "internal"));
+                // GNU keeps hidden/internal bounds in dynsym as global symbols;
+                // LLD omits them and retains their visibility on local records.
+                let exported = !lld || !hidden;
+                let dynamic = text(&so, "--dyn-syms");
+                let symbols = text(&so, "--syms");
+                let symtab = symbols.split("Symbol table '.symtab'").nth(1).unwrap();
+                for name in ["__start_items", "__stop_items"] {
+                    assert_eq!(names_symbol(&dynamic, name), exported, "lld={lld} {visibility:?}: {dynamic}");
+                    let line = symtab.lines().find(|line| line.ends_with(&format!(" {name}"))).unwrap();
+                    let fields: Vec<_> = line.split_whitespace().collect();
+                    assert_eq!(fields[4], if exported { "GLOBAL" } else { "LOCAL" }, "{line}");
+                    assert_eq!(fields[5], shown, "{line}");
+                }
+                if hidden {
+                    // Keeping GNU metadata exported does not make the bounds preemptible.
+                    let relocations = text(&so, "-r");
+                    assert!(
+                        !relocations.contains("__start_items") && !relocations.contains("__stop_items"),
+                        "{relocations}"
+                    );
+                }
+            }
+        }
     }
-    let so = t.link_ok(&["-shared", "-z", "start-stop-visibility=hidden"]);
-    assert!(!names_symbol(&text(&so, "--dyn-syms"), "__start_items"));
-    let symbols = text(&so, "--syms");
-    assert!(symbols.lines().any(|line| line.contains("HIDDEN") && line.ends_with(" __stop_items")), "{symbols}");
-    // Hidden markers still bound the section.
-    assert!(!text(&so, "-r").contains("__start_items"));
-    // A default-visibility marker is exported; an internal one is not.
-    let so = t.link_ok(&["-shared", "-z", "start-stop-visibility=default"]);
-    assert!(names_symbol(&text(&so, "--dyn-syms"), "__start_items"));
-    let so = t.link_ok(&["-shared", "-z", "start-stop-visibility=internal"]);
-    assert!(!names_symbol(&text(&so, "--dyn-syms"), "__start_items"));
 }
 
 #[test]

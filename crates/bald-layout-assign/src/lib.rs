@@ -644,9 +644,25 @@ pub fn assign_addresses<'link>(
         folded,
         lazy_locals: options.lazy_local_values,
     };
-    let localize_hidden = options.sections.shared || options.localize_hidden && layout.synthetic.dyn_info.is_some();
+    let localize_hidden = options.sections.shared
+        || options.sections.pie
+        || options.localize_hidden && layout.synthetic.dyn_info.is_some();
+    // GNU exports synthesized bounds even with hidden/internal visibility.
+    // Script-localized records still stay local; ordinary definitions do too.
+    let gnu_bounds: FxHashSet<&[u8]> = resolution
+        .start_stop_defined
+        .iter()
+        .filter_map(|&id| {
+            (!options.sections.lld && !resolution.is_defsym_alias(id)).then_some(resolution.globals[id.index()].name)
+        })
+        .collect();
+    let preserve_bound =
+        |symbol: &Sym, name: &[u8]| symbol.binding() != bald_elf_types::STB_LOCAL && gnu_bounds.contains(name);
     let global_order = if options.sections.lld && prep.emit_symtab { order::indices(resolution) } else { Vec::new() };
-    let local_record = |symbol: &Sym, name: &[u8]| symtab_local(symbol, name, options.sections.lld, localize_hidden);
+    let local_record = |symbol: &Sym, name: &[u8]| {
+        symtab_local(symbol, name, options.sections.lld, localize_hidden)
+            && (options.sections.lld || !preserve_bound(symbol, name))
+    };
     let ((global_syms, mut global_origins, local_globals), per_file) = rayon::join(
         || {
             if !prep.emit_symtab {
@@ -654,7 +670,9 @@ pub fn assign_addresses<'link>(
             }
             macro_rules! compact_records {
                 ($lld:literal) => {{
-                    let local_record = |symbol: &Sym, name: &[u8]| symtab_local(symbol, name, $lld, localize_hidden);
+                    let local_record = |symbol: &Sym, name: &[u8]| {
+                        symtab_local(symbol, name, $lld, localize_hidden) && ($lld || !preserve_bound(symbol, name))
+                    };
                     let visibility = |symbol, local| symtab_visibility(symbol, $lld, local);
                     match &global_records {
                         GlobalRecords::General(records) => compact_global_records(
