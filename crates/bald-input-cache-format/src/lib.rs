@@ -699,12 +699,16 @@ pub struct MergeScanSec<'link> {
     pub hashed2: bool,
 }
 
-/// Identity of the running bald binary, including ctime: an in-place upgrade
-/// can preserve its inode, size and mtime. 0 when unavailable, which never
-/// matches a stored id.
+/// Identity of the running bald binary: its build ID where it has one, and
+/// else its file's, including ctime (an in-place upgrade can preserve its
+/// inode, size and mtime). 0 when unavailable, which never matches a stored
+/// id.
 pub fn exe_identity() -> u64 {
     static ID: OnceLock<u64> = OnceLock::new();
     *ID.get_or_init(|| {
+        if let Some(built) = bald_running_build_id::hash() {
+            return built;
+        }
         // `current_exe`, not /proc/self/exe, which macOS lacks.
         let Ok(exe) = std::env::current_exe() else {
             return 0;

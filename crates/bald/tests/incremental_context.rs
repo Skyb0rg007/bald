@@ -87,6 +87,30 @@ fn changed_directory_rechecks_origin_dependencies() {
     }
 }
 
+/// The linker knows itself by its build ID where it has one: a hard link to
+/// it (`perf` makes one of each program it records) or a copy of it, as a
+/// restored build cache is, runs the same code and relinks from the cache.
+#[test]
+fn a_linked_or_copied_linker_keeps_its_cache() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let binary = dir.join("bald");
+    std::fs::copy(bald_executable(), &binary).unwrap();
+    let has_id = Command::new("readelf").arg("-n").arg(&binary).output().unwrap();
+    if !String::from_utf8_lossy(&has_id.stdout).contains("NT_GNU_BUILD_ID") {
+        return;
+    }
+    compile(dir, "x86_64-linux-gnu", "entry", ".text\n.globl _start\n_start: mov $60,%eax; syscall\n", false);
+    let (output, cache) = (dir.join("out"), dir.join("cache"));
+    success(invoke(&binary, dir, &output, &cache, &["entry.o"]));
+    std::fs::hard_link(&binary, dir.join("linked")).unwrap();
+    assert!(success(invoke(&binary, dir, &output, &cache, &["entry.o"])).contains("null-link:"));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let copied = dir.join("copied");
+    std::fs::copy(&binary, &copied).unwrap();
+    assert!(success(invoke(&copied, dir, &output, &cache, &["entry.o"])).contains("null-link:"));
+}
+
 #[test]
 fn in_place_linker_upgrade_cannot_reuse_its_old_output() {
     let temp = tempfile::tempdir().unwrap();
@@ -133,6 +157,14 @@ fn in_place_linker_upgrade_cannot_reuse_its_old_output() {
         }
     }
     assert!(replaced > 0);
+    // A revision is another build: where the linker knows itself by its
+    // build ID, that differs too.
+    let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
+    let noted = (0..view.section_count()).filter_map(|i| view.section(i));
+    let noted = noted.filter(|&s| view.section_name(s) == Some(b".note.gnu.build-id".as_slice()));
+    if let Some(id) = noted.filter_map(|s| s.file_range(bytes.len())).last() {
+        bytes[id.end - 1] ^= 1;
+    }
     let mut file = std::fs::OpenOptions::new().write(true).open(&binary).unwrap();
     file.write_all(&bytes).unwrap();
     file.set_times(std::fs::FileTimes::new().set_modified(metadata.modified().unwrap())).unwrap();

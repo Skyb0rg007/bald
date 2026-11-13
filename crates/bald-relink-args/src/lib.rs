@@ -70,8 +70,12 @@ pub struct ArgumentHashes {
     pub churn: u64,
 }
 
-/// The running linker executable's size and times, for `argument_hashes`.
+/// The running linker executable's build ID, or else its file's size and
+/// times, for `argument_hashes`.
 pub fn exe_identity() -> Option<[u64; 3]> {
+    if let Some(built) = bald_running_build_id::hash() {
+        return Some([built, 0, 0]);
+    }
     let metadata = std::fs::metadata(std::env::current_exe().ok()?).ok()?;
     #[cfg(unix)]
     {

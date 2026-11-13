@@ -1493,7 +1493,11 @@ too.
   of its tables and patch data: a cache damaged on disk is ignored entry by
   entry, never trusted. The input notes a null link or patch proves itself
   against carry a checksum too, rewritten with every note field; damaged
-  notes mean a full link. Auxiliary files (`-T` scripts and their `INCLUDE`s,
+  notes mean a full link. A cache is the linker's that wrote it: one
+  known by its build ID (`NT_GNU_BUILD_ID`, read from the running image),
+  so a hard link to the linker, a copy of it or a restored build cache
+  relinks from the cache, and another build does not. A linker without a
+  build ID is known by its file's size, times and inode. Auxiliary files (`-T` scripts and their `INCLUDE`s,
   version scripts, dynamic lists, `--symbol-ordering-file`,
   `--retain-symbols-file`, call-graph and remap files) are part of the
   command identity by content. A direct input renamed to a same-length path

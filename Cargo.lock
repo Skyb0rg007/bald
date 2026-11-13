@@ -4291,6 +4291,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
+ "bald-running-build-id",
  "bytemuck",
  "memmap2",
  "rustc-hash",
@@ -14951,6 +14952,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-name",
  "bald-output-stage",
+ "bald-running-build-id",
 ]
 
 [[package]]
@@ -16286,6 +16288,13 @@ dependencies = [
  "anyhow",
  "libc",
  "tempfile",
+]
+
+[[package]]
+name = "bald-running-build-id"
+version = "1.0.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
