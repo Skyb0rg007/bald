@@ -311,8 +311,45 @@ class Checker:
                 if name in (".data", ".bss", ".sdata", ".sbss") or (
                         name.startswith((".data.", ".bss.")) and ".rel.ro" not in name):
                     self.bad("relro", f"PT_GNU_RELRO covers {name}, which the program writes")
-                if s["addr"] + s["size"] > p["vaddr"] + p["memsz"] and s["type"] != SHT_NOBITS:
+                if s["addr"] + s["size"] > p["vaddr"] + p["memsz"] and s["type"] != SHT_NOBITS \
+                        and not self.lazy_plt_relro_prefix(p, s):
                     self.bad("relro", f"PT_GNU_RELRO ends inside {name}")
+
+    def lazy_plt_relro_prefix(self, relro, section):
+        """GNU x86-64 protects three reserved GOTPLT words, not lazy slots.
+
+        Keep this exception ABI-specific and prove its complete shape: the
+        boundary is exactly after the reserved prefix, dynamic tags select
+        lazy RELA binding, and every advertised JUMP_SLOT stays writable.
+        """
+        elf = self.elf
+        end = relro["vaddr"] + relro["memsz"]
+        if elf.machine != EM_X86_64 or not elf.is64 or section["name"] != ".got.plt" \
+                or not section["flags"] & SHF_WRITE or end != section["addr"] + 3 * self.ptr:
+            return False
+        tags = {}
+        for dynamic in self.by_type(SHT_DYNAMIC):
+            for offset in range(dynamic["offset"], dynamic["offset"] + dynamic["size"], 16):
+                tag, value = elf.u("qQ", offset)
+                if tag == 0:
+                    break
+                tags.setdefault(tag, value)
+        if 24 in tags or tags.get(30, 0) & 8 or tags.get(0x6FFFFFFB, 0) & 1:
+            return False  # DT_BIND_NOW / DF_BIND_NOW / DF_1_NOW
+        if tags.get(3) != section["addr"] or tags.get(20) != 7:
+            return False  # DT_PLTGOT must name this section; DT_PLTREL is RELA.
+        table = next((s for s in self.by_type(SHT_RELA)
+                      if s["addr"] == tags.get(23) and s["size"] == tags.get(2)), None)
+        load = self.load_of(section)
+        if table is None or not table["size"] or load is None or not load["flags"] & 2:
+            return False
+        if table["entsize"] not in (0, 24) or table["size"] % 24 or not table["flags"] & SHF_ALLOC:
+            return False
+        records = elf.relocations(table)
+        return bool(records) and all(kind == 7 and symbol and end <= offset
+                   and offset + self.ptr <= section["addr"] + section["size"]
+                   and offset % self.ptr == 0
+                   for offset, kind, symbol, _ in records)
 
     # ------------------------------------------------------------ symbols
 

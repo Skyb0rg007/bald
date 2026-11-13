@@ -159,6 +159,60 @@ def far_reloc(elf, data):
     struct.pack_into("<Q", data, s["offset"], 0x100000)
 
 
+def lazy_plt_relro_prefix(d, obj, failures):
+    # GNU protects only the three reserved x86-64 GOTPLT words. LLD normally
+    # puts all lazy slots outside RELRO, so its clean fixtures miss this shape.
+    probe = subprocess.run(["ld", "--version"], capture_output=True, text=True)
+    if probe.returncode or "GNU ld" not in probe.stdout:
+        print("skipping GNU lazy-GOTPLT prefix fixture: no GNU ld")
+        return
+    image = os.path.join(d, "gnu-lazy.so")
+    run("ld", "-shared", "--hash-style=both", "--eh-frame-hdr", obj, "-o", image)
+    original = bytearray(open(image, "rb").read())
+    elf = Elf(original)
+    got = section(elf, ".got.plt")
+    ri = next(i for i, p in enumerate(elf.segments) if p["type"] == 0x6474E552)
+    relro = elf.segments[ri]
+    end = relro["vaddr"] + relro["memsz"]
+    assert end == got["addr"] + 24 and end < got["addr"] + got["size"]
+    found = elf_verify.check(image)
+    if found:
+        failures.append(f"valid GNU lazy-GOTPLT prefix: {found}")
+
+    def boundary(data, value):
+        for field in (32, 40):  # p_filesz and p_memsz
+            struct.pack_into("<Q", data, elf.phoff + ri * elf.phentsize + field,
+                             value - relro["vaddr"])
+
+    variants = []
+    data = original.copy()
+    boundary(data, end + 1)  # The first byte of an actual JUMP_SLOT is covered.
+    variants.append(("inside-jump-slot", data))
+    data = original.copy()
+    dyn = section(elf, ".dynamic")
+    boundary(data, dyn["addr"] + dyn["size"] - 1)
+    variants.append(("inside-other-section", data))
+    # Replace the optional SysV hash tag, leaving GNU hash lookup and the
+    # complete GOTPLT/JMPREL layout unchanged, to isolate each NOW spelling.
+    hash_tag = next(offset for offset in range(dyn["offset"], dyn["offset"] + dyn["size"], 16)
+                    if elf.u("qQ", offset)[0] == 4)
+    for name, tag, value in (("bind-now", 24, 0), ("flags-now", 30, 8),
+                             ("flags1-now", 0x6FFFFFFB, 1)):
+        data = original.copy()
+        struct.pack_into("<qQ", data, hash_tag, tag, value)
+        variants.append((name, data))
+    data = original.copy()
+    relocations = section(elf, ".rela.plt")
+    struct.pack_into("<Q", data, relocations["offset"], end - 8)
+    variants.append(("jump-slot-in-reserved-prefix", data))
+    for name, data in variants:
+        path = os.path.join(d, name)
+        with open(path, "wb") as output:
+            output.write(data)
+        if "relro" not in rules(path):
+            failures.append(f"{name}: invalid partial RELRO was accepted")
+
+
 def main():
     lld = reference_lld()
     failures = []
@@ -198,6 +252,7 @@ def main():
             f.write("not ELF")
         if elf_verify.check(os.path.join(d, "text")) is not None:
             failures.append("a non-ELF file was checked")
+        lazy_plt_relro_prefix(d, main_o, failures)
 
     paths = [
         (("ld.lld", ["a.o", "-o", "out"]), "/w/out"),
