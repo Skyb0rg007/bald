@@ -49,7 +49,9 @@ class Z9(unittest.TestCase):
             current = args
             route = self.run_tool([*current, '-o', 'out']).stderr
             if step:
-                self.assertRegex(route, r'incremental icf-candidates: reused [1-9][0-9]* groups, rebuilt [1-9][0-9]* groups')
+                # Full links recompute ICF: the candidate store was slower
+                # than folding afresh. Unchanged links still reuse the image.
+                self.assertIn('icf:', route)
             if path := os.environ.get('BALD_AUDIT_TRACE'):
                 with open(path, 'a') as trace:
                     trace.write(f'ICF edit {step}, instruction={instruction}:\n{route}\n')
@@ -57,6 +59,19 @@ class Z9(unittest.TestCase):
             self.assertEqual(struct.unpack('<4Q', self.dump('.debug_ranges')), expected * 2)
             self.assertEqual(struct.unpack('<2Q', self.dump('.debug_line')),
                              (0x400000, 0x400001))
+            reference = [base.LLD, *(arg for arg in current[1:]
+                                     if arg not in ['--incremental', '--stats'])]
+            self.run_tool([*reference, '-o', 'reference'])
+            for image in ['out', 'reference']:
+                self.run_tool(['llvm-objcopy', '--dump-section', f'.text={image}.text',
+                               image, f'{image}.inspection'])
+                # Retained images may reserve trap-filled room between these
+                # one-byte functions. Compare their actual instruction bytes.
+                self.assertEqual((self.root / f'{image}.text').read_bytes().replace(b'\xcc', b''),
+                                 b'\xc3' if instruction == 'ret' else b'\xc3\x90')
+            image = (self.root / 'out').read_bytes()
+            self.assertIn('null-link', self.run_tool([*current, '-o', 'out']).stderr)
+            self.assertEqual((self.root / 'out').read_bytes(), image)
             warm = (self.dump('.debug_ranges'), self.dump('.debug_line'))
             self.env['BALD_CACHE'] = '0'
             self.run_tool([*current, '-o', 'fresh'])
