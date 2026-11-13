@@ -788,6 +788,9 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
         if (name == b".bss" && target == b".data") || (name == b".xdata" && target == b".rdata") {
             continue;
         }
+        if !gnu_tables && target == b".rdata" && synthetic_runtime_list(prepared, objects, source, name) {
+            continue;
+        }
         // GNU's default runtime lists retain fixed geometry through the input
         // invariant checks; their sentinels remain outside input-owned slots.
         // GNU CRT shape changes require script-symbol replay; the ordered
@@ -828,6 +831,29 @@ pub fn ordered_renames(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], gnu_
         }
     }
     true
+}
+
+/// MinGW's generated [-1, 0] arrays have no input-owned entries to replay.
+fn synthetic_runtime_list(prepared: &Prepared<'_>, objects: &[CoffObject<'_>], source: usize, name: &[u8]) -> bool {
+    if !matches!(name, b".ctors" | b".dtors") {
+        return false;
+    }
+    let size = if prepared.i386 { 8 } else { 16 };
+    if ![prepared.ctor_list_out, prepared.dtor_list_out]
+        .into_iter()
+        .flatten()
+        .any(|id| id.index() == source && prepared.original_size(id) == size)
+    {
+        return false;
+    }
+    objects.iter().all(|object| {
+        (0..object.sections.len()).all(|section| {
+            let input = bald_pe_write_plan::canonical(object.section_name_at(section));
+            input != name
+                && input != &name[..name.len() - 1]
+                && !input.strip_prefix(name).is_some_and(|suffix| suffix.starts_with(b"."))
+        })
+    })
 }
 
 /// The name keys of the definitions in executable sections that are not an
