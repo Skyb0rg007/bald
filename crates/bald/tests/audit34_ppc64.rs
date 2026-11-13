@@ -218,7 +218,14 @@ fn a34_ppc64_04_elfv1_ifunc_toc_relative_address_matches_data_pointers() {
     );
     for flavor in ["ld", "ld.lld"] {
         let lib = format!("lib-{flavor}.so");
-        linked(&dir, flavor, &["-shared", "-soname", &lib, "lib.o", "-o", &lib]);
+        let args = ["-shared", "-soname", &lib, "lib.o", "-o", &lib];
+        if flavor == "ld.lld" {
+            let rejected = link(&dir, flavor, &args);
+            assert!(!rejected.status.success(), "LLD does not support declared ELFv1");
+            assert!(String::from_utf8_lossy(&rejected.stderr).contains("ELFv1"));
+            continue;
+        }
+        linked(&dir, flavor, &args);
         let exe = format!("main-{flavor}");
         let out = link(&dir, flavor, &["main.o", &lib, "-o", &exe]);
         if !out.status.success() {

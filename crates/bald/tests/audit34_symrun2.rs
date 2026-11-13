@@ -376,7 +376,14 @@ fn a34_symrun2_03_ppc64_elfv1_lld_call_through_a_script_alias_enters_the_code() 
     case.write("alias.t", "alias = target;\n");
     for flavor in ["ld", "ld.lld"] {
         let image = format!("{flavor}.out");
-        case.link(flavor, &["-static", "-o", &image, &obj, "alias.t"]);
+        let args = ["-static", "-o", &image, &obj, "alias.t"];
+        if flavor == "ld.lld" {
+            let rejected = case.run(flavor, &args);
+            assert!(!rejected.status.success(), "LLD does not support declared ELFv1");
+            assert!(String::from_utf8_lossy(&rejected.stderr).contains("ELFv1"));
+            continue;
+        }
+        case.link(flavor, &args);
         if have("qemu-ppc64-static") {
             assert_eq!(
                 case.exit_status("qemu-ppc64-static", &image),

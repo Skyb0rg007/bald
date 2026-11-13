@@ -140,9 +140,9 @@ struct Object {
 /// `out[..len]`, followed by at least `growth_bound` bytes of room; returns
 /// the rewritten image's length.
 pub fn prepare(out: &mut [u8], len: usize, name: &str) -> Result<usize> {
-    prepare_for(out, len, name, true)
+    prepare_for(out, len, name, true, false)
 }
-pub fn prepare_for(out: &mut [u8], mut len: usize, name: &str, code_aliases: bool) -> Result<usize> {
+pub fn prepare_for(out: &mut [u8], mut len: usize, name: &str, code_aliases: bool, lld: bool) -> Result<usize> {
     let mut ehdr: Ehdr = read(out, 0).context("truncated ELF header")?;
     if ehdr.e_type != ET_REL || ehdr.e_machine != bald_elf_types::EM_PPC64 {
         return Ok(len);
@@ -175,9 +175,10 @@ pub fn prepare_for(out: &mut [u8], mut len: usize, name: &str, code_aliases: boo
         })
         .with_context(|| format!("{name}: bad symbol-table string-table link"))?;
     let names = headers[shstrndx.min(headers.len() - 1)].sh_offset as usize;
-    // Older assemblers leave ABI bits zero even when descriptors make the
-    // object unambiguously ELFv1. Do not treat it as ABI-neutral in a v2 link.
-    if ehdr.e_flags & EF_PPC64_ABI == 0
+    // GNU infers ELFv1 from .opd; LLD keeps ABI-zero .opd as ordinary data.
+    let descriptors = !lld || ehdr.e_flags & EF_PPC64_ABI != 0;
+    if descriptors
+        && ehdr.e_flags & EF_PPC64_ABI == 0
         && headers.iter().any(|h| h.sh_size != 0 && c_str(out, names + h.sh_name as usize) == b".opd")
     {
         ehdr.e_flags |= 1;
@@ -186,7 +187,8 @@ pub fn prepare_for(out: &mut [u8], mut len: usize, name: &str, code_aliases: boo
     let opds: Vec<usize> = (1..headers.len())
         .filter(|&i| {
             let h = &headers[i];
-            ehdr.e_flags & EF_PPC64_ABI != 2
+            descriptors
+                && ehdr.e_flags & EF_PPC64_ABI != 2
                 && h.sh_type == SHT_PROGBITS
                 && h.sh_flags & SHF_GROUP == 0
                 && c_str(out, names + h.sh_name as usize) == b".opd"
@@ -597,7 +599,7 @@ pub fn normalize_native<'link>(
     let room = growth_bound(&headers, names, data);
     let mut out = vec![0; data.len().checked_add(room).context("PPC64 normalization size overflow")?];
     out[..data.len()].copy_from_slice(data);
-    let len = prepare_for(&mut out, data.len(), name, !storage.relocatable_output())?;
+    let len = prepare_for(&mut out, data.len(), name, !storage.relocatable_output(), storage.lld_input_validation())?;
     out.truncate(len);
     Ok(storage.retain(out).as_slice())
 }
@@ -764,6 +766,40 @@ mod tests {
         let len = out.len();
         out.resize(len + 4096, 0);
         assert!(prepare(&mut out, len, "t").is_err());
+    }
+
+    #[test]
+    fn lld_abi_zero_opd_stays_data_while_gnu_infers_descriptors() {
+        for (lld, abi, flags, count) in [(false, 0u32, 1, 11), (false, 1, 1, 11), (true, 0, 0, 9), (true, 2, 2, 9)] {
+            for code_aliases in [false, true] {
+                let mut out = object();
+                out[48..52].copy_from_slice(&abi.to_le_bytes());
+                let ehdr: Ehdr = read(&out, 0).unwrap();
+                let bound = growth_bound(&headers(&out), ehdr.e_shstrndx.into(), &out);
+                let len = out.len();
+                out.resize(len + bound, 0);
+                let len = prepare_for(&mut out, len, "t", code_aliases, lld).unwrap();
+                out.truncate(len);
+                let ehdr: Ehdr = read(&out, 0).unwrap();
+                assert_eq!({ ehdr.e_flags }, flags);
+                let sections = headers(&out);
+                assert_eq!(sections.len(), count);
+                let syms: Vec<Sym> = table(&out, &sections[6], "t").unwrap();
+                let aliases = syms
+                    .iter()
+                    .filter(|s| {
+                        matches!(c_str(&out, (sections[7].sh_offset + u64::from(s.st_name)) as usize), b".f" | b".g")
+                    })
+                    .count();
+                assert_eq!(aliases, if count == 11 && code_aliases { 2 } else { 0 });
+                if count == 9 {
+                    assert_eq!({ sections[2].sh_size }, 48);
+                    assert_eq!((syms[4].st_shndx, syms[4].st_value), (2, 24));
+                    let relocs: Vec<Rela> = table(&out, &sections[5], "t").unwrap();
+                    assert_eq!((relocs[0].sym(), relocs[0].r_addend), (2, 24));
+                }
+            }
+        }
     }
 
     #[test]

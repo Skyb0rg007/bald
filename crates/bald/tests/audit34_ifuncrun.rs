@@ -174,6 +174,14 @@ fn a34_ifuncrun_01_ppc64_elfv1_call_of_address_taken_ifunc_enters_its_stub() {
     let taken = case.asm("powerpc64-linux-gnu", "taken", &format!(".set TAKE, 1\n{PPC64_V1_IFUNC_CALL}"));
     let mut failures = Vec::new();
     for flavor in ["ld", "ld.lld"] {
+        if flavor == "ld.lld" {
+            for input in [&plain, &taken] {
+                let rejected = case.run(flavor, &["-static", "-o", "rejected", input]);
+                assert!(!rejected.status.success(), "LLD does not support declared ELFv1");
+                assert!(String::from_utf8_lossy(&rejected.stderr).contains("ELFv1"));
+            }
+            continue;
+        }
         let control = format!("plain-{flavor}");
         case.link(flavor, &["-static", "-o", &control, &plain]);
         assert_eq!(case.exit_status("qemu-ppc64-static", &control), 42, "{flavor}: control without `&f`");
@@ -199,7 +207,14 @@ fn a34_ifuncrun_01_ppc64_elfv1_call_of_address_taken_ifunc_enters_its_stub() {
         for flavor in ["ld", "ld.lld"] {
             for (name, object) in [("plain", &dynamic_plain), ("taken", &dynamic_taken)] {
                 let image = format!("pie-{name}-{flavor}");
-                case.link(flavor, &["-pie", "--dynamic-linker=/lib64/ld64.so.1", "-o", &image, object]);
+                let args = ["-pie", "--dynamic-linker=/lib64/ld64.so.1", "-o", &image, object];
+                if flavor == "ld.lld" {
+                    let rejected = case.run(flavor, &args);
+                    assert!(!rejected.status.success(), "LLD does not support declared ELFv1");
+                    assert!(String::from_utf8_lossy(&rejected.stderr).contains("ELFv1"));
+                    continue;
+                }
+                case.link(flavor, &args);
                 let out = Command::new("qemu-ppc64-static").arg(&loader).arg(case.path(&image)).output().unwrap();
                 let status = out.status.code().unwrap_or(-1);
                 if status != 42 {

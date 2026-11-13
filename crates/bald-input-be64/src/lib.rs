@@ -327,7 +327,13 @@ pub fn transcode<'link>(storage: &'link LinkStorage, name: &str, data: &[u8]) ->
     if !ppc64_object {
         return Ok(&out[..data.len()]);
     }
-    let len = bald_input_ppc64_opd::prepare_for(out, data.len(), name, !storage.relocatable_output())?;
+    let len = bald_input_ppc64_opd::prepare_for(
+        out,
+        data.len(),
+        name,
+        !storage.relocatable_output(),
+        storage.lld_input_validation(),
+    )?;
     // Swapping large tables yields to Rayon: another input may allocate
     // from this thread's arena before we resume. Reclaim only if this is
     // still its latest allocation, checked without yielding again.
@@ -395,14 +401,14 @@ impl InPlace {
     /// Transcode the file in `buf[..len]`, with `room` bytes of zeroes after
     /// it; returns the image's length.
     pub fn apply(self, buf: &mut [u8], len: usize) -> usize {
-        self.apply_for(buf, len, true)
+        self.apply_for(buf, len, true, false)
     }
-    pub fn apply_for(self, buf: &mut [u8], len: usize, code_aliases: bool) -> usize {
+    pub fn apply_for(self, buf: &mut [u8], len: usize, code_aliases: bool, lld: bool) -> usize {
         swap_image(&mut buf[..len], &self.plan);
         if self.plan.machine != EM_PPC64 {
             return len;
         }
-        bald_input_ppc64_opd::prepare_for(buf, len, "", code_aliases).unwrap_or_else(|_| {
+        bald_input_ppc64_opd::prepare_for(buf, len, "", code_aliases, lld).unwrap_or_else(|_| {
             // Unreachable for a file `plan` accepted: every table the
             // rewrite reads was bounds-checked, and `room` is its bound.
             // Were it reached, the half-rewritten image must not be read as
