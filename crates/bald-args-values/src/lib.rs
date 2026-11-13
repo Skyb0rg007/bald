@@ -75,6 +75,10 @@ pub fn parse_orphan_handling(mode: &str, lld: bool) -> Result<OrphanHandling> {
     })
 }
 pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool) -> Result<()> {
+    handle_z_with_warning(kw, z, lld, |kw| diagnostics.warn(format_args!("-z {kw} ignored")))
+}
+/// Let the driver defer ignored GNU options until all warning-policy flags settle.
+pub fn handle_z_with_warning(kw: &str, z: &mut ZOptions, lld: bool, mut ignored: impl FnMut(&str)) -> Result<()> {
     let number = |text| {
         if lld {
             bald_args_spelling::numbers::llvm_unsigned(text, 0)
@@ -250,7 +254,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
                     }
                 };
             } else {
-                diagnostics.warn(format_args!("-z {s} ignored"));
+                ignored(s);
             }
         }
         "zicfiss=always" if lld => z.flags.cet.zicfiss = Some(true),
@@ -329,7 +333,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         // These change segment permissions/layout, synthesized GNU properties,
         // GC roots, or dynamic-symbol policy. None is safe to consume as a
         // compatibility no-op.
-        "execute-only" => diagnostics.warn(format_args!("-z {kw} ignored")),
+        "execute-only" => ignored(kw),
         "norelro-nonalloc" => return Err(msg(format!("-z {kw} is not implemented"))),
         // lld's dynamic relocation format: bald writes the target's own,
         // which the link checks this against once the target is known.
@@ -358,7 +362,7 @@ pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool
         }
         // GNU ld and lld warn and go on; a newer compiler driver may pass
         // keywords this linker predates.
-        other => diagnostics.warn(format_args!("-z {other} ignored")),
+        other => ignored(other),
     }
     Ok(())
 }

@@ -1,7 +1,6 @@
 use super::{
     CommonState, DiagnosticsState, ElfDynamicState, ElfLayoutState, ElfLinkState, InputScope, MachoArgs,
-    OptimizationState, PathBuf, PeArgs, Result, check_emulation, handle_z, parse_package_metadata, push_defsym,
-    read_symbol_list,
+    OptimizationState, PathBuf, PeArgs, Result, check_emulation, parse_package_metadata, push_defsym, read_symbol_list,
 };
 use anyhow::bail;
 use bald_args_state::{ParseAction, PrintRequest};
@@ -18,6 +17,7 @@ pub(super) struct State<'state, 'arg> {
     pub macho: &'state mut MachoArgs,
     pub optimization: &'state mut OptimizationState,
     pub pe: &'state mut PeArgs,
+    pub warnings: &'state mut Vec<String>,
 }
 pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
@@ -375,7 +375,11 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
         return Ok(());
     }
     if (lld && bald_args_values::lld_ignores_z(value)) || (!lld && value == "nognustack") {
-        diagnostics.warn(format_args!("-z {value} ignored"));
+        if lld {
+            diagnostics.warn(format_args!("-z {value} ignored"));
+        } else {
+            state.warnings.push(format!("-z {value} ignored"));
+        }
         return Ok(());
     }
     if let Some((name, family)) = bald_args_spelling::targets::option(value)
@@ -399,7 +403,13 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
         }
         return Ok(());
     }
-    handle_z(diagnostics, value, &mut link.z, lld)?;
+    bald_args_values::handle_z_with_warning(value, &mut link.z, lld, |value| {
+        if lld {
+            diagnostics.warn(format_args!("-z {value} ignored"));
+        } else {
+            state.warnings.push(format!("-z {value} ignored"));
+        }
+    })?;
     if value == "undefs" {
         link.unresolved =
             bald_args_elf::Unresolved::IgnoreInObjectFiles.with_shlib_undefined(link.allow_shlib_undefined);
