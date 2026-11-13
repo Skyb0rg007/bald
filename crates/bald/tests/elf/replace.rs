@@ -3650,11 +3650,35 @@ fn a_name_another_object_hides_does_not_stop_an_edit() {
         t.obj("lib.cc", &lib("inlined(x) * 3"), &plus),
         t.obj("hider.cc", &hider, &plus),
     ];
-    assert_eq!(route(&link(&t, &inputs, false).1), "full");
-    for body in ["inlined(x) * 5 + (x > 1 ? inlined(x + 2) : 9)", "inlined(x)"] {
-        t.obj("lib.cc", &lib(body), &plus);
-        let (_, log) = link(&t, &inputs, false);
-        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    // As GNU ld leaves a hidden name global, and as LLD makes it local.
+    for personality in ["gnu", "lld"] {
+        let relink = |t: &TestDir, cold: bool| {
+            let mut command = driver(t, "cc");
+            command.args(LINK).arg("-o").arg(t.path(if cold { "fresh" } else { "out" })).args(&inputs);
+            command.env("BALD_PERSONALITY", personality);
+            let cache = if cold { "0".into() } else { t.path(&format!("cache-{personality}")) };
+            let out = command.env("BALD_CACHE", cache).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        let named = |t: &TestDir, image: &str| {
+            let symbols = Command::new("readelf").arg("-Ws").arg(t.path(image)).output().unwrap();
+            let symbols = String::from_utf8_lossy(&symbols.stdout).into_owned();
+            let row = symbols.lines().find(|line| line.ends_with(" _Z7inlinedi")).expect("no inlined").to_owned();
+            row.split_whitespace().skip(4).take(2).collect::<Vec<_>>().join(" ")
+        };
+        t.obj("lib.cc", &lib("inlined(x) * 3"), &plus);
+        let _ = std::fs::remove_file(t.path("out"));
+        assert_eq!(route(&relink(&t, false)), "full", "{personality}");
+        for body in ["inlined(x) * 5 + (x > 1 ? inlined(x + 2) : 9)", "inlined(x)"] {
+            t.obj("lib.cc", &lib(body), &plus);
+            let log = relink(&t, false);
+            assert_eq!(route(&log), "replace", "{personality}: {log}");
+            relink(&t, true);
+            assert_eq!(stdout(&t.path("out"), &[]), stdout(&t.path("fresh"), &[]));
+            assert_loads_like(&t.path("out"), &t.path("fresh"));
+            assert_eq!(named(&t, "out"), named(&t, "fresh"), "{personality}");
+        }
     }
 }
 

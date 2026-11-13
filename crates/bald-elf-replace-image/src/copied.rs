@@ -23,45 +23,44 @@ impl<'a> Image<'a> {
         tables.flat_map(|(i, _)| self.elf.relas_of(i, copy)).collect()
     }
     pub(super) fn copy_definitions(&self) -> Result<&[Definition<'a>], String> {
-        self.copied
-            .get_or_init(|| {
-                let copy = self.machine.unwrap_or(bald_elf_replace_arch::Machine::X86_64).kinds().copy;
-                let relocations = self.copy_relocations(copy);
-                if relocations.is_empty() {
-                    return Ok(Vec::new());
+        bald_elf_replace_elf::made(&self.copied, || {
+            let copy = self.machine.unwrap_or(bald_elf_replace_arch::Machine::X86_64).kinds().copy;
+            let relocations = self.copy_relocations(copy);
+            if relocations.is_empty() {
+                return Ok(Vec::new());
+            }
+            let table = self.dynsym.ok_or("COPY relocations have no dynamic symbols")?;
+            let symbols = self.elf.symbols(table).ok_or("unreadable COPY symbols")?;
+            let mut definitions = Vec::new();
+            let mut names = FxHashSet::default();
+            for r in &relocations {
+                let symbol = *symbols.get(r.sym as usize).ok_or("invalid COPY symbol")?;
+                let section = self.elf.sections.get(symbol.shndx as usize);
+                if !symbol.in_section()
+                    || symbol.binding() == STB_LOCAL
+                    || symbol.kind() != STT_OBJECT
+                    || symbol.value != r.offset
+                    || section.is_none_or(|s| {
+                        s.flags & (SHF_ALLOC | SHF_WRITE) != SHF_ALLOC | SHF_WRITE
+                            || symbol.value < s.addr
+                            || symbol
+                                .value
+                                .checked_add(symbol.size)
+                                .is_none_or(|end| s.addr.checked_add(s.size).is_none_or(|limit| end > limit))
+                    })
+                {
+                    return Err("invalid COPY definition".into());
                 }
-                let table = self.dynsym.ok_or("COPY relocations have no dynamic symbols")?;
-                let symbols = self.elf.symbols(table).ok_or("unreadable COPY symbols")?;
-                let mut definitions = Vec::new();
-                let mut names = FxHashSet::default();
-                for r in &relocations {
-                    let symbol = *symbols.get(r.sym as usize).ok_or("invalid COPY symbol")?;
-                    let section = self.elf.sections.get(symbol.shndx as usize);
-                    if !symbol.in_section()
-                        || symbol.binding() == STB_LOCAL
-                        || symbol.kind() != STT_OBJECT
-                        || symbol.value != r.offset
-                        || section.is_none_or(|s| {
-                            s.flags & (SHF_ALLOC | SHF_WRITE) != SHF_ALLOC | SHF_WRITE
-                                || symbol.value < s.addr
-                                || symbol
-                                    .value
-                                    .checked_add(symbol.size)
-                                    .is_none_or(|end| s.addr.checked_add(s.size).is_none_or(|limit| end > limit))
-                        })
-                    {
-                        return Err("invalid COPY definition".into());
-                    }
-                    let name = self.elf.symbol_name(table, symbol).ok_or("bad COPY name")?;
-                    if name.is_empty() || !names.insert(name) {
-                        return Err("ambiguous COPY definitions".into());
-                    }
-                    definitions.push(Definition { name, index: r.sym, symbol });
+                let name = self.elf.symbol_name(table, symbol).ok_or("bad COPY name")?;
+                if name.is_empty() || !names.insert(name) {
+                    return Err("ambiguous COPY definitions".into());
                 }
-                Ok(definitions)
-            })
-            .as_deref()
-            .map_err(Clone::clone)
+                definitions.push(Definition { name, index: r.sym, symbol });
+            }
+            Ok(definitions)
+        })
+        .as_deref()
+        .map_err(Clone::clone)
     }
 
     /// The names of the shared-library variables the image holds copies of.

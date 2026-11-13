@@ -3,7 +3,7 @@
 //! its loaded extent.
 
 use bald_elf_replace_arch::Machine;
-use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, string, u64_at};
+use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, made, string, u64_at};
 use bald_elf_types::{
     DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, DT_RELR, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_LOAD, PT_NULL, PT_TLS,
     SHN_UNDEF, SHT_DYNSYM, SHT_RELA, SHT_SYMTAB, STB_LOCAL,
@@ -185,7 +185,7 @@ impl<'a> Image<'a> {
 
     /// `.symtab`'s entries, decoded once.
     pub fn symbols(&self) -> Option<&[Symbol]> {
-        self.symbols.get_or_init(|| self.elf.symbols(self.symtab?)).as_deref()
+        made(&self.symbols, || self.elf.symbols(self.symtab?)).as_deref()
     }
 
     /// The global definitions of `names`: each name's `.symtab` entry that
@@ -272,7 +272,7 @@ impl<'a> Image<'a> {
         };
         let mut asked = self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // A name the image imports is no definition of its own.
-        let imported = self.imported.get_or_init(|| self.import_names());
+        let imported = made(&self.imported, || self.import_names());
         let fresh: Vec<&[u8]> = (names.iter().copied())
             .filter(|name| !found.contains_key(*name) && !asked.contains_key(*name) && !imported.contains(name))
             .collect();
@@ -303,7 +303,7 @@ impl<'a> Image<'a> {
 
     /// Every symbol `globals` answers from, with its name.
     pub fn named_globals(&self) -> &[(&'a [u8], Symbol)] {
-        self.named.get_or_init(|| self.name_globals()).as_deref().unwrap_or_default()
+        made(&self.named, || self.name_globals()).as_deref().unwrap_or_default()
     }
 
     fn name_globals(&self) -> Option<Named<'a>> {
@@ -550,7 +550,7 @@ impl<'a> Image<'a> {
 
     /// Every record of every `SHT_RELA` section the dynamic loader reads.
     pub fn dynamic_relocations(&self) -> &[Rela] {
-        self.relocations.get_or_init(|| {
+        made(&self.relocations, || {
             let dynsym = self.dynsym.map(|i| i as u32);
             let mut indirect = Vec::new();
             let mut records = Vec::new();
