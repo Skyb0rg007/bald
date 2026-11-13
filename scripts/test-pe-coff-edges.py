@@ -118,16 +118,16 @@ class Edges(unittest.TestCase):
         self.link_log = r.stderr
         return Image(out) if success else r
 
-    def traditional(self, null=True, external=True, arch='x86_64', code=False):
+    def traditional(self, null=True, external=True, arch='x86_64', code=False, align=3):
         directive = '.quad' if arch != 'i686' else '.long'
         ordinal = '0x8000000000000001' if arch != 'i686' else '0x80000001'
-        return self.cc(f'trad-{null}-{external}-{arch}-{code}',
-                       '.section .idata$2,"' + ('xr' if code else 'dw') + '"\n' +
+        return self.cc(f'trad-{null}-{external}-{arch}-{code}-{align}',
+                       '.section .idata$2,"' + ('xr' if code else 'dw') + '"\n.p2align 2\n' +
                        ('.globl head\nhead:\n' if external else '') +
                        '.rva ilt\n.long 0,0\n.rva dllname\n.rva iat\n' +
-                       ('.section .idata$3,"dw"\n.space 20\n' if null else '') +
-                       '.section .idata$4,"dw"\n.p2align 3\nilt:' + directive + ' ' + ordinal + ',0\n'
-                       '.section .idata$5,"dw"\n.p2align 3\niat:' + directive + ' ' + ordinal + ',0\n'
+                       ('.section .idata$3,"dw"\n.p2align 2\n.space 20\n' if null else '') +
+                       f'.section .idata$4,"dw"\n.p2align {align}\nilt:' + directive + ' ' + ordinal + ',0\n'
+                       f'.section .idata$5,"dw"\n.p2align {align}\niat:' + directive + ' ' + ordinal + ',0\n'
                        '.section .idata$7,"dr"\ndllname:.asciz "old.dll"\n', arch)
 
     def debug(self, symbol):
@@ -191,13 +191,40 @@ class Edges(unittest.TestCase):
         self.assertEqual(image.bytes(rva + 16, 8), bytes(8))
 
     def test_import_insertions_preserve_alignment(self):
-        for null, mixed in ((False, False), (True, True), (False, True)):
-            with self.subTest(null=null, mixed=mixed):
-                obj = self.entry(extra='.data\n.quad api\n' if mixed else '')
-                inputs = [obj, self.traditional(null)] + ([self.imp()] if mixed else [])
-                image = self.link('alignment', inputs)
-                for ilt, _, iat in image.imports():
-                    self.assertEqual((ilt % 8, iat % 8), (0, 0))
+        for arch in ARCHES:
+            width = 4 if arch == 'i686' else 8
+            pointer = '.long' if width == 4 else '.quad'
+            for null, mixed in ((False, False), (True, False), (True, True), (False, True)):
+                for align in (3, 5):
+                    obj = self.entry(arch, '.data\n' + pointer + ' api\n' if mixed else '')
+                    inputs = [obj, self.traditional(null, arch=arch, align=align)]
+                    if mixed:
+                        inputs.append(self.imp(arch=arch))
+                    for binary in (BINARY, reference_lld('lld-link')):
+                        for debug in (False, True):
+                            with self.subTest(arch=arch, null=null, mixed=mixed, align=align, debug=debug, binary=binary):
+                                image = self.link('alignment', inputs, *(['/debug:full'] if debug else []), binary=binary)
+                                imports = image.imports()
+                                self.assertEqual(len(imports), 2 if mixed else 1)
+                                self.assertEqual(sum(image.bytes(name, 8) == b'old.dll\0' for _, name, _ in imports), 1)
+                                directory, size = image.directory(1)
+                                self.assertEqual(size, 20 * (len(imports) + 1))
+                                self.assertEqual(image.bytes(directory + 20 * len(imports), 20), bytes(20))
+                                if debug:
+                                    debug_rva, debug_size = image.directory(6)
+                                    self.assertGreaterEqual(debug_size, 28)
+                                    codeview = [image.bytes(debug_rva + at, 28) for at in range(0, debug_size, 28)
+                                                if u32(image.bytes(debug_rva + at, 28), 12) == 2]
+                                    self.assertEqual(len(codeview), 1)
+                                    self.assertEqual(image.bytes(u32(codeview[0], 20), 4), b'RSDS')
+                                for ilt, name, iat in imports:
+                                    traditional = image.bytes(name, 8) == b'old.dll\0'
+                                    required = 1 << align if traditional else width
+                                    self.assertEqual((ilt % required, iat % required), (0, 0))
+                                    if traditional:
+                                        ordinal = ((1 << (8 * width - 1)) | 1).to_bytes(width, 'little') + bytes(width)
+                                        self.assertEqual(image.bytes(ilt, 2 * width), ordinal)
+                                        self.assertEqual(image.bytes(iat, 2 * width), ordinal)
 
     def test_wholearchive_short_imports_are_eager(self):
         for binary in (BINARY, reference_lld('lld-link')):

@@ -170,6 +170,8 @@ fn apply_impl<const BATCH: bool>(
 
 // The uniform-offset fast path is exact when the destination already meets
 // the source alignment. Only a misaligned native-only source needs repacking.
+// Traditional import plans also own reserved bytes between native chunks;
+// retain their source-relative coordinates with the uniform-offset path.
 fn repack_native(
     prepared: &mut Prepared<'_>,
     objects: &[CoffObject<'_>],
@@ -182,6 +184,7 @@ fn repack_native(
         || src.chars & bald_coff_types::IMAGE_SCN_MEM_EXECUTE != 0
         || prepared.gnu_ld
         || prepared.outsecs[destination.index()].size.is_multiple_of(src.align)
+        || prepared.traditional_import.is_some_and(|import| import.out == source)
     {
         return Ok(false);
     }
