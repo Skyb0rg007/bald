@@ -1,6 +1,6 @@
 # Lazy shared-library symbols
 
-Status: approved 2026-11-13, in progress. Numbers are for a small C++ PIE linked against
+Status: approved 2026-11-13; stages 1-4 landed (see Outcome), stage 5 not needed. Numbers are for a small C++ PIE linked against
 libstdc++, libm, libc and libgcc_s (gcc's captured command, BALD_CACHE=0, 7950X3D), 4.6 ms.
 
 ## Why
@@ -54,9 +54,9 @@ byte identity in both personalities where order does not change, and the scoreca
    pair positions across walks (`dso_name_globals` with aliases, start/stop counts) stay aligned.
    Order leaks into .dynsym export order; allowed by docs/output-order-policy.md, checked for
    determinism and runtime behaviour.
-4. **Walk-heavy passes stop walking**: archive seeding, the export-candidate scan and as-needed
+4. **(done for the default path, badb319963) Walk-heavy passes stop walking**: archive seeding, the export-candidate scan and as-needed
    selection probe by name where the other side is smaller.
-5. **Extraction stops inserting library names into the lazy table**; an unresolved name probes the
+5. **(not needed: the lazy table holds archive members' definitions only) Extraction stops inserting library names into the lazy table**; an unresolved name probes the
    libraries in command-line order and competes with archive providers by position.
 
 Stages 2-3 landed together: no pass builds a map in a small link in either personality; the
@@ -67,3 +67,13 @@ README links byte-identical except ClickHouse (libc imports in symbol order; det
 In a default (LLD) small link, the passes that walk are: `export_candidate_names`, layout aliases
 (`bald-layout-dyn-info/src/aliases.rs`), as-needed selection (`bald-layout-dyn-select`), and archive
 seeding (`bald-resolve-extract-seed-inputs`). GNU mode walks in about fifteen more places.
+
+## Outcome
+
+Small C++ link (prog.rsp above), medians: 4.7 ms before stage 2, 4.5 after it, 4.2 after stage 4.
+libstdc++'s parse on the main thread went 0.74 -> ~0.28 ms (light pass plus key list); layout
+0.64 -> 0.51 ms; the post-layout shared-library check is back at its old 0.06 ms. Library-name work
+left: the key list's ~550 KB per libstdc++ (page faults in the parse), archive seeding's probe of
+every key (~0.15 ms CPU, across workers), the one-time duplicate-key check (~0.07 ms CPU), and
+`export_candidate_names`' copy plus a lookup of every key in layout. GNU mode still walks in the
+places listed above, now in symbol order without a map.
