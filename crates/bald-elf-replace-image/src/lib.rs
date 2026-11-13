@@ -208,7 +208,7 @@ impl<'a> Image<'a> {
         let named = names.iter().copied().filter(|name| !name.contains(&0));
         let (long, short): (Vec<&[u8]>, Vec<&[u8]>) = named.partition(|name| name.len() >= 8);
         let mut headed: FxHashMap<&[u8], FxHashSet<&[u8]>> = FxHashMap::default();
-        long.into_iter().for_each(|name| drop(headed.entry(&name[..8]).or_default().insert(name)));
+        long.into_iter().for_each(|name| _ = headed.entry(&name[..8]).or_default().insert(name));
         let hit = |symbol: &Symbol| {
             let rest = strings.get(symbol.name as usize..).filter(|_| eligible(symbol))?;
             let is = |name: &&&[u8]| rest.get(name.len()) == Some(&0) && rest.starts_with(name);
