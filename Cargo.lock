@@ -72,6 +72,8 @@ dependencies = [
  "bald-pe-incr-pseudo-state",
  "bald-pe-incr-state",
  "bald-pe-lib",
+ "bald-pe-lto-selection",
+ "bald-pe-lto-support",
  "bald-performance-policy",
  "bald-relink-cost",
  "bald-test-support-base",

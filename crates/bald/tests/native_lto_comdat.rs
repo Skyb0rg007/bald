@@ -112,10 +112,16 @@ fn native_lto_comdat_rules_match_emitted_coff() {
             let inputs: Vec<_> = data.iter().map(|b| NativeInput::new(b)).collect();
             let refs: Vec<_> = inputs.iter().collect();
             let options = CompileOptions { threads: 2, cache_dir: None, backend: &[], tuning: None };
-            let mut selection = bald_pe_driver_lto::comdat::Selection::default();
+            let mut selection = bald_pe_lto_selection::Selection::default();
             let positions: Vec<_> = (0..inputs.len()).collect();
+            let bindings = bald_pe_lto_support::symbols::bindings(
+                inputs.iter().map(|input| input.metadata(&session)),
+                &positions,
+                std::iter::empty(),
+            )
+            .unwrap();
             let mut select = |probes: &[bald_llvm_lto_bridge::Probe<'_>]| {
-                selection.select(&[], probes, (&[], &positions), (&[], &Default::default()))
+                selection.select(&[], probes, (&[], &positions), &bindings)
             };
             let objects = session.native_link(&refs, options).compile_selected(
                 &helper,
