@@ -495,16 +495,23 @@ pub fn changed_objects<'a>(
         let old = changed(old, image, loaded, &key)?;
         found.push(Input { key, hash: 0, data: bald_elf_replace_object::empty(), old });
     }
-    for input in &changes.files {
+    // Where each loose object was, and its hash: for all of them at once.
+    // An edit to a C++ template rebuilds an object for every instantiation.
+    let placed = |input: &ChangedInput| -> Option<Result<Input<'a>, String>> {
         let bytes: &'static [u8] = input.data;
-        if !bytes.starts_with(b"!<arch>\n") {
-            let key = stable(&input.cache_path);
-            let old = match state.and_then(|s| from_state(s, &key)) {
-                Some(old) => changed(old, image, loaded, &key)?,
-                None if added.contains(&input.cache_path) => Old::default(),
-                None => from_cache(loaded, image, state, &input.cache_path, None, bytes)?,
-            };
-            found.push(Input { key, hash: hash(bytes), data: bytes, old });
+        let key = (!bytes.starts_with(b"!<arch>\n")).then(|| stable(&input.cache_path))?;
+        let old = match state.and_then(|s| from_state(s, &key)) {
+            Some(old) => changed(old, image, loaded, &key),
+            None if added.contains(&input.cache_path) => Ok(Old::default()),
+            None => from_cache(loaded, image, state, &input.cache_path, None, bytes),
+        };
+        Some(old.map(|old| Input { key, hash: bald_input_fingerprint::probe_hash(bytes), data: bytes, old }))
+    };
+    let placed: Vec<_> = changes.files.par_iter().map(placed).collect();
+    for (input, placed) in changes.files.iter().zip(placed) {
+        let bytes: &'static [u8] = input.data;
+        if let Some(placed) = placed {
+            found.push(placed?);
             continue;
         }
         let keys = keys.get_or_init(|| AllRecordedKeys::new(loaded));

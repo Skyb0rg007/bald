@@ -190,7 +190,12 @@ pub fn binding(
 ) -> Result<(), String> {
     let weak = new.binding() == bald_elf_types::STB_WEAK;
     if old.is_some_and(|old| match old.binding() {
-        STB_LOCAL => was_weak != weak || old.visibility() != 0 && old.visibility() != new.visibility(),
+        // Another object's view hides a name this one leaves default, as
+        // `visibility` allows: the image has the stricter of the two.
+        STB_LOCAL => {
+            let hidden_elsewhere = matches!(old.visibility(), 1 | 2) && new.visibility() == 0;
+            was_weak != weak || old.visibility() != 0 && old.visibility() != new.visibility() && !hidden_elsewhere
+        }
         binding => binding != new.binding(),
     }) {
         return Err("a pinned binding changed".into());

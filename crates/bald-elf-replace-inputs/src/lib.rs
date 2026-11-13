@@ -221,6 +221,26 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             entry.meta.iter().any(|meta| meta.len as usize == name.len() && meta.h == hash && meta.c == confirm)
         })
     }
+    /// [`Self::previously_named`] for any of `keys`, asked of many names:
+    /// the names the objects had are gathered once.
+    pub fn named_before<'k>(&'k self, keys: impl Iterator<Item = &'k str>) -> impl Fn(&[u8]) -> bool + 'k {
+        let (mut stated, mut cached) = (FxHashSet::default(), FxHashSet::default());
+        for key in keys {
+            if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
+                stated.extend(record.undefined.iter().chain(record.names.iter().map(|n| &n.name)).map(Vec::as_slice));
+            } else if let Some(entry) = self.loaded.index.get(key.as_bytes()) {
+                cached.extend(entry.meta.iter().map(|meta| (meta.len, meta.h, meta.c)));
+            }
+        }
+        move |name: &[u8]| {
+            let hashed = || {
+                let confirm = bald_input_name::name_confirm(self.keys, name);
+                u32::try_from(name.len())
+                    .is_ok_and(|len| cached.contains(&(len, bald_input_name::name_bytes_hash(name), confirm)))
+            };
+            stated.contains(name) || (!cached.is_empty() && hashed())
+        }
+    }
     /// The unchanged input files the cache records, mapped.
     fn maps(&self) -> &[Mapped<'link>] {
         self.maps.get_or_init(|| self.mapped(&|_, _| true))

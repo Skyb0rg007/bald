@@ -3635,6 +3635,27 @@ fn a_name_another_object_hides_does_not_stop_an_edit() {
         let (_, log) = link(&t, &inputs, false);
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
     }
+    // An inline function of C++ is in a group, and the edited object's
+    // copy is the image's, a local there: the other object's view hid it.
+    let shared = |how: &str| format!("{how} inline __attribute__((noinline)) int inlined(int x) {{ return x + 1; }}\n");
+    let lib = |body: &str| format!("{}extern \"C\" int value(int x) {{ return {body}; }}\n", shared(""));
+    let hider = format!(
+        "{}extern \"C\" int hides(int x) {{ return inlined(x); }}\n",
+        shared("__attribute__((visibility(\"hidden\")))")
+    );
+    let mut t = TestDir::new();
+    let plus = [FLAGS, &["-fno-exceptions"]].concat();
+    let inputs = [
+        t.obj("main.c", main, FLAGS),
+        t.obj("lib.cc", &lib("inlined(x) * 3"), &plus),
+        t.obj("hider.cc", &hider, &plus),
+    ];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for body in ["inlined(x) * 5 + (x > 1 ? inlined(x + 2) : 9)", "inlined(x)"] {
+        t.obj("lib.cc", &lib(body), &plus);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    }
 }
 
 /// A GNU link of a shared library leaves the address of a protected export

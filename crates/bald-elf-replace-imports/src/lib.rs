@@ -79,16 +79,13 @@ pub fn prove<'s>(
     // a reference by that spelling is one to the import.
     let versioned = versioned(image);
     let spelled = |name: &[u8]| versioned.get(name).map(Vec::as_slice);
-    let named = |key: &str, name: &[u8]| {
-        shelf.previously_named(key, name) || spelled(name).is_some_and(|spelled| shelf.previously_named(key, spelled))
-    };
+    // By a changed object the patch lays out whole.
+    let before = shelf.named_before(changed.iter().filter(|c| c.old.present.is_none()).map(|c| c.key.as_str()));
+    let named = |name: &[u8]| before(name) || spelled(name).is_some_and(&before);
     let names =
         |name: &[u8]| undefined.contains(name) || spelled(name).is_some_and(|spelled| undefined.contains(spelled));
-    let affected: FxHashSet<&[u8]> = image
-        .import_names()
-        .into_iter()
-        .filter(|name| changed.iter().any(|c| c.old.present.is_none() && named(&c.key, name)) || names(name))
-        .collect();
+    let affected: FxHashSet<&[u8]> =
+        image.import_names().into_iter().filter(|name| named(name) || names(name)).collect();
     let imports = image.imports(&affected);
     if imports.iter().any(|(name, import)| import.weak && strong_reference(&strong, name, spelled(name))) {
         return Err("an import gained a strong reference".into());
@@ -151,10 +148,7 @@ pub fn prove<'s>(
                 c.object.symbols.iter().enumerate().any(defined)
             };
             let went = changed.iter().any(|c| c.old.globals.contains_key(*name)) && !changed.iter().any(defines);
-            !went
-                && !referred.contains(*name)
-                && !names(name)
-                && changed.iter().any(|c| c.old.present.is_none() && named(&c.key, name))
+            !went && !referred.contains(*name) && !names(name) && named(name)
         })
         .map(<[u8]>::to_vec)
         .collect();
