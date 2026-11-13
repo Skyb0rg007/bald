@@ -74,6 +74,24 @@ pub fn check_preemptible_references(dir: &Path, target: &Target<'_>, references:
                 _ => &[],
             };
             for args in refused {
+                if reference.rtype == "R_PPC64_TOC16_HA" {
+                    let gnu = bald_as("gnu", &[&["-e", "f"][..], *args].concat(), &[&obj, &libext], &out);
+                    // GNU permits a TOC-relative reference to this object's
+                    // definition, but an imported definition is unresolvable
+                    // even with -Bsymbolic. LLD rejects both preemptible forms.
+                    if sym == "dat" {
+                        assert!(gnu.status.success(), "GNU {name} {args:?}: {}", stderr(&gnu));
+                    } else {
+                        let diagnostic = format!("{} against `{sym}`", reference.rtype);
+                        assert!(
+                            !gnu.status.success()
+                                && stderr(&gnu).contains(&diagnostic)
+                                && stderr(&gnu).contains("cannot be resolved at link time"),
+                            "GNU {name} {args:?}: {}",
+                            stderr(&gnu)
+                        );
+                    }
+                }
                 let output = link(args);
                 let expected = format!("{} against `{sym}` cannot bind to a preemptible symbol", reference.rtype);
                 assert!(
@@ -99,7 +117,12 @@ pub fn check_preemptible_references(dir: &Path, target: &Target<'_>, references:
 }
 
 fn bald(args: &[&str], inputs: &[&Path], output: &Path) -> Output {
+    bald_as("lld", args, inputs, output)
+}
+
+fn bald_as(personality: &str, args: &[&str], inputs: &[&Path], output: &Path) -> Output {
     Command::new(bald_test_support_base::bald_executable())
+        .env("BALD_PERSONALITY", personality)
         .args(args)
         .args(inputs)
         .arg("-o")
