@@ -62,17 +62,18 @@ int main(void) {
     }
 }
 
-/// An undefined weak thread-local in a static image sits at TP offset 0, as
-/// GNU ld and lld resolve it, through local-exec and through the TLSDESC and
+/// An undefined weak thread-local in a static image sits at TP offset 0,
+/// through local-exec and through the TLSDESC and
 /// traditional general-dynamic sequences relaxed to it, and through an
-/// initial-exec GOT slot, in a dynamic PIE too: its address is the thread
-/// pointer, not an offset out of range (nor, in a PIE, the link-time thread
-/// pointer's distance from address 0).
+/// initial-exec GOT slot. A dynamic PIE's unresolved TLSDESC instead
+/// resolves to null: GNU's AArch64 backend ignores the switch requesting
+/// loader-less weak references.
 #[test]
 fn undefined_weak_thread_local_is_at_the_thread_pointer() {
-    let Some(t) = setup() else {
+    let Some(mut t) = setup() else {
         return;
     };
+    t.env.push(("BALD_PERSONALITY", "gnu".into()));
     t.write(
         "wt.c",
         r#"
@@ -94,9 +95,9 @@ int main(void) {
     ] {
         let obj = format!("wt-{model}.o");
         t.cc(&[flags, &["-O2", "-c", "wt.c", "-o", &obj]].concat());
-        // A dynamic PIE too: explicitly keep the weak symbol loader-less.
-        // The default permits the loader to bind it (an unresolved TLSDESC
-        // then produces a null address instead of the thread pointer).
+        // GNU's AArch64 backend ignores nodynamic-undefined-weak. In a
+        // dynamic PIE an unresolved descriptor therefore produces a null
+        // address, while the other models retain their TP-relative result.
         for mode in ["-static", "-static-pie", "-pie"] {
             if model == "le" && mode != "-static" {
                 continue;
@@ -104,9 +105,12 @@ int main(void) {
             let exe = format!("wt-{model}{mode}");
             let weak = if mode == "-pie" { &["-Wl,-z,nodynamic-undefined-weak"][..] } else { &[] };
             t.cc(&[&[mode][..], weak, &[&obj, "-o", &exe]].concat());
-            t.expect(&exe, "1 1\n");
+            let expected = if model == "desc" && mode == "-pie" { "0 0\n" } else { "1 1\n" };
+            t.expect(&exe, expected);
         }
     }
+    t.gnu(&["-pie", "-Wl,-z,nodynamic-undefined-weak", "wt-desc.o", "-o", "wt-desc-nodynamic-gnu"]);
+    t.expect("wt-desc-nodynamic-gnu", "0 0\n");
     // Retain the default loader-bound policy too, against GNU ld: the
     // unresolved descriptor's address is null, not TP offset zero.
     t.cc(&["-pie", "wt-desc.o", "-o", "wt-desc-loader"]);

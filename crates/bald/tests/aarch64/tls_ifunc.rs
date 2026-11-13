@@ -79,50 +79,50 @@ void _start(void){ a += get_a(); b += (int)get_b(); for(;;); }
 
 #[test]
 fn tls_initial_exec_got_slot() {
-    // Initial-exec loads the TP-relative offset from a GOT slot (TLSIE
-    // ADR_GOTTPREL_PAGE21 + LD64_GOTTPREL_LO12_NC). For a module-local
-    // thread-local in an executable the slot is a link-time constant: decode
-    // the ADRP+LDR pair, read the slot, and confirm it equals 16 + the block
-    // offset (the same TP-relative value local-exec would compute).
+    // The tiny model's initial-exec literal load keeps its GOT slot, as in
+    // GNU ld. The ordinary ADRP+LDR pair relaxes to MOVZ+MOVK even under
+    // --no-relax. For a module-local thread-local the retained slot is a
+    // link-time constant: decode its address and confirm it equals 16 + the
+    // block offset (the same TP-relative value local-exec would compute).
     if !tools() {
         eprintln!("skipping: tools unavailable");
         return;
     }
     let t = A::new();
-    let user = cc_tls(
-        &t,
-        "ieu.c",
+    let user = clang_object(
+        &t.path("ieu.c"),
         r"
 extern __thread int tv;
 int get_tv(void){ return tv; }
 void _start(void){ tv += get_tv(); for(;;); }
 ",
-        "initial-exec",
-        "-fno-pic",
+        &[
+            "-target",
+            "aarch64-linux-gnu",
+            "-O1",
+            "-fno-pic",
+            "-mcmodel=tiny",
+            "-ftls-model=initial-exec",
+            "-ffreestanding",
+            "-fno-asynchronous-unwind-tables",
+        ],
     );
+    assert!(readelf_stdout(&["-r", "-W"], &user).contains("R_AARCH64_TLSIE_LD_GOTTPREL_PREL19"));
     let def = t.cc("ied.c", "__thread int tv = 42;\n");
     let exe = t.path("ie.elf");
     let out = bald_ok(&exe, &["--no-relax", "-e", "_start"], &[&user, &def]);
     assert!(out.status.success(), "bald TLS-IE link failed:\n{}", String::from_utf8_lossy(&out.stderr));
 
     let dis = objdump(&exe, "get_tv");
-    let page = dis
+    let slot_address = dis
         .lines()
         .find_map(|l| {
-            l.contains("\tadrp\t")
-                .then(|| u64::from_str_radix(l.rsplit(", ").next().unwrap().trim().trim_start_matches("0x"), 16).ok())
-                .flatten()
+            let (_, operands) = l.split_once("\tldr\t")?;
+            let (_, address) = operands.split_once(", ")?;
+            u64::from_str_radix(address.split_whitespace().next()?.trim_start_matches("0x"), 16).ok()
         })
-        .expect("adrp");
-    let ldr_off = dis
-        .lines()
-        .find_map(|l| {
-            (l.contains("\tldr\t") && l.contains("#0x"))
-                .then(|| u64::from_str_radix(l.rsplit("#0x").next().unwrap().trim_end_matches(']').trim(), 16).ok())
-                .flatten()
-        })
-        .expect("ldr #imm");
-    let slot = u64::from_le_bytes(read_at_va(&exe, page + ldr_off, 8).try_into().unwrap());
+        .expect("TLSIE literal load");
+    let slot = u64::from_le_bytes(read_at_va(&exe, slot_address, 8).try_into().unwrap());
     assert_eq!(slot, 16 + sym_addr(&exe, "tv"), "GOTTPREL slot != TP offset of tv");
 }
 
