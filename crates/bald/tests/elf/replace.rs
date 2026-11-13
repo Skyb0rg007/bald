@@ -2305,7 +2305,8 @@ fn a_version_scripts_local_names_are_found_and_stay_local() {
                 "{twin}int helper(int x) {{ return x * 2; }}\n\
                  __attribute__((visibility(\"hidden\"))) int hidden(int x) {{ return x * 3; }}\n\
                  __attribute__((visibility(\"protected\"))) int guarded(int x) {{ return x * 5; }}\n\
-                 int keep_value(int x) {{ return x + 1; }}\nint first(int);\n\
+                 int keep_value(int x) {{ return x + 1; }}\n\
+                 int first(int); int keep_more(int); int more(int);\n\
                  int value(int x) {{ return {body}; }}\n{more}"
             )
         };
