@@ -336,8 +336,11 @@ int main(int argc, char **argv) {
             self.run_tool([linker, '-shared', '-Bsymbolic', scripted, '-T', 'alias.ld',
                            '-o', 'library.so'])
             result = self.run_tool(['./loader', str(self.root / 'library.so')], success=False)
-            # Bald's script alias retains resolver metadata in both frontends.
-            self.assertEqual(result.returncode, 1 if Path(linker) == Path(reference_lld('ld.lld')) else 0, linker)
+            # Script aliases follow the same frontend-specific pointer policy
+            # as native aliases, while still exporting an IFUNC resolver.
+            self.assertEqual(result.returncode, 1 if Path(linker).name == 'ld.lld' else 0, linker)
+            symbols = self.run_tool(['readelf', '--dyn-syms', '-W', 'library.so']).stdout
+            self.assertRegex(symbols, r'IFUNC\s+GLOBAL\s+DEFAULT\s+\d+\s+public\b')
 
 
 if __name__ == '__main__':
