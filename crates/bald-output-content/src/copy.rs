@@ -24,6 +24,9 @@ struct JobWriter<'a, 'link> {
     output: SharedMut<'a, u8>,
     validated: ValidatedOutput,
 }
+/// The most jobs one parallel write piece takes, whatever their bytes.
+const MAX_PIECE_JOBS: usize = 2048;
+
 impl<'link> JobWriter<'_, 'link> {
     /// # Safety
     /// The job length must equal the section's byte length minus its deletions.
@@ -174,7 +177,12 @@ impl OrderedCopy<'_, '_, '_> {
             while first < end {
                 let base = self.jobs[first].output.start();
                 let mut next = first + 1;
-                while next < end && self.jobs[next].output.end() - base <= chunk_bytes {
+                // Bytes alone let a run of tiny sections (16-64 byte
+                // .rodata or .data.rel.ro pieces: 100k+ jobs on ClickHouse)
+                // become one piece and the write's tail; each job also costs
+                // its relocations and fixed overhead.
+                while next < end && next - first < MAX_PIECE_JOBS && self.jobs[next].output.end() - base <= chunk_bytes
+                {
                     next += 1;
                 }
                 pieces.push((span_index, first, next));
