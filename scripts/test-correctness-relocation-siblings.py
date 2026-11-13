@@ -176,9 +176,17 @@ with tempfile.TemporaryDirectory(prefix='bald-relocation-siblings-') as tmp:
             assert execution.returncode == expected, (driver, execution.returncode)
     for triple, abi, endian in [('powerpc64le-linux-gnu', 2, '<'), ('powerpc64-linux-gnu', 2, '>'), ('powerpc64-linux-gnu', 1, '>')]:
         ppc = assemble(triple, f'.abiversion {abi}\n.text\n.globl _start\n_start: addis 3,2,(x+8)@got@tprel@ha\nld 3,(x+8)@got@tprel@l(3)\nblr\n.section .tdata,"awT",@progbits\n.p2align 3\n.globl x\nx: .quad 3,7\n')
-        for driver in ([lld, 'reference'] if abi == 2 else [lld]):
-            image = link(driver, [ppc])
-            assert struct.unpack(endian + 'II', image.at(image.symbol('_start'), 8)) == (0x60000000, 0x3c6d0000)
+        for driver in [lld, 'reference']:
+            if abi == 1:
+                # LLD rejects explicit ELFv1 inputs before TLS relaxation;
+                # GNU supports them and keeps its keyed-slot checks below.
+                result = link(driver, [ppc], ok=False)
+                diagnostic = (b'ABI version 1 is not supported' if driver == 'reference'
+                              else b'ppc64 ELFv1 ABI is incompatible with ELFv2')
+                assert diagnostic in result.stderr, result.stderr
+            else:
+                image = link(driver, [ppc])
+                assert struct.unpack(endian + 'II', image.at(image.symbol('_start'), 8)) == (0x60000000, 0x3c6d0000)
         image = link(gnu, [ppc])
         assert struct.unpack(endian + 'q', image.section('.got')[-8:])[0] == -0x7000 + 8
         # The same slot is shared by both halves and duplicates, with A in the
@@ -195,7 +203,9 @@ with tempfile.TemporaryDirectory(prefix='bald-relocation-siblings-') as tmp:
                 assert (tprel[0][1] >> 32 == 0) == (visibility == 'hidden')
                 if addend:
                     result = link(lld, [obj], ['-shared'], ok=False)
-                    assert b'initial-exec TLS GOT relocation' in result.stderr
+                    diagnostic = (b'initial-exec TLS GOT relocation' if abi == 2
+                                  else b'ppc64 ELFv1 ABI is incompatible with ELFv2')
+                    assert diagnostic in result.stderr, result.stderr
     loong = assemble('loongarch64-linux-gnu', '.text\n.globl _start\n_start: pcalau12i $a0,%ie_pc_hi20(x+8)\nld.d $a0,$a0,%ie_pc_lo12(x+8)\nret\n.section .tdata,"awT",@progbits\n.globl x\nx: .dword 3,7\n')
     for driver in [lld, 'reference']:
         image = link(driver, [loong])
