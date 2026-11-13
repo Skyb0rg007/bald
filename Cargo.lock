@@ -5983,6 +5983,7 @@ dependencies = [
  "bald-elf-types",
  "bald-layout-builtin-segments",
  "bald-layout-control",
+ "bald-layout-insert-contract",
  "bald-layout-merge-types",
  "bald-layout-placement",
  "bald-layout-segments",

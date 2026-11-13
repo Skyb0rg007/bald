@@ -148,3 +148,141 @@ fn eager_flags_keep_ppc64_and_sh4_lazy_slots_outside_insert_relro() {
     }
     assert!(has_relro(&outputs, &order, true, (false, Some(&script), Arch::X86_64)));
 }
+
+#[test]
+fn eager_ppc64_default_slot_storage_is_relro_but_explicit_data_placement_is_not() {
+    for arch in [Arch::Ppc64, Arch::Ppc64Be, Arch::Ppc64V1] {
+        for now in [false, true] {
+            let mut outputs = [output(b".text", None), output(b".plt", None)];
+            outputs[1].flags = 3;
+            outputs[1].inputs.set_lazy_binding_slots(true);
+            let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)];
+            let mut script = Sections::from_parsed(
+                vec![],
+                vec![],
+                vec![Insert { start: 0, end: 0, section: ".text".into(), after: true }],
+                vec![],
+                vec![],
+                vec![],
+            );
+            script.z.now = now;
+            assert_eq!(has_relro(&outputs, &order, now, (false, Some(&script), arch)), now);
+            script.replace_commands(vec![Command::Output(Box::new(bald_script_sections::OutputSection {
+                name: ".plt".into(),
+                ..Default::default()
+            }))]);
+            script.inserts = vec![Insert { start: 0, end: 1, section: ".data".into(), after: true }];
+            outputs[1].script_command = NonZeroU32::new(1);
+            assert!(!has_relro(&outputs, &order, now, (false, Some(&script), arch)));
+        }
+    }
+}
+
+#[test]
+fn ppc64_address_assignment_preserves_eager_binding_until_insert_relro_classification() {
+    use bald_args_elf::Magic;
+    use bald_layout_builtin_segments::{BuiltinLayout, layout_reusing};
+    use bald_layout_control::{LayoutControl, SeparateCode};
+    use bald_layout_placement::Segment;
+
+    for arch in [Arch::Ppc64, Arch::Ppc64Be, Arch::Ppc64V1] {
+        for now in [false, true] {
+            for placement in ["default", "self", "after-data", "norelro"] {
+                let explicit = matches!(placement, "self" | "after-data");
+                let early = now && placement != "norelro";
+                let mut outputs = [
+                    output(b".dynamic", None),
+                    output(b".plt", explicit.then(|| NonZeroU32::new(1).unwrap())),
+                    output(b".got", None),
+                    output(b".data", None),
+                ];
+                for section in &mut outputs {
+                    section.flags = 3;
+                }
+                outputs[0].size = 0x220;
+                outputs[1].size = 0x30;
+                outputs[1].inputs.set_lazy_binding_slots(true);
+                let mut script = Sections::from_parsed(
+                    if explicit {
+                        vec![Command::Output(Box::new(bald_script_sections::OutputSection {
+                            name: ".plt".into(),
+                            ..Default::default()
+                        }))]
+                    } else {
+                        vec![]
+                    },
+                    vec![],
+                    vec![Insert {
+                        start: 0,
+                        end: usize::from(explicit),
+                        section: if placement == "after-data" { ".data" } else { ".plt" }.into(),
+                        after: placement == "after-data",
+                    }],
+                    vec![],
+                    vec![],
+                    vec![],
+                );
+                script.z.now = now;
+                script.z.norelro = placement == "norelro";
+                let order = if placement == "after-data" {
+                    [0, 2, 3, 1]
+                } else if early {
+                    [0, 1, 2, 3]
+                } else {
+                    [0, 2, 1, 3]
+                }
+                .map(OutputSectionId::from_u32);
+                let mut segments = vec![Segment {
+                    flags: bald_elf_types::PF_R | bald_elf_types::PF_W,
+                    first: 0,
+                    last: 3,
+                    vaddr: 0,
+                    paddr: 0,
+                    offset: 0,
+                    filesz: 0,
+                    memsz: 0,
+                    align: 0x10000,
+                }];
+                let (mut start, mut end) = (None, 0);
+                layout_reusing(
+                    BuiltinLayout {
+                        outsecs: &mut outputs,
+                        order: &order,
+                        segments: &mut segments,
+                        section_start: &[],
+                        control: &LayoutControl::default(),
+                        arch,
+                        magic: Magic::Normal,
+                        now,
+                        got_plt_header: 0,
+                        script_addresses: None,
+                        scriptless: false,
+                        base: &mut 0,
+                        page: 0x10000,
+                        bss_word: 8,
+                        relro_enabled: !script.z.norelro,
+                        headerless: false,
+                        separate: SeparateCode::Off,
+                        headers_apart: false,
+                        ld_relro: !script.z.norelro,
+                        gnu_insert: Some(&script),
+                        vaddr: &mut 0x1000,
+                        off: &mut 0x1000,
+                        relro_start: &mut start,
+                        relro_end: &mut end,
+                    },
+                    None,
+                )
+                .unwrap();
+                let contains = |section: &OutputSection| {
+                    start.is_some_and(|start| start <= section.addr && section.addr + section.size <= end)
+                };
+                assert_eq!(contains(&outputs[1]), early && placement != "after-data", "{arch:?}/{now}/{placement}");
+                assert!(!contains(&outputs[3]), "ordinary .data must stay writable: {arch:?}/{now}/{placement}");
+                if script.z.norelro {
+                    assert!(start.is_none(), "-z norelro must not create a RELRO range");
+                }
+            }
+        }
+    }
+}

@@ -4,7 +4,7 @@ use bald_arithmetic::{align_up_pow2 as align_up, checked_align_up_pow2 as checke
 use bald_elf_types::{Arch, PF_R, PF_W, PF_X, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_insert_contract as insert_contract;
-use bald_layout_insert_contract::{DATA_START_ORDER, default_order};
+use bald_layout_insert_contract::{DATA_START_ORDER, default_order, output_position as insert_position};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::Segment;
 use bald_layout_user_placement as user_placement;
@@ -176,8 +176,6 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         relro_start,
         relro_end,
     } = inputs;
-    // GNU's PPC64 script ends RELRO at .got even with immediate binding.
-    let now = now && !(gnu_insert.is_some() && arch.is_ppc64());
     let got_plt_header = if !control.ld_lld
         && !now
         && relro_enabled
@@ -191,8 +189,9 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
     let page = if headerless && control.ld_lld { 1 } else { page };
     let bss = (bss_word != 0).then(|| outsecs.iter().position(|s| s.name.as_ref() == b".bss" && s.size != 0)).flatten();
     let bss_size = bss.map_or(0, |id| outsecs[id].size);
-    let data_start =
-        gnu_insert.filter(|_| magic == Magic::Normal).and_then(|script| insert_data_position(script, outsecs, order));
+    let data_start = gnu_insert
+        .filter(|_| magic == Magic::Normal)
+        .and_then(|script| insert_data_position(script, outsecs, order, arch));
     let requested =
         user_placement::segment_addresses(control, segments, outsecs, order, page, separate != SeparateCode::Off);
     let relative = |section: &OutputSection| {
@@ -711,7 +710,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         }
         break headers_taken;
     };
-    if gnu_insert.is_some_and(|script| insert_data_prefix(script, outsecs, order, segments)) {
+    if gnu_insert.is_some_and(|script| insert_data_prefix(script, outsecs, order, segments, arch)) {
         *relro_start = None;
         *relro_end = 0;
     }
@@ -891,11 +890,12 @@ pub fn insert_data_position(
     script: &bald_script_sections::Sections,
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
+    arch: Arch,
 ) -> Option<usize> {
     order.iter().position(|&id| {
         let section = &outsecs[id];
         section.flags & bald_elf_types::SHF_ALLOC != 0
-            && insert_position(script, section, outsecs).0 >= DATA_START_ORDER
+            && insert_position(script, section, outsecs, arch).0 >= DATA_START_ORDER
     })
 }
 pub fn insert_data_prefix(
@@ -903,8 +903,9 @@ pub fn insert_data_prefix(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],
     segments: &[Segment],
+    arch: Arch,
 ) -> bool {
-    insert_data_position(script, outsecs, order).is_some_and(|position| {
+    insert_data_position(script, outsecs, order, arch).is_some_and(|position| {
         segments.iter().any(|segment| segment.first < position && position <= segment.last)
             && order[..position].iter().any(|id| {
                 let section = &outsecs[*id];
@@ -912,23 +913,18 @@ pub fn insert_data_prefix(
             })
     })
 }
-pub fn insert_position(
-    script: &bald_script_sections::Sections,
-    section: &OutputSection,
-    outsecs: &[OutputSection],
-) -> (u16, bool) {
-    insert_contract::output_position(script, section, outsecs)
-}
+
 fn insert_relro(
     script: &bald_script_sections::Sections,
     section: &OutputSection,
     (now, arch): (bool, Arch),
     outsecs: &[OutputSection],
 ) -> bool {
+    let eager_ppc64_plt = now && arch.is_ppc64() && section.name.as_ref() == b".plt";
     let now = bald_layout_insert_contract::relro_now(arch, now);
     !(section.flags & SHF_TLS != 0 && section.is_nobits())
-        && (now || !section.inputs.lazy_binding_slots())
-        && bald_layout_insert_contract::relro_position(arch, now, insert_position(script, section, outsecs))
+        && (now || eager_ppc64_plt || !section.inputs.lazy_binding_slots())
+        && bald_layout_insert_contract::relro_position(arch, now, insert_position(script, section, outsecs, arch))
 }
 fn insert_data_base(
     outsecs: &[OutputSection],

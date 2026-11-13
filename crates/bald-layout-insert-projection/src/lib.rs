@@ -32,7 +32,7 @@ impl Projection {
             if plan.items.iter().all(ScriptItem::alignment_only) {
                 // These bodies begin at size zero, before replay can establish
                 // their allocation. Classify the statement, not that size.
-                let position = bald_layout_builtin_segments::insert_position(script, section, outputs);
+                let position = bald_layout_insert_contract::output_position(script, section, outputs, arch);
                 if !bald_layout_insert_contract::relro_position(arch, now, position)
                     || section.flags & SHF_TLS != 0 && section.is_nobits()
                 {

@@ -9,6 +9,8 @@ use bald_layout_assign_state::{
     Prepared, PreparedImage, PreparedLayout, PreparedScript, PreparedSections, PreparedSymbols, PreparedSynthetic,
 };
 use bald_layout_bin_types::Bin;
+use bald_layout_builtin_order::sort;
+use bald_layout_builtin_segments::insert_data_prefix;
 use bald_layout_control::{LayoutControl, SeparateCode};
 use bald_layout_dyn::DynShape;
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
@@ -91,10 +93,8 @@ fn order_sections(
                 osec.rank = 34;
             }
         }
-        // AArch64 small-PIC loads reach an IFUNC's resolver slot from
-        // Page(_GLOBAL_OFFSET_TABLE_) with a 15-bit unsigned displacement.
-        // IRELATIVE is resolved at startup even under lazy PLT binding, so
-        // keep these slots beside .got, inside the same RELRO page range.
+        // AArch64 small-PIC loads use unsigned 15-bit Page(GOT) offsets.
+        // IFUNC slots resolve at startup even for lazy PLTs; keep .igot near .got in RELRO.
         if opts.arch.is_aarch64() && matches!(osec.name.as_ref(), b".igot" | b".igot.plt") {
             osec.rank = 34;
         }
@@ -134,7 +134,7 @@ fn order_sections(
         }
         script => {
             if !opts.lld {
-                bald_layout_builtin_order::sort(outsecs, &mut order, false, script.is_some(), opts.arch.e_machine());
+                sort(outsecs, &mut order, false, script.map(|s| s.z.now && !s.z.norelro), opts.arch.e_machine());
             }
             if opts.lld {
                 bald_layout_builtin_order::sort_lld(outsecs, &mut order, opts.arch.e_machine(), opts.headerless, |s| {
@@ -668,8 +668,7 @@ pub fn prepare<'link>(
     };
     if relro_phdr
         && opts.magic == Magic::Normal
-        && gnu_insert
-            .is_some_and(|script| bald_layout_builtin_segments::insert_data_prefix(script, &outsecs, &order, &segments))
+        && gnu_insert.is_some_and(|script| insert_data_prefix(script, &outsecs, &order, &segments, opts.arch))
     {
         extra_phdrs -= 1;
     }

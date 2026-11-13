@@ -266,14 +266,21 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     let mut image_end = image.last().map_or(vaddr, end_of);
     // The last initialized section, ahead of the trailing NOBITS run.
     let ordinary = |s: &&OutputSection| arch != Arch::X86_64 || s.flags & (1 << 28) == 0;
+    let gnu_plt = script.filter(|s| !s.lld).map(|s| s.z.now && !s.z.norelro);
     let statement = |section: &OutputSection| {
-        bald_layout_insert_contract::default_order(&section.name, section.flags, section.sh_type)
+        bald_layout_insert_contract::target_order(
+            arch,
+            gnu_plt,
+            &section.name,
+            section.flags,
+            section.sh_type,
+        )
     };
     let data_statement = bald_layout_insert_contract::default_order(b".data", 0, 0);
     let data1_statement = bald_layout_insert_contract::default_order(b".data1", 0, 0);
     let bss_statement = bald_layout_insert_contract::default_order(b".bss", 0, 0);
     let inserted_at = |section: &OutputSection| {
-        bald_layout_insert_contract::inserted_position(script?, section.script_index()?, |name| {
+        bald_layout_insert_contract::inserted_position(script?, arch, section.script_index()?, |name| {
             by_name.get(name).map(|id| statement(&outsecs[*id]))
         })
     };

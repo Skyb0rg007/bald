@@ -47,9 +47,9 @@ fn proof(i: &BuiltinLayout<'_, '_>, version: &[u8]) -> [u8; 16] {
     }
     k.optional(*i.relro_start);
     if let Some(script) = i.gnu_insert {
-        k.bytes(b"gnu-insert-statements-v3");
+        k.bytes(b"gnu-insert-statements-v4");
         for section in i.outsecs.iter() {
-            let (rank, after) = bald_layout_builtin_segments::insert_position(script, section, i.outsecs);
+            let (rank, after) = bald_layout_insert_contract::output_position(script, section, i.outsecs, i.arch);
             k.word((u64::from(rank) << 1) | u64::from(after));
         }
     }

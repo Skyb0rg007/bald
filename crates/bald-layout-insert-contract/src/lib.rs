@@ -278,13 +278,22 @@ pub fn empty_group_position(
     let mut at = if let Some(at) = anchor_at {
         at + usize::from(after)
     } else if !script.lld && default_anchor(arch, anchor) {
-        let rank = anchor_order(anchor, after, 0, 0);
+        let rank =
+            anchor_order((arch, (!script.lld).then_some(script.z.now && !script.z.norelro)), anchor, after, 0, 0);
         return Some(
             order
                 .iter()
                 .position(|id| {
                     let output = &outputs[*id];
-                    output.script_index().is_none() && bounds::follows_statement(output, arch, anchor, rank, after)
+                    output.script_index().is_none()
+                        && bounds::follows_statement(
+                            output,
+                            arch,
+                            (!script.lld).then_some(script.z.now && !script.z.norelro),
+                            anchor,
+                            rank,
+                            after,
+                        )
                 })
                 .unwrap_or_else(|| {
                     order
@@ -297,10 +306,18 @@ pub fn empty_group_position(
         return None;
     };
     if !script.lld && after && default_anchor(arch, anchor) {
-        let rank = anchor_order(anchor, after, 0, 0);
+        let rank =
+            anchor_order((arch, (!script.lld).then_some(script.z.now && !script.z.norelro)), anchor, after, 0, 0);
         while order.get(at).is_some_and(|section| {
             let output = &outputs[*section];
-            output.script_index().is_none() && bounds::belongs_to_statement(output, arch, anchor, rank)
+            output.script_index().is_none()
+                && bounds::belongs_to_statement(
+                    output,
+                    arch,
+                    (!script.lld).then_some(script.z.now && !script.z.norelro),
+                    anchor,
+                    rank,
+                )
         }) {
             at += 1;
         }
@@ -356,11 +373,26 @@ pub fn permits_absent(sc: &Sections, arch: Arch, anchor: &[u8]) -> bool {
 }
 
 pub const DATA_START_ORDER: u16 = bald_gnu_default_order::DATA_START_ORDER;
-pub const DATA_ORDER: u16 = bald_gnu_default_order::DATA_ORDER;
-pub const GOT_ORDER: u16 = bald_gnu_default_order::GOT_ORDER;
+pub const DATA_ORDER: u16 = bald_gnu_default_order::DATA_ORDER + 1;
+pub const GOT_ORDER: u16 = bald_gnu_default_order::GOT_ORDER + 1;
 #[inline]
 pub fn default_order(name: &[u8], flags: u64, sh_type: u32) -> u16 {
-    bald_gnu_default_order::default_order(name, flags, sh_type)
+    let rank = bald_gnu_default_order::default_order(name, flags, sh_type);
+    // Reserve one position after .dynamic for eager PPC64 slot storage.
+    rank + u16::from(rank >= bald_gnu_default_order::GOT_ORDER)
+}
+
+/// Target-dependent default description, including an absent .plt anchor.
+#[inline]
+pub fn target_order(arch: Arch, gnu_plt: Option<bool>, name: &[u8], flags: u64, sh_type: u32) -> u16 {
+    if arch.is_ppc64()
+        && name == b".plt"
+        && let Some(early) = gnu_plt
+    {
+        if early { bald_gnu_default_order::GOT_ORDER } else { default_order(b".got.plt", flags, sh_type) }
+    } else {
+        default_order(name, flags, sh_type)
+    }
 }
 
 /// Whether eager binding moves this target's default RELRO cutoff.
@@ -395,20 +427,26 @@ pub fn duplicate_unwind(name: &[u8]) -> bool {
 }
 /// BEFORE inserts after the previous surviving output statement, ahead of
 /// the data-alignment assignment before a writable unwind description.
-pub fn anchor_order(name: &[u8], after: bool, flags: u64, sh_type: u32) -> u16 {
+pub fn anchor_order((arch, now): (Arch, Option<bool>), name: &[u8], after: bool, flags: u64, sh_type: u32) -> u16 {
     let flags = if duplicate_unwind(name) && !after { flags & !bald_elf_types::SHF_WRITE } else { flags };
-    default_order(name, flags, sh_type)
+    target_order(arch, now, name, flags, sh_type)
 }
 
 /// The default-script statement containing an inserted output. Follow other
 /// INSERT groups' anchors without making empty descriptions disappear.
-pub fn inserted_order(sc: &Sections, command: usize, existing: impl Fn(&[u8]) -> Option<u16>) -> Option<u16> {
-    inserted_position(sc, command, existing).map(|(order, _)| order)
+pub fn inserted_order(
+    sc: &Sections,
+    arch: Arch,
+    command: usize,
+    existing: impl Fn(&[u8]) -> Option<u16>,
+) -> Option<u16> {
+    inserted_position(sc, arch, command, existing).map(|(order, _)| order)
 }
 
 /// Default statement and side, following nested INSERT anchors.
 pub fn inserted_position(
     sc: &Sections,
+    arch: Arch,
     command: usize,
     existing: impl Fn(&[u8]) -> Option<u16>,
 ) -> Option<(u16, bool)> {
@@ -436,7 +474,8 @@ pub fn inserted_position(
             let order = if duplicate_unwind(name) && !insert.after {
                 default_order(name, 0, 0)
             } else {
-                existing(name).unwrap_or_else(|| default_order(name, 0, 0))
+                existing(name)
+                    .unwrap_or_else(|| target_order(arch, (!sc.lld).then_some(sc.z.now && !sc.z.norelro), name, 0, 0))
             };
             return Some((order, insert.after));
         }
@@ -479,16 +518,35 @@ pub fn output_position(
     script: &bald_script_sections::Sections,
     section: &bald_layout_merge_types::OutputSection,
     outsecs: &[bald_layout_merge_types::OutputSection],
+    arch: Arch,
 ) -> (u16, bool) {
     section
         .script_index()
         .and_then(|ci| {
-            inserted_position(script, ci, |name| {
-                outsecs
-                    .iter()
-                    .find(|output| output.script_index().is_none() && output.name.as_ref() == name)
-                    .map(|output| default_order(&output.name, output.flags, output.sh_type))
+            inserted_position(script, arch, ci, |name| {
+                outsecs.iter().find(|output| output.script_index().is_none() && output.name.as_ref() == name).map(
+                    |output| {
+                        target_order(
+                            arch,
+                            (!script.lld).then_some(script.z.now && !script.z.norelro),
+                            &output.name,
+                            output.flags,
+                            output.sh_type,
+                        )
+                    },
+                )
             })
         })
-        .unwrap_or_else(|| (default_order(&section.name, section.flags, section.sh_type), true))
+        .unwrap_or_else(|| {
+            (
+                target_order(
+                    arch,
+                    (!script.lld).then_some(script.z.now && !script.z.norelro),
+                    &section.name,
+                    section.flags,
+                    section.sh_type,
+                ),
+                true,
+            )
+        })
 }

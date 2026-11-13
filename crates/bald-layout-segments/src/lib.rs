@@ -70,7 +70,7 @@ pub fn build_load_segments(
                 perm |= PF_W;
             }
             let grouping_perm = gnu_insert.filter(|_| outsecs[i].script_index().is_some()).map_or(perm, |script| {
-                let (rank, after) = bald_layout_builtin_segments::insert_position(script, &outsecs[i], outsecs);
+                let (rank, after) = bald_layout_insert_contract::output_position(script, &outsecs[i], outsecs, arch);
                 if bald_layout_insert_contract::empty_load_permissions(Some(script), &outsecs[i]) {
                     perm = 0;
                 }
@@ -116,8 +116,9 @@ pub fn build_load_segments(
                         && (outsecs[i].script_index().is_some() || prev.script_index().is_some())
                         && (prev.addr + prev.size.saturating_sub(1)) / page.max(1) == outsecs[i].addr / page.max(1)
                         && gnu_insert.is_some_and(|script| {
-                            let rank =
-                                |s: &OutputSection| bald_layout_builtin_segments::insert_position(script, s, outsecs).0;
+                            let rank = |s: &OutputSection| {
+                                bald_layout_insert_contract::output_position(script, s, outsecs, arch).0
+                            };
                             !(rank(prev) < bald_layout_insert_contract::DATA_START_ORDER
                                 && rank(&outsecs[i]) >= bald_layout_insert_contract::DATA_START_ORDER)
                         }))

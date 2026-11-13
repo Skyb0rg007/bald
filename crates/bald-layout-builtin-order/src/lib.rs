@@ -6,15 +6,30 @@ use bald_layout_merge_types::{OutputSection, OutputSectionId};
 /// INSERT augments the GNU default statement order, including writable
 /// unwind descriptions after DATA_SEGMENT_ALIGN. Ordinary links retain the
 /// built-in rank path without looking up virtual statements.
-pub fn sort(outsecs: &[OutputSection], order: &mut [OutputSectionId], lld: bool, insert: bool, machine: u16) {
-    if !lld && insert {
+/// `insert_relro_now` is absent for ordinary links; otherwise it carries eager RELRO mode.
+pub fn sort(
+    outsecs: &[OutputSection],
+    order: &mut [OutputSectionId],
+    lld: bool,
+    insert_relro_now: Option<bool>,
+    machine: u16,
+) {
+    if !lld && let Some(now) = insert_relro_now {
         let arch = bald_elf_types::Arch::from_machine(machine);
         order.sort_by_key(|&id| {
             let section = &outsecs[id];
             let key = key_for(section, lld, machine);
             let statement =
                 arch.and_then(|arch| bald_layout_insert_contract::bounds::orphan_host(section, arch)).map_or_else(
-                    || bald_layout_insert_contract::default_order(&section.name, section.flags, section.sh_type),
+                    || {
+                        bald_layout_insert_contract::target_order(
+                            arch.unwrap_or(bald_elf_types::Arch::X86_64),
+                            Some(now),
+                            &section.name,
+                            section.flags,
+                            section.sh_type,
+                        )
+                    },
                     |host| bald_layout_insert_contract::default_order(host, section.flags, section.sh_type),
                 );
             (section.flags & SHF_ALLOC == 0, statement, key)
@@ -168,7 +183,7 @@ pub fn sort_lld(
         });
     let tail = order.iter().any(|&id| sections[id].is_nobits() && relro(&sections[id]));
     if !wax && !tail {
-        sort(sections, order, true, false, machine);
+        sort(sections, order, true, None, machine);
         return;
     }
     let key = |id: OutputSectionId| {
@@ -237,10 +252,10 @@ mod tests {
         notes[0].inputs.add_ordinary();
         notes[1].inputs.add_ordinary();
         let mut order: Vec<_> = (0..notes.len()).map(OutputSectionId::from_usize_unchecked).collect();
-        sort(&notes, &mut order, true, false, bald_elf_types::EM_AARCH64);
+        sort(&notes, &mut order, true, None, bald_elf_types::EM_AARCH64);
         assert_eq!(order.iter().map(|id| id.index()).collect::<Vec<_>>(), [0, 1, 2, 3]);
         notes[1].inputs = notes[2].inputs;
-        sort(&notes, &mut order, true, false, bald_elf_types::EM_AARCH64);
+        sort(&notes, &mut order, true, None, bald_elf_types::EM_AARCH64);
         assert_eq!(order.iter().map(|id| id.index()).collect::<Vec<_>>(), [0, 2, 1, 3]);
     }
 

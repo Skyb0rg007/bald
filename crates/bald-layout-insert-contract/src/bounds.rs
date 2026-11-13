@@ -1,5 +1,5 @@
 //! Cursor queries at default-script assignments, including spliced sections.
-use crate::{DATA_START_ORDER, default_order, inserted_position};
+use crate::{DATA_START_ORDER, default_order, inserted_position, target_order};
 use bald_elf_types::{Arch, SHF_ALLOC, SHF_TLS};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_script_sections::Sections;
@@ -85,14 +85,17 @@ pub fn evaluate(
         let key = output
             .script_index()
             .and_then(|command| {
-                inserted_position(script, command, |name| {
+                inserted_position(script, arch, command, |name| {
                     outputs
                         .iter()
                         .find(|s| s.name.as_ref() == name && s.script_index().is_none())
-                        .map(|s| statement_order(s, arch))
+                        .map(|s| statement_order(s, arch, (!script.lld).then_some(script.z.now && !script.z.norelro)))
                 })
             })
-            .map_or_else(|| output_key(output, arch), |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 });
+            .map_or_else(
+                || output_key(output, arch, (!script.lld).then_some(script.z.now && !script.z.norelro)),
+                |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 },
+            );
         for i in 0..cutoffs.len() {
             if key < cutoffs[i]
                 && previous[i].is_none_or(|(last, owner)| {
@@ -156,9 +159,12 @@ pub fn replay_assignments(
         if name != b".sbss" {
             return None;
         }
-        outputs.iter().find(|s| s.name.as_ref() == name && s.script_index().is_none()).map(|s| statement_order(s, arch))
+        outputs
+            .iter()
+            .find(|s| s.name.as_ref() == name && s.script_index().is_none())
+            .map(|s| statement_order(s, arch, (!script.lld).then_some(script.z.now && !script.z.norelro)))
     };
-    let Some((rank, after)) = inserted_position(script, command, existing) else {
+    let Some((rank, after)) = inserted_position(script, arch, command, existing) else {
         return;
     };
     // Replay each default assignment only when it follows the splice. A
@@ -188,10 +194,10 @@ pub fn replay_assignments(
         {
             continue;
         }
-        let key = output
-            .script_index()
-            .and_then(|index| inserted_position(script, index, existing))
-            .map_or_else(|| output_key(output, arch), |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 });
+        let key = output.script_index().and_then(|index| inserted_position(script, arch, index, existing)).map_or_else(
+            || output_key(output, arch, (!script.lld).then_some(script.z.now && !script.z.norelro)),
+            |(rank, after)| u32::from(rank) * 4 + if after { 3 } else { 0 },
+        );
         for (cursor, (_, cutoff, _)) in cursors.iter_mut().zip(queries) {
             if key > start && key < cutoff && key >= cursor.0 {
                 *cursor = (key, output.addr + output.size);
@@ -250,27 +256,35 @@ pub fn orphan_host(output: &OutputSection, arch: Arch) -> Option<&'static [u8]> 
 }
 
 /// An orphan follows its host but precedes the next default statement.
-pub fn statement_order(output: &OutputSection, arch: Arch) -> u16 {
+pub fn statement_order(output: &OutputSection, arch: Arch, now: Option<bool>) -> u16 {
     orphan_host(output, arch).map_or_else(
-        || default_order(&output.name, output.flags, output.sh_type),
+        || target_order(arch, now, &output.name, output.flags, output.sh_type),
         |host| default_order(host, output.flags, output.sh_type) + 1,
     )
 }
 
 /// The first default output following a missing INSERT anchor.
-pub fn follows_statement(output: &OutputSection, arch: Arch, anchor: &[u8], rank: u16, after: bool) -> bool {
+pub fn follows_statement(
+    output: &OutputSection,
+    arch: Arch,
+    now: Option<bool>,
+    anchor: &[u8],
+    rank: u16,
+    after: bool,
+) -> bool {
     // AFTER an empty statement follows its orphans too; BEFORE precedes them.
-    !(after && orphan_host(output, arch) == Some(anchor)) && statement_order(output, arch) > rank
+    !(after && orphan_host(output, arch) == Some(anchor)) && statement_order(output, arch, now) > rank
 }
 
 /// Same-statement orphans precede a trailing AFTER fragment.
-pub fn belongs_to_statement(output: &OutputSection, arch: Arch, anchor: &[u8], rank: u16) -> bool {
-    default_order(&output.name, output.flags, output.sh_type) == rank || orphan_host(output, arch) == Some(anchor)
+pub fn belongs_to_statement(output: &OutputSection, arch: Arch, now: Option<bool>, anchor: &[u8], rank: u16) -> bool {
+    target_order(arch, now, &output.name, output.flags, output.sh_type) == rank
+        || orphan_host(output, arch) == Some(anchor)
 }
 
-fn output_key(output: &OutputSection, arch: Arch) -> u32 {
+fn output_key(output: &OutputSection, arch: Arch, now: Option<bool>) -> u32 {
     let rank = orphan_host(output, arch).map_or_else(
-        || default_order(&output.name, output.flags, output.sh_type),
+        || target_order(arch, now, &output.name, output.flags, output.sh_type),
         |host| default_order(host, output.flags, output.sh_type),
     );
     // Orphans share their host's output phase, in physical encounter order.

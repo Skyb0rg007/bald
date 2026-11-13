@@ -161,6 +161,7 @@ pub(super) fn assign(
                                 outputs,
                                 input.order,
                                 &segments,
+                                input.arch,
                             )
                     };
                 let extras = initial

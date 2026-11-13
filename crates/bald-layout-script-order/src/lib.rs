@@ -381,6 +381,7 @@ pub fn insert_order(
             return Err(bald_error::implementation::literal(".got.plt not found for insert"));
         }
         let statement_rank = insert::anchor_order(
+            (arch, (!sc.lld).then_some(sc.z.now && !sc.z.norelro)),
             anchor,
             after,
             order
@@ -421,7 +422,14 @@ pub fn insert_order(
                 .find_map(|id| {
                     let output = &outsecs[*id];
                     (output.script_index().is_none()
-                        && insert::bounds::follows_statement(output, arch, anchor, rank, after))
+                        && insert::bounds::follows_statement(
+                            output,
+                            arch,
+                            (!sc.lld).then_some(sc.z.now && !sc.z.norelro),
+                            anchor,
+                            rank,
+                            after,
+                        ))
                     .then_some((output.name.as_ref(), false))
                 })
                 .unwrap_or((b"", true))
@@ -475,7 +483,13 @@ pub fn insert_order(
             while order.get(at).is_some_and(|section| {
                 let output = &outsecs[*section];
                 output.script_index().is_none()
-                    && insert::bounds::belongs_to_statement(output, arch, anchor, statement_rank)
+                    && insert::bounds::belongs_to_statement(
+                        output,
+                        arch,
+                        (!sc.lld).then_some(sc.z.now && !sc.z.norelro),
+                        anchor,
+                        statement_rank,
+                    )
             }) {
                 at += 1;
             }
