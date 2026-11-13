@@ -298,6 +298,11 @@ fn link_full<'arg: 'link, 'link>(
     // plugin is available (splicing the plugin's machine-code objects back
     // into the input list); then parse everything in parallel.
     timer.phase("startup");
+    if args.elf.linking.incremental
+        && let Some(cache) = input_context.cache_read().cache_path()
+    {
+        bald_output_retain::recycle(&args.common.output, cache);
+    }
     input_context.storage().classify_gc_names(args.elf.layout.gc_sections);
     if let Some(script) = args.elf.dynamic.version_script.as_ref().filter(|script| script.classifies_by_name()) {
         let script = script.clone();

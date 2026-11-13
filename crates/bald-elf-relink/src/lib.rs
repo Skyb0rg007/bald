@@ -330,9 +330,9 @@ pub fn complete(
         timer,
     );
     let Some(result) = result else {
-        if cfg!(target_os = "linux") && plan.replace.is_some() && bald_output_retain::restored(cache.read(), output) {
-            transaction.staging().prefer_fresh_sparse();
-        }
+        // The output restored for a patch that was then refused is written
+        // over like any other: its pages are in memory, where a fresh file's
+        // are yet to be made (a 3 GB Rust image: 0.9 s for 1.5).
         cache.read().recover();
         return None;
     };
