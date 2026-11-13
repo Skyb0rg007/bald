@@ -4,7 +4,7 @@ use bald_llvm_lto::Session;
 use bald_llvm_wasm_metadata::wasm_metadata::Reader;
 use bald_test_support_lto::audit::Toolchain;
 use std::{
-    ffi::{c_char, c_int, c_void, CStr},
+    ffi::{CStr, c_char, c_int, c_void},
     process::Command,
 };
 
@@ -89,7 +89,19 @@ fn runtime_symbol_c_api_is_not_a_target_aware_replacement() -> anyhow::Result<()
     // The C entry point has no triple argument. Compare its behavior with
     // this SDK's own unknown-target query rather than naming LLVM releases.
     let mut unspecified = reader.runtime_libcalls(b"unknown-unknown-unknown", &[])?;
-    let mut copied = session.runtime_libcalls()?.unwrap_or_default();
+    let copied = session.runtime_libcalls()?;
+    if session
+        .runtime()
+        .version()
+        .strip_prefix("LLVM version ")
+        .is_some_and(|version| version.split('.').next() == Some("19"))
+    {
+        // This release's public C wrapper returns a freed SmallVector buffer.
+        // The target-aware helper above owns its copy and remains usable.
+        assert!(copied.is_none(), "LLVM 19's dangling C symbol list must never be consumed");
+        return Ok(());
+    }
+    let mut copied = copied.unwrap_or_default();
     copied.sort();
     let _operation = bald_llvm_lto_core::runtime::operation().unwrap();
     let lto = DynamicLibrary::open(&toolchain.library).unwrap();

@@ -1,13 +1,25 @@
 //! Copy optional runtime-libcall hints from the already selected libLTO.
-use crate::{runtime, Lib};
-use anyhow::{ensure, Result};
-use std::ffi::{c_char, c_void, CStr};
+use crate::{Lib, runtime};
+use anyhow::{Result, ensure};
+use std::ffi::{CStr, c_char, c_void};
 
 type List = unsafe extern "C" fn(*mut usize) -> *const *const c_char;
 type Create = unsafe extern "C" fn() -> *mut c_void;
 type Dispose = unsafe extern "C" fn(*mut c_void);
 
 pub(super) fn query(lib: &Lib) -> Result<Option<Vec<Vec<u8>>>> {
+    // LLVM 19's lto.cpp returns data() from a temporary SmallVector, whose
+    // destructor frees it before the C caller can copy any names. LLVM 18
+    // returns a static ArrayRef and LLVM 20+ keeps persistent storage. Use
+    // the existing target-aware fallback only for the affected runtime.
+    if lib
+        .runtime()
+        .version()
+        .strip_prefix("LLVM version ")
+        .is_some_and(|version| version.split('.').next() == Some("19"))
+    {
+        return Ok(None);
+    }
     let _operation = runtime::operation()?;
     let handle = lib.handle();
     // SAFETY: the handle remains live and the lookup name is terminated.
