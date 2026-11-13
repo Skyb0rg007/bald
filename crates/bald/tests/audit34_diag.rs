@@ -169,20 +169,41 @@ fn gnu_warns_when_a_definition_changes_the_size_of_a_common() {
     assert_fails(&dir, "ld", &["s.o", "c2.o", "d8.o", "--fatal-warnings", "-o", "out"]);
 }
 
-/// Severity: rejection (GNU mode), low.
-/// Reference: GNU ld decides whether a warning is fatal when it is emitted:
-/// a warning printed while the command line is parsed ("-z bogus ignored")
-/// before `--fatal-warnings` has been read stays a warning, and the link
-/// succeeds. `ld n.o -z bogus --fatal-warnings` → GNU ld 2.42 rc 0 (only
-/// `--fatal-warnings -z bogus` fails).
-/// Repro: as above → bald rc 1 "1 warning(s) treated as errors".
-/// Offending code: `--fatal-warnings` is applied to the whole run's warning
-/// count at the end (`bald-args-diagnostics`), regardless of position.
+/// GNU2.44 applies its final fatal-warning policy to ignored -z options.
+/// Other parse-time diagnostics keep their own positional behavior.
 #[test]
-fn gnu_parse_time_warning_before_fatal_warnings_is_not_fatal() {
+fn gnu_ignored_z_warning_uses_the_final_fatal_warning_policy() {
     let dir = scratch("parse-warning-order");
     assemble(&dir, "n", START_STACK);
-    assert_links(&dir, "ld", &["n.o", "-z", "bogus", "--fatal-warnings", "-o", "out"]);
+    let mut linkers = vec![driver(&dir, "ld")];
+    if let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() {
+        linkers.push(reference);
+    }
+    let cases: &[(&[&str], bool)] = &[
+        (&["-z", "bogus", "--fatal-warnings"], true),
+        (&["--fatal-warnings", "-z", "bogus"], true),
+        (&["-z", "bogus", "--fatal-warnings", "--no-fatal-warnings"], false),
+        (&["--fatal-warnings", "-z", "bogus", "--no-fatal-warnings"], false),
+        (&["-z", "bogus", "--no-fatal-warnings", "--fatal-warnings"], true),
+    ];
+    for &(options, fatal) in cases {
+        for linker in &linkers {
+            let output = dir.join("out");
+            let _ = std::fs::remove_file(&output);
+            let result = Command::new(linker)
+                .current_dir(&dir)
+                .env("BALD_CACHE", "0")
+                .arg("n.o")
+                .args(options)
+                .args(["-o", "out"])
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert_eq!(result.status.success(), !fatal, "{linker:?} {options:?}: {stderr}");
+            assert_eq!(output.exists(), !fatal, "{linker:?} {options:?}: output ownership");
+            assert!(stderr.contains("bogus"), "{linker:?} {options:?}: {stderr}");
+        }
+    }
 }
 
 /// Severity: acceptance (ld.lld mode, under `--fatal-warnings`) / missing warning.

@@ -283,8 +283,7 @@ tv: .zero 8
     assert_eq!(run(&exe).status.code(), Some(0));
 }
 
-/// APX (REX2) forms of the GOT and TLS relocations, compared with the
-/// encodings mold writes for the same objects.
+/// APX GOT and TLS rewrites follow each personality's relocation policy.
 #[test]
 fn apx_got_and_tls_relocations_relax_like_their_legacy_forms() {
     if !elf_x86_64_host() {
@@ -318,23 +317,81 @@ tv: .zero 8
         eprintln!("skipping: assembler without APX support");
         return;
     }
-    let exe = t.path("apx");
-    output_ok(Command::new(bald_executable()).arg("-o").arg(&exe).arg(&object), "bald");
-    let text = text_bytes(&exe);
-    // lea data(%rip), %r16 / %r27: opcode 8b -> 8d, REX2 payload kept.
-    assert_eq!(&text[0..4], &[0xd5, 0x48, 0x8d, 0x05]);
-    assert_eq!(&text[8..12], &[0xd5, 0x4c, 0x8d, 0x1d]);
-    // mov $tpoff, %r17 and %r18: the register moves from reg to rm.
-    assert_eq!(&text[16..23], &[0xd5, 0x18, 0xc7, 0xc1, 0xf8, 0xff, 0xff]);
-    assert_eq!(&text[24..31], &[0xd5, 0x18, 0xc7, 0xc2, 0xf8, 0xff, 0xff]);
-    // The descriptor call is gone.
-    assert_eq!(&text[36..38], &[0x66, 0x90]);
-
-    let library = t.path("libapx.so");
-    output_ok(Command::new(bald_executable()).args(["-shared", "-o"]).arg(&library).arg(&object), "bald -shared");
-    let relocations = readelf_stdout(&["-rW"], &library);
-    assert!(relocations.contains("R_X86_64_TLSDESC"), "{relocations}");
-    assert!(relocations.contains("R_X86_64_TPOFF64"), "{relocations}");
+    let descriptor_source = t.path("descriptor-only.s");
+    std::fs::write(
+        &descriptor_source,
+        std::fs::read_to_string(&source).unwrap().replace("    movq tv@gottpoff(%rip), %r17\n", ""),
+    )
+    .unwrap();
+    let descriptor_object = t.path("descriptor-only.o");
+    output_ok(
+        Command::new("as").arg("-o").arg(&descriptor_object).arg(&descriptor_source),
+        "descriptor-only APX object",
+    );
+    for personality in ["gnu", "lld"] {
+        let lld = personality == "lld";
+        let link = |name: &str, flags: &[&str], input: &Path| {
+            let image = t.path(&format!("{personality}-{name}"));
+            output_ok(
+                Command::new(bald_executable())
+                    .env("BALD_PERSONALITY", personality)
+                    .args(["--no-fork", "-o"])
+                    .arg(&image)
+                    .args(flags)
+                    .arg(input),
+                "APX link",
+            );
+            image
+        };
+        for (pie, flags) in [(false, &[][..]), (true, &["-pie"][..])] {
+            let image = link(if pie { "pie" } else { "exec" }, flags, &object);
+            let text = text_bytes(&image);
+            for (at, lea, immediate) in [
+                (0, [0xd5, 0x48, 0x8d, 0x05], [0xd5, 0x18, 0xc7, 0xc0]),
+                (8, [0xd5, 0x4c, 0x8d, 0x1d], [0xd5, 0x19, 0xc7, 0xc3]),
+            ] {
+                let value = i32::from_le_bytes(text[at + 4..at + 8].try_into().unwrap()) as i64;
+                let address = if lld || pie {
+                    assert_eq!(&text[at..at + 4], &lea);
+                    (sym_addr(&image, "_start") + at as u64 + 8).wrapping_add_signed(value)
+                } else {
+                    // GNU non-PIC GOT loads relax to a sign-extended immediate.
+                    assert_eq!(&text[at..at + 4], &immediate);
+                    value as u64
+                };
+                assert_eq!(address, sym_addr(&image, "data"));
+            }
+            assert_eq!(&text[16..24], &[0xd5, 0x18, 0xc7, 0xc1, 0xf8, 0xff, 0xff, 0xff]);
+            assert_eq!(&text[24..32], &[0xd5, 0x18, 0xc7, 0xc2, 0xf8, 0xff, 0xff, 0xff]);
+            assert_eq!(&text[32..36], &[0xd5, 0x48, 0x89, 0xd0]);
+            assert_eq!(&text[36..38], &[0x66, 0x90]);
+        }
+        let unrelaxed = link("no-relax", &["--no-relax"], &object);
+        let text = text_bytes(&unrelaxed);
+        for (at, opcode) in [(0, [0xd5, 0x48, 0x8b, 0x05]), (8, [0xd5, 0x4c, 0x8b, 0x1d])] {
+            assert_eq!(&text[at..at + 4], &opcode);
+            let displacement = i32::from_le_bytes(text[at + 4..at + 8].try_into().unwrap()) as i64;
+            let slot = (sym_addr(&unrelaxed, "_start") + at as u64 + 8).wrapping_add_signed(displacement);
+            assert_eq!(
+                u64::from_le_bytes(read_at_va(&unrelaxed, slot, 8).try_into().unwrap()),
+                sym_addr(&unrelaxed, "data")
+            );
+        }
+        let library = link("shared", &["-shared"], &object);
+        let relocations = readelf_stdout(&["-rW"], &library);
+        // GNU reuses the symbol's existing IE slot; LLD keeps its descriptor.
+        assert_eq!(relocations.contains("R_X86_64_TLSDESC"), lld, "{relocations}");
+        assert!(relocations.contains("R_X86_64_TPOFF64"), "{relocations}");
+        let text = text_bytes(&library);
+        assert_eq!(&text[24..28], if lld { &[0xd5, 0x48, 0x8d, 0x15] } else { &[0xd5, 0x48, 0x8b, 0x15] });
+        assert_eq!(&text[36..38], if lld { &[0xff, 0x10] } else { &[0x66, 0x90] });
+        let descriptor_library = link("descriptor-only", &["-shared"], &descriptor_object);
+        let relocations = readelf_stdout(&["-rW"], &descriptor_library);
+        assert!(relocations.contains("R_X86_64_TLSDESC"), "{relocations}");
+        assert!(!relocations.contains("R_X86_64_TPOFF64"), "{relocations}");
+        let text = text_bytes(&descriptor_library);
+        assert_eq!(&text[text.len() - 2..], &[0xff, 0x10]);
+    }
 }
 
 /// A symbol defined only in a COMDAT group copy that lost selection (the

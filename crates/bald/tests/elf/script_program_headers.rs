@@ -183,9 +183,11 @@ fn script_without_room_for_headers_writes_no_null_program_header() {
 /// section is RWX, so one RWE LOAD there and R E, R, RW under `-n`. GNU
 /// ld's `-N` also makes code writable. bald made three page-aligned LOADs
 /// in every case. p_align is the widest
-/// section's alignment, as in both. bald keeps each offset congruent to its
-/// address modulo the page (the references pack them, and their images
-/// fault), so its images load.
+/// section's alignment, as in both. GNU-mode Bald also preserves Linux page
+/// congruence so these fixed-VMA images execute. LLD mode packs nonpaging
+/// images as LLD does; such scripts need not be loadable by Linux's ELF loader.
+/// A separate SIZEOF_HEADERS control below gives every linker a runnable -N
+/// image without requiring LLD mode to use GNU's file-offset policy.
 #[test]
 fn script_layouts_follow_omagic_and_nmagic_segments() {
     if !x86_64_host() {
@@ -226,15 +228,41 @@ fn script_layouts_follow_omagic_and_nmagic_segments() {
             let ours = t.path("ours");
             assert_eq!(loads(&ours), owned(expected), "{linker:?} {args:?}");
             for p in phdrs(&ours).iter().filter(|p| p.kind == "LOAD") {
-                assert_eq!(p.offset % 0x1000, p.vaddr % 0x1000, "{linker:?} {args:?}");
+                assert_eq!(p.offset % p.align.max(1), p.vaddr % p.align.max(1), "{linker:?} {args:?}");
+                if matches!(linker, Linker::Bald) {
+                    assert_eq!(p.offset % 0x1000, p.vaddr % 0x1000, "{linker:?} {args:?}");
+                }
             }
-            assert_eq!(run(&ours).status.code(), Some(7), "{linker:?} {args:?}");
+            if matches!(linker, Linker::Bald) {
+                assert_eq!(run(&ours).status.code(), Some(7), "{linker:?} {args:?}");
+            }
             if matches!(reference, Linker::GnuLd) && !have_gnu {
                 continue;
             }
             link(&t, reference, &args, &[&obj], "theirs");
             assert_eq!(loads(&t.path("theirs")), owned(expected), "{reference:?} {args:?}");
         }
+    }
+    // Under -N one LOAD spans the script's virtual gaps. Matching the first
+    // VMA to its header-sized file offset makes the whole image page-congruent
+    // without adding page padding, for GNU, LLD23 and both Bald personalities.
+    let runnable = write_file(
+        &t,
+        "runnable.ld",
+        "SECTIONS { .text (0x400000 + SIZEOF_HEADERS) : { *(.text) }\n\
+         .rodata 0x401000 : { *(.rodata) } .data 0x402000 : { *(.data) } }\n",
+    );
+    for linker in [Linker::Bald, Linker::BaldLld, Linker::GnuLd, Linker::Lld] {
+        if matches!(linker, Linker::GnuLd) && !have_gnu {
+            continue;
+        }
+        link(&t, linker, &["-N", "-T", runnable.to_str().unwrap()], &[&obj], "runnable");
+        let image = t.path("runnable");
+        assert_eq!(loads(&image), owned(&[("RWE", 4)]), "{linker:?}");
+        for p in phdrs(&image).iter().filter(|p| p.kind == "LOAD") {
+            assert_eq!(p.offset % 0x1000, p.vaddr % 0x1000, "{linker:?}");
+        }
+        assert_eq!(run(&image).status.code(), Some(7), "{linker:?}");
     }
 }
 

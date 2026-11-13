@@ -12,16 +12,34 @@ fn explicit_vmas_and_default_statement_bounds() {
     let mut t = TestDir::new();
     let object = t.obj(
         "bounds.s",
-        ".text\n.balign 32\n.globl _start\n_start: ret\n.data\n.balign 32\n.quad 1\n.bss\n.balign 32\n.zero 32\n",
+        ".text\n.balign 32\n.globl _start\n_start: mov data_value(%rip),%edi\n\
+         add bss_value(%rip),%edi\nmov $60,%eax\nsyscall\n\
+         .data\n.balign 32\n.globl data_value\ndata_value: .quad 1\n\
+         .bss\n.balign 32\n.globl bss_value\nbss_value: .zero 32\n",
         &[],
     );
-    for (flag, symbol, expected) in [("-Tdata=0x600003", "_edata", 0x60000b), ("-Tbss=0x700003", "_end", 0x700028)] {
-        let image = t.path("image");
-        output_ok(
-            Command::new(bald_executable()).args(["--no-fork", flag]).arg(&object).arg("-o").arg(&image),
-            "explicit VMA",
-        );
-        assert_eq!(sym_addr(&image, symbol), expected);
+    // An explicit output VMA still preserves the input's 32-byte alignment:
+    // the default statement's end includes the leading input padding.
+    for (flag, symbol, input, size, expected) in [
+        ("-Tdata=0x600003", "_edata", "data_value", 8, 0x600028),
+        ("-Tbss=0x700003", "_end", "bss_value", 32, 0x700040),
+    ] {
+        let mut linkers = vec![bald_executable()];
+        if let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() {
+            linkers.push(reference);
+        }
+        for linker in linkers {
+            let image = t.path("image");
+            let mut command = Command::new(&linker);
+            if linker == bald_executable() {
+                command.args(["--no-fork", "--threads=1", "--personality=gnu"]);
+            }
+            output_ok(command.arg(flag).arg(&object).arg("-o").arg(&image), "explicit GNU VMA");
+            assert_eq!(sym_addr(&image, symbol), expected, "{linker:?}: {flag}");
+            assert_eq!(sym_addr(&image, input) % 32, 0);
+            assert_eq!(sym_addr(&image, symbol), sym_addr(&image, input) + size);
+            assert_eq!(Command::new(&image).status().unwrap().code(), Some(1), "{linker:?}: {flag}");
+        }
     }
 }
 

@@ -44,7 +44,7 @@ fn lld_whole_archive_refuses_dynamic_members_but_lazy_search_warns() {
     std::os::unix::fs::symlink(bald_executable(), &lld).unwrap();
     for whole in [false, true] {
         let mut command = Command::new(&lld);
-        command.args(["--no-fork", "-shared", "-o"]).arg(t.path("out"));
+        command.args(["--no-fork", "-m", "elf_x86_64", "-shared", "-o"]).arg(t.path("out"));
         if whole {
             command.arg("--whole-archive");
         }
@@ -53,4 +53,23 @@ fn lld_whole_archive_refuses_dynamic_members_but_lazy_search_warns() {
         assert_eq!(result.status.success(), !whole, "{error}");
         assert!(error.contains(if whole { "not a relocatable" } else { "neither ET_REL" }), "{error}");
     }
+    let untyped =
+        Command::new(&lld).args(["--no-fork", "-shared", "-o"]).arg(t.path("untyped")).arg(&archive).output().unwrap();
+    let error = String::from_utf8_lossy(&untyped.stderr);
+    assert!(!untyped.status.success(), "{error}");
+    assert!(error.contains("neither ET_REL") && error.contains("target emulation unknown"), "{error}");
+    let typed = Command::new(&lld)
+        .args(["--no-fork", "-shared", "-o"])
+        .arg(t.path("typed"))
+        .arg(&object)
+        .arg(&archive)
+        .output()
+        .unwrap();
+    let warning = String::from_utf8_lossy(&typed.stderr);
+    assert!(typed.status.success() && warning.contains("neither ET_REL"), "{warning}");
+    let image = std::fs::read(t.path("typed")).unwrap();
+    assert_eq!(&image[..4], b"\x7fELF");
+    assert_eq!(image[4], 2);
+    assert_eq!(u16::from_le_bytes(image[16..18].try_into().unwrap()), 3);
+    assert_eq!(u16::from_le_bytes(image[18..20].try_into().unwrap()), 62);
 }
