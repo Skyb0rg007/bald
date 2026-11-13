@@ -387,25 +387,27 @@ pub fn load<'link>(
         },
     )?;
     let eager_exports = bald_pe_auto_export::filter::eager_members(&paths, pe_args.lld_link || request.ld_lld);
-    let wrapping: Option<&'link MemberRewrite<'link>> = (!wrap.is_empty()).then(|| {
-        let renames = bald_pe_command_symbols::import_wrap::renames(wrap, i386, pe_args.lld_link || request.ld_lld);
-        let definitions = (pe_args.lld_link || request.ld_lld)
-            .then(|| bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386));
-        let storage = input_context.storage();
-        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-        let rewrite: &'link MemberRewrite<'link> = unsafe {
-            storage.retain_borrowed(move |data: &'link [u8]| {
-                let redirected = (definitions.as_ref())
-                    .and_then(|wrapped| bald_pe_command_symbols::redirect::redirect_definitions(data, wrapped))
-                    .map(|bytes| storage.retain(bytes).as_slice());
-                bald_pe_command_symbols::rewrite(redirected.unwrap_or(data), &renames)
-                    .map(|bytes| storage.retain(bytes).as_slice())
-                    .or(redirected)
-            })
-        };
-        rewrite
-    });
-    let mut late_wrapping = if pe_args.lld_link || request.ld_lld {
+    let lld = pe_args.lld_link || request.ld_lld;
+    let wrapping: Option<&'link MemberRewrite<'link>> =
+        (!wrap.is_empty() || !defsym_aliases.is_empty() && !lld).then(|| {
+            let renames = bald_pe_command_symbols::Renames::new(wrap, i386, lld, defsym_aliases);
+            let definitions = lld.then(|| bald_pe_command_symbols::redirect::wrapped_definitions(wrap, i386));
+            let storage = input_context.storage();
+            // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+            let rewrite: &'link MemberRewrite<'link> = unsafe {
+                storage.retain_borrowed(move |data: &'link [u8]| {
+                    let redirected = (definitions.as_ref())
+                        .and_then(|wrapped| bald_pe_command_symbols::redirect::redirect_definitions(data, wrapped))
+                        .map(|bytes| storage.retain(bytes).as_slice());
+                    renames
+                        .rewrite(redirected.unwrap_or(data))
+                        .map(|bytes| storage.retain(bytes).as_slice())
+                        .or(redirected)
+                })
+            };
+            rewrite
+        });
+    let mut late_wrapping = if lld {
         wrapping.map(|rewrite| bald_pe_driver_extract::wrapping::Stage::new(rewrite, wrap, i386))
     } else {
         None

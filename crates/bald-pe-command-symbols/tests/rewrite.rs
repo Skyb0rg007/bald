@@ -1,8 +1,81 @@
 use bald_coff::CoffObject;
-use bald_pe_command_symbols::{absolute_object, redirect, rewrite, wrap_renames};
+use bald_pe_command_symbols::{Renames, absolute_object, redirect, rewrite, wrap_renames};
 
 fn put32(bytes: &mut [u8], at: usize, value: usize) {
     bytes[at..at + 4].copy_from_slice(&(value as u32).to_le_bytes());
+}
+
+fn weak_reference(big: bool, search: usize) -> (Vec<u8>, usize, usize) {
+    let (header, size) = if big { (56, 20) } else { (20, 18) };
+    let mut bytes = vec![0; header + size * 3 + 4];
+    if big {
+        bytes[..56].copy_from_slice(&bigobj()[..56]);
+        put32(&mut bytes, 44, 0);
+        put32(&mut bytes, 48, header);
+        put32(&mut bytes, 52, 3);
+    } else {
+        bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());
+        put32(&mut bytes, 8, header);
+        put32(&mut bytes, 12, 3);
+    }
+    bytes[header] = b't';
+    bytes[header + size - 2] = 105;
+    bytes[header + size - 1] = 1;
+    put32(&mut bytes, header + size, 2);
+    put32(&mut bytes, header + size + 4, search);
+    bytes[header + size * 2..header + size * 2 + 8].copy_from_slice(b"fallback");
+    bytes[header + size * 2 + 12..header + size * 3 - 4].fill(255);
+    bytes[header + size * 3 - 2] = 2;
+    put32(&mut bytes, header + size * 3, 4);
+    (bytes, header, size)
+}
+
+#[test]
+fn wrap_renames_weak_external_names_without_changing_fallback_records() {
+    for big in [false, true] {
+        for search in [1, 3] {
+            let (bytes, header, size) = weak_reference(big, search);
+            let rewritten = Renames::new(&["t".into()], false, false, &[]).rewrite(&bytes).unwrap();
+            let object = CoffObject::parse("weak.obj", &rewritten).unwrap();
+            assert_eq!(object.symbol_name(&object.symbols[0]), b"__wrap_t");
+            assert_eq!(object.symbols[0].storage_class, 105);
+            assert_eq!(&rewritten[header + size..header + size * 3], &bytes[header + size..header + size * 3]);
+            assert!(rewrite(&bytes, &wrap_renames(&["t".into()], false)).is_none());
+            assert!(Renames::new(&["t".into()], false, true, &[]).rewrite(&bytes).is_none());
+        }
+    }
+}
+
+#[test]
+fn wrapped_weak_symbols_preserve_trailing_payload_and_absolute_fallback() {
+    for big in [false, true] {
+        let (mut bytes, header, _) = weak_reference(big, 1);
+        bytes.extend_from_slice(b"sentinel payload");
+        let rewritten = Renames::new(&["t".into()], false, false, &[]).rewrite(&bytes).unwrap();
+        assert_eq!(&rewritten[header..bytes.len()], &bytes[header..]);
+        let object = CoffObject::parse("trailing-weak.obj", &rewritten).unwrap();
+        let fallback = object.weak_fallback_index(bald_coff_types::SymbolId::from_u32(0)).unwrap();
+        assert_eq!(fallback.index(), 2);
+        assert_eq!(object.symbols[fallback.index()].section_number, -1);
+    }
+}
+
+#[test]
+fn gnu_defsym_redirects_weak_names_without_changing_strong_or_lld_policy() {
+    let aliases = [("t".into(), "target_function".into())];
+    let gnu = Renames::new(&[], false, false, &aliases);
+    let lld = Renames::new(&[], false, true, &aliases);
+    for big in [false, true] {
+        let (bytes, _, _) = weak_reference(big, 1);
+        let rewritten = gnu.rewrite(&bytes).unwrap();
+        let object = CoffObject::parse("alias.obj", &rewritten).unwrap();
+        assert_eq!(object.symbol_name(&object.symbols[0]), b"target_function");
+        assert_eq!(object.symbols[0].storage_class, 2);
+        assert!(lld.rewrite(&bytes).is_none());
+    }
+    let mut strong = absolute_object(0x8664, &[("t".into(), 0)]).unwrap();
+    strong[32..34].fill(0);
+    assert!(gnu.rewrite(&strong).is_none());
 }
 
 // A BigObj with a normal section, a defined f, and an undefined f. Both

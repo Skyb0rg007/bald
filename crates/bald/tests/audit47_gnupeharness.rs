@@ -126,6 +126,30 @@ fn gnu_wrap_redirects_a_weak_reference() {
     );
 }
 
+/// GNU wraps the native weak record itself. Its private fallback does not
+/// define the original public name for a wrapper's strong __real_t reference.
+#[test]
+fn gnu_wrap_does_not_publish_a_native_weak_fallback_as_the_real_definition() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gcc(&t, "m", "__attribute__((weak)) int t(void) { return 2; }\nint start(void) { return t(); }\n");
+    gcc(&t, "w", "int __real_t(void);\nint __wrap_t(void) { return 100 + __real_t(); }\n");
+    let bald = bald_as(&t, "x86_64-w64-mingw32-ld");
+    for linker in reference().into_iter().chain(std::iter::once(bald.as_path())) {
+        let output = Command::new(linker)
+            .current_dir(t.path(""))
+            .args(["-e", "start", "--wrap=t", "m.o", "w.o", "-o", "bad.exe"])
+            .env("BALD_CACHE", "0")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "the original public t must remain undefined");
+        assert!(stderr.contains("undefined"), "{stderr}");
+    }
+}
+
 /// Severity: runtime (a defined function reads as null). Input:
 /// compiler-generated (MinGW GCC 13 `-O1` C: a weak reference
 /// `extern int t(void) __attribute__((weak)); ... t ? t() : 1` and an
@@ -147,6 +171,23 @@ fn gnu_defsym_definition_satisfies_a_weak_reference() {
     gcc(&t, "m", "extern int t(void) __attribute__((weak));\nint start(void) { return t ? t() : 1; }\n");
     gcc(&t, "q", "int t2(void) { return 42; }\n");
     check_exit(&t, &["-e", "start", "--defsym=t=t2", "m.o", "q.o"], 42, "GNU ld binds the weak t to --defsym's t2");
+}
+
+#[test]
+fn gnu_defsym_weak_reference_requires_an_archive_target_through_an_alias_chain() {
+    if !mingw() {
+        return;
+    }
+    let t = P::new();
+    gcc(&t, "m", "extern int t(void) __attribute__((weak));\nint start(void) { return t ? t() : 1; }\n");
+    gcc(&t, "q", "int t3(void) { return 42; }\n");
+    archive(&t, "libq.a", "q.o");
+    check_exit(
+        &t,
+        &["-e", "start", "--defsym=t=t2", "--defsym=t2=t3", "m.o", "libq.a"],
+        42,
+        "GNU ld requires --defsym's target even when the source was a weak reference",
+    );
 }
 
 /// Severity: wrong-output (the program calls and imports another

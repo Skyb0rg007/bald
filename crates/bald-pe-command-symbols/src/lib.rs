@@ -12,6 +12,32 @@ pub mod redirect;
 pub mod summary;
 
 const IMAGE_SYM_CLASS_EXTERNAL: u8 = 2;
+const IMAGE_SYM_CLASS_WEAK_EXTERNAL: u8 = 105;
+
+/// Command-line name bindings prepared once for the native input rewrite.
+pub struct Renames {
+    wrapped: FxHashMap<Vec<u8>, Vec<u8>>,
+    weak: FxHashMap<Vec<u8>, Vec<u8>>,
+    gnu: bool,
+}
+
+impl Renames {
+    pub fn new(wrap: &[String], i386: bool, lld: bool, aliases: &[(String, String)]) -> Self {
+        Self {
+            wrapped: import_wrap::renames(wrap, i386, lld),
+            weak: aliases
+                .iter()
+                .filter(|_| !lld)
+                .map(|(name, target)| (name.as_bytes().to_vec(), target.as_bytes().to_vec()))
+                .collect(),
+            gnu: !lld,
+        }
+    }
+
+    pub fn rewrite(&self, data: &[u8]) -> Option<Vec<u8>> {
+        if self.gnu { rewrite_with_weak::<true>(data, &self.wrapped, &self.weak) } else { rewrite(data, &self.wrapped) }
+    }
+}
 
 /// The `--wrap` renames: an undefined `sym` becomes `__wrap_sym` and an
 /// undefined `__real_sym` becomes `sym`. i386 C names carry their leading
@@ -39,6 +65,14 @@ fn u32_at(data: &[u8], at: usize) -> Option<u32> {
 /// renamed by `renames`; `None` when none is named there, or when the
 /// object is malformed, which its parser then reports.
 pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec<u8>> {
+    rewrite_with_weak::<false>(data, renames, &FxHashMap::default())
+}
+
+fn rewrite_with_weak<const WEAK: bool>(
+    data: &[u8],
+    renames: &FxHashMap<Vec<u8>, Vec<u8>>,
+    weak_aliases: &FxHashMap<Vec<u8>, Vec<u8>>,
+) -> Option<Vec<u8>> {
     let bigobj = data.get(..4)? == [0, 0, 0xff, 0xff];
     let (table, count, size) =
         if bigobj { (u32_at(data, 48)?, u32_at(data, 52)?, 20) } else { (u32_at(data, 8)?, u32_at(data, 12)?, 18) };
@@ -56,7 +90,9 @@ pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec
         let record = data.get(table + index * size..table + (index + 1) * size)?;
         let section =
             if bigobj { u32_at(record, 12)? } else { u32::from(u16::from_le_bytes([record[12], record[13]])) };
-        let undefined = u32_at(record, 8)? == 0 && section == 0 && record[size - 2] == IMAGE_SYM_CLASS_EXTERNAL;
+        let class = record[size - 2];
+        let weak = WEAK && class == IMAGE_SYM_CLASS_WEAK_EXTERNAL;
+        let undefined = u32_at(record, 8)? == 0 && section == 0 && (class == IMAGE_SYM_CLASS_EXTERNAL || weak);
         if undefined {
             let name = if record[..4] == [0; 4] {
                 let start = strings.checked_add(u32_at(record, 4)? as usize)?;
@@ -66,8 +102,11 @@ pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec
                 let end = record[..8].iter().position(|&byte| byte == 0).unwrap_or(8);
                 &record[..end]
             };
-            if let Some(new) = renames.get(name) {
-                renamed.push((table + index * size, new));
+            // BFD wraps weak externals too. A GNU --defsym definition also
+            // takes precedence over their COFF fallback, unlike /alternatename.
+            let wrapped = renames.get(name);
+            if let Some(new) = wrapped.or_else(|| weak.then(|| weak_aliases.get(name)).flatten()) {
+                renamed.push((table + index * size, new, weak && wrapped.is_none()));
             }
         }
         let next = index + 1 + usize::from(record[size - 1]);
@@ -85,7 +124,7 @@ pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec
         // No string table: start one.
         out.extend_from_slice(&4u32.to_le_bytes());
     }
-    for (record, name) in renamed {
+    for (record, name, promote) in renamed {
         out[record..record + 8].fill(0);
         if name.len() <= 8 {
             out[record..record + name.len()].copy_from_slice(name);
@@ -94,6 +133,10 @@ pub fn rewrite(data: &[u8], renames: &FxHashMap<Vec<u8>, Vec<u8>>) -> Option<Vec
             out[record + 4..record + 8].copy_from_slice(&u32::try_from(offset).ok()?.to_le_bytes());
             out.extend_from_slice(name);
             out.push(0);
+        }
+        if promote {
+            // --defsym's target is required even if the source was optional.
+            out[record + size - 2] = IMAGE_SYM_CLASS_EXTERNAL;
         }
     }
     let total = u32::try_from(out.len() - strings).ok()?;
