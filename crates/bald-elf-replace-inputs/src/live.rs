@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// object the cache records under that key.
 pub type Kept<'a> = dyn Fn(&str, usize) -> bool + 'a;
 
-impl Tables<'_> {
+impl<'t> Tables<'t> {
     /// Refine the rare added-definition proof by the unchanged input's live
     /// sections. Undefined symbols in discarded functions never bound zero.
     /// An object a patch replaced does not record its sections: its names
@@ -30,11 +30,14 @@ impl Tables<'_> {
         if candidates.is_empty() {
             return Some(used);
         }
-        for table in self
-            .tables
-            .iter()
-            .filter(|table| table.member.recorded.is_some() && !skip.contains(&(table.member.data.as_ptr() as usize)))
-        {
+        let asked = |table: &&crate::Table<'_>| {
+            table.member.recorded.is_some() && !skip.contains(&(table.member.data.as_ptr() as usize))
+        };
+        let tables: Vec<_> = self.tables.iter().filter(asked).collect();
+        // Which of each object's symbols name one of them: every object's
+        // names are looked at, on every core.
+        type Named<'t> = FxHashMap<u32, (&'t [u8], Option<usize>)>;
+        let named = |table: &&crate::Table<'t>| -> Option<Named<'t>> {
             let mut symbols = FxHashMap::default();
             for i in table.first_global..table.symtab.len() / SYMBOL_SIZE {
                 let symbol = Symbol::read(table.symtab, i * SYMBOL_SIZE)?;
@@ -45,6 +48,11 @@ impl Tables<'_> {
                     }
                 }
             }
+            Some(symbols)
+        };
+        let named: Vec<_> = tables.par_iter().map(named).collect();
+        for (table, symbols) in tables.into_iter().zip(named) {
+            let symbols = symbols?;
             if symbols.is_empty() {
                 continue;
             }

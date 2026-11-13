@@ -42,10 +42,29 @@ pub fn stable(key: &str) -> String {
 /// change with every session). A Rust link has tens of thousands of
 /// records to tell the stable form of: on every core.
 pub fn recorded<'a, 'l>(loaded: &'a Loaded<'l>, key: &str) -> Option<&'a bald_input_cache_format::EntryView<'l>> {
-    loaded.index.get(key.as_bytes()).or_else(|| {
-        let same = |(name, _): &(&&[u8], _)| stable(&String::from_utf8_lossy(name)) == key;
-        let entries: Vec<_> = loaded.index.iter().collect();
-        entries.par_iter().find_first(|entry| same(entry)).map(|&(_, entry)| entry)
+    // The stable forms are told once for the link's cache, each with the
+    // key that has it first: an edit of a hundred objects asked for each
+    // three times over, a pass through every record a time.
+    type Told = ((usize, [u8; 16]), FxHashMap<String, Vec<u8>>);
+    static STABLE: std::sync::OnceLock<Told> = std::sync::OnceLock::new();
+    let this = (std::ptr::from_ref(loaded) as usize, loaded.generation);
+    let told = || {
+        let entries: Vec<_> = loaded.index.keys().collect();
+        let stable: Vec<String> = entries.par_iter().map(|name| stable(&String::from_utf8_lossy(name))).collect();
+        let mut first = FxHashMap::default();
+        for (stable, name) in stable.into_iter().zip(entries) {
+            first.entry(stable).or_insert_with(|| name.to_vec());
+        }
+        (this, first)
+    };
+    loaded.index.get(key.as_bytes()).or_else(|| match bald_elf_replace_elf::made(&STABLE, told) {
+        (of, first) if *of == this => loaded.index.get(first.get(key)?.as_slice()),
+        // Another link's cache in this process: looked through.
+        _ => {
+            let same = |(name, _): &(&&[u8], _)| stable(&String::from_utf8_lossy(name)) == key;
+            let entries: Vec<_> = loaded.index.iter().collect();
+            entries.par_iter().find_first(|entry| same(entry)).map(|&(_, entry)| entry)
+        }
     })
 }
 
