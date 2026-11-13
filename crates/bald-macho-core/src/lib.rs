@@ -435,6 +435,7 @@ pub struct MachoOpts<'a> {
     pub dead_strip_dylibs: bool,
     /// `-bundle_loader`: the loading executable's exports.
     pub loader_exports: &'a [Vec<u8>],
+    pub previous_dylibs: &'a [bald_macho_types::PreviousDylib],
     pub loader_weak_exports: &'a [Vec<u8>],
     /// `-why_live`: symbols to report the reference chains of.
     pub why_live: &'a [String],
@@ -966,5 +967,33 @@ pub fn write_objc_stub_small(out: &mut [u8], field: usize, pc: u64, selref: u64,
     write32(out, field, bald_aarch64_encoding::patch_adr(0x9000_0001, page));
     write32(out, field + 4, bald_aarch64_encoding::patch_field(0xf940_0021, 10, 12, ((selref & 0xfff) >> 3) as u32));
     write32(out, field + 8, 0x1400_0000 | ((branch >> 2) as u32 & 0x3ff_ffff));
+    Ok(())
+}
+
+#[inline]
+pub fn validate_id_capacities(
+    objects: usize,
+    sections: usize,
+    symbols: usize,
+    dylib_exports: usize,
+    aliases: usize,
+    dylibs: usize,
+) -> Result<()> {
+    u32::try_from(objects)
+        .map_err(|e| bald_error::implementation::integer_context(e, "Mach-O object count exceeds u32"))?;
+    // Every merged output section and every section-derived slot is a subset
+    // of the input sections. Prove that shared bound before those phases run.
+    u32::try_from(sections)
+        .map_err(|e| bald_error::implementation::integer_context(e, "aggregate Mach-O section count exceeds u32"))?;
+    let name_bound = symbols
+        .checked_add(dylib_exports)
+        .and_then(|count| aliases.checked_mul(2).and_then(|aliases| count.checked_add(aliases)))
+        .and_then(|count| count.checked_add(2))
+        .context("Mach-O interned-name bound overflows usize")?;
+    u32::try_from(name_bound)
+        .map_err(|e| bald_error::implementation::integer_context(e, "Mach-O interned-name count exceeds u32"))?;
+    if dylibs >= i64::MAX as usize {
+        anyhow::bail!("Mach-O dylib load-command count exceeds i64");
+    }
     Ok(())
 }

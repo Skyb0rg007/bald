@@ -9,18 +9,62 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub struct Plan {
     pub dylibs: Vec<MachoDylib>,
     pub uses: Vec<DylibUse>,
+    pub previous: Vec<bald_macho_types::PreviousDylib>,
     pub import_ordinal: FxHashMap<NameId, DylibOrdinal>,
 }
 
 /// A `-bundle_loader` executable's exports bind to it, after any dylib's.
 /// `dynamic_lookup` names (`-U`) nothing exports are left for dyld to find
 /// by flat lookup, as `-undefined dynamic_lookup` leaves every name.
+#[inline]
 pub fn plan(
-    mut dylibs: Vec<MachoDylib>,
+    dylibs: Vec<MachoDylib>,
     input_uses: &[DylibUse],
     (loader_exports, dynamic_lookup): (&[Vec<u8>], &[String]),
     names: &mut NameTable,
 ) -> Plan {
+    plan_with_previous(dylibs, input_uses, (loader_exports, dynamic_lookup), names, &[])
+}
+
+pub fn plan_with_previous(
+    mut dylibs: Vec<MachoDylib>,
+    input_uses: &[DylibUse],
+    (loader_exports, dynamic_lookup): (&[Vec<u8>], &[String]),
+    names: &mut NameTable,
+    previous: &[bald_macho_types::PreviousDylib],
+) -> Plan {
+    // Keep the synthetic file's identity until symbol ownership is proved;
+    // a separate input may export the same name under the same install name.
+    let mut winners: FxHashMap<&[u8], Option<(bool, usize, bool, usize)>> =
+        previous.iter().flat_map(|edge| &edge.symbols).map(|symbol| (symbol.as_slice(), None)).collect();
+    if !winners.is_empty() {
+        for (index, library) in dylibs.iter().enumerate() {
+            let usage = input_uses.get(index).copied().unwrap_or_default();
+            let weak: FxHashSet<_> = library.weak_exports.iter().map(Vec::as_slice).collect();
+            for symbol in &library.exports {
+                if let Some(winner) = winners.get_mut(symbol.as_slice()) {
+                    let rank = (
+                        weak.contains(symbol.as_slice()),
+                        usage.reexport_parent.unwrap_or(index),
+                        usage.reexport_parent.is_some(),
+                        index,
+                    );
+                    if winner.is_none_or(|old| rank < old) {
+                        *winner = Some(rank);
+                    }
+                }
+            }
+        }
+    }
+    let previous: Vec<_> = previous
+        .iter()
+        .map(|edge| {
+            let mut edge = edge.clone();
+            edge.symbols
+                .retain(|symbol| winners[symbol.as_slice()].is_some_and(|(_, _, _, index)| index == edge.provider));
+            edge
+        })
+        .collect();
     let mut uses = Vec::with_capacity(dylibs.len());
     let mut seen = FxHashMap::default();
     // Ordinary explicit-only links need no precedence table or sorting.
@@ -28,10 +72,8 @@ pub fn plan(
         .iter()
         .any(|library| library.reexport_parent.is_some())
         .then(|| Vec::<(usize, bool)>::with_capacity(dylibs.len()));
-    let mut canonical = ranks
-        .as_ref()
-        .filter(|_| input_uses.iter().any(|library| library.weak))
-        .map(|_| Vec::with_capacity(dylibs.len()));
+    let mut canonical = (!previous.is_empty() || (ranks.is_some() && input_uses.iter().any(|library| library.weak)))
+        .then(|| Vec::with_capacity(dylibs.len()));
     let mut kept_count = 0;
     for index in 0..dylibs.len() {
         let input_use = input_uses.get(index).copied().unwrap_or_default();
@@ -77,6 +119,14 @@ pub fn plan(
     }
     dylibs.truncate(kept_count);
 
+    let previous = previous
+        .into_iter()
+        .map(|edge| bald_macho_types::PreviousDylib {
+            provider: canonical.as_ref().map_or(edge.provider, |map| map[edge.provider]),
+            parent: canonical.as_ref().map_or(edge.parent, |map| map[edge.parent]),
+            symbols: edge.symbols,
+        })
+        .collect();
     if let Some(canonical) = canonical {
         // A later weak occurrence also weakens its public reexports. Build the
         // inheritance edges after duplicate options have been combined, using
@@ -163,7 +213,7 @@ pub fn plan(
     for name in dynamic_lookup {
         import_ordinal.entry(names.intern_unchecked(name.as_bytes())).or_insert(flat);
     }
-    Plan { dylibs, uses, import_ordinal }
+    Plan { dylibs, uses, previous, import_ordinal }
 }
 
 /// `-flat_namespace`: dyld finds every import by name in all images, so
@@ -182,6 +232,30 @@ pub fn unused<'a>(
     let used: FxHashSet<i64> =
         (imports.into_iter()).filter_map(|name| import_ordinal.get(name).map(|ordinal| ordinal.raw())).collect();
     (0..count).filter(|index| !used.contains(&(*index as i64 + 1))).collect()
+}
+
+/// A referenced previous provider fulfils its parent's explicit linkage.
+pub fn fulfil_previous<'a>(
+    previous: &[bald_macho_types::PreviousDylib],
+    imports: impl Iterator<Item = &'a NameId>,
+    import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
+    names: &NameTable,
+    uses: &mut [DylibUse],
+) {
+    if previous.is_empty() {
+        return;
+    }
+    let imported: FxHashSet<_> = imports.copied().collect();
+    for edge in previous {
+        if edge.symbols.iter().any(|symbol| {
+            names.find(symbol).is_some_and(|id| {
+                imported.contains(&id)
+                    && import_ordinal.get(&id).is_some_and(|ordinal| ordinal.raw() == edge.provider as i64 + 1)
+            })
+        }) {
+            uses[edge.parent].autolinked = true;
+        }
+    }
 }
 
 /// Drop the `unused` dylibs that are neither needed nor re-exported, of

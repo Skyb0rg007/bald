@@ -657,3 +657,11 @@ mod tests {
 /// FairPlay range metadata for a 64-bit Mach-O image.
 pub const LC_ENCRYPTION_INFO_64: u32 = 0x2c;
 pub const ENCRYPTION_INFO_64_CMD_SIZE: u32 = 24;
+
+/// A synthetic `$ld$previous` provider and its original explicit input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviousDylib {
+    pub provider: usize,
+    pub parent: usize,
+    pub symbols: Vec<Vec<u8>>,
+}

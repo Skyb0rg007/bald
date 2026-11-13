@@ -7,7 +7,7 @@ mod sections;
 use bald_macho_symbol_plan as symbols;
 
 use anyhow::{Context, Result};
-use bald_macho_core::{Arch, Def, OutSec, OutputKind, OutputMode, validate_architecture};
+use bald_macho_core::{Arch, Def, OutSec, OutputKind, OutputMode, validate_architecture, validate_id_capacities};
 use bald_macho_dylib::MachoDylib;
 use bald_macho_ids::DylibOrdinal;
 use bald_macho_input::MachoObject;
@@ -22,6 +22,7 @@ pub struct Prepared<'link> {
     pub stub_size: usize,
     pub mode: OutputMode,
     pub dylib_uses: Vec<bald_macho_core::DylibUse>,
+    pub previous_dylibs: Vec<bald_macho_types::PreviousDylib>,
     pub names: NameTable<'link>,
     pub object_names: ObjectNames,
     pub import_ordinal: FxHashMap<NameId, DylibOrdinal>,
@@ -45,6 +46,7 @@ pub struct Prepared<'link> {
 
 #[derive(Clone, Copy)]
 pub struct PrepareOptions<'a> {
+    pub previous_dylibs: &'a [bald_macho_types::PreviousDylib],
     pub lto_references: &'a [(Vec<u8>, bool)],
     pub lto_strong_references: &'a [Vec<u8>],
     pub sectcreate: &'a [(String, String, Vec<u8>)],
@@ -192,8 +194,13 @@ pub fn prepare<'link>(
     }
     names.intern_unchecked(b"___dso_handle");
     names.intern_unchecked(opts.kind.header_symbol());
-    let mut dylib_plan =
-        bald_macho_dylib_plan::plan(dylibs, dylib_uses, (opts.loader_exports, opts.dynamic_lookup), &mut names);
+    let mut dylib_plan = bald_macho_dylib_plan::plan_with_previous(
+        dylibs,
+        dylib_uses,
+        (opts.loader_exports, opts.dynamic_lookup),
+        &mut names,
+        opts.previous_dylibs,
+    );
 
     let atoms::Plan { folds, live } = atoms::plan(
         atom_options,
@@ -353,6 +360,7 @@ pub fn prepare<'link>(
         stub_size: arch.stub_size(),
         mode,
         dylib_uses: dylib_plan.uses,
+        previous_dylibs: dylib_plan.previous,
         names,
         object_names,
         import_ordinal: dylib_plan.import_ordinal,
@@ -372,30 +380,6 @@ pub fn prepare<'link>(
         resolved_imports,
         hidden_weak,
     })
-}
-
-fn validate_id_capacities(
-    objects: usize,
-    sections: usize,
-    symbols: usize,
-    dylib_exports: usize,
-    aliases: usize,
-    dylibs: usize,
-) -> Result<()> {
-    u32::try_from(objects).map_err(|e| int_context(e, "Mach-O object count exceeds u32"))?;
-    // Every merged output section and every section-derived slot is a subset
-    // of the input sections. Prove that shared bound before those phases run.
-    u32::try_from(sections).map_err(|e| int_context(e, "aggregate Mach-O section count exceeds u32"))?;
-    let name_bound = symbols
-        .checked_add(dylib_exports)
-        .and_then(|count| aliases.checked_mul(2).and_then(|aliases| count.checked_add(aliases)))
-        .and_then(|count| count.checked_add(2))
-        .context("Mach-O interned-name bound overflows usize")?;
-    u32::try_from(name_bound).map_err(|e| int_context(e, "Mach-O interned-name count exceeds u32"))?;
-    if dylibs >= i64::MAX as usize {
-        anyhow::bail!("Mach-O dylib load-command count exceeds i64");
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -36,7 +36,7 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
         .collect();
     let intact =
         || original.iter().zip(&stamps).all(|((p, _, _, _), stamp)| stamp.is_none_or(|s| s.matches(context, p)));
-    let mut key = Vec::from(*b"BTBDRES3");
+    let mut key = Vec::from(*b"BTBDRES4");
     for value in [
         request.target_cputype as u32,
         request.target_subtype.unwrap_or(0) as u32,
@@ -88,7 +88,7 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
             dylibs: rows.dylibs,
             implicit_parents: rows.implicit_parents,
             early_reexports: None,
-            redirected_inputs: rows.redirected_inputs,
+            previous_dylibs: rows.previous_dylibs,
             dependency_paths: Vec::new(),
         });
     }
@@ -104,14 +104,14 @@ pub(super) fn parse(request: DylibRequest<'_, '_>) -> anyhow::Result<ParsedDylib
         let rows = Rows {
             dylibs: result.dylibs,
             implicit_parents: result.implicit_parents,
-            redirected_inputs: result.redirected_inputs,
+            previous_dylibs: result.previous_dylibs,
         };
         ticket.store(context, &rows);
         return Ok(ParsedDylibs {
             dylibs: rows.dylibs,
             implicit_parents: rows.implicit_parents,
             early_reexports: None,
-            redirected_inputs: rows.redirected_inputs,
+            previous_dylibs: rows.previous_dylibs,
             dependency_paths: result.dependency_paths,
         });
     }

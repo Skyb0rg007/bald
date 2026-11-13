@@ -63,8 +63,8 @@ pub struct ParsedDylibs {
     pub implicit_parents: Vec<usize>,
     /// Earlier re-export owners of explicit inputs, for symbol precedence.
     pub early_reexports: Option<Box<FxHashMap<usize, usize>>>,
-    /// Inputs whose symbol-level previous directives redirect library ownership.
-    pub redirected_inputs: Vec<usize>,
+    /// Synthetic providers whose references fulfil an explicit library input.
+    pub previous_dylibs: Vec<bald_macho_types::PreviousDylib>,
 }
 
 pub fn parse(request: DylibRequest<'_, '_>) -> Result<ParsedDylibs> {
@@ -423,26 +423,28 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         dependency_paths: Vec::new(),
         implicit_parents: Vec::new(),
         early_reexports: None,
-        redirected_inputs: Vec::new(),
+        previous_dylibs: Vec::new(),
     };
     let mut implicit = Vec::new();
     for (parent, (dylib, libraries, paths, redirected)) in par_collect_ok(pending)?.into_iter().enumerate() {
-        if redirected {
-            result.redirected_inputs.push(parent);
-        }
         result.dylibs.push(dylib);
         result.dependency_paths.extend(paths);
-        implicit.extend(libraries.into_iter().map(|library| (library, parent)));
+        implicit
+            .extend(libraries.into_iter().enumerate().map(|(index, library)| (library, parent, index < redirected)));
     }
     // As ld64 orders them: after the inputs, by install name, each once.
-    implicit.sort_by(|((left, _), _), ((right, _), _)| left.install_name.cmp(&right.install_name));
+    implicit.sort_by(|((left, _), _, _), ((right, _), _, _)| left.install_name.cmp(&right.install_name));
     let mut is_stub: Vec<bool> = if EARLY {
         Vec::new()
     } else {
         (inputs.iter()).map(|(_, kind, _, _)| matches!(kind, DylibKind::Tbd)).collect()
     };
-    for ((library, tbd), parent) in implicit {
-        if let Some(index) = result.dylibs.iter().position(|dylib| dylib.install_name == library.install_name) {
+    for ((library, tbd), parent, previous) in implicit {
+        let symbols = previous.then(|| library.exports.clone());
+        let found = (!previous)
+            .then(|| result.dylibs.iter().position(|dylib| dylib.install_name == library.install_name))
+            .flatten();
+        let provider = if let Some(index) = found {
             if index < inputs.len() && parent < index {
                 closed.store(false, Ordering::Relaxed);
                 result
@@ -453,12 +455,17 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                     .or_insert(parent);
             }
             bald_macho_dylib_merge::merge(&mut result.dylibs[index], library);
+            index
         } else {
             result.dylibs.push(library);
             result.implicit_parents.push(parent);
             if !EARLY {
                 is_stub.push(tbd);
             }
+            result.dylibs.len() - 1
+        };
+        if let Some(symbols) = symbols {
+            result.previous_dylibs.push(bald_macho_types::PreviousDylib { provider, parent, symbols });
         }
     }
     if !EARLY && !metadata_only {
@@ -474,11 +481,11 @@ fn prepare_stub(
     target: directives::Target,
     public: &impl Fn(&str) -> bool,
     external: &impl Fn(&str) -> bool,
-) -> (Vec<MachoDylib>, FxHashSet<Vec<u8>>, bool) {
+) -> (Vec<MachoDylib>, FxHashSet<Vec<u8>>, usize) {
     let locations: Vec<_> =
         dylib.inlined.iter().map(|lib| (lib.install_name.clone(), public(&lib.install_name))).collect();
     let (mut implicit, hidden) = directives::apply_with_hidden(dylib, target);
-    let redirected = !implicit.is_empty();
+    let redirected = implicit.len();
     if let Some(first) = dylib.inlined.first() {
         dylib.own_exports = first.exports.start;
     }

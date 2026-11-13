@@ -9971,6 +9971,7 @@ dependencies = [
  "bald-input-cache-io",
  "bald-input-load",
  "bald-macho-dylib",
+ "bald-macho-types",
  "bald-output-retain",
  "bald-sha256",
 ]
