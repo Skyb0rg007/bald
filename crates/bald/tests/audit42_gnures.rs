@@ -24,13 +24,17 @@ impl Case {
     /// A scratch directory with `bald/ld` and `gnu/ld` driver directories;
     /// `None` (test skipped) when gcc or ar is missing.
     fn new() -> Option<Self> {
+        Self::with_gnu(Path::new(GNU_LD))
+    }
+
+    fn with_gnu(reference: &Path) -> Option<Self> {
         if !works("gcc", &["--version"]) || !works("ar", &["--version"]) {
             eprintln!("skipping: gcc or ar unavailable");
             return None;
         }
         let tmp = tempfile::tempdir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
-        for (name, linker) in [("bald", bald_executable()), ("gnu", PathBuf::from(GNU_LD))] {
+        for (name, linker) in [("bald", bald_executable()), ("gnu", reference.to_path_buf())] {
             let bin = dir.join(name);
             std::fs::create_dir(&bin).unwrap();
             for alias in ["ld", "ld.bfd"] {
@@ -266,22 +270,26 @@ fn gnu_lto_output_of_a_member_the_group_rescan_extracts_follows_the_objects_befo
 /// `gs`/`gw`, `ctor m`; `libw.a(w.o)`: IR weak `va = 404`, `gw`, `ctor w`;
 /// `libs.a(s.o)`: IR `va = 303`, `gs`, `ctor s`). On the group's second
 /// pass `va` is COMMON, so GNU ld looks inside `w.o` for a definition and
-/// the plugin claims it (the COMMON probe of audit29_common; a GCC probe
-/// keeps the member, an LLVMgold probe its constructor); only afterwards
-/// does `libs.a` upgrade the COMMON with `s.o`. GCC: `ctor w`, `303 3 4`;
-/// LLVMgold: `ctor w`, `303 3 -1`. Without `libs.a` both linkers probe
-/// `w.o` the same way, and `m.o libw.a libs.a` without a group matches.
-///
-/// bald drops `w.o` entirely (no `ctor w`; GCC prints `303 3 -1`): its
-/// group-revisit probe sees `va` already defined by `s.o`, which GNU ld
-/// extracts only after the revisit.
-///
-/// Likely: crates/bald-link-lto-select/src/probes.rs (`members`: the group
-/// revisit loop filters candidates by the final `defined` set instead of
-/// the names still COMMON at the group's end).
+/// the plugin claims it (the COMMON probe of audit29_common); only
+/// afterwards does `libs.a` upgrade the COMMON with `s.o`. A legacy GCC
+/// claim hook keeps `w.o`: `ctor w`, `303 3 4`. GCC's claim-file-v2 hook
+/// receives `known_used = false` and discards the probe: no `ctor w`,
+/// `303 3 -1`. LLVMgold keeps the constructor: `ctor w`, `303 3 -1`.
+/// Compare with the installed plugin's GNU reference so both GCC hook
+/// generations retain exact constructor, value and weak-binding checks.
+/// In particular, LLVMgold must see the group-end probe before `s.o`
+/// upgrades the COMMON; probing against final definitions loses `ctor w`.
 #[test]
 fn gnu_lto_group_rescan_probes_an_ir_member_before_a_later_archive_upgrades_the_common() {
-    let Some(case) = Case::new() else { return };
+    let Some(linker) = bald_test_support_elf::elf_script::system_ld() else {
+        eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
+        return;
+    };
+    let reference = std::fs::canonicalize(linker).ok().or_else(|| {
+        std::env::split_paths(&std::env::var_os("PATH")?).find_map(|dir| std::fs::canonicalize(dir.join(linker)).ok())
+    });
+    let Some(reference) = reference else { panic!("cannot locate GNU reference {linker}") };
+    let Some(case) = Case::with_gnu(&reference) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nlong va[2];\nlong gs(void) __attribute__((weak));\nlong gw(void) __attribute__((weak));\n\
@@ -300,9 +308,7 @@ fn gnu_lto_group_rescan_probes_an_ir_member_before_a_later_archive_upgrades_the_
     );
     case.run("gcc", &["-O1", "-fPIE", "-fcommon", "-c", "m.c"]);
     let mut failures = Vec::new();
-    for (driver, expected) in
-        [("gcc", "ctor m\nctor s\nctor w\n303 3 4\n"), ("clang", "ctor m\nctor w\nctor s\n303 3 -1\n")]
-    {
+    for driver in ["gcc", "clang"] {
         if !case.lto(driver) {
             eprintln!("skipping {driver}: no -flto support");
             continue;
@@ -313,13 +319,17 @@ fn gnu_lto_group_rescan_probes_an_ir_member_before_a_later_archive_upgrades_the_
             case.run("ar", &["rcs", &format!("lib{name}_{driver}.a"), &ir]);
         }
         let (weak, strong) = (format!("libw_{driver}.a"), format!("libs_{driver}.a"));
-        failures.push(case.check(
-            driver,
-            &format!("probe_{driver}"),
-            &["-O1", "-pie", "-flto", "-Wl,--start-group", &weak, "m.o", "-Wl,--end-group", &strong],
-            &format!("{expected}needed: \n"),
-            "va is still COMMON on the group's second pass, so w.o must be probed before libs.a upgrades it",
-        ));
+        let args = ["-O1", "-pie", "-flto", "-Wl,--start-group", &weak, "m.o", "-Wl,--end-group", &strong];
+        let expected = case.link_and_run("gnu", driver, &format!("probe_{driver}.gnu"), &args);
+        let known: &[&str] = match driver {
+            "gcc" => &["ctor m\nctor s\nctor w\n303 3 4\nneeded: \n", "ctor m\nctor s\n303 3 -1\nneeded: \n"],
+            _ => &["ctor m\nctor w\nctor s\n303 3 -1\nneeded: \n"],
+        };
+        assert!(known.contains(&expected.as_str()), "GNU reference probe behavior changed ({driver}): {expected:?}");
+        let bald = case.link_and_run("bald", driver, &format!("probe_{driver}.bald"), &args);
+        if bald != expected {
+            failures.push(format!("probe_{driver}: group-end IR probe: GNU gave {expected:?}, bald gave {bald:?}"));
+        }
     }
     assert_clean(&failures);
 }
