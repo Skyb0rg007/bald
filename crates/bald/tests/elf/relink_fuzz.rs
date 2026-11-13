@@ -35,6 +35,8 @@ struct Elf {
     shape: Shape,
     dialect: Dialect,
     flags: &'static [&'static str],
+    /// Whose behaviour the links take: GNU ld's or LLD's (`BALD_PERSONALITY`).
+    lld: bool,
 }
 
 const MAIN: &str = "#include <stdio.h>\nunsigned fuzz_check(void);\n\
@@ -50,6 +52,26 @@ const COMMON_FLAGS: &[&str] = &[
     "--build-id=sha1",
     "--sort-section=name",
     "--shuffle-sections=3",
+    "--export-dynamic",
+    "-znoseparate-code",
+    "-zpack-relative-relocs",
+    "--compress-debug-sections=zlib",
+    "--no-relax",
+    "-zstart-stop-gc",
+];
+
+/// The catalog as LLD spells it: a link run as `ld` takes LLD's behaviour
+/// unless told otherwise, so most links of real projects do.
+const LLD_FLAGS: &[&str] = &[
+    "--incremental",
+    "--gc-sections",
+    "--icf=all",
+    "-znow",
+    "--emit-relocs",
+    "--hash-style=both",
+    "--build-id=sha1",
+    "--sort-section=name",
+    "--shuffle-sections=*=3",
     "--export-dynamic",
     "-znoseparate-code",
     "-zpack-relative-relocs",
@@ -103,7 +125,12 @@ impl Elf {
                 elf: true,
             },
             flags: COMMON_FLAGS,
+            lld: false,
         }
+    }
+
+    fn lld(self) -> Self {
+        Elf { flags: LLD_FLAGS, lld: true, ..self }
     }
 
     fn gcc(&self) -> Command {
@@ -122,6 +149,7 @@ impl Elf {
     fn driver(&self, spec: &Spec, cache: bool) -> Command {
         let mut command = self.gcc();
         command.arg(format!("-B{}/", spec.aux.display()));
+        command.env("BALD_PERSONALITY", if self.lld { "lld" } else { "gnu" });
         command.args(["-Wl,--no-fork", "-Wl,--stats"]);
         for flag in spec.flags(self.flags) {
             command.arg(format!("-Wl,{flag}"));
@@ -143,7 +171,7 @@ impl Elf {
 
 impl Format for Elf {
     fn name(&self) -> String {
-        format!("elf {}gcc {:?}", self.prefix, self.shape)
+        format!("elf {}gcc {:?}{}", self.prefix, self.shape, if self.lld { " as LLD" } else { "" })
     }
 
     fn dialect(&self) -> &Dialect {
@@ -206,26 +234,32 @@ impl Format for Elf {
             command.arg(format!("-Wl,--version-script={}/version.map", spec.aux.display()));
         }
         command.arg(spec.hub).args(spec.objects).args(spec.archive);
+        // LLD names an image's base version after the output as the command
+        // spells it: the live and the scratch link spell it alike.
+        let output = |command: &mut Command, name: &str| {
+            if self.lld {
+                command.current_dir(out).arg(name);
+            } else {
+                command.arg(out.join(name));
+            }
+        };
         match self.shape {
             Shape::Static => {
-                command.arg("-static").arg("-o").arg(out.join("prog"));
+                output(command.arg("-static").arg("-o"), "prog");
                 run.run(&mut command);
                 run.outputs.push("prog".into());
             }
             Shape::Pie => {
-                command.arg("-pie").arg("-o").arg(out.join("prog"));
+                output(command.arg("-pie").arg("-o"), "prog");
                 run.run(&mut command);
                 run.outputs.push("prog".into());
             }
             Shape::Shared => {
-                command.args(["-shared", "-Wl,-soname,libfuzz.so", "-o"]);
-                run.run(command.arg(out.join("libfuzz.so")));
+                output(command.args(["-shared", "-Wl,-soname,libfuzz.so", "-o"]), "libfuzz.so");
+                run.run(&mut command);
                 let mut main = self.driver(spec, cache);
-                main.arg(spec.aux.join("main.o"))
-                    .arg(out.join("libfuzz.so"))
-                    .arg("-Wl,-rpath,$ORIGIN")
-                    .arg("-o")
-                    .arg(out.join("prog"));
+                main.arg(spec.aux.join("main.o")).arg(out.join("libfuzz.so")).arg("-Wl,-rpath,$ORIGIN");
+                output(main.arg("-o"), "prog");
                 run.run(&mut main);
                 run.outputs.extend(["libfuzz.so".into(), "prog".into()]);
             }
@@ -307,6 +341,15 @@ fn x86_64_pie_relinks_match_scratch_links() {
 fn x86_64_shared_relinks_match_scratch_links() {
     if let Some(elf) = host(Shape::Shared) {
         fuzz(&elf, 2, 10);
+    }
+}
+
+#[test]
+fn x86_64_relinks_as_lld_match_scratch_links() {
+    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
+        if let Some(elf) = host(shape) {
+            fuzz(&elf.lld(), 1, 8);
+        }
     }
 }
 
