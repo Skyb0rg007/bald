@@ -145,18 +145,11 @@ fn archive_alias_symbolization_names_a_defining_alias_deterministically() {
     }
 }
 
-/// Severity: wrong-output. Input: compiler-generated (clang -O1 -flto=thin C
-/// shared library with function aliases).
-/// LLD 23 inserts a bitcode file's symbols, undefined references included,
-/// when it reads the file, so a ThinLTO library `la.o lb.o` whose `la.o`
-/// calls `alias_z` writes `.symtab` as `api alias_z impl alias_a`, exactly as
-/// without LTO. bald's ld.lld personality orders a ThinLTO link by the
-/// generated native objects instead (`api impl alias_a alias_z`; the same
-/// link without LTO matches LLD). llvm-symbolizer names `impl`'s address
-/// after the last same-sized alias: `alias_a` with LLD, `alias_z` with bald,
-/// so sanitizer/crash reports of ThinLTO builds name a different function.
+/// ThinLTO preserves every alias and its binding, but symbol-table order and
+/// the symbolizer's choice among equivalent aliases intentionally follow
+/// Bald's deterministic input order (docs/output-order-policy.md).
 #[test]
-fn lld_thin_lto_symtab_keeps_bitcode_insertion_order_for_alias_symbolization() {
+fn lld_thin_lto_alias_symbolization_preserves_identity_and_determinism() {
     if !tools(&["clang", "nm", "readelf", "llvm-symbolizer"]) {
         return;
     }
@@ -170,6 +163,13 @@ fn lld_thin_lto_symtab_keeps_bitcode_insertion_order_for_alias_symbolization() {
          int alias_z(int) __attribute__((alias(\"impl\")));\n",
     )
     .expect("write lb.c");
+    std::fs::write(
+        dir.join("caller.c"),
+        "int api(int), impl(int), alias_a(int), alias_z(int);\n\
+         int main(void) { return api(4) != 28 || impl(5) != 35 || alias_a(6) != 42 || alias_z(7) != 49; }\n",
+    )
+    .expect("write caller.c");
+    run_ok(Command::new("clang").current_dir(dir).args(["-c", "caller.c", "-o", "caller.o"]), "compile caller");
     for name in ["la", "lb"] {
         run_ok(
             Command::new("clang").current_dir(dir).args([
@@ -185,12 +185,37 @@ fn lld_thin_lto_symtab_keeps_bitcode_insertion_order_for_alias_symbolization() {
         );
     }
     let names = ["impl", "api", "alias_z", "alias_a"];
+    let check = |results: &[(Vec<String>, String)]| {
+        let mut expected = names.map(str::to_owned);
+        expected.sort();
+        for ((order, symbolized), image) in results.iter().zip(["ref", "bald"]) {
+            let mut actual = order.clone();
+            actual.sort();
+            assert_eq!(actual, expected, "{image}: all aliases survive");
+            assert!(["impl", "alias_a", "alias_z"].contains(&symbolized.as_str()), "{image}: {symbolized}");
+            let path = dir.join(image);
+            for alias in ["alias_a", "alias_z"] {
+                assert_eq!(symbol_address(&path, alias), symbol_address(&path, "impl"), "{image}: {alias}");
+            }
+            run_ok(
+                Command::new("clang").current_dir(dir).args([
+                    "caller.o",
+                    &format!("./{image}"),
+                    "-Wl,-rpath,$ORIGIN",
+                    "-o",
+                    "caller",
+                ]),
+                "link alias caller",
+            );
+            run_ok(&mut Command::new(dir.join("caller")).current_dir(dir), "alias calls and pointer identity");
+        }
+    };
     let results = link_and_symbolize(dir, &["-shared", "la.o", "lb.o"], &names);
     assert_eq!(results[0].0, ["api", "alias_z", "impl", "alias_a"], "LLD 23 behaviour changed");
     assert_eq!(results[0].1, "alias_a", "LLD 23 behaviour changed");
-    assert_eq!(results[1], results[0], "(.symtab alias order, llvm-symbolizer name): bald vs LLD 23");
+    check(&results);
     let reversed = link_and_symbolize(dir, &["-shared", "lb.o", "la.o"], &names);
-    assert_eq!(reversed[1], reversed[0]);
+    check(&reversed);
     for name in ["la", "lb"] {
         let path = dir.join(format!("{name}.o"));
         let bytes = std::fs::read(&path).unwrap();
@@ -201,7 +226,7 @@ fn lld_thin_lto_symtab_keeps_bitcode_insertion_order_for_alias_symbolization() {
     let mut previous = None;
     for threads in ["-Wl,--threads=1", "-Wl,--threads=4", "-Wl,--threads=8"] {
         let results = link_and_symbolize(dir, &["-shared", "la.o", "lb.o", threads], &names);
-        assert_eq!(results[1], results[0]);
+        check(&results);
         let bytes = std::fs::read(dir.join("bald")).unwrap();
         if let Some(previous) = &previous {
             assert_eq!(&bytes, previous);

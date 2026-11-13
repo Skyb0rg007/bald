@@ -379,7 +379,15 @@ print(json.dumps(result))
                     elf = Elf(warm)
                     got = elf.sections['.got']
                     reserved = 8 if arch in ['aarch64', 'riscv64'] else 0
-                    self.assertEqual(elf.section_bytes(got)[reserved:], struct.pack('<Q', elf.symbols()['target'][0]))
+                    slots = elf.section_bytes(got)
+                    self.assertEqual(slots[reserved:reserved+8], struct.pack('<Q', elf.symbols()['target'][0]))
+                    # Incremental links reserve zero-filled RELRO patch room
+                    # after the live slots (bald-layout-unloaded::protected_room).
+                    self.assertEqual(slots[reserved+8:], bytes(len(slots)-reserved-8))
+                    relro = [p for p in elf.segments if p[0] == 0x6474e552]
+                    if relro:  # Freestanding static outputs have no loader.
+                        self.assertTrue(any(p[3] <= got[3] and got[3] + got[5] <= p[3] + p[6] for p in relro),
+                                        'incremental GOT slots and patch room remain in RELRO')
                     runner = [] if arch == 'x86_64' else ['qemu-'+arch+'-static']
                     self.assertEqual(self.tool([*runner, warm], success=False).returncode, value)
 
