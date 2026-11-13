@@ -8,7 +8,10 @@ fn hidden_localization_preserves_strong_source_binding_only() {
     let localized = Symbol { info: STB_LOCAL << 4, ..source };
     assert!(binding(source, Some(&localized), false).is_ok());
     assert!(binding(Symbol { info: STB_WEAK << 4, ..source }, Some(&localized), false).is_err());
-    assert!(binding(Symbol { other: 0, ..source }, Some(&localized), false).is_err());
+    // Another input may supply the hidden view of a default-visible strong
+    // definition. The retained image's stricter visibility remains valid.
+    assert!(binding(Symbol { other: 0, ..source }, Some(&localized), false).is_ok());
+    assert!(binding(Symbol { other: 3, ..source }, Some(&localized), false).is_err());
     assert!(binding(source, Some(&Symbol { info: STB_WEAK << 4, ..source }), true).is_err());
     // The records say what the image does not: a weak definition written
     // local stays weak, and one written with its visibility cleared (a GNU

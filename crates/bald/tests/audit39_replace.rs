@@ -151,7 +151,9 @@ fn patch_merges_cet_properties_again_when_the_restricting_object_changes() {
     let dir = temp.path();
     std::fs::write(
         dir.join("main.c"),
-        "#include <stdio.h>\nint f(int);\nint main(void) { printf(\"f=%d\\n\", f(3)); }\n",
+        "int f(int);\nvoid _start(void) { long status = f(3) & 255;\n\
+         __asm__ volatile (\"syscall\" : : \"a\"(60L), \"D\"(status) : \"rcx\", \"r11\", \"memory\");\n\
+         __builtin_unreachable(); }\n",
     )
     .unwrap();
     let source =
@@ -159,11 +161,24 @@ fn patch_merges_cet_properties_again_when_the_restricting_object_changes() {
     std::fs::write(dir.join("f.c"), source).unwrap();
     checked(dir, "gcc", "0", &["-O1", "-fcf-protection=full", "-c", "main.c"]);
     checked(dir, "gcc", "0", &["-O1", "-fcf-protection=branch", "-c", "f.c"]);
-    let stats = edit_and_relink(dir, &["-O1", "-fcf-protection=full"], ("f.c", source), &["main.o", "f.o"], &[]);
+    // Only these two inputs participate in the AND property. Distribution CRT
+    // objects need not carry CET notes, even when GCC accepts the flags.
+    let stats = edit_and_relink(
+        dir,
+        &["-O1", "-fcf-protection=full"],
+        ("f.c", source),
+        &["main.o", "f.o"],
+        &["-nostdlib", "-Wl,-e,_start"],
+    );
     let features = |image: &str| {
         let notes = readelf(&dir.join(image), "-n");
         notes.lines().find(|line| line.contains("x86 feature:")).map(|line| line.trim().to_owned()).unwrap_or_default()
     };
     assert!(features("fresh").contains("SHSTK"), "fresh: {}", features("fresh"));
     assert_eq!(features("out"), features("fresh"), "the patched image keeps the old CET properties\n{stats}");
+    checked(dir, "gcc", "0", &["-nostdlib", "main.o", "f.o", "-Wl,-e,_start", "-o", "reference"]);
+    assert_eq!(features("fresh"), features("reference"));
+    let run = |image| Command::new(dir.join(image)).status().unwrap().code();
+    assert_eq!(run("out"), run("reference"));
+    assert_eq!(run("fresh"), run("reference"));
 }
