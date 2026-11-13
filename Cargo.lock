@@ -1378,6 +1378,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-dso-gnu-hash"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-hash",
+ "bald-elf-types",
+ "bytemuck",
+ "memchr",
+]
+
+[[package]]
 name = "bald-dso-group-rescan"
 version = "1.0.0"
 dependencies = [
@@ -1419,6 +1430,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-dso-gnu-hash",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
@@ -3405,6 +3417,7 @@ dependencies = [
  "bald-elf-replace-state",
  "bald-elf-reserved-symbols",
  "bald-elf-types",
+ "bald-rayon",
  "rustc-hash",
 ]
 

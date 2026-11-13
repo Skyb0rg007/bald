@@ -215,6 +215,8 @@ pub fn run(
     timer: &mut bald_timing::Timer,
 ) -> Result<(), String> {
     timer.phase("replace-prove");
+    let size = std::fs::metadata(output).map_or(0, |meta| meta.len() as usize);
+    bald_elf_replace_old::sooner(bald_elf_replace_old::loose(&attempt.changes), size)?;
     let read = cache.read();
     let loaded = read.loaded().ok_or("the cache is unreadable")?;
     let cache_path = read.cache_path().ok_or("no relink cache")?;

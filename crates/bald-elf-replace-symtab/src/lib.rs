@@ -8,6 +8,7 @@ use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Plan, replaced};
 use bald_elf_replace_state::State;
 use bald_elf_types::{STB_LOCAL, STT_FILE, STT_SECTION, STT_TLS};
+use rayon::prelude::{ParallelIterator as _, ParallelSlice as _};
 
 /// What a patch changes in how the image binds names beyond its objects'
 /// own definitions, which `.symtab` shows as a full link does.
@@ -145,26 +146,25 @@ pub fn rewrite(
         }
     }
     let section_of = headers::section_of(image, state);
-    let mut locals: Vec<Symbol> = Vec::with_capacity(old.len());
-    let mut globals: Vec<Symbol> = Vec::with_capacity(old.len());
-    let mut defined = Vec::new();
-    for (i, symbol) in old.iter().enumerate().skip(1) {
+    // Each of the image's symbols is kept, or goes, by itself: every core
+    // reads its share of a table of a million.
+    let keep = |symbol: &Symbol, global: bool| -> Result<Option<Symbol>, String> {
         if replaced(symbol) {
-            continue;
+            return Ok(None);
         }
         // An import the patch takes out is named with its version here.
         if symbol.shndx == 0 && !bindings.unimported.is_empty() {
             let name = string(strings, symbol.name).unwrap_or_default();
             let name = name.split(|&byte| byte == b'@').next().unwrap_or_default();
             if bindings.unimported.iter().any(|goes| goes == name) {
-                continue;
+                return Ok(None);
             }
         }
         let mut kept = *symbol;
         // A name another input gave data the patch moves (a script's or
         // `--defsym`'s alias) would be left behind.
         let left = |&(_, at, room): &(Vec<u8>, u64, u64)| at <= kept.value && kept.value - at < room;
-        if i >= first_global && kept.in_section() && kept.kind() != STT_TLS && plan.moved.iter().any(left) {
+        if global && kept.in_section() && kept.kind() != STT_TLS && plan.moved.iter().any(left) {
             let name = string(strings, symbol.name).unwrap_or_default();
             // So are the bounds a RISC-V link defines, and the address its
             // global pointer holds.
@@ -184,12 +184,21 @@ pub fn rewrite(
                 kept.shndx = section_of(kept.value);
             }
         }
-        if i < first_global {
-            locals.push(kept);
-        } else {
-            globals.push(kept);
+        Ok(Some(kept))
+    };
+    let kept = |symbols: &[Symbol], global: bool| -> Result<Vec<Symbol>, String> {
+        let share = |share: &[Symbol]| share.iter().filter_map(|symbol| keep(symbol, global).transpose()).collect();
+        let shares: Vec<Result<Vec<Symbol>, String>> = symbols.par_chunks(1 << 13).map(share).collect();
+        let mut kept = Vec::with_capacity(symbols.len());
+        for share in shares {
+            kept.extend(share?);
         }
-    }
+        Ok(kept)
+    };
+    let (were_local, were_global) = old.split_at(first_global.max(1).min(old.len()));
+    let mut locals = kept(were_local.get(1..).unwrap_or_default(), false)?;
+    let mut globals = kept(were_global, true)?;
+    let mut defined = Vec::new();
     for (k, (object, _)) in objects.iter().enumerate() {
         let laid = &plan.objects[k];
         for (i, symbol) in object.symbols.iter().enumerate().skip(1) {

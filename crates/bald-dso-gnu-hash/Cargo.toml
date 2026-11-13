@@ -1,0 +1,18 @@
+[package]
+name = "bald-dso-gnu-hash"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+memchr.workspace = true
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-hash = { path = "../bald-elf-hash" }
+bald-elf-types = { path = "../bald-elf-types" }
+
+[lints]
+workspace = true

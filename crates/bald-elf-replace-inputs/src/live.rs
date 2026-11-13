@@ -34,8 +34,7 @@ impl<'t> Tables<'t> {
             table.member.recorded.is_some() && !skip.contains(&(table.member.data.as_ptr() as usize))
         };
         let tables: Vec<_> = self.tables.iter().filter(asked).collect();
-        // Which of each object's symbols name one of them: every object's
-        // names are looked at, on every core.
+        // Which of each object's symbols name one of them, told on every core.
         type Named<'t> = FxHashMap<u32, (&'t [u8], Option<usize>)>;
         let named = |table: &&crate::Table<'t>| -> Option<Named<'t>> {
             let mut symbols = FxHashMap::default();
@@ -50,20 +49,23 @@ impl<'t> Tables<'t> {
             }
             Some(symbols)
         };
-        let named: Vec<_> = tables.par_iter().map(named).collect();
-        for (table, symbols) in tables.into_iter().zip(named) {
-            let symbols = symbols?;
+        let records: FxHashMap<&str, &bald_elf_replace_state::Object> =
+            shelf.state.iter().flat_map(|s| &s.objects).map(|o| (o.key.as_str(), o)).collect();
+        // And what each live section names of them, or an object that records
+        // no sections uses. Whether a section is kept is asked after.
+        type Told<'t> = (Vec<&'t [u8]>, Vec<(usize, Vec<&'t [u8]>)>);
+        let told = |table: &&crate::Table<'t>| -> Option<Told<'t>> {
+            let symbols = named(table)?;
             if symbols.is_empty() {
-                continue;
+                return Some(Default::default());
             }
             let elf = Elf::parse(table.member.data)?;
             let key = table.member.recorded.as_ref()?;
-            let state = shelf.state.and_then(|s| s.objects.iter().find(|o| o.key == stable(key)));
+            let state = records.get(stable(key).as_str());
             // Replaced objects do not record section indices. Keep the
             // conservative binding proof for them and shared-library inputs.
             if elf.header.kind != ET_REL || state.is_some_and(|o| o.present.is_none()) {
-                used.extend(symbols.values().filter(|_| !strict).map(|(name, _)| name.to_vec()));
-                continue;
+                return Some((symbols.values().filter(|_| !strict).map(|&(name, _)| name).collect(), Vec::new()));
             }
             let live: FxHashSet<usize> = match state {
                 Some(object) => object.present.as_ref()?.iter().map(|&(i, _)| i as usize).collect(),
@@ -73,15 +75,26 @@ impl<'t> Tables<'t> {
                     blob.jobs.keys().map(|i| i.index()).collect()
                 }
             };
+            let mut sections = Vec::new();
             for (i, section) in elf.sections.iter().enumerate().filter(|(_, s)| matches!(s.kind, SHT_RELA | SHT_CREL)) {
                 let target = section.info as usize;
                 let loaded = elf.sections.get(target)?.flags & SHF_ALLOC != 0;
-                if live.contains(&target) && loaded && kept.is_none_or(|kept| kept(key, target)) {
-                    for relocation in elf.relas(i)? {
-                        if let Some((name, _)) = symbols.get(&relocation.sym).filter(|(_, own)| *own != Some(target)) {
-                            used.insert(name.to_vec());
-                        }
-                    }
+                if live.contains(&target) && loaded {
+                    let named =
+                        |sym: u32| symbols.get(&sym).filter(|(_, own)| *own != Some(target)).map(|&(name, _)| name);
+                    sections.push((target, elf.relas(i)?.into_iter().filter_map(|rela| named(rela.sym)).collect()));
+                }
+            }
+            Some((Vec::new(), sections))
+        };
+        let told: Vec<_> = tables.par_iter().map(told).collect();
+        for (table, told) in tables.into_iter().zip(told) {
+            let (whole, sections) = told?;
+            used.extend(whole.into_iter().map(<[u8]>::to_vec));
+            for (target, names) in sections {
+                let key = table.member.recorded.as_ref()?;
+                if !names.is_empty() && kept.is_none_or(|kept| kept(key, target)) {
+                    used.extend(names.into_iter().map(<[u8]>::to_vec));
                 }
             }
         }
