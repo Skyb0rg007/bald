@@ -2402,6 +2402,7 @@ dependencies = [
  "bald-elf-loongarch",
  "bald-elf-m68k",
  "bald-elf-ppc64-abi",
+ "bald-elf-replace-admit",
  "bald-elf-rpath",
  "bald-elf-sh4",
  "bald-elf-sparc64",
@@ -2795,6 +2796,15 @@ dependencies = [
  "bald-elf-types",
  "bald-rayon",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-elf-replace-admit"
+version = "1.0.0"
+dependencies = [
+ "bald-args-elf",
+ "bald-elf-types",
+ "bald-input-types",
 ]
 
 [[package]]
@@ -3245,6 +3255,7 @@ dependencies = [
  "bald-elf-archive-units",
  "bald-elf-ctf",
  "bald-elf-replace",
+ "bald-elf-replace-admit",
  "bald-elf-replace-churn",
  "bald-elf-replace-complete",
  "bald-elf-replace-ctf",

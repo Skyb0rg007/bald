@@ -65,7 +65,7 @@ where
             opts.sections.unique_orphans,
             opts.script.orphan_handling == bald_args_elf::OrphanHandling::Discard,
         ),
-        incremental: opts.image.incremental,
+        incremental: opts.image.slots,
         page_size: opts.target.page_size,
         zero_to_bss: opts.sections.zero_to_bss,
         relocatable_merge_sections: opts.sections.relocatable_merge_sections,
@@ -168,7 +168,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
             common_page_size: opts.target.common_page_size,
             image_base: opts.image.image_base,
             emit_relocs: opts.sections.emit_relocs,
-            incremental: opts.image.incremental,
+            incremental: (opts.image.incremental, opts.image.slots),
             script: opts.script.sections,
             orphan_diagnostics: bald_layout_orphan_diagnostics::Options {
                 pic: opts.image.pie || opts.image.shared,

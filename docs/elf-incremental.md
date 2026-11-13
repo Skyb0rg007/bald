@@ -27,6 +27,22 @@ The re-placing patch is made of x86-64, AArch64 and 64-bit RISC-V images
 ([AArch64](#aarch64) and [RISC-V](#risc-v) below say what differs
 there); a link for any other machine runs in full.
 
+A slot is room a full link leaves after each `.text` section, half its
+size and 48 bytes, for the in-place patch to grow it in. A link gets
+slots only where no edit of it is re-placed (`bald-elf-replace-admit`):
+for another machine; with a linker script, a map file, `--wrap`,
+`--emit-relocs`, a retained-symbols file or the Cortex-A53 835769 fix; a
+shared library that binds symbolically; without `--eh-frame-hdr`; or of
+inputs that have no unwind tables. Elsewhere code is laid out as a plain
+link lays it out, and an edit that changes a function's size is re-placed.
+Slots doubled the code of a debug build, whose functions are small:
+Chrome's 800 MB of `.text` became 1.66 GB, and its link took 3.3 s where
+it takes 2.95 without them and 2.6 without `--incremental`. Over the
+histories of three builds, 109 edits with and without debug information,
+the in-place patch grew no function in its slot: an edit that changes a
+function's size changes its relocations, its unwind entry or its debug
+information as well.
+
 A relink tries the in-place patch first. When that declines, it tries the
 re-placing patch. When both decline, it links in full, which lays out a fresh
 image. After a re-placing patch only the re-placing patch applies until the

@@ -247,7 +247,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 compare_reused,
                 thunk_targets: &thunk_targets,
                 cet: reuse
-                    .filter(|_| image_edits.rewrite_endbr && layout.image.incremental)
+                    .filter(|_| image_edits.rewrite_endbr && layout.image.slots)
                     .map(|reuse| reuse.session.as_ref()),
                 common_sec: layout.sections.common_sec,
                 eh_sec: layout.synthetic.eh_sec,
@@ -306,6 +306,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
                 copy: bald_output_content::CopyRequest {
                     inputs: bald_output_content::CopyInputs {
                         record_a53: image_edits.record_a53,
+                        slots: layout.image.slots,
                         reuse,
                         cache,
                         files,
@@ -666,7 +667,7 @@ fn write_inner(
             files,
             job_layout: bald_output_build::JobLayout::of(layout),
             file_data_end: layout.image.file_data_end,
-            slots: layout.image.incremental
+            slots: layout.image.slots
                 && matches!(layout.target.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86),
             merge_writes: &layout.sections.merge_writes,
             prepared_output,
@@ -707,6 +708,9 @@ fn write_inner(
     // It waits on nothing the write makes, and runs beside it: on a large
     // link that folds, it is 85 ms of one thread.
     let record = || {
+        if layout.image.slots {
+            cache::record_text_slots(cache);
+        }
         if !(cache.is_enabled() && !strip) {
             return;
         }

@@ -29,6 +29,7 @@ bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-elf-stack-policy = { path = "../bald-elf-stack-policy" }
 bald-args-elf = { path = "../bald-args-elf" }
+bald-elf-replace-admit = { path = "../bald-elf-replace-admit" }
 bald-layout-control = { path = "../bald-layout-control" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }

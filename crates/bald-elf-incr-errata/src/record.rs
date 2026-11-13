@@ -31,10 +31,10 @@ impl Capture {
         image: &[u8],
         files: &[FileRef<'a>],
         cache: CacheRecorder<'a>,
-        geometry: (&[&mut [Placement]], &[OutputSection]),
+        geometry: (&[&mut [Placement]], &[OutputSection], bool),
         patches: &[Patch],
     ) -> Option<Self> {
-        let (placements, outputs) = geometry;
+        let (placements, outputs, slots) = geometry;
         let mut sites =
             patches.iter().map(|p| Some((offset(outputs, p.section, p.site)?, p))).collect::<Option<Vec<_>>>()?;
         sites.sort_unstable_by_key(|row| row.0);
@@ -59,7 +59,8 @@ impl Capture {
                         let input = job.section.index();
                         let header = &object.sections[input];
                         let output = &outputs[placements[file][input].out_sec.output_section()?.index()];
-                        let capacity = if object.section_name(header).starts_with(b".text")
+                        let capacity = if slots
+                            && object.section_name(header).starts_with(b".text")
                             && bald_layout_bin_names::incremental_pad_eligible(
                                 header.sh_type,
                                 header.sh_flags,

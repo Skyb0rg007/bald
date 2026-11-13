@@ -24,6 +24,8 @@ pub struct CopyRequest<'a, 'link> {
 
 pub struct CopyInputs<'a, 'link> {
     pub record_a53: bool,
+    /// Each `.text` section sits in an `--incremental` slot.
+    pub slots: bool,
     pub reuse: Option<&'a bald_elf_reuse::Reuse>,
     pub cache: bald_input_cache_state::CacheRecorder<'link>,
     pub files: &'a [FileRef<'link>],
@@ -272,7 +274,7 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
                         output,
                         copy.inputs.files,
                         copy.inputs.cache,
-                        (layout.relocation.placements, layout.relocation.outsecs),
+                        (layout.relocation.placements, layout.relocation.outsecs, copy.inputs.slots),
                         layout.stubs.patches,
                     )
                 })

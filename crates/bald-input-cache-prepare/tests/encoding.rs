@@ -71,7 +71,8 @@ fn direct_encoding_matches_the_existing_wire_bytes_and_bounds_memory() {
                 } else {
                     Vec::new()
                 };
-                let geometry = OutputGeometry { incremental, has_dynsym, symtab_off: 123, dynsym_off: 456 };
+                let geometry =
+                    OutputGeometry { incremental, slots: true, has_dynsym, symtab_off: 123, dynsym_off: 456 };
                 let fingerprint = fingerprint_for_cache(
                     &data,
                     incremental,
@@ -117,7 +118,7 @@ fn direct_encoding_matches_the_existing_wire_bytes_and_bounds_memory() {
 fn borrowed_inputs_encode_eagerly_and_keep_symbol_size_dependencies() {
     let data = object(513, true);
     let record = record(&data);
-    let geometry = OutputGeometry { incremental: true, has_dynsym: false, symtab_off: 123, dynsym_off: 0 };
+    let geometry = OutputGeometry { incremental: true, slots: true, has_dynsym: false, symtab_off: 123, dynsym_off: 0 };
     for immutable in [false, true] {
         let (prepared, sized) = fresh(&record, &data, geometry, immutable).unwrap();
         assert!(sized);

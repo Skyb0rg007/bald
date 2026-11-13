@@ -426,7 +426,8 @@ fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground
     let symtab_off = symbol_tables.symtab_offset().unwrap_or(0);
     let has_dynsym = symbol_tables.dynsym_offset().is_some();
     let dynsym_off = symbol_tables.dynsym_offset().unwrap_or(0);
-    let geometry = OutputGeometry { incremental, has_dynsym, symtab_off, dynsym_off };
+    let geometry =
+        OutputGeometry { incremental, slots: output_metadata.text_slots(), has_dynsym, symtab_off, dynsym_off };
     let paths_off =
         CacheHeader::data_offset(count).ok_or_else(|| std::io::Error::other("cache entry table size overflow"))?;
     let paths_len = records.iter().try_fold(0usize, |total, record| {

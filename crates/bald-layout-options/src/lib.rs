@@ -79,6 +79,8 @@ pub struct ImageOptions<'a> {
     pub dead_reloc: &'a [(String, u64)],
     pub shared: bool,
     pub incremental: bool,
+    /// With `incremental`: each `.text` section sits in a slot to grow in.
+    pub slots: bool,
     pub relocatable: bool,
     pub image_base: Option<u64>,
     pub check_sections: bool,

@@ -152,14 +152,16 @@ const DRIFT_BASE: &str = "int value(int x) { int a = x + 7; a *= 3; a ^= 12; ret
 const DRIFT_EDIT: &str = "int value(int x) { int a = x + 7; a *= 3; a ^= 12; a += x; return a + 10; }\n";
 
 /// A leaf function that grows within its `--incremental` slot: resized in
-/// place, with its st_size and `.eh_frame` FDE repaired.
+/// place, with its st_size and `.eh_frame` FDE repaired. A link gives its
+/// code slots where no patch re-places it, as under `--wrap`.
 #[test]
 fn incremental_leaf_growth_patches() {
     if skip() {
         return;
     }
     for cflags in [&["-O1", "-ffunction-sections"][..], &["-O1", "-mno-relax"]] {
-        let relink = Relink::new(&[("value.c", DRIFT_BASE, cflags), ("main.s", MAIN_S, &[])], &["--incremental"]);
+        let args = ["--incremental", "--wrap=nothing"];
+        let relink = Relink::new(&[("value.c", DRIFT_BASE, cflags), ("main.s", MAIN_S, &[])], &args);
         relink.edit("value.c", DRIFT_EDIT, cflags, "patch", Some(55));
     }
 }

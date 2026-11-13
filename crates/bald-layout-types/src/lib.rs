@@ -901,13 +901,13 @@ pub struct ImageLayout {
     pub dead_reloc: Vec<(String, u64)>,
     /// p_align for LOAD segments; 1 under `-N`/`-n`.
     pub load_align: u64,
-    /// A PT_PHDR when a LOAD maps the headers: with PT_INTERP under GNU
-    /// ld, whenever the headers are loaded under lld.
+    /// A PT_PHDR when a LOAD maps the headers: with PT_INTERP under GNU ld, whenever they are loaded under lld.
     pub phdr: bool,
     /// `--filler`: the byte for file gaps between sections.
     pub filler: Option<u8>,
-    /// `--incremental`: executable `.text` sections sit in growth slots.
+    /// `--incremental`, and whether executable `.text` sections sit in growth slots.
     pub incremental: bool,
+    pub slots: bool,
 }
 
 pub struct SymbolLayout<'link> {

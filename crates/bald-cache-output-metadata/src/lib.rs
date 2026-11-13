@@ -16,6 +16,7 @@ pub struct OutputSymbolTables {
 pub struct OutputMetadataSnapshot {
     build_id: Option<BuildIdRecord>,
     symbol_tables: OutputSymbolTables,
+    text_slots: bool,
 }
 
 impl OutputMetadataSnapshot {
@@ -25,6 +26,11 @@ impl OutputMetadataSnapshot {
 
     pub fn symbol_tables(self) -> OutputSymbolTables {
         self.symbol_tables
+    }
+
+    /// Whether the link gave each `.text` section an `--incremental` slot.
+    pub fn text_slots(self) -> bool {
+        self.text_slots
     }
 }
 
@@ -76,6 +82,12 @@ impl OutputMetadata {
         self.publish(finished, OutputMetadataKind::DynamicSymbolTable, |state| {
             state.symbol_tables.dynsym_offset.replace(offset).is_some()
         })
+    }
+
+    /// The link gave each `.text` section a slot to grow in. Unsaid, a patch
+    /// takes the image to have none and keeps every section's size.
+    pub fn record_text_slots(&self) {
+        self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).text_slots = true;
     }
 
     pub fn snapshot(&self) -> OutputMetadataSnapshot {

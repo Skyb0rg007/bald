@@ -115,31 +115,12 @@ pub fn prepare(
     {
         return Err(Some(format!("the relink needs a full link ({miss:?})")));
     }
-    // A shared library whose own references bind through the loader, as
-    // they do by default: `-Bsymbolic` and a dynamic list bind some of
-    // them directly, which the image does not show.
+    if let Some(why) = bald_elf_replace_admit::refusal(args) {
+        return Err(Some(why.into()));
+    }
     let shared = elf.output_kind == OutputKind::Shared;
-    if shared && (elf.dynamic.bsymbolic != bald_args_elf::Bsymbolic::Off || elf.dynamic.dynamic_list.is_some()) {
-        return Err(Some("a shared library that binds symbolically is not re-placed".into()));
-    }
-    if !matches!(elf.output_kind, OutputKind::Executable | OutputKind::Pie | OutputKind::Shared)
-        || elf.script.script_sections.is_some()
-        || !elf.dynamic.wrap.is_empty()
-        || elf.optimization.emit_relocs
-        || elf.layout.content.zero_to_bss
-        || args.common.map_file.is_some()
-    {
-        return Err(Some("its output kind, script or map is not re-placed".into()));
-    }
-    // A patch moves no multiply-accumulate out of line.
-    if elf.optimization.fix_cortex_a53_835769 {
-        return Err(Some("the Cortex-A53 erratum 835769 fix is not re-placed".into()));
-    }
     let script = elf.dynamic.version_script.clone().map(std::sync::Arc::new);
     let exports = exports::Policy::of(elf, script.clone()).map(std::sync::Arc::new);
-    if elf.linking.retain_symbols.is_some() {
-        return Err(Some("re-placement requires an unfiltered global symbol table".into()));
-    }
     let mut required = rustc_hash::FxHashSet::default();
     if matches!(
         miss,

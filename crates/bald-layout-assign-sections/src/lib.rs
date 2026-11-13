@@ -57,7 +57,7 @@ pub struct SectionOptions<'a> {
     pub now: bool,
     pub check_sections: bool,
     pub control: &'a LayoutControl,
-    pub incremental: bool,
+    pub incremental: (bool, bool), // --incremental, and whether it gives `.text` sections slots
 }
 type SectionOrder = (Vec<OutputSectionId>, Vec<i64>, Option<(OutputSectionId, u64)>);
 fn order_sections(
@@ -354,7 +354,7 @@ pub fn prepare<'link>(
     );
     let OutSecs { secs: mut outsecs, mut by_name, .. } = outsecs;
     let patched = matches!(arch, Arch::X86_64 | Arch::Aarch64 | Arch::Riscv64);
-    let reserve = opts.incremental && opts.script.is_none() && patched;
+    let reserve = opts.incremental.0 && opts.script.is_none() && patched;
     bald_layout_unloaded::protected_room(reserve, arch, shape.got.size, &mut outsecs);
     if !opts.lld {
         for output in &mut outsecs {
@@ -796,7 +796,7 @@ pub fn prepare<'link>(
     }
     let phnum = adjusted_phnum.unwrap_or(phnum);
     validate_elf_program_header_count(phnum)?;
-    let slack = opts.incremental && opts.script.is_none();
+    let slack = opts.incremental.0 && opts.script.is_none();
     let file_data_end = bald_layout_unloaded::add_room(slack, &mut outsecs, &order, file_data_end);
     bald_layout_script_phdr::refresh_nonallocated(arch, opts.script, &outsecs, &order, script.script_phdrs.as_mut())?;
     let base = headers_addr.unwrap_or(base);

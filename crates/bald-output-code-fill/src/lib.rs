@@ -76,7 +76,7 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     // Only `--incremental` slots read every contribution afterwards; the
     // rare out-of-order section walks its files again. Keeping all of them
     // cost ~360 MiB of fresh pages on a Chrome debug link.
-    let keep_found = layout.image.incremental && matches!(layout.arch, Arch::X86_64 | Arch::X86);
+    let keep_found = layout.image.slots && matches!(layout.arch, Arch::X86_64 | Arch::X86);
     let per_file: Vec<FileFill> = layout
         .placements
         .par_iter()
@@ -191,7 +191,7 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
     // end to the slot's end, so the no-ops of a full link restart there
     // too, rather than running on into the alignment padding that follows.
     // Only x86's no-ops vary in length; elsewhere the split changes nothing.
-    if layout.image.incremental && matches!(layout.arch, Arch::X86_64 | Arch::X86) {
+    if layout.image.slots && matches!(layout.arch, Arch::X86_64 | Arch::X86) {
         let slotted =
             |section: OutputSectionId| exec[section.index()] && layout.outsecs[section].name.starts_with(b".text");
         let ends = (per_file.iter().flat_map(|file| &file.found))

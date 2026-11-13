@@ -6,6 +6,8 @@ use bald_input_fingerprint::{Fingerprint, RelaRecords, fingerprint_for_cache, si
 #[derive(Clone, Copy)]
 pub struct OutputGeometry {
     pub incremental: bool,
+    /// With `incremental`: each `.text` section sits in a slot to grow in.
+    pub slots: bool,
     pub has_dynsym: bool,
     pub symtab_off: u64,
     pub dynsym_off: u64,
@@ -71,11 +73,16 @@ pub fn fresh(
         }
         placed[index] = true;
     }
-    let Some(fingerprint) =
+    let Some(mut fingerprint) =
         fingerprint_for_cache(data, output.incremental, &|i| placed.get(i) == Some(&true), &record.opaque)
     else {
         return Ok((None, size_dependencies(record.data) != Some(false)));
     };
+    // The fingerprint says which sections a layout pads by their names;
+    // only the link knows whether this one did.
+    for section in fingerprint.secs.iter_mut().filter(|_| !output.slots) {
+        section.pad = false;
+    }
     let sized = fingerprint.size_relocations;
     let Some(plan) = plan(record, &fingerprint, output) else {
         return Ok((None, sized));

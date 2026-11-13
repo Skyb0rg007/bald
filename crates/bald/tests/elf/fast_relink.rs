@@ -1086,12 +1086,14 @@ fn incremental_c_eh_frame_edit_patches() {
         return;
     }
     // With unwind tables the FDE's pc_range and CFI advance both drift (the
-    // extern call gives value() a real frame).
+    // extern call gives value() a real frame). Such an image is re-placed,
+    // and its code gets no slots, unless the link is one no patch
+    // re-places: one that wraps a name, say.
     let mut t = TestDir::new();
     t.compile("h.c", "int helper(int x) { return x * 2; }\n", DRIFT_FLAGS);
     t.compile("f.c", "int helper(int);\nint value(int x) { int a = helper(x) + 7; return a * 3; }\n", DRIFT_FLAGS);
     t.compile("main.c", DRIFT_MAIN, DRIFT_FLAGS);
-    let args = ["--no-fork", "--incremental", "--stats"];
+    let args = ["--no-fork", "--incremental", "--stats", "--wrap=nothing"];
     let (exe, out) = t.link(&args);
     assert_success(&out);
     assert_eq!(run(&exe).status.code(), Some(51));
@@ -1106,7 +1108,7 @@ fn incremental_c_eh_frame_edit_patches() {
     assert_eq!(run(&exe).status.code(), Some(73));
 
     // The repaired FDE must match a scratch incremental link.
-    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
+    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental", "--wrap=nothing"]);
 }
 
 #[test]
@@ -1423,6 +1425,18 @@ fn lto_relink_never_takes_the_null_path() {
 /// rebuild `value` from `edit` and relink: the verdict must be `verdict` and
 /// the image identical to a scratch link.
 fn aarch64_relink(value: &str, flags: &[&str], base: &str, edit: &str, main: &str, verdict: &str) {
+    aarch64_relink_with(&[], value, flags, (base, edit), main, verdict);
+}
+
+/// The same, with `extra` link arguments.
+fn aarch64_relink_with(
+    extra: &[&str],
+    value: &str,
+    flags: &[&str],
+    (base, edit): (&str, &str),
+    main: &str,
+    verdict: &str,
+) {
     let compile = |t: &TestDir, name: &str, source: &str, flags: &[&str]| {
         let src = write_file(t, name, source);
         let obj = src.with_extension("o");
@@ -1440,12 +1454,12 @@ fn aarch64_relink(value: &str, flags: &[&str], base: &str, edit: &str, main: &st
     };
     let mut t = TestDir::new();
     t.objects = vec![compile(&t, value, base, flags), compile(&t, "main.s", main, &[])];
-    let args = ["--no-fork", "--incremental", "--stats"];
+    let args = [&["--no-fork", "--incremental", "--stats"], extra].concat();
     assert_success(&t.link(&args).1);
     compile(&t, value, edit, flags);
     let (exe, out) = t.link(&args);
     assert_verdict(&out, verdict);
-    assert_fresh_image(&t, &exe, &["--no-fork", "--incremental"]);
+    assert_fresh_image(&t, &exe, &[&["--no-fork", "--incremental"], extra].concat());
 }
 
 const AARCH64_MAIN: &str = ".globl helper\nhelper: ret\n.globl _start\n_start:\n bl value\n mov w8, #93\n svc #0\n";
@@ -1460,11 +1474,12 @@ fn aarch64_incremental_drift_patches_and_matches_scratch() {
         eprintln!("skipping: clang not available");
         return;
     }
-    aarch64_relink(
+    // Slots are for links no patch re-places: one that wraps a name, say.
+    aarch64_relink_with(
+        &["--wrap=nothing"],
         "f.c",
         &["-O1", "-ffunction-sections", "-fno-pic"],
-        DRIFT_F_BASE,
-        DRIFT_F_EDIT,
+        (DRIFT_F_BASE, DRIFT_F_EDIT),
         ".globl _start\n_start:\n bl value\n mov w8, #93\n svc #0\n",
         "patch",
     );

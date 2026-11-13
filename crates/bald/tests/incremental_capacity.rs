@@ -43,7 +43,7 @@ fn broad_local_data(unwind: bool) {
             "x86_64-linux-gnu",
             name,
             &format!(
-                ".data\n.local payload\npayload: .quad entry\n.fill 16384,1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"
+                ".data\n.local payload\npayload: .quad entry\n.fill 256,1,{value}\n.section .note.GNU-stack,\"\",@progbits\n"
             ),
         );
     }
@@ -217,7 +217,7 @@ fn pinned_data_larger_than_patch_capacity_still_replaces_in_place() {
             "x86_64-linux-gnu",
             name,
             &format!(
-                ".data\n.globl payload\npayload: .fill 1048576,1,{value}\n{alias}.section .note.GNU-stack,\"\",@progbits\n"
+                ".data\n.globl payload\npayload: .fill 524288,1,{value}\n{alias}.section .note.GNU-stack,\"\",@progbits\n"
             ),
         );
     }

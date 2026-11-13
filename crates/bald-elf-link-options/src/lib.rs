@@ -550,6 +550,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         incremental: args.elf.linking.incremental
             && !args.elf.output_kind.is_relocatable()
             && args.elf.optimization.oformat.is_none(),
+        slots: bald_elf_replace_admit::slots(args, arch, files),
         relocatable: args.elf.output_kind.is_relocatable(),
         image_base: args
             .common

@@ -733,6 +733,12 @@ pub fn record_placements(cache: CacheRecorder<'_>, placements: impl IntoIterator
     }
 }
 
+/// The output's `.text` sections sit in `--incremental` slots.
+pub fn record_text_slots(cache: CacheRecorder<'_>) {
+    if let Some(session) = cache.0 {
+        session.recording.output.record_text_slots();
+    }
+}
 /// The output symtab's file offset for st_size drift repairs.
 pub fn record_symtab_base(cache: CacheRecorder<'_>, off: u64) {
     if let Some(session) = cache.0

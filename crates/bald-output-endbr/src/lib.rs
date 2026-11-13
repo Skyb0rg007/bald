@@ -99,7 +99,7 @@ fn rewrite(
     let image: &[u8] = out;
     // Every global function head that holds a landing pad nothing needs.
     let record = reuse.is_some();
-    let potential = record && bald_input_cache_state::incremental_enabled(cache.read());
+    let potential = record && layout.incremental && bald_input_cache_state::incremental_enabled(cache.read());
     let unique = record.then(|| unique_bindings(layout));
     let rows: Vec<_> = layout
         .files
@@ -378,7 +378,7 @@ fn view<'a, 'link>(
 ) -> EndbrLayout<'a, 'link> {
     EndbrLayout {
         arch: layout.target.arch,
-        incremental: layout.image.incremental,
+        incremental: layout.image.slots,
         global_flags: &layout.relocations.global_flags,
         files,
         resolution,

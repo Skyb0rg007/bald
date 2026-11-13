@@ -422,7 +422,7 @@ pub fn plan_layout<'link>(
         values: &layout.symbols.values,
         symbol_flags: &layout.symbols.symbol_flags,
         relax,
-        incremental: layout.image.incremental,
+        incremental: layout.image.slots,
         gp_addr: layout.synthetic.gp_addr.filter(|_| relax),
         pcrel_gp: !layout.target.lld,
         tp_addr: layout.synthetic.tp_addr,

@@ -47,7 +47,7 @@ pub fn prepare<'link>(
             (&inputs, &mut []),
             &mut sections.outsecs,
             &mut sections.placements,
-            (options.incremental, true, false),
+            (options.incremental.1, true, false),
             Some(&ranks),
         );
         sections.link_order_targets.extend(targets);
@@ -92,7 +92,7 @@ pub fn prepare<'link>(
                 (&inputs, &mut bin.script_plans),
                 &mut bin.outsecs.secs,
                 &mut bin.placements,
-                (options.incremental, options.lld, false),
+                (options.incremental.1, options.lld, false),
                 Some(&addresses),
             );
             if before
@@ -170,7 +170,7 @@ fn fixed_inputs(
             let id = InputSectionId::from_usize_unchecked(fi, si);
             let size = file.section_geometry(si).0.checked_sub(deletions.total(id))?;
             let output_section = &bin.outsecs.secs[output];
-            let advance = if options.incremental {
+            let advance = if options.incremental.1 {
                 bald_layout_bin_order::slot_advance(header.sh_type, header.sh_flags, &output_section.name, size)
             } else {
                 size

@@ -59,7 +59,7 @@ impl<'view, 'link> ErrataLayout<'view, 'link> {
             flags: &layout.relocations.global_flags,
             got: &layout.synthetic.got,
             got_addr: layout.synthetic.got_addr,
-            incremental: layout.image.incremental && layout.target.arch.is_aarch64(),
+            incremental: layout.image.slots && layout.target.arch.is_aarch64(),
             outsecs: &layout.sections.outsecs,
             placements: &layout.sections.placements,
             values: &layout.symbols.values,

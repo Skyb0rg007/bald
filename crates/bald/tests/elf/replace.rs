@@ -109,6 +109,36 @@ fn assert_runs_like_fresh(t: &TestDir, inputs: &[std::path::PathBuf], log: &str,
     assert_loads_like(&t.path("out"), &fresh);
 }
 
+/// Where a patch re-places, an `--incremental` link lays code out as a plain
+/// link does. A link no patch re-places (one that wraps a name, say) gives
+/// each function a slot to grow in, which is all a patch in place can use.
+#[test]
+fn code_gets_no_slots_where_edits_are_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let inputs = [
+        t.obj("main.c", MAIN, FLAGS),
+        t.obj("value.c", "int value(int x) { return x * 5; }\n", FLAGS),
+        t.obj("greet.c", "const char *greet(void) { return \"hello\"; }\n", FLAGS),
+    ];
+    let text = |extra: &[&str]| {
+        let image = t.path("sized");
+        let mut command = driver(&t, "cc");
+        command.args(["-pie", "-Wl,--no-fork"]).args(extra).arg("-o").arg(&image).args(&inputs);
+        assert_success(&command.env("BALD_CACHE", "0").output().unwrap());
+        let sections = Command::new("readelf").args(["-W", "-S"]).arg(&image).output().unwrap();
+        let sections = String::from_utf8_lossy(&sections.stdout).into_owned();
+        let row = sections.lines().find(|line| line.contains(" .text ")).expect("no .text");
+        let size = row.split(" .text ").nth(1).unwrap().split_whitespace().nth(3).unwrap();
+        u64::from_str_radix(size, 16).unwrap()
+    };
+    let plain = text(&[]);
+    assert_eq!(text(&["-Wl,--incremental"]), plain);
+    assert!(text(&["-Wl,--incremental", "-Wl,--wrap=nothing"]) > plain);
+}
+
 #[test]
 fn replaced_local_symbols_do_not_become_global_definitions() {
     if !elf_x86_64_host() {
@@ -1151,7 +1181,8 @@ fn ordinary_null_after_a_patch_does_not_revive_stale_member_proofs() {
         return;
     }
     let (mut t, inputs) = first_null_proof_fixture();
-    let main = t.obj("main.c", &MAIN.replace("value(argc)", "value(argc + 2)"), FLAGS);
+    // An edit that keeps every size: only that is patched in place.
+    let main = t.obj("main.c", &MAIN.replace("argc > 5", "argc > 6"), FLAGS);
     std::fs::copy(main, &inputs[0]).unwrap();
     let (_, log) = link(&t, &inputs, false);
     assert_runs_like_fresh(&t, &inputs, &log, "patch");
