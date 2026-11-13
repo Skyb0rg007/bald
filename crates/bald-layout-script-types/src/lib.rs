@@ -744,6 +744,9 @@ pub fn update_output_size(
 ) {
     output.size = size;
     output.inputs.set_cleared(plan.zero_contents);
+    if size == 0 && !script.lld && !script.phdrs().is_empty() {
+        phdr_empty_input(plan, output, made, script);
+    }
     if (!script.lld
         || !matches!(
             output.sh_type,
@@ -814,6 +817,36 @@ pub fn update_output_size(
         bald_elf_types::SHT_NOBITS
     };
 }
+/// PHDR state sees real zero-sized inputs even when their headers disappear.
+/// KEEP also retains their empty LOAD anchor. Record these already-known facts
+/// during body replay; the output-section record stays 88 bytes.
+#[cold]
+fn phdr_empty_input(
+    plan: &ScriptSecPlan,
+    output: &mut OutputSection,
+    made: &[LinkerMade],
+    script: &bald_script_sections::Sections,
+) {
+    if plan.kept_inputs() {
+        output.inputs.set_boundary(true);
+    }
+    for item in &plan.items {
+        if let ScriptItem::Synthetic { name } = item
+            && let Some(input) = made.iter().find(|input| input.name == *name)
+        {
+            if !output.backend_metadata.produced() {
+                output.set_generated_alignment(input.align);
+            }
+            if matches!(
+                script.place(script.linker_file(), input.name, input.flags),
+                Some(bald_script_sections::Place::Into { keep: true, .. })
+            ) {
+                output.inputs.set_boundary(true);
+            }
+        }
+    }
+}
+
 /// Partial script-only notes keep their name-derived type, including NOLOAD.
 #[cold]
 pub fn restore_script_only_note_type(plan: &ScriptSecPlan, output: &mut OutputSection, made: &[LinkerMade]) -> bool {

@@ -168,33 +168,79 @@ fn lld_sections_before_any_phdr_go_to_the_first_load() {
     assert_eq!(case.segment_sections("later")[..2], [".text", ".data"], "LLD 23: .text in text, .data in data");
 }
 
-/// Severity: wrong-output (sections mapped by no PT_LOAD).
-/// Rule (GNU ld 2.44 and 2.42, `lang_record_phdrs`): allocated sections
-/// before the first statement with a `:phdr` list take the list found by
-/// scanning forward over every output statement, including one whose
-/// `ONLY_IF_RO`/`ONLY_IF_RW` constraint failed (the forward scan does not
-/// test `constraint`).
-/// Repro (x86-64, GNU mode): `PHDRS { text PT_LOAD FILEHDR PHDRS; } SECTIONS
-/// { . = 0x10000 + SIZEOF_HEADERS; .text : { *(.text) } .data : { *(.data) }
-/// .x : ONLY_IF_RW { *(.text) } :text }`: GNU maps `.text .data` in `text`;
-/// bald maps them in no segment (two "not in segment" warnings). The same
-/// with `.text : ONLY_IF_RW {..} :text` as the only named list.
-/// Offender: `crates/bald-layout-script-phdr-members/src/lib.rs` `collect`
-/// (the initial forward scan skips `sc.dropped(index)` commands in GNU mode).
+/// GNU's forward seed includes failed descriptions. Its `last` list also
+/// survives across PHDR declarations, so an initial untagged section may
+/// reserve bytes in several LOADs while its final owner writes the payload.
 #[test]
 fn gnu_forward_phdr_scan_sees_a_failed_constraint_statement() {
     let case = Case::new();
     case.assemble("a.o", ".globl _start\n.text\n_start: ret\n.data\n.quad 1\n");
-    for (name, body) in [
-        ("after.ld", ".text : { *(.text) } .data : { *(.data) } .x : ONLY_IF_RW { *(.text) } :text"),
-        ("only.ld", ".text : ONLY_IF_RW { *(.text) } :text .data : { *(.data) }"),
+    // readelf's mapping labels use each section's final sh_offset and hide
+    // earlier duplicate LOAD reservations. Compare raw headers and bytes.
+    let load_images = |name: &str| {
+        let bytes = std::fs::read(case.dir.join(name)).unwrap();
+        assert_eq!(&bytes[4..6], &[2, 1], "64-bit little-endian fixture");
+        let word = |at| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        let count = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as usize;
+        let width = u16::from_le_bytes(bytes[54..56].try_into().unwrap()) as usize;
+        let table = word(32) as usize;
+        let header_end = table + count * width;
+        (0..count)
+            .filter_map(|i| {
+                let at = table + i * width;
+                if u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) != 1 {
+                    return None;
+                }
+                let header = [
+                    u64::from(u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap())),
+                    word(at + 8),
+                    word(at + 16),
+                    word(at + 24),
+                    word(at + 32),
+                    word(at + 40),
+                    word(at + 48),
+                ];
+                let offset = header[1] as usize;
+                let end = offset + header[4] as usize;
+                // ELF metadata can contain independent symbol/section-table offsets.
+                let start = if offset == 0 { header_end.min(end) } else { offset };
+                Some((header, bytes[start..end].to_vec()))
+            })
+            .collect::<Vec<_>>()
+    };
+    for (name, declarations, base, body) in [
+        (
+            "after.ld",
+            "text PT_LOAD FILEHDR PHDRS;",
+            "0x10000 + SIZEOF_HEADERS",
+            ".text : { *(.text) } .data : { *(.data) } .x : ONLY_IF_RW { *(.text) } :text",
+        ),
+        (
+            "only.ld",
+            "text PT_LOAD FILEHDR PHDRS;",
+            "0x10000 + SIZEOF_HEADERS",
+            ".text : ONLY_IF_RW { *(.text) } :text .data : { *(.data) }",
+        ),
+        (
+            "duplicate.ld",
+            "text PT_LOAD FLAGS(5); data PT_LOAD FLAGS(7);",
+            "0x10000",
+            ".text : { *(.text) } .empty : { *(.missing) } :text .data : { *(.data) } :data",
+        ),
     ] {
-        case.write(
-            name,
-            &format!("PHDRS {{ text PT_LOAD FILEHDR PHDRS; }}\nSECTIONS {{ . = 0x10000 + SIZEOF_HEADERS; {body} }}\n"),
-        );
+        case.write(name, &format!("PHDRS {{ {declarations} }} SECTIONS {{ . = {base}; {body} }}\n"));
+        case.tool("ld", &["-T", name, "a.o", "-o", "native"]);
+        let expected = load_images("native");
+        if name == "duplicate.ld" {
+            assert_eq!(expected.len(), 2);
+            assert!(!expected[0].1.is_empty() && expected[0].1.iter().all(|&byte| byte == 0));
+            assert!(expected[1].1.iter().any(|&byte| byte != 0));
+        } else {
+            assert_eq!(expected.len(), 1);
+            assert!(expected[0].1.iter().any(|&byte| byte != 0), "GNU actually loaded the inputs");
+        }
         case.link("ld", &["-T", name, "a.o", "-o", "out"]);
-        assert_eq!(case.segment_sections("out"), [".text .data"], "GNU ld 2.44 with {name}");
+        assert_eq!(load_images("out"), expected, "GNU ld 2.44 raw LOADs with {name}");
     }
 }
 

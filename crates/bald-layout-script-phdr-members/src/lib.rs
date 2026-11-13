@@ -85,6 +85,21 @@ fn collect(
     order: &[OutputSectionId],
     anchors: &[i64],
     include_empty: bool,
+    selected: impl FnMut(usize, &[usize]),
+) -> Result<Vec<Vec<usize>>> {
+    if sc.lld {
+        collect_for::<true>(sc, outsecs, order, anchors, include_empty, selected)
+    } else {
+        collect_for::<false>(sc, outsecs, order, anchors, include_empty, selected)
+    }
+}
+
+fn collect_for<const LLD: bool>(
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+    include_empty: bool,
     mut selected: impl FnMut(usize, &[usize]),
 ) -> Result<Vec<Vec<usize>>> {
     let decls = sc.phdrs();
@@ -99,7 +114,7 @@ fn collect(
             for (index, declaration) in decls.iter().enumerate() {
                 if declaration.name == *name {
                     found = true;
-                    if sc.lld {
+                    if LLD {
                         // Repeating a tag still makes it the final placement
                         // owner; header membership itself remains unique.
                         assigned.retain(|&previous| previous != index);
@@ -107,7 +122,7 @@ fn collect(
                     } else if !assigned.contains(&index) {
                         assigned.push(index);
                     }
-                    if sc.lld {
+                    if LLD {
                         break;
                     }
                 }
@@ -119,24 +134,14 @@ fn collect(
         Ok(Some(assigned))
     };
     let history = |command: &Command| {
-        if sc.lld && matches!(command, Command::Discard(_)) { Ok(None) } else { assigned(command.phdrs()) }
+        if LLD && matches!(command, Command::Discard(_)) { Ok(None) } else { assigned(command.phdrs()) }
     };
-    let mut current = if sc.lld {
+    let mut current = if LLD {
         decls.iter().position(|declaration| declaration.p_type == PT_LOAD).into_iter().collect()
     } else {
-        sc.commands()
-            .iter()
-            .enumerate()
-            .find_map(|(index, command)| {
-                (!sc.dropped(index) && !command.phdrs().is_empty()).then(|| assigned(command.phdrs()))
-            })
-            .transpose()?
-            .flatten()
-            .unwrap_or_default()
+        initial_members(sc, outsecs, order, anchors)?
     };
-    // A positional script's default-owned prefix is also mapped by later
-    // LOAD tags. Explicit script-owned sections then resume ordinary inheritance.
-    if sc.default_precedes {
+    if sc.default_precedes && LLD {
         for (index, command) in sc.commands().iter().enumerate() {
             if !sc.dropped(index)
                 && let Some(assigned) = history(command)?
@@ -169,7 +174,7 @@ fn collect(
         if output.flags & SHF_ALLOC == 0 && own.is_none_or(|os| os.phdrs.is_empty()) {
             continue;
         }
-        let unassigned_noload = !sc.lld && own.is_some_and(|os| os.noload && os.phdrs.is_empty());
+        let unassigned_noload = !LLD && own.is_some_and(|os| os.noload && os.phdrs.is_empty());
         match output.script_index() {
             Some(command) => {
                 for c in read.min(command)..=command {
@@ -183,7 +188,8 @@ fn collect(
                 read = read.max(command + 1);
             }
             None => {
-                if !sc.lld
+                if !LLD
+                    && !sc.default_precedes
                     && let Some(anchor) = anchors.get(si).and_then(|&anchor| usize::try_from(anchor).ok())
                 {
                     for command in read..=anchor.min(sc.commands().len().saturating_sub(1)) {
@@ -203,8 +209,10 @@ fn collect(
         }
         // Empty inputs contribute LLD flags and file offsets, but cannot keep
         // a LOAD alive. GNU strips them and unused linker-generated tables.
-        if output.size == 0 && !(include_empty && sc.lld && output.inputs.any()) || unassigned_noload {
-            continue;
+        if output.size == 0 && !(include_empty && LLD && output.inputs.any()) || unassigned_noload {
+            if LLD || unassigned_noload || !gnu_empty_member(output, own) {
+                continue;
+            }
         }
         selected(si, &current);
         for &d in &current {
@@ -223,6 +231,118 @@ fn collect(
         }
     }
     note_orphans(sc, outsecs, order, &mut members);
+    Ok(members)
+}
+
+/// GNU KEEP and a dot marker retain the empty section's LOAD anchor.
+#[cold]
+fn gnu_empty_member(output: &OutputSection, own: Option<&bald_script_sections::OutputSection>) -> bool {
+    own.is_some_and(|description| {
+        description.body.iter().any(|command| {
+            command.assign().is_some_and(|assignment| assignment.is_dot_marker())
+                || output.inputs.boundary() && command.input().is_some_and(|input| input.keep)
+        })
+    })
+}
+
+/// Seed only the initial untagged prefix. A normal first tagged output
+/// needs no forward plan and retains the ordinary single membership walk.
+#[cold]
+#[inline(never)]
+fn initial_members(
+    sc: &Sections,
+    outputs: &[OutputSection],
+    order: &[OutputSectionId],
+    anchors: &[i64],
+) -> Result<Vec<usize>> {
+    let output = order.iter().find_map(|id| {
+        let output = &outputs[*id];
+        let own = bald_layout_script_types::output_description(sc, output);
+        (output.flags & SHF_ALLOC != 0
+            && (output.size != 0
+                || output.inputs.any()
+                || output.inputs.boundary()
+                || output.backend_metadata.produced())
+            && !own.is_some_and(|description| description.noload && description.phdrs.is_empty()))
+        .then_some((id.index(), output, own))
+    });
+    let Some((index, output, own)) = output else {
+        return Ok(Vec::new());
+    };
+    // The ordinary walk installs these tags before reaching its first member.
+    // Avoid allocating and resolving the same tag list a second time here.
+    if own.is_some_and(|description| !description.phdrs.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let bound = output.script_index().or_else(|| {
+        (!sc.default_precedes).then(|| anchors.get(index)).flatten().and_then(|&anchor| usize::try_from(anchor).ok())
+    });
+    if bound.is_some_and(|bound| {
+        sc.commands()
+            .iter()
+            .enumerate()
+            .take(bound.saturating_add(1))
+            .any(|(index, command)| !sc.dropped(index) && !command.phdrs().is_empty())
+    }) {
+        return Ok(Vec::new());
+    }
+    forward_members(sc, outputs, output, (!sc.default_precedes).then(|| anchors.get(index).copied()).flatten())
+}
+
+/// GNU keeps `last` across PHDR declarations. Its first unassigned allocated
+/// output looks ahead through all descriptions, including rejected ones; every
+/// later PHDR starts with the final active tag list of the preceding walk.
+#[cold]
+fn forward_members(
+    sc: &Sections,
+    outputs: &[OutputSection],
+    output: &OutputSection,
+    anchor: Option<i64>,
+) -> Result<Vec<usize>> {
+    let start = output
+        .script_index()
+        .or_else(|| anchor.and_then(|index| index.checked_add(1)).and_then(|index| usize::try_from(index).ok()))
+        .unwrap_or(0)
+        .min(sc.commands().len());
+    // Removed zero-sized inputs still have a BFD section and can seed the
+    // prefix before the first emitted output. They contribute no members.
+    let start = outputs
+        .iter()
+        .filter_map(|candidate| {
+            let command = candidate.script_index()?;
+            (command < start
+                && candidate.flags & SHF_ALLOC != 0
+                && (candidate.inputs.any() || candidate.backend_metadata.produced())
+                && bald_layout_script_types::output_description(sc, candidate)
+                    .is_none_or(|description| !description.noload || !description.phdrs.is_empty()))
+            .then_some(command)
+        })
+        .min()
+        .unwrap_or(start);
+    let forward =
+        sc.commands()[start..].iter().find_map(|command| (!command.phdrs().is_empty()).then_some(command.phdrs()));
+    let final_tags =
+        sc.commands().iter().enumerate().rev().find_map(|(index, command)| {
+            (!sc.dropped(index) && !command.phdrs().is_empty()).then_some(command.phdrs())
+        });
+    let mut last = None;
+    let mut members = Vec::new();
+    for (index, declaration) in sc.phdrs().iter().enumerate() {
+        // GNU never inherits an untagged section into PT_INTERP.
+        if declaration.p_type != PT_INTERP {
+            let names = match last.or(forward) {
+                Some(names) => names,
+                None => {
+                    return Err(bald_error::implementation::literal("no sections assigned to phdrs"));
+                }
+            };
+            last = Some(names);
+            if names.contains(&declaration.name) {
+                members.push(index);
+            }
+        }
+        last = final_tags.or(last);
+    }
     Ok(members)
 }
 
