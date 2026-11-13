@@ -346,34 +346,53 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
          .size weak_hidden_defined,4\nweak_hidden_defined:\n.long 4\n\
          .section .note.GNU-stack,\"\",@progbits\n",
     );
-    let merged = t.path("visibility-merged.o");
-    output_ok(
-        Command::new(bald).args(["--no-fork", "-r", "-o"]).arg(&merged).args([&declarations, &definitions]),
-        "staging merged visibility",
-    );
-    let library = t.path("libvisibility-merged.so");
-    output_ok(
-        Command::new(bald).args(["--no-fork", "-shared", "-o"]).arg(&library).arg(&merged),
-        "linking merged-visibility library",
-    );
-    let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &library);
-    assert!(!dynsym.lines().any(|line| line.ends_with(" hidden_defined")));
-    assert!(!dynsym.lines().any(|line| line.ends_with(" internal_defined")));
-    assert!(dynsym.lines().any(|line| line.contains(" PROTECTED ") && line.ends_with(" protected_defined")));
-    assert!(
-        !dynsym.lines().any(|line| line.ends_with(" weak_hidden_defined")),
-        "weak hidden declaration leaked into dynsym:\n{dynsym}"
-    );
-    let symtab = readelf_stdout(&["--syms", "-W"], &library);
-    for (name, visibility) in [
-        ("hidden_defined", "HIDDEN"),
-        ("protected_defined", "PROTECTED"),
-        ("internal_defined", "INTERNAL"),
-        ("weak_hidden_defined", "HIDDEN"),
-    ] {
-        assert!(
-            symtab.lines().any(|line| line.contains(&format!(" {visibility} ")) && line.ends_with(name)),
-            "{name} did not retain {visibility} visibility:\n{symtab}"
-        );
+    // GNU clears visibility after localizing these symbols; LLD retains it.
+    // Check both complete -r/-shared pipelines against their actual reference.
+    for lld in [false, true] {
+        let reference = if lld {
+            Some(bald_test_support_lld::reference_lld_path(bald_test_support_lld::Flavor::LdLld))
+        } else {
+            bald_test_support_elf::elf_script::system_ld_path()
+        };
+        for (is_bald, linker) in reference.into_iter().map(|path| (false, path)).chain([(true, PathBuf::from(bald))]) {
+            let merged = t.path("visibility-merged.o");
+            let library = t.path("libvisibility-merged.so");
+            for (mode, destination, inputs) in
+                [("-r", &merged, vec![&declarations, &definitions]), ("-shared", &library, vec![&merged])]
+            {
+                let mut command = Command::new(&linker);
+                command.arg(mode).arg("-o").arg(destination).args(inputs);
+                if is_bald {
+                    command.arg(if lld { "--personality=lld" } else { "--personality=gnu" }).env("BALD_CACHE", "0");
+                }
+                output_ok(&mut command, "visibility pipeline");
+            }
+            let dynsym = readelf_stdout(&["--dyn-syms", "-W"], &library);
+            assert!(!dynsym.lines().any(|line| line.ends_with(" hidden_defined")));
+            assert!(!dynsym.lines().any(|line| line.ends_with(" internal_defined")));
+            assert!(dynsym.lines().any(|line| line.contains(" PROTECTED ") && line.ends_with(" protected_defined")));
+            assert!(
+                !dynsym.lines().any(|line| line.ends_with(" weak_hidden_defined")),
+                "weak hidden declaration leaked into dynsym:\n{dynsym}"
+            );
+            let symtab = readelf_stdout(&["--syms", "-W"], &library);
+            for (name, visibility) in [
+                ("hidden_defined", if lld { "HIDDEN" } else { "DEFAULT" }),
+                ("protected_defined", "PROTECTED"),
+                ("internal_defined", if lld { "INTERNAL" } else { "DEFAULT" }),
+                ("weak_hidden_defined", if lld { "HIDDEN" } else { "DEFAULT" }),
+            ] {
+                let binding = if name == "protected_defined" { "GLOBAL" } else { "LOCAL" };
+                assert!(
+                    symtab.lines().any(|line| {
+                        let fields: Vec<_> = line.split_whitespace().collect();
+                        fields.last() == Some(&name)
+                            && fields.get(4) == Some(&binding)
+                            && fields.get(5) == Some(&visibility)
+                    }),
+                    "{name}: expected {binding} {visibility}, lld={lld} bald={is_bald}:\n{symtab}"
+                );
+            }
+        }
     }
 }
