@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import unittest
@@ -189,10 +190,10 @@ class ThirdTen(base.CatalogedTen):
             result = self.run_tool([linker, '-e', 'tag_hard', '-o', 'out',
                                     'tag_hard.o', 'tag_soft.o'], success=False)
             self.assertEqual(result.returncode, 1)
-        # GNU's strict header-ABI behavior must remain unchanged.
-        result = self.run_tool([self.root / 'bald', '-e', 'hard', '-o', 'out',
-                                'hard.o', 'soft.o'], success=False)
-        self.assertEqual(result.returncode, 1)
+        # GNU accepts these bare assembly inputs despite their header flags.
+        gnu = shutil.which('arm-linux-gnueabihf-ld') or shutil.which('arm-linux-gnueabi-ld')
+        for linker in ([gnu] if gnu else []) + [self.root / 'bald']:
+            self.run_tool([linker, '-e', 'hard', '-o', 'out', 'hard.o', 'soft.o'])
 
 
 if __name__ == '__main__':
