@@ -291,14 +291,51 @@ impl<'a> RegularMentions<'a> {
         let mut lengths: Vec<usize> = slots.keys().map(|name| name.len()).collect();
         lengths.sort_unstable();
         lengths.dedup();
+        // Each wrapped name as parse identified the globals (length and
+        // keyed hashes), so an object with that table is matched without
+        // reading its names; only one with an `@` in its string table can
+        // spell a default version.
+        let ids: Vec<(u32, u64, u64, usize)> = files.first().map_or_else(Vec::new, |file| {
+            let keys = file.storage.name_hash().keys();
+            (slots.iter())
+                .map(|(name, &slot)| {
+                    let spelled = [name, &b"\0"[..]].concat();
+                    let (_, h, c) = bald_input_name::c_str_hash2(keys, &spelled, 0);
+                    (name.len() as u32, h, c, slot)
+                })
+                .collect()
+        });
         let (mentioned, defined) = (files.par_iter())
             .fold(
                 || (vec![false; count], vec![false; count]),
                 |(mut mentioned, mut defined), file| {
+                    let meta = file.gsym_meta_all();
+                    let globals = file.symbols.len().saturating_sub(file.first_global);
+                    if meta.len() == globals && !ids.is_empty() {
+                        for (offset, entry) in meta.iter().enumerate() {
+                            if lengths.binary_search(&(entry.len as usize)).is_err() {
+                                continue;
+                            }
+                            for &(len, h, c, slot) in &ids {
+                                if (len, h, c) == (entry.len, entry.h, entry.c) {
+                                    mentioned[slot] = true;
+                                    defined[slot] |= !file.symbols[file.first_global + offset].is_undef();
+                                }
+                            }
+                        }
+                        if !file.versioned_globals {
+                            return (mentioned, defined);
+                        }
+                    }
+                    let exact = meta.len() != globals || ids.is_empty();
                     for (index, sym) in file.symbols.iter().enumerate().skip(file.first_global) {
-                        let raw = file.global_name(index);
                         let definition = !sym.is_undef();
-                        if lengths.binary_search(&raw.len()).is_ok()
+                        if !exact && !definition {
+                            continue;
+                        }
+                        let raw = file.global_name(index);
+                        if exact
+                            && lengths.binary_search(&raw.len()).is_ok()
                             && let Some(&slot) = slots.get(raw)
                         {
                             mentioned[slot] = true;

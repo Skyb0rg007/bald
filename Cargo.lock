@@ -2728,6 +2728,7 @@ dependencies = [
  "bald-dynamic",
  "bald-elf-driver-state",
  "bald-elf-types",
+ "bald-input-name",
  "bald-input-script",
  "bald-input-storage",
  "bald-input-types",
