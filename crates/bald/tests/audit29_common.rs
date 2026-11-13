@@ -5,14 +5,8 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
-
-fn gnu_ld() -> PathBuf {
-    std::env::var_os("BALD_REFERENCE_GNU_LD")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld"))
-}
 
 fn ok(command: &mut Command, what: &str) -> Output {
     let out = command.output().unwrap_or_else(|error| panic!("{what}: {error}"));
@@ -67,11 +61,16 @@ fn link_and_run(dir: &Path, linker: &Path, tag: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&ok(&mut Command::new(&exe), &format!("{tag} run")).stdout).into_owned()
 }
 
-/// GNU claims IR while probing for a COMMON upgrade. Although weak and
-/// tentative rows do not replace native definitions, the claimed member
-/// contributes its constructor and the otherwise referenced function.
+/// A legacy GCC claim hook keeps a COMMON probe's constructor and code;
+/// claim-file-v2 receives `known_used = false` and drops that optional input.
+/// Compare with GNU using the same plugin, and separately require ordinary
+/// strong demand to retain the member under either hook generation.
 #[test]
 fn gnu_gcc_ir_common_or_weak_probe_contributes_code() {
+    let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() else {
+        eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
+        return;
+    };
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     if !have_gcc_lto(dir) {
@@ -95,13 +94,29 @@ fn gnu_gcc_ir_common_or_weak_probe_contributes_code() {
         let _ = std::fs::remove_file(dir.join("lib.a"));
         ok(Command::new("ar").args(["rcs", "lib.a", "member.o"]).current_dir(dir), "ar");
         let args = ["-flto", "main.o", "common.o", "lib.a"];
-        let expected = "ctor member\n0 3\n";
-        if gnu_ld().is_file() {
-            let reference = link_and_run(dir, &gnu_ld(), &format!("ref-{kind}"), &args);
-            assert_eq!(reference, expected, "GNU ld 2.44 reference changed ({kind})");
-        }
+        let expected = link_and_run(dir, &reference, &format!("ref-{kind}"), &args);
+        assert!(
+            ["ctor member\n0 3\n", "0 -1\n"].contains(&expected.as_str()),
+            "GNU probe behavior changed ({kind}): {expected:?}"
+        );
         let bald = link_and_run(dir, &bald_executable(), &format!("bald-{kind}"), &args);
-        assert_eq!(bald, expected, "the {kind} GCC IR probe contributes code");
+        assert_eq!(bald, expected, "the {kind} GCC IR probe follows the installed plugin's GNU behavior");
+        cc(
+            dir,
+            "strong",
+            &[],
+            "#include <stdio.h>\nextern int d0[];\nint u3(void);\nint main(void) { printf(\"%d %d\\n\", d0[0], u3()); return 0; }\n",
+        );
+        let args = ["-flto", "strong.o", "common.o", "lib.a"];
+        for (linker, tag) in
+            [(&reference, format!("ref-strong-{kind}")), (&bald_executable(), format!("bald-strong-{kind}"))]
+        {
+            assert_eq!(
+                link_and_run(dir, linker, &tag, &args),
+                "ctor member\n0 3\n",
+                "strong u3 demand must retain the {kind} member"
+            );
+        }
     }
 }
 

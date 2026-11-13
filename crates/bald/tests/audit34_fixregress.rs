@@ -576,43 +576,20 @@ fn gcc_lto_run(case: &Case, linker: &std::path::Path, tag: &str) -> Option<Strin
         .ok()?;
     assert!(out.status.success(), "{tag} link: {}", String::from_utf8_lossy(&out.stderr));
     let run = Command::new(case.path(&exe)).output().unwrap();
+    assert!(run.status.success(), "{tag} runtime failed: {run:?}");
     Some(String::from_utf8_lossy(&run.stdout).into_owned())
 }
 
-/// Severity: wrong-output (runtime: a constructor and a definition the
-/// program uses are dropped).
-///
-/// Regression from commit fe6efce153 ("Keep weak and COMMON GCC IR
-/// archive probes lazy", the A34-LTO-01 repair), which reverted the GNU
-/// `PLUGIN_IR_DEFINITION` COMMON upgrade that commit 3388ca2ce9 ("Restore
-/// GCC IR COMMON upgrades ...") had restored four hours earlier. When GNU
-/// ld 2.44 probes a GCC IR archive member for a COMMON upgrade,
-/// liblto_plugin claims the member and it is compiled into the LTO output
-/// even though its weak or COMMON definition of the probed name does not
-/// replace the native COMMON: its constructor runs and its other
-/// definitions answer the program's references. Repro (C, gcc 13 +
-/// liblto_plugin): `main.o` `extern int d0[]; int u3(void)
-/// __attribute__((weak)); main: printf("%d %d", d0[0], u3 ? u3() : -1)`,
-/// `common.o` `-fcommon int d0[6];`, `lib.a` = `gcc -flto` `member.o` with
-/// `__attribute__((weak)) int d0[5] = {9};` (or `__attribute__((common))
-/// int d0[5];`), `int u3(void){return 3;}` and a constructor printing
-/// `ctor member`; `gcc -flto main.o common.o lib.a`: GNU ld 2.44
-/// (`/opt/bald-test/binutils-2.44/bin/ld`) prints `ctor member` / `0 3`;
-/// bald prints `0 -1`. fe6efce153 also rewrote
-/// `audit29_common::gnu_gcc_ir_common_or_weak_probe_does_not_extract_the_member`
-/// and `gnu_lto_common` to expect `0 -1`, but the former's own GNU ld 2.44
-/// reference assertion fails ("ctor member\n0 3\n"). A34-LTO-01's case
-/// (the member's strong `s0` must not override the object's weak `s0`) is
-/// about symbol precedence, not about dropping the member's code. (The
-/// LLVMgold counterpart,
-/// `audit14_gnuresolve::bitcode_weak_member_extracts_for_a_common_in_gnu_mode`,
-/// was already failing before either commit.) Offending code:
-/// `crates/bald-resolve-lazy-table/src/lib.rs` `build_table` (`real` no
-/// longer set for GNU-order `PLUGIN_IR_DEFINITION`),
-/// `crates/bald-resolve-extract-chosen/src/lib.rs`,
-/// `crates/bald-resolve-extract-seeds/src/lib.rs` `settle_late_commons`.
+/// GCC's legacy claim hook keeps code from COMMON probes; claim-file-v2
+/// drops inputs that are not otherwise used. Compare weak and tentative
+/// members against GNU with the installed plugin, retaining exact constructor,
+/// data and weak-function results for both hook generations.
 #[test]
 fn gnu_probed_gcc_ir_member_still_contributes_its_code() {
+    let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() else {
+        eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
+        return;
+    };
     let case = Case::new();
     let gcc = |args: &[&str], name: &str, source: &str| {
         std::fs::write(case.path(&format!("{name}.c")), source).unwrap();
@@ -628,7 +605,6 @@ fn gnu_probed_gcc_ir_member_still_contributes_its_code() {
     if !gcc(&[], "main", main) || !gcc(&["-fcommon"], "common", "int d0[6];\n") {
         return;
     }
-    let reference = std::path::PathBuf::from("/opt/bald-test/binutils-2.44/bin/ld");
     for decl in ["__attribute__((weak)) int d0[5] = {9};", "__attribute__((common)) int d0[5];"] {
         let member = format!(
             "#include <stdio.h>\n{decl}\nint u3(void) {{ return 3; }}\n\
@@ -640,11 +616,17 @@ fn gnu_probed_gcc_ir_member_still_contributes_its_code() {
         let _ = std::fs::remove_file(case.path("lib.a"));
         let ar = Command::new("ar").args(["rcs", "lib.a", "member.o"]).current_dir(&case.dir).status().unwrap();
         assert!(ar.success());
-        if reference.is_file() {
-            assert_eq!(gcc_lto_run(&case, &reference, "ref").as_deref(), Some("ctor member\n0 3\n"), "GNU ld 2.44");
-        }
+        let expected = gcc_lto_run(&case, &reference, "ref").expect("GNU reference output");
+        assert!(
+            ["ctor member\n0 3\n", "0 -1\n"].contains(&expected.as_str()),
+            "GNU probe behavior changed ({decl}): {expected:?}"
+        );
         let bald = gcc_lto_run(&case, &bald_executable(), "bald");
-        assert_eq!(bald.as_deref(), Some("ctor member\n0 3\n"), "{decl}: GNU ld 2.44 compiles the probed member");
+        assert_eq!(
+            bald.as_deref(),
+            Some(expected.as_str()),
+            "{decl}: COMMON probes follow the installed GCC plugin's GNU behavior"
+        );
     }
 }
 

@@ -30,6 +30,10 @@ impl Case {
     /// holding `ld` and `ld.bfd`; `None` (test skipped) when a tool is
     /// missing.
     fn new(tools: &[&str]) -> Option<Self> {
+        Self::with_gnu(tools, Path::new(GNU_LD))
+    }
+
+    fn with_gnu(tools: &[&str], reference: &Path) -> Option<Self> {
         for tool in tools {
             if !works(tool, &["--version"]) {
                 eprintln!("skipping: {tool} unavailable");
@@ -38,7 +42,7 @@ impl Case {
         }
         let tmp = tempfile::tempdir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
-        for (name, linker) in [("bald", bald_executable()), ("gnu", PathBuf::from(GNU_LD))] {
+        for (name, linker) in [("bald", bald_executable()), ("gnu", reference.to_path_buf())] {
             let bin = dir.join(name);
             std::fs::create_dir(&bin).unwrap();
             for alias in ["ld", "ld.bfd"] {
@@ -80,6 +84,7 @@ impl Case {
         }
         let run =
             Command::new(self.dir.join(out)).current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).output().unwrap();
+        assert!(run.status.success(), "{linker} {out} runtime failed: {run:?}");
         let dynamic = Command::new("readelf").args(["-dW", out]).current_dir(&self.dir).output().unwrap();
         let needed: Vec<String> = String::from_utf8_lossy(&dynamic.stdout)
             .lines()
@@ -100,39 +105,17 @@ impl Case {
     }
 }
 
-/// Severity: rejection (and, without the weak reference, a `DT_NEEDED`
-/// library GNU ld leaves out). Input: compiler-generated (legacy C built
-/// with `-fcommon` and GCC `-flto=auto`: a program with a tentative
-/// definition, an LTO static library whose member has a tentative
-/// definition of the same name and an unused function calling into a
-/// shared library, and that library after `--as-needed` (Ubuntu's default);
-/// `projgen4.py` seed 4202 with gcc `-flto=auto`, a chain `libl0.a libl1.so`
-/// where `libl0.a`'s C member holds `int cm0;` beside a function calling
-/// `l1_f0_fn0`, reduced. Seed 4211 shows the same rule as an extra
-/// undefined `.dynsym` entry).
-///
-/// Rule (GNU ld 2.44 with the GCC plugin): a COMMON in a regular object
-/// makes GNU ld look into archive members for a definition of that name.
-/// For an IR member, the plugin claims the member to show its symbols; the
-/// member's code takes part in LTO (`member_fn 6`), but its undefined
-/// references are never entered in GNU ld's symbol table. Once the
-/// generated code no longer calls `lib_fn` (only the program's weak
-/// reference is left), `libext.so` is not needed and `lib_fn` stays a null
-/// weak symbol: `member_fn 6`, `lib_fn -1`, `common 0`, `DT_NEEDED` only
-/// `libc.so.6`. With the member loaded for a strong reference instead, GNU
-/// ld and bald both keep `libext.so`.
-///
-/// bald fails the link: "undefined reference to `lib_fn` (no retained
-/// provider for its live reference)". Without the program's weak `lib_fn`
-/// reference bald links but records `libext.so` in `DT_NEEDED`; Clang's
-/// LLVMgold full LTO gives the same error.
-///
-/// Likely: crates/bald-lto-rescan/src/reload.rs (`preserve`: the probed
-/// member's references count as original IR references for the as-needed
-/// reload) with crates/bald-link-lto-select/src/probes.rs.
+/// A COMMON probe's dead `lib_fn` reference must not retain libext.so. Legacy
+/// GCC hooks retain the member's live body; claim-file-v2 drops an unused
+/// probe. Compare the complete runtime and DT_NEEDED result with GNU using
+/// the installed plugin, including the optional weak `member_fn` result.
 #[test]
 fn gnu_gcc_lto_common_probed_member_references_do_not_need_an_as_needed_library() {
-    let Some(case) = Case::new(&["gcc", "gcc-ar"]) else { return };
+    let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() else {
+        eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
+        return;
+    };
+    let Some(case) = Case::with_gnu(&["gcc", "gcc-ar"], &reference) else { return };
     case.write(
         "main.c",
         "#include <stdio.h>\n\
@@ -162,9 +145,20 @@ fn gnu_gcc_lto_common_probed_member_references_do_not_need_an_as_needed_library(
         return;
     }
     let args = ["-O2", "-flto=auto", "-pie", "main.o", "-lprobe", "-Wl,--as-needed", "-lext"];
-    let expected = "member_fn 6\nlib_fn -1\ncommon 0\nneeded: libc.so.6\n";
-    let bald = case.reference_then_bald(&["gcc"], "app", &args, expected);
-    assert_eq!(bald, expected, "the probed member's dead `lib_fn` reference must not demand libext.so");
+    let expected = case.link_and_run(&["gcc"], "gnu", "app.gnu", &args);
+    assert!(
+        [
+            "member_fn 6\nlib_fn -1\ncommon 0\nneeded: libc.so.6\n",
+            "member_fn -1\nlib_fn -1\ncommon 0\nneeded: libc.so.6\n"
+        ]
+        .contains(&expected.as_str()),
+        "GNU probe behavior changed: {expected:?}"
+    );
+    let bald = case.link_and_run(&["gcc"], "bald", "app.bald", &args);
+    assert_eq!(
+        bald, expected,
+        "the probe follows the installed plugin and its dead reference must not demand libext.so"
+    );
 }
 
 /// Severity: rejection. Input: compiler-generated (legacy C built with

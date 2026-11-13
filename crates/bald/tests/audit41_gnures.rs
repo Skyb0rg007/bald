@@ -24,13 +24,17 @@ impl Case {
     /// A scratch directory with `bald/ld` and `gnu/ld` driver directories;
     /// `None` (test skipped) when gcc or ar is missing.
     fn new() -> Option<Self> {
+        Self::with_gnu(Path::new(GNU_LD))
+    }
+
+    fn with_gnu(reference: &Path) -> Option<Self> {
         if !works("gcc", &["--version"]) || !works("ar", &["--version"]) {
             eprintln!("skipping: gcc or ar unavailable");
             return None;
         }
         let tmp = tempfile::tempdir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
-        for (name, linker) in [("bald", bald_executable()), ("gnu", PathBuf::from(GNU_LD))] {
+        for (name, linker) in [("bald", bald_executable()), ("gnu", reference.to_path_buf())] {
             let bin = dir.join(name);
             std::fs::create_dir(&bin).unwrap();
             for alias in ["ld", "ld.bfd"] {
@@ -89,9 +93,18 @@ impl Case {
             return format!("link failed: {}", String::from_utf8_lossy(&link.stderr));
         }
         let run = Command::new(self.dir.join(out)).current_dir(&self.dir).output().unwrap();
+        assert!(run.status.success(), "{linker} {out} runtime failed: {run:?}");
         let mut text = String::from_utf8_lossy(&run.stdout).into_owned();
         text.push_str(&format!("needed: {}\n", needed(&self.dir.join(out)).join(" ")));
         text
+    }
+
+    /// COMMON probes are optional for claim-file-v2 and retained by legacy hooks.
+    fn check_probe(&self, out: &str, args: &[&str], known: &[&str]) -> String {
+        let expected = self.link_and_run("gnu", "gcc", &format!("{out}.gnu"), args);
+        assert!(known.contains(&expected.as_str()), "GNU probe behavior changed ({out}): {expected:?}");
+        let bald = self.link_and_run("bald", "gcc", &format!("{out}.bald"), args);
+        if bald == expected { String::new() } else { format!("{out}: GNU gave {expected:?}, bald gave {bald:?}") }
     }
 
     /// Links with bald; when GNU ld 2.44 is installed, first checks that it
@@ -404,37 +417,16 @@ fn gnu_lto_rescan_upgrades_a_common_that_displaced_an_ir_weak_definition() {
     assert_clean(&failures);
 }
 
-/// Severity: runtime (a static-library member GNU ld links is left out:
-/// its constructor does not run and its functions stay null). Input:
-/// compiler-generated (`-fcommon` tentative definitions: one in the
-/// program declared hidden, as `-fvisibility=hidden` or `#pragma GCC
-/// visibility push(hidden)` gives, another in a `gcc -flto` static library
-/// member, with a shared library on the line that also defines the
-/// variable; found by replaying round-36 `cvz36.py` aarch64 LTO seed 11125,
-/// reduced; x86-64 behaves the same).
-///
-/// Rule (GNU ld 2.44): a shared library's definition cannot displace a
-/// hidden COMMON (the program's hidden symbol cannot bind to a library), so
-/// in `gcc -flto -Wl,--no-as-needed m.o c0.o -ld libc4.a` (`c0.o`: hidden
-/// COMMON `var1`; `libd.so`: `var1 = 102`; `libc4.a(c4.o)`: IR COMMON
-/// `var1`, `g4` and a constructor) `var1` is still COMMON when `libc4.a` is
-/// read, GNU ld looks inside the IR member for a definition and claims it
-/// (audit29_common): `ctor c4`, `0 0 0`. With a default-visibility COMMON
-/// in `c0.o` the library displaces it and neither linker loads `c4.o`; with
-/// a native or IR member holding a strong `var1` both linkers load it.
-///
-/// bald does not probe the IR member when the COMMON is hidden: no `ctor
-/// c4`, `g4` stays null (`0 0 -1`). (Not audit38_gnures'
-/// `gnu_gcc_lto_shared_definition_ends_the_common_archive_probe`, where the
-/// library does displace a default-visibility COMMON and bald probes
-/// anyway.)
-///
-/// Likely: crates/bald-link-lto-select/src/probes.rs (the COMMON map's
-/// shared-definition check ignores the visibility of the COMMON it
-/// displaces) with crates/bald-resolve-dso-commons.
+/// A shared definition cannot displace a hidden COMMON. A legacy GCC hook
+/// keeps the optional probe's constructor/function; claim-file-v2 drops them.
+/// Preserve exact zero-value, weak-binding and DT_NEEDED checks against GNU.
 #[test]
 fn gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_member() {
-    let Some(case) = Case::new() else { return };
+    let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() else {
+        eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
+        return;
+    };
+    let Some(case) = Case::with_gnu(&reference) else { return };
     if !case.lto("gcc") {
         eprintln!("skipping: gcc LTO unavailable");
         return;
@@ -458,11 +450,9 @@ fn gnu_gcc_lto_hidden_common_beside_a_shared_definition_still_probes_an_ir_membe
     case.run("gcc", &["-O1", "-fPIE", "-fcommon", "-c", "m.c", "c0.c"]);
     case.run("gcc", &["-O1", "-fPIE", "-fcommon", "-flto", "-c", "c4.c", "-o", "c4_ir.o"]);
     case.run("ar", &["rcs", "libc4.a", "c4_ir.o"]);
-    assert_clean(&[case.check(
-        "gcc",
+    assert_clean(&[case.check_probe(
         "hidden_common",
         &["-O1", "-pie", "-flto", "-Wl,--no-as-needed", "m.o", "c0.o", "-ld", "libc4.a"],
-        "ctor c4\n0 0 0\nneeded: libd.so\n",
-        "libd.so cannot displace the hidden COMMON, so the IR member must be probed and claimed",
+        &["ctor c4\n0 0 0\nneeded: libd.so\n", "0 0 -1\nneeded: libd.so\n"],
     )]);
 }

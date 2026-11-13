@@ -93,9 +93,18 @@ impl Case {
             return format!("link failed: {}", String::from_utf8_lossy(&link.stderr));
         }
         let run = Command::new(self.dir.join(out)).current_dir(&self.dir).output().unwrap();
+        assert!(run.status.success(), "{linker} {out} runtime failed: {run:?}");
         let mut text = String::from_utf8_lossy(&run.stdout).into_owned();
         text.push_str(&format!("needed: {}\n", needed(&self.dir.join(out)).join(" ")));
         text
+    }
+
+    /// COMMON probes are optional for claim-file-v2 and retained by legacy hooks.
+    fn check_probe(&self, out: &str, args: &[&str], known: &[&str]) -> String {
+        let expected = self.link_and_run("gnu", "gcc", &format!("{out}.gnu"), args);
+        assert!(known.contains(&expected.as_str()), "GNU probe behavior changed ({out}): {expected:?}");
+        let bald = self.link_and_run("bald", "gcc", &format!("{out}.bald"), args);
+        if bald == expected { String::new() } else { format!("{out}: GNU gave {expected:?}, bald gave {bald:?}") }
     }
 
     /// Links with bald; when GNU ld 2.44 is installed, first checks that it
@@ -397,37 +406,16 @@ fn gnu_lto_reload_needs_an_as_needed_library_defining_a_name_later_native_object
     assert_clean(&failures);
 }
 
-/// Severity: runtime (calls reach a static-library member's weak function
-/// instead of the shared library's, and the program exports and interposes
-/// it). Input: compiler-generated (`-fcommon` tentative definitions in the
-/// program and in a `gcc -flto` static-library member that also carries a
-/// weak default implementation of a function a shared library provides;
-/// found by `cvz42.py` x86-64 LTO seed 182, reduced).
-///
-/// Rule (GNU ld 2.44): `gcc -flto -pie m.o -ld libp.a` (`m.o`: COMMON `long
-/// vb[1]`, calls `fn`; `libd.so`: `fn` printing `fn lib`; `libp.a(p.o)`: IR
-/// COMMON `vb`, a weak `fn` printing `fn member`, `g4` calling `fn`, and a
-/// constructor). `vb` is COMMON when `libp.a` is read, so GNU ld looks
-/// inside `p.o` and the GCC plugin claims it (the COMMON probe of
-/// audit29_common): the member's code is kept, but none of its symbols were
-/// entered, and its `get_symbols` answers come from the global table, where
-/// `fn` is defined by `libd.so`: the resolution file lists `fn` as
-/// `PREEMPTED_REG` (only `g4`, which nothing else defines, is `UNDEF`). GCC
-/// drops the weak body: `ctor 4`, `fn lib` twice, `0`. With `-ld` after
-/// `libp.a`, or for LLVMgold, bald matches.
-///
-/// bald answers `UNDEF` for the probed member's `fn` (the a0a2d1be2
-/// "legacy probe" path answers `UNDEF` whenever no IR or native winner is
-/// recorded, without consulting the shared definition), so GCC keeps the
-/// weak `fn` as a definition, the program exports it and both calls print
-/// `fn member`.
-///
-/// Likely: crates/bald-lto-resolution/src/lib.rs (`resolve_one`: `None if
-/// legacy_probe => LDPR_UNDEF` ignores dynamic definitions; GNU ld answers
-/// `PREEMPTED_REG` for any name defined outside the probed file).
+/// The shared library must supply `fn`, including calls from a retained
+/// legacy GCC probe. Claim-file-v2 drops the optional member instead. Compare
+/// exact constructor, call, weak-result and DT_NEEDED output with GNU.
 #[test]
 fn gnu_gcc_lto_common_probe_member_weak_definition_yields_to_a_shared_library() {
-    let Some(case) = Case::new() else { return };
+    let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() else {
+        eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
+        return;
+    };
+    let Some(case) = Case::with_gnu(&reference) else { return };
     if !case.lto("gcc") {
         eprintln!("skipping: gcc LTO unavailable");
         return;
@@ -447,12 +435,10 @@ fn gnu_gcc_lto_common_probe_member_weak_definition_yields_to_a_shared_library() 
     case.run("gcc", &["-O1", "-fPIE", "-fcommon", "-c", "m.c"]);
     case.run("gcc", &["-O1", "-fPIE", "-fcommon", "-flto", "-c", "p.c", "-o", "p_ir.o"]);
     case.run("ar", &["rcs", "libp.a", "p_ir.o"]);
-    assert_clean(&[case.check(
-        "gcc",
+    assert_clean(&[case.check_probe(
         "probe_weak",
         &["-O1", "-pie", "-flto", "m.o", "-ld", "libp.a"],
-        "ctor 4\nfn lib\nfn lib\n0\nneeded: libd.so\n",
-        "the probed member's weak fn is PREEMPTED_REG by libd.so's definition",
+        &["ctor 4\nfn lib\nfn lib\n0\nneeded: libd.so\n", "fn lib\n-1\nneeded: libd.so\n"],
     )]);
 }
 

@@ -105,6 +105,16 @@ pub fn system_ld() -> Option<&'static str> {
     .as_deref()
 }
 
+/// Resolve the reference command before placing it in a compiler driver's
+/// `-B` directory: a relative symlink to `ld` would point inside that directory.
+pub fn system_ld_path() -> Option<std::path::PathBuf> {
+    let linker = system_ld()?;
+    let path = std::fs::canonicalize(linker).ok().or_else(|| {
+        std::env::split_paths(&std::env::var_os("PATH")?).find_map(|dir| std::fs::canonicalize(dir.join(linker)).ok())
+    });
+    Some(path.unwrap_or_else(|| panic!("cannot locate GNU reference {linker}")))
+}
+
 /// The LOAD segments of an image: (vaddr, paddr, filesz, memsz).
 pub fn load_segments(exe: &Path) -> Vec<(u64, u64, u64, u64)> {
     readelf_stdout(&["-lW"], exe)

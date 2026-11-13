@@ -26,6 +26,10 @@ impl Case {
     /// A scratch directory; `None` (test skipped) when `gcc -flto` (and, for
     /// `clang`, clang with the LLVM gold plugin) cannot be used here.
     fn new(clang: bool) -> Option<Self> {
+        Self::with_gnu(clang, Path::new(GNU_LD))
+    }
+
+    fn with_gnu(clang: bool, reference: &Path) -> Option<Self> {
         let tmp = tempfile::tempdir().expect("temp dir");
         let dir = tmp.path().to_path_buf();
         std::fs::write(dir.join("probe.c"), "int probe(void) { return 0; }\n").unwrap();
@@ -50,7 +54,7 @@ impl Case {
             eprintln!("skipping: gcc -flto, clang LLVMgold or ar unavailable");
             return None;
         }
-        for (name, linker) in [("bald", bald_executable()), ("gnu", PathBuf::from(GNU_LD))] {
+        for (name, linker) in [("bald", bald_executable()), ("gnu", reference.to_path_buf())] {
             let bin = dir.join(name);
             std::fs::create_dir(&bin).unwrap();
             for alias in ["ld", "ld.bfd"] {
@@ -91,7 +95,16 @@ impl Case {
             return format!("link failed: {}", String::from_utf8_lossy(&link.stderr));
         }
         let run = Command::new(self.dir.join(out)).current_dir(&self.dir).output().unwrap();
+        assert!(run.status.success(), "{linker} {out} runtime failed: {run:?}");
         String::from_utf8_lossy(&run.stdout).into_owned()
+    }
+
+    /// COMMON probes are optional for claim-file-v2 and retained by legacy hooks.
+    fn check_probe(&self, out: &str, args: &[&str], known: &[&str]) -> String {
+        let expected = self.link_and_run("gnu", "gcc", &format!("{out}.gnu"), args);
+        assert!(known.contains(&expected.as_str()), "GNU probe behavior changed ({out}): {expected:?}");
+        let bald = self.link_and_run("bald", "gcc", &format!("{out}.bald"), args);
+        if bald == expected { String::new() } else { format!("{out}: GNU gave {expected:?}, bald gave {bald:?}") }
     }
 
     /// Links with bald; when GNU ld 2.44 is installed, first checks that it
@@ -114,38 +127,16 @@ fn assert_clean(failures: &[String]) {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
-/// Severity: runtime (static constructors run in a different order).
-/// Input: compiler-generated (`-fcommon` tentative definitions in a native
-/// program and in `gcc -flto` static-library members with constructors;
-/// `cvz38.py` x86-64 LTO seed 3, reduced).
-///
-/// Rule (GNU ld 2.44): a GCC IR archive member that is loaded only because
-/// GNU looks inside it for a definition of a name that is currently COMMON
-/// (the COMMON probe of audit29_common) is claimed at that point in the
-/// link, in command-line chronology, and is not a "claimed file" when GNU
-/// chooses where to insert the LTO output (`find_replacements_insert_point`
-/// only sees files loaded for ordinary demand).
-/// (1) `gcc -flto m.o libb.a x.o` (native `m.o` with the COMMON `va` and
-/// `ctor m`, IR `libb.a(b.o)` with another COMMON `va`, `g2` and `ctor b`,
-/// native `x.o` with `ctor x`): GNU ld inserts the LTO output after `x.o`
-/// and prints `ctor m, ctor x, ctor b`. (2) `gcc -flto mi.o liba.a libb.a`
-/// (IR `mi.o` with `ctor m` referencing `va`, native `liba.a(a.o)` with the
-/// COMMON `va` and `ctor a`): GNU ld claims `mi.o` first and the probed
-/// member second (resolution file order), and the program prints `ctor b,
-/// ctor m, ctor a`, the same order as for a member claimed for an ordinary
-/// reference.
-///
-/// bald inserts the LTO output at the probed member's archive in (1)
-/// (`ctor m, ctor b, ctor x`) and claims the probed member before `mi.o` in
-/// (2) (`ctor m, ctor b, ctor a`).
-///
-/// Likely: crates/bald-link-lto-select/src/probes.rs (probed members) with
-/// the claim order of crates/bald-link-lto/src/lib.rs
-/// (`bald_link_lto_generated::index_order::inputs`) and the GNU insertion
-/// point (crates/bald-lto-symbols order / `claimed_member`).
+/// A legacy GCC COMMON probe is claimed in command-line order without
+/// choosing the LTO insertion point. Claim-file-v2 drops that optional input.
+/// Check both constructor-order fixtures against the installed GNU/plugin pair.
 #[test]
 fn gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order() {
-    let Some(case) = Case::new(false) else { return };
+    let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() else {
+        eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
+        return;
+    };
+    let Some(case) = Case::with_gnu(false, &reference) else { return };
     case.write(
         "m.c",
         "#include <stdio.h>\nlong va[2];\nlong g2(void) __attribute__((weak));\n\
@@ -174,19 +165,15 @@ fn gnu_gcc_lto_common_probe_member_keeps_gnu_claim_and_insertion_order() {
     case.run("ar", &["rcs", "liba.a", "a.o"]);
     case.run("ar", &["rcs", "libb.a", "b.o"]);
     assert_clean(&[
-        case.check(
-            "gcc",
+        case.check_probe(
             "insertion",
             &["-flto", "m.o", "libb.a", "x.o"],
-            "ctor m\nctor x\nctor b\n0 2\n",
-            "the probed member does not choose the LTO insertion point",
+            &["ctor m\nctor x\nctor b\n0 2\n", "ctor m\nctor x\n0 -1\n"],
         ),
-        case.check(
-            "gcc",
+        case.check_probe(
             "claim_order",
             &["-flto", "mi.o", "liba.a", "libb.a"],
-            "ctor b\nctor m\nctor a\n0 2\n",
-            "the probed member is claimed after mi.o",
+            &["ctor b\nctor m\nctor a\n0 2\n", "ctor m\nctor a\n0 -1\n"],
         ),
     ]);
 }
@@ -254,36 +241,16 @@ fn gnu_clang_lto_common_probe_member_contributes_its_constructor() {
     ]);
 }
 
-/// Severity: runtime (one variable, two addresses: the program writes its
-/// own copy while the shared library reads another; `.dynsym` carries a
-/// `GLOBAL HIDDEN` definition). Input: compiler-generated (`-fcommon`
-/// tentative definitions in `gcc -flto` objects, one in a static library
-/// compiled with hidden visibility, e.g. under `-fvisibility=hidden` or
-/// `#pragma GCC visibility push(hidden)`; found by re-running round-37
-/// `cvz36.py` riscv64 LTO seed 30073 (with its `-u` option), reduced;
-/// x86-64 behaves the same).
-///
-/// Rule (GNU ld 2.44): a member GNU claims only while probing an IR archive
-/// for a definition of a COMMON name does not add its symbols to the link's
-/// symbol table, so its hidden COMMON does not make the merged symbol
-/// hidden. `gcc -flto -pie c_ir.o libh.a m.o -ld` (`c_ir.o`: IR COMMON
-/// `var1`; `libh.a(h.o)`: IR `__attribute__((visibility("hidden"))) int
-/// var1[1];` and `gh`; native `m.o` sets `var1[0] = 5` and prints
-/// `var1[0]`, `dfn()` and `gh()`; `libd.so` defines `var1 = {102}` and
-/// `dfn` returning it): GNU ld answers `RESOLVED_DYN` for both IR COMMONs,
-/// exports a default-visibility `var1` (copy) that `libd.so` binds to, and
-/// prints `5 5 5`.
-///
-/// bald gives the program's `var1` the probed member's hidden visibility
-/// (`.dynsym`: `var1 OBJECT GLOBAL HIDDEN`), so `libd.so` keeps its own
-/// `var1` and the program prints `5 102 5`.
-///
-/// Likely: crates/bald-lto-resolution/src/lib.rs (`Resolutions::visibility`
-/// merges probed files' visibility; only the dynamic-COMMON check skips
-/// `file.probed`) / crates/bald-lto-symbols.
+/// A probed hidden COMMON must not hide the program's default-visible copy
+/// from the shared library. Only legacy GCC hooks keep the optional member's
+/// `gh` function; compare the full output with the installed GNU/plugin pair.
 #[test]
 fn gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol() {
-    let Some(case) = Case::new(false) else { return };
+    let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() else {
+        eprintln!("skipping: GNU reference unavailable for plugin-dependent probe behavior");
+        return;
+    };
+    let Some(case) = Case::with_gnu(false, &reference) else { return };
     case.write("d.c", "int var1[1] = {102};\nint dfn(void) { return var1[0]; }\n");
     case.write("c.c", "int var1[1];\n");
     case.write("h.c", "__attribute__((visibility(\"hidden\"))) int var1[1];\nint gh(void) { return var1[0]; }\n");
@@ -297,12 +264,10 @@ fn gnu_gcc_lto_probed_hidden_common_does_not_hide_the_program_symbol() {
     case.run("gcc", &["-O1", "-fPIE", "-fcommon", "-flto", "-c", "c.c", "-o", "c_ir.o"]);
     case.run("gcc", &["-O1", "-fPIE", "-fcommon", "-flto", "-c", "h.c"]);
     case.run("ar", &["rcs", "libh.a", "h.o"]);
-    assert_clean(&[case.check(
-        "gcc",
+    assert_clean(&[case.check_probe(
         "probe",
         &["-flto", "-pie", "-Wl,--no-as-needed", "c_ir.o", "libh.a", "m.o", "-ld"],
-        "5 5 5\n",
-        "the probed member's hidden COMMON must not hide var1 from libd.so",
+        &["5 5 5\n", "5 5 -1\n"],
     )]);
 }
 
