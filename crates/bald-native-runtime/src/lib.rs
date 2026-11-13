@@ -80,10 +80,7 @@ fn run(
     {
         return Err(CliFailure::categorized(ErrorKind::InvalidInvocation, anyhow::anyhow!("{error}"), 1));
     }
-    if invocation.program().is_some_and(bald_args_spelling::names_ld_lld) {
-        parsed.elf.linking.ld_lld = true;
-        parsed.elf.layout.control.ld_lld = true;
-        parsed.elf.linking.z_flags.symbols.ld_lld = true;
+    if parsed.elf.linking.ld_lld {
         // ld.lld needs a different cache key for the same arguments.
         parsed.elf.dynamic.aux_hash ^= 0x6c64_2e6c_6c64;
     } else {
@@ -283,7 +280,7 @@ fn run(
                 // An ELF emulation, or ld.lld's name: ld.lld takes bitcode's
                 // target from the bitcode itself.
                 || parsed.elf.optimization.emulation.is_some()
-                || invocation.program().is_some_and(bald_args_spelling::names_ld_lld)
+                || parsed.elf.linking.ld_lld
             {
                 InputFormat::Elf
             } else {

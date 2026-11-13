@@ -9,6 +9,7 @@ option where one exists.
 | Variable | Values | Effect |
 |---|---|---|
 | `BALD_CACHE` | unset, `0`/`off`, or a path | Uses the default per-output cache (`<output>.bald-cache`), disables caching, or keeps the cache at that path. Outputs sharing a path reuse parse tables only; see the [compatibility reference](docs/compatibility.md#parse-cache-and-incremental-relinking). |
+| `BALD_PERSONALITY` | `gnu` or `lld` | Chooses GNU ld's or LLD's linking behaviour for ELF links run as `bald`, `bald-elf` or `ld`; LLD's is the default. `--personality=` and the names `ld.lld` and `ld.bfd` take precedence (see the [README](README.md#usage)). |
 | `RAYON_NUM_THREADS` | positive integer | Overrides automatic worker-pool sizing when `--threads` is absent. |
 | `BALD_LTO_ADAPTER` | path | Advanced override for the automatically discovered LLVM LTO helper, like `--lto-adapter=PATH`; see [troubleshooting and packaging](crates/bald-wasm/LTO.md#advanced-overrides). |
 | `BALD_LARGE_PAGES` | `0` | Windows only: disables large-page allocation, which is otherwise used when the account may lock pages in memory (see the [README](README.md#development)). |

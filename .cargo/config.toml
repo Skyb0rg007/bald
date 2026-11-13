@@ -1,0 +1,5 @@
+# Most integration tests run `bald` under its own name and were written
+# against GNU ld's behaviour, which ELF links now take only when asked.
+# Tests of the default personality remove this variable themselves.
+[env]
+BALD_PERSONALITY = "gnu"

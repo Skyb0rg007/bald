@@ -26,6 +26,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     state.set_lld(lld, argv.lld_library_dirs());
     diagnostics.set_lld(lld);
     state.common.llvm_grammar = driver.llvm();
+    // ld.lld's option grammar follows the program name; `lld` is the
+    // personality, which a GNU-named run may also select.
+    let syntax = matches!(driver, Driver::Elf | Driver::Mingw);
     if driver.llvm() {
         state.common.reproduce = std::env::var_os("LLD_REPRODUCE").map(PathBuf::from);
     }
@@ -45,7 +48,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             continue;
         }
         if arg.is_empty() {
-            if lld {
+            if syntax {
                 continue;
             }
             empty_input = true;
@@ -103,16 +106,16 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         let canonical = if option.short_joined || matches!(driver, Driver::Macho | Driver::Coff) {
             None
         } else {
-            canonical_option(arg, lld)
+            canonical_option(arg, syntax)
         };
         let arg = canonical.as_deref().unwrap_or(arg);
-        if pe_gnu && !lld && (arg == "-Ttext-segment" || arg.starts_with("-Ttext-segment=")) {
+        if pe_gnu && !syntax && (arg == "-Ttext-segment" || arg.starts_with("-Ttext-segment=")) {
             if arg == "-Ttext-segment" {
                 argv.next().ok_or_else(|| anyhow::anyhow!("-Ttext-segment requires an argument"))?;
             }
             continue;
         }
-        if pe_gnu && lld && pe_lld::handle(arg, original_arg, &mut mingw_build_id)? {
+        if pe_gnu && syntax && pe_lld::handle(arg, original_arg, &mut mingw_build_id)? {
             continue;
         }
         if arg.starts_with("--")
@@ -184,7 +187,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             state.input.push_file(original_arg);
             continue;
         }
-        if !lld
+        if !syntax
             && !state.macho.ld64_syntax
             && (!original_arg.starts_with("--") || pe_gnu)
             && original_arg.len() > 2
@@ -204,7 +207,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         }
         let long = pe_gnu.then(|| bald_args_pe_gnu::long_option(arg)).flatten();
         let arg = long.as_deref().unwrap_or(arg);
-        if !lld
+        if !syntax
             && !state.common.cross_driver_options
             && !state.macho.ld64_syntax
             && let Some(flags) = short::expand(arg)?
@@ -223,7 +226,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         }
         // GNU's optional -G operand is numeric; otherwise this is the
         // Solaris spelling of -shared and the next argument stays in argv.
-        let arg = if arg == "-G" && !lld && !state.macho.ld64_syntax {
+        let arg = if arg == "-G" && !syntax && !state.macho.ld64_syntax {
             if let Some(value) = argv.next() {
                 if bald_args_values::parse_c_u64(value).is_some() {
                     continue;
@@ -293,7 +296,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             },
         );
         if let Err(error) = result {
-            if !lld
+            if !syntax
                 && !pe_gnu
                 && !state.macho.ld64_syntax
                 && error.to_string().starts_with("unknown flag:")
@@ -316,7 +319,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     }
     bald_args_script_command::finish_default(&mut state)?;
     pe_lld::finish_xlink(mingw_xlink, &mut state, diagnostics, &mut pe_flags)?;
-    if pe_gnu && lld {
+    if pe_gnu && syntax {
         state.pe.include_glob.append(&mut state.elf_dynamic.undefined_glob);
     }
     slash::finish(&mut state, pe_flags)?;
@@ -326,7 +329,7 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
     if pe_gnu {
         bald_args_pe_defaults::gnu::finish(&mut state);
     }
-    if pe_gnu && lld {
+    if pe_gnu && syntax {
         // The MinGW driver adds -build-id by default, including with a
         // PDB; stripping suppresses only that default, not an explicit ID.
         state.pe.build_id = mingw_build_id

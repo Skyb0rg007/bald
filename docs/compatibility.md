@@ -17,6 +17,15 @@ static PIE (`-static-pie`), shared libraries and relocatable
 and Rust are covered by integration tests. Other architectures are listed in
 their own sections below.
 
+### GNU ld and LLD behaviour
+
+ELF links follow LLD 23 unless GNU ld's behaviour is requested with
+`--personality=gnu`, by running bald as `ld.bfd`, or with
+`BALD_PERSONALITY=gnu` (see the [README](../README.md)). Where this reference
+says what GNU ld does and bald does the same, that describes the GNU
+personality; where it says "run as `ld.lld`", it now describes the default
+too.
+
 ### Core linking
 
 - Zero-copy mmap parsing; parallel phases; fused parallel copy and relocate

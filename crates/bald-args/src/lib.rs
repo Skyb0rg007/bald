@@ -43,24 +43,38 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     let mut argv: Vec<&'arg str> = argv.collect();
     let native_argv = bald_native_argv::Parse::prepare(&mut argv);
     let chroot = bald_chroot::prescan(argv.iter().copied());
+    let requested = bald_args_spelling::requested_personality(program, &argv).map_err(anyhow::Error::msg)?;
+    bald_args_spelling::strip_personality(&mut argv);
     let pe_gnu = bald_args_pe_gnu::emulation(program, &argv);
-    let lld = program.is_some_and(names_ld_lld);
-    let script_remap = if lld { remap::option_files(&mut argv, chroot.as_deref())? } else { None };
-    let driver = bald_driver_options::Driver::for_program(program, pe_gnu, lld);
+    // The program name picks the option grammar; ld.lld's is LLVM's.
+    let syntax = program.is_some_and(names_ld_lld);
+    let script_remap = if syntax { remap::option_files(&mut argv, chroot.as_deref())? } else { None };
+    let driver = bald_driver_options::Driver::for_program(program, pe_gnu, syntax);
     let driver = if driver == bald_driver_options::Driver::Gnu && bald_args_spelling::program::macho_options(&argv) {
         bald_driver_options::Driver::Macho
     } else {
         driver
     };
+    // ELF links behave as LLD unless the caller asks for GNU ld; other
+    // formats and GNU-style PE keep their own drivers' behaviour.
+    let lld = match driver {
+        bald_driver_options::Driver::Native
+        | bald_driver_options::Driver::Gnu
+        | bald_driver_options::Driver::Elf => requested.unwrap_or(true),
+        bald_driver_options::Driver::Mingw => true,
+        bald_driver_options::Driver::GnuPe | bald_driver_options::Driver::Macho | bald_driver_options::Driver::Coff => {
+            false
+        }
+    };
     // All LLD-named frontends expose their compatibility level to build tools.
-    let lld_version = lld || program.is_some_and(names_lld_link_or_ld64);
+    let lld_version = syntax || program.is_some_and(names_lld_link_or_ld64);
     let mut argv = argv.into_iter();
     let parsed = bald_args_parser::parse_options(
         diagnostics,
         (chroot, pe_gnu, slash::Flags::for_program(program), lld, driver),
         native_argv,
         script_remap,
-        &mut bald_args_spelling::JoinedValues::new(&mut argv, lld),
+        &mut bald_args_spelling::JoinedValues::new(&mut argv, syntax),
     );
     let parsed = match parsed {
         Ok(parsed) => parsed,
@@ -135,6 +149,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             let mut args = finish_parse(diagnostics, state, pe_gnu)?;
             if lld {
                 args.elf.dynamic.lld_binding_defaults();
+                args.elf.linking.ld_lld = true;
+                args.elf.layout.control.ld_lld = true;
+                args.elf.linking.z_flags.symbols.ld_lld = true;
             }
             if let Some(script) = &mut args.elf.dynamic.version_script {
                 script.lld = lld;

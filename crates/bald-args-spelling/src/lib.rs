@@ -545,6 +545,52 @@ pub fn names_ld_lld(program: &std::ffi::OsStr) -> bool {
     program::flavor(Some(program)) == Some(program::Flavor::Elf)
 }
 
+/// Whether `program` is GNU ld's own name, `ld.bfd` (or a `<target>-ld.bfd`).
+pub fn names_ld_bfd(program: &std::ffi::OsStr) -> bool {
+    program::name(Some(program)).is_some_and(|name| name == "ld.bfd" || name.ends_with("-ld.bfd"))
+}
+
+/// The ELF personality a caller chose: `Some(true)` for LLD's linking
+/// behaviour, `Some(false)` for GNU ld's, `None` for the default. The
+/// `--personality=` option wins, then the names `ld.lld` and `ld.bfd`,
+/// then the `BALD_PERSONALITY` environment variable.
+pub fn requested_personality(program: Option<&std::ffi::OsStr>, argv: &[&str]) -> Result<Option<bool>, String> {
+    let value = |text: &str, source: &str| match text {
+        "lld" => Ok(true),
+        "gnu" => Ok(false),
+        _ => Err(format!("unknown {source} '{text}' (expected 'gnu' or 'lld')")),
+    };
+    let mut option = None;
+    for arg in argv.iter().copied().take_while(|arg| *arg != "--") {
+        if let Some(text) = arg.strip_prefix("--personality=") {
+            option = Some(value(text, "--personality")?);
+        }
+    }
+    if option.is_some() {
+        return Ok(option);
+    }
+    if program.is_some_and(names_ld_lld) {
+        return Ok(Some(true));
+    }
+    if program.is_some_and(names_ld_bfd) {
+        return Ok(Some(false));
+    }
+    match std::env::var("BALD_PERSONALITY") {
+        Ok(text) if !text.is_empty() => value(&text, "BALD_PERSONALITY").map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Drop `--personality=` options, which `requested_personality` has read.
+pub fn strip_personality(argv: &mut Vec<&str>) {
+    let end = argv.iter().position(|arg| *arg == "--").unwrap_or(argv.len());
+    let mut index = 0;
+    argv.retain(|arg| {
+        index += 1;
+        index > end || !arg.starts_with("--personality=")
+    });
+}
+
 /// All aliases for the COFF and Darwin LLVM drivers expose LLD's version.
 pub fn names_lld_link_or_ld64(program: &std::ffi::OsStr) -> bool {
     matches!(program::flavor(Some(program)), Some(program::Flavor::Coff | program::Flavor::Macho))

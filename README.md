@@ -127,14 +127,26 @@ Putting a symbolic link on `PATH` is not enough for clang: it prefers the
 ignoring `-B`; use clang's `--target=x86_64-w64-mingw32 --ld-path=...`.
 
 The program name chooses the command-line conventions. Under its own name or
-as `ld`, bald follows GNU ld (and ld64 for Mach-O inputs). Run through a
-symbolic link named `ld.lld`, `ld64.lld`, `lld-link` (or `link`) or
-`wasm-ld`, it takes that LLD driver's options and follows LLD 23 where the
-linkers differ, as [the compatibility reference](docs/compatibility.md)
-describes: `ld.lld` for `bald` and `bald-elf`, `ld64.lld` for `bald` and
-`bald-macho`, `lld-link` for `bald` and `bald-pe`, and `wasm-ld` for `bald`
-and `bald-wasm`. The native linkers' `--version` reports "compatible with GNU
-linkers", which build systems look for.
+as `ld`, bald takes GNU ld's options (and ld64's for Mach-O inputs). Run through
+a symbolic link named `ld.lld`, `ld64.lld`, `lld-link` (or `link`) or
+`wasm-ld`, it takes that LLD driver's options: `ld.lld` for `bald` and
+`bald-elf`, `ld64.lld` for `bald` and `bald-macho`, `lld-link` for `bald` and
+`bald-pe`, and `wasm-ld` for `bald` and `bald-wasm`. The native linkers'
+`--version` reports "compatible with GNU linkers", which build systems look
+for.
+
+ELF links behave as LLD 23 by default, under any name. Where GNU ld and LLD
+link the same inputs differently (which archive member provides a name both
+offer, `--as-needed` read order, COMMON symbols, linker-script placement),
+ask for GNU ld's behaviour explicitly, in this order of precedence:
+
+| How | Effect |
+|---|---|
+| `--personality=gnu` or `--personality=lld` | Overrides everything below. Pass it through a compiler driver as `-Wl,--personality=gnu`. |
+| Run as `ld.lld` or as `ld.bfd` (or `<target>-ld.bfd`) | LLD's or GNU ld's behaviour, whatever the environment says. |
+| `BALD_PERSONALITY=gnu` or `lld` | The behaviour of every other name (`bald`, `bald-elf`, `ld`). |
+
+[The compatibility reference](docs/compatibility.md) describes both.
 
 ## Usage
 
