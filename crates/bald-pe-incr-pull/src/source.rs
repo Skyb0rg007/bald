@@ -87,19 +87,18 @@ impl Inputs {
 
 /// Generated owners retain the output-derived names used by PE codegen.
 pub fn has_lto(state: &State<'_>) -> bool {
-    state.objects.iter().any(|object| {
-        let name = object.name.as_str();
-        name.starts_with("<lto:")
-            || name
-                .strip_prefix('<')
-                .and_then(|n| n.strip_suffix('>'))
-                .and_then(|n| n.rsplit_once(".lto."))
-                .is_some_and(|(_, suffix)| {
-                    suffix == "obj"
-                        || suffix
-                            .strip_suffix(".obj")
-                            .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
-                })
+    state.objects.iter().any(|object| generated_lto_name(&object.name))
+}
+fn generated_lto_name(name: &str) -> bool {
+    if name.starts_with("<lto:") {
+        return true;
+    }
+    // GNU wraps generated owners; lld-link and MinGW LLD keep bare paths.
+    let name = name.strip_prefix('<').and_then(|name| name.strip_suffix('>')).unwrap_or(name);
+    name.rsplit_once(".lto.").is_some_and(|(_, suffix)| {
+        suffix == "obj"
+            || suffix.strip_suffix(".obj")
+                .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
     })
 }
 
@@ -175,7 +174,7 @@ pub(crate) fn location(
 
 #[cfg(test)]
 mod tests {
-    use super::location;
+    use super::{generated_lto_name, location};
     use bald_coff_archive::Member;
     use std::path::PathBuf;
 
@@ -204,4 +203,15 @@ mod tests {
         assert_eq!(path, Some(PathBuf::from("/objects/shared.o")));
         assert_eq!(location("lib.a", &Member::Thin(std::path::Path::new("unit.o")), "ignored.o").0, "lib.a(unit.o)");
     }
+    #[test]
+    fn generated_lto_owners_cover_gnu_and_lld_naming() {
+        for name in ["<lto:0>", "<out.exe.lto.obj>", "<out.exe.lto.12.obj>",
+            "/build/out.exe.lto.obj", "C:\\build\\out.exe.lto.12.obj"] {
+            assert!(generated_lto_name(name), "{name}");
+        }
+        for name in ["input.obj", "input.lto.bc", "out.exe.lto..obj", "out.exe.lto.x.obj", "lib.a(input.obj)"] {
+            assert!(!generated_lto_name(name), "{name}");
+        }
+    }
+
 }
