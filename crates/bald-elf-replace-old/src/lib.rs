@@ -457,7 +457,9 @@ pub fn changed_objects<'a>(
     let loose = |file: &&ChangedInput| !file.data.starts_with(b"!<arch>\n");
     let mut rebuilt: usize = changes.files.iter().filter(loose).map(|file| file.data.len()).sum();
     let size = image.elf.data.len();
-    let sooner = |bytes: usize| match bytes > (size / 48).max(16 << 20) {
+    let sooner = |bytes: usize| match bytes as u64
+        > bald_performance_policy::fast_relink::PRODUCTION.replace_sooner_bytes(size as u64)
+    {
         true => Err(format!(
             "the edit changes {} MiB of objects in an image of {} MiB, which a full link places sooner",
             bytes >> 20,

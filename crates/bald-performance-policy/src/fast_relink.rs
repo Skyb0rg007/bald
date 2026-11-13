@@ -71,6 +71,16 @@ impl FastRelinkPolicy {
         self.max_replace_rehash_bytes
     }
 
+    /// The changed objects an ELF re-placing patch lays out sooner than a
+    /// full link writes an image of `image` bytes: a forty-eighth of it. A
+    /// patch took 10 to 15 ms for each MiB of objects, a full link 0.5 to
+    /// 0.8 ms for each MiB of image. Under 1 MiB either takes too little
+    /// to tell apart.
+    #[inline]
+    pub fn replace_sooner_bytes(self, image: u64) -> u64 {
+        (image / 48).max(1 << 20)
+    }
+
     #[inline]
     pub fn inspection_route(
         self,

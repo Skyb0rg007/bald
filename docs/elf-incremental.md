@@ -788,10 +788,12 @@ stay.
 A patch is worth making while the edit is small beside the program. Laying
 a megabyte of objects out again takes some thirty times as long as a full
 link takes to write a megabyte of the image, so an edit that rebuilds more
-than a forty-eighth of the image's size in objects (and more than 16 MiB)
+than a forty-eighth of the image's size in objects (and more than 1 MiB)
 links in full, as does one that reaches more than 2,048 objects. A debug
 build of a Rust program whose generic library changes is the common case:
-one line rebuilds most of the program's code.
+one line rebuilds most of the program's code. So is a C++ program whose
+edited template twenty objects instantiate: an 80 MB image links in 60 ms,
+and laying 14 MiB of its objects out again took 320.
 
 Such an edit is told before its objects are read. The relink's first look
 at the inputs knows which files changed size, and a loose object that

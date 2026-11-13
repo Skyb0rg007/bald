@@ -545,7 +545,7 @@ pub fn run(
         movable.extend(names);
         complete::moves::dependents(loaded, &parsed, state.as_ref(), &mut changed, &shelf, &tables, &movable)?;
         let bytes: usize = changed.iter().map(|c| c.object.elf.data.len()).sum();
-        if bytes > (image.len() / 48).max(16 << 20) {
+        if bytes as u64 > bald_performance_policy::fast_relink::PRODUCTION.replace_sooner_bytes(image.len() as u64) {
             return Err(format!("what moves reaches {} MiB of objects, which a full link places sooner", bytes >> 20));
         }
     };

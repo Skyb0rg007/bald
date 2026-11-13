@@ -168,11 +168,10 @@ pub fn foreign_relink_manifest(
 }
 
 /// The objects a re-placing patch lays out sooner than a full link writes
-/// the image: a forty-eighth of its size, and 16 MiB
-/// (`docs/elf-incremental.md`). A project whose every edit rebuilds more
-/// is told so before a byte of them is read.
+/// the image (`docs/elf-incremental.md`). A project whose every edit
+/// rebuilds more is told so before a byte of them is read.
 fn rebuilt_limit(cache: CacheRead<'_>) -> Option<u64> {
-    Some((cache.loaded()?.output().identity().size / 48).max(16 << 20))
+    Some(FAST_RELINK_POLICY.replace_sooner_bytes(cache.loaded()?.output().identity().size))
 }
 
 /// The patch keeps the changed inputs' bytes for the rest of the process,

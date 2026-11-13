@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-input-types = { path = "../bald-input-types" }
+bald-performance-policy = { path = "../bald-performance-policy" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
 bald-elf-archive-units = { path = "../bald-elf-archive-units" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
