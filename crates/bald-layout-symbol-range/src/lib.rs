@@ -4,6 +4,53 @@ use bald_input_types::{FileRef, GlobalId};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+/// GNU bases offsets on omitted empty TLS inputs even without a PT_TLS header.
+#[cold]
+#[inline(never)]
+pub fn empty_tls_base(outsecs: &[bald_layout_merge_types::OutputSection]) -> u64 {
+    outsecs
+        .iter()
+        .filter(|s| s.flags & bald_elf_types::SHF_TLS != 0 && (s.inputs.any() || s.inputs.boundary()))
+        .min_by_key(|s| (s.script_index().unwrap_or(usize::MAX), s.rank))
+        .map_or(0, |s| s.addr)
+}
+
+/// Default GNU rank-27/rank-13 cursors and TLS base share one output walk.
+pub fn default_statement_metadata(
+    outsecs: &[bald_layout_merge_types::OutputSection],
+    fallbacks: [u64; 2],
+    tls_base: Option<u64>,
+) -> ([u64; 2], u64) {
+    let mut readonly = [None::<u64>; 2];
+    let mut first_tls: Option<&bald_layout_merge_types::OutputSection> = None;
+    for section in outsecs {
+        if section.flags & (bald_elf_types::SHF_ALLOC | bald_elf_types::SHF_WRITE) == bald_elf_types::SHF_ALLOC
+            && section.rank <= 27
+            && section.size != 0
+        {
+            let end = section.addr + section.size;
+            readonly[0] = Some(readonly[0].map_or(end, |previous| previous.max(end)));
+            if section.rank <= 13 {
+                readonly[1] = Some(readonly[1].map_or(end, |previous| previous.max(end)));
+            }
+        }
+        if tls_base.is_none()
+            && section.flags & bald_elf_types::SHF_TLS != 0
+            && (section.inputs.any() || section.inputs.boundary())
+            && first_tls.is_none_or(|previous| {
+                (section.script_index().unwrap_or(usize::MAX), section.rank)
+                    < (previous.script_index().unwrap_or(usize::MAX), previous.rank)
+            })
+        {
+            first_tls = Some(section);
+        }
+    }
+    (
+        [readonly[0].unwrap_or(fallbacks[0]), readonly[1].unwrap_or(fallbacks[1])],
+        tls_base.unwrap_or_else(|| first_tls.map_or(0, |section| section.addr)),
+    )
+}
+
 /// Existing numeric fallback for symbols without typed ownership.
 #[inline]
 pub fn section_of_value(by_addr: &[(u64, u64, u32)], value: u64) -> Option<u32> {

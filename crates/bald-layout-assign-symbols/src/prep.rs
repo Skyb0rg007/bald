@@ -576,7 +576,24 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
     } else {
         (SHN_ABS, 0)
     };
-    let tls_vaddr = tls.map(|t| t.vaddr).unwrap_or(0);
+    let tls_base = tls.map(|t| t.vaddr);
+    let (empty_statement_dots, tls_vaddr) = if !lld && script.is_none() {
+        let prior = image.iter().take_while(|s| s.rank <= 29 && s.flags & SHF_TLS == 0).last();
+        let data = prior.map_or_else(
+            || image.first().map_or(base, |s| s.addr),
+            |s| empty_data_cursor.at(end_of(s), s.perm_for(false)),
+        );
+        let (readonly, tls_base) =
+            bald_layout_symbol_range::default_statement_metadata(outsecs, [exec_end, headers_end], tls_base);
+        ([data, readonly[0], readonly[1]], tls_base)
+    } else {
+        let base = match tls_base {
+            Some(base) => base,
+            None if !lld => bald_layout_symbol_range::empty_tls_base(outsecs),
+            None => 0,
+        };
+        ([0; 3], base)
+    };
     GlobalPrep {
         merge_section_globals: std::sync::atomic::AtomicBool::new(false),
         arch,
@@ -586,20 +603,7 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         file_backed_end,
         bss_start,
         exec_end,
-        empty_statement_dots: if !lld && script.is_none() {
-            let prior = image.iter().take_while(|s| s.rank <= 29 && s.flags & SHF_TLS == 0).last();
-            let data = prior.map_or_else(
-                || image.first().map_or(base, |s| s.addr),
-                |s| empty_data_cursor.at(end_of(s), s.perm_for(false)),
-            );
-            [
-                data,
-                bald_layout_symbol_range::readonly_dot(outsecs, 27, exec_end),
-                bald_layout_symbol_range::readonly_dot(outsecs, 13, headers_end),
-            ]
-        } else {
-            [0; 3]
-        },
+        empty_statement_dots,
         gp_anchor,
         gp_addr,
         emit_symtab,
