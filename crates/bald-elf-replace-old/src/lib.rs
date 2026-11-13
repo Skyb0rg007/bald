@@ -445,6 +445,24 @@ pub fn changed_objects<'a>(
     let hash = |bytes: &[u8]| {
         digests.get(&extent(bytes)).copied().unwrap_or_else(|| bald_input_fingerprint::probe_hash(bytes))
     };
+    // The proof that a member the link recorded is what it was reads the
+    // member whole: for every library's at once too, not a library at a time.
+    let told: Vec<(&ChangedInput, &str, &[u8])> = (changes.files.iter())
+        .filter(|input| input.data.starts_with(b"!<arch>\n"))
+        .flat_map(|input| regular_members(input.data).unwrap_or_default().into_iter().map(move |(n, m)| (input, n, m)))
+        .collect();
+    let all = keys.get();
+    let proved: FxHashMap<(usize, usize), bool> = (told.par_iter())
+        .filter_map(|&(input, name, member)| {
+            let now = format!("{}({name})", input.cache_path);
+            let key = stable(&now);
+            let recorded = all?.get(&now).filter(|_| !records.contains_key(key.as_str()))?;
+            let same = known.get(key.as_str()) == Some(&hash(member));
+            (!same).then(|| {
+                (extent(member), member_unchanged(loaded, image.elf.data, &candidate(input), &recorded, member))
+            })
+        })
+        .collect();
     // A codegen unit rustc stopped making defines nothing now; one it
     // started making is a new object.
     let (added, units_removed) = match &changes.churn {
@@ -552,7 +570,8 @@ pub fn changed_objects<'a>(
                 if known.get(key.as_str()) == Some(&digest) {
                     return Verdict::Same;
                 }
-                if member_unchanged(loaded, image.elf.data, &candidate, &recorded, member) {
+                let proof = || member_unchanged(loaded, image.elf.data, &candidate, &recorded, member);
+                if proved.get(&extent(member)).copied().unwrap_or_else(proof) {
                     return Verdict::Unchanged(key, digest);
                 }
                 Verdict::Changed(key, digest, member, Origin::Recorded(recorded))

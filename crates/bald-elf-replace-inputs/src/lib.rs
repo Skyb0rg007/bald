@@ -498,8 +498,27 @@ impl Shelf<'_, '_, '_> {
         };
         defined
             .extend(self.state.iter().flat_map(|state| &state.objects).filter(named).map(|object| object.key.clone()));
+        // The first of them each member defines, read on every core: a
+        // Rust link's members define millions of names between them.
+        let risked = |table: &Table<'s>| -> Result<Option<&'s [u8]>, String> {
+            if table.member.name.is_none() || table.member.recorded.is_none() {
+                return Ok(None);
+            }
+            for at in (table.first_global * SYMBOL_SIZE..table.symtab.len()).step_by(SYMBOL_SIZE) {
+                let symbol = Symbol::read(table.symtab, at).ok_or("an archive symbol table is unreadable")?;
+                if symbol.binding() == STB_LOCAL || symbol.shndx == u32::from(SHN_UNDEF) {
+                    continue;
+                }
+                let name = string(table.strtab, symbol.name).ok_or("an archive symbol name is unreadable")?;
+                if risky.contains(&bald_input_name::name_confirm(self.keys, name)) {
+                    return Ok(Some(name));
+                }
+            }
+            Ok(None)
+        };
+        let risked: Vec<_> = tables.tables.par_iter().map(risked).collect();
         let mut selected = None;
-        for (k, table) in tables.tables.iter().enumerate() {
+        for (k, (table, risked)) in tables.tables.iter().zip(risked).enumerate() {
             if table.member.name.is_none() || table.member.recorded.is_none() {
                 continue;
             }
@@ -511,15 +530,7 @@ impl Shelf<'_, '_, '_> {
                     return Err("a name that goes no longer demands its selected archive member".into());
                 }
             }
-            for at in (table.first_global * SYMBOL_SIZE..table.symtab.len()).step_by(SYMBOL_SIZE) {
-                let symbol = Symbol::read(table.symtab, at).ok_or("an archive symbol table is unreadable")?;
-                if symbol.binding() == STB_LOCAL || symbol.shndx == u32::from(SHN_UNDEF) {
-                    continue;
-                }
-                let name = string(table.strtab, symbol.name).ok_or("an archive symbol name is unreadable")?;
-                if !risky.contains(&bald_input_name::name_confirm(self.keys, name)) {
-                    continue;
-                }
+            if let Some(name) = risked? {
                 if selected.is_none() {
                     selected = Some(selection::selected(tables, changed, provider_only)?);
                 }
@@ -529,7 +540,6 @@ impl Shelf<'_, '_, '_> {
                         String::from_utf8_lossy(name)
                     ));
                 }
-                break;
             }
         }
         Ok(())
