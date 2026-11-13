@@ -302,11 +302,19 @@ pub fn imported_weak(
     image: &OutputImage,
     search: &DylibSearch<'_>,
     fixups: &[(u64, Fixup)],
+    flat_providers: &FxHashMap<String, i64>,
 ) -> Result<FxHashSet<Vec<u8>>, String> {
-    let imports: Vec<_> = fixups
+    let mut imports: Vec<_> = fixups
         .iter()
         .filter_map(|(_, fixup)| match fixup {
-            Fixup::Bind { name, ordinal, .. } => Some((name.as_slice(), *ordinal)),
+            Fixup::Bind { name, ordinal, .. } => {
+                // Flat lookup erased the chosen provider's ordinal. Recover
+                // it before deciding whether that definition is weak.
+                let provider = (*ordinal == i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP))
+                    .then(|| std::str::from_utf8(name).ok().and_then(|name| flat_providers.get(name)))
+                    .flatten();
+                Some((name.as_slice(), provider.copied().unwrap_or(*ordinal)))
+            }
             Fixup::Rebase { .. } => None,
         })
         .collect();
@@ -318,12 +326,23 @@ pub fn imported_weak(
         }
         let library = exports(target(image), context, search, install, &needed)
             .ok_or_else(|| format!("{install} cannot be read"))?;
-        weak.extend(
-            imports
-                .iter()
-                .filter(|&&(name, ordinal)| (ordinal < 0 || ordinal == index as i64 + 1) && library.weak.contains(name))
-                .map(|&(name, _)| name.to_vec()),
-        );
+        for (name, ordinal) in &mut imports {
+            if *ordinal == i64::from(bald_macho_types::BIND_SPECIAL_DYLIB_FLAT_LOOKUP) {
+                // Old imports need not pass through name resolution again.
+                // Select their provider in this existing library traversal:
+                // a later strong definition replaces an earlier weak one.
+                if library.own.contains(*name) || library.reexported.contains(*name) {
+                    if library.weak.contains(*name) {
+                        weak.insert(name.to_vec());
+                    } else {
+                        weak.remove(*name);
+                        *ordinal = index as i64 + 1;
+                    }
+                }
+            } else if (*ordinal < 0 || *ordinal == index as i64 + 1) && library.weak.contains(*name) {
+                weak.insert(name.to_vec());
+            }
+        }
     }
     if search.loader.is_some() && imports.iter().any(|&(_, ordinal)| ordinal == -1) {
         let all: FxHashSet<_> = loader_weak_exports(context, image, search)?.into_iter().collect();

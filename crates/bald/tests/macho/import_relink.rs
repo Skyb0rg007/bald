@@ -1,7 +1,9 @@
 //! New imports in cached Mach-O links must use full-link lookup rules.
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_macho::image::{c_str, le32, load_commands};
 use bald_test_support_macho::macho::{Md, assert_success, have_tools, objdump};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn description(path: &Path, name: &str) -> Option<u16> {
     let bytes = std::fs::read(path).unwrap();
@@ -62,6 +64,16 @@ fn new_imports_preserve_namespace_and_definition_strength() {
         return;
     }
     let t = Md::new();
+    // Classic call stubs need dyld's binder. Give both linkers the same
+    // provider without changing the value libraries' lookup positions.
+    let binder = t.path("binder.tbd");
+    std::fs::write(
+        &binder,
+        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\n\
+         install-name: '/usr/lib/libBinder.dylib'\nexports:\n  - targets: [ arm64-macos ]\n\
+         \x20   symbols: [ dyld_stub_binder ]\n...\n",
+    )
+    .unwrap();
     for chained in [false, true] {
         for flat in [false, true] {
             for weak_first in [false, true] {
@@ -117,7 +129,7 @@ fn new_imports_preserve_namespace_and_definition_strength() {
                                 cmd.arg("-flat_namespace");
                             }
                             let result = cmd
-                                .args([object, &first, &second])
+                                .args([object, &first, &second, &binder])
                                 .arg("-o")
                                 .arg(&out)
                                 .env(
@@ -144,13 +156,27 @@ fn new_imports_preserve_namespace_and_definition_strength() {
                         let (cached, stats) = link(&source, true);
                         let (fresh, _) = link(&source, false);
                         assert_eq!(weak_metadata(&cached), weak_metadata(&fresh), "weak metadata {key}:\n{stats}");
-                        let expected = if flat {
-                            254
-                        } else if weak_first || (reexport_first && !reexport_second) {
-                            2
-                        } else {
-                            1
-                        };
+                        // Private reexports participate in their parent's
+                        // lookup position, rather than after every direct
+                        // dylib. Keep the provider oracle tied to pinned LLD.
+                        let reference = t.path(&format!("reference-{key}.dylib"));
+                        let mut command = Command::new(reference_lld_path(Flavor::Ld64Lld));
+                        let version = if chained { "13" } else { "11" };
+                        command.args(["-arch", "arm64", "-dylib", "-platform_version", "macos", version, version]);
+                        if flat {
+                            command.arg("-flat_namespace");
+                        }
+                        let result = command
+                            .args([&source, &first, &second, &binder])
+                            .arg("-o")
+                            .arg(&reference)
+                            .output()
+                            .unwrap();
+                        assert_success(&result, "reference import lookup");
+                        let expected = ordinal(&reference, "_value");
+                        if flat {
+                            assert_eq!(expected, 254, "flat namespace remains dynamic lookup");
+                        }
                         assert_eq!(ordinal(&fresh, "_value"), expected, "full-link fixture {key}");
                         assert_eq!(
                             ordinal(&cached, "_value"),
@@ -161,6 +187,77 @@ fn new_imports_preserve_namespace_and_definition_strength() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Reusing an import at a newly relocated pointer site still needs the
+/// selected provider's strength, even when name resolution adds no names.
+#[test]
+fn existing_flat_import_pointer_edits_keep_the_selected_definition_strength() {
+    if !have_tools() {
+        return;
+    }
+    let t = Md::new();
+    for chained in [false, true] {
+        for weak_first in [false, true] {
+            let key = format!("{chained}-{weak_first}");
+            let first = t.path(&format!("pointer-first-{key}.tbd"));
+            let second = t.path(&format!("pointer-second-{key}.tbd"));
+            for (path, weak, anchor) in [(&first, weak_first, "_anchor"), (&second, !weak_first, "_other")] {
+                std::fs::write(
+                    path,
+                    format!(
+                        "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-macos ]\ninstall-name: '{}'\n\
+                     exports:\n  - targets: [ arm64-macos ]\n    symbols: [ {anchor}{} ]\n{}...\n",
+                        path.display(),
+                        if weak { "" } else { ", _value" },
+                        if weak { "    weak-symbols: [ _value ]\n" } else { "" },
+                    ),
+                )
+                .unwrap();
+            }
+            let link = |object: &Path, cached: bool| {
+                let dir = t.path(&format!("pointer-out-{key}-{cached}"));
+                std::fs::create_dir_all(&dir).unwrap();
+                let out = dir.join("client.dylib");
+                let result = bald_test_support_macho::macho::incremental_import_command(chained, "/x/client.dylib")
+                    .arg("-flat_namespace")
+                    .args([object, &first, &second])
+                    .arg("-o")
+                    .arg(&out)
+                    .env(
+                        "BALD_CACHE",
+                        if cached { t.path(&format!("pointer-cache-{key}")) } else { PathBuf::from("0") },
+                    )
+                    .output()
+                    .unwrap();
+                assert_success(&result, "existing flat import relink");
+                (out, String::from_utf8_lossy(&result.stderr).into_owned())
+            };
+            let body = |target| {
+                format!("extern int anchor,value; int *pointer=&{target}; int use(void){{return anchor+value;}}\n")
+            };
+            let object = t.cc_with(&format!("pointer-client-{key}.c"), &body("anchor"), &["-O1", "-g"]);
+            link(&object, true);
+            let object = t.cc_with(&format!("pointer-client-{key}.c"), &body("value"), &["-O1", "-g"]);
+            let (cached, stats) = link(&object, true);
+            let (fresh, _) = link(&object, false);
+            let reference = t.path(&format!("pointer-reference-{key}.dylib"));
+            let version = if chained { "13" } else { "11" };
+            let result = Command::new(reference_lld_path(Flavor::Ld64Lld))
+                .args(["-arch", "arm64", "-dylib", "-flat_namespace", "-platform_version", "macos", version, version])
+                .args([&object, &first, &second])
+                .arg("-o")
+                .arg(&reference)
+                .output()
+                .unwrap();
+            assert_success(&result, "existing flat import reference");
+            assert_eq!(weak_metadata(&reference), (0, Vec::new()));
+            assert_eq!(weak_metadata(&fresh), weak_metadata(&reference));
+            assert_eq!(weak_metadata(&cached), weak_metadata(&fresh), "{key}: {stats}");
+            assert_eq!(ordinal(&cached, "_value"), 254);
+            assert!(stats.contains("patch-link"), "existing pointer edits should patch: {stats}");
         }
     }
 }

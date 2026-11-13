@@ -499,7 +499,13 @@ pub fn patch(
         overlay.write(run_at, &run).ok_or("a new atom lies outside the file")?;
     }
     let weak_imports = if state.has_weak_dylib_exports {
-        bald_macho_incr_imports::imported_weak(request.context, &image, &request.dylibs, &relocated.fixups)?
+        bald_macho_incr_imports::imported_weak(
+            request.context,
+            &image,
+            &request.dylibs,
+            &relocated.fixups,
+            &flat_providers,
+        )?
     } else {
         rustc_hash::FxHashSet::default()
     };
