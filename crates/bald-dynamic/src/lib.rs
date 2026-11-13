@@ -6,8 +6,8 @@ use bald_aarch64_encoding::GNU_PROPERTY_AARCH64_FEATURE_1_AND;
 use bald_elf_abi::{Dyn, Ehdr, Shdr, Sym, Verdaux, Verdef, Vernaux, Verneed, valid_section_header_entsize};
 use bald_elf_types::{
     Arch, DT_NEEDED, DT_RPATH, DT_RUNPATH, DT_SONAME, ELF_MAGIC, ELFCLASS64, ELFDATA2LSB, EM_AARCH64, ET_DYN,
-    SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_NOBITS, SHT_NOTE, SHT_STRTAB,
-    STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_TLS, VER_NDX_GLOBAL, VERSYM_HIDDEN,
+    SHT_DYNAMIC, SHT_DYNSYM, SHT_GNU_HASH, SHT_GNU_VERDEF, SHT_GNU_VERNEED, SHT_GNU_VERSYM, SHT_NOBITS, SHT_NOTE,
+    SHT_STRTAB, STB_LOCAL, STB_WEAK, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_TLS, VER_NDX_GLOBAL, VERSYM_HIDDEN,
     parse_gnu_properties,
 };
 use bald_error::implementation::{integer_context_message, message as msg, missing, missing_message};
@@ -241,6 +241,10 @@ impl<'link> SharedObject<'link> {
         let symbol = self.defs.get(&name[..at])?;
         (symbol.version == Some(&name[at + 2..])).then_some(symbol)
     }
+    /// The index `.gnu.hash` resolves `name` to, as `defs` would; None without a covering table.
+    pub fn hashed_definition(&self, name: &[u8]) -> Option<Option<u32>> {
+        self.sections.lookup.map(|lookup| lookup.find(name).map(|index| index as u32))
+    }
     pub fn definition_index(&self, symbol: &DsoSym<'_>) -> u32 {
         (((std::ptr::from_ref(symbol) as usize).saturating_sub(self.dynsym_base)) / std::mem::size_of::<DsoSym<'_>>())
             as u32
@@ -388,6 +392,7 @@ impl<'link> SharedObject<'link> {
         let (mut runpath, mut rpath): (Vec<&'link [u8]>, Vec<&'link [u8]>) = Default::default();
         let mut refs: Vec<DsoRef<'link>> = Vec::new();
         let mut soname: Option<Vec<u8>> = None;
+        let mut lookup = None;
         // Locate the version sections first so dynsym parsing can attach the
         // version name to each definition.
         let verdef_names = parse_verdef(&name, data, sections)?;
@@ -426,6 +431,18 @@ impl<'link> SharedObject<'link> {
                         .with_context(|| format!("{name}: bad dynsym"))?;
                     let strtab = linked_strtab(data, sections, shdr.sh_link as usize, &name, "dynsym", "dynstr")?;
                     let strtab = validate_elf_string_table(&name, strtab, ".dynstr")?;
+                    let hash = (sections.iter().find(|s| s.sh_type == SHT_GNU_HASH))
+                        .and_then(|h| cast_slice::<u8>(data, h.sh_offset, usize::try_from(h.sh_size).ok()?, "").ok())
+                        .and_then(|bytes| bald_dso_gnu_hash::GnuHash::parse(bytes, count));
+                    if let Some(hash) = hash {
+                        let top = verdef_names.keys().max().map_or(0, |&index| usize::from(index) + 1);
+                        let mut versions = vec![None; top];
+                        verdef_names.iter().for_each(|(&index, &name)| versions[usize::from(index)] = Some(name));
+                        let versions = storage.with_arena(|arena| arena.copy_slice(&versions));
+                        let first = shdr.sh_info as usize;
+                        lookup =
+                            bald_dso_gnu_hash::Lookup::new(syms, strtab, versym, versions, first, ehdr.e_machine, hash);
+                    }
                     // Pre-size to the dynsym count (libc etc. export thousands
                     // of symbols) so the maps don't grow-and-rehash repeatedly.
                     // `defs` also holds a "base@version" key per versioned symbol
@@ -672,7 +689,7 @@ impl<'link> SharedObject<'link> {
             big_endian: ehdr.e_ident[bald_elf_types::EI_TRANSCODED_MSB] == bald_elf_types::ELFDATA2MSB,
             e_flags: ehdr.e_flags,
             aarch64_features: aarch64_features(data, sections, ehdr),
-            sections: warnings::sections(storage, data, sections, ehdr, lld, common_definition)?,
+            sections: warnings::sections(storage, data, sections, ehdr, lld, common_definition, lookup)?,
             defs,
             extraction_resolved: Default::default(),
             strong_undefs,
