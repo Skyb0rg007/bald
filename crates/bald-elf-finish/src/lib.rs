@@ -148,7 +148,6 @@ pub fn finish_link_expanded<'link>(
     bald_elf_provide_facts::positions(load_order, (&files, &mut file_indices, &mut dso_indices), &mut early_defined);
     let exact_early_liveness = (automatic_sparse_candidate || layout_prepopulate.is_some())
         && !args.elf.output_kind.is_relocatable()
-        && !args.elf.linking.incremental
         && !args.elf.layout.gc_sections
         && args.common.icf == bald_args_common::IcfArg::None;
     let target = files.iter().find_map(|f| bald_elf_types::Arch::from_ident(f.e_machine, f.elf32, f.big_endian));

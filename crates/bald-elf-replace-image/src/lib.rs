@@ -203,17 +203,18 @@ impl<'a> Image<'a> {
             return found;
         };
         // A large image has a million symbols and few are asked for: each
-        // is told from all of them by the first bytes of its name, with no
-        // name measured or hashed.
+        // is told from all of them by the first bytes of its name. Mangled
+        // names share those by the thousand: one that does is measured.
         let named = names.iter().copied().filter(|name| !name.contains(&0));
         let (long, short): (Vec<&[u8]>, Vec<&[u8]>) = named.partition(|name| name.len() >= 8);
-        let mut headed: FxHashMap<&[u8], Vec<&[u8]>> = FxHashMap::default();
-        long.into_iter().for_each(|name| headed.entry(&name[..8]).or_default().push(name));
+        let mut headed: FxHashMap<&[u8], FxHashSet<&[u8]>> = FxHashMap::default();
+        long.into_iter().for_each(|name| drop(headed.entry(&name[..8]).or_default().insert(name)));
         let hit = |symbol: &Symbol| {
             let rest = strings.get(symbol.name as usize..).filter(|_| eligible(symbol))?;
             let is = |name: &&&[u8]| rest.get(name.len()) == Some(&0) && rest.starts_with(name);
-            let long = rest.get(..8).and_then(|head| headed.get(head)).into_iter().flatten().find(is);
-            long.or_else(|| short.iter().find(is)).map(|name| (*name, self.addressed(*symbol)))
+            let long = rest.get(..8).and_then(|head| headed.get(head));
+            let long = long.and_then(|named| named.get(rest.split(|&byte| byte == 0).next()?).copied());
+            long.or_else(|| short.iter().find(is).copied()).map(|name| (name, self.addressed(*symbol)))
         };
         let hits: Vec<(&[u8], Symbol)> = if symbols.len() < 1 << 16 {
             symbols.iter().filter_map(hit).collect()
