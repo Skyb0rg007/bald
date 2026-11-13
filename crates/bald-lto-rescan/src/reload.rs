@@ -2,7 +2,9 @@
 use bald_dynamic::SharedObject;
 use bald_elf_types::STB_WEAK;
 use bald_input_types::RawInput;
-use bald_lto_abi::{CommonBinding, CommonProvider, IrFacts, LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF};
+use bald_lto_abi::{
+    CommonBinding, CommonProvider, IrFacts, LDPK_COMMON, LDPK_DEF, LDPK_UNDEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF,
+};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, Winner, lookup_name};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -243,8 +245,22 @@ pub fn preserve_with_plan<'link: 'names, 'names, 'roots>(
 ) {
     // Weak IR definitions already satisfied native references on the first
     // scan. Codegen must not turn those uses into new strong archive demand.
+    let first = claimed.iter().filter(|file| !file.probed).map(|file| file.position.index).min().unwrap_or(usize::MAX);
+    let settled_shared = facts.as_ref().is_some_and(|facts| !facts.shared_definitions.is_empty());
+    let mut relocated: Option<FxHashMap<&[u8], usize>> = None;
     let mut common_roots = Vec::new();
     let mut libraries = None;
+    let original_libraries = || {
+        inputs
+            .iter()
+            .enumerate()
+            .filter_map(
+                |(index, input)| {
+                    if let RawInput::Dso(dso) = input { Some((positions[index], &**dso)) } else { None }
+                },
+            )
+            .collect::<Vec<_>>()
+    };
     let mut weak_references = None;
     for file in claimed.iter().filter(|file| !file.probed) {
         for symbol in &file.symbols {
@@ -254,23 +270,43 @@ pub fn preserve_with_plan<'link: 'names, 'names, 'roots>(
                 let name = lookup_name(&symbol.name, false);
                 // Gather DSO positions once, only if a public ordinary COMMON
                 // needs the reload policy. Native archive catalogs can be large.
-                let libraries = libraries.get_or_insert_with(|| {
-                    inputs
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, input)| {
-                            if let RawInput::Dso(dso) = input { Some((positions[index], &**dso)) } else { None }
-                        })
-                        .collect::<Vec<_>>()
-                });
+                let libraries = libraries.get_or_insert_with(&original_libraries);
                 if common_root(libraries, name, file.position.index, plan, claimed, &mut weak_references) {
                     common_roots.push(name);
                 }
+            } else if settled_shared
+                && !file.excluded
+                && symbol.kind == LDPK_UNDEF
+                && symbol.visibility == 0
+                && file.position.index > first
+                && native.dynamic.contains(lookup_name(&symbol.name, false))
+            {
+                let at = relocated
+                    .get_or_insert_with(Default::default)
+                    .entry(lookup_name(&symbol.name, false))
+                    .or_insert(file.position.index);
+                *at = (*at).min(file.position.index);
+            }
+        }
+    }
+    if let Some(relocated) = relocated
+        && let Some(facts) = facts
+    {
+        let libraries = libraries.get_or_insert_with(original_libraries);
+        // Codegen moves later IR demand to the first claimed input. Let the
+        // existing lazy-table order reconsider only archives reached before
+        // its later shared provider; no archive symbol table is scanned here.
+        for name in &facts.shared_definitions {
+            if let Some(&at) = relocated.get(name.as_slice())
+                && let Some((position, dso)) =
+                    libraries.iter().find(|(_, dso)| !dso.as_needed && dso.definition(name).is_some())
+                && *position > at
+            {
+                facts.replayed_shared.push((name.clone(), dso.name.clone()));
             }
         }
     }
     drop(libraries);
-    let first = claimed.iter().filter(|file| !file.probed).map(|file| file.position.index).min().unwrap_or(usize::MAX);
     for name in forced.into_iter().map(|name| &name[..]).chain(common_roots) {
         if native.defines(name, false)
             || native.local_references.contains(name)

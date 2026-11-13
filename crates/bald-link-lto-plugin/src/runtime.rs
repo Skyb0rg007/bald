@@ -18,6 +18,22 @@ fn query(context: &InputContext<'_>, plugin: Option<&str>) -> Option<(FxHashSet<
     let path = parent.join(if cfg!(windows) { "LTO.dll" } else { "libLTO.so" });
     let library = DynamicLibrary::loaded(&path)?;
     mmap_input(context, &path).ok()?;
+    type Version = unsafe extern "C" fn() -> *const c_char;
+    // LLVM 19 returns runtime symbols from a destroyed temporary vector.
+    // Decline its optional hints and keep the existing target-aware fallback.
+    let version = unsafe { library.symbol(c"lto_get_version".as_ptr()) };
+    if !version.is_null() {
+        let version: Version = unsafe { std::mem::transmute(version) };
+        let version = unsafe { version() };
+        if !version.is_null()
+            && unsafe { CStr::from_ptr(version) }
+                .to_bytes()
+                .strip_prefix(b"LLVM version ")
+                .is_some_and(|value| value.split(|&c| c == b'.').next() == Some(b"19"))
+        {
+            return None;
+        }
+    }
     type Query = unsafe extern "C" fn(*mut usize) -> *const *const c_char;
     // SAFETY: the stable libLTO C API returns a borrowed array while loaded.
     let pointer = unsafe { library.symbol(c"lto_runtime_lib_symbols_list".as_ptr()) };
@@ -380,7 +396,12 @@ pub fn retain_shared(
         None
     };
     if demanded.contains(&false) {
-        scan.as_mut().unwrap().plugin_rescan(storage.name_hash().keys(), 0..0, &[], raw.len());
+        let first = raw
+            .iter()
+            .zip(&live)
+            .position(|(input, live)| *live && matches!(input, RawInput::Lto(_)))
+            .unwrap_or(raw.len());
+        scan.as_mut().unwrap().plugin_rescan(storage.name_hash().keys(), first..first, &[], raw.len());
         demanded = query(&mut scan);
     }
     if demanded.contains(&false)

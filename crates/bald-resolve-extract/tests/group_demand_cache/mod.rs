@@ -46,7 +46,7 @@ fn dso_image(symbols: &[LazySym<'_>]) -> Vec<u8> {
 }
 
 #[test]
-fn plugin_replay_does_not_move_shared_library_references_before_their_original_read() {
+fn plugin_replay_reopens_only_libraries_after_the_first_claimed_ir() {
     let storage = LinkStorage::new();
     let keys = storage.name_hash().keys();
     let definition = dso_image(&[LazySym::StrongDef(b"value")]);
@@ -68,8 +68,15 @@ fn plugin_replay_does_not_move_shared_library_references_before_their_original_r
         let live = [true; 2];
         let mut scan = DemandScan::for_group_libraries(keys, &inputs, &live, &mut None);
         assert_eq!(as_needed_libraries_demanded(keys, &inputs, &[library], &live, &mut scan), [earlier_referrer]);
-        scan.as_mut().as_mut().unwrap().plugin_rescan(keys, 0..0, &[], 2);
-        assert_eq!(as_needed_libraries_demanded(keys, &inputs, &[library], &live, &mut scan), [earlier_referrer]);
+        for first_ir in 0..=2 {
+            let mut replay = scan.clone();
+            replay.as_mut().as_mut().unwrap().plugin_rescan(keys, first_ir..first_ir, &[], 2);
+            assert_eq!(
+                as_needed_libraries_demanded(keys, &inputs, &[library], &live, &mut replay),
+                [earlier_referrer || library >= first_ir],
+                "first claimed IR={first_ir}, provider={library}"
+            );
+        }
     }
 }
 

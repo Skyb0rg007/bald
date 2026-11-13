@@ -336,3 +336,47 @@ fn only_an_original_weak_ir_reference_before_the_library_reopens_a_later_common(
         }
     }
 }
+
+#[test]
+fn relocated_strong_ir_demand_reopens_only_its_later_retained_shared_binding() {
+    for first in [0, 2] {
+        for provider in [1, 3] {
+            for conditional in [false, true] {
+                for weak in [false, true] {
+                    for visibility in [0, 2] {
+                        let storage = LinkStorage::new();
+                        let image = library_image();
+                        let dso =
+                            SharedObject::parse(&storage, "data.so".into(), "data.so", &image, conditional).unwrap();
+                        let mut inputs = [RawInput::Dso(Box::new(dso))];
+                        let mut reference = claimed(if weak { LDPK_WEAKUNDEF } else { bald_lto_abi::LDPK_UNDEF }, 2);
+                        reference.symbols[0].name = b"target".to_vec();
+                        reference.symbols[0].visibility = visibility;
+                        let claims = [claimed(LDPK_DEF, first), reference];
+                        let mut native = NativeSymbols::default();
+                        native.dynamic.insert(b"target");
+                        let mut facts = Some(Box::new(IrFacts {
+                            shared_definitions: vec![b"target".to_vec()],
+                            ..Default::default()
+                        }));
+                        preserve(&mut inputs, &[provider], &claims, &[b"target"], &mut native, &mut facts);
+                        let reopened = first == 0 && provider == 3 && !conditional && !weak && visibility == 0;
+                        assert_eq!(
+                            !facts.as_ref().unwrap().replayed_shared.is_empty(),
+                            reopened,
+                            "first={first} provider={provider} conditional={conditional} weak={weak} visibility={visibility}"
+                        );
+                        assert_eq!(facts.as_ref().unwrap().shared_definitions, [b"target".to_vec()]);
+                        if reopened {
+                            assert_eq!(
+                                facts.as_ref().unwrap().replayed_shared,
+                                [(b"target".to_vec(), "data.so".into())]
+                            );
+                        }
+                        assert!(native.dynamic.contains(b"target".as_slice()));
+                    }
+                }
+            }
+        }
+    }
+}

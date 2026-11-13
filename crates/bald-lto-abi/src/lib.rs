@@ -158,6 +158,8 @@ pub struct IrFacts {
     pub weak_undefined: Vec<Vec<u8>>,
     /// Shared providers settle original IR hints, but not new regular ELF demand.
     pub shared_definitions: Vec<Vec<u8>>,
+    /// Relocated IR demand can replay only an archive preceding this original DSO.
+    pub replayed_shared: Vec<(Vec<u8>, String)>,
     /// GNU reload skips an explicit DSO already named by an earlier DT_NEEDED.
     pub reload_undefined: Vec<(Vec<u8>, String)>,
 }
@@ -170,6 +172,7 @@ impl IrFacts {
         plugin_definitions: Vec::new(),
         weak_undefined: Vec::new(),
         shared_definitions: Vec::new(),
+        replayed_shared: Vec::new(),
         reload_undefined: Vec::new(),
     };
 }

@@ -710,19 +710,24 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
         }
         let boundaries: Vec<usize> = asked.iter().map(|&library| self.boundary(library)).collect();
         let keys = self.name_hash_keys;
-        let plugin_boundary = self.plugin_rescan.as_ref().map(|p| p.boundary);
+        let plugin_policy = self.plugin_rescan.as_deref();
         let files = self.files;
         let candidates: Vec<Option<Candidates<'link>>> = {
             use rayon::prelude::*;
             (asked.par_iter().zip(&dsos).zip(&boundaries))
                 .map(|((&library, dso), &boundary)| {
                     let slots = &scan.slots[scan.position(library)?];
-                    let original = if plugin_boundary.is_some() { group_limit(files, library) } else { boundary };
+                    let original = if plugin_policy.is_some() { group_limit(files, library) } else { boundary };
+                    // Only DSOs replayed after the first claimed IR can see later
+                    // DSO demand. Regular and COMMON facts keep original order.
+                    let referrers_until = plugin_policy
+                        .filter(|policy| library >= policy.inputs.start)
+                        .map_or(original, |policy| original.max(policy.boundary));
                     Some(Candidates::of(
                         &scan.seen,
                         (&referrers, &self.shared),
                         |name| scan.interest.names.find(name_confirm(keys, name), name.len()),
-                        (library, boundary, original, original),
+                        (library, boundary, referrers_until, original),
                         dso,
                         slots,
                     ))

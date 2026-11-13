@@ -147,13 +147,14 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             &mut file_seeds,
             &ir.reload_undefined,
         );
-        bald_resolve_extract_seeds::original::preserve(
+        bald_resolve_extract_seeds::original::preserve_with_replays(
             name_hash_keys,
             &lazy,
             &mut file_seeds,
             &ir.definitions,
             &ir.weak_undefined,
             &ir.shared_definitions,
+            (files, &ir.replayed_shared),
         )
     } else {
         Default::default()
@@ -450,7 +451,6 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
     if !expression_names.is_empty() || ld_lld && why.is_some() {
         expressions::report_roots(&expression_names, why, recorded, chosen.lld_frontiers.as_deref());
     }
-
     if provisional && !ld_lld {
         let mut actual = held::script_scan(&scan, &selected.live, &selected.load_at);
         held::retain_libraries(name_hash_keys, files, values, &mut selected.live, &mut actual);

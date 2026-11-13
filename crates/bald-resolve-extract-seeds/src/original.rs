@@ -40,6 +40,42 @@ pub fn preserve(
     weak: &[Vec<u8>],
     shared: &[Vec<u8>],
 ) -> FxHashMap<usize, u8> {
+    preserve_impl(keys, lazy, seeds, definitions, weak, shared, &FxHashMap::default())
+}
+
+/// Reuse the existing lazy-name index to bound relocated IR demand by its
+/// original shared provider. Archives outside the plugin rescan remain settled.
+pub fn preserve_with_replays<'link, T: bald_resolve_extract_types::ExtractionInput<'link>>(
+    keys: &NameHashKeys,
+    lazy: &LazyTable,
+    seeds: &mut [FileSeed<'_, '_>],
+    definitions: &[(Vec<u8>, u8)],
+    weak: &[Vec<u8>],
+    shared: &[Vec<u8>],
+    (files, names): (&[T], &[(Vec<u8>, String)]),
+) -> FxHashMap<usize, u8> {
+    let mut replayed = FxHashMap::default();
+    for (name, library) in names {
+        if let Some(entry) = lazy.entry_by_name(keys, name)
+            && let Some(provider) = files.iter().position(|file| {
+                matches!(file.extraction_view(), bald_resolve_extract_types::ExtractionView::Dso(dso) if dso.name == *library)
+            })
+        {
+            replayed.insert(entry.key(), provider);
+        }
+    }
+    preserve_impl(keys, lazy, seeds, definitions, weak, shared, &replayed)
+}
+
+fn preserve_impl(
+    keys: &NameHashKeys,
+    lazy: &LazyTable,
+    seeds: &mut [FileSeed<'_, '_>],
+    definitions: &[(Vec<u8>, u8)],
+    weak: &[Vec<u8>],
+    shared: &[Vec<u8>],
+    replayed: &FxHashMap<usize, usize>,
+) -> FxHashMap<usize, u8> {
     let mut matched: FxHashMap<usize, u8> = FxHashMap::default();
     for (name, bit) in definitions
         .iter()
@@ -67,7 +103,11 @@ pub fn preserve(
                 || entry.local
                 || !seed.dso
                     && lazy.order().rescanned_at_end(entry.target())
-                    && (lazy.order().is_lld() || entry.entry.state_and_members(lazy).2.is_some());
+                    && (lazy.order().is_lld()
+                        || entry.entry.state_and_members(lazy).2.is_some()
+                        || replayed
+                            .get(&entry.entry.key())
+                            .is_some_and(|&provider| lazy.order().precedes(entry.target(), provider)));
             let keep = bits & 1 == 0 && shared && (!seed.dso || bits & 2 == 0);
             if keep && names {
                 seed.names[kept] = seed.names[index];

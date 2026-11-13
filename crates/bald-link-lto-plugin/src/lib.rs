@@ -16,7 +16,6 @@ use bald_lto_abi::{LDPO_DYN, LDPO_EXEC, LDPO_PIE, LDPO_REL, OnloadFailed};
 use bald_lto_index::host::Host;
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
-
 #[derive(Clone, Copy)]
 pub enum OutputKind {
     Executable,
@@ -24,7 +23,6 @@ pub enum OutputKind {
     Shared,
     Relocatable,
 }
-
 impl OutputKind {
     fn plugin_type(self) -> c_int {
         match self {
@@ -34,16 +32,13 @@ impl OutputKind {
             Self::Relocatable => LDPO_REL,
         }
     }
-
     pub fn is_relocatable(self) -> bool {
         matches!(self, Self::Relocatable)
     }
-
     pub fn is_final_executable(self) -> bool {
         matches!(self, Self::Executable | Self::Pie)
     }
 }
-
 #[derive(Clone, Copy)]
 pub struct PluginOptions<'a> {
     pub path: Option<&'a str>,
@@ -54,7 +49,6 @@ pub struct PluginOptions<'a> {
     pub save_temps: bool,
     pub lld: bool,
 }
-
 pub struct PluginSetup<'link> {
     pub plugin: Host<'link>,
     pub index: Option<bald_lto_index::Plan<'link>>,
@@ -62,7 +56,6 @@ pub struct PluginSetup<'link> {
     pub resolution_file: Option<tempfile::NamedTempFile>,
     pub gcc_wrapper: Option<GccLtoWrapper>,
 }
-
 /// Assembly-only links stop before the native linker even when no IR survived
 /// archive selection. This path never registers a compiler exit callback.
 pub fn finish_empty_assembly(arguments: &[String]) -> Result<()> {
@@ -75,7 +68,6 @@ pub fn finish_empty_assembly(arguments: &[String]) -> Result<()> {
     }
     Ok(())
 }
-
 /// Whether this input/configuration requests a plugin rather than native fallback.
 pub fn requested(input_context: &InputContext<'_>, raw: &[RawInput<'_>], config: PluginOptions<'_>) -> bool {
     let storage = input_context.storage();
@@ -87,7 +79,6 @@ pub fn requested(input_context: &InputContext<'_>, raw: &[RawInput<'_>], config:
                     && is_slim_lto(storage, unit.name, unit.data))
         })
 }
-
 /// Configure and load the selected linker plugin, including the GCC wrapper
 /// environment that compiler drivers normally supply on our behalf. `None`
 /// when no plugin was named and every IR input also has machine code, or
@@ -251,7 +242,6 @@ pub fn load_plugin<'link>(
     }
     Ok(Some(PluginSetup { plugin, index, gcc, resolution_file, gcc_wrapper }))
 }
-
 /// A regular single-task assembly link can retain LLVMgold's direct exit path.
 /// Other tasks need a host that can publish each module's distinct name.
 fn direct_assembly_output<'a>(
@@ -267,13 +257,11 @@ fn direct_assembly_output<'a>(
         })
     })
 }
-
 pub struct BackendShape {
     pub claimed_units: usize,
     pub claimed_bytes: usize,
     pub has_regular: bool,
 }
-
 pub fn finish_plugin(
     plugin: &mut Host<'_>,
     resolutions: Vec<(usize, Vec<c_int>)>,
@@ -315,10 +303,8 @@ pub fn finish_plugin(
     }
     plugin.finish(resolutions)
 }
-
 /// Plugin handles retained until every generated input has been consumed.
 pub struct Plugins<'link>(pub Vec<Host<'link>>);
-
 impl Plugins<'_> {
     pub fn cleanup(&mut self) -> Result<()> {
         for plugin in &mut self.0 {
@@ -327,7 +313,6 @@ impl Plugins<'_> {
         Ok(())
     }
 }
-
 pub fn load_plugins<'link>(
     input_context: &InputContext<'link>,
     raw: &[RawInput<'link>],
@@ -360,7 +345,6 @@ pub fn load_plugins<'link>(
     }
     Ok(plugins)
 }
-
 #[inline]
 pub fn module_name(
     name: &str,
