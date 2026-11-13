@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --managed-python --python 3.13 --script
-"""Fuzz the incremental patcher: a patched link must be a full link.
+"""Fuzz incremental relinks against scratch structure, metadata and execution.
 
 `soak-incremental.py` drives six fixed target shapes through one kind of edit
 — a function body grows or shrinks. That covers the resize ladder, and it is
@@ -10,11 +10,11 @@ creating a relocation to a symbol that had none.
 
 Each case here builds a random program, links it through the cache, and then
 applies random edits one at a time. After every edit the same inputs are
-linked from scratch with the cache disabled, and the two outputs must be
-byte-identical: whatever the patcher did in place, a full link would have
-produced. That is the patcher's whole contract, and it needs no reference
-linker to check. Each output is also executed, so a patch that lands
-identically but produces a broken program is still caught.
+linked from scratch with the cache disabled. Full links and in-place patches
+must be byte-identical; re-placing patches may retain owned reserves and move
+code. Both outputs must be structurally valid, expose equivalent loader facts
+and globals, retain generated integer data, and execute identically. A null
+link must also preserve every byte of the previous output.
 
 Verdicts are tallied. A run where every cycle fell back to a full link proves
 nothing about patching, so the summary reports how many cycles actually took
@@ -23,7 +23,6 @@ the patch and null paths.
 Usage: uv run --script scripts/fuzz-incremental.py [seconds] [seed] [--bald PATH]
 """
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -32,6 +31,7 @@ import subprocess
 import sys
 
 from fuzz_support import make_argument_parser, make_success_checker, run_cases, write_text as write
+from incremental_elf_oracle import Mismatch, compare_execution, compare_images
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -206,6 +206,8 @@ def link_arguments(bald, units, options):
 
 def verdict(stderr):
     text = stderr.decode("utf-8", "replace")
+    if "bald: replace-link" in text:
+        return "replace"
     if "bald: null-link" in text:
         return "null"
     if "bald: patch-link" in text:
@@ -213,27 +215,19 @@ def verdict(stderr):
     return "full"
 
 
-def check_identity(case, arguments):
+def check_identity(case, arguments, *, allow_layout=False, data_symbols=None):
     scratch = [part for part in arguments]
     scratch[scratch.index("out")] = "scratch.bin"
     scratch = [part for part in scratch if part != "--stats"]
     result = run(scratch, cwd=case, cache=False)
     require_success(result, "scratch link", candidate=False)
-    patched = (case / "out").read_bytes()
-    fresh = (case / "scratch.bin").read_bytes()
-    if patched != fresh:
-        raise Finding(
-            "patched output differs from a full link "
-            f"({len(patched)} vs {len(fresh)} bytes, "
-            f"sha {hashlib.sha256(patched).hexdigest()[:12]} vs "
-            f"{hashlib.sha256(fresh).hexdigest()[:12]})"
-        )
-
-
-def execute(case):
-    result = run(["./out"], cwd=case, timeout=20)
-    if result.returncode < 0:
-        raise Finding(f"patched program died with signal {-result.returncode}")
+    try:
+        compare_images(case / "out", case / "scratch.bin",
+                       byte_identity=not allow_layout, data_symbols=data_symbols)
+        compare_execution(run(["./out"], cwd=case, timeout=20),
+                          run(["./scratch.bin"], cwd=case, timeout=20))
+    except Mismatch as error:
+        raise Finding(str(error)) from error
 
 
 # Weighted toward the edits that stay inside the patch regime. The shape
@@ -373,16 +367,24 @@ def fuzz_case(case, bald, rng):
     arguments = link_arguments(bald, units, options)
     result = run(arguments, cwd=case)
     require_success(result, "initial link")
-    check_identity(case, arguments)
-    execute(case)
+    def data_symbols():
+        return {data["name"]: data["align"] for unit in units for data in unit.datas}
+    check_identity(case, arguments, data_symbols=data_symbols())
 
-    tally = {"null": 0, "patch": 0, "full": 0}
+    tally = {"null": 0, "patch": 0, "replace": 0, "full": 0}
+    previous = (case / "out").read_bytes()
+    result = run(arguments, cwd=case)
+    require_success(result, "unchanged relink")
+    tally[verdict(result.stderr)] += 1
+    if (case / "out").read_bytes() != previous:
+        raise Finding("unchanged relink changed output bytes")
+    replaced = False
     edits = []
     for _ in range(rng.randint(4, 10)):
         # A third of cycles edit two units before relinking. Each drifted file
         # has to pass its own shape check and the combined plan still has to
-        # land byte-identical, which is a different regime from one file
-        # moving at a time.
+        # preserve the appropriate byte or re-place contract, which is a
+        # different regime from one file moving at a time.
         applied = [apply_edit(units, entries, rng)]
         if len(units) > 1 and rng.random() < 0.34:
             applied.append(apply_edit(units, entries, rng))
@@ -391,11 +393,15 @@ def fuzz_case(case, bald, rng):
             continue
         edit = "+".join(sorted(applied))
         render(case, units, entries)
+        previous = (case / "out").read_bytes()
         result = run(arguments, cwd=case)
         require_success(result, f"relink after {edit}")
-        tally[verdict(result.stderr)] += 1
-        check_identity(case, arguments)
-        execute(case)
+        route = verdict(result.stderr)
+        tally[route] += 1
+        if route == "null" and (case / "out").read_bytes() != previous:
+            raise Finding("null link changed output bytes")
+        replaced = route == "replace" or route == "null" and replaced
+        check_identity(case, arguments, allow_layout=replaced, data_symbols=data_symbols())
     write(
         case / "manifest.json",
         json.dumps(
@@ -427,7 +433,7 @@ def main():
         print("skipping incremental fuzzing: x86-64 execution oracle required")
         return 0
 
-    cycles = {"null": 0, "patch": 0, "full": 0}
+    cycles = {"null": 0, "patch": 0, "replace": 0, "full": 0}
     performed = {}
 
     def fuzz_one(case, case_rng):
@@ -448,8 +454,9 @@ def main():
     )
     print(
         f"{cases} incremental cases, {total} relinks "
-        f"({cycles['patch']} patch, {cycles['null']} null, {cycles['full']} full) "
-        f"— byte-identical to a full link [{kinds}]"
+        f"({cycles['patch']} patch, {cycles['replace']} replace, "
+        f"{cycles['null']} null, {cycles['full']} full) "
+        f"— scratch metadata/data and execution agree; byte-preserving routes agree [{kinds}]"
     )
     return 0
 

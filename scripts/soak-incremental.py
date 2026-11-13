@@ -3,19 +3,20 @@
 
 Random edit cycles over several target types. After every relink through
 the cache, the SAME inputs are linked from scratch (BALD_CACHE=0) and the
-outputs byte-compared for byte-preserving routes. Driver links can re-place
-functions into owned reserves, so their execution is compared instead. Any
-mismatch preserves the inputs as a repro. Verdicts are tallied so we can see
-the fast paths actually firing.
+outputs byte-compared for byte-preserving routes. Re-placing patches retain
+owned reserves: compare their structure, loader metadata and execution instead.
+Null links must preserve the prior output bytes. Any mismatch preserves the
+inputs as a repro. Verdicts show which fast paths actually fired.
 """
 import os, random, subprocess, sys, shutil, tempfile
+from pathlib import Path
+from incremental_elf_oracle import Mismatch, compare_execution, compare_images
 
 BALD = os.environ.get(
     "BALD",
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "target/release/bald"),
 )
-ROOT = tempfile.mkdtemp(prefix="bald-soak-")
-random.seed(int(sys.argv[1]) if len(sys.argv) > 1 else 58)
+ROOT = None
 
 OPS = ["a += x * {k};", "a ^= {k};", "a -= x + {k};", "a |= {k};",
        "a &= 0xffff ^ {k};", "a += {k};", "a ^= x << ({k} % 5);"]
@@ -34,7 +35,7 @@ def run(cmd, cwd, env=None):
     e = dict(os.environ)
     if env:
         e.update(env)
-    return subprocess.run(cmd, cwd=cwd, env=e, capture_output=True, text=True)
+    return subprocess.run(cmd, cwd=cwd, env=e, capture_output=True, text=True, timeout=60)
 
 def verdict(stderr):
     if "bald: replace-link" in stderr:
@@ -47,13 +48,14 @@ def verdict(stderr):
 
 class Target:
     """One linked artifact plus its regeneration rules."""
-    oracle = "byte-identical"
+    oracle = "byte-preserving routes identical; re-place loader/execution equivalent"
     def __init__(self, name, cycles):
         self.name, self.cycles = name, cycles
         self.dir = os.path.join(ROOT, name)
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir)
         self.tally = {"null": 0, "patch": 0, "replace": 0, "full": 0}
+        self.replaced = False
 
     def cc(self, fname, src, flags):
         with open(os.path.join(self.dir, fname), "w") as f:
@@ -66,30 +68,45 @@ class Target:
         for i in picks:
             self.nops[i] = max(2, self.nops[i] + random.randrange(-2, 3))
             self.regen(i)
-        r = run(self.link_args, self.dir)
-        assert r.returncode == 0, r.stderr
-        self.tally[verdict(r.stderr)] += 1
+        self.relink(self.link_args)
+
+    def mismatch(self, message):
+        print(f"MISMATCH in {self.name} — repro preserved in {self.dir}")
+        print(message)
+        sys.exit(1)
+
+    def relink(self, arguments):
+        previous = Path(self.dir, "out").read_bytes()
+        result = run(arguments, self.dir)
+        assert result.returncode == 0, result.stderr
+        route = verdict(result.stderr)
+        self.tally[route] += 1
+        if route == "null" and Path(self.dir, "out").read_bytes() != previous:
+            self.mismatch("null link changed output bytes")
+        self.replaced = route == "replace" or route == "null" and self.replaced
+        return result
+
+    def execution_args(self, output):
+        return ["./" + output]
+
+    def compare(self, out, scratch_cmd, *, byte_identity):
+        result = run(scratch_cmd, self.dir, env={"BALD_CACHE": "0"})
+        assert result.returncode == 0, result.stderr
+        try:
+            compare_images(Path(self.dir, out), Path(self.dir, "scratch.bin"),
+                           byte_identity=byte_identity)
+            actual = self.execution_args(out)
+            expected = self.execution_args("scratch.bin")
+            if actual is not None:
+                compare_execution(run(actual, self.dir), run(expected, self.dir))
+        except Mismatch as error:
+            self.mismatch(str(error))
 
     def check_identity(self, out, scratch_cmd):
-        r = run(scratch_cmd, self.dir, env={"BALD_CACHE": "0"})
-        assert r.returncode == 0, r.stderr
-        a = open(os.path.join(self.dir, out), "rb").read()
-        b = open(os.path.join(self.dir, "scratch.bin"), "rb").read()
-        if a != b:
-            print(f"MISMATCH in {self.name} — repro preserved in {self.dir}")
-            sys.exit(1)
+        self.compare(out, scratch_cmd, byte_identity=not self.replaced)
 
     def check_execution(self, out, scratch_cmd):
-        r = run(scratch_cmd, self.dir, env={"BALD_CACHE": "0"})
-        assert r.returncode == 0, r.stderr
-        actual = run(["./" + out], self.dir)
-        expected = run(["./scratch.bin"], self.dir)
-        def result(p):
-            return p.returncode, p.stdout, p.stderr
-        if result(actual) != result(expected):
-            print(f"MISMATCH in {self.name} — repro preserved in {self.dir}")
-            print(f"cached: {result(actual)!r}; scratch: {result(expected)!r}")
-            sys.exit(1)
+        self.compare(out, scratch_cmd, byte_identity=False)
 
 class StaticExe(Target):
     """bald-direct, no libc, default unwind tables ON (eh body-copy path)."""
@@ -120,9 +137,8 @@ class StaticExe(Target):
     def cycle(self):
         # A third of cycles edit TWO files at once — the multi-file patch
         # regime (each drifted file must independently pass its shape check,
-        # and the combined plan must still land byte-identical).
+        # and the combined plan must obey the selected patch's contract).
         self.edit_and_link()
-        assert run(["./out"], self.dir).returncode is not None  # must execute
         self.check_identity("out", [BALD, "--no-fork", "--incremental", "-o",
                                     "scratch.bin", "h.o", "f0.o", "f1.o", "f2.o", "main.o"])
 
@@ -131,7 +147,7 @@ class Aarch64StaticExe(StaticExe):
     """Cross-linked AArch64 executable: leaf edits exercise resize, symtab,
     and eh_frame repair; the non-leaf function deliberately supplies full
     fallbacks when an instruction relocation moves. Execution needs qemu,
-    but byte identity against a scratch link does not."""
+    while independent ELF checks and byte-preserving routes need no emulator."""
     MAIN = ('.globl _start\n_start:\n bl f0\n mov w19, w0\n bl f1\n eor w19, w19, w0\n'
             ' bl f2\n eor w0, w19, w0\n mov w8, #93\n svc #0\n')
 
@@ -158,6 +174,10 @@ class Aarch64StaticExe(StaticExe):
         self.check_identity("out", [BALD, "--no-fork", "--incremental", "-o",
                                     "scratch.bin", "h.o", "f0.o", "f1.o", "f2.o", "main.o"])
 
+    def execution_args(self, output):
+        qemu = shutil.which("qemu-aarch64") or shutil.which("qemu-aarch64-static")
+        return [qemu, "./" + output] if qemu else None
+
 class SharedLib(Target):
     """bald-direct -shared: exported symbols, dynsym st_size repair path."""
     FLAGS = ["-O1", "-ffunction-sections", "-fPIC"]
@@ -182,11 +202,17 @@ class SharedLib(Target):
         i = random.randrange(2)
         self.nops[i] = max(2, self.nops[i] + random.randrange(-2, 3))
         self.regen(i)
-        r = run(self.link_args, self.dir)
-        assert r.returncode == 0, r.stderr
-        self.tally[verdict(r.stderr)] += 1
+        self.relink(self.link_args)
         self.check_identity("out", [BALD, "--no-fork", "--incremental", "-shared",
                                     "-o", "scratch.bin", "h.o", "g0.o", "g1.o"])
+
+    def execution_args(self, output):
+        # A separate process prevents dlopen from reusing an older handle after
+        # the same on-disk library is edited in place.
+        script = ("import ctypes,json,sys; lib=ctypes.CDLL(sys.argv[1]); "
+                  "print(json.dumps([[getattr(lib,name)(x) for x in (-17,0,3,123)] "
+                  "for name in ('helper','g0','g1')]))")
+        return [sys.executable, "-c", script, str(Path(self.dir, output))]
 
 class DriverPie(Target):
     """gcc-driver dynamic PIE: crt files, libc, un-exported globals."""
@@ -211,9 +237,7 @@ class DriverPie(Target):
     def cycle(self):
         self.nops[0] = max(2, self.nops[0] + random.randrange(-2, 3))
         self.regen(0)
-        r = run(self.link, self.dir)
-        assert r.returncode == 0, r.stderr
-        self.tally[verdict(r.stderr)] += 1
+        self.relink(self.link)
         assert run(["./out"], self.dir).returncode == 0
         scr = ["gcc", "-B./ld", "-Wl,--incremental", "f0.o", "main.o",
                "-o", "scratch.bin"]
@@ -253,9 +277,7 @@ class CppThrow(Target):
     def cycle(self):
         self.nops[0] = max(2, self.nops[0] + random.randrange(-2, 3))
         self.regen(0)
-        r = run(self.link, self.dir)
-        assert r.returncode == 0, r.stderr
-        self.tally[verdict(r.stderr)] += 1
+        self.relink(self.link)
         rr = run(["./out"], self.dir)
         assert rr.returncode == 42, f"exception not caught: {rr.returncode}"
         scr = ["g++", "-B./ld", "-static", "-Wl,--incremental", "t.o", "main.o",
@@ -321,10 +343,7 @@ class ArchiveExe(Target):
         else:
             self.nops[1] = max(2, self.nops[1] + random.randrange(-2, 3))
             self.regen_member()
-        r = run(self.link_args, self.dir)
-        assert r.returncode == 0, r.stderr
-        self.tally[verdict(r.stderr)] += 1
-        assert run(["./out"], self.dir).returncode is not None
+        self.relink(self.link_args)
         self.check_identity("out", [BALD, "--no-fork", "--incremental", "-o",
                                     "scratch.bin", "f0.o", "libt.a", "main.o"])
 
@@ -374,17 +393,29 @@ def aarch64_clang():
     return True
 
 
-if not elf_x86_64_host():
-    sys.exit(0)
+def main():
+    global ROOT
+    if not elf_x86_64_host():
+        return 0
+    ROOT = tempfile.mkdtemp(prefix="bald-soak-")
+    random.seed(int(sys.argv[1]) if len(sys.argv) > 1 else 58)
+    targets = [StaticExe("staticexe", 150), SharedLib("sharedlib", 100),
+               GcStaticExe("gcstatic", 80), ArchiveExe("archive", 60),
+               DriverPie("driverpie", 60), CppThrow("cppthrow", 25)]
+    if aarch64_clang():
+        cross = Aarch64StaticExe("aarch64-static", 120)
+        targets.append(cross)
+        if not (shutil.which("qemu-aarch64") or shutil.which("qemu-aarch64-static")):
+            print("AArch64 execution unavailable: checking ELF structure/loader facts and byte-preserving routes")
+            cross.oracle = "byte-preserving routes identical; re-place loader-equivalent (execution unavailable)"
+    for target in targets:
+        target.prep()
+        for _ in range(target.cycles):
+            target.cycle()
+        print(f"{target.name}: {target.cycles} cycles, verdicts {target.tally} — all {target.oracle}")
+    print("SOAK CLEAN")
+    return 0
 
-targets = [StaticExe("staticexe", 150), SharedLib("sharedlib", 100),
-           GcStaticExe("gcstatic", 80), ArchiveExe("archive", 60),
-           DriverPie("driverpie", 60), CppThrow("cppthrow", 25)]
-if aarch64_clang():
-    targets.append(Aarch64StaticExe("aarch64-static", 120))
-for t in targets:
-    t.prep()
-    for c in range(t.cycles):
-        t.cycle()
-    print(f"{t.name}: {t.cycles} cycles, verdicts {t.tally} — all {t.oracle}")
-print("SOAK CLEAN")
+
+if __name__ == "__main__":
+    sys.exit(main())
