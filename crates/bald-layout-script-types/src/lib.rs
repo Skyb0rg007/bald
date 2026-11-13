@@ -650,10 +650,10 @@ pub fn region_slot(region: Option<usize>) -> usize {
 pub fn metadata_name(name: &[u8]) -> bool {
     name.starts_with(b".note") || matches!(name, b".riscv.attributes" | b".ARM.attributes" | b".gnu.attributes")
 }
-/// GNU keeps natural alignment unless SUBALIGN raises it; LLD replaces it.
+/// SUBALIGN replaces nonempty inputs' section-header alignment in both dialects.
 #[inline]
-pub fn header_align(natural: u64, subalign: Option<u64>, lld: bool) -> u64 {
-    subalign.unwrap_or(natural).max(if lld { 1 } else { natural.max(1) })
+pub fn header_align(natural: u64, subalign: Option<u64>, _lld: bool) -> u64 {
+    subalign.unwrap_or(natural).max(1)
 }
 /// Attributes become allocated when script commands add actual storage.
 #[cold]
