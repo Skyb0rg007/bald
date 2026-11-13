@@ -905,11 +905,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-dso-definitions"
+version = "1.0.0"
+dependencies = [
+ "bald-dso-gnu-hash",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-input-storage",
+ "bald-rayon",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-dso-gnu-hash"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-hash",
+ "bald-elf-types",
+ "bytemuck",
+ "memchr",
+]
+
+[[package]]
 name = "bald-dynamic"
 version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-aarch64-encoding",
+ "bald-dso-definitions",
+ "bald-dso-gnu-hash",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
@@ -1121,6 +1146,10 @@ dependencies = [
  "bald-elf64-view",
  "bald-input-types",
 ]
+
+[[package]]
+name = "bald-elf-hash"
+version = "1.0.0"
 
 [[package]]
 name = "bald-elf-i386"
