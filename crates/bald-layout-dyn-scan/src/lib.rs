@@ -638,6 +638,7 @@ pub fn scan_pre(
                 resolution,
                 section_flags: sec_flags,
                 global_flags: &gflags,
+                preemptible: &preemptible,
                 shared: opts.prepare.shared,
                 pic,
                 has_ifuncs,

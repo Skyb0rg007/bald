@@ -68,29 +68,3 @@ fn classified(items: &mut Vec<GotEntry>, index: impl Fn(GotEntry) -> Option<usiz
     });
     true
 }
-#[cfg(test)]
-mod tests {
-    use super::dense_addresses;
-    use bald_got_types::{GotEntry, GotTarget};
-    use bald_input_types::GlobalId;
-    fn tp(index: u32) -> GotEntry {
-        GotEntry::TpOff(GotTarget::Global(GlobalId::from_u32(index)))
-    }
-    #[test]
-    fn tls_demands_keep_first_reference_order_with_repeats() {
-        let mut entries = vec![tp(4), tp(4), tp(2), tp(7), tp(2), tp(4), tp(3)];
-        assert!(dense_addresses(&mut entries));
-        assert!(entries == [tp(4), tp(2), tp(7), tp(3)]);
-        let mut sorted = vec![tp(1), tp(1), tp(3), tp(3), tp(10000)];
-        assert!(dense_addresses(&mut sorted));
-        assert!(sorted == [tp(1), tp(3), tp(10000)]);
-    }
-
-    #[test]
-    fn mixed_slot_kinds_keep_distinct_tls_and_address_demands() {
-        let addr = GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(4)));
-        let mut entries = vec![tp(4), tp(4), addr, tp(4)];
-        assert!(dense_addresses(&mut entries));
-        assert!(entries == [tp(4), addr]);
-    }
-}

@@ -656,12 +656,15 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
 /// Only actual IFUNC words reach this helper; ordinary scans pay no byte read.
 #[cold]
 fn direct_ifunc_word(site: Site<'_>) -> Result<bool> {
-    use bald_elf_types::{EM_386, EM_ARM, EM_RISCV, EM_X86_64};
+    use bald_elf_types::{EM_386, EM_ARM, EM_PPC, EM_PPC64, EM_RISCV, EM_X86_64};
     if site.rela.r_addend != 0 {
         return Ok(false);
     }
     Ok(match site.cx.obj.e_machine {
         EM_X86_64 | EM_RISCV => true,
+        EM_PPC | EM_PPC64 if site.cx.obj.e_machine == EM_PPC || site.cx.obj.e_flags & 3 == 2 => {
+            site.gidx().is_some_and(|id| site.cx.common.preemptible.contains(&id))
+        }
         EM_386 | EM_ARM => {
             let bytes = site.section_bytes()?;
             let offset = usize::try_from(site.rela.r_offset).unwrap_or(usize::MAX);

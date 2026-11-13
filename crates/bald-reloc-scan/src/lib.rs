@@ -280,6 +280,8 @@ pub struct ScanCommonInputs<'a> {
     pub resolution: &'a Resolution<'a>,
     pub section_flags: &'a [u64],
     pub global_flags: &'a [u8],
+    /// Actual loader-bound exports; IFUNC scan flags can also describe local calls.
+    pub preemptible: &'a bald_layout_types::GlobalSet,
     pub shared: bool,
     /// A PIE or a shared library.
     pub pic: bool,

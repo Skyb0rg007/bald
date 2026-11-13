@@ -118,3 +118,23 @@ fn compacted_prefix_and_late_namespace_mismatch_keep_the_untouched_tail() {
         }
     }
 }
+
+fn tp(index: u32) -> GotEntry {
+    GotEntry::TpOff(GotTarget::Global(GlobalId::from_u32(index)))
+}
+
+#[test]
+fn tls_demands_keep_first_reference_order_with_repeats() {
+    // More than eight demands exercise the public dense-compaction path.
+    let entries = vec![tp(4), tp(4), tp(2), tp(7), tp(2), tp(4), tp(3), tp(7), tp(2), tp(3)];
+    assert!(scan(entries) == [tp(4), tp(2), tp(7), tp(3)]);
+    let sorted = vec![tp(1), tp(1), tp(3), tp(3), tp(10000), tp(10000), tp(10000), tp(10000), tp(10000)];
+    assert!(scan(sorted) == [tp(1), tp(3), tp(10000)]);
+}
+
+#[test]
+fn mixed_slot_kinds_keep_distinct_tls_and_address_demands() {
+    let addr = GotEntry::Addr(GotTarget::Global(GlobalId::from_u32(4)));
+    let entries = vec![tp(4), tp(4), addr, tp(4), addr, tp(5), tp(4), addr, tp(5), tp(4)];
+    assert!(scan(entries) == [tp(4), addr, tp(5)]);
+}
