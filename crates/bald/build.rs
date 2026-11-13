@@ -29,6 +29,14 @@ fn main() {
     if probe(&source, &output, &driver, &[compact]) {
         println!("cargo:rustc-link-arg-bin=bald={compact}");
     }
+    // A position-dependent executable has nothing for the loader to relocate.
+    // As a PIE, the loader patched about 1.2 MB of pointer data (panic
+    // locations, vtables, string tables) at every start: ~300 copy-on-write
+    // faults and ~0.6 ms, a sixth of a small link. The objects stay PIC; only
+    // the final link fixes the addresses.
+    if probe(&source, &output, &driver, &["-no-pie"]) {
+        println!("cargo:rustc-link-arg-bin=bald=-no-pie");
+    }
 }
 
 fn probe(source: &Path, directory: &Path, driver: &str, flags: &[&str]) -> bool {
