@@ -93,7 +93,10 @@ fn collect(
     } else {
         sc.commands()
             .iter()
-            .find_map(|command| (!command.phdrs().is_empty()).then(|| assigned(command.phdrs())))
+            .enumerate()
+            .find_map(|(index, command)| {
+                (!sc.dropped(index) && !command.phdrs().is_empty()).then(|| assigned(command.phdrs()))
+            })
             .transpose()?
             .flatten()
             .unwrap_or_default()

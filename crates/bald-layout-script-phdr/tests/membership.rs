@@ -54,6 +54,32 @@ fn load(offset: u64) -> Segment {
 const ORDER: [OutputSectionId; 1] = [OutputSectionId::from_u32(0)];
 
 #[test]
+fn forward_membership_skips_rejected_descriptions() {
+    for (constraint, writable) in [("ONLY_IF_RW", false), ("ONLY_IF_RO", true)] {
+        for tag in ["bad", "NONE"] {
+            let sections = bald_script_parse::parse_linking_for(
+                &format!(
+                    "PHDRS {{ bad PT_LOAD; good PT_LOAD; }} SECTIONS {{ \
+                     .drop : {constraint} {{ *(.input) }} :{tag} \
+                     .text : {{ *(.text) }} .data : {{ *(.data) }} :good }}"
+                ),
+                None,
+                false,
+                false,
+            )
+            .unwrap()
+            .sections
+            .unwrap();
+            sections.decide_constraints(&[(writable, vec![0])]);
+            assert!(sections.dropped(0));
+            let mut text = output(4096);
+            text.script_command = std::num::NonZeroU32::new(2);
+            assert_eq!(phdr_members(&sections, &[text], &ORDER).unwrap(), [vec![], vec![0]]);
+        }
+    }
+}
+
+#[test]
 fn implicit_processor_headers_follow_the_target_not_shared_section_numbers() {
     use bald_elf_types::Arch;
     let order = [OutputSectionId::from_u32(0), OutputSectionId::from_u32(1), OutputSectionId::from_u32(2)];
