@@ -88,6 +88,7 @@ impl Case {
             return Err(String::from_utf8_lossy(&result.stderr).into_owned());
         }
         let run = Command::new(&exe).current_dir(&self.dir).env("LD_LIBRARY_PATH", &self.dir).output().unwrap();
+        assert!(run.status.success(), "{linker} runtime failed: {run:?}");
         Ok(String::from_utf8_lossy(&run.stdout).into_owned())
     }
 }
@@ -321,13 +322,12 @@ fn gnu_provide_taken_for_an_ir_reference_keeps_a_later_archive_member_out() {
 /// call with `__asm__(".symver f3,f3@L2_1")` to the version a shared
 /// library currently exports as default (`f3@@L2_1`), linked with a script
 /// default `PROVIDE(f3 = mine);`; round-25 native fuzzer seed 2072, which
-/// matched GNU ld 2.44 in round 25 and now diverges, reduced; a plain
-/// assignment `f3 = mine;`, `PROVIDE_HIDDEN`, an `INSERT` script, a script
+/// matched GNU ld 2.44 in round 25 and now diverges, reduced; `PROVIDE_HIDDEN`, an `INSERT` script, a script
 /// ahead of the objects and glibc's default `memcpy@GLIBC_2.14` with
 /// `PROVIDE(memcpy = fast_copy);` behave the same on x86-64).
 ///
 /// A reference pinned to a library's default version names the same
-/// symbol as the unversioned name: GNU ld's ELF PROVIDE (or assignment)
+/// symbol as the unversioned name: GNU ld's ELF PROVIDE
 /// takes over the shared library's default-version definition, and the
 /// pinned reference binds to the script's definition. GNU ld 2.44 prints
 /// `local mine` and imports no `f3`. (Only a pin to a non-default version,
@@ -335,39 +335,74 @@ fn gnu_provide_taken_for_an_ir_reference_keeps_a_later_archive_member_out() {
 /// stays with the library.) bald keeps the pinned reference as an import
 /// of `f3@L2_1` and calls the library (`L2:f3`), while also defining a
 /// local `f3` nothing uses.
-/// Likely: crates/bald-resolve-symver/src/lib.rs (`fold_versions`:
-/// 504d6b781 stops a `LinkerDefined` script definition from answering a
-/// pinned request even when the pinned version is the provider's default).
+/// Conditional activation must recognize demand for the provider's default
+/// alias before final version folding; non-default pins stay independent.
 #[test]
 fn gnu_script_definition_answers_a_reference_pinned_to_the_default_version() {
-    let Some(case) = Case::new() else {
-        return;
-    };
-    case.write("l2.c", "const char *f3(void) { return \"L2:f3\"; }\n");
+    let Some(case) = Case::new() else { return };
     case.write("L2.map", "L2_1 { global: *; };\n");
-    case.gcc(&[
-        "-O1",
-        "-fPIC",
-        "-shared",
-        "l2.c",
-        "-o",
-        "libL2.so",
-        "-Wl,-soname,libL2.so",
-        "-Wl,--version-script=L2.map",
-    ]);
-    case.write(
-        "main.c",
-        "#include <stdio.h>\nextern const char *f3(void);\n__asm__(\".symver f3,f3@L2_1\");\n\
-         int main(void) { puts(f3()); return 0; }\n",
-    );
     case.write("mine.c", "const char *mine(void) { return \"local mine\"; }\n");
-    case.gcc(&["-O1", "-c", "main.c", "mine.c"]);
-    case.write("fallback.ld", "PROVIDE(f3 = mine);\n");
-    let args = ["main.o", "mine.o", "fallback.ld", "-L.", "-lL2", "-Wl,-rpath,$ORIGIN"];
-    assert_eq!(case.run("ref", &args).as_deref(), Ok("local mine\n"), "GNU ld 2.44");
-    assert_eq!(
-        case.run("bald", &args).as_deref(),
-        Ok("local mine\n"),
-        "f3@L2_1 is libL2.so's default version, so the script's f3 takes over and answers the pinned call"
-    );
+    case.gcc(&["-O1", "-c", "mine.c"]);
+    for default in [false, true] {
+        case.write(
+            "l2.c",
+            if default {
+                "const char *f3(void) { return \"L2:f3\"; }\n"
+            } else {
+                "const char *lib_f3(void) { return \"L2:f3\"; }\n__asm__(\".symver lib_f3,f3@L2_1\");\n"
+            },
+        );
+        case.gcc(&[
+            "-O1",
+            "-fPIC",
+            "-shared",
+            "l2.c",
+            "-o",
+            "libL2.so",
+            "-Wl,-soname,libL2.so",
+            "-Wl,--version-script=L2.map",
+        ]);
+        for pinned in [false, true] {
+            case.write(
+                "main.c",
+                &format!(
+                    "#include <stdio.h>\nextern const char *f3(void);\n{}int main(void) {{ puts(f3()); return 0; }}\n",
+                    if pinned { "__asm__(\".symver f3,f3@L2_1\");\n" } else { "" }
+                ),
+            );
+            case.gcc(&["-O1", "-c", "main.c"]);
+            for hidden in [false, true] {
+                case.write(
+                    "fallback.ld",
+                    if hidden { "PROVIDE_HIDDEN(f3 = mine);\n" } else { "PROVIDE(f3 = mine);\n" },
+                );
+                for script_first in [false, true] {
+                    let mut args = Vec::new();
+                    if script_first {
+                        args.push("fallback.ld");
+                    }
+                    args.extend(["main.o", "mine.o"]);
+                    if !script_first {
+                        args.push("fallback.ld");
+                    }
+                    args.extend(["-L.", "-lL2", "-Wl,-rpath,$ORIGIN"]);
+                    let context =
+                        format!("default={default} pinned={pinned} hidden={hidden} script_first={script_first}");
+                    let expected = if pinned && !default { "L2:f3\n" } else { "local mine\n" };
+                    let reference = case.run("ref", &args);
+                    assert_eq!(reference.as_deref(), Ok(expected), "GNU reference: {context}");
+                    assert_eq!(case.run("bald", &args), reference, "default-version conditional demand: {context}");
+                    let output = ok(
+                        Command::new("readelf").args(["--dyn-syms", "-W", "bald.out"]).current_dir(&case.dir),
+                        "readelf",
+                    );
+                    let imported = String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+                        let fields: Vec<_> = line.split_whitespace().collect();
+                        fields.get(6) == Some(&"UND") && fields.get(7).is_some_and(|name| name.starts_with("f3@"))
+                    });
+                    assert_eq!(imported, pinned && !default, "pinned import: {context}");
+                }
+            }
+        }
+    }
 }

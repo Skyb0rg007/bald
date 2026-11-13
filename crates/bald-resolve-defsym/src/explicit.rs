@@ -16,8 +16,7 @@ pub struct Injected<'link> {
     pub provides: ProvideActivation<'link>,
 }
 
-/// A later unconditional assignment creates a name, but does not itself demand
-/// any PROVIDE of that name. Preserve the demand before changing definitions.
+/// Preserve PROVIDE demand before unconditional assignments create names.
 fn capture_provides<'a, 'link: 'a>(
     inputs: &Inputs<'a, 'link>,
     globals: &[Global<'link>],
@@ -117,8 +116,61 @@ pub struct Inputs<'a, 'link> {
     pub version_nodes: &'a [bald_version_script::VersionNode],
     pub lld: bool,
 }
-/// Install definitions supplied outside object symbol tables before ordinary
-/// undefined-name classification.
+/// GNU conditional defaults also see references pinned to a provider's default.
+fn intern_default_provide_demand<'link>(
+    inputs: &Inputs<'_, 'link>,
+    shards: &mut [Shard],
+    globals: &mut Vec<Global<'link>>,
+    keys: &NameHashKeys,
+) {
+    if inputs.lld || inputs.script_symbols.is_empty() || !inputs.files.iter().any(|file| file.versioned_globals) {
+        return;
+    }
+    let queried: FxHashSet<_> = inputs
+        .script_symbols
+        .iter()
+        .filter_map(|(name, provide, _)| provide.then_some(*name))
+        .filter(|name| lookup_gidx(shards, keys, name).is_none())
+        .collect();
+    if queried.is_empty() {
+        return;
+    }
+    let mut demanded = Vec::new();
+    for global in globals.iter().filter(|global| global.rank == RANK_UNDEF) {
+        let Some(at) = global.name.iter().position(|&byte| byte == b'@') else {
+            continue;
+        };
+        let base = &global.name[..at];
+        if !queried.contains(base) {
+            continue;
+        }
+        let default = inputs
+            .dsos
+            .iter()
+            .chain(inputs.needed)
+            .find_map(|dso| {
+                let versioned = dso.definition(global.name)?;
+                Some(
+                    dso.definition(base)
+                        .is_some_and(|plain| plain.version == versioned.version && plain.value == versioned.value),
+                )
+            })
+            .unwrap_or(false);
+        if default {
+            demanded.push((base, global.strong_ref));
+        }
+    }
+    inputs.storage.with_arena(|arena| {
+        for (name, reference) in demanded {
+            let id = intern_extra(shards, globals, keys, arena.aligned_copy(name));
+            if reference.is_some() {
+                globals[id.index()].strong_ref = reference;
+            }
+        }
+    });
+}
+
+/// Install non-object definitions before classifying undefined names.
 pub fn inject<'link>(
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
@@ -138,6 +190,7 @@ pub fn inject<'link>(
     {
         return Injected { originals: FxHashMap::default(), provides: ProvideActivation::Resolved };
     }
+    intern_default_provide_demand(&inputs, shards, globals, name_hash_keys);
     let provides = capture_provides(&inputs, globals, shards, name_hash_keys);
     let mut originals = FxHashMap::default();
     inputs.storage.with_arena(|arena| {
