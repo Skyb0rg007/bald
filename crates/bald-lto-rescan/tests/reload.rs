@@ -2,7 +2,7 @@ use bald_dynamic::SharedObject;
 use bald_input_parse::parse_object;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{LazySym, RawInput};
-use bald_lto_abi::{CommonProvider, IrFacts, LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF, PluginSym};
+use bald_lto_abi::{CommonProvider, IrFacts, LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF, PluginSym};
 use bald_lto_comdat::Place;
 use bald_lto_rescan::reload::{preserve, preserve_with_roots, record_shared, reopen_commons};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, Winner};
@@ -297,6 +297,42 @@ fn an_explicit_root_preserves_the_shared_provider_after_its_ir_common_disappears
                     CommonProvider::Dynamic { library } if library == "data.so"
                 ));
             }
+        }
+    }
+}
+
+#[test]
+fn only_an_original_weak_ir_reference_before_the_library_reopens_a_later_common() {
+    for (reference_at, library_at, common_at, visibility, probed, retained) in [
+        (0, 1, 2, 0, false, true),
+        (2, 1, 3, 0, false, false),
+        (0, 3, 2, 0, false, false),
+        (0, 1, 2, 2, false, false),
+        (0, 1, 2, 0, true, false),
+    ] {
+        let storage = LinkStorage::new();
+        let image = library_image();
+        let dso = SharedObject::parse(&storage, "data.so".into(), "data.so", &image, true).unwrap();
+        let mut inputs = [RawInput::Dso(Box::new(dso))];
+        let mut reference = claimed(LDPK_WEAKUNDEF, reference_at);
+        reference.symbols[0].name = b"target".to_vec();
+        reference.symbols[0].visibility = visibility;
+        reference.probed = probed;
+        let mut common = claimed(LDPK_COMMON, common_at);
+        common.symbols[0].name = b"target".to_vec();
+        let mut native = NativeSymbols::default();
+        preserve(&mut inputs, &[library_at], &[reference, common], &[], &mut native, &mut None);
+        let RawInput::Dso(dso) = &inputs[0] else { unreachable!() };
+        assert_eq!(
+            !dso.as_needed, retained,
+            "reference={reference_at} library={library_at} common={common_at} visibility={visibility} probed={probed}"
+        );
+        assert_eq!(native.common_winners.get(b"target".as_slice()), retained.then_some(&Winner::Dynamic));
+        assert_eq!(native.common_bindings.len(), usize::from(retained));
+        if retained {
+            assert!(
+                matches!(&native.common_bindings[0].provider, CommonProvider::Dynamic { library } if library == "data.so")
+            );
         }
     }
 }

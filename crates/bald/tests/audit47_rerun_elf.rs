@@ -225,7 +225,9 @@ fn gnu_ir_common_copy_and_pic_follow_original_weak_provider_order() {
         eprintln!("skipping: GNU reference unavailable for COMMON chronology");
         return;
     };
-    let Some(case) = Case::with_gnu(&reference) else { return };
+    let Some(case) = Case::with_gnu(&reference) else {
+        return;
+    };
     case.write("main.c", "#include <stdio.h>\nextern long s[]; long m2(void);\nlong read_value(void) { return s[0]; }\nint main(void) { printf(\"s=%ld m2=%ld\\n\", s[0], m2()); return 0; }\n");
     case.write("common.c", "__attribute__((common)) long s[1]; long m2(void) { return s[0]; }\n");
     for (kind, definition) in [
@@ -302,6 +304,95 @@ fn gnu_ir_common_copy_and_pic_follow_original_weak_provider_order() {
                     };
                     assert_eq!(results[0], (expected.into_bytes(), Vec::new(), kinds), "GNU reference: {context}");
                     assert_eq!(results[1], results[0], "Bald/GNU COMMON provenance: {context}");
+                }
+            }
+        }
+    }
+}
+
+/// A post-plugin reload can promote an original weak IR use to COMMON
+/// demand. Native, absent-use, strong-use and input-order cases must retain
+/// their GNU runtime, dependency and COPY-relocation behavior.
+#[test]
+fn gnu_ir_weak_common_reload_matches_native_and_input_order_controls() {
+    let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() else {
+        eprintln!("skipping: GNU reference unavailable for COMMON reload");
+        return;
+    };
+    let Some(case) = Case::with_gnu(&reference) else {
+        return;
+    };
+    case.write("provider.c", "long s[1] = {11};\n");
+    case.write("common.c", "__attribute__((common)) long s[1]; long m2(void) { return s[0]; }\n");
+    case.run("gcc", &["-O1", "-fPIC", "-shared", "provider.c", "-Wl,-soname,provider.so", "-o", "provider.so"]);
+    for ir in [false, true] {
+        for usage in ["weak", "strong", "absent"] {
+            let (declaration, read) = match usage {
+                "weak" => ("extern long s[] __attribute__((weak));", "s ? s[0] : -1L"),
+                "strong" => ("extern long s[];", "s[0]"),
+                _ => ("", "-2L"),
+            };
+            case.write("main.c", &format!("#include <stdio.h>\n{declaration}\nlong m2(void); int main(void) {{ printf(\"s=%ld m2=%ld\\n\", {read}, m2()); return 0; }}\n"));
+            let mut compile = vec!["-O1", "-fPIE", "-c", "main.c", "common.c"];
+            if ir {
+                compile.push("-flto");
+            }
+            case.run("gcc", &compile);
+            for conditional in [false, true] {
+                for provider_first in [false, true] {
+                    let context =
+                        format!("ir={ir} use={usage} conditional={conditional} provider_first={provider_first}");
+                    let retained = !conditional || !provider_first || usage == "strong" || ir && usage == "weak";
+                    let value = if retained { 11 } else { 0 };
+                    let read = if usage == "absent" { -2 } else { value };
+                    let expected = format!("s={read} m2={value}\n");
+                    let mut results = Vec::new();
+                    for linker in ["gnu", "bald"] {
+                        let name = format!("{linker}.exe");
+                        let mut args = vec![
+                            "-O1",
+                            "-flto",
+                            "-pie",
+                            if conditional { "-Wl,--as-needed" } else { "-Wl,--no-as-needed" },
+                            "main.o",
+                        ];
+                        args.extend(if provider_first {
+                            ["provider.so", "common.o"]
+                        } else {
+                            ["common.o", "provider.so"]
+                        });
+                        let linked = Command::new("gcc")
+                            .arg(format!("-B{}/{linker}/", case.dir.display()))
+                            .args(args)
+                            .args(["-Wl,-rpath,$ORIGIN", "-o", &name])
+                            .current_dir(&case.dir)
+                            .env("BALD_CACHE", "0")
+                            .output()
+                            .unwrap();
+                        assert!(linked.status.success(), "{context} {linker}: {linked:?}");
+                        let run = Command::new(case.dir.join(&name)).current_dir(&case.dir).output().unwrap();
+                        assert!(run.status.success(), "{context} {linker}: {run:?}");
+                        let dynamic =
+                            Command::new("readelf").args(["-dW", &name]).current_dir(&case.dir).output().unwrap();
+                        assert!(dynamic.status.success(), "{context} {linker}: {dynamic:?}");
+                        let needed = String::from_utf8_lossy(&dynamic.stdout)
+                            .lines()
+                            .any(|line| line.contains("(NEEDED)") && line.contains("[provider.so]"));
+                        let relocations =
+                            Command::new("readelf").args(["-rW", &name]).current_dir(&case.dir).output().unwrap();
+                        assert!(relocations.status.success(), "{context} {linker}: {relocations:?}");
+                        let copy = String::from_utf8_lossy(&relocations.stdout).lines().any(|line| {
+                            let fields: Vec<_> = line.split_whitespace().collect();
+                            fields.get(2) == Some(&"R_X86_64_COPY") && fields.get(4) == Some(&"s")
+                        });
+                        results.push((run.stdout, run.stderr, needed, copy));
+                    }
+                    assert_eq!(
+                        results[0],
+                        (expected.into_bytes(), Vec::new(), retained, retained),
+                        "GNU reference: {context}"
+                    );
+                    assert_eq!(results[1], results[0], "Bald/GNU COMMON reload: {context}");
                 }
             }
         }

@@ -2,7 +2,7 @@
 use bald_dynamic::SharedObject;
 use bald_elf_types::STB_WEAK;
 use bald_input_types::RawInput;
-use bald_lto_abi::{CommonBinding, CommonProvider, IrFacts, LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF};
+use bald_lto_abi::{CommonBinding, CommonProvider, IrFacts, LDPK_COMMON, LDPK_DEF, LDPK_WEAKDEF, LDPK_WEAKUNDEF};
 use bald_lto_resolution::{ClaimedFile, NativeSymbols, Winner, lookup_name};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -16,16 +16,46 @@ pub fn record_shared<'a>(native: &mut NativeSymbols<'a>, dso: &SharedObject<'a>)
 }
 
 /// Probe only a claimed COMMON name, never the libraries' symbol tables.
-fn common_root(
+fn common_root<'a>(
     libraries: &[(usize, &SharedObject<'_>)],
     name: &[u8],
     at: usize,
     plan: Option<&bald_resolve_extract_types::expressions::Plan>,
+    claimed: &'a [ClaimedFile<'_>],
+    weak_references: &mut Option<FxHashMap<&'a [u8], usize>>,
 ) -> bool {
     plan.is_some_and(|plan| plan.provides.iter().any(|value| !value.unconditional && value.name.as_bytes() == name))
-        || libraries
-            .iter()
-            .any(|&(position, dso)| position < at && dso.definition(name).is_some_and(|definition| definition.weak))
+        || libraries.iter().any(|&(position, dso)| {
+            if position >= at {
+                return false;
+            }
+            let Some(definition) = dso.definition(name) else {
+                return false;
+            };
+            if definition.weak {
+                return true;
+            }
+            if !dso.as_needed {
+                return false;
+            }
+            // A weak IR reference can acquire ordinary COMMON demand at
+            // codegen. Preserve the intervening conditional provider. Build
+            // this sparse index only after finding an actual COMMON/DSO collision.
+            let references = weak_references.get_or_insert_with(|| {
+                let mut references = FxHashMap::default();
+                for file in claimed.iter().filter(|file| !file.probed) {
+                    for symbol in &file.symbols {
+                        if symbol.kind == LDPK_WEAKUNDEF && symbol.visibility == 0 {
+                            let first =
+                                references.entry(lookup_name(&symbol.name, false)).or_insert(file.position.index);
+                            *first = (*first).min(file.position.index);
+                        }
+                    }
+                }
+                references
+            });
+            references.get(name).is_some_and(|&reference| reference < position)
+        })
 }
 
 /// COMMON can reload an earlier library only after replacing an
@@ -71,7 +101,9 @@ pub fn reopen_commons<'link: 'names, 'names>(
     }
     if native.common_definitions().any(|name| weak.contains_key(name)) {
         for (index, input) in inputs.iter().enumerate() {
-            let RawInput::Object(object) = input else { continue };
+            let RawInput::Object(object) = input else {
+                continue;
+            };
             for symbol in &object.symbols[object.first_global..] {
                 let name = lookup_name(object.sym_name(symbol), false);
                 if symbol.is_common()
@@ -137,7 +169,9 @@ fn retain_native(inputs: &mut [RawInput<'_>], positions: &[usize], first: usize,
     }
     let mut names = FxHashMap::default();
     for (index, input) in inputs.iter().enumerate() {
-        let RawInput::Object(object) = input else { continue };
+        let RawInput::Object(object) = input else {
+            continue;
+        };
         for symbol in &object.symbols[object.first_global..] {
             let name = lookup_name(object.sym_name(symbol), false);
             if symbol.st_other & 3 != 0 || !native.references.contains(name) || !native.defines(name, false) {
@@ -211,6 +245,7 @@ pub fn preserve_with_plan<'link: 'names, 'names, 'roots>(
     // scan. Codegen must not turn those uses into new strong archive demand.
     let mut common_roots = Vec::new();
     let mut libraries = None;
+    let mut weak_references = None;
     for file in claimed.iter().filter(|file| !file.probed) {
         for symbol in &file.symbols {
             if symbol.kind == LDPK_WEAKDEF {
@@ -228,7 +263,7 @@ pub fn preserve_with_plan<'link: 'names, 'names, 'roots>(
                         })
                         .collect::<Vec<_>>()
                 });
-                if common_root(libraries, name, file.position.index, plan) {
+                if common_root(libraries, name, file.position.index, plan, claimed, &mut weak_references) {
                     common_roots.push(name);
                 }
             }
