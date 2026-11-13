@@ -126,6 +126,8 @@ fn intern_default_provide_demand<'link>(
     if inputs.lld || inputs.script_symbols.is_empty() || !inputs.files.iter().any(|file| file.versioned_globals) {
         return;
     }
+    let providers = inputs.dsos.iter().chain(inputs.needed);
+    let Some(_) = providers.clone().next() else { return };
     let queried: FxHashSet<_> = inputs
         .script_symbols
         .iter()
@@ -144,10 +146,8 @@ fn intern_default_provide_demand<'link>(
         if !queried.contains(base) {
             continue;
         }
-        let default = inputs
-            .dsos
-            .iter()
-            .chain(inputs.needed)
+        let default = providers
+            .clone()
             .find_map(|dso| {
                 let versioned = dso.definition(global.name)?;
                 Some(

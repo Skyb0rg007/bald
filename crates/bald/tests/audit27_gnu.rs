@@ -406,3 +406,54 @@ fn gnu_script_definition_answers_a_reference_pinned_to_the_default_version() {
         }
     }
 }
+
+/// A static script can contain native versioned definitions without any
+/// shared provider. Ordinary demanded defaults still activate; unrelated
+/// unused defaults must not introduce undefined expression operands.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn gnu_static_defaults_with_versioned_objects_need_no_shared_provider() {
+    let Some(case) = Case::new() else { return };
+    case.write(
+        "start.s",
+        ".text\n.globl _start\n_start: movabs $used_default,%rdi\nsub $17,%edi\nmov $60,%eax\nsyscall\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+    );
+    case.write(
+        "versioned.s",
+        ".text\n.globl versioned\nversioned: ret\n.symver versioned,versioned@V1\n\
+         .section .note.GNU-stack,\"\",@progbits\n",
+    );
+    case.write("defaults.ld", "PROVIDE(used_default = 17);\nPROVIDE(unused_default = missing_operand);\n");
+    case.gcc(&["-c", "start.s", "versioned.s"]);
+    let input = ok(Command::new("readelf").args(["-sW", "versioned.o"]).current_dir(&case.dir), "versioned input");
+    assert!(String::from_utf8_lossy(&input.stdout).contains("versioned@V1"));
+    let args = ["-nostdlib", "-static", "-no-pie", "start.o", "versioned.o", "defaults.ld"];
+    for linker in ["ref", "bald"] {
+        assert_eq!(case.run(linker, &args).as_deref(), Ok(""));
+        let image = format!("{linker}.out");
+        let symbols =
+            ok(Command::new("readelf").args(["-sW", &image]).current_dir(&case.dir), "static default symbols");
+        let symbols = String::from_utf8_lossy(&symbols.stdout);
+        assert!(
+            symbols.lines().any(|line| {
+                let fields: Vec<_> = line.split_whitespace().collect();
+                fields.get(6) == Some(&"ABS")
+                    && fields.get(7) == Some(&"used_default")
+                    && u64::from_str_radix(fields[1], 16) == Ok(17)
+            }),
+            "{symbols}"
+        );
+        assert!(!symbols.contains("unused_default") && !symbols.contains("missing_operand"), "{symbols}");
+        assert!(symbols.lines().any(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            fields.len() >= 8 && fields[6] != "UND" && fields[7].split('@').next() == Some("versioned")
+        }), "versioned input was not retained: {symbols}");
+        let headers =
+            ok(Command::new("readelf").args(["-lW", &image]).current_dir(&case.dir), "static default headers");
+        assert!(!String::from_utf8_lossy(&headers.stdout).contains("INTERP"));
+        let dynamic =
+            ok(Command::new("readelf").args(["-dW", &image]).current_dir(&case.dir), "static default dependencies");
+        assert!(!String::from_utf8_lossy(&dynamic.stdout).contains("NEEDED"));
+    }
+}
