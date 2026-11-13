@@ -102,13 +102,8 @@ impl Mingw {
                 break;
             } else if let Some(dll) = line.trim().strip_prefix("DLL Name: ").filter(|_| inside) {
                 tables.push((dll.to_owned(), Vec::new()));
-            } else if inside
-                && line.starts_with('\t')
-                && let Some((_, entry)) = line[1..].split_once('\t')
-                && let Some((hint, name)) = entry.trim().split_once(char::is_whitespace)
-                && let Ok(hint) = hint.parse()
-            {
-                tables.last_mut().unwrap().1.push((hint, name.trim().to_owned()));
+            } else if inside && let Some(entry) = import_entry(line) {
+                tables.last_mut().unwrap().1.push(entry);
             }
         }
         // Lookup-table order within a DLL is the linker's own.
@@ -117,6 +112,27 @@ impl Mingw {
         }
         tables
     }
+}
+
+/// Binutils2.44 adds an ordinal column and uses spaces inside each member row.
+fn import_entry(line: &str) -> Option<(u32, String)> {
+    if !line.starts_with('\t') {
+        return None;
+    }
+    let words = line.split_whitespace().collect::<Vec<_>>();
+    u64::from_str_radix(words.first()?, 16).ok()?;
+    if words.get(1) == Some(&"<none>") {
+        Some((u32::from_str_radix(words.get(2)?, 16).ok()?, words.get(3..)?.join(" ")))
+    } else {
+        Some((words.get(1)?.parse().ok()?, words.get(2..)?.join(" ")))
+    }
+}
+
+#[test]
+fn import_member_rows_accept_both_binutils_layouts() {
+    assert_eq!(import_entry("\t1000\t3 add"), Some((3, "add".into())));
+    assert_eq!(import_entry("\t1000  <none>  000a  add"), Some((10, "add".into())));
+    assert!(import_entry("\tvma: Ordinal Hint Member-Name").is_none());
 }
 
 fn output(command: &mut Command) -> String {
@@ -394,13 +410,23 @@ fn library_search_prefers_import_libraries_then_dlls() {
         ("prefix", &["--dll-search-prefix=cyg"], "cygfoo.dll"),
         ("plain", &[], "foo.dll"),
     ];
+    // CRT import tables need not precede the requested library's table.
+    // Identify its unique provider by the actual demanded symbol instead.
+    let providers = |image: &Path| {
+        mingw
+            .imports(image)
+            .into_iter()
+            .filter(|(_, entries)| entries.iter().any(|(_, name)| name == "add"))
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>()
+    };
     for (dir, extra, expected) in cases {
         let search = format!("-L{}", t.path(dir).display());
         let mut args = vec![main.as_os_str(), std::ffi::OsStr::new(&search)];
         args.extend(os(extra));
         args.push("-lfoo".as_ref());
         let (image, ..) = mingw.link_both(&t, &args);
-        assert_eq!(mingw.imports(&image).last().unwrap().0, expected, "{dir} {extra:?}");
+        assert_eq!(providers(&image), vec![expected.to_owned()], "{dir} {extra:?}");
     }
     // -Bstatic searches libfoo.a only.
     let search = format!("-L{}", t.path("plain").display());
@@ -422,7 +448,7 @@ fn library_search_prefers_import_libraries_then_dlls() {
         let warning = format!("skipping incompatible {}/libfoo.dll", dir.display());
         assert!(gnu.contains(&warning), "{gnu}");
         assert!(bald.contains(&warning), "{bald}");
-        assert_eq!(mingw.imports(&image).last().unwrap().0, "foo.dll");
+        assert_eq!(providers(&image), vec!["foo.dll".to_owned()]);
     }
 }
 

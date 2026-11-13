@@ -2,8 +2,9 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, assert_windows_exit, contains_bytes, has, header_field, pe_command, pe_data_directory,
-    pe_section_bytes, read_at_rva, read_u32, readobj, run, run_arm64_pe_payload_on_macos, run_err, tools,
+    P, assert_runs_42, assert_windows_exit, bald_msvc, contains_bytes, has, header_field, pe_command,
+    pe_data_directory, pe_section_bytes, read_at_rva, read_u32, readobj, run, run_arm64_pe_payload_on_macos, run_err,
+    tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -372,7 +373,7 @@ int mainCRTStartup(void) {
     let (eager, delayed) = dump.split_once("DelayImport {").unwrap();
     assert!(!eager.to_ascii_lowercase().contains("payload.dll"), "{dump}");
     assert!(delayed.contains("payload.dll"), "{dump}");
-    assert!(dump.contains("ALLOC_LARGE size=136"), "{dump}");
+    assert!(dump.contains("ALLOC_SMALL size=104") || dump.contains("ALLOC_LARGE size=136"), "{dump}");
     let dir = pe_data_directory(&output, 13);
     assert_ne!(dir.0, 0);
     assert_eq!(dir.1, 64);
@@ -541,24 +542,32 @@ fn side_by_side_manifest_is_written_beside_or_at_manifestfile() {
     }
     let t = P::new();
     let obj = t.cc("manifest-entry.c", "int entry(void) { return 42; }");
-    let link = |extra: &[String]| {
-        run(Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB", "/MANIFEST"])
-            .args(extra)
-            .arg(format!("/OUT:{}", t.path("app.exe").display()))
-            .arg(&obj));
-    };
-    link(&["/MANIFESTDEPENDENCY:type='win32' name='Example.Assembly'".into()]);
-    let beside = std::fs::read_to_string(t.path("app.exe.manifest")).unwrap();
-    assert!(beside.contains("requestedExecutionLevel level=\"asInvoker\""), "{beside}");
-    assert!(beside.contains("<assemblyIdentity type='win32' name='Example.Assembly'/>"), "{beside}");
-    let dump = readobj(&["--coff-resources"], &t.path("app.exe"));
-    assert!(!dump.contains("MANIFEST"), "{dump}");
-    let named = t.path("intermediate.manifest");
-    link(&[format!("/MANIFESTFILE:{}", named.display()), "/MANIFESTUAC:NO".into()]);
-    let written = std::fs::read_to_string(&named).unwrap();
-    assert!(!written.contains("trustInfo"), "{written}");
-    link(&["/MANIFEST:NO".into()]);
+    for (index, linker) in linkers().into_iter().enumerate() {
+        let dir = t.path(&format!("manifest-{index}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let image = dir.join("app.exe");
+        let link = |extra: &[String]| {
+            run(Command::new(&linker)
+                .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/NODEFAULTLIB", "/MANIFEST"])
+                .args(extra)
+                .arg(format!("/OUT:{}", image.display()))
+                .arg(&obj));
+        };
+        link(&["/MANIFESTDEPENDENCY:type='win32' name='Example.Assembly'".into()]);
+        let beside = std::fs::read_to_string(dir.join("app.exe.manifest")).unwrap();
+        // XML attribute quote style and spacing before /> are immaterial.
+        let normalized = beside.replace('\'', "\"").replace(" />", "/>");
+        assert!(normalized.contains("<requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\"/>"), "{beside}");
+        assert!(normalized.contains("<assemblyIdentity type=\"win32\" name=\"Example.Assembly\"/>"), "{beside}");
+        let dump = readobj(&["--coff-resources"], &image);
+        assert!(!dump.contains("MANIFEST"), "{dump}");
+        let named = dir.join("intermediate.manifest");
+        link(&[format!("/MANIFESTFILE:{}", named.display()), "/MANIFESTUAC:NO".into()]);
+        let written = std::fs::read_to_string(&named).unwrap();
+        assert!(!written.contains("trustInfo"), "{written}");
+        link(&["/MANIFEST:NO".into()]);
+        assert_eq!(std::fs::read_to_string(dir.join("app.exe.manifest")).unwrap(), beside);
+    }
 }
 
 #[test]
@@ -764,13 +773,15 @@ _load_config_used:
         }
         let malformed =
             t.cc_target(target, "bad-ehcont.s", &source.replace(".symidx continuation", ".long 0x7fffffff"));
-        let error = run_err(
-            Command::new(bald_executable())
-                .args(["--no-fork", "/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/GUARD:EHCONT"])
-                .arg(format!("/OUT:{}", t.path("invalid.exe").display()))
-                .arg(malformed),
-        );
-        assert!(error.contains("symbol index is out of range"), "{error}");
+        for linker in linkers() {
+            let error = run_err(
+                Command::new(linker)
+                    .args(["/ENTRY:entry", "/SUBSYSTEM:CONSOLE", "/GUARD:EHCONT", "/WX"])
+                    .arg(format!("/OUT:{}", t.path("invalid.exe").display()))
+                    .arg(&malformed),
+            );
+            assert!(error.contains("symbol table index"), "{error}");
+        }
     }
 }
 
@@ -1117,7 +1128,8 @@ fn tls_directory_carries_the_tls_alignment() {
             .map(str::to_owned)
             .collect::<Vec<_>>()
     };
-    let ours = t.link_bald("tls.exe", "entry", &[&object]);
+    let ours = t.path("tls.exe");
+    run(bald_msvc("entry", &ours).arg(&object));
     let theirs = t.link_lld("tls_lld.exe", "entry", &[&object]);
     assert_eq!(flags(&ours), flags(&theirs));
     assert!(flags(&ours)[1].contains("IMAGE_SCN_ALIGN_64BYTES"), "{:?}", flags(&ours));

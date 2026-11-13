@@ -389,6 +389,7 @@ fn mingw_gcc_dll_links_like_gnu_ld() {
             .skip_while(|l| !l.contains("[Ordinal/Name Pointer] Table"))
             .skip(1)
             .take_while(|l| !l.trim().is_empty())
+            .filter(|line| line.trim_start().starts_with('['))
             .map(|l| l.split_whitespace().last().unwrap().to_string())
             .collect()
     };
@@ -483,6 +484,7 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
             .skip_while(|l| !l.contains("[Ordinal/Name Pointer] Table"))
             .skip(1)
             .take_while(|l| !l.trim().is_empty())
+            .filter(|line| line.trim_start().starts_with('['))
             .map(|l| l.split_whitespace().last().unwrap().to_string())
             .collect()
     };
@@ -507,17 +509,48 @@ fn mingw_i386_dll_exports_c_names_and_takes_stdcall_options() {
         .collect();
     defined.sort_unstable();
     assert_eq!(defined, ["@fm@8", "_add", "_fm", "_mul", "_mul@8"]);
+    let check_runtime = |image: &str| {
+        let out = pe_command(&t.path(image))
+            .expect("PE runner")
+            .env("WINEPREFIX", t.path("wineprefix"))
+            .current_dir(t.dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "5 20 8 7\r\n");
+    };
+    // The alias library preserves the decorated calling-convention names.
+    gcc_link_with_bald(gcc, t.dir.path(), &["un.o", "libalias.a", "-o", "alias-user.exe"]);
+    check_runtime("alias-user.exe");
     let out = Command::new("i686-w64-mingw32-objdump").arg("-p").arg(t.path("plain.dll")).output().unwrap();
     assert!(String::from_utf8_lossy(&out.stdout).contains("ImageBase\t\t6"), "an auto image base");
     assert_eq!(dll(&["-Wl,--kill-at", "-Wl,--out-implib,libnd.dll.a"], "nd.dll"), ["add", "counter", "fm", "mul"]);
-    gcc_link_with_bald(gcc, t.dir.path(), &["un.o", "-L.", "-lnd", "-o", "un.exe"]);
-    let out = pe_command(&t.path("un.exe"))
-        .expect("PE runner")
-        .env("WINEPREFIX", t.path("wineprefix"))
-        .current_dir(t.dir.path())
-        .output()
-        .unwrap();
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "5 20 8 7\r\n");
+    // --kill-at also gives the import library plain C names. GNU's own
+    // library cannot satisfy the original decorated fastcall reference.
+    let args = ["un.o", "libnd.dll.a", "-o", "wrong-names.exe"];
+    let ours = gcc_bald_command(gcc, t.dir.path(), &args).output().unwrap();
+    let reference = Command::new(gcc).current_dir(t.dir.path()).arg("-fuse-ld=bfd").args(args).output().unwrap();
+    for error in [ours, reference] {
+        assert!(!error.status.success());
+        assert!(String::from_utf8_lossy(&error.stderr).contains("@fm@8"), "{error:?}");
+    }
+    // Give the killed names explicitly while retaining stdcall/fastcall ABI.
+    let consumer = std::fs::read_to_string(t.path("un.c"))
+        .unwrap()
+        .replace("mul(int, int);", "mul(int, int) __asm__(\"_mul\");")
+        .replace("fm(int, int);", "fm(int, int) __asm__(\"_fm\");");
+    std::fs::write(t.path("un-killed.c"), consumer).unwrap();
+    run(Command::new(gcc).current_dir(t.dir.path()).args(["-O1", "-c", "un-killed.c"]));
+    gcc_link_with_bald(gcc, t.dir.path(), &["un-killed.o", "libnd.dll.a", "-o", "un.exe"]);
+    check_runtime("un.exe");
+    run(Command::new(gcc).current_dir(t.dir.path()).args([
+        "-fuse-ld=bfd",
+        "un-killed.o",
+        "libnd.dll.a",
+        "-o",
+        "reference.exe",
+    ]));
+    check_runtime("reference.exe");
 }
 
 /// The `.debug_*` section names and COFF symbol count of `image`.
@@ -1010,7 +1043,7 @@ fn mingw_library_search_skips_other_machines() {
         assert!(stderr.contains("skipping incompatible"), "{arch}: {stderr}");
         let code = pe_command(&t.path(&exe))
             .expect("PE runner")
-            .env("WINEPREFIX", t.path("wineprefix"))
+            .env("WINEPREFIX", t.path(&format!("wineprefix-{arch}")))
             .current_dir(t.dir.path())
             .status()
             .unwrap()
@@ -1023,7 +1056,7 @@ fn mingw_library_search_skips_other_machines() {
     run(Command::new(bald_executable()).current_dir(t.dir.path()).args(["-o", "crt.exe", "libcrt.a"]));
     let code = pe_command(&t.path("crt.exe"))
         .expect("PE runner")
-        .env("WINEPREFIX", t.path("wineprefix"))
+        .env("WINEPREFIX", t.path("wineprefix-i686"))
         .status()
         .unwrap()
         .code();
