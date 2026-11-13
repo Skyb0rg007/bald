@@ -87,17 +87,27 @@ class Protected(Audit):
             if not reference:
                 self.assertNotRegex(self.checked(['readelf', '-rW', image]).decode(), r'\bpf\b')
 
-    def test_x86_got_and_absolute_words_keep_symbolic_binding(self):
+    def test_x86_got_binds_locally_while_absolute_word_stays_symbolic(self):
         obj = self.obj('got', '.text\n.globl pf,getpf\n.protected pf\n.type pf,@function\n'
                        'pf: ret\n.type getpf,@function\ngetpf: mov pf@GOTPCREL(%rip),%rax; ret\n'
-                       '.data\n.quad pf\n')
+                       '.data\n.globl absolute_word\nabsolute_word: .quad pf\n')
         for reference in (True, False):
             result, image = self.link('bald', [obj], ['-shared', '--no-relax'], reference=reference)
             self.assertEqual(result.returncode, 0, result.stderr)
+            elf = Elf(image)
+            symbols = elf.symbols()
+            getpf = symbols['getpf'][0]
+            code = elf.bytes_at(getpf, 8)
+            self.assertEqual(code[:3], b'\x48\x8b\x05')
+            displacement, = struct.unpack('<i', code[3:7])
+            got = getpf + 7 + displacement
             report = self.checked(['readelf', '-rW', image]).decode()
-            self.assertRegex(report, r'R_X86_64_64\s+\w+\s+pf\b')
-            if not reference:
-                self.assertRegex(report, r'R_X86_64_GLOB_DAT\s+\w+\s+pf\b')
+            records = {int(line.split()[0], 16): line for line in report.splitlines()
+                       if re.match(r'^\s*[0-9a-f]{16}\s', line)}
+            # GNU binds its own protected function's GOT locally, while an
+            # absolute pointer remains symbolic for canonical address binding.
+            self.assertRegex(records[got], r'R_X86_64_RELATIVE\s+' + f'{symbols["pf"][0]:x}' + r'\s*$')
+            self.assertRegex(records[symbols['absolute_word'][0]], r'R_X86_64_64\s+\w+\s+pf\b')
 
 
 if __name__ == '__main__':
