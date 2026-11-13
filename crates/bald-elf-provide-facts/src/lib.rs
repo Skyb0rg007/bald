@@ -421,32 +421,36 @@ pub fn adjusted(
     {
         let elf = wrap_args.get_or_insert_with(|| args.elf.clone());
         if let Some(script) = &mut elf.script.script_sections {
-            let effective: FxHashSet<_> = script.effective_assignments().filter(|a| a.provide).map(|a| a.id).collect();
-            std::sync::Arc::make_mut(script).edit_commands(|commands| {
-                let activate = |a: &mut bald_script_expr::Assign| {
-                    if (!a.overlay_boundary || effective.contains(&a.id))
-                        && bald_script_early::input_provided(early_defined, a.id)
-                    {
-                        a.provide = false;
-                    }
-                };
-                for command in commands {
-                    match command {
-                        bald_script_sections::Command::Assign(a) => activate(a),
-                        bald_script_sections::Command::Output(output) => {
-                            for item in &mut output.body {
-                                if let bald_script_sections::SecCommand::Assign(a) = item {
-                                    activate(a);
-                                }
-                            }
-                        }
-                        bald_script_sections::Command::Discard(_) | bald_script_sections::Command::Assert(..) => {}
-                    }
-                }
-            });
+            activate_provides(std::sync::Arc::make_mut(script), early_defined);
         }
     }
     wrap_args
+}
+
+fn activate_provides(script: &mut bald_script_sections::Sections, early_defined: Option<&Vec<Defined>>) {
+    let effective: FxHashSet<_> = script.effective_assignments().filter(|a| a.provide).map(|a| a.id).collect();
+    script.edit_commands(|commands| {
+        let activate = |a: &mut bald_script_expr::Assign| {
+            // An input reference cannot revive a PROVIDE suppressed by an
+            // earlier script definition of the same name.
+            if effective.contains(&a.id) && bald_script_early::input_provided(early_defined, a.id) {
+                a.provide = false;
+            }
+        };
+        for command in commands {
+            match command {
+                bald_script_sections::Command::Assign(a) => activate(a),
+                bald_script_sections::Command::Output(output) => {
+                    for item in &mut output.body {
+                        if let bald_script_sections::SecCommand::Assign(a) = item {
+                            activate(a);
+                        }
+                    }
+                }
+                bald_script_sections::Command::Discard(_) | bald_script_sections::Command::Assert(..) => {}
+            }
+        }
+    });
 }
 
 // Input expansion and wrapping have settled. Plain command definitions can
@@ -523,4 +527,54 @@ pub fn positions(
         positional::remap_readiness(facts, ranks, eager);
     }
     bald_resolve_load_order::positions(ranks, file_indices, dso_indices);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::activate_provides;
+    use bald_script_early::{Defined, FactKind};
+    use bald_script_expr::{Assign, AssignId, Expr};
+    use bald_script_sections::{Command, Sections};
+
+    #[test]
+    fn input_activation_preserves_document_order_and_overlay_selection() {
+        for (provides, overlays, expected) in [
+            ([false, true], [false, false], [false, true]),
+            ([true, false], [false, false], [false, false]),
+            ([true, true], [false, false], [false, true]),
+            ([true, true], [true, true], [true, false]),
+            ([false, true], [false, true], [false, true]),
+            ([true, false], [true, false], [true, false]),
+        ] {
+            for hidden in [false, true] {
+                let commands = (0..2)
+                    .map(|index| {
+                        Command::Assign(Assign {
+                            wrapped_name: None,
+                            id: AssignId::from_u32(index as u32),
+                            name: "__load_start_shared".into(),
+                            expr: Expr::Num(1 + index as u64),
+                            provide: provides[index],
+                            overlay_boundary: overlays[index],
+                            hidden,
+                        })
+                    })
+                    .collect();
+                let mut script = Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
+                let facts = (0..2)
+                    .map(|index| Defined {
+                        kind: FactKind::Provide,
+                        boundary: 0,
+                        assignment: Some(AssignId::from_u32(index)),
+                        name: b"__load_start_shared".to_vec(),
+                        value: true,
+                    })
+                    .collect();
+                activate_provides(&mut script, Some(&facts));
+                let actual: Vec<_> = script.symbol_assignments().map(|a| a.provide).collect();
+                assert_eq!(actual, expected, "provides={provides:?} overlays={overlays:?} hidden={hidden}");
+                assert!(script.symbol_assignments().all(|a| a.hidden == hidden));
+            }
+        }
+    }
 }
