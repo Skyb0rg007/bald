@@ -89,6 +89,55 @@ class Audit(AuditBase):
                             observed.append(struct.unpack_from(image.endian+'I',image.data,48)[0])
                         self.assertEqual(observed,[abi,abi])
 
+    def test_f184_ppc64_abi_flags_match_lld(self):
+        for triple,emulation,fmt in [
+                ('powerpc64le-linux-gnu','elf64lppc','elf64-powerpcle'),
+                ('powerpc64-linux-gnu','elf64ppc','elf64-powerpc')]:
+            script = self.root/'lld-abi.ld'
+            script.write_text(f'OUTPUT_FORMAT({fmt})\n')
+            for abi in (0,1,2):
+                obj = self.source('lld-abi.s',f'.abiversion {abi}\n.text\n.globl _start\n_start: nop\n',
+                                  ['-target',triple])
+                archive = self.root/'lld-abi.a'
+                archive.unlink(missing_ok=True)
+                self.run_tool(['llvm-ar','rcs',archive,obj])
+                for inputs in ([obj],[archive]):
+                    for driver in ['lld','bald-lld']:
+                        with self.subTest(target=triple,abi=abi,archive=inputs==[archive],driver=driver):
+                            output,result = self.link(driver,inputs,
+                                                      ['-m',emulation,'-u','_start','-T',script],ok=False)
+                            if abi == 1:
+                                self.assertNotEqual(result.returncode,0,result.stderr)
+                                self.assertRegex(result.stderr,r'ABI version 1|ELFv1')
+                            else:
+                                self.assertEqual(result.returncode,0,result.stderr)
+                                image = Elf(output)
+                                self.assertEqual(struct.unpack_from(image.endian+'I',image.data,48)[0],2)
+
+    def test_f184_ppc64_shared_library_abi_flags(self):
+        reference = shutil.which('powerpc64le-linux-gnu-ld')
+        if reference is None:
+            self.skipTest('GNU PowerPC64 cross linker is required for DSO fixtures')
+        for triple,emulation in [('powerpc64le-linux-gnu','elf64lppc'),
+                                 ('powerpc64-linux-gnu','elf64ppc')]:
+            for abi in (0,1,2):
+                obj = self.source('library-abi.s',
+                                  f'.abiversion {abi}\n.text\n.globl answer\nanswer: nop\n',
+                                  ['-target',triple])
+                dso = self.root/'library-abi.so'
+                self.run_tool([reference,'-m',emulation,'-shared',obj,'-o',dso])
+                for driver in ['gnu-cross','lld','bald-gnu','bald-lld']:
+                    with self.subTest(target=triple,abi=abi,driver=driver):
+                        flags = ['-m',emulation,'-shared','--no-as-needed']
+                        if driver == 'gnu-cross':
+                            output = self.root/'gnu-library-abi.so'
+                            self.run_tool([reference,*flags,dso,'-o',output])
+                        else:
+                            output,_ = self.link(driver,[dso],flags)
+                        image = Elf(output)
+                        observed = struct.unpack_from(image.endian+'I',image.data,48)[0]
+                        self.assertEqual(observed,2 if driver in ('lld','bald-lld') else abi)
+
     def test_f184_input_free_formats_match_lld(self):
         archive = self.root/'format-empty.a'
         self.run_tool(['llvm-ar','crs',archive])

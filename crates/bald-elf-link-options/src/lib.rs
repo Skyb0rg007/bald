@@ -87,8 +87,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
     if args.elf.linking.ld_lld && !merge_strings_checked {
         validate_merge_strings(files)?;
     }
-    // LLD permits an explicit symbol prefix over object profiles, but the two
-    // explicit ordering-file options are mutually exclusive.
+    // Explicit symbol order overrides profiles, but the two ordering files are mutually exclusive in LLD.
     let symbol_order = &args.elf.layout.symbol_order;
     if (args.elf.layout.symbol_order_file || !symbol_order.is_empty())
         && (args.elf.optimization.call_graph_order_file || !args.elf.optimization.call_graph_order.is_empty())
@@ -120,7 +119,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             .map(|f| (f.e_machine, f.e_flags))
             .chain(dsos.iter().map(|d| (d.e_machine, d.e_flags)))
             .find_map(|(machine, flags)| (machine == bald_elf_types::EM_PPC64 && flags & 3 != 0).then_some(flags & 3));
-        if abi == Some(2) || (abi.is_none() && args.elf.linking.ld_lld) { Arch::Ppc64Be } else { arch }
+        if abi == Some(2) || args.elf.linking.ld_lld { Arch::Ppc64Be } else { arch }
     } else {
         arch
     };
@@ -397,12 +396,13 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
             bald_elf_loongarch::merge_eflags(object_flags.chain(dso_flags)).map_err(anyhow::Error::msg)?
         }
     } else if arch.is_ppc64() {
+        let abi_dsos = if args.elf.linking.ld_lld { &[][..] } else { dsos }; // LLD ignores DSO ABI flags.
         flags::ppc64(
             files
                 .iter()
                 .filter(|f| f.e_machine == arch.e_machine())
                 .map(|f| (f.name, f.e_flags))
-                .chain(dsos.iter().map(|d| (&*d.name, d.e_flags))),
+                .chain(abi_dsos.iter().map(|d| (&*d.name, d.e_flags))),
             if arch == Arch::Ppc64V1 { 1 } else { 2 },
             args.elf.linking.ld_lld,
         )?
