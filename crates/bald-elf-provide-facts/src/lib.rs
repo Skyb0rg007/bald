@@ -604,6 +604,35 @@ mod tests {
     use bald_script_expr::{Assign, AssignId, Expr};
     use bald_script_sections::{Command, Sections};
 
+    fn script(name: &str, ids: [u32; 2], provides: [bool; 2], overlays: [bool; 2], hidden: bool) -> Sections {
+        let commands = (0..2)
+            .map(|i| {
+                Command::Assign(Assign {
+                    wrapped_name: None,
+                    id: AssignId::from_u32(ids[i]),
+                    name: name.into(),
+                    expr: Expr::Num(1 + i as u64),
+                    provide: provides[i],
+                    overlay_boundary: overlays[i],
+                    hidden,
+                })
+            })
+            .collect();
+        Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![])
+    }
+
+    fn provide_facts(name: &[u8]) -> Vec<Defined> {
+        (0..2)
+            .map(|identity| Defined {
+                kind: FactKind::Provide,
+                boundary: 0,
+                assignment: Some(AssignId::from_u32(identity)),
+                name: name.to_vec(),
+                value: true,
+            })
+            .collect()
+    }
+
     #[test]
     fn input_activation_preserves_document_order_and_overlay_selection() {
         for (provides, overlays, expected) in [
@@ -615,29 +644,8 @@ mod tests {
             ([true, false], [true, false], [true, false]),
         ] {
             for hidden in [false, true] {
-                let commands = (0..2)
-                    .map(|index| {
-                        Command::Assign(Assign {
-                            wrapped_name: None,
-                            id: AssignId::from_u32(index as u32),
-                            name: "__load_start_shared".into(),
-                            expr: Expr::Num(1 + index as u64),
-                            provide: provides[index],
-                            overlay_boundary: overlays[index],
-                            hidden,
-                        })
-                    })
-                    .collect();
-                let mut script = Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
-                let facts = (0..2)
-                    .map(|index| Defined {
-                        kind: FactKind::Provide,
-                        boundary: 0,
-                        assignment: Some(AssignId::from_u32(index)),
-                        name: b"__load_start_shared".to_vec(),
-                        value: true,
-                    })
-                    .collect();
+                let mut script = script("__load_start_shared", [0, 1], provides, overlays, hidden);
+                let facts = provide_facts(b"__load_start_shared");
                 activate_provides(&mut script, Some(&facts));
                 let actual: Vec<_> = script.symbol_assignments().map(|a| a.provide).collect();
                 assert_eq!(actual, expected, "provides={provides:?} overlays={overlays:?} hidden={hidden}");
@@ -656,32 +664,11 @@ mod tests {
             ([0, 1], [false, true], Some([2, 2]), [false, true]),
         ] {
             for hidden in [false, true] {
-                let commands = (0..2)
-                    .map(|index| {
-                        Command::Assign(Assign {
-                            wrapped_name: None,
-                            id: AssignId::from_u32(identities[index]),
-                            name: "__stack_size".into(),
-                            expr: Expr::Num(1 + index as u64),
-                            provide: provides[index],
-                            overlay_boundary: false,
-                            hidden,
-                        })
-                    })
-                    .collect();
-                let mut script = Sections::from_parsed(commands, vec![], vec![], vec![], vec![], vec![]);
+                let mut script = script("__stack_size", identities, provides, [false; 2], hidden);
                 if let Some(positions) = positions {
                     script.cli_defined.set_positions(positions.to_vec());
                 }
-                let facts = (0..2)
-                    .map(|identity| Defined {
-                        kind: FactKind::Provide,
-                        boundary: 0,
-                        assignment: Some(AssignId::from_u32(identity)),
-                        name: b"__stack_size".to_vec(),
-                        value: true,
-                    })
-                    .collect();
+                let facts = provide_facts(b"__stack_size");
                 activate_provides(&mut script, Some(&facts));
                 assert_eq!(
                     script.symbol_assignments().map(|a| a.provide).collect::<Vec<_>>(),
