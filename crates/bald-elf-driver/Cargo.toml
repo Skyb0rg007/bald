@@ -32,6 +32,7 @@ bald-fast-relink-cache = { path = "../bald-fast-relink-cache" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-ppc64-save-restore = { path = "../bald-ppc64-save-restore" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
+bald-output-retain = { path = "../bald-output-retain" }
 bald-input-load = { path = "../bald-input-load" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }

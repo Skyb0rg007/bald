@@ -262,12 +262,34 @@ class Contracts(unittest.TestCase):
                         self.assertIsNotNone(value, rows)
                         self.assertEqual(int(value[1], 16) != 0, address or (not lld and not pie),
                                          (arch, address, pie, lld, rows))
+                        if address:
+                            words = re.search(r'0x[0-9a-f]+\s+([0-9a-f]{8})\s+([0-9a-f]{8})',
+                                              self.read('image', '-x', '.rodata'))
+                            self.assertIsNotNone(words)
+                            self.assertEqual(int.from_bytes(bytes.fromhex(words[1] + words[2]), 'little'),
+                                             int(value[1], 16))
+                            self.assertNotIn('TEXTREL', self.read('image', '-dW'))
                         reference_linker = REFERENCE if lld else shutil.which(f'{arch}-linux-gnu-ld')
                         if reference_linker:
+                            policy = 'text'
+                            if not lld and arch == 'loongarch64' and address:
+                                # GNU 2.44 publishes the canonical PLT address
+                                # but still relocates the read-only word. Check
+                                # its strict-text refusal and compare publication
+                                # under notext; LLD and bald resolve the word.
+                                refused = self.link(reference_linker, 'reference', '-no-pie',
+                                                    '-z', 'text', consumer, 'provider.so', success=False)
+                                self.assertNotEqual(refused.returncode, 0)
+                                self.assertIn('read-only segment has dynamic relocations', refused.stderr)
+                                policy = 'notext'
                             self.link(reference_linker, 'reference', '-pie' if pie else '-no-pie',
-                                      '-z', 'text', consumer, 'provider.so')
+                                      '-z', policy, consumer, 'provider.so')
+                            if policy == 'notext':
+                                self.assertIn('TEXTREL', self.read('reference', '-dW'))
+                                self.assertRegex(self.read('reference', '-rW'), r'R_LARCH_64\s+\S+\s+foo\s+\+')
                             ref = re.search(r'([0-9a-f]+)\s+\d+\s+FUNC\s+GLOBAL\s+DEFAULT\s+UND\s+foo',
                                             self.read('reference', '--dyn-syms', '-W'))
+                            self.assertIsNotNone(ref)
                             self.assertEqual(int(value[1], 16) != 0, int(ref[1], 16) != 0)
 
 

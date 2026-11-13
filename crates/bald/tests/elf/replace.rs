@@ -984,7 +984,7 @@ fn a_member_still_demanded_stays_selected() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn refused_restored_output_rebuilds_on_a_fresh_inode_and_rearms() {
+fn refused_restored_output_is_written_over_and_rearms() {
     use std::os::unix::fs::MetadataExt as _;
 
     if !elf_x86_64_host() {
@@ -1020,11 +1020,54 @@ fn refused_restored_output_rebuilds_on_a_fresh_inode_and_rearms() {
         let (image, log) = link(&t, &inputs, false);
         assert_runs_like_fresh(&t, &inputs, &log, "full");
         assert!(log.contains("no longer demands its selected archive member"), "{log}");
-        assert_eq!(std::fs::metadata(&image).unwrap().ino() != previous, unlink);
+        assert_eq!(std::fs::metadata(&image).unwrap().ino(), previous);
         std::fs::remove_file(&image).unwrap();
         let (_, log) = link(&t, &inputs, false);
         assert_runs_like_fresh(&t, &inputs, &log, "null");
     }
+}
+
+/// A link no relink serves (here, of another command line) writes over the
+/// copy kept of the output rustc deleted, whose pages are in memory, and
+/// keeps a copy of what it wrote.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_link_writes_over_the_kept_copy_of_a_deleted_output() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    std::fs::create_dir(t.path("rustcABC123")).unwrap();
+    let rustc_main = t.path("rustcABC123/symbols.o");
+    std::fs::rename(main, &rustc_main).unwrap();
+    t.obj("lib.c", "int value(int x) { return x + 2; } const char *greet(void) { return \"hi\"; }", FLAGS);
+    let inputs = [rustc_main, t.path("lib.o")];
+    let (image, log) = link(&t, &inputs, false);
+    assert_eq!(route(&log), "full");
+    let expected = stdout(&image, &[]);
+    let kept = std::fs::metadata(t.path("cache.output")).unwrap().ino();
+    let bound = || {
+        std::fs::remove_file(t.path("out")).unwrap();
+        let mut command = driver(&t, "cc");
+        command
+            .args(LINK)
+            .arg("-Wl,-z,now")
+            .arg("-o")
+            .arg(t.path("out"))
+            .args(&inputs)
+            .env("BALD_CACHE", t.path("cache"));
+        let out = command.output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&bound()), "full");
+    assert_eq!(std::fs::metadata(&image).unwrap().ino(), kept);
+    assert_eq!(stdout(&image, &[]), expected);
+    assert_eq!(route(&bound()), "null");
+    assert_eq!(stdout(&image, &[]), expected);
 }
 
 /// An edit to code using thread-local variables, in each access model: the
