@@ -3,6 +3,7 @@
 
 Usage: python scripts/test-correctness-elf-families.py BALD [unittest options]
 """
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -108,7 +109,19 @@ class Families(unittest.TestCase):
                     self.assertEqual(*result)
 
     def test_f224_builtin_address_values_and_dynamic_symbol_bases(self):
-        import ctypes
+        loader_probe = '''
+import ctypes, json, sys
+try:
+    library = ctypes.CDLL(sys.argv[1])
+except OSError as error:
+    result = {'error': str(error)}
+else:
+    probe = library.f224_probe
+    probe.restype = ctypes.c_size_t
+    bias = ctypes.cast(probe, ctypes.c_void_p).value - int(sys.argv[2])
+    result = {'value': probe(), 'bias': bias}
+print(json.dumps(result))
+'''
         obj = self.source('builtin.c', 'typedef __UINTPTR_TYPE__ U; '
             'extern char f224_value; U f224_probe(void){return (U)&f224_value;}', ['-fPIC'])
         expressions = ['ORIGIN(RAM)', 'SEGMENT_START("text-segment", 0x70000)',
@@ -140,21 +153,22 @@ class Families(unittest.TestCase):
                         # retained output while validating the actual loader ABI.
                         loaded = self.root / f'loaded-{self.serial}.so'
                         loaded.write_bytes(path.read_bytes())
-                        try:
-                            library = ctypes.CDLL(str(loaded))
-                        except OSError as error:
+                        run = self.tool([sys.executable, '-c', loader_probe, loaded,
+                            elf.symbols()['f224_probe'][0]], success=False)
+                        self.assertEqual(run.returncode, 0,
+                            f'DSO probe exited {run.returncode}: {run.stderr}')
+                        result = json.loads(run.stdout)
+                        if 'error' in result:
                             # glibc declines a zero-valued, non-ABS definition.
                             # Match the reference loader outcome; other loaders
                             # may resolve it, so this is not a blanket skip.
                             self.assertEqual(symbol[0], 0)
                             self.assertNotEqual(section, 'ABS')
-                            self.assertIn('undefined symbol: f224_value', str(error))
+                            self.assertIn('undefined symbol: f224_value', result['error'])
                             outcome = 'unresolved-zero-relative'
                         else:
-                            probe = library.f224_probe
-                            probe.restype = ctypes.c_size_t
-                            bias = ctypes.cast(probe, ctypes.c_void_p).value - elf.symbols()['f224_probe'][0]
-                            self.assertEqual(probe(), symbol[0] + (0 if section == 'ABS' else bias))
+                            self.assertEqual(result['value'], symbol[0] +
+                                (0 if section == 'ABS' else result['bias']))
                             outcome = 'resolved'
                         if expected_runtime is None: expected_runtime = outcome
                         self.assertEqual(outcome, expected_runtime)
