@@ -272,6 +272,8 @@ where
     // only advances the script walk and group passes, so only its visit is
     // kept, and it is passed over in order before the next popped reference.
     let mut passed = BTreeSet::new();
+    // The last input at each group rank, for members a later visit loads.
+    let mut last_at: Option<FxHashMap<u32, usize>> = None;
     for (position, entry) in queue.iter().enumerate().skip(*head) {
         let from = causes.get(position).and_then(|cause| chosen.map_walk.script_source(lazy, cause.0)).unwrap_or_else(
             || match (causes.get(position), chosen.visits()) {
@@ -345,10 +347,10 @@ where
             visits[extracted] = visit;
         }
         if visit > order.read(extracted) {
-            let at = (0..order.inputs())
-                .rev()
-                .find(|&input| order.read(input).group_pass().0 == visit.group_pass().0)
-                .unwrap_or(extracted);
+            let last = last_at.get_or_insert_with(|| {
+                (0..order.inputs()).map(|input| (order.read(input).group_pass().0, input)).collect()
+            });
+            let at = last.get(&visit.group_pass().0).copied().unwrap_or(extracted);
             chosen.load_at.push((extracted, at));
         }
         if let Some((symbols, metadata, entries)) = members(extracted) {
