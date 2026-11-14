@@ -3182,6 +3182,7 @@ dependencies = [
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
  "bald-elf-replace-state",
+ "bald-elf-replace-zeroed",
  "bald-elf-types",
  "bald-fast-relink-plan",
  "bald-input-cache-fingerprint",
@@ -3314,6 +3315,7 @@ dependencies = [
  "bald-elf-replace-spaced",
  "bald-elf-replace-state",
  "bald-elf-replace-symtab",
+ "bald-elf-replace-zeroed",
  "bald-elf-types",
  "bald-fast-relink-commit",
  "bald-fast-relink-plan",
@@ -3475,6 +3477,15 @@ dependencies = [
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
  "bald-elf-replace-state",
+]
+
+[[package]]
+name = "bald-elf-replace-zeroed"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "rustc-hash",
+ "tempfile",
 ]
 
 [[package]]
@@ -11453,6 +11464,7 @@ dependencies = [
  "bald-elf-replace-kept",
  "bald-elf-replace-reach",
  "bald-elf-replace-room",
+ "bald-elf-replace-zeroed",
  "bald-elf-types",
  "bald-input-types",
  "bald-layout-types",

@@ -1123,6 +1123,123 @@ fn each_function_of_a_whole_text_jumps_or_moves_by_itself() {
     }
 }
 
+/// An object compiled without a section for each variable has its
+/// zero-filled ones together in `.bss`. The link notes where that section
+/// is, so an edit that leaves it as it was leaves it there, and what names
+/// its variables alone. (The image shows only where each variable is:
+/// such a section moved on every edit, and every object naming a variable
+/// in it was laid out again, 415 MiB of them for a line of DuckDB.)
+#[test]
+fn a_zero_filled_section_of_several_variables_stays_where_it_was() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let together = ["-O0", "-fPIE", "-fasynchronous-unwind-tables", "-ffunction-sections"];
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nextern int first[3], second[5];\nstatic int *const at = second;\nint value(int);\n\
+         int main(int argc, char **argv) {\n  first[1] = argc; second[4] = 7;\n\
+           printf(\"%d %d\\n\", value(argc), at == second);\n  return 0;\n}\n",
+        FLAGS,
+    );
+    let lib = |add: i32| {
+        format!(
+            "int first[3];\nstatic int hidden[4];\nint second[5];\n\
+             int value(int x) {{ hidden[x & 3] += first[1]; return hidden[x & 3] + second[4] + {add}; }}\n"
+        )
+    };
+    t.obj("lib.c", &lib(0), &together);
+    let inputs = [main, t.path("lib.o")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for add in [100, 200] {
+        t.obj("lib.c", &lib(add), &together);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        assert!(!log.contains("1 objects changed, 1 added"), "{log}");
+    }
+}
+
+/// A jump table's words are measured from the table's base, which the
+/// compiler's code takes, and name places inside a function. Measured as an
+/// instruction's field is, from their own ends, one named the entry of the
+/// function eight bytes after its target: that function then left no jump,
+/// and whatever called it was laid out again (two of DuckDB's, whose callers
+/// were 388 MiB).
+#[test]
+fn a_jump_tables_word_does_not_name_the_function_after_its_target() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint pick(long);\nint after(void);\nint grown(void);\n\
+         int main(int argc, char **argv) {\n  printf(\"%d %d %d %d\\n\", pick(0), pick(1), after(), grown());\n  return 0;\n}\n",
+        FLAGS,
+    );
+    // The table's second word holds `.text + (.Lone + 4)`, less its own
+    // place: `after` is at `.Lone + 8`.
+    let lib = |nops: usize| {
+        format!(
+            ".text\n.globl pick\n.type pick,@function\npick:\n  lea .Ltable(%rip), %rax\n\
+               movslq (%rax,%rdi,4), %rcx\n  add %rax, %rcx\n  jmp *%rcx\n\
+             .Lzero:\n  mov $10, %eax\n  ret\n.Lone:\n  mov $20, %eax\n  ret\n  nop\n  nop\n.size pick, .-pick\n\
+             .globl after\n.type after,@function\nafter:\n  mov $30, %eax\n  ret\n.size after, .-after\n\
+             .globl grown\n.type grown,@function\ngrown:\n  .rept {nops}\n  nop\n  .endr\n  mov $40, %eax\n  ret\n.size grown, .-grown\n\
+             .section .rodata\n.p2align 2\n.Ltable:\n  .long .Lzero - .Ltable\n  .long .Lone - .Ltable\n\
+             .ident \"GCC: (a compiler wrote this)\"\n.section .note.GNU-stack,\"\",@progbits\n"
+        )
+    };
+    t.obj("lib.s", &lib(0), &[]);
+    let inputs = [main, t.path("lib.o")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for nops in [600, 1200] {
+        t.obj("lib.s", &lib(nops), &[]);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        assert!(!log.contains("1 objects changed, 1 added"), "{log}");
+    }
+}
+
+/// A word of data that holds a function's distance from itself, by a
+/// local label at its entry, is a way to its address that no name goes
+/// through: the function moves with what names it, and leaves no jump for
+/// the two addresses to differ by. (The word was measured from its end,
+/// as an instruction's field is, and named four bytes past the entry.)
+#[test]
+fn a_function_a_data_word_finds_by_its_distance_keeps_one_address() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint known(void);\nint (*found(void))(void);\nint grown(void);\n\
+         int main(int argc, char **argv) {\n  printf(\"%d %d %d\\n\", found() == known, found()(), grown());\n  return 0;\n}\n",
+        FLAGS,
+    );
+    let lib = |nops: usize| {
+        format!(
+            ".text\n.globl known\n.type known,@function\nknown:\n.Lknown:\n  mov $50, %eax\n  ret\n.size known, .-known\n\
+             .globl found\n.type found,@function\nfound:\n  lea .Lword(%rip), %rax\n  movslq (%rax), %rcx\n\
+               add %rcx, %rax\n  ret\n.size found, .-found\n\
+             .globl grown\n.type grown,@function\ngrown:\n  .rept {nops}\n  nop\n  .endr\n  mov $60, %eax\n  ret\n.size grown, .-grown\n\
+             .section .rodata\n.p2align 2\n.Lword:\n  .long .Lknown - .\n\
+             .ident \"GCC: (a compiler wrote this)\"\n.section .note.GNU-stack,\"\",@progbits\n"
+        )
+    };
+    t.obj("lib.s", &lib(0), &[]);
+    let inputs = [main, t.path("lib.o")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for nops in [600, 1200] {
+        t.obj("lib.s", &lib(nops), &[]);
+        let (_, log) = link(&t, &inputs, false);
+        assert_eq!(stdout(&t.path("out"), &[]), "1 50 60\n", "{log}");
+        assert_runs_like_fresh(&t, &inputs, &log, route(&log));
+    }
+}
+
 /// Of two archives that define a name, a link takes the member of the one
 /// first on its command line, and what says which members a full link
 /// would select takes it from there too: not from the one whose path sorts

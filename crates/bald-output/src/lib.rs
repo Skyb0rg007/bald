@@ -769,6 +769,7 @@ fn write_inner(
                 bald_output_kept::reach(files, layout, parents, path, cache.next_generation());
             }
             bald_output_kept::room(layout, path, cache.next_generation());
+            bald_output_kept::zeroed(files, layout, path, cache.next_generation());
         }
     };
     let strtab_off = symtab_off + symtab_size;

@@ -11,6 +11,7 @@ edition.workspace = true
 bald-elf-replace-kept = { path = "../bald-elf-replace-kept" }
 bald-elf-replace-reach = { path = "../bald-elf-replace-reach" }
 bald-elf-replace-room = { path = "../bald-elf-replace-room" }
+bald-elf-replace-zeroed = { path = "../bald-elf-replace-zeroed" }
 bald-layout-unloaded = { path = "../bald-layout-unloaded" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }

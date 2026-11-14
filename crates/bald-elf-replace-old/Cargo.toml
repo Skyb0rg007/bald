@@ -25,6 +25,7 @@ bald-input-cache-fingerprint = { path = "../bald-input-cache-fingerprint" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-patch = { path = "../bald-input-cache-patch" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
+bald-elf-replace-zeroed = { path = "../bald-elf-replace-zeroed" }
 bald-input-name = { path = "../bald-input-name" }
 bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 rayon.workspace = true

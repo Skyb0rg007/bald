@@ -10,6 +10,7 @@ edition.workspace = true
 [dependencies]
 bald-elf-replace-admit = { path = "../bald-elf-replace-admit" }
 bald-elf-replace-spaced = { path = "../bald-elf-replace-spaced" }
+bald-elf-replace-zeroed = { path = "../bald-elf-replace-zeroed" }
 bald-elf-replace-needed = { path = "../bald-elf-replace-needed" }
 bald-elf-replace-first = { path = "../bald-elf-replace-first" }
 bald-elf-replace-room = { path = "../bald-elf-replace-room" }

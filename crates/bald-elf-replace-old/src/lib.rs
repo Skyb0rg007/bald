@@ -284,6 +284,12 @@ pub fn from_cache(
         old.present = Some(present);
         old.shrunk = blob.deletions.keys().map(|section| section.index()).collect();
     }
+    // The link noted where its zero-filled sections are, whole: its symbols
+    // say only where the named parts of one are, and no patch could tell
+    // that a `.bss` of several variables still fits where it was.
+    let noted = bald_elf_replace_zeroed::of(&loaded.generation).zip(owner);
+    let noted = noted.and_then(|(zeroed, owner)| zeroed.get(&owner).cloned()).unwrap_or_default();
+    old.ranges.extend(noted.iter().map(|&(_, at, size)| (at, size, false)));
     for (&input, &slot) in &blob.sym_slots {
         let symbol =
             image.addressed(Symbol::read(symtab, slot.index() * SYMBOL_SIZE).ok_or("a symbol slot is out of range")?);
@@ -306,6 +312,7 @@ pub fn from_cache(
             // which the sections after it in memory share.
             match tls {
                 Some(_) => old.tls.push((symbol.value, symbol.size.max(1))),
+                None if noted.iter().any(|&(_, at, size)| at <= symbol.value && symbol.value - at < size) => {}
                 None => old.ranges.push((symbol.value, symbol.size.max(1), false)),
             }
         }

@@ -44,10 +44,27 @@ fn riscv_distance(kind: u32) -> Option<bool> {
         _ => None,
     }
 }
+/// Where x86-64 code takes the address of data by a section's own name:
+/// each (section, offset) a RIP-relative field of code names so. A jump
+/// table's base is among them.
+fn bases(object: &Object<'_>) -> FxHashSet<(usize, u64)> {
+    let code = |&i: &usize| object.elf.sections[i].flags & SHF_EXECINSTR != 0 && !object.ignored_by_patch(i);
+    let mut bases = FxHashSet::default();
+    for source in (0..object.elf.sections.len()).filter(code) {
+        for r in object.applied_relocations_of(source).iter().filter(|r| r.kind == R_X86_64_PC32) {
+            if let Some(s) = object.symbols.get(r.sym as usize).filter(|s| s.in_section() && s.kind() == STT_SECTION) {
+                bases.insert((s.shndx as usize, s.value.wrapping_add_signed(r.addend).wrapping_add(4)));
+            }
+        }
+    }
+    bases
+}
+
 fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
     let mut entries = FxHashSet::default();
     let compiled = compiled(object);
     let machine = object.elf.header.machine;
+    let tables = if machine == EM_X86_64 && compiled { bases(object) } else { FxHashSet::default() };
     for source in 0..object.elf.sections.len() {
         // Runtime consumers constrain preserved entry identity. Debug and
         // unwind descriptions are rebuilt by their own planners.
@@ -71,15 +88,32 @@ fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
                 && (matches!(r.kind, bald_elf_types::R_RISCV_PCREL_LO12_I | bald_elf_types::R_RISCV_PCREL_LO12_S)
                     || riscv_distance(r.kind).is_some() && distances.get(&r.offset).is_some_and(within))
         };
+        // An x86-64 PC-relative field of an instruction is measured from
+        // its end. One of data is measured from itself (`f - .`), unless it
+        // is a word of a table the compiler's code takes the base of: a
+        // jump table's, measured from that base, whose words name places
+        // inside functions. Taken for measured from their own ends, they
+        // named a function's entry whenever the sum happened on one.
+        let code = object.elf.sections[source].flags & SHF_EXECINSTR != 0;
+        let relative = |kind: u32| machine == EM_X86_64 && matches!(kind, R_X86_64_PC32 | R_X86_64_PLT32);
+        let (mut base, mut last) = (None, u64::MAX);
         for r in relocations.iter().filter(|r| !label(r)) {
+            // A table runs from its base in consecutive words.
+            let follows = r.offset == last.wrapping_add(4) && relative(r.kind);
+            base = if tables.contains(&(source, r.offset)) { Some(r.offset) } else { base.filter(|_| follows) };
+            last = r.offset;
             if let Some(s) = object.symbols.get(r.sym as usize)
                 && s.in_section()
                 && (s.binding() == STB_LOCAL || s.kind() == STT_SECTION)
             {
-                // An x86-64 PC-relative field is measured from its end.
-                let biased = machine == EM_X86_64 && matches!(r.kind, R_X86_64_PC32 | R_X86_64_PLT32);
-                let value = s.value.wrapping_add_signed(r.addend).wrapping_add(if biased { 4 } else { 0 });
-                entries.insert((s.shndx as usize, value));
+                let from = match (relative(r.kind), code) {
+                    (true, true) => 4,
+                    (true, false) => {
+                        base.filter(|_| !code).map_or(0, |base| (base as i64).wrapping_sub(r.offset as i64))
+                    }
+                    (false, _) => 0,
+                };
+                entries.insert((s.shndx as usize, s.value.wrapping_add_signed(r.addend).wrapping_add_signed(from)));
             }
         }
         if object.elf.sections[source].flags & SHF_EXECINSTR != 0 {

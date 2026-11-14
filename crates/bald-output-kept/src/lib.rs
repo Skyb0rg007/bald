@@ -144,3 +144,31 @@ pub fn room(layout: &Layout<'_>, cache: &std::path::Path, generation: [u8; 16]) 
     });
     bald_elf_replace_room::write(cache, generation, room);
 }
+
+/// Leave beside `cache` where each object's zero-filled sections are, for
+/// the link that records `generation` (`bald_elf_replace_zeroed`): the
+/// image shows where their named symbols are, and not where they are.
+pub fn zeroed(files: &[FileRef<'_>], layout: &Layout<'_>, cache: &std::path::Path, generation: [u8; 16]) {
+    use bald_elf_types::{SHF_TLS, SHT_NOBITS};
+    let sections = &layout.sections;
+    let owners = owners(files, layout);
+    let mut placed = Vec::new();
+    for (file, object) in files.iter().enumerate() {
+        // An object with no local symbol is told by nothing here.
+        let Some(&owner) = owners.get(file).filter(|&&owner| owner != u32::MAX) else {
+            continue;
+        };
+        for (section, header) in object.sections.iter().enumerate() {
+            let zeroed = header.sh_type == SHT_NOBITS && header.sh_flags & (SHF_ALLOC | SHF_TLS) == SHF_ALLOC;
+            let place = sections.placements.get(file).and_then(|placements| placements.get(section));
+            let out = place
+                .filter(|_| zeroed)
+                .and_then(|place| Some((place.out_sec.output_section()?.index(), place.offset)));
+            let size = object.section_geometry(section).0;
+            if let Some((out, offset)) = out.filter(|_| size != 0) {
+                placed.push((owner, section as u32, sections.outsecs[out].addr + offset, size));
+            }
+        }
+    }
+    bald_elf_replace_zeroed::write(cache, generation, &placed);
+}

@@ -264,6 +264,7 @@ fn place(
     let image: &[u8] = &map;
     // What kept each member of the image's tables, if its link collected
     // unused sections.
+    bald_elf_replace_zeroed::load(cache_path, &loaded.generation);
     let kept = bald_elf_replace_kept::Kept::read(cache_path, &loaded.generation).filter(|_| attempt.gc);
     let kept = kept.map(std::sync::Arc::new);
     let reach = bald_elf_replace_reach::Reach::read(cache_path, &loaded.generation).filter(|_| attempt.gc);
