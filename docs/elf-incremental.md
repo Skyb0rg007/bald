@@ -177,6 +177,13 @@ patch lays out afresh. When the room is full the link runs in full; a
 link with no writable global offset table leaves none, and such data
 goes to the writable segment, unprotected.
 
+A zero-filled section has no bytes whose copy the cache could record, and
+the image shows only where its named symbols are. The full link notes
+where each object's are (`<cache>.elf-zeroed`), so that a changed object's
+`.bss` that is what it was stays where it is, with the variables in it;
+without the note it would move, and every object naming one of them would
+be laid out again.
+
 The capacities follow what the image has of each kind: half its code, a
 quarter of its constants and exception tables together, a quarter of its
 data with what only the loader writes (`.data.rel.ro`) and `.bss`.
