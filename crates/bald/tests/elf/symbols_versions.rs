@@ -3343,12 +3343,8 @@ fn script_assignments_of_thread_locals_and_commons_are_typed_as_them() {
     }
 }
 
-/// A linked image's `.symtab` lists its undefined globals, as lld (and GNU
-/// ld and Mold) list them: imports and the references a library leaves
-/// undefined, without a version; an import a copy relocation places
-/// defined at its copy; one with a canonical PLT entry valued at it; an
-/// undefined weak symbol weak, or local when hidden; and under
-/// `--retain-symbols-file` only the ones it names. bald left them all out.
+/// Imports remain in `.symtab`, including copy/PLT values and retained names.
+/// GNU omits unreferenced undefined weak symbols; LLD retains those entries.
 #[test]
 fn linked_images_list_undefined_globals_in_symtab_like_lld() {
     if !elf_x86_64_host() {
@@ -3394,24 +3390,37 @@ fn linked_images_list_undefined_globals_in_symtab_like_lld() {
         output
     };
     let keep = t.path("keep.txt");
-    let mut tables = Vec::new();
-    for (name, linker) in [("bald", bald_executable()), ("lld", reference_lld_path(Flavor::LdLld))] {
-        let library = link(&linker, &format!("lib{name}.so"), &[OsStr::new("-shared"), lib.as_os_str()]);
-        let mut outputs = vec![symbols(&library)];
-        for retain in [&[][..], &[OsStr::new("--retain-symbols-file"), keep.as_os_str()]] {
-            let mut args = vec![
-                OsStr::new("-no-pie"),
-                OsStr::new("--allow-shlib-undefined"),
-                main.as_os_str(),
-                library.as_os_str(),
-            ];
-            args.extend_from_slice(retain);
-            outputs.push(symbols(&link(&linker, &format!("exe-{name}"), &args)));
+    for lld in [false, true] {
+        let bald = t.path(if lld { "ld.lld" } else { "ld.bfd" });
+        std::os::unix::fs::symlink(bald_executable(), &bald).unwrap();
+        let reference = if lld {
+            Some(reference_lld_path(Flavor::LdLld))
+        } else {
+            bald_test_support_elf::elf_script::system_ld_path()
+        };
+        let mut tables = Vec::new();
+        for (name, linker) in [("bald", Some(bald)), ("reference", reference)] {
+            let Some(linker) = linker else { continue };
+            let library = link(&linker, &format!("lib{name}.so"), &[OsStr::new("-shared"), lib.as_os_str()]);
+            let mut outputs = vec![symbols(&library)];
+            for retain in [&[][..], &[OsStr::new("--retain-symbols-file"), keep.as_os_str()]] {
+                let mut args = vec![
+                    OsStr::new("-no-pie"),
+                    OsStr::new("--allow-shlib-undefined"),
+                    main.as_os_str(),
+                    library.as_os_str(),
+                ];
+                args.extend_from_slice(retain);
+                outputs.push(symbols(&link(&linker, &format!("exe-{name}"), &args)));
+            }
+            assert_eq!(outputs[1].len(), if lld { 4 } else { 2 }, "{lld}: {outputs:?}");
+            assert_eq!(outputs[2].len(), if lld { 2 } else { 1 }, "{lld}: {outputs:?}");
+            tables.push(outputs);
         }
-        tables.push(outputs);
+        if tables.len() == 2 {
+            assert_eq!(tables[0], tables[1], "LLD personality: {lld}");
+        }
     }
-    assert_eq!(tables[0][1].len(), 4, "{:?}", tables[0]);
-    assert_eq!(tables[0], tables[1]);
 }
 
 #[test]

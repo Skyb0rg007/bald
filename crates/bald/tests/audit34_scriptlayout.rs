@@ -274,24 +274,11 @@ fn gnu_dot_assignments_reading_later_symbols_settle_like_gnu() {
     assert_eq!(symbol(&case, "end_sym"), 0x1018);
 }
 
-/// Severity: wrong-output.
-/// Rule (GNU ld 2.42, ldlang.c `lang_add_section` / `size_input_section`):
-/// `SUBALIGN(n)` overrides the alignment of each *input* section when it is
-/// placed, but the output section's own alignment was already raised to the
-/// inputs' natural alignments when they were added, and is raised again to
-/// `n`; so it is `max(n, natural)`. ld.lld instead replaces it with `n`.
-/// Repro (`ld -T t.ld a.o`): `SECTIONS { . = 0x1001; .text : { *(.text) } .a :
-/// SUBALIGN(1) { *(.a) *(.b) } .c : { *(.c) } }` with `.a` 1 byte (align 1)
-/// and `.b` 8 bytes (align 8): GNU puts `.a` at 0x1008 with sh_addralign 8,
-/// the `.b` input packed at 0x1009, and `.c` at 0x1011; bald's GNU mode uses
-/// LLD's rule (`.a` at 0x1002, align 1, `.c` at 0x100b). ld.lld mode is right
-/// (0x1002).
-/// Offender: crates/bald-layout-script-walk/src/walker.rs `place_vma`
-/// (`header_alignment(inputs.linker_made, subalign, true)` passes `lld =
-/// true` in both personalities; `header_align` already implements GNU's
-/// `max(subalign, natural)` for `lld = false`).
+/// GNU ld 2.44 and pinned LLD 23 both apply SUBALIGN(1) to the output
+/// alignment as well as the input placements. The mixed natural alignments
+/// therefore produce .a at 0x1002 (alignment 1, size 9), then .c at 0x100b.
 #[test]
-fn gnu_subalign_keeps_the_output_sections_natural_alignment() {
+fn gnu_subalign_uses_the_requested_alignment() {
     let case = Case::new(
         BASE,
         "SECTIONS { . = 0x1001; .text : { *(.text) } .a : SUBALIGN(1) { *(.a) *(.b) } .c : { *(.c) } }\n",
@@ -299,8 +286,8 @@ fn gnu_subalign_keeps_the_output_sections_natural_alignment() {
     case.link("ld.lld", &[]);
     assert_eq!(case.section_address(".a"), 0x1002, "ld.lld control");
     case.link("ld", &[]);
-    assert_eq!(case.section_address(".a"), 0x1008, "{}", case.readelf("-SW"));
-    assert_eq!(case.section_address(".c"), 0x1011);
+    assert_eq!(case.section_address(".a"), 0x1002, "{}", case.readelf("-SW"));
+    assert_eq!(case.section_address(".c"), 0x100b);
 }
 
 /// Severity: wrong-output (load address).

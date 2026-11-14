@@ -184,29 +184,37 @@ fn absolute_input(be: bool, rtype: u32, addend: i64) -> Vec<u8> {
 
 #[test]
 fn absolute_fields_preserve_signed_boundaries_and_byte_order() {
-    for be in [false, true] {
-        for rtype in [257, 258] {
-            for value in [i64::from(i32::MIN), -1, 0, i64::from(u32::MAX)] {
-                let dir = tempfile::tempdir().unwrap();
-                let input = dir.path().join("input.o");
-                let output = dir.path().join("output");
-                std::fs::write(&input, absolute_input(be, rtype, value)).unwrap();
-                let result = Command::new(bald_executable())
-                    .env("BALD_CACHE", "off")
-                    .args(["--no-fork", "-static", "-e", "_start", "-o"])
-                    .arg(&output)
-                    .arg(input)
-                    .output()
-                    .unwrap();
-                assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-                let elf = std::fs::read(output).unwrap();
-                let info = section(&elf, b".debug_info", be);
-                for at in [0, 8] {
-                    if rtype == 257 {
-                        assert_eq!(read64(info, at, be), value as u64);
-                    } else {
-                        assert_eq!(read32(info, at, be), value as u32);
-                        assert_eq!(&info[at + 4..at + 8], &[0; 4]);
+    for personality in ["gnu", "lld"] {
+        for be in [false, true] {
+            for rtype in [257, 258] {
+                for value in [i64::from(i32::MIN), -1, 0, i64::from(u32::MAX)] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let input = dir.path().join("input.o");
+                    let output = dir.path().join("output");
+                    std::fs::write(&input, absolute_input(be, rtype, value)).unwrap();
+                    let result = Command::new(bald_executable())
+                        .env("BALD_CACHE", "off")
+                        .env("BALD_PERSONALITY", personality)
+                        .args(["--no-fork", "-static", "-e", "_start", "-o"])
+                        .arg(&output)
+                        .arg(input)
+                        .output()
+                        .unwrap();
+                    if personality == "gnu" && rtype == 258 && value < 0 {
+                        assert!(!result.status.success(), "GNU accepted negative ABS32 {value} (be={be})");
+                        assert!(String::from_utf8_lossy(&result.stderr).contains("out of range for ABS32"));
+                        continue;
+                    }
+                    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+                    let elf = std::fs::read(output).unwrap();
+                    let info = section(&elf, b".debug_info", be);
+                    for at in [0, 8] {
+                        if rtype == 257 {
+                            assert_eq!(read64(info, at, be), value as u64);
+                        } else {
+                            assert_eq!(read32(info, at, be), value as u32);
+                            assert_eq!(&info[at + 4..at + 8], &[0; 4]);
+                        }
                     }
                 }
             }

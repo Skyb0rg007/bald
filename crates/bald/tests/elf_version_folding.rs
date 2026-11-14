@@ -90,13 +90,26 @@ fn matching_tls_versions_still_link() {
                 ),
                 &[],
             );
-            let out = link(&t, &[&reference, &provider], &["-shared", &script]);
-            assert!(out.status.success(), "{out:?}");
-            let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
-            assert!(
-                symbols.lines().any(|line| line.contains(" TLS ") && line.ends_with(&format!(" foo{version}"))),
-                "{symbols}"
-            );
+            for lld in [false, true] {
+                let out = link(
+                    &t,
+                    &[&reference, &provider],
+                    &["-shared", &script, if lld { "--personality=lld" } else { "--personality=gnu" }],
+                );
+                // GNU treats a default-version alias to the same definition
+                // as a duplicate; LLD accepts that self-alias.
+                if !lld && version == "@@V" {
+                    assert!(!out.status.success(), "GNU accepted a duplicate default-version self-alias");
+                    assert!(String::from_utf8_lossy(&out.stderr).contains("multiple definition"), "{out:?}");
+                    continue;
+                }
+                assert!(out.status.success(), "{out:?}");
+                let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
+                assert!(
+                    symbols.lines().any(|line| line.contains(" TLS ") && line.ends_with(&format!(" foo{version}"))),
+                    "{symbols}"
+                );
+            }
         }
     }
 }

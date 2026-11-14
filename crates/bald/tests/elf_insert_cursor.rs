@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
-use bald_test_support_base::elf_tools::{readelf_stdout, sym_addr_opt};
+use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr_opt};
 use std::process::Command;
 
 fn geometry(image: &std::path::Path, name: &str) -> (u64, u64) {
@@ -63,7 +63,8 @@ fn gnu_insert_cursor_and_bss_padding_follow_default_statement_positions() {
             &[],
         );
         let script = format!(
-            "SECTIONS {{ {leading} .myins : {{ *(.foo) }} {trailing} }} INSERT {} {anchor};",
+            "SECTIONS {{ {leading} .myins : {{ *(.foo) }} __insert_body_end = .; \
+             {trailing} __insert_tail_end = .; }} INSERT {} {anchor};",
             if before { "BEFORE" } else { "AFTER" }
         );
         std::fs::write(t.path("insert.ld"), &script).unwrap();
@@ -81,6 +82,25 @@ fn gnu_insert_cursor_and_bss_padding_follow_default_statement_positions() {
             }
             output_ok(&mut command, &format!("{script}; mode={mode}, rodata={rodata}"));
         }
+        for image in [t.path("reference"), t.path("candidate")] {
+            let (insert, size) = geometry(&image, ".myins");
+            assert_eq!(size, 1, "{script}");
+            assert_eq!(read_at_va(&image, insert, 1), [1], "{script}");
+            let (data, _) = geometry(&image, ".data");
+            assert_eq!(read_at_va(&image, data, 1), [7], "{script}");
+            assert_ne!(load(&image, data).0 & 2, 0, "{script}: writable data");
+            let body = sym_addr_opt(&image, "__insert_body_end").unwrap();
+            let tail = sym_addr_opt(&image, "__insert_tail_end").unwrap();
+            assert_eq!(body, insert + size, "{script}");
+            let expected = match trailing {
+                ". = ALIGN(0x100);" => body.next_multiple_of(0x100),
+                ". = ALIGN(0x1000);" => body.next_multiple_of(0x1000),
+                ". = . + 0x40;" => body + 0x40,
+                "" => body,
+                _ => unreachable!(),
+            };
+            assert_eq!(tail, expected, "{script}: evaluated INSERT cursor");
+        }
         if !rodata && matches!(anchor, ".rodata" | ".eh_frame") {
             let address = geometry(&t.path("candidate"), ".myins").0;
             assert_eq!(load(&t.path("candidate"), address).0, 4, "{script}");
@@ -90,6 +110,22 @@ fn gnu_insert_cursor_and_bss_padding_follow_default_statement_positions() {
             assert_eq!(load(&t.path("candidate"), address), load(&t.path("reference"), address), "{script}");
         }
         for name in names {
+            // GNU retains the preceding read-only page's byte offset at
+            // DATA_SEGMENT_ALIGN; Bald may start data on a fresh file page.
+            // Check the script's cursor and storage instead of that default
+            // page-packing choice (docs/output-order-policy.md).
+            if rodata && anchor == ".data" && !before {
+                for image in [t.path("reference"), t.path("candidate")] {
+                    let (data, data_size) = geometry(&image, ".data");
+                    let (insert, _) = geometry(&image, ".myins");
+                    let (bss, bss_size) = geometry(&image, ".bss");
+                    assert_eq!(data_size, 1, "{script}");
+                    assert_eq!(insert, data + data_size, "{script}");
+                    assert_eq!(bss, sym_addr_opt(&image, "__insert_tail_end").unwrap(), "{script}");
+                    assert_eq!(bss_size, (bss + 3).next_multiple_of(8) - bss, "{script}");
+                }
+                continue;
+            }
             assert_eq!(
                 geometry(&t.path("candidate"), name),
                 geometry(&t.path("reference"), name),

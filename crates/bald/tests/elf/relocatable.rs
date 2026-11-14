@@ -258,42 +258,66 @@ fn final_link_past_65k_sections_uses_extended_symbol_indices() {
     std::fs::write(t.path("many.s"), asm).unwrap();
     let assembled = Command::new("as").args(["-o", "many.o", "many.s"]).current_dir(t.dir.path()).output().unwrap();
     assert!(assembled.status.success());
-    for (out, args) in [("exe", &["-static"][..]), ("lib.so", &["-shared", "-Bsymbolic"][..])] {
-        let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(args)
-            .arg("-o")
-            .arg(t.path(out))
-            .arg(t.path("many.o"))
-            .output()
-            .unwrap();
-        assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
-    }
-    assert_eq!(run(&t.path("exe")).status.code(), Some(65_999 & 0xff));
-    for (out, table) in [("exe", "-s"), ("lib.so", "--dyn-syms")] {
-        let sections = readelf_stdout(&["-SW"], &t.path(out));
-        let index: std::collections::HashMap<&str, u64> = sections
-            .lines()
-            .filter_map(|line| {
-                let (number, rest) = line.trim_start().strip_prefix('[')?.split_once(']')?;
-                Some((rest.split_whitespace().next()?, number.trim().parse().ok()?))
-            })
-            .collect();
-        let symbols = readelf_stdout(&["-W", table], &t.path(out));
-        let mut high = 0;
-        for line in symbols.lines() {
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            let Some(number) = fields.last().and_then(|name| name.strip_prefix('o')) else {
+    for lld in [false, true] {
+        for (out, args) in [("exe", &["-static"][..]), ("lib.so", &["-shared", "-Bsymbolic"][..])] {
+            let linked = Command::new(bald_test_support_base::bald_executable())
+                .arg(if lld { "--personality=lld" } else { "--personality=gnu" })
+                .args(args)
+                .arg("-o")
+                .arg(t.path(out))
+                .arg(t.path("many.o"))
+                .output()
+                .unwrap();
+            if !lld && out == "lib.so" {
+                // GNU cannot represent this many dynamic-symbol section indices;
+                // LLD emits SHN_XINDEX without a dynamic auxiliary index table.
+                assert!(!linked.status.success(), "GNU unexpectedly accepted extended dynsym indices");
+                assert!(String::from_utf8_lossy(&linked.stderr).contains("extended-index"), "{linked:?}");
+                if let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() {
+                    let result = Command::new(reference)
+                        .args(args)
+                        .arg(t.path("many.o"))
+                        .arg("-o")
+                        .arg(t.path("reference.so"))
+                        .output()
+                        .unwrap();
+                    assert!(!result.status.success(), "GNU reference accepted extended dynsym indices");
+                    assert!(String::from_utf8_lossy(&result.stderr).contains("too many sections"), "{result:?}");
+                }
                 continue;
-            };
-            let Some(&section) = index.get(format!("sec{number}").as_str()) else {
-                continue;
-            };
-            let expected =
-                if section < 0xff00 || table == "-s" { section.to_string() } else { "RSV[0xffff]".to_string() };
-            high += usize::from(section >= 0xff00);
-            assert_eq!(fields[6], expected, "{out}: {line}");
+            }
+            assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
         }
-        assert!(high > 0, "{out}: no symbol past SHN_LORESERVE");
+        assert_eq!(run(&t.path("exe")).status.code(), Some(65_999 & 0xff));
+        for (out, table) in [("exe", "-s"), ("lib.so", "--dyn-syms")] {
+            if !lld && out == "lib.so" {
+                continue;
+            }
+            let sections = readelf_stdout(&["-SW"], &t.path(out));
+            let index: std::collections::HashMap<&str, u64> = sections
+                .lines()
+                .filter_map(|line| {
+                    let (number, rest) = line.trim_start().strip_prefix('[')?.split_once(']')?;
+                    Some((rest.split_whitespace().next()?, number.trim().parse().ok()?))
+                })
+                .collect();
+            let symbols = readelf_stdout(&["-W", table], &t.path(out));
+            let mut high = 0;
+            for line in symbols.lines() {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                let Some(number) = fields.last().and_then(|name| name.strip_prefix('o')) else {
+                    continue;
+                };
+                let Some(&section) = index.get(format!("sec{number}").as_str()) else {
+                    continue;
+                };
+                let expected =
+                    if section < 0xff00 || table == "-s" { section.to_string() } else { "RSV[0xffff]".to_string() };
+                high += usize::from(section >= 0xff00);
+                assert_eq!(fields[6], expected, "{out}: {line}");
+            }
+            assert!(high > 0, "{out}: no symbol past SHN_LORESERVE");
+        }
     }
 }
 

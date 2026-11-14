@@ -47,17 +47,20 @@ fn fixture(t: &mut TestDir) {
 
 fn link(t: &TestDir, linker: &Path, flags: &[&str]) -> PathBuf {
     let output = t.path("library.so");
-    output_ok(
-        Command::new(linker)
-            .env("BALD_CACHE", "off")
-            .args(["--no-fork", "-shared", "-Bsymbolic"])
-            .args(flags)
-            .arg("-o")
-            .arg(&output)
-            .args(&t.objects)
-            .arg(t.path("symbols.ld")),
-        "cold script-value link",
-    );
+    let script = t.path("symbols.ld");
+    let mut command = Command::new(linker);
+    command
+        .env("BALD_CACHE", "off")
+        .args(["--no-fork", "-shared", "-Bsymbolic"])
+        .args(flags)
+        .arg("-o")
+        .arg(&output)
+        .args(&t.objects);
+    // GNU positional INSERT scripts have no default-script anchor to augment.
+    if std::fs::read_to_string(&script).unwrap().contains("INSERT") {
+        command.arg("-T");
+    }
+    output_ok(command.arg(&script), "cold script-value link");
     output
 }
 
