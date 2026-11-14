@@ -154,9 +154,10 @@ fn imported_relative_words_publish_a_canonical_address() {
                 continue;
             }
             assert!(out.status.success(), "{target} {mode}: {out:?}");
-            if matches!(target, "i386" | "armv7") {
-                // GNU ld words a position-dependent PC32 through the plain
-                // PLT entry and publishes no canonical address.
+            if matches!(target, "i386" | "armv7") || target.starts_with("sh4") && mode == "-pie" {
+                // GNU ARM/i386 use an ordinary PLT. SH PIE leaves REL32
+                // to the loader because its PIC PLT requires the caller's
+                // r12, so none publishes a canonical address here.
                 assert_eq!(t.published_address("exe"), 0, "{target} {mode}");
             } else {
                 assert_ne!(t.published_address("exe"), 0, "{target} {mode}");
@@ -175,6 +176,28 @@ fn imported_relative_words_publish_a_canonical_address() {
             let refused = t.link("shared", &object, &library, &["-shared"]);
             assert!(!refused.status.success(), "{target}: {refused:?}");
         }
+    }
+}
+
+#[test]
+fn sh4_pie_relative_function_words_keep_loader_addends() {
+    for target in ["sh4", "sh4eb"] {
+        let Some(t) = Fixture::new(target) else {
+            continue;
+        };
+        let library = t.library(&t.object("provider", &provider(target, false)));
+        let object = t.object("client", ".text\n.globl _start\n_start:.long func-.+7\n");
+        let flags = ["-pie", "--no-dynamic-linker"];
+        let out = t.link("exe", &object, &library, &flags);
+        assert!(out.status.success(), "{target}: {out:?}");
+        assert_eq!(t.published_address("exe"), 0);
+        let relocations = readelf_stdout(&["-r", "-W"], &t.path("exe"));
+        assert!(relocations.lines().any(|row| row.contains("R_SH_REL32") && row.contains("func + 7")), "{relocations}");
+        let dynamic = readelf_stdout(&["-d", "-W"], &t.path("exe"));
+        assert!(dynamic.contains("TEXTREL"), "{dynamic}");
+        let refused = t.link("refused", &object, &library, &["-pie", "--no-dynamic-linker", "-z", "text"]);
+        assert!(!refused.status.success(), "{target}: {refused:?}");
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("R_SH_REL32"), "{refused:?}");
     }
 }
 
@@ -207,6 +230,11 @@ fn protected_relative_addresses_keep_target_policy() {
             }
             if matches!(target, "s390x" | "powerpc" | "sparc64") {
                 assert!(out.status.success(), "{target} {mode}: {out:?}");
+                continue;
+            }
+            if target.starts_with("sh4") && mode == "-pie" {
+                assert!(out.status.success(), "{target} {mode}: {out:?}");
+                assert_eq!(t.published_address("exe"), 0);
                 continue;
             }
             if matches!(target, "m68k" | "sh4" | "sh4eb") {
@@ -296,7 +324,12 @@ fn runtime(target: &'static str, client: &str, qemu: &str, loader: &str, default
             t.link("exe", &object, &library, &flags)
         };
         assert!(out.status.success(), "{target} {mode}: {out:?}");
-        assert_ne!(t.published_address("exe"), 0);
+        if target == "sh4" && mode == "-pie" {
+            assert_eq!(t.published_address("exe"), 0);
+            assert!(readelf_stdout(&["-r", "-W"], &t.path("exe")).contains("R_SH_REL32"));
+        } else {
+            assert_ne!(t.published_address("exe"), 0);
+        }
         if !root.join(loader.trim_start_matches('/')).exists() || !available(qemu) {
             eprintln!("skip runtime: {qemu} or {root:?}{loader} unavailable");
             continue;

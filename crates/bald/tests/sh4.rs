@@ -96,13 +96,11 @@ fn shared_libraries_copy_relocations_and_unwinding() {
         // Either linker's library under bald's executable.
         t.expect_in(exe, "gnu", want);
     }
-    // An executable's PLT entries are 20 bytes after a 16-byte PLT0, as mold
-    // lays them out (GNU ld's take 28 bytes each). A PIE's PLT0 takes 20
-    // bytes, to find `.got.plt` relative to itself rather than through r12;
-    // the executable's has no use for those 4 bytes.
-    for (exe, plt0) in [("lazy", 16), ("pie-lazy", 20)] {
+    // GNU's PLT0 and lazy entries each take 28 bytes and preserve r2,
+    // which carries the hidden aggregate-return pointer.
+    for exe in ["lazy", "pie-lazy"] {
         let size = |section: &str| t.section_size(exe, section);
-        assert_eq!(size(".plt"), plt0 + size(".rela.plt") / 12 * 20, "{exe}");
+        assert_eq!(size(".plt"), 28 + size(".rela.plt") / 12 * 28, "{exe}");
     }
     let dynamic = t.readelf(&["-d"], "pie");
     assert!(dynamic.contains("TEXTREL"), "Scrt1.o's pool: {dynamic}");
@@ -126,13 +124,23 @@ fn every_tls_model_matches_gnu_ld() {
             bald_test_support_elf::cross_cases::tls_model(&t, model, kind, flags);
         }
     }
-    // An executable keeps general-dynamic accesses (mold relaxes nothing on
-    // SH-4; GNU ld rewrites the code), and the loader fills in the
-    // executable's own module id: symbol-less DTPMOD32s and nothing else.
-    let tls: Vec<String> =
-        t.dynamic_relocations("global-dynamic-pic", "R_SH_").into_iter().filter(|r| r.contains("TLS")).collect();
-    assert!(!tls.is_empty());
-    assert!(tls.iter().all(|r| r == "R_SH_TLS_DTPMOD32 "), "{tls:?}");
+    // A fixed executable's own TLS module is known to be 1, so its GD
+    // accesses need no loader writes to the module IDs in its GOT.
+    let tls = |name| t.dynamic_relocations(name, "R_SH_").into_iter().filter(|r| r.contains("TLS")).collect::<Vec<_>>();
+    assert!(tls("global-dynamic-pic").is_empty());
+    // A shared library still needs module IDs and symbol offsets from the
+    // loader. Compare those real records with GNU rather than requiring
+    // redundant records for the executable's own module.
+    let flags = ["-O2", "-ftls-model=global-dynamic", "-fPIC", "-shared"];
+    let mut args = flags.to_vec();
+    args.extend_from_slice(&["tls.c", "-o", "tls-bald.so"]);
+    t.cc(&args);
+    let mut args = flags.to_vec();
+    args.extend_from_slice(&["tls.c", "-o", "tls-gnu.so"]);
+    t.gnu(&args);
+    let shared = tls("tls-bald.so");
+    assert!(!shared.is_empty());
+    assert_eq!(shared, tls("tls-gnu.so"));
 }
 
 #[test]

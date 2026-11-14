@@ -18,7 +18,7 @@ use bald_got_types::GotEntry;
 use bald_input_types::{FileId, ObjectFile};
 use bald_layout_placement::Placement;
 use bald_reloc_records::Relocations;
-use bald_reloc_scan::{GF_UNDEFINED_WEAK, ScanInputs, ScanResult};
+use bald_reloc_scan::{GF_UNDEFINED_WEAK, ScanInputs, ScanResult, dynamic_pc32};
 use bald_reloc_scan_loop::demands::Demands;
 use bald_reloc_scan_loop::{EhField, FileCx, Ifunc, RelocScan, Site, scan_eh_frame, scan_file};
 
@@ -97,11 +97,18 @@ impl RelocScan for Sh4 {
             // both on the targets it has. An executable gets a canonical
             // PLT or a copy for an import.
             R_SH_REL32 | R_SH_GOTOFF => {
-                if rtype == R_SH_REL32 && self.pic && !shared && !s.cx.common.lld && s.flags() & GF_UNDEFINED_WEAK != 0
+                // A PIE's PIC PLT requires its caller's r12. It cannot be
+                // a process-wide function address: a callback from a DSO
+                // has that DSO's GOT in r12. GNU leaves the relative word
+                // to the loader instead, including its in-place addend.
+                if rtype == R_SH_REL32
+                    && self.pic
+                    && !shared
+                    && let Some(global) = s.interposable()
+                    && (dynamic_pc32(s.cx.common.resolution, global)
+                        || !s.cx.common.lld && s.flags() & GF_UNDEFINED_WEAK != 0)
                 {
-                    if let Some(global) = s.interposable() {
-                        out.loader_word(s, global);
-                    }
+                    out.loader_word(s, global);
                 } else {
                     out.pc_relative(s, rtype_name)?;
                 }
