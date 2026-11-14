@@ -1080,6 +1080,49 @@ fn a_full_link_writes_over_the_kept_copy_of_a_deleted_output() {
     assert_eq!(stdout(&image, &[]), expected);
 }
 
+/// An object compiled without a section for each function moves its code
+/// whole when it grows, and each function leaves a jump where it was, by
+/// itself: one that cannot (its address is taken through another, local
+/// name of it) moves with what names it, and the others' callers stay as
+/// they are. Two names of one function share its jump. (One function that
+/// could not, or one such pair, moved every function of the object, and
+/// with them every object that called any.)
+#[test]
+fn each_function_of_a_whole_text_jumps_or_moves_by_itself() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let whole = ["-O0", "-fPIE", "-fasynchronous-unwind-tables"];
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint known(int);\nint (*taken(void))(int);\nint uses(int);\n\
+         int main(int argc, char **argv) {\n  printf(\"%d %d %d\\n\", known(argc), taken() == known, uses(argc));\n  return 0;\n}\n",
+        FLAGS,
+    );
+    let user =
+        t.obj("user.c", "int plain(int);\nint twin(int);\nint uses(int x) { return plain(x) * 3 + twin(x); }\n", FLAGS);
+    let lib = |nops: usize| {
+        format!(
+            "int known(int x) {{ __asm__ volatile(\".rept {nops}; nop; .endr\"); return x + 5; }}\n\
+             static int inner(int) __attribute__((alias(\"known\")));\n\
+             int (*taken(void))(int) {{ return inner; }}\n\
+             int plain(int x) {{ return x + 7; }}\n\
+             int twin(int) __attribute__((alias(\"plain\")));\n"
+        )
+    };
+    t.obj("lib.c", &lib(0), &whole);
+    let inputs = [main, user, t.path("lib.o")];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    for nops in [600, 1200] {
+        t.obj("lib.c", &lib(nops), &whole);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        // `main` names what moved; `user` calls through the jumps.
+        assert!(log.contains("1 objects changed, 1 added") && !log.contains("2 added"), "{log}");
+    }
+}
+
 /// Of two archives that define a name, a link takes the member of the one
 /// first on its command line, and what says which members a full link
 /// would select takes it from there too: not from the one whose path sorts

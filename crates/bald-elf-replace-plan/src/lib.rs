@@ -259,9 +259,8 @@ pub fn plan(
     let owned = Spans::new((objects.iter()).flat_map(|(_, old)| &old.ranges).map(|&(start, size, _)| (start, size)));
     let in_old = |address: u64| owned.contains(address);
     // Each kept group's signature, so that another object's copy is discarded.
-    // The object whose copy the image has keeps it: the one that has a
-    // global of the group's among those it defined there. With many
-    // objects laid out again, the first to come is not that one.
+    // The object whose copy the image has keeps it (it defined a global of
+    // the group's there): with many laid out again, not the first to come.
     let mut kept_groups: FxHashMap<&[u8], usize> = FxHashMap::default();
     for (k, (object, old)) in objects.iter().enumerate() {
         let mut held = vec![false; object.elf.sections.len()];
@@ -807,6 +806,7 @@ fn lay_out(
     let mut address = vec![None; sections];
     let mut verify = Vec::new();
     let mut moved = vec![false; sections];
+    let mut left: FxHashSet<(usize, u64)> = FxHashSet::default();
     for i in 0..sections {
         // What an unchanged object has in the image stays as it is.
         if let Some(&at) = old.present.as_ref().and_then(|p| p.get(&i)) {
@@ -944,24 +944,29 @@ fn lay_out(
             reused.push((at, section.size));
         }
         address[i] = Some(at);
-        // A function leaves a jump where it was. One that cannot (it had no
-        // room for one, or its address is known otherwise than by its
-        // name) has its new address as data does, which the caller answers
-        // for: what names it is laid out again. So has what is folded no
-        // longer.
+        // A function leaves a jump where it was. One that cannot (no room, or
+        // its address is known otherwise than by its name) moves as data does
+        // and its users are laid out again (`left`); so does all once folded.
         let (thunk_size, mut jumps) = (image.thunk_size(), Vec::new());
         let mut jump = |&(value, pinned): &(u64, Pinned)| {
-            let clear = !reused.meets(pinned.address, thunk_size)
-                && jumps.iter().all(|&at: &u64| at.abs_diff(pinned.address) >= thunk_size);
-            jumps.push(pinned.address);
+            // Another name of the same function (a constructor's two) shares its jump.
+            let (here, far) = ((pinned.address, value), |a: u64| a.abs_diff(pinned.address) >= thunk_size);
+            let apart = |&(a, v): &(u64, u64)| (a, v) == here || far(a);
+            let clear = !reused.meets(pinned.address, thunk_size) && jumps.iter().all(apart);
+            jumps.push((pinned.address, value));
             (pinned.function && executable && pinned.room >= thunk_size && clear)
                 && pinned.address.wrapping_sub(value) % section.align.max(1) == 0
                 && identity.prove(object, i, value).is_ok()
         };
-        moved[i] = shared || old.folded.contains_key(&i) || !pinned_in[i].iter().all(&mut jump);
-        for &(value, pinned) in pinned_in[i].iter().filter(|_| !moved[i]) {
-            plan.thunks.push((pinned.address, at + value));
-            reused.push((pinned.address, thunk_size));
+        moved[i] = shared || old.folded.contains_key(&i);
+        let jumped: Vec<bool> = pinned_in[i].iter().map(|pin| !moved[i] && jump(pin)).collect();
+        for (&(value, pinned), jumped) in pinned_in[i].iter().zip(jumped).filter(|_| !moved[i]) {
+            if jumped && !reused.meets(pinned.address, thunk_size) {
+                plan.thunks.push((pinned.address, at + value));
+                reused.push((pinned.address, thunk_size));
+            } else if !jumped {
+                left.insert((i, value));
+            }
         }
     }
     let mut names = FxHashMap::default();
@@ -973,15 +978,16 @@ fn lay_out(
         // data's, follow their section.
         let pin = pinned.get(&name);
         // What is left at a shared address is the other sections'.
-        if let Some(pin) = pin.filter(|_| moved[section]) {
+        let goes = moved[section] || left.contains(&(section, value));
+        if let Some(pin) = pin.filter(|_| goes) {
             plan.moved.push((name.clone(), pin.address, if pin.shared { 0 } else { pin.room }));
         }
         // So does every name of a template laid out afresh.
         let afresh = plan.template.is_some() && object.elf.sections[section].flags & SHF_TLS != 0;
         let (address, room) = pin
-            .filter(|_| !moved[section] && !afresh)
+            .filter(|_| !goes && !afresh)
             .map_or((base + value, object.elf.sections[section].size.saturating_sub(value)), |p| (p.address, p.room));
-        let shared = pin.is_some_and(|pin| pin.shared) && !moved[section] && !afresh;
+        let shared = pin.is_some_and(|pin| pin.shared) && !goes && !afresh;
         names.insert(name, Pinned { address, room, function, size, weak, visibility: Some(visibility), shared });
     }
     plan.defined.push(names);

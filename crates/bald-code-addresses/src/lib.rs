@@ -39,7 +39,13 @@ pub fn x86(bytes: &[u8], rip_relative: bool, mut relocated: impl FnMut(usize) ->
 /// to the next instruction captures the PC itself, for arithmetic no scan
 /// can follow. A CALL into the body elsewhere (a recursion, a function the
 /// assembler bound) runs what moved with it, and names nothing.
-pub fn x86_64_references(bytes: &[u8], mut relocated: impl FnMut(usize) -> bool) -> Option<Vec<usize>> {
+///
+/// The bytes are not decoded, and a CALL's five are also the end of a
+/// store of zero at `-0x18(%rbp)`: unoptimized code is full of them, and
+/// took every function of most objects for one that captures its PC. A
+/// compiler's x86-64 code never does (`compiled`); only what a person
+/// assembled is held to the pattern.
+pub fn x86_64_references(bytes: &[u8], compiled: bool, mut relocated: impl FnMut(usize) -> bool) -> Option<Vec<usize>> {
     let mut targets = Vec::new();
     for (at, &opcode) in bytes.iter().enumerate() {
         if opcode == 0x8d && bytes.get(at + 1).is_some_and(|&modrm| modrm & 0xc7 == 0x05) {
@@ -52,7 +58,8 @@ pub fn x86_64_references(bytes: &[u8], mut relocated: impl FnMut(usize) -> bool)
             {
                 targets.push(target);
             }
-        } else if opcode == 0xe8
+        } else if !compiled
+            && opcode == 0xe8
             && bytes.get(at + 1..at + 5) == Some(&[0; 4])
             && at + 5 < bytes.len()
             && !relocated(at + 1)

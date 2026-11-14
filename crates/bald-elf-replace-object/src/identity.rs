@@ -103,7 +103,7 @@ fn scan(object: &Object<'_>) -> Result<FxHashSet<(usize, u64)>, String> {
             let named = match machine {
                 EM_AARCH64 => bald_code_addresses::arm64_references(bytes, sites()),
                 EM_RISCV => bald_code_addresses::riscv_references(bytes, sites()),
-                _ => bald_code_addresses::x86_64_references(bytes, sites()),
+                _ => bald_code_addresses::x86_64_references(bytes, compiled, sites()),
             };
             let Some(named) = named else {
                 return Err("a moved entry has an implicit code address".into());
