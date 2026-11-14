@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 fn scan(ifunc_targets: Vec<GotTarget>, canonical: Option<Vec<GotTarget>>) -> ScanResult {
     ScanResult {
+        gnu_hidden_calls: None,
         got: Vec::new(),
         deferred_global_addresses: false,
         relaxable_got: false,

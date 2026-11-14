@@ -61,7 +61,9 @@ pub struct Reference {
 pub struct Binding {
     pub index: u32,
     pub address: u64,
+    pub gnu_hidden: bool,
 }
+const _: [(); 16] = [(); std::mem::size_of::<Binding>()];
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     pub bindings: Vec<Binding>,
@@ -73,7 +75,7 @@ pub struct Member {
 pub fn encode(members: &[Member]) -> Vec<u8> {
     let size = 16 + members.iter().map(|member| 25 + member.name.len() + 21 * member.heads.len()).sum::<usize>();
     let mut out = Vec::with_capacity(size);
-    out.extend_from_slice(b"BENDMR08");
+    out.extend_from_slice(b"BENDMR09");
     write_usize(&mut out, members.len());
     for member in members {
         write_blob(&mut out, member.name.as_bytes());
@@ -102,6 +104,7 @@ pub fn encode(members: &[Member]) -> Vec<u8> {
         for binding in &member.bindings {
             out.extend_from_slice(&binding.index.to_le_bytes());
             out.extend_from_slice(&binding.address.to_le_bytes());
+            out.push(u8::from(binding.gnu_hidden));
         }
         write_usize(&mut out, member.references.len());
         for reference in &member.references {
@@ -142,7 +145,7 @@ fn rows<const N: usize, const WIDE: bool, const VALUES: bool>(out: &mut Vec<u8>,
     }
 }
 pub fn decode(bytes: &[u8]) -> Option<Vec<Member>> {
-    let mut c = Cursor::new(bytes.strip_prefix(b"BENDMR08")?);
+    let mut c = Cursor::new(bytes.strip_prefix(b"BENDMR09")?);
     let members = c.list(25, |c| {
         let name = c.string()?;
         let count = c.num()?;
@@ -194,8 +197,16 @@ pub fn decode(bytes: &[u8]) -> Option<Vec<Member>> {
             0 => None,
             n => Some(u32::try_from(n - 1).ok()?),
         };
-        let bindings =
-            c.list(12, |c| Some(Binding { index: u32::from_le_bytes(c.array::<4>()?), address: c.word()? }))?;
+        let bindings = c.list(13, |c| {
+            let index = u32::from_le_bytes(c.array::<4>()?);
+            let address = c.word()?;
+            let gnu_hidden = match c.array::<1>()?[0] {
+                0 => false,
+                1 => true,
+                _ => return None,
+            };
+            Some(Binding { index, address, gnu_hidden })
+        })?;
         if bindings.windows(2).any(|p| p[0].index >= p[1].index) {
             return None;
         }

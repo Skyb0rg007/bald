@@ -262,10 +262,10 @@ impl From<(u32, u32)> for DynamicSymbolHash {
 
 const _: [(); 8] = [(); std::mem::size_of::<DynamicSymbolHash>()];
 
-/// Dynamic symbol and loader metadata built before synthetic output sections are assigned. Keeping
-/// this phase separate means required section ids do not need placeholder values.
+/// Dynamic symbol and loader metadata preceding synthetic output assignment.
 #[derive(Clone)]
 pub struct DynamicMetadata {
+    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId)>>>,
     pub recovered_direct: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub no_combreloc: bool,
     /// Queried GNU names and earliest retained provider positions, sorted by name.

@@ -22,6 +22,7 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
 
 /// Per-file demands discovered while streaming allocated relocations.
 pub struct ScanResult {
+    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId)>>>,
     pub got: Vec<GotEntry>,
     /// Ordinary global addresses queued for layout's typed namespace merge.
     pub deferred_global_addresses: bool,
@@ -56,7 +57,7 @@ pub struct ScanResult {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: [(); 136] = [(); std::mem::size_of::<ScanResult>()];
+const _: [(); 144] = [(); std::mem::size_of::<ScanResult>()];
 impl ScanResult {
     /// Drop repeats in first-use order, bounding the serial GOT merge.
     /// Explicit callers always receive fully deduplicated large streams.
@@ -77,6 +78,9 @@ impl ScanResult {
             dedup(targets);
         }
         dedup(&mut self.relaxed_imports);
+        if let Some(calls) = &mut self.gnu_hidden_calls {
+            dedup(calls);
+        }
         self
     }
 }
@@ -273,6 +277,7 @@ impl<'a> EhInputs<'a> {
 /// Inputs every architecture-specific relocation scanner consumes.
 #[derive(Clone, Copy)]
 pub struct ScanCommonInputs<'a> {
+    pub gnu_hidden_calls: bool,
     /// The layout collector can fuse ordinary global GOT deduplication and allocation.
     pub defer_global_got: bool,
     pub eh: Option<&'a EhInputs<'a>>,
@@ -804,3 +809,20 @@ pub fn refuse_ifunc(object: &ObjectFile<'_>, symbol: usize, arch: &str) -> anyho
     ))
 }
 pub mod import_filter;
+
+/// GNU PIE call demands localize hidden definitions without changing ELF visibility.
+#[inline]
+pub fn record_hidden_call(
+    calls: &mut Option<Box<Vec<(GlobalId, InputSymbolId)>>>,
+    cx: &ScanCommonInputs<'_>,
+    target: (Option<GlobalId>, InputSymbolId),
+) {
+    if cx.gnu_hidden_calls
+        && let Some(id) = target.0
+    {
+        let global = &cx.resolution.globals[id.index()];
+        if matches!(global.visibility(), 1 | 2) && matches!(global.def, Definition::Section(_)) {
+            calls.get_or_insert_with(Default::default).push((id, target.1));
+        }
+    }
+}

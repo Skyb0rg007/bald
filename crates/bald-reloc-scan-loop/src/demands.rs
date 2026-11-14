@@ -2,7 +2,7 @@
 //! and the shapes of demand most targets share.
 use crate::Site;
 use anyhow::Result;
-use bald_elf_types::SHF_WRITE;
+use bald_elf_types::{self as elf, SHF_WRITE};
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{GlobalId, SectionRelocationId};
 use bald_layout_types::ImportKind;
@@ -10,6 +10,7 @@ use bald_reloc_scan::import_filter::ImportFilter;
 use bald_reloc_scan::{ScanResult, TlsForm, pic_error, readonly_word_import, tls_form};
 /// One file's demands, in relocation order.
 pub struct Demands {
+    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId)>>>,
     pub got: Vec<GotEntry>,
     pub relaxable_got: bool,
     pub narrow_got: bool,
@@ -28,7 +29,7 @@ pub struct Demands {
     filter: ImportFilter,
 }
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1168] = [(); std::mem::size_of::<Demands>()];
+const _: [(); 1176] = [(); std::mem::size_of::<Demands>()];
 impl Default for Demands {
     fn default() -> Self {
         Self::new()
@@ -38,6 +39,7 @@ impl Demands {
     #[inline(always)]
     pub fn new() -> Self {
         Demands {
+            gnu_hidden_calls: None,
             got: Vec::new(),
             relaxable_got: false,
             narrow_got: false,
@@ -73,11 +75,15 @@ impl Demands {
         self.notoc_plt |= other.notoc_plt;
         self.toc_base |= other.toc_base;
         self.relaxed_imports.extend(other.relaxed_imports);
+        if let Some(calls) = other.gnu_hidden_calls {
+            self.gnu_hidden_calls.get_or_insert_with(Default::default).extend(*calls);
+        }
     }
     /// The file's result, with repeats dropped.
     #[inline(always)]
     pub fn finish(self) -> ScanResult {
         ScanResult {
+            gnu_hidden_calls: self.gnu_hidden_calls,
             got: self.got,
             deferred_global_addresses: false,
             relaxable_got: self.relaxable_got,
@@ -107,8 +113,7 @@ impl Demands {
         }
         result
     }
-    /// The loader binds `global` (a dynamic symbol) for a reference of
-    /// `kind`.
+    /// The loader binds `global` for a reference of `kind`.
     #[inline(always)]
     pub fn import(&mut self, global: GlobalId, kind: ImportKind) {
         if self.filter.on {
@@ -127,15 +132,13 @@ impl Demands {
             self.import(global, kind);
         }
     }
-    /// A GOT slot, which the loader fills (an import of `kind`) when `bound`
-    /// names a global.
+    /// A GOT slot, loader-bound as `kind` when `bound` names a global.
     #[inline(always)]
     pub fn slot(&mut self, entry: GotEntry, bound: Option<GlobalId>, kind: ImportKind) {
         self.got.push(entry);
         self.import_if(bound, kind);
     }
-    /// A GOT slot holding the symbol's address, bound by the loader when
-    /// the symbol is interposable.
+    /// A symbol's GOT address slot: loader-bound when interposable.
     #[inline(always)]
     pub fn got_address(&mut self, site: &Site<'_>) {
         let bound = site.interposable().filter(|id| {
@@ -159,8 +162,7 @@ impl Demands {
     pub fn tp_offset(&mut self, site: &Site<'_>) {
         self.slot(GotEntry::TpOff(site.got_target()), site.interposable(), ImportKind::Tls);
     }
-    /// A word-sized absolute address in data: base-relative in a PIC image,
-    /// symbolic (bound by the loader) against an interposable symbol.
+    /// A data address: base-relative in PIC, symbolic when interposable.
     #[inline(always)]
     pub fn absolute_word(&mut self, site: &Site<'_>) {
         self.import_if(site.interposable(), ImportKind::AbsRef);
@@ -182,9 +184,7 @@ impl Demands {
             self.import(g, readonly_word_import(site.cx.common));
         }
     }
-    /// A symbol's size in allocated data: a link-time constant, unless the
-    /// loader binds the symbol and fills the size from a dynamic record of
-    /// the same type at this site.
+    /// A symbol's size: a dynamic record fills it when loader-bound.
     #[inline(always)]
     pub fn size_word(&mut self, site: &Site<'_>) {
         if let Some(global) = site.interposable().filter(|_| site.alloc) {
@@ -193,29 +193,43 @@ impl Demands {
         }
     }
 
-    /// A word the loader fills with a record of its own type, naming
-    /// `global` (an i386 PIE's R_386_PC32 to a library's function).
+    /// A loader-filled typed word (an i386 PIE's R_386_PC32 to an imported function).
     #[cold]
     pub fn loader_word(&mut self, site: &Site<'_>, global: GlobalId) {
         self.absolute.push(SectionRelocationId::from_usize_unchecked(site.shndx, site.index));
         self.import(global, ImportKind::AbsRef);
     }
 
-    /// A call, or a PLT-relative word: through the PLT to an import or to
-    /// an export the loader may interpose.
+    #[inline(always)]
+    pub fn local_call(&mut self, site: &Site<'_>) {
+        if site.cx.common.gnu_hidden_calls
+            && site.alloc
+            && match site.cx.obj.e_machine {
+                elf::EM_RISCV => matches!(site.rtype(), elf::R_RISCV_CALL | elf::R_RISCV_CALL_PLT | elf::R_RISCV_PLT32),
+                elf::EM_AARCH64 => !matches!(site.rtype(), elf::R_AARCH64_CONDBR19 | elf::R_AARCH64_TSTBR14),
+                elf::EM_386 => matches!(site.rtype(), elf::R_386_PLT32 | elf::R_386_32PLT),
+                _ => true,
+            }
+        {
+            bald_reloc_scan::record_hidden_call(
+                &mut self.gnu_hidden_calls,
+                site.cx.common,
+                (site.gidx(), site.target()),
+            );
+        }
+    }
+    /// A call through the PLT when the loader may interpose.
     #[inline(always)]
     pub fn call(&mut self, site: &Site<'_>) {
+        self.local_call(site);
         self.import_if(
             site.interposable().filter(|_| site.flags() & bald_reloc_scan::GF_RELAXABLE == 0),
             ImportKind::PltCall,
         );
     }
 
-    /// An absolute field narrower than a pointer, or one built in
-    /// registers: no dynamic relocation fills it, so a PIC image cannot
-    /// point it at anything that moves. An executable gets a canonical PLT
-    /// or a copy for an import, as for any direct reference. `name` is the
-    /// target's relocation-name table.
+    /// A narrow or register-built absolute field cannot slide in a PIC image.
+    /// Executable imports need a canonical PLT or copy; `name` diagnoses it.
     #[inline(always)]
     pub fn absolute_field(&mut self, site: &Site<'_>, pic: bool, name: fn(u32) -> String) -> Result<()> {
         if pic && (site.moves() || site.cx.common.lld && site.interposable().is_some()) {
@@ -254,8 +268,7 @@ impl Demands {
         Ok(())
     }
 
-    /// An import's process-wide address: a canonical PLT or a copy. Suppress
-    /// repeated demands without changing their first-occurrence order.
+    /// An import's canonical PLT or copy address, in first-demand order.
     #[inline(always)]
     pub fn address_import(&mut self, global: GlobalId) {
         if !self.filter.on {
@@ -280,8 +293,7 @@ impl Demands {
         self.import_if(interposable, ImportKind::Tls);
     }
 
-    /// A general-dynamic access on a target that relaxes it in an
-    /// executable (`bald_reloc_scan::tls_form`). Returns the form.
+    /// A general-dynamic access, with the form `tls_form` selects.
     #[inline(always)]
     pub fn general_dynamic(&mut self, site: &Site<'_>) -> TlsForm {
         let interposable = site.interposable();

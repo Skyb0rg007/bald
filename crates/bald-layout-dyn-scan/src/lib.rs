@@ -55,6 +55,7 @@ pub struct ScanPrepareOptions<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct ScanOptions<'a> {
+    pub emit_symtab: bool,
     pub tls_ie_layout: bool,
     pub noinhibit_exec: bool,
     pub arch: Arch,
@@ -219,6 +220,7 @@ pub fn scan_prepare(
             {
                 return false;
             }
+            let visible = matches!(g.visibility(), 0 | 3);
             match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
@@ -232,11 +234,9 @@ pub fn scan_prepare(
                     {
                         return false;
                     }
-                    matches!(g.visibility(), 0 | 3)
+                    visible
                 }
-                Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
-                    matches!(g.visibility(), 0 | 3)
-                }
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } => visible,
                 Definition::LinkerDefined
                     if bald_resolve_types::start_stop_suffix(g.name).is_some()
                         || ((bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
@@ -246,14 +246,14 @@ pub fn scan_prepare(
                         || script_defined.contains(g.name)
                         || (resolution.linker_aliases.iter()).any(|&(alias, _)| alias == g.name) =>
                 {
-                    matches!(g.visibility(), 0 | 3)
+                    visible
                         || !lld_exports
                             && resolution.start_stop_defined.contains(&id)
                             && !resolution.is_defsym_alias(id)
                 }
-                Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
+                Definition::Absolute { .. } => visible,
                 Definition::WeakUndef if gnu_weak_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 => {
-                    matches!(g.visibility(), 0 | 3)
+                    visible
                 }
                 Definition::LinkerDefined | Definition::WeakUndef => false,
                 Definition::DeferredUndef | Definition::Dynamic { .. } => false,
@@ -418,6 +418,7 @@ pub fn scan_prepare(
                 return;
             }
             let g = &resolution.globals[gidx.index()];
+            let visible = matches!(g.visibility(), 0 | 3);
             let exported_vis = match g.def {
                 Definition::Section(r) => {
                     let obj = &files[r.file.index()];
@@ -431,14 +432,12 @@ pub fn scan_prepare(
                             exclude_libs,
                             lld_exports,
                         ) && !(has_excluded_lto && excluded_lto_symbols.contains(g.name)))
-                        && matches!(g.visibility(), 0 | 3)
+                        && visible
                 }
-                Definition::Common { .. } | Definition::DiscardedCommon { .. } => {
-                    matches!(g.visibility(), 0 | 3)
-                }
+                Definition::Common { .. } | Definition::DiscardedCommon { .. } => visible,
                 Definition::LinkerDefined => {
                     !lld_exports && resolution.start_stop_defined.contains(&gidx) && !resolution.is_defsym_alias(gidx)
-                        || matches!(g.visibility(), 0 | 3)
+                        || visible
                             && (g.name == b"__global_pointer$"
                                 || script_defined.contains(g.name)
                                 || resolution.is_defsym_alias(gidx)
@@ -447,7 +446,7 @@ pub fn scan_prepare(
                                     || !lld_exports && bald_elf_reserved_symbols::gnu_export_bound(g.name))
                                     || !lld_exports && !shared && g.name == b"__executable_start"))
                 }
-                Definition::Absolute { .. } => matches!(g.visibility(), 0 | 3),
+                Definition::Absolute { .. } => visible,
                 Definition::WeakUndef => {
                     gnu_weak_executable_tls && g.tls & bald_resolve_types::TLS_REFERENCE != 0 && g.visibility() == 0
                 }
@@ -633,6 +632,7 @@ pub fn scan_pre(
         inputs: ScanInputs {
             files,
             common: ScanCommonInputs {
+                gnu_hidden_calls: opts.emit_symtab && !lld && opts.pie && !opts.prepare.shared,
                 defer_global_got: true,
                 scripted: opts.prepare.script.is_some(),
                 eh: Some(&eh),

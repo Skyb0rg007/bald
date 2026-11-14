@@ -571,6 +571,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
         let interposable = s.interposable().is_some();
         match rtype {
             R_PPC64_REL24 | R_PPC64_REL24_NOTOC | R_PPC64_REL24_P9NOTOC => {
+                out.local_call(s);
                 if section.relaxed_call.take(s.rela.r_offset) {
                     // Dropped, but still the live section's reference: an
                     // import it names stays in `.dynsym`, as on x86.
@@ -586,6 +587,7 @@ impl<A: Abi> RelocScan for Ppc64<A> {
             // A conditional branch to a function the loader binds goes
             // through its PLT stub (`bald_ppc64_calls::Calls::local_branch`).
             R_PPC64_REL14 | R_PPC64_REL14_BRTAKEN | R_PPC64_REL14_BRNTAKEN => {
+                out.local_call(s);
                 s.not_absolute(name)?;
                 out.import_if(s.interposable(), ImportKind::PltCall);
             }

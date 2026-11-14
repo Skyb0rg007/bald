@@ -176,12 +176,16 @@ impl RelocScan for X86<'_> {
     }
 
     #[inline(always)]
-    fn resolves(&self, _: &FileCx<'_>, class: u8) -> bool {
+    fn resolves(&self, cx: &FileCx<'_>, class: u8) -> bool {
         class & (RC_FULL | RC_PIE_ABS | RC_SYMBOL) != 0
+            || cx.common.gnu_hidden_calls && (class >> RK_SHIFT) & RK_MASK == RK_PLTCALL
     }
 
     #[inline(always)]
     fn scan(&mut self, class: u8, s: &Site<'_>, section: &mut X86Section<'_>, out: &mut Demands) -> Result<usize> {
+        if (class >> RK_SHIFT) & RK_MASK == RK_PLTCALL {
+            out.local_call(s);
+        }
         if !s.cx.common.lld
             && s.cx.common.pic
             && !s.shared()

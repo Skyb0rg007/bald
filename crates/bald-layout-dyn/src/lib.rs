@@ -139,6 +139,7 @@ pub fn build_dynamic_shape(
         size_hint: relr_size_hint,
     };
     let DynamicInputs {
+        gnu_hidden_calls,
         direct_sites,
         mut exports,
         dso_name_globals,
@@ -271,6 +272,7 @@ pub fn build_dynamic_shape(
             mark_plt: opts.output.mark_plt && opts.output.arch == bald_elf_types::Arch::X86_64,
         })?;
         metadata.ppc64_multi_toc = notoc_plt;
+        metadata.gnu_hidden_calls = gnu_hidden_calls;
         if metadata.needed_off.is_empty()
             && !opts.output.lld
             && !opts.output.shared

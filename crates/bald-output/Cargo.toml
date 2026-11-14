@@ -8,6 +8,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-name = { path = "../bald-input-name" }
+bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 bald-reloc = { path = "../bald-reloc" }
 bald-output-retain = { path = "../bald-output-retain" }
 bald-relink-lazy-capture = { path = "../bald-relink-lazy-capture" }

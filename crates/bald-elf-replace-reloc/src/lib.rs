@@ -26,6 +26,10 @@ pub struct Target {
     pub weak_undefined: bool,
     /// A defined name whose GOT loads may become direct references.
     pub relaxable: bool,
+    /// Its selected definition is hidden/internal or was localized in the image.
+    pub gnu_hidden: bool,
+    /// A former global that the image holds LOCAL; sensitivity needs call provenance.
+    pub gnu_localized: bool,
     /// For a function of the object's own that moved: its body, where a
     /// call from that object goes without the jump left at `address`. Only
     /// RISC-V's far jump needs a register, which a caller in the function's

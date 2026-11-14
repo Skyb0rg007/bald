@@ -333,6 +333,9 @@ impl RelocScan for LoongArch<'_> {
     fn classify(&self, cx: &FileCx<'_>, rela: &Rela, alloc: bool) -> Result<Option<u32>> {
         let rtype = rela.rtype();
         if matches!(rtype, R_LARCH_B16 | R_LARCH_B21) {
+            if alloc && cx.common.gnu_hidden_calls {
+                return Ok(Some(rtype));
+            }
             if alloc
                 && cx.common.pic
                 && cx.common.lld

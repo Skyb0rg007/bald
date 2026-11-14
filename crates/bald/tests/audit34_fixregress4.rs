@@ -239,3 +239,282 @@ fn gnu_static_forced_undefined_names_of_weak_or_discarded_symbols_stay_out_of_sy
     case.link("ld", &["-u", "nothere", "--unresolved-symbols=ignore-all", "m.o", "-o", "out"]);
     assert!(case.tool("readelf", &["-sW", "out"]).contains("GLOBAL DEFAULT  UND nothere"));
 }
+
+/// GNU PIE localizes hidden/internal definitions named by PLT-capable
+/// calls, independently of the symbol's type or whether it takes a slot.
+/// An address alone leaves them global; protected definitions stay global.
+#[test]
+fn gnu_pie_hidden_metadata_follows_call_demands() {
+    let case = Case::new();
+    for kind in ["notype", "function"] {
+        case.assemble(
+            "defs.o",
+            &format!(
+                ".text\n.globl h,i,p\n.hidden h\n.internal i\n.protected p\n\
+             .type h,@{kind}\n.type i,@{kind}\n.type p,@{kind}\n\
+             h: ret\ni: ret\np: ret\n.section .note.GNU-stack,\"\",@progbits\n"
+            ),
+        );
+        for calls in [false, true] {
+            let refs = if calls {
+                "call h@PLT\ncall i@PLT\ncall p@PLT"
+            } else {
+                "lea h(%rip),%rax\nlea i(%rip),%rax\nlea p(%rip),%rax"
+            };
+            case.assemble("refs.o", &format!(".text\n.globl entry\nentry:\n{refs}\nret\n"));
+            for flavor in ["ld", "ld.lld"] {
+                for output in ["-pie", "-no-pie", "-shared"] {
+                    case.link(flavor, &[output, "--no-dynamic-linker", "-e", "entry", "defs.o", "refs.o", "-o", "out"]);
+                    let local = flavor == "ld.lld" || output == "-shared" || output == "-pie" && calls;
+                    for (name, visibility) in [("h", "HIDDEN"), ("i", "INTERNAL")] {
+                        let expected = if flavor == "ld.lld" {
+                            ("LOCAL", visibility)
+                        } else if local {
+                            ("LOCAL", "DEFAULT")
+                        } else {
+                            ("GLOBAL", visibility)
+                        };
+                        assert_eq!(
+                            case.symtab_entry("out", name),
+                            (expected.0.into(), expected.1.into()),
+                            "{flavor} {output} calls={calls} {kind} {name}"
+                        );
+                    }
+                    assert_eq!(case.symtab_entry("out", "p"), ("GLOBAL".into(), "PROTECTED".into()));
+                }
+            }
+        }
+    }
+}
+
+/// Changing only PC32 to PLT32 changes GNU PIE metadata even when the
+/// relocation field, body size, undefined names and provider all stay put.
+#[test]
+fn hidden_pie_call_transitions_match_fresh_links_and_keep_ordinary_edits_fast() {
+    let case = Case::new();
+    case.assemble("entry.o", ".text\n.globl entry\nentry:\ncall caller1\nmov %eax,%ebx\ncall caller2\nadd %ebx,%eax\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
+    case.assemble(
+        "provider.o",
+        ".text\n.globl h\n.hidden h\n.type h,@function\nh: mov $42,%eax\nret\n.fill 128,1,0x90\n",
+    );
+    let provider = std::fs::read(case.dir.join("provider.o")).unwrap();
+    let common = [
+        "--no-fork",
+        "--threads=1",
+        "--incremental",
+        "--stats",
+        "-pie",
+        "--no-dynamic-linker",
+        "--build-id=none",
+        "-e",
+        "entry",
+        "entry.o",
+        "provider.o",
+        "caller1.o",
+        "caller2.o",
+    ];
+    let warm = || {
+        let output = Command::new(case.dir.join("ld"))
+            .args(common)
+            .args(["-o", "warm"])
+            .current_dir(&case.dir)
+            .env("BALD_CACHE", case.dir.join("cache"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stderr).unwrap()
+    };
+    for (step, (one, two, variant)) in [
+        (false, false, false),
+        (true, false, false),
+        (true, false, true),
+        (false, false, false),
+        (true, true, false),
+        (false, true, false),
+        (false, false, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (name, calls) in [("caller1", one), ("caller2", two)] {
+            let body = if calls {
+                ".byte 0x66,0x90\ncall h@PLT\nnop\nnop\nnop\nnop\nnop"
+            } else {
+                "lea h(%rip),%rax\nmov $42,%eax"
+            };
+            let padding = if variant && name == "caller1" { ".byte 0x66,0x90" } else { "nop\nnop" };
+            case.assemble(
+                &format!("{name}.o"),
+                &format!(
+                    ".text\n.globl {name}\n.type {name},@function\n{name}:\n{body}\n{padding}\nret\n.fill 128,1,0x90\n"
+                ),
+            );
+        }
+        assert_eq!(std::fs::read(case.dir.join("provider.o")).unwrap(), provider);
+        let route = warm();
+        case.link("ld", &[common.as_slice(), &["-o", "fresh"]].concat());
+        let expected = if one || two { ("LOCAL".into(), "DEFAULT".into()) } else { ("GLOBAL".into(), "HIDDEN".into()) };
+        assert_eq!(case.symtab_entry("warm", "h"), expected, "step {step}: {route}");
+        assert_eq!(case.symtab_entry("warm", "h"), case.symtab_entry("fresh", "h"));
+        for image in ["warm", "fresh"] {
+            assert_eq!(Command::new(case.dir.join(image)).status().unwrap().code(), Some(84));
+        }
+        if step == 2 {
+            assert!(route.contains("patch-link") || route.contains("replace-link"), "{route}");
+        }
+        assert!(warm().contains("null-link"), "step {step}");
+    }
+}
+
+/// A branch instruction is not by itself the GNU localization predicate:
+/// AArch64/RISC-V narrow branches preserve globals; LoongArch's do not.
+#[test]
+fn cross_pie_hidden_metadata_uses_target_relocation_families() {
+    let case = Case::new();
+    for (target, emulation, reference, ret, local) in [
+        ("x86_64-linux-gnu", "elf_x86_64", ".quad h@PLTOFF", "ret", true),
+        ("i386-linux-gnu", "elf_i386", "call h", "ret", false),
+        ("i386-linux-gnu", "elf_i386", "call h@PLT", "ret", true),
+        ("aarch64-linux-gnu", "aarch64linux", "b.eq h", "ret", false),
+        ("aarch64-linux-gnu", "aarch64linux", "tbz x0,#0,h", "ret", false),
+        ("riscv64-linux-gnu", "elf64lriscv", ".word 0x63\n.reloc 0,R_RISCV_BRANCH,h", "ret", false),
+        ("riscv64-linux-gnu", "elf64lriscv", "jal ra,h", "ret", false),
+        ("riscv64-linux-gnu", "elf64lriscv", ".half 0xc001\n.reloc 0,R_RISCV_RVC_BRANCH,h", "ret", false),
+        ("riscv64-linux-gnu", "elf64lriscv", ".half 0xa001\n.reloc 0,R_RISCV_RVC_JUMP,h", "ret", false),
+        ("loongarch64-linux-gnu", "elf64loongarch", "beq $a0,$a1,h", "jr $ra", true),
+        ("loongarch64-linux-gnu", "elf64loongarch", "beqz $a0,h", "jr $ra", true),
+        ("powerpc64le-linux-gnu", "elf64lppc", "beq h", "blr", true),
+    ] {
+        let header = if target.starts_with("powerpc") { ".abiversion 2\n" } else { "" };
+        case.write("defs.s", &format!("{header}.text\n.globl h\n.hidden h\n.type h,@function\nh: {ret}\n"));
+        let probe = Command::new("clang")
+            .args(["--target", target, "-c", "defs.s", "-o", "defs.o"])
+            .current_dir(&case.dir)
+            .output()
+            .unwrap();
+        if !probe.status.success() {
+            eprintln!("skipping unavailable {target} assembler: {}", String::from_utf8_lossy(&probe.stderr));
+            continue;
+        }
+        case.write("dso.s", &format!("{header}.text\n.globl g\ng: {ret}\n"));
+        case.tool("clang", &["--target", target, "-c", "dso.s", "-o", "dso.o"]);
+        for (imported, allocated) in [(false, true), (true, true), (false, false)] {
+            let word = if target.starts_with("i386") { ".long" } else { ".quad" };
+            let data = if imported { format!(".data\n{word} g\n") } else { String::new() };
+            let section = if allocated { ".text" } else { ".section .debug_ref,\"\",@progbits" };
+            case.write("refs.s", &format!("{header}.section .text.entry,\"ax\",@progbits\n.globl entry\nentry: {ret}\n{section}\n{reference}\n{ret}\n{data}"));
+            case.tool("clang", &["--target", target, "-c", "refs.s", "-o", "refs.o"]);
+            for flavor in ["ld", "ld.lld"] {
+                case.link(flavor, &["-m", emulation, "-shared", "dso.o", "-o", "provider.so"]);
+                let mut args = vec![
+                    "-m",
+                    emulation,
+                    "-pie",
+                    "--no-dynamic-linker",
+                    "-e",
+                    "entry",
+                    "defs.o",
+                    "refs.o",
+                    "-o",
+                    "out",
+                ];
+                if imported {
+                    args.push("provider.so");
+                }
+                case.link(flavor, &args);
+                let expected = if flavor == "ld.lld" {
+                    ("LOCAL", "HIDDEN")
+                } else if local && allocated {
+                    ("LOCAL", "DEFAULT")
+                } else {
+                    ("GLOBAL", "HIDDEN")
+                };
+                assert_eq!(
+                    case.symtab_entry("out", "h"),
+                    (expected.0.into(), expected.1.into()),
+                    "{target} {reference} {flavor} imported={imported} allocated={allocated}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn visible_calls_and_wrapped_hidden_calls_keep_exact_source_provenance() {
+    for wrapped_hidden in [false, true] {
+        let case = Case::new();
+        let name = if wrapped_hidden { "__wrap_h" } else { "h" };
+        let visibility = if wrapped_hidden { ".hidden __wrap_h\n" } else { "" };
+        case.assemble("entry.o", ".text\n.globl entry\nentry: call caller\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
+        case.assemble("provider.o", &format!(".text\n.globl {name}\n{visibility}.type {name},@function\n{name}: mov $42,%eax\nret\n.fill 128,1,0x90\n"));
+        let mut common = vec![
+            "--no-fork",
+            "--threads=1",
+            "--incremental",
+            "--stats",
+            "-pie",
+            "--no-dynamic-linker",
+            "--build-id=none",
+            "-e",
+            "entry",
+            "entry.o",
+            "provider.o",
+            "caller.o",
+        ];
+        if wrapped_hidden {
+            common.push("--wrap=h");
+        }
+        let warm = || {
+            let output = Command::new(case.dir.join("ld"))
+                .args(&common)
+                .args(["-o", "warm"])
+                .current_dir(&case.dir)
+                .env("BALD_CACHE", case.dir.join("cache"))
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            String::from_utf8(output.stderr).unwrap()
+        };
+        for (step, (calls, edit)) in
+            [(true, false), (false, false), (true, false), (true, true), (false, false)].into_iter().enumerate()
+        {
+            let body = if calls {
+                ".byte 0x66,0x90\ncall h@PLT\nnop\nnop\nnop\nnop\nnop"
+            } else {
+                "lea h(%rip),%rax\nmov $42,%eax"
+            };
+            let padding = if edit { ".byte 0x66,0x90" } else { "nop\nnop" };
+            case.assemble(
+                "caller.o",
+                &format!(
+                    ".text\n.globl caller\n.type caller,@function\ncaller:\n{body}\n{padding}\nret\n.fill 128,1,0x90\n"
+                ),
+            );
+            let route = warm();
+            case.link("ld", &[common.as_slice(), &["-o", "fresh"]].concat());
+            let expected = if wrapped_hidden && calls {
+                ("LOCAL", "DEFAULT")
+            } else if wrapped_hidden {
+                ("GLOBAL", "HIDDEN")
+            } else {
+                ("GLOBAL", "DEFAULT")
+            };
+            assert_eq!(
+                case.symtab_entry("warm", name),
+                (expected.0.into(), expected.1.into()),
+                "{wrapped_hidden} step {step}: {route}"
+            );
+            assert_eq!(case.symtab_entry("warm", name), case.symtab_entry("fresh", name));
+            for image in ["warm", "fresh"] {
+                assert_eq!(Command::new(case.dir.join(image)).status().unwrap().code(), Some(42));
+            }
+            if step > 0 && (!wrapped_hidden || edit) {
+                assert!(
+                    route.contains("patch-link") || route.contains("replace-link"),
+                    "{wrapped_hidden} step {step}: {route}"
+                );
+            }
+            assert!(warm().contains("null-link"), "{wrapped_hidden} step {step}");
+        }
+    }
+}

@@ -29,6 +29,7 @@ pub struct Pinned {
 /// Where a changed object is in the image now.
 #[derive(Default)]
 pub struct Old {
+    pub gnu_calls: Vec<(u32, u64, u64)>,
     /// Its loaded sections: address, size, executable.
     pub ranges: Vec<(u64, u64, bool)>,
     pub globals: FxHashMap<Vec<u8>, Pinned>,
@@ -109,7 +110,9 @@ pub struct Areas {
     /// Where that room starts: the full link's own slots end there.
     pub room: u64,
 }
-pub struct Options {
+pub struct Options<'a> {
+    pub name_keys: &'a bald_input_name::NameHashKeys,
+    pub hidden_call_targets: &'a [(u32, u64, u64)],
     pub gc: bool,
     pub pie: bool,
     pub relax: bool,
@@ -162,6 +165,7 @@ pub enum Slot {
     ThreadImport(u32),
 }
 pub struct Plan {
+    pub gnu_calls: Vec<Vec<(u32, u64, u64)>>,
     /// A pinned name changed objects: later edits must prove storage ownership.
     pub shared_ownership: bool,
     pub objects: Vec<Laid>,
@@ -375,6 +379,7 @@ pub fn plan(
     }
     let mut plan = Plan {
         shared_ownership: false,
+        gnu_calls: Vec::new(),
         objects: Vec::new(),
         thunks: Vec::new(),
         stubs: Vec::new(),

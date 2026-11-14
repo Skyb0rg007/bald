@@ -422,7 +422,7 @@ fn binding(
     {
         return None;
     }
-    let address = if index >= object.first_global {
+    let (address, gnu_hidden) = if index >= object.first_global {
         let global = layout.resolution.file_globals[file][index - object.first_global];
         if !unique.get(global.index()).copied().unwrap_or(false) {
             return None;
@@ -439,16 +439,16 @@ fn binding(
         if address != resolved.value.resolved_value() {
             return None;
         }
-        address
+        (address, matches!(resolved.visibility(), 1 | 2))
     } else {
         let symbol = &object.symbols[index];
         if object.sections[object.sym_real_section(index)?.index()].sh_flags & bald_elf_types::SHF_TLS != 0 {
             return None;
         }
         let (output, offset) = placed(layout, file, object.sym_real_section(index)?.index())?;
-        output.addr.checked_add(offset)?.checked_add(symbol.st_value)?
+        (output.addr.checked_add(offset)?.checked_add(symbol.st_value)?, false)
     };
-    Some(bald_elf_incr_endbr_codec::Binding { index: u32::try_from(index).ok()?, address })
+    Some(bald_elf_incr_endbr_codec::Binding { index: u32::try_from(index).ok()?, address, gnu_hidden })
 }
 
 /// A numeric retarget admits a unique selected strong or weak section source.

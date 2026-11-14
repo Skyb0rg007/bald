@@ -217,9 +217,19 @@ fn selected_binding_directory_roundtrips_and_rejects_duplicate_or_unsorted_indic
         owner: None,
         heads: Vec::new(),
         references: Vec::new(),
-        bindings: vec![Binding { index: 3, address: 0 }, Binding { index: 9, address: u64::MAX }],
+        bindings: vec![
+            Binding { index: 3, address: 0, gnu_hidden: false },
+            Binding { index: 9, address: u64::MAX, gnu_hidden: true },
+        ],
     }];
     assert_eq!(decode(&encode(&members)), Some(members.clone()));
+    let mut invalid = encode(&members);
+    let flag = invalid.len() - 9; // Last binding's flag precedes the empty reference count.
+    invalid[flag] = 2;
+    assert!(decode(&invalid).is_none());
+    let mut legacy = encode(&members);
+    legacy[..8].copy_from_slice(b"BENDMR08");
+    assert!(decode(&legacy).is_none());
     members[0].bindings[1].index = 3;
     assert!(decode(&encode(&members)).is_none());
     members[0].bindings[1].index = 1;

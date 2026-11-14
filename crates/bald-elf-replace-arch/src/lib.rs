@@ -215,6 +215,17 @@ impl Machine {
         self == Machine::Riscv64
     }
 
+    /// Relocation families that make GNU PIE hidden targets local in `.symtab`.
+    pub fn gnu_localizing_call(self, kind: u32) -> bool {
+        match self {
+            Machine::X86_64 => matches!(kind, R_X86_64_PLT32 | bald_elf_types::R_X86_64_PLTOFF64),
+            Machine::Aarch64 => {
+                bald_elf_replace_reloc_aarch64::is_call(kind) || kind == bald_elf_types::R_AARCH64_PLT32
+            }
+            Machine::Riscv64 => bald_elf_replace_reloc_riscv64::is_call(kind) || kind == bald_elf_types::R_RISCV_PLT32,
+        }
+    }
+
     /// Whether a relocation may name no symbol and read no address: RISC-V
     /// marks alignment padding with one.
     pub fn marks_padding(self) -> bool {

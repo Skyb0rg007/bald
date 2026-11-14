@@ -354,6 +354,7 @@ where
     let notext_words =
         bald_reloc_scan::notext_words(opts.target.arch, !opts.dynamic.text, opts.dynamic.lld_exports, pic);
     let scan = bald_layout_dyn_scan::ScanOptions {
+        emit_symtab: !opts.sections.strip_all,
         tls_ie_layout: opts.script.sections.is_none()
             && opts.script.section_start.is_empty()
             && opts.image.control.section_order.is_empty()

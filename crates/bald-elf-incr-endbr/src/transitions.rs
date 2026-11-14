@@ -34,6 +34,7 @@ pub fn prepare(
     }
     // Scalar edits share one checked image table across every changed field.
     let image_headers = std::cell::LazyCell::new(|| bald_elf_image_headers::section_table(image).ok());
+    let pie = std::cell::LazyCell::new(|| pie_image(image));
     let loaded = cache.loaded()?;
     let mut deltas = BTreeMap::<u64, i128>::new();
     let mut scalar_writes = BTreeMap::<usize, Vec<FieldWrite>>::new();
@@ -97,6 +98,16 @@ pub fn prepare(
                 let snapshot = old_blob.relocation_snapshot(bald_input_types::SectionId::from_u32(change.section))?;
                 let old_row = snapshot.bytes.get(offset..offset.checked_add(24)?)?;
                 let executable = view.section(change.section as usize)?.flags() & bald_elf_types::SHF_EXECINSTR != 0;
+                if !plan.output.lld
+                    && old_blob.out_symtab_off != 0
+                    && view.section(change.section as usize)?.flags() & bald_elf_types::SHF_ALLOC != 0
+                    && (*pie)?
+                    && hidden_call_changed(member, old_row, row)?
+                {
+                    // The numeric proof preserves addresses, not GNU's binding
+                    // change when a hidden target gains or loses a PLT call.
+                    return None;
+                }
                 if old_row[12..24] != row[12..24] {
                     if !scalar_graph_fixed {
                         return None;
@@ -287,6 +298,80 @@ pub fn prepare(
         file.route_changes.clear();
     }
     Some(result)
+}
+
+fn hidden_call_changed(member: &Member, old: &[u8], new: &[u8]) -> Option<bool> {
+    let kind = |row: &[u8]| Some(u32::from_le_bytes(row.get(8..12)?.try_into().ok()?));
+    let index = |row: &[u8]| Some(u32::from_le_bytes(row.get(12..16)?.try_into().ok()?));
+    let (old_index, new_index) = (index(old)?, index(new)?);
+    let (old_call, new_call) =
+        (kind(old)? == bald_elf_types::R_X86_64_PLT32, kind(new)? == bald_elf_types::R_X86_64_PLT32);
+    if (!old_call && !new_call) || old_call == new_call && old_index == new_index {
+        return Some(false);
+    }
+    let hidden = |index| {
+        let at = member.bindings.binary_search_by_key(&index, |binding| binding.index).ok()?;
+        Some(member.bindings[at].gnu_hidden)
+    };
+    Some(old_call && hidden(old_index)? || new_call && hidden(new_index)?)
+}
+
+fn pie_image(image: &[u8]) -> Option<bool> {
+    if u16::from_le_bytes(image.get(16..18)?.try_into().ok()?) != bald_elf_types::ET_DYN {
+        return Some(false);
+    }
+    let view = bald_elf64_view::Elf64View::parse(image).ok()?;
+    for section in view.sections().filter(|section| section.section_type() == bald_elf_types::SHT_DYNAMIC) {
+        let bytes = image.get(section.file_range(image.len())?)?;
+        if !bytes.len().is_multiple_of(16) {
+            return None;
+        }
+        for row in bytes.as_chunks::<16>().0 {
+            if i64::from_le_bytes(row[..8].try_into().ok()?) == bald_elf_types::DT_FLAGS_1
+                && u64::from_le_bytes(row[8..].try_into().ok()?) & bald_elf_types::DF_1_PIE != 0
+            {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hidden_call_changed;
+    use bald_elf_incr_endbr_codec::{Binding, Member};
+    use bald_elf_types::{R_X86_64_PC32, R_X86_64_PLT32};
+    #[test]
+    fn selected_hidden_calls_require_binding_reclassification_only_on_demand_changes() {
+        let member = Member {
+            bindings: vec![
+                Binding { index: 3, address: 0x1000, gnu_hidden: true },
+                Binding { index: 4, address: 0x2000, gnu_hidden: false },
+            ],
+            name: String::new(),
+            heads: Vec::new(),
+            references: Vec::new(),
+            owner: None,
+        };
+        let row = |kind: u32, index: u32, addend: i64| {
+            let mut bytes = [0; 24];
+            bytes[8..12].copy_from_slice(&kind.to_le_bytes());
+            bytes[12..16].copy_from_slice(&index.to_le_bytes());
+            bytes[16..].copy_from_slice(&addend.to_le_bytes());
+            bytes
+        };
+        for (old, new, expected) in [
+            (row(R_X86_64_PC32, 3, -4), row(R_X86_64_PLT32, 3, -4), Some(true)),
+            (row(R_X86_64_PLT32, 3, -4), row(R_X86_64_PC32, 3, -4), Some(true)),
+            (row(R_X86_64_PLT32, 3, -4), row(R_X86_64_PLT32, 3, 0), Some(false)),
+            (row(R_X86_64_PC32, 4, -4), row(R_X86_64_PLT32, 4, -4), Some(false)),
+            (row(R_X86_64_PLT32, 3, -4), row(R_X86_64_PLT32, 4, -4), Some(true)),
+            (row(R_X86_64_PC32, 9, -4), row(R_X86_64_PLT32, 9, -4), None),
+        ] {
+            assert_eq!(hidden_call_changed(&member, &old, &new), expected);
+        }
+    }
 }
 
 /// The bytes a landing pad in state `target` holds: the pad, or the NOP a

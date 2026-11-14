@@ -673,3 +673,18 @@ pub fn ranked_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
     ordered.extend(tail);
     ordered
 }
+
+/// Apply sparse GNU PIE call facts while records still use global identities.
+pub fn localize_call_records(
+    records: &mut GlobalRecords<'_>,
+    calls: Option<&[(GlobalId, bald_input_types::InputSymbolId)]>,
+) {
+    for (id, _) in calls.into_iter().flatten() {
+        if let Some(symbol) = record_mut(records, id.index())
+            && !symbol.is_undef()
+            && matches!(symbol.st_other & 3, 1 | 2)
+        {
+            symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 15);
+        }
+    }
+}

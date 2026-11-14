@@ -182,12 +182,10 @@ impl<'a> Image<'a> {
             asked: std::sync::Mutex::default(),
         })
     }
-
     /// `.symtab`'s entries, decoded once.
     pub fn symbols(&self) -> Option<&[Symbol]> {
         made(&self.symbols, || self.elf.symbols(self.symtab?)).as_deref()
     }
-
     /// The global definitions of `names`: each name's `.symtab` entry that
     /// was global in its object. A hidden global is local in the output, but
     /// keeps its visibility. A name several objects define (weak copies)
@@ -234,7 +232,11 @@ impl<'a> Image<'a> {
         }
         found
     }
-
+    /// A previous `globals` query's proof of regular-global provenance for a local name.
+    /// `None` leaves unqueried names conservative; false excludes a regular-global origin.
+    pub fn localized_provenance(&self, name: &[u8]) -> Option<bool> {
+        self.asked.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(name).map(Option::is_some)
+    }
     /// The globals of sections the link folded, which its `.symtab` leaves
     /// out: each is where the section its own was folded into is.
     fn add_folded(&self, names: &FxHashSet<&[u8]>, found: &mut FxHashMap<Vec<u8>, Option<Symbol>>) {

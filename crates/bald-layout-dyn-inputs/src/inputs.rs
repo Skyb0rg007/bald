@@ -10,10 +10,10 @@ use bald_layout_types::{GlobalSet, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 pub struct DynamicInputs {
+    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId)>>>,
     pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub exports: Vec<GlobalId>,
     pub dso_name_globals: Vec<Option<GlobalId>>,
-    /// Where `exports` turns to what only a shared library asked for.
     pub library_exports: usize,
     pub export_node: bald_version_script::ExportNodes,
     pub explicit_ver: FxHashMap<GlobalId, (Vec<u8>, bool)>,
@@ -27,9 +27,7 @@ pub struct DynamicInputs {
     pub abs64_sites: Vec<Vec<SectionRelocationId>>,
     pub auth_data_sites: Option<Box<bald_layout_types::AuthDataSites>>,
     pub has_pc_relative_imports: bool,
-    /// Some file's Power10 call goes through the PLT (`ScanResult::notoc_plt`).
     pub notoc_plt: bool,
-    /// Some file makes a TOC-relative reference (`ScanResult::toc_base`).
     pub toc_base: bool,
 }
 pub fn collect(
@@ -194,7 +192,8 @@ pub fn collect(
     let mut has_pc_relative_imports = false;
     let mut notoc_plt = false;
     let mut toc_base = false;
-    let mut relaxed_imports = Vec::new();
+    let (mut relaxed_imports, mut gnu_hidden_calls) =
+        (Vec::new(), None::<Box<Vec<(GlobalId, bald_input_types::InputSymbolId)>>>);
     let folded = bald_folded_sections::FoldedSections::new(folds, files.iter().map(|object| object.sections.len()));
     let excluded = files.iter().any(|file| file.section_features.has_excluded(scan_options.prepare.lld_exports));
     if separate_direct && !descriptor_direct && direct_ifuncs.len() > 1 && iplt.slots.len() != iplt.keys.len() {
@@ -276,6 +275,9 @@ pub fn collect(
                 .push((bald_input_types::FileId::from_usize_unchecked(file), authenticated));
         }
         relaxed_imports.extend(scan.relaxed_imports);
+        if let Some(calls) = scan.gnu_hidden_calls {
+            gnu_hidden_calls.get_or_insert_with(Default::default).extend(*calls);
+        }
         if tls_offset_words && scan.has_auth_data && !scan.absolute_sites.is_empty() {
             bald_reloc_recovery::tls::retain(files, resolution, &global_flags, file, &mut scan.absolute_sites);
         }
@@ -322,7 +324,6 @@ pub fn collect(
         && !scan_options.prepare.gc_sections
         && (scan_options.prepare.shared || !dsos.is_empty())
     {
-        // Publish weak declarations settled statically too; strong ones are already recorded.
         let mut weak = resolution
             .undefined
             .iter()
@@ -352,11 +353,9 @@ pub fn collect(
                 && seen.insert(*id)
         }));
     }
-    // A --defsym reference that became regular is no longer a naked import.
     if !resolution.defsym_aliases.is_empty() {
         naked_dynamic_imports.retain(|id| matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. }));
     }
-    // Recover x86 names published despite a locally settled direct reference.
     let x86 = matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86);
     if x86 && !scan_options.prepare.lld_exports && scan_options.prepare.dynamic_undefined_weak == Some(true) {
         for id in relaxed_imports {
@@ -394,6 +393,7 @@ pub fn collect(
         got.arrange_ppc32();
     }
     Ok(DynamicInputs {
+        gnu_hidden_calls,
         direct_sites,
         exports,
         dso_name_globals,

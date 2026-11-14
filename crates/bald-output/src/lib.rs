@@ -714,6 +714,27 @@ fn write_inner(
         if !(cache.is_enabled() && !strip) {
             return;
         }
+        if layout.image.pie
+            && !layout.target.lld
+            && bald_input_cache_state::incremental_enabled(cache.read())
+            && layout.dynamic.info.as_ref().is_none_or(|info| !info.metadata.shared)
+            && let (Some(path), Some(keys)) = (cache.read().cache_path(), cache.read().name_hash_keys())
+        {
+            let calls = layout.dynamic.info.as_ref().and_then(|info| info.metadata.gnu_hidden_calls.as_deref());
+            bald_elf_replace_state::calls::write(
+                path,
+                cache.next_generation(),
+                calls.into_iter().flatten().map(|&(_, source)| {
+                    let object = files[source.file.index()];
+                    let name = object.sym_name(&object.symbols[source.sym.index()]);
+                    (
+                        name.len() as u32,
+                        bald_input_name::name_bytes_hash(name),
+                        bald_input_name::name_confirm(keys, name),
+                    )
+                }),
+            );
+        }
         cache::record_symtab_base(cache, symtab_off);
         bald_output_build::symbol_metadata::record_slots(cache, files, &layout.symbols.symtab);
         // And under `--icf`, what was folded into what, which the image

@@ -57,7 +57,9 @@ pub(crate) fn shadowed(image: &Image<'_>, changed: &[Changed<'_>], new: &FxHashS
             return false;
         }
         let name = image.elf.symbol_name(table, **symbol).unwrap_or_default();
-        new.contains(name) && !(symbol.kind() != bald_elf_types::STT_TLS && own(symbol.value))
+        new.contains(name)
+            && image.localized_provenance(name) != Some(false)
+            && !(symbol.kind() != bald_elf_types::STT_TLS && own(symbol.value))
     };
     let symbols = image.symbols().ok_or("the image symbols are unreadable")?;
     match symbols.par_iter().find_first(shadow) {

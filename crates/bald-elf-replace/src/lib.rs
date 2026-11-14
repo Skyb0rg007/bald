@@ -15,6 +15,8 @@ pub struct Changed<'a> {
     pub old: Old,
 }
 pub struct Options<'a> {
+    pub name_keys: &'a bald_input_name::NameHashKeys,
+    pub hidden_call_targets: &'a [(u32, u64, u64)],
     pub gc: bool,
     pub relax: bool,
     pub lld: bool,
@@ -236,6 +238,8 @@ pub fn patch(
     };
     let shared = options.shared.then(|| added.iter().enumerate().map(export).collect());
     let options = bald_elf_replace_plan::Options {
+        name_keys: options.name_keys,
+        hidden_call_targets: options.hidden_call_targets,
         shared,
         imports: imports.iter().enumerate().map(numbered).collect(),
         exports: exports.cloned(),

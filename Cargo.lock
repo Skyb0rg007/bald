@@ -2823,6 +2823,7 @@ dependencies = [
  "bald-elf-replace-tls",
  "bald-elf-replace-unwind",
  "bald-elf-types",
+ "bald-input-name",
  "bald-rayon",
  "rustc-hash",
 ]
@@ -3236,6 +3237,7 @@ dependencies = [
  "bald-elf-replace-spans",
  "bald-elf-replace-tls",
  "bald-elf-types",
+ "bald-input-name",
  "rustc-hash",
 ]
 
@@ -3380,6 +3382,7 @@ dependencies = [
  "bald-elf-replace-tls",
  "bald-elf-reserved-symbols",
  "bald-elf-types",
+ "bald-input-name",
  "rustc-hash",
 ]
 
@@ -3418,6 +3421,10 @@ version = "1.0.0"
 [[package]]
 name = "bald-elf-replace-state"
 version = "1.0.0"
+dependencies = [
+ "bald-input-cache-check",
+ "bald-input-cache-io",
+]
 
 [[package]]
 name = "bald-elf-replace-symtab"
@@ -10308,12 +10315,14 @@ dependencies = [
  "bald-build-id-ledger",
  "bald-cache-metadata-types",
  "bald-elf-replace-folds",
+ "bald-elf-replace-state",
  "bald-elf-reuse",
  "bald-elf-types",
  "bald-error",
  "bald-execution",
  "bald-input-cache-io",
  "bald-input-cache-state",
+ "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
  "bald-join",

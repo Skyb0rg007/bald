@@ -91,6 +91,7 @@ pub fn orders<'l>(loaded: &Loaded<'l>) -> FxHashMap<&'l [u8], u64> {
 pub fn from_state(state: &State, key: &str) -> Option<Old> {
     let record = state.objects.iter().find(|o| o.key == key)?;
     let mut old = Old {
+        gnu_calls: record.gnu_calls.as_deref().cloned().unwrap_or_default(),
         ranges: record.ranges.clone(),
         tls: record.tls.clone(),
         locals: record.locals.clone(),
@@ -134,6 +135,23 @@ pub fn from_cache(
     let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)
         .ok_or("a changed object's cache record is unreadable")?;
     let mut old = Old { tls_shape: Some(blob.tls_shape), notes: Some(blob.notes), ..Old::default() };
+    if image.pie && unchanged.is_none() {
+        for &section in blob.jobs.keys() {
+            let Some(snapshot) = blob.relocation_snapshot(section) else { continue };
+            for row in snapshot.bytes.as_chunks::<24>().0 {
+                let kind = u32::from_le_bytes(row[8..12].try_into().expect("relocation type"));
+                if !image.machine.is_some_and(|machine| machine.gnu_localizing_call(kind)) {
+                    continue;
+                }
+                let symbol = u32::from_le_bytes(row[12..16].try_into().expect("relocation symbol"));
+                if let Some(meta) = symbol.checked_sub(entry.first_global).and_then(|i| entry.meta.get(i as usize)) {
+                    old.gnu_calls.push((meta.len, meta.h, meta.c));
+                }
+            }
+        }
+        old.gnu_calls.sort_unstable();
+        old.gnu_calls.dedup();
+    }
     let folds = image.folds.as_deref();
     let folded = |slot: usize| folds.is_some_and(|folds| u32::try_from(slot).is_ok_and(|slot| folds.folded(slot)));
     // The full link's debug sections, where it put them.

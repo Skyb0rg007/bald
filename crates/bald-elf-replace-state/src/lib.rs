@@ -1,5 +1,6 @@
 //! What a re-placing patch leaves for the next one (`<cache>.elf-replace`):
 //! its segments, the tables it moved, and where each object it re-placed is.
+pub mod calls;
 
 /// The debug sections whose old contributions a patch empties: the state
 /// records where each object's are.
@@ -79,6 +80,8 @@ pub struct Object {
     /// full link would keep too, where the link collects unused sections:
     /// for an object patches only added sections to, those of the added.
     pub used: Vec<Vec<u8>>,
+    /// Distinct global call targets, keyed by this cache's name identities.
+    pub gnu_calls: Option<Box<Vec<(u32, u64, u64)>>>,
     /// The first `.symtab` entry of its local symbols in the full link's
     /// table, which tells it in that link's records; `u32::MAX` if none.
     pub owner: u32,
@@ -189,7 +192,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x16";
+const MAGIC: &[u8; 8] = b"BALDERP\x17";
 
 struct Writer(Vec<u8>);
 
@@ -332,6 +335,13 @@ impl State {
                 w.u64(names.len() as u64);
                 names.iter().for_each(|name| w.bytes(name));
             }
+            let calls = object.gnu_calls.as_deref().map(Vec::as_slice).unwrap_or_default();
+            w.u64(object.gnu_calls.as_ref().map_or(0, |calls| calls.len() as u64 + 1));
+            for &(len, hash, confirm) in calls {
+                w.u64(u64::from(len));
+                w.u64(hash);
+                w.u64(confirm);
+            }
             w.u64(u64::from(object.owner));
             w.u64(object.debug.len() as u64);
             for (section, offset, size) in &object.debug {
@@ -421,6 +431,14 @@ impl State {
             }
             for _ in 0..r.count()? {
                 object.used.push(r.bytes()?.to_vec());
+            }
+            let call_count = r.count()?;
+            if call_count != 0 {
+                let mut calls = Vec::new();
+                for _ in 1..call_count {
+                    calls.push((u32::try_from(r.u64()?).ok()?, r.u64()?, r.u64()?));
+                }
+                object.gnu_calls = Some(Box::new(calls));
             }
             object.owner = u32::try_from(r.u64()?).ok()?;
             for _ in 0..r.count()? {
@@ -534,6 +552,7 @@ mod tests {
                 undefined: vec![b"archive_function".to_vec(), b"optional".to_vec()],
                 weak_undefined: vec![b"optional".to_vec()],
                 used: vec![b"called".to_vec()],
+                gnu_calls: Some(Box::new(vec![(3, 17, 29), (7, 41, 53)])),
                 owner: 7,
                 debug: vec![(b".debug_info".to_vec(), 6, 7)],
                 present: Some(vec![(3, 0x9000)]),
@@ -550,7 +569,12 @@ mod tests {
         let mut previous = state.encode();
         previous[7] = 9;
         assert!(State::decode(&previous).is_none());
-        assert_eq!(State::decode(&state.encode()), Some(state));
+        assert_eq!(State::decode(&state.encode()), Some(state.clone()));
+        let mut empty = state;
+        empty.objects[0].gnu_calls = Some(Box::default());
+        assert_eq!(State::decode(&empty.encode()), Some(empty.clone()));
+        empty.objects[0].gnu_calls = None;
+        assert_eq!(State::decode(&empty.encode()), Some(empty));
         assert_eq!(State::decode(b"BALDERP\x03"), None);
     }
 }

@@ -626,6 +626,14 @@ pub fn assign_addresses<'link>(
             (options.sections.lld, layout.synthetic.dyn_info.is_some()),
             storage.name_classes_current(),
         );
+        bald_layout_assign_records::localize_call_records(
+            &mut global_records,
+            layout
+                .synthetic
+                .dyn_info
+                .as_ref()
+                .and_then(|info| info.metadata.gnu_hidden_calls.as_deref().map(Vec::as_slice)),
+        );
     }
     if let Some(dynamic) = layout.synthetic.dyn_info.as_ref() {
         bald_layout_assign_records::imported_version_names(&mut global_records, dynamic, storage);
@@ -644,9 +652,7 @@ pub fn assign_addresses<'link>(
         folded,
         lazy_locals: options.lazy_local_values,
     };
-    let localize_hidden = options.sections.shared
-        || options.sections.pie
-        || options.localize_hidden && layout.synthetic.dyn_info.is_some();
+    let localize_hidden = options.sections.shared || options.localize_hidden && layout.synthetic.dyn_info.is_some();
     // GNU exports synthesized bounds even with hidden/internal visibility.
     // Script-localized records still stay local; ordinary definitions do too.
     let gnu_bounds: FxHashSet<&[u8]> = resolution

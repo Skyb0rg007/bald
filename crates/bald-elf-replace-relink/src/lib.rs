@@ -157,7 +157,8 @@ pub fn prepare(
         dead_reloc: elf.linking.z_flags.dead_reloc.clone(),
         miss: *miss,
         stats: args.common.stats,
-        localizes: elf.linking.ld_lld
+        localizes: elf.output_kind == OutputKind::Pie
+            || elf.linking.ld_lld
             || shared
             || elf.linking.export_dynamic
             || elf.dynamic.dynamic_list.is_some()
@@ -270,8 +271,17 @@ pub fn run(
     let mut parsed = bald_elf_replace_image::Image::parse(image)?;
     parsed.folds = folds;
     parsed.kept = kept;
-    let (inputs, verified) =
+    let (mut inputs, verified) =
         bald_elf_replace_old::changed_objects(loaded, &parsed, state.as_ref(), &attempt.changes, &remembered)?;
+    let hidden_call_targets =
+        if !attempt.lld && !attempt.shared && parsed.pie && parsed.symtab.is_some() && !inputs.is_empty() {
+            bald_elf_replace_state::calls::read(cache_path, &loaded.generation)?
+        } else {
+            Vec::new()
+        };
+    for input in &mut inputs {
+        input.old.gnu_calls.retain(|key| hidden_call_targets.binary_search(key).is_ok());
+    }
     let verified: Vec<_> = remembered.into_iter().chain(verified).collect();
     // A changed archive may contain no live edits. Preserve that null proof
     // even on an image without the tables a real re-placement requires.
@@ -463,6 +473,8 @@ pub fn run(
             Err(Refused::Retry)
         };
         let options = Options {
+            name_keys: shelf.keys,
+            hidden_call_targets: &hidden_call_targets,
             hidden,
             localized: localized.into_iter().collect(),
             scripted,

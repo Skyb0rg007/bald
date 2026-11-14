@@ -291,6 +291,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         requirements.symbols.resize(requirements.symbols.len().max(index.index() + 1), 1);
     }
     Ok(DynamicMetadata {
+        gnu_hidden_calls: None,
         recovered_direct: direct_sites,
         no_combreloc: options.no_combreloc,
         script_dso_definitions,

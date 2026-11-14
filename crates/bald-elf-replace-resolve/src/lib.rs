@@ -61,12 +61,21 @@ pub fn resolve(
         if machine.calls_bodies() { plan.thunks.iter().copied().collect() } else { FxHashMap::default() };
     // A GNU link reads a thread-local its dynamic image exports through
     // a slot the loader fills, wherever the access allows one.
+    let call_metadata = !options.lld && options.pie && options.shared.is_none() && image.symtab.is_some();
+    let identity = |name: &[u8]| {
+        (
+            name.len() as u32,
+            bald_input_name::name_bytes_hash(name),
+            bald_input_name::name_confirm(options.name_keys, name),
+        )
+    };
     let exported = if options.lld || !machine.exported_thread_slots() {
         FxHashMap::default()
     } else {
         exported_thread_locals(image, objects, machine)
     };
-    for (k, (object, _)) in objects.iter().enumerate() {
+    for (k, (object, old)) in objects.iter().enumerate() {
+        let mut calls = Vec::new();
         // An object's stubs and slots are its own: laid out again, it
         // leaves none behind that another object reads.
         let mut stubs: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
@@ -116,6 +125,15 @@ pub fn resolve(
                 let Some(target) = targets[index].as_mut() else {
                     continue;
                 };
+                if call_metadata
+                    && object.allocated(*section)
+                    && object.symbols[index].binding() != STB_LOCAL
+                    && machine.gnu_localizing_call(rela.kind)
+                    && (target.gnu_hidden
+                        || target.gnu_localized && options.hidden_call_targets.binary_search(&identity(&name)).is_ok())
+                {
+                    calls.push(identity(&name));
+                }
                 // A GNU link leaves the address of a shared library's
                 // protected export to the loader, in the word or the slot
                 // that holds it, though calls go to it directly. A patch
@@ -232,6 +250,13 @@ pub fn resolve(
                 }
             }
         }
+        calls.sort_unstable();
+        calls.dedup();
+        // A visible call that goes away cannot change this GNU metadata policy.
+        if call_metadata && old.gnu_calls != calls {
+            return Err("changed calls to a hidden GNU PIE target need a full link".into());
+        }
+        plan.gnu_calls.push(calls);
         plan.objects[k].targets = targets;
         plan.owned.push((plan.stubs.len(), plan.slots.len()));
     }
@@ -340,6 +365,7 @@ fn symbol_target(
         address,
         size,
         relaxable: symbol.kind() != STT_GNU_IFUNC,
+        gnu_hidden: matches!(symbol.visibility(), 1 | 2),
         ..Target::default()
     };
     if symbol.shndx == u32::from(SHN_ABS) {
@@ -373,7 +399,12 @@ fn symbol_target(
     // A global: the changed objects' own definitions first, then the image's.
     for defined_by in &plan.defined {
         if let Some(pinned) = defined_by.get(name) {
-            return Ok(defined(pinned.address, pinned.size));
+            return Ok(Target {
+                gnu_hidden: matches!(pinned.visibility, Some(1 | 2))
+                    || image_globals.get(name).is_some_and(|symbol| matches!(symbol.visibility(), 1 | 2)),
+                gnu_localized: image_globals.get(name).is_some_and(|symbol| symbol.binding() == STB_LOCAL),
+                ..defined(pinned.address, pinned.size)
+            });
         }
     }
     if let Some(global) = image_globals.get(name) {
@@ -386,7 +417,12 @@ fn symbol_target(
         if global.kind() == STT_GNU_IFUNC {
             return Err("an image indirect function needs a full link".into());
         }
-        return Ok(Target { absolute: global.shndx == u32::from(SHN_ABS), ..defined(global.value, global.size) });
+        return Ok(Target {
+            absolute: global.shndx == u32::from(SHN_ABS),
+            gnu_hidden: matches!(global.visibility(), 1 | 2),
+            gnu_localized: global.binding() == STB_LOCAL,
+            ..defined(global.value, global.size)
+        });
     }
     if let Some(import) = imports.get(name) {
         return Ok(Target {
