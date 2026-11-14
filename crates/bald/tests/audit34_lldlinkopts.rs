@@ -488,27 +488,106 @@ fn pe_data_directory_32(image: &Path, index: usize) -> (u32, u32) {
     (read_u32(&file, at), read_u32(&file, at + 4))
 }
 
-/// Severity: wrong-output (extra section). LLD 23 gives the x64
-/// `__tailMerge_<dll>` a `.pdata` record but writes none for the ARM64
-/// helper. Repro: ARM64 `bl kf1; bl kf2` with `__delayLoadHelper2` defined,
-/// `lld-link a.obj k.lib /delayload:k.dll` -> LLD 23 image has `.text
-/// .rdata .data .reloc` and no exception directory; bald adds an 8-byte
-/// `.pdata` (and its unwind data in `.rdata`). Offender:
-/// crates/bald-pe-import/src/delay.rs (`unwind_size`/`pdata` for ARM64).
+/// Bald deliberately supplies ARM64 delay-resolver unwind metadata (the PE
+/// compatibility contract), although pinned LLD23 omits it. The identical
+/// nonleaf resolver adjusts SP by224 and calls __delayLoadHelper2; treating
+/// it as a leaf cannot recover its caller during an exception or stack walk.
 #[test]
-fn a34_lldlinkopts_16_arm64_delay_helper_has_no_pdata() {
+fn a34_lldlinkopts_16_arm64_delay_helper_has_precise_unwind() {
     if !tools() {
         return;
     }
     let t = P::new();
     let lib = k_lib(&t, "arm64");
-    let object = t.assemble(
-        "a",
+    // LLVM independently assembles the frame/epilogue annotations for the
+    // exact resolver body. Compare its encoded metadata, not an emitter constant.
+    let annotated = t.assemble(
+        "expected",
         "aarch64-pc-windows-msvc",
-        ".text\n.globl mainCRTStartup\nmainCRTStartup: bl kf1\nbl kf2\nret\n.globl __delayLoadHelper2\n__delayLoadHelper2: ret\n",
+        include_str!("../../bald-pe-import/tests/fixtures/arm64_delay_unwind.s"),
     );
-    let image = link(&t, "d.exe", &[&object, &lib], &["/delayload:k.dll"]);
-    assert!(!pe_has_section(&image, b".pdata"), "no unwind record for the ARM64 tail-merge helper");
+    let expected_path = t.path("expected.xdata");
+    let dump = std::process::Command::new("llvm-objcopy")
+        .arg(format!("--dump-section=.xdata={}", expected_path.display()))
+        .arg(annotated)
+        .output()
+        .unwrap();
+    assert!(dump.status.success(), "{dump:?}");
+    let expected = std::fs::read(expected_path).unwrap();
+    assert_eq!(expected.len(), 16);
+    for input_unwind in [false, true] {
+        let (prologue, epilogue) = if input_unwind {
+            (
+                ".seh_proc mainCRTStartup\nmainCRTStartup:\n stp x29,x30,[sp,#-16]!\n.seh_save_fplr_x 16\n mov x29,sp\n.seh_set_fp\n.seh_endprologue\n",
+                ".seh_startepilogue\n ldp x29,x30,[sp],#16\n.seh_save_fplr_x 16\n ret\n.seh_nop\n.seh_endepilogue\n.seh_endproc\n",
+            )
+        } else {
+            ("mainCRTStartup:\n", "ret\n")
+        };
+        let object = t.assemble("a", "aarch64-pc-windows-msvc", &format!(
+            ".text\n.globl mainCRTStartup\n{prologue} bl kf1\n bl kf2\n{epilogue}\n.globl __delayLoadHelper2\n__delayLoadHelper2: ret\n"));
+        for delay in [false, true] {
+            let flags: &[&str] = if delay { &["/delayload:k.dll"] } else { &[] };
+            let reference = t.path("reference.exe");
+            let mut command = bald_test_support_lld::reference_lld(bald_test_support_lld::Flavor::LldLink);
+            let output = command
+                .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
+                .arg(format!("/out:{}", reference.display()))
+                .args([&object, &lib])
+                .args(flags)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            // Retain the actual LLD23 observation separately from Bald's
+            // stronger, documented frame-unwind guarantee.
+            assert_eq!(pe_data_directory(&reference, 3).1, u32::from(input_unwind) * 8);
+            for msvc in [false, true] {
+                let image = if msvc {
+                    let image = t.path("msvc.exe");
+                    let output = bald_test_support_pe::pe::bald_msvc("mainCRTStartup", &image)
+                        .args([&object, &lib])
+                        .args(flags)
+                        .env("BALD_CACHE", "0")
+                        .output()
+                        .unwrap();
+                    assert!(output.status.success(), "{output:?}");
+                    image
+                } else {
+                    link(&t, "lld.exe", &[&object, &lib], flags)
+                };
+                let (rva, size) = pe_data_directory(&image, 3);
+                assert_eq!(size, (u32::from(input_unwind) + u32::from(delay)) * 8);
+                let rows = if size == 0 {
+                    Vec::new()
+                } else {
+                    bald_test_support_pe::pe::read_at_rva(&image, u64::from(rva), size as usize)
+                };
+                let mut prior = None;
+                let mut synthetic = 0;
+                for row in rows.chunks_exact(8) {
+                    let begin = read_u32(row, 0);
+                    assert!(prior.is_none_or(|previous| previous < begin));
+                    prior = Some(begin);
+                    let unwind = read_u32(row, 4);
+                    assert_eq!(unwind & 3, 0, "full ARM64 xdata");
+                    let xdata = bald_test_support_pe::pe::read_at_rva(&image, u64::from(unwind), 16);
+                    if read_u32(&xdata, 0) & 0x3ffff != 29 {
+                        continue;
+                    }
+                    synthetic += 1;
+                    assert_eq!(xdata, expected, "LLVM frame/epilogue metadata");
+                    let code = bald_test_support_pe::pe::read_at_rva(&image, u64::from(begin), 116);
+                    assert_eq!(read_u32(&code, 0), 0xa9b27bfd); //224-byte FP/LR frame.
+                    assert_eq!(read_u32(&code, 4), 0x910003fd); //Set FP from SP.
+                    assert_eq!(read_u32(&code, 24), 0xf9002be8); //Preserve indirect-result x8.
+                    assert_eq!(read_u32(&code, 88), 0xf9402be8);
+                    assert_eq!(read_u32(&code, 108), 0xa8ce7bfd); //Epilogue starts at instruction27.
+                    assert_eq!(read_u32(&code, 112), 0xd61f0200); //Tail branch.
+                }
+                assert_eq!(synthetic, usize::from(delay));
+            }
+        }
+    }
 }
 
 /// Severity: wrong-output (identical data not folded). LLD's
