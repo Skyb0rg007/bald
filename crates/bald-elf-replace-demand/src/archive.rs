@@ -51,10 +51,23 @@ pub fn transitions<'s>(
                     .map(|(i, _)| bald_input_name::name_confirm(shelf.keys, c.object.symbol_name(i))),
             )
             .collect();
+        // What it defines that it did not: a copy of an inline function it
+        // had before and has still, though another object's is the image's,
+        // is nothing new (a C++ object has thousands, and each one asked
+        // for every input's names to be read).
+        let had: FxHashSet<u64> = match placed {
+            Some(old) => old.spare.iter().map(|name| bald_input_name::name_confirm(shelf.keys, name)).collect(),
+            None => (entry.into_iter())
+                .flat_map(|entry| entry.meta.iter().filter(|m| m.flags & (1 << 20 | 256) != 0).map(|m| m.c))
+                .collect(),
+        };
         for (i, symbol) in c.object.symbols.iter().enumerate() {
             let name = c.object.symbol_name(i);
             if symbol.binding() != STB_LOCAL && symbol.in_section() && !c.old.globals.contains_key(name) {
-                risky.insert(bald_input_name::name_confirm(shelf.keys, name));
+                let hash = bald_input_name::name_confirm(shelf.keys, name);
+                if !had.contains(&hash) {
+                    risky.insert(hash);
+                }
             }
         }
         if let Some(old) = placed {

@@ -80,6 +80,9 @@ pub struct Object {
     /// full link would keep too, where the link collects unused sections:
     /// for an object patches only added sections to, those of the added.
     pub used: Vec<Vec<u8>>,
+    /// The global names it defines in sections no patch laid out: another
+    /// object's copy of each is the image's (an inline function's).
+    pub spare: Vec<Vec<u8>>,
     /// Distinct global call targets, keyed by this cache's name identities.
     pub gnu_calls: Option<Box<Vec<(u32, u64, u64)>>>,
     /// The first `.symtab` entry of its local symbols in the full link's
@@ -192,7 +195,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x17";
+const MAGIC: &[u8; 8] = b"BALDERP\x18";
 
 struct Writer(Vec<u8>);
 
@@ -331,7 +334,7 @@ impl State {
                 );
                 w.u64(name.body);
             }
-            for names in [&object.undefined, &object.weak_undefined, &object.used] {
+            for names in [&object.undefined, &object.weak_undefined, &object.used, &object.spare] {
                 w.u64(names.len() as u64);
                 names.iter().for_each(|name| w.bytes(name));
             }
@@ -431,6 +434,9 @@ impl State {
             }
             for _ in 0..r.count()? {
                 object.used.push(r.bytes()?.to_vec());
+            }
+            for _ in 0..r.count()? {
+                object.spare.push(r.bytes()?.to_vec());
             }
             let call_count = r.count()?;
             if call_count != 0 {
@@ -551,6 +557,7 @@ mod tests {
                 }],
                 undefined: vec![b"archive_function".to_vec(), b"optional".to_vec()],
                 weak_undefined: vec![b"optional".to_vec()],
+                spare: vec![b"inline_copy".to_vec()],
                 used: vec![b"called".to_vec()],
                 gnu_calls: Some(Box::new(vec![(3, 17, 29), (7, 41, 53)])),
                 owner: 7,

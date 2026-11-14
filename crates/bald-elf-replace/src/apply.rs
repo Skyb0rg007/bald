@@ -316,6 +316,12 @@ pub fn record(
         debug: if present.is_some() { changed.old.debug.clone() } else { debug },
         present,
         used: Vec::new(),
+        spare: (object.symbols.iter().enumerate())
+            .filter(|(_, s)| s.binding() != bald_elf_types::STB_LOCAL && s.in_section())
+            .map(|(i, _)| object.symbol_name(i))
+            .filter(|name| !plan.defined[k].contains_key(*name))
+            .map(<[u8]>::to_vec)
+            .collect(),
         gnu_calls: (!plan.gnu_calls[k].is_empty()).then(|| Box::new(plan.gnu_calls[k].clone())),
         owner: u32::MAX,
     }

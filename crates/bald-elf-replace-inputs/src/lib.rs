@@ -496,13 +496,17 @@ impl Shelf<'_, '_, '_> {
         tables: &std::cell::OnceCell<Tables<'s>>,
         provider_only: bool,
     ) -> Result<(), String> {
-        // Only a member the link selected that defines one of them can go:
-        // the cache's records say whether there is one, with no input read.
+        // Only a selected member that defines one of them can go: the cache's
+        // records, and a patch's of what it placed, say so with no input read.
         let defines = |m: &bald_input_types::GsymMeta| m.flags & (1 << 20 | 256) != 0 && risky.contains(&m.c);
         let member = |(key, entry): &(&&[u8], &bald_input_cache_format::EntryView<'_>)| {
             key.ends_with(b")") && entry.meta.iter().any(defines)
         };
-        let placed = self.state.is_some_and(|state| state.objects.iter().any(|object| object.key.ends_with(')')));
+        let confirmed = |name: &Vec<u8>| risky.contains(&bald_input_name::name_confirm(self.keys, name));
+        let named = |object: &&bald_elf_replace_state::Object| {
+            object.key.ends_with(')') && object.names.iter().map(|name| &name.name).chain(&object.spare).any(confirmed)
+        };
+        let placed = self.state.is_some_and(|state| state.objects.iter().any(|object| named(&object)));
         if risky.is_empty() || !placed && !self.loaded.index.iter().collect::<Vec<_>>().par_iter().any(member) {
             return Ok(());
         }
@@ -510,17 +514,13 @@ impl Shelf<'_, '_, '_> {
         if let Some(input) = &tables.incomplete {
             return Err(format!("an archive selection input is unreadable: {input}"));
         }
-        // A member a name the edit stops demanding selected stays when a
-        // full link would still select it for something else. So must one
-        // that defined such a name as the link or a patch had it, and
-        // defines it no longer: the name was what selected it.
+        // A member a name the edit stops demanding selected stays when a full
+        // link would still select it for something else. So must one that
+        // defined such a name and defines it no longer: the name selected it.
         let stable = bald_elf_replace_old::stable;
         let recorded = self.loaded.index.iter().filter(member);
         let mut defined: FxHashSet<String> =
             recorded.filter_map(|(key, _)| std::str::from_utf8(key).ok().map(stable)).collect();
-        let named = |object: &&bald_elf_replace_state::Object| {
-            object.names.iter().any(|name| risky.contains(&bald_input_name::name_confirm(self.keys, &name.name)))
-        };
         defined
             .extend(self.state.iter().flat_map(|state| &state.objects).filter(named).map(|object| object.key.clone()));
         // The first of them each member defines, read on every core: a
