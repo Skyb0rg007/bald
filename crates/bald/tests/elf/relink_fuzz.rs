@@ -37,6 +37,8 @@ struct Elf {
     flags: &'static [&'static str],
     /// Whose behaviour the links take: GNU ld's or LLD's (`BALD_PERSONALITY`).
     lld: bool,
+    /// Whether every link is `--incremental`.
+    incremental: bool,
 }
 
 const MAIN: &str = "#include <stdio.h>\nunsigned fuzz_check(void);\n\
@@ -126,7 +128,15 @@ impl Elf {
             },
             flags: COMMON_FLAGS,
             lld: false,
+            incremental: false,
         }
+    }
+
+    /// Every link `--incremental`, whatever the catalog's flag says: one
+    /// session in four has it otherwise, and the others never reach a
+    /// patch that moves anything.
+    fn incremental(self) -> Self {
+        Elf { incremental: true, ..self }
     }
 
     fn lld(self) -> Self {
@@ -151,7 +161,15 @@ impl Elf {
         command.arg(format!("-B{}/", spec.aux.display()));
         command.env("BALD_PERSONALITY", if self.lld { "lld" } else { "gnu" });
         command.args(["-Wl,--no-fork", "-Wl,--stats"]);
-        for flag in spec.flags(self.flags) {
+        // No option a link is never re-placed with, where every link is to
+        // be one that may be: the other sessions have them.
+        let unplaced = |flag: &&str| self.incremental && ["--emit-relocs", "-zpack-relative-relocs"].contains(flag);
+        let mut flags = spec.flags(self.flags);
+        flags.retain(|flag| !unplaced(flag));
+        if self.incremental && !flags.contains(&"--incremental") {
+            flags.push("--incremental");
+        }
+        for flag in flags {
             command.arg(format!("-Wl,{flag}"));
         }
         if spec.config.order.is_some() {
@@ -171,7 +189,9 @@ impl Elf {
 
 impl Format for Elf {
     fn name(&self) -> String {
-        format!("elf {}gcc {:?}{}", self.prefix, self.shape, if self.lld { " as LLD" } else { "" })
+        let (lld, incremental) =
+            (if self.lld { " as LLD" } else { "" }, if self.incremental { ", incremental" } else { "" });
+        format!("elf {}gcc {:?}{lld}{incremental}", self.prefix, self.shape)
     }
 
     fn dialect(&self) -> &Dialect {
@@ -193,6 +213,10 @@ impl Format for Elf {
 
     fn archive(&self, archive: &Path, members: &[PathBuf]) -> Result<(), String> {
         checked(Command::new("ar").arg("rcs").arg(archive).args(members), 60).map(drop)
+    }
+
+    fn duplicates(&self) -> Option<&'static str> {
+        Some("libdup.a")
     }
 
     fn link_flags(&self) -> &[&'static str] {
@@ -233,7 +257,13 @@ impl Format for Elf {
         if spec.config.version > 0 {
             command.arg(format!("-Wl,--version-script={}/version.map", spec.aux.display()));
         }
-        command.arg(spec.hub).args(spec.objects).args(spec.archive);
+        // The second archive before what asks for its names, after the
+        // first, or between: GNU ld takes a name from the first archive
+        // after the request, LLD from the first archive.
+        let place = spec.program.units.first().map_or(0, |unit| unit.id % 3);
+        command.args(spec.duplicates.filter(|_| place == 0)).arg(spec.hub).args(spec.objects);
+        command.args(spec.duplicates.filter(|_| place == 1)).args(spec.archive);
+        command.args(spec.duplicates.filter(|_| place == 2));
         // LLD names an image's base version after the output as the command
         // spells it: the live and the scratch link spell it alike.
         let output = |command: &mut Command, name: &str| {
@@ -387,6 +417,38 @@ fn riscv64_relinks_as_lld_match_scratch_links() {
     for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
         if let Some(elf) = cross("riscv64-linux-gnu-", "qemu-riscv64-static", shape) {
             fuzz(&elf.lld(), 1, 8);
+        }
+    }
+}
+
+/// Sessions whose every link may move what it patches, under each
+/// behaviour.
+#[test]
+fn x86_64_incremental_relinks_match_scratch_links() {
+    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
+        if let Some(elf) = host(shape) {
+            fuzz(&elf.incremental(), 1, 8);
+        }
+        if let Some(elf) = host(shape) {
+            fuzz(&elf.lld().incremental(), 1, 8);
+        }
+    }
+}
+
+#[test]
+fn aarch64_incremental_relinks_match_scratch_links() {
+    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
+        if let Some(elf) = cross("aarch64-linux-gnu-", "qemu-aarch64-static", shape) {
+            fuzz(&elf.lld().incremental(), 1, 8);
+        }
+    }
+}
+
+#[test]
+fn riscv64_incremental_relinks_match_scratch_links() {
+    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
+        if let Some(elf) = cross("riscv64-linux-gnu-", "qemu-riscv64-static", shape) {
+            fuzz(&elf.lld().incremental(), 1, 8);
         }
     }
 }

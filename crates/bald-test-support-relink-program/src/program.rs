@@ -132,6 +132,23 @@ fn has_tiny(func: &Func) -> bool {
     !func.weak && func.base.is_multiple_of(4)
 }
 
+/// Whether a unit hands out `func`'s address through a local name of it,
+/// which the hub compares with the address the name has: a function that
+/// moves must have one address, however it is reached.
+fn has_address(func: &Func) -> bool {
+    func.base % 3 == 1
+}
+
+/// Whether `func` has a second global name (as a constructor has two).
+fn has_twin(func: &Func) -> bool {
+    !func.weak && func.base % 4 == 3
+}
+
+/// Whether `func` ends in a switch the compiler makes a jump table of.
+fn has_switch(func: &Func) -> bool {
+    func.base % 3 == 2
+}
+
 /// Whether `global` has a table of its address the hub reads.
 fn has_table(global: &Global) -> bool {
     !global.weak && global.kind != Kind::Tls && global.values.len().is_multiple_of(2)
@@ -367,7 +384,44 @@ impl Program {
             if import(func, 3).is_some() && func.ops.len() % 2 == 1 {
                 text.push_str(&format!("  a += {idle}() * 0u;\n"));
             }
+            if dialect.elf && has_switch(func) {
+                // Each case another kind of statement: a table of jumps,
+                // not one of values.
+                let k = func.base;
+                text.push_str(&format!(
+                    "  switch (a & 7u) {{\n  case 0: a += {k}u; break;\n  case 1: a ^= {k}u; break;\n  \
+                     case 2: a = a * {}u; break;\n  case 3: a -= x; break;\n  case 4: a = (a << 3) | (a >> 29); break;\n  \
+                     case 5: a += x * 3u; break;\n  case 6: a = ~a; break;\n  default: a -= {k}u; break;\n  }}\n",
+                    k | 1
+                ));
+            }
+            if dialect.elf {
+                // A copy of the unit kept in a second archive tells itself
+                // from this one: the program's result says which a link took.
+                text.push_str("#ifdef FUZZ_DUP\n  a += 1u;\n#endif\n");
+            }
             text.push_str("  return a;\n}\n");
+            let (id, name) = (unit.id, &func.name);
+            if dialect.elf && has_address(func) {
+                let kind = "unsigned (unsigned, int)";
+                text.push_str(&format!(
+                    "static __typeof__({kind}) fuzz_inner_{id}_{name} __attribute__((alias(\"{name}\")));\n"
+                ));
+                // Through code, or through a word the loader relocates.
+                let held = if func.base % 2 == 0 {
+                    format!("static __typeof__({kind}) *volatile const held = fuzz_inner_{id}_{name}; return held;")
+                } else {
+                    format!("return fuzz_inner_{id}_{name};")
+                };
+                text.push_str(&format!(
+                    "__attribute__((noinline)) __typeof__({kind}) *fuzz_addr_{id}_{name}(void) {{ {held} }}\n"
+                ));
+            }
+            if dialect.elf && has_twin(func) {
+                text.push_str(&format!(
+                    "__typeof__(unsigned (unsigned, int)) fuzz_twin_{id}_{name} __attribute__((alias(\"{name}\")));\n"
+                ));
+            }
         }
         text
     }
@@ -416,6 +470,26 @@ impl Program {
         if dialect.elf {
             text.push_str("volatile unsigned fuzz_tiny_sink;\n");
         }
+        // Each unit's own names for its functions: told by the unit, which
+        // may hold a copy another unit's overrides.
+        let mut checks = String::new();
+        for unit in self.units.iter().filter(|_| dialect.elf) {
+            let (weak, id) = (if optional(&unit) { " __attribute__((weak))" } else { "" }, unit.id);
+            let guard = |symbol: &str| if optional(&unit) { format!("if ({symbol}) ") } else { String::new() };
+            for func in &unit.funcs {
+                let name = &func.name;
+                if has_address(func) {
+                    let get = format!("fuzz_addr_{id}_{name}");
+                    text.push_str(&format!("__typeof__(unsigned (unsigned, int)) *{get}(void){weak};\n"));
+                    checks.push_str(&format!("  {}h = h * 31u + ({get}() == {name});\n", guard(&get)));
+                }
+                if has_twin(func) {
+                    let twin = format!("fuzz_twin_{id}_{name}");
+                    text.push_str(&format!("unsigned {twin}(unsigned, int){weak};\n"));
+                    checks.push_str(&format!("  {}h = h * 31u + {twin}(h, 1) + ({twin} == {name});\n", guard(&twin)));
+                }
+            }
+        }
         text.push_str("unsigned fuzz_check(void) {\n  unsigned h = 1;\n");
         for name in &funcs {
             text.push_str(&format!("  {}h = h * 31u + {name}(h, 2);\n", guard(name, name)));
@@ -438,6 +512,7 @@ impl Program {
                 text.push_str(&format!("  {}h = h * 31u + {name}[{index}];\n", guard(name, name)));
             }
         }
+        text.push_str(&checks);
         if let Some(table) = dialect.table {
             let walk = format!("for (volatile unsigned *m = __start_{table}; m < __stop_{table}; m++)");
             text.push_str(&format!("  {walk} h = h * 31u + *m;\n"));

@@ -37,6 +37,8 @@ pub struct Spec<'a> {
     /// Loose unit objects, in command-line order.
     pub objects: &'a [PathBuf],
     pub archive: Option<&'a Path>,
+    /// A second archive, of other copies of some of the first's members.
+    pub duplicates: Option<&'a Path>,
     /// Where [`Format::write_aux`] writes ordering files and scripts.
     pub aux: &'a Path,
 }
@@ -136,6 +138,12 @@ pub trait Format: Sync {
     fn archive_name(&self) -> &'static str {
         "libfuzz.a"
     }
+    /// The name of a second archive holding copies of every other archived
+    /// unit, compiled with `-DFUZZ_DUP` to tell themselves from the first's:
+    /// which copy a link takes follows from the command line's order.
+    fn duplicates(&self) -> Option<&'static str> {
+        None
+    }
     /// Link flags edits may toggle; [`Spec::flags`] reads them back.
     fn link_flags(&self) -> &[&'static str] {
         &[]
@@ -204,6 +212,8 @@ pub struct Session<'f> {
     hub_source: String,
     versions: BTreeMap<u32, Vec<Version>>,
     archive_members: Vec<PathBuf>,
+    /// The source and flags of each unit's copy in the second archive.
+    duplicates: BTreeMap<u32, (String, Vec<String>)>,
     compiles: u32,
     /// The live output matches the scratch one in behaviour only.
     diverged: bool,
@@ -238,6 +248,7 @@ impl<'f> Session<'f> {
             hub_source: String::new(),
             versions: BTreeMap::new(),
             archive_members: Vec::new(),
+            duplicates: BTreeMap::new(),
             compiles: 0,
             diverged: false,
             log: Vec::new(),
@@ -342,7 +353,42 @@ impl<'f> Session<'f> {
             }
             self.archive_members = members;
         }
+        if let Some(name) = self.format.duplicates() {
+            self.sync_duplicates(name, &mut written)?;
+        }
         Ok(written)
+    }
+
+    /// Bring the second archive up to date with the archived units it
+    /// holds copies of.
+    fn sync_duplicates(&mut self, name: &str, written: &mut Vec<PathBuf>) -> Result<(), String> {
+        let dialect = self.format.dialect();
+        let copy = |id: u32| self.path(&format!("obj/dup{id}.{}", self.format.object_suffix()));
+        let mut held = BTreeMap::new();
+        let mut stale = false;
+        for unit in self.program.units.iter().filter(|unit| unit.archived && unit.id % 2 == 1) {
+            let source = self.program.unit_source(unit, dialect);
+            let mut flags = vec![dialect.opt_levels[unit.opt].to_owned(), "-DFUZZ_DUP".to_owned()];
+            if unit.sections {
+                flags.extend(["-ffunction-sections".to_owned(), "-fdata-sections".to_owned()]);
+            }
+            let now = (source, flags);
+            if self.duplicates.get(&unit.id) != Some(&now) {
+                self.compile(&format!("u{}", unit.id), &now.0, &now.1, &copy(unit.id))?;
+                stale = true;
+            }
+            held.insert(unit.id, now);
+        }
+        let archive = self.path(&format!("obj/{name}"));
+        if stale || held.len() != self.duplicates.len() {
+            let _ = std::fs::remove_file(&archive);
+            if !held.is_empty() {
+                self.format.archive(&archive, &held.keys().map(|id| copy(*id)).collect::<Vec<_>>())?;
+                written.push(archive);
+            }
+        }
+        self.duplicates = held;
+        Ok(())
     }
 
     fn inputs(&self) -> Vec<PathBuf> {
@@ -353,6 +399,12 @@ impl<'f> Session<'f> {
         if !self.archive_members.is_empty() {
             files.push(self.path(&format!("obj/{}", self.format.archive_name())));
         }
+        files.extend(
+            self.format
+                .duplicates()
+                .filter(|_| !self.duplicates.is_empty())
+                .map(|name| self.path(&format!("obj/{name}"))),
+        );
         files
     }
 
@@ -437,12 +489,15 @@ impl<'f> Session<'f> {
         let archive = self.path(&format!("obj/{}", self.format.archive_name()));
         let hub = self.path(&format!("obj/hub.{}", self.format.object_suffix()));
         let aux = self.path("aux");
+        let duplicates = self.format.duplicates().filter(|_| !self.duplicates.is_empty());
+        let duplicates = duplicates.map(|name| self.path(&format!("obj/{name}")));
         let spec = Spec {
             program: &self.program,
             config: &self.config,
             hub: &hub,
             objects: &objects,
             archive: (!self.archive_members.is_empty()).then_some(archive.as_path()),
+            duplicates: duplicates.as_deref(),
             aux: &aux,
         };
         self.format.write_aux(&spec)?;
