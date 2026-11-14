@@ -23,6 +23,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from script_support import load_script
+
 from fuzz_support import (
     make_argument_parser,
     make_case_runner,
@@ -57,6 +59,9 @@ SYMBOLS = {
 # The case's target and mode: every tool, link and run below uses them.
 TARGET: Target = TARGETS["x86_64"]
 MODE = "gnu"
+
+# Share the relocation harness's GNU emulation names for direct cross links.
+EMULATIONS = {name: target["emu"] for name, target in load_script("fuzz-relocations.py").ARCHES.items()}
 
 # What the scripts name each target as, and where its loader lives.
 FORMATS = {
@@ -361,7 +366,7 @@ def needed_libraries(path, cwd, *, candidate=False):
 def fuzz_version(case, fixtures, bald, rng):
     script, expected_versions = version_script(rng)
     write(case / "versions.map", script)
-    common = ["-shared", "-soname", "libcase.so", "--build-id=none"]
+    common = ["-m", EMULATIONS[TARGET.name], "-shared", "-soname", "libcase.so", "--build-id=none"]
     reference = run(
         [direct(case, MODE, reference_linker(TARGET, MODE), "reference"), *common,
          "-o", "gnu.so", fixtures / "exports.o", "--version-script=versions.map"],
@@ -479,7 +484,10 @@ def fuzz_linker_script(case, fixtures, bald, rng):
         copies = tuple((name, name) for name in names)
     for source, destination in copies:
         shutil.copy2(fixtures / source, script_dir / destination)
+    # Cross GNU references have a target-specific default; the generic Bald/LLD
+    # drivers need the same explicit target before validating nested scripts.
     common = [
+        "-m", EMULATIONS[TARGET.name],
         "-o", "program", "-e", "_start", "--build-id=none",
         "-L.", "-Lparts", "top.ld",
     ]
