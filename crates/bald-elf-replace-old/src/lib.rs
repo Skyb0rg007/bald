@@ -135,7 +135,7 @@ pub fn from_cache(
     let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)
         .ok_or("a changed object's cache record is unreadable")?;
     let mut old = Old { tls_shape: Some(blob.tls_shape), notes: Some(blob.notes), ..Old::default() };
-    if image.pie {
+    if image.has_gnu_hidden_calls.is_some_and(|has_calls| has_calls()) {
         for &section in blob.jobs.keys() {
             let Some(snapshot) = blob.relocation_snapshot(section) else { continue };
             for row in snapshot.bytes.as_chunks::<24>().0 {

@@ -1,7 +1,6 @@
 //! The image a re-placing patch changes, read from the output itself: its
 //! globals by name, its imports and their GOT slots, its dynamic entries and
 //! its loaded extent.
-
 use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, made, string, u64_at};
 use bald_elf_types::{
@@ -11,11 +10,9 @@ use bald_elf_types::{
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::OnceLock;
-
 mod copied;
 #[cfg(test)]
 mod tests;
-
 /// Whether `.symtab`'s `symbol` was a global definition in its object.
 fn eligible(symbol: &Symbol) -> bool {
     !(symbol.binding() == STB_LOCAL && symbol.visibility() == STV_DEFAULT) && symbol.shndx != u32::from(SHN_UNDEF)
@@ -65,6 +62,8 @@ pub struct Image<'a> {
     pub kept: Option<std::sync::Arc<bald_elf_replace_kept::Kept>>,
     /// The current x86 input population remerged to these same properties.
     pub properties_verified: bool,
+    /// Lazily test whether a checked GNU PIE proof has old call sources.
+    pub has_gnu_hidden_calls: Option<&'a (dyn Fn() -> bool + Sync)>,
     /// What `localized` said of each name asked about.
     asked: std::sync::Mutex<FxHashMap<Vec<u8>, Option<Symbol>>>,
 }
@@ -179,6 +178,7 @@ impl<'a> Image<'a> {
             folds: None,
             kept: None,
             properties_verified: false,
+            has_gnu_hidden_calls: None,
             asked: std::sync::Mutex::default(),
         })
     }

@@ -1,5 +1,3 @@
-//! The re-placing ELF patch in a relink (`docs/elf-incremental.md`): which
-//! objects changed, where they are in the image now, and the commit.
 mod capacity;
 use bald_elf_replace_complete as complete;
 mod exports;
@@ -12,26 +10,18 @@ use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict, ForeignChanges, Foreign
 use bald_input_cache_state::{CacheCommit, CacheRead};
 use bald_input_load::InputContext;
 use std::os::unix::fs::FileExt as _;
-/// A relink the re-placing patch may take, with its changed inputs.
 pub struct Attempt {
-    /// When the attempt began, for what a refusal of it cost.
     began: std::time::Instant,
     changes: ForeignChanges,
     gc: bool,
     relax: bool,
     lld: bool,
     dead_reloc: Vec<(String, u64)>,
-    /// Why the in-place patch declined, for `--stats`.
     miss: FastRelinkMiss,
     stats: bool,
-    /// The link shuffles its input sections: where each lands, a full link
-    /// decides from all of them.
     shuffled: bool,
-    /// The link may write a global definition to `.symtab` as a local.
     localizes: bool,
-    /// The link orders input sections by name, thread-local ones too.
     named_order: bool,
-    /// The output is a shared library.
     shared: bool,
     /// The link folds identical sections.
     icf: bool,
@@ -302,17 +292,28 @@ fn place(
     )?;
     // One reading of the image's tables serves finding what changed and
     // placing it.
+    // Null archive edits recover no old owner, so they never load this proof.
+    // Every real cache owner shares one generation-checked lazy result.
+    let hidden_call_proof = std::sync::OnceLock::new();
+    let load_hidden_calls =
+        || hidden_call_proof.get_or_init(|| bald_elf_replace_state::calls::read(cache_path, &loaded.generation));
+    let has_hidden_calls = || load_hidden_calls().as_ref().is_ok_and(|proof| !proof.is_empty());
     let mut parsed = bald_elf_replace_image::Image::parse(image)?;
     parsed.folds = folds;
     parsed.kept = kept;
+    let call_metadata = !attempt.lld && !attempt.shared && parsed.pie && parsed.symtab.is_some();
+    if call_metadata {
+        parsed.has_gnu_hidden_calls = Some(&has_hidden_calls);
+    }
     let (inputs, verified) =
         bald_elf_replace_old::changed_objects(loaded, &parsed, state.as_ref(), &attempt.changes, &remembered)?;
-    let mut hidden_call_targets =
-        if !attempt.lld && !attempt.shared && parsed.pie && parsed.symtab.is_some() && !inputs.is_empty() {
-            bald_elf_replace_state::calls::read(cache_path, &loaded.generation)?
-        } else {
-            bald_elf_replace_state::calls::Proof::default()
-        };
+    let empty_hidden_calls = bald_elf_replace_state::calls::Proof::default();
+    let hidden_call_targets = if call_metadata && !inputs.is_empty() {
+        // Retain the original admission/error order, including state-only edits.
+        load_hidden_calls().as_ref().map_err(Clone::clone)?
+    } else {
+        &empty_hidden_calls
+    };
     let verified: Vec<_> = remembered.into_iter().chain(verified).collect();
     // A changed archive may contain no live edits. Preserve that null proof
     // even on an image without the tables a real re-placement requires.
@@ -503,7 +504,7 @@ fn place(
         };
         let options = Options {
             name_keys: shelf.keys,
-            hidden_call_targets: &hidden_call_targets,
+            hidden_call_targets,
             hidden,
             localized: localized.into_iter().collect(),
             scripted,
@@ -580,6 +581,8 @@ fn place(
     timer.phase("replace-plan");
     drop(changed);
     drop(parsed);
+    // The image predicate and planning references are no longer borrowed.
+    let mut hidden_call_targets = hidden_call_proof.into_inner().transpose()?.unwrap_or_default();
     let old_id =
         patched.build_id.and_then(|(at, len)| Some((image.len(), image.get(at as usize..at as usize + len)?.to_vec())));
     drop(map);

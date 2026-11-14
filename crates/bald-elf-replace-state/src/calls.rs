@@ -27,6 +27,10 @@ impl Proof {
                 .collect::<Option<_>>()?,
         })
     }
+    /// Whether the saved link has any hidden-call source identities.
+    pub fn is_empty(&self) -> bool {
+        self.aliases.is_empty()
+    }
     pub fn contains(&self, source: &Identity) -> bool {
         self.aliases.binary_search_by_key(source, |&(key, _)| key).is_ok()
     }
@@ -162,6 +166,9 @@ mod tests {
     fn counted_alias_groups_preserve_survivors_and_fixed_local_policy() {
         let (a, b) = ((1, 2, 3), (4, 5, 6));
         let mut proof = Proof::new([(a, 7, 0, false), (a, 7, 0, false), (b, 7, 1, false)].into_iter()).unwrap();
+        assert!(!proof.is_empty());
+        assert!(Proof::default().is_empty());
+        assert!(Proof::default().changes(&[(a, 1)]).is_err());
         let changes = proof.changes(&[(a, -1)]).unwrap();
         proof.apply(&changes);
         assert!(proof.changes(&[(b, -1)]).is_err());
