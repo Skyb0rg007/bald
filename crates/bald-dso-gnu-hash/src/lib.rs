@@ -210,9 +210,15 @@ impl<'a> Lookup<'a> {
     /// The symbol index `name` resolves to, as `SharedObject::defs` would;
     /// None as well without a covering table (see [`Lookup::hashed`]).
     pub fn find(&self, name: &[u8]) -> Option<usize> {
+        self.find_hashed(name, bald_elf_hash::gnu_hash(name))
+    }
+
+    /// [`Lookup::find`] with `name`'s GNU hash already computed, for a caller
+    /// that asks many libraries about one name.
+    pub fn find_hashed(&self, name: &[u8], name_hash: u32) -> Option<usize> {
         let hash = self.hash?;
         let mut weak = None;
-        for index in hash.candidates(bald_elf_hash::gnu_hash(name)) {
+        for index in hash.candidates(name_hash) {
             if self.named(index, name).is_some_and(|raw| raw & VERSYM_HIDDEN == 0) {
                 if self.syms[index].binding() != STB_WEAK {
                     return Some(index);

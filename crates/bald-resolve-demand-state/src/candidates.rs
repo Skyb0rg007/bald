@@ -1,7 +1,7 @@
 //! Filter immutable first-read facts without changing demand-query publication order.
 use crate::FirstSeen;
-use bald_dynamic::SharedObject;
 use bald_dso_definitions::DsoSym;
+use bald_dynamic::SharedObject;
 use rustc_hash::FxHashMap;
 
 /// Each strongly referenced name's id, and each id's referrers.

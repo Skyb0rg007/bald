@@ -19,6 +19,7 @@ use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{STB_WEAK, STT_FUNC, STT_GNU_IFUNC, VER_NDX_GLOBAL, VERSYM_HIDDEN};
 use bald_input_storage::LinkStorage;
 use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
+use rayon::slice::ParallelSlice;
 use rustc_hash::FxHashMap;
 use std::mem::MaybeUninit;
 use std::ptr::NonNull;
@@ -84,6 +85,11 @@ impl<'link> DsoSym<'link> {
     pub fn import_type(self) -> u8 {
         if self.sym_type == STT_GNU_IFUNC { STT_FUNC } else { self.sym_type }
     }
+}
+
+/// The hash [`Definitions::contains_key_hashed`] takes (GNU's, as `.gnu.hash`).
+pub fn name_hash(name: &[u8]) -> u32 {
+    bald_elf_hash::gnu_hash(name)
 }
 
 pub type Map<'link> = FxHashMap<&'link [u8], &'link DsoSym<'link>>;
@@ -174,6 +180,8 @@ struct Source<'link> {
     any: bool,
     /// Whether the library is exact (see the crate docs).
     exact: OnceLock<bool>,
+    /// Set once every record a walk can yield has been filled.
+    filled: OnceLock<()>,
     /// The key list, its lifetime erased as for `Definitions::map`.
     list: OnceLock<KeyList<'static>>,
 }
@@ -187,6 +195,22 @@ impl<'link> Source<'link> {
         let list = self.list.get().expect("set when the library is parsed");
         // SAFETY: as for `Definitions::cell`.
         unsafe { &*std::ptr::from_ref(list).cast::<KeyList<'link>>() }
+    }
+
+    /// Fill every record the key list names before a full walk, in parallel:
+    /// a walk then reads them instead of filling each one serially.
+    fn fill(&self) {
+        self.filled.get_or_init(|| {
+            let symbols = &self.list().symbols;
+            if symbols.len() < 4096 {
+                return;
+            }
+            symbols.par_chunks(1024).for_each(|chunk| {
+                for &index in chunk {
+                    self.record(index as usize);
+                }
+            });
+        });
     }
 
     fn record(&self, index: usize) -> &&'link DsoSym<'link> {
@@ -362,6 +386,7 @@ impl<'link> Definitions<'link> {
             storage,
             any,
             exact: OnceLock::new(),
+            filled: OnceLock::new(),
             list: OnceLock::from(list),
         };
         Definitions { map: OnceLock::new(), source: Some(Arc::new(source)), edited: false }
@@ -379,6 +404,11 @@ impl<'link> Definitions<'link> {
     fn cell_mut(&mut self) -> &mut OnceLock<Map<'link>> {
         // SAFETY: as for `cell`; `&mut self` pins 'link.
         unsafe { &mut *std::ptr::from_mut(&mut self.map).cast::<OnceLock<Map<'link>>>() }
+    }
+
+    /// Whether an edit (LTO) has changed these definitions since the parse.
+    pub fn is_edited(&self) -> bool {
+        self.edited
     }
 
     /// Whether walks run in symbol order (an exact library; see the crate docs).
@@ -440,6 +470,19 @@ impl<'link> Definitions<'link> {
         Some(source.lookup.find(name))
     }
 
+    /// [`Definitions::contains_key`] with `name`'s [`name_hash`], for a
+    /// caller that asks many libraries about one name.
+    pub fn contains_key_hashed(&self, name: &[u8], hash: u32) -> bool {
+        if let Some(map) = self.cell().get() {
+            return map.contains_key(name);
+        }
+        match self.source.as_deref() {
+            Some(source) if source.lookup.hashed() => source.lookup.find_hashed(name, hash).is_some(),
+            Some(_) => self.map().contains_key(name),
+            None => false,
+        }
+    }
+
     pub fn contains_key(&self, name: &[u8]) -> bool {
         if let Some(map) = self.cell().get() {
             return map.contains_key(name);
@@ -478,6 +521,7 @@ impl<'link> Definitions<'link> {
     pub fn iter(&self) -> Iter<'_, 'link> {
         match self.exact() {
             Some(source) => {
+                source.fill();
                 let list = source.list();
                 let edited = self.edited.then(|| self.map());
                 Iter(Walk::List { source, keys: list.keys.iter().zip(list.symbols.iter()), edited })
@@ -539,6 +583,7 @@ impl<'link> Definitions<'link> {
     pub fn par_iter(&self) -> impl ParallelIterator<Item = (&&'link [u8], &&'link DsoSym<'link>)> + '_ {
         match self.exact().filter(|_| !self.edited) {
             Some(source) => {
+                source.fill();
                 let list = source.list();
                 rayon::iter::Either::Left(
                     list.keys

@@ -121,6 +121,8 @@ pub struct DemandScan {
     plugin_rescan: Option<Arc<PluginRescan>>,
     /// The strong-referrer index, with the input count and DSOs it covers.
     referrers: Option<Arc<Referrers>>,
+    /// Which libraries define each name a query has asked about.
+    definers: Arc<bald_resolve_demand_state::definers::Definers>,
 }
 pub struct DemandCatalog {
     scan: DemandScan,
@@ -378,6 +380,7 @@ impl DemandScan {
             kept: Vec::new(),
             plugin_rescan: None,
             referrers: None,
+            definers: Arc::default(),
         }
     }
     fn update<'a, 'link: 'a, T: ExtractionInput<'link>>(&mut self, demand: &Demand<'a, T>) {
@@ -404,6 +407,7 @@ impl DemandScan {
             kept: Vec::new(),
             plugin_rescan: self.plugin_rescan.clone(),
             referrers: self.referrers.clone(),
+            definers: self.definers.clone(),
         }
     }
     pub fn for_candidates<'link, T: ExtractionInput<'link>>(
@@ -818,8 +822,16 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     }
     fn shared_definition_before(&mut self, scan: &DemandScan, library: usize, name: &[u8]) -> bool {
         let mut unasked = Vec::new();
+        let hash = bald_dso_definitions::name_hash(name);
+        let libraries = (self.files.iter().enumerate()).filter_map(|(index, file)| match file.extraction_view() {
+            ExtractionView::Dso(dso) => Some((index, dso)),
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
+        });
+        let definers = scan.definers.of(name, self.files.len(), libraries);
         for (index, dso) in self.shared_before(library) {
-            if self.known.get(&index) == Some(&false) || !dso.defs.contains_key(name) {
+            if self.known.get(&index) == Some(&false)
+                || !bald_resolve_demand_state::definers::defines(&definers, index, dso, name, hash)
+            {
                 continue;
             }
             if self.kept(index, dso) {

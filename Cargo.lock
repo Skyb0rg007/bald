@@ -1384,6 +1384,7 @@ version = "1.0.0"
 dependencies = [
  "bald-dso-gnu-hash",
  "bald-elf-abi",
+ "bald-elf-hash",
  "bald-elf-types",
  "bald-input-storage",
  "bald-rayon",
@@ -15759,6 +15760,7 @@ dependencies = [
 name = "bald-resolve-extract-demand"
 version = "1.0.0"
 dependencies = [
+ "bald-dso-definitions",
  "bald-dynamic",
  "bald-elf-types",
  "bald-input-name",
