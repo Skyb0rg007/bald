@@ -188,7 +188,7 @@ pub type StrongReferrers = (rustc_hash::FxHashMap<Box<[u8]>, u32>, Vec<Vec<usize
 pub fn strong_referrers<'link, T: crate::ExtractionInput<'link>>(files: &[T], shared: &[usize]) -> StrongReferrers {
     let (mut ids, mut lists) = StrongReferrers::default();
     for &file in shared {
-        let crate::ExtractionView::Dso(dso) = files[file].extraction_view() else { continue };
+        let crate::ExtractionView::Dso(dso) = files[file].unfiltered_view() else { continue };
         for reference in dso.refs.iter().filter(|reference| reference.kind == bald_dynamic::DsoRefKind::Strong) {
             let id = match ids.get(reference.name) {
                 Some(&id) => id,

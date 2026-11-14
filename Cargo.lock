@@ -15737,6 +15737,7 @@ dependencies = [
  "bald-resolve-extract-worklist",
  "bald-resolve-extract-wrap",
  "bald-resolve-group-growing",
+ "bald-resolve-group-libraries",
  "bald-resolve-lazy-table",
  "bald-resolve-load-order",
  "bald-resolve-map-walk",
@@ -16017,6 +16018,20 @@ dependencies = [
  "bald-resolve-scan-order",
  "bald-script-name",
  "hashbrown 0.15.5",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-resolve-group-libraries"
+version = "1.0.0"
+dependencies = [
+ "bald-input-name",
+ "bald-input-types",
+ "bald-resolve-extract-chosen",
+ "bald-resolve-extract-demand",
+ "bald-resolve-extract-seed-inputs",
+ "bald-resolve-extract-types",
+ "bald-resolve-lazy-table",
  "rustc-hash",
 ]
 

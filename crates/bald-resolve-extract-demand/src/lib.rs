@@ -123,6 +123,9 @@ pub struct DemandScan {
     referrers: Option<Arc<Referrers>>,
     /// Which libraries define each name a query has asked about.
     definers: Arc<bald_resolve_demand_state::definers::Definers>,
+    /// While queries see only inputs some superset scan saw: per library,
+    /// the positions of the definitions that scan found referenced or COMMON.
+    focus: Option<Arc<Vec<Vec<u32>>>>,
 }
 pub struct DemandCatalog {
     scan: DemandScan,
@@ -269,6 +272,42 @@ impl DemandScan {
         group.plugin_rescan = None;
         Box::new(Some(group))
     }
+    /// Until [`Self::unfocus`], queries see only some of `live`: see
+    /// [`bald_resolve_demand_state::focus`]. Per input: whether it is a
+    /// library no such query can keep.
+    pub fn focus_on<'link, T: ExtractionInput<'link>>(
+        &mut self,
+        keys: &NameHashKeys,
+        files: &[T],
+        live: &[bool],
+    ) -> Vec<bool> {
+        self.focus = None;
+        let mut never = vec![false; files.len()];
+        let plain = self.plugin_rescan.is_none() && self.interest.renames.is_empty();
+        let Some(referrers) = self.referrers.clone().filter(|index| plain && index.files == files.len()) else {
+            return never;
+        };
+        let mut probe = Some(self.clone());
+        let demand = Demand::new(keys, files, live, &probe, false);
+        let Some(probe) = probe.as_mut() else { return never };
+        probe.prepare_group_query(live);
+        probe.update(&demand);
+        if !probe.seen.plugin_reference.is_empty() {
+            return never;
+        }
+        let names = &self.interest.names;
+        let shared =
+            referrers.referenced_slots(names.slots.len(), |name| names.find(name_confirm(keys, name), name.len()));
+        let (never_at, focus) = bald_resolve_demand_state::focus(&probe.seen, &self.slots, &shared);
+        for (&library, never_at) in self.libraries.iter().zip(never_at) {
+            never[library] = never_at;
+        }
+        self.focus = Some(Arc::new(focus));
+        never
+    }
+    pub fn unfocus(&mut self) {
+        self.focus = None;
+    }
     pub fn prepare_group_query(&mut self, live: &[bool]) {
         self.kept.clear();
         if !self.scanned.iter().zip(live).any(|(&scanned, &live)| scanned && !live) {
@@ -381,6 +420,7 @@ impl DemandScan {
             plugin_rescan: None,
             referrers: None,
             definers: Arc::default(),
+            focus: None,
         }
     }
     fn update<'a, 'link: 'a, T: ExtractionInput<'link>>(&mut self, demand: &Demand<'a, T>) {
@@ -408,6 +448,7 @@ impl DemandScan {
             plugin_rescan: self.plugin_rescan.clone(),
             referrers: self.referrers.clone(),
             definers: self.definers.clone(),
+            focus: self.focus.clone(),
         }
     }
     pub fn for_candidates<'link, T: ExtractionInput<'link>>(
@@ -668,8 +709,13 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             (cache.as_ref().and_then(|scan| scan.referrers.clone())).filter(|index| index.files == self.files.len());
         let referrers = match previous {
             Some(index) if self.shared.iter().all(|dso| index.indexed.binary_search(dso).is_ok()) => index,
-            previous => {
-                let mut indexed = previous.map(|index| index.indexed.clone()).unwrap_or_default();
+            _ => {
+                // Index every library, shown at this pass or not, for later passes
+                // to reuse: queries filter referrers by the libraries they see.
+                let mut indexed: Vec<usize> = (self.files.iter().enumerate())
+                    .filter(|(_, file)| matches!(file.unfiltered_view(), ExtractionView::Dso(_)))
+                    .map(|(index, _)| index)
+                    .collect();
                 indexed.extend_from_slice(&self.shared);
                 indexed.sort_unstable();
                 indexed.dedup();
@@ -720,7 +766,9 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             use rayon::prelude::*;
             (asked.par_iter().zip(&dsos).zip(&boundaries))
                 .map(|((&library, dso), &boundary)| {
-                    let slots = &scan.slots[scan.position(library)?];
+                    let position = scan.position(library)?;
+                    let slots = &scan.slots[position];
+                    let focus = scan.focus.as_ref().map(|focus| &focus[position][..]);
                     let original = if plugin_policy.is_some() { group_limit(files, library) } else { boundary };
                     // Only DSOs replayed after the first claimed IR can see later
                     // DSO demand. Regular and COMMON facts keep original order.
@@ -733,7 +781,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                         |name| scan.interest.names.find(name_confirm(keys, name), name.len()),
                         (library, boundary, referrers_until, original),
                         dso,
-                        slots,
+                        (slots, focus),
                     ))
                 })
                 .collect()

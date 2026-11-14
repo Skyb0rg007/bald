@@ -1,3 +1,4 @@
+//! GNU ld's --as-needed libraries in a group: the group pass at which each is kept.
 use bald_input_name::NameHashKeys;
 use bald_input_types::LazySym;
 use bald_resolve_extract_chosen::Chosen;
@@ -6,8 +7,9 @@ use bald_resolve_extract_seed_inputs::FileSeed;
 use bald_resolve_extract_types::group_input::Input;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
+use rustc_hash::FxHashMap;
 #[derive(Default)]
-pub(super) struct Libraries {
+pub struct Libraries {
     pub passes: Vec<Option<u32>>,
     scan: Option<Box<Option<DemandScan>>>,
 }
@@ -68,37 +70,41 @@ impl Libraries {
         let Some(visits) = chosen.visits().filter(|_| !self.passes.is_empty()) else {
             return false;
         };
+        let never = self.scan.as_deref_mut().and_then(Option::as_mut).map(|scan| scan.focus_on(keys, files, live));
         let mut changed = false;
+        let mut last_by_rank: FxHashMap<u32, u32> = FxHashMap::default();
+        for visit in visits {
+            let (rank, pass) = visit.group_pass();
+            let last = last_by_rank.entry(rank).or_insert(0);
+            *last = (*last).max(pass);
+        }
         let last_pass = visits.iter().map(|visit| visit.group_pass().1).max().unwrap_or(0) + 1;
+        let reads: Vec<_> = (0..files.len()).map(|index| lazy.order().read(index)).collect();
+        let kinds: Vec<(bool, bool)> = (files.iter())
+            .map(|file| match file.extraction_view() {
+                ExtractionView::Summary { lazy: true, .. } => (true, false),
+                ExtractionView::Dso(_) => (false, true),
+                ExtractionView::Object(_) | ExtractionView::Summary { .. } => (false, false),
+            })
+            .collect();
+        let mut before = vec![false; files.len()];
+        let mut views = self.inputs(files);
         for pass in 0..=last_pass {
             for (input, file) in files.iter().enumerate() {
-                if self.passes[input].is_some() || !file.grouped() {
+                if self.passes[input].is_some() || !file.grouped() || never.as_ref().is_some_and(|never| never[input]) {
                     continue;
                 }
-                let rank = lazy.order().read(input).group_pass().0;
-                let last = visits
-                    .iter()
-                    .filter(|visit| visit.group_pass().0 == rank)
-                    .map(|visit| visit.group_pass().1)
-                    .max()
-                    .unwrap_or(0)
-                    + 1;
-                if pass > last {
+                let rank = reads[input].group_pass().0;
+                if pass > last_by_rank.get(&rank).copied().unwrap_or(0) + 1 {
                     continue;
                 }
-                let at = lazy.order().read(input).with_group_pass(pass);
-                let mut before: Vec<_> = live
-                    .iter()
-                    .enumerate()
-                    .map(|(index, &live)| {
-                        live && (!matches!(files[index].extraction_view(), ExtractionView::Summary { lazy: true, .. })
-                            || visits[index] <= at)
-                    })
-                    .collect();
-                let mut views = self.inputs(files);
-                for (index, view) in views.iter_mut().enumerate() {
-                    view.visible &= lazy.order().read(index).with_group_pass(view.pass) <= at;
-                    before[index] &= view.visible && !matches!(files[index].extraction_view(), ExtractionView::Dso(_));
+                let at = reads[input].with_group_pass(pass);
+                for (index, (view, before)) in views.iter_mut().zip(&mut before).enumerate() {
+                    let (shown, pass) = (self.passes[index].is_some(), self.passes[index].unwrap_or(0));
+                    view.visible = shown && reads[index].with_group_pass(pass) <= at;
+                    view.pass = pass;
+                    let (member, dso) = kinds[index];
+                    *before = live[index] && (!member || visits[index] <= at) && view.visible && !dso;
                 }
                 views[input].visible = true;
                 views[input].pass = pass;
@@ -109,6 +115,9 @@ impl Libraries {
                     changed = true;
                 }
             }
+        }
+        if let Some(scan) = self.scan.as_deref_mut().and_then(Option::as_mut) {
+            scan.unfocus();
         }
         changed
     }

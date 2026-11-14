@@ -20,6 +20,9 @@ impl<'link, T: ExtractionInput<'link>> ExtractionInput<'link> for Input<'_, T> {
             ExtractionView::Summary { name: "", data: &[], syms: &[], meta: &[], lazy: true }
         }
     }
+    fn unfiltered_view(&self) -> ExtractionView<'_, 'link> {
+        self.file.unfiltered_view()
+    }
     fn is_plugin_input(&self) -> bool {
         self.file.is_plugin_input()
     }

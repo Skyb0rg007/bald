@@ -1,5 +1,4 @@
 mod engine;
-mod group_libraries;
 use anyhow::Result;
 use bald_input_materialize::PreParsed;
 use bald_input_types::{LoadedFile, ObjectFile, RawInput};

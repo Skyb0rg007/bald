@@ -1,0 +1,21 @@
+[package]
+name = "bald-resolve-group-libraries"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-input-name = { path = "../bald-input-name" }
+bald-input-types = { path = "../bald-input-types" }
+bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
+bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
+bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
+bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
+bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

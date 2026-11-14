@@ -20,7 +20,27 @@ pub struct FirstSeen {
     /// Loaded strong IR providers settle dependency-only IR demand before codegen.
     pub plugin_definition: rustc_hash::FxHashSet<usize>,
 }
+/// For queries over the inputs `seen` covers, or fewer: per library (the
+/// catalog `slots` of its definitions), whether none can keep it (see
+/// [`FirstSeen::unreferenced`]), and the positions of the definitions `seen`
+/// finds referenced or COMMON, the only ones such a query can find demanded.
+pub fn focus(seen: &FirstSeen, slots: &[Vec<usize>], shared: &[bool]) -> (Vec<bool>, Vec<Vec<u32>>) {
+    let used = |slot: usize| seen.reference[slot] != usize::MAX || seen.common[slot] != usize::MAX;
+    let never = slots.iter().map(|slots| seen.unreferenced(slots, shared)).collect();
+    let focus = (slots.iter())
+        .map(|slots| (slots.iter().enumerate()).filter(|&(_, &slot)| used(slot)).map(|(at, _)| at as u32).collect())
+        .collect();
+    (never, focus)
+}
 impl FirstSeen {
+    /// Whether no input `self` scanned references a library's definitions
+    /// (their `slots`) or holds them as COMMON, and no library references
+    /// them strongly (`shared`): no query over those inputs keeps it.
+    pub fn unreferenced(&self, slots: &[usize], shared: &[bool]) -> bool {
+        self.plugin_reference.is_empty()
+            && (slots.iter())
+                .all(|&slot| self.reference[slot] == usize::MAX && self.common[slot] == usize::MAX && !shared[slot])
+    }
     pub fn new(slots: usize) -> Self {
         Self {
             reference: vec![usize::MAX; slots],

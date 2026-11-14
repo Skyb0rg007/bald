@@ -29,6 +29,11 @@ pub trait ExtractionInput<'link>: Sync {
         false
     }
     fn extraction_view(&self) -> ExtractionView<'_, 'link>;
+    /// The input's view whatever a group pass shows of it: a library hidden
+    /// at one pass is still the library, for indexes shared across passes.
+    fn unfiltered_view(&self) -> ExtractionView<'_, 'link> {
+        self.extraction_view()
+    }
     fn extraction_queries_complete(&self) -> bool {
         true
     }

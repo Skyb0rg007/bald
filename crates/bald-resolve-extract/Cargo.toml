@@ -24,6 +24,7 @@ bald-resolve-extract-chosen = { path = "../bald-resolve-extract-chosen" }
 bald-resolve-extract-drain = { path = "../bald-resolve-extract-drain" }
 bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }
 bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
+bald-resolve-group-libraries = { path = "../bald-resolve-group-libraries" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-extract-wrap = { path = "../bald-resolve-extract-wrap" }

@@ -176,7 +176,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         }
     }
     let mut group_libraries =
-        crate::group_libraries::Libraries::new(name_hash_keys, files, &file_seeds, &lazy, &live, &mut scan);
+        bald_resolve_group_libraries::Libraries::new(name_hash_keys, files, &file_seeds, &lazy, &live, &mut scan);
     if let Some(scan) = &mut scan {
         if let Some(boundary) = lto.library_rescan {
             scan.plugin_rescan(name_hash_keys, lto.start..lto.start + lto.count, lto.references, boundary);
@@ -303,7 +303,7 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
             .any(|seed| !seed.ordered_dso.is_empty() || seed.as_needed && !seed.codegen_shadows.is_empty());
     let seeded_groups = std::cell::OnceCell::new();
     let library_groups = std::cell::RefCell::new((Vec::new(), std::cell::OnceCell::new()));
-    let ordered_gnu = |libraries: &crate::group_libraries::Libraries| {
+    let ordered_gnu = |libraries: &bald_resolve_group_libraries::Libraries| {
         if libraries.passes.is_empty() {
             Chosen::in_scan_order_seeded(name_hash_keys, files, &lazy, undefined, &rename, &file_seeds, &seeded_groups)
         } else {

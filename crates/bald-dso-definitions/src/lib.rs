@@ -560,6 +560,13 @@ impl<'link> Definitions<'link> {
         true
     }
 
+    /// Key `at` of an exact, unedited library's key list, with the index of
+    /// the symbol that owns it.
+    pub fn key_at(&self, at: usize) -> Option<(&'link [u8], usize)> {
+        let list = self.exact().filter(|_| !self.edited)?.list();
+        Some((list.keys.get(at)?, *list.symbols.get(at)? as usize))
+    }
+
     /// The number of keys of an exact, unedited library, for
     /// [`Definitions::for_each_key`]; zero otherwise.
     pub fn key_count(&self) -> usize {
