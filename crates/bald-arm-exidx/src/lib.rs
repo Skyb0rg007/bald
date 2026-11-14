@@ -521,7 +521,7 @@ pub fn finish(
         uncovered(files, placements, outsecs, &FxHashMap::default(), (!folded.is_empty()).then_some(folded), lld)
             .iter()
             .map(|&(output, offset)| (outsecs[output].addr + offset, EXIDX_CANTUNWIND, None, false))
-            .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, false)))
+            .chain((thunks.iter()).map(|&thunk| (thunk & !1, EXIDX_CANTUNWIND, None, true)))
             .filter(|&(function, ..)| table_address.is_none_or(|at| in_prel31(function, at))),
     );
     let text_end = text_end(outsecs, table_address);
@@ -580,9 +580,13 @@ fn write_table(
         .ok_or_else(|| bald_error::internal(".ARM.exidx is outside the output"))?;
     let mut walk = Walk { last: None, merge };
     let mut described = false;
+    let mut first = None;
     let mut kept = 0;
     let mut previous = None;
     for entry in &mut entries {
+        if entry.3 {
+            first.get_or_insert(*entry);
+        }
         described |= entry.3;
         // After coverage selection the ownership bit records a required entry.
         let unique = previous != Some(entry.0);
@@ -603,6 +607,10 @@ fn write_table(
     let mut range = 0;
     let mut within = 0;
     for (function, unwind, extab, required) in entries {
+        // No unwind program precedes the first input/used thunk. Spare slots
+        // there repeat that real descriptor, as GNU does for zero-length code.
+        let (function, unwind, extab, _) =
+            first.filter(|entry| !required && function < entry.0).unwrap_or((function, unwind, extab, required));
         if !required {
             if spare == 0 {
                 continue;

@@ -99,3 +99,80 @@ fn prel31_range_checks_signed_bounds_and_32_bit_wrap() {
         assert_eq!(in_prel31(target, place), fits);
     }
 }
+
+#[test]
+fn unused_leading_slots_repeat_real_coverage_without_changing_lookup() {
+    use bald_layout_script_types::OutSecs;
+    for merge in [false, true] {
+        let mut outputs = OutSecs::default();
+        let id = outputs.get_script_sec(b".ARM.exidx", 2, 0x7000_0001, 0);
+        let section = &mut outputs.secs[id];
+        section.addr = 0x4000;
+        section.size = 40;
+        let mut image = vec![0; 40];
+        super::write_table(
+            &mut image,
+            section,
+            &[],
+            vec![
+                (0x1000, EXIDX_CANTUNWIND, None, false),
+                (0x1010, EXIDX_CANTUNWIND, None, false),
+                (0x1100, 0x80a8b0b0, None, true),
+                (0x1200, EXIDX_CANTUNWIND, None, false),
+                (0x1300, EXIDX_CANTUNWIND, None, false),
+            ],
+            false,
+            merge,
+            None,
+        )
+        .unwrap();
+        let rows: Vec<_> = image
+            .chunks_exact(8)
+            .enumerate()
+            .map(|(i, row)| {
+                (
+                    super::prel31(u32::from_le_bytes(row[..4].try_into().unwrap()), 0x4000 + i as u64 * 8),
+                    u32::from_le_bytes(row[4..].try_into().unwrap()),
+                )
+            })
+            .collect();
+        assert_eq!(rows, [(0x1100, 0x80a8b0b0), (0x1100, 0x80a8b0b0), (0x1100, 0x80a8b0b0), (0x1200, 1), (0x1300, 1)]);
+        for pc in [0x1000, 0x1010, 0x10ff, 0x1100, 0x11ff, 0x1200, 0x12ff, 0x1300] {
+            let index = rows.partition_point(|e| e.0 <= pc);
+            let description = index.checked_sub(1).map_or(EXIDX_CANTUNWIND, |i| rows[i].1);
+            assert_eq!(description, if (0x1100..0x1200).contains(&pc) { 0x80a8b0b0 } else { 1 });
+        }
+    }
+}
+
+#[test]
+fn used_leading_thunk_and_real_cantunwind_remain_required() {
+    use bald_layout_script_types::OutSecs;
+    let mut outputs = OutSecs::default();
+    let id = outputs.get_script_sec(b".ARM.exidx", 2, 0x7000_0001, 0);
+    let section = &mut outputs.secs[id];
+    section.addr = 0x4000;
+    section.size = 32;
+    let mut image = vec![0; 32];
+    super::write_table(
+        &mut image,
+        section,
+        &[],
+        vec![
+            (0x1000, EXIDX_CANTUNWIND, None, true),
+            (0x1100, 0x80a8b0b0, None, true),
+            (0x1200, EXIDX_CANTUNWIND, None, true),
+            (0x1300, EXIDX_CANTUNWIND, None, false),
+        ],
+        false,
+        true,
+        None,
+    )
+    .unwrap();
+    for (i, address) in [0x1000, 0x1100, 0x1200, 0x1300].into_iter().enumerate() {
+        assert_eq!(
+            super::prel31(u32::from_le_bytes(image[i * 8..i * 8 + 4].try_into().unwrap()), 0x4000 + i as u64 * 8),
+            address
+        );
+    }
+}
