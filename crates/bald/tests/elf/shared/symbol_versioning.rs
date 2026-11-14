@@ -250,8 +250,9 @@ fn hidden_and_script_local_definitions_follow_driver_binding_policy() {
                     .arg("-Wl,--emit-relocs"),
                 "link",
             );
-            // GNU keeps hidden/internal definitions global in a non-PIE executable
-            // unless exports are requested. PIE/shared and LLD localize them.
+            // GNU keeps these definitions global in plain ET_EXEC. This fixture's
+            // PLT32-called targets localize in PIE/shared/exported outputs; unused
+            // and address-only PIE definitions have separate strict GNU controls.
             for (name, binding) in [
                 ("hid", if local_hidden { "LOCAL" } else { "GLOBAL" }),
                 ("intern", if local_hidden { "LOCAL" } else { "GLOBAL" }),

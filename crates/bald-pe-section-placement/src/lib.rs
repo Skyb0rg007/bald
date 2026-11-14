@@ -65,6 +65,7 @@ pub fn place_with_roots<'a>(
     // MSVC contributions retain their declared alignment.
     let gnu_idata =
         (default_merges == DefaultMerges::None).then(|| plan.out_index.get(b".idata".as_slice()).copied()).flatten();
+    let mut aligned_import_groups = 0u8;
     let import_word = if objects.first().is_some_and(|object| object.header.machine == 0x14c) { 4 } else { 8 };
     let SectionPlan { outsecs, placements, contribution_order: contributions, .. } = &mut plan;
     for &(input, out, _) in contributions.iter() {
@@ -79,9 +80,19 @@ pub fn place_with_roots<'a>(
                 1
             },
         );
-        if gnu_idata == Some(out) && matches!(objects[object].section_name_at(section), b".idata$4" | b".idata$5") {
-            align = align.max(import_word);
-            os.align = os.align.max(align);
+        if gnu_idata == Some(out) {
+            let group = match objects[object].section_name_at(section) {
+                b".idata$4" => 1,
+                b".idata$5" => 2,
+                _ => 0,
+            };
+            // The script aligns each table group, not each native fragment:
+            // an eight-byte entry may span two four-byte contributions.
+            if group != 0 && aligned_import_groups & group == 0 {
+                aligned_import_groups |= group;
+                align = align.max(import_word);
+                os.align = os.align.max(align);
+            }
         }
         // `/FUNCTIONPADMIN`: room for a hot patch's jump ahead of the code.
         let padding = if sh.characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE != 0 {

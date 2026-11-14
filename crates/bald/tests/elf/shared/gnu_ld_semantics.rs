@@ -545,24 +545,47 @@ fn start_stop_visibility_takes_every_elf_visibility() {
          static const int a __attribute__((section(\"mysec\"), used)) = 1;\n\
          long n(void) { return __stop_mysec - __start_mysec; }\n",
     );
-    for (visibility, shown, exported) in [
-        ("default", "DEFAULT", true),
-        ("internal", "INTERNAL", true),
-        ("hidden", "HIDDEN", true),
-        ("protected", "PROTECTED", true),
-    ] {
-        let flag = format!("-Wl,-z,start-stop-visibility={visibility}");
-        output_ok(
-            personality_driver(&t, "gcc", false)
-                .current_dir(t.dir.path())
-                .args(["-fPIC", "-shared", "v.c", &flag, "-o", "libv.so"]),
-            "GNU start/stop visibility",
-        );
-        let symbols = readelf_stdout(&["-sW"], &t.path("libv.so"));
-        let line = symbols.lines().find(|l| l.ends_with(" __start_mysec")).unwrap();
-        assert!(line.contains(shown), "{visibility}: {line}");
-        let dynamic = readelf_stdout(&["--dyn-syms", "-W"], &t.path("libv.so"));
-        assert_eq!(dynamic.contains("__start_mysec"), exported, "{visibility}");
+    write(&t, "main.c", "long n(void); int main(void) { return n() != 1; }\n");
+    for lld in [false, true] {
+        for (visibility, shown, exported) in [
+            ("default", "DEFAULT", true),
+            ("internal", "INTERNAL", false),
+            ("hidden", "HIDDEN", false),
+            ("protected", "PROTECTED", true),
+        ] {
+            let exported = !lld || exported;
+            let flag = format!("-Wl,-z,start-stop-visibility={visibility}");
+            output_ok(
+                personality_driver(&t, "gcc", lld)
+                    .current_dir(t.dir.path())
+                    .args(["-fPIC", "-shared", "v.c", &flag, "-o", "libv.so"]),
+                "marker library",
+            );
+            let image = t.path("libv.so");
+            let symbols = readelf_stdout(&["-sW"], &image);
+            // GNU retains global hidden/internal bounds and exports their metadata.
+            // LLD keeps these records local with the requested visibility.
+            for name in ["__start_mysec", "__stop_mysec"] {
+                let line = symbols.lines().find(|line| line.ends_with(&format!(" {name}"))).unwrap();
+                assert!(line.contains(shown), "{visibility}: {line}");
+                assert!(line.contains(if exported { "GLOBAL" } else { "LOCAL" }), "{line}");
+            }
+            let sections = readelf_stdout(&["-SW"], &image);
+            let row = sections.lines().find(|line| line.contains(" mysec ")).unwrap();
+            let fields: Vec<_> = row.split_whitespace().collect();
+            let index = fields.iter().position(|field| *field == "mysec").unwrap();
+            let start = u64::from_str_radix(fields[index + 2], 16).unwrap();
+            let size = u64::from_str_radix(fields[index + 4], 16).unwrap();
+            assert_eq!(bald_test_support_base::elf_tools::sym_addr(&image, "__start_mysec"), start);
+            assert_eq!(bald_test_support_base::elf_tools::sym_addr(&image, "__stop_mysec"), start + size);
+            let dynamic = readelf_stdout(&["--dyn-syms", "-W"], &image);
+            assert_eq!(dynamic.contains("__start_mysec"), exported, "{visibility}");
+            output_ok(
+                Command::new("gcc").current_dir(t.dir.path()).args(["main.c", "-L.", "-lv", "-o", "main"]),
+                "marker user",
+            );
+            assert_eq!(run_here(&t, "main"), "");
+        }
     }
 }
 

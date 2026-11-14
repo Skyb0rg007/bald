@@ -283,7 +283,8 @@ fn every_relocation_form_computes_its_value() {
     t.write("relocs.s", include_str!("fixtures/sparc64/relocs.s"));
     t.write("abs.s", include_str!("fixtures/sparc64/abs.s"));
     t.write("main.c", include_str!("fixtures/sparc64/relocs_main.c"));
-    t.cc(&["-c", "relocs.s", "abs.s"]);
+    // OLO10 is an absolute relocation; default-PIE GCC must not pass -K PIC to as.
+    t.cc(&["-fno-pie", "-c", "relocs.s", "abs.s"]);
     for (exe, mode) in [("static", "-static"), ("dynamic", "-no-pie")] {
         t.cc(&[mode, "relocs.o", "abs.o", "main.c", "-o", exe]);
         t.expect(exe, "relocations ok\n");
@@ -314,9 +315,10 @@ fn options_and_header_flags() {
     t.cc(&["-c", "-Wa,-TSO", "tso.s"]);
     t.cc(&["hello.o", "tso.o", "-o", "tso"]);
     assert!(t.readelf(&["-h"], "tso").contains("Flags:                             0x0"));
-    // A little-endian byte order is not this target's.
-    let error = t.fails(&["hello.o", "-Wl,-EL", "-o", "le"]);
-    assert!(error.contains("-EL does not match"), "{error}");
+    // GNU ld ignores -EL for this fixed big-endian target.
+    t.cc(&["hello.o", "-Wl,-EL", "-o", "le"]);
+    assert!(t.readelf(&["-h"], "le").contains("big endian"));
+    t.expect("le", "sparc64 ok 41 1\n");
 }
 
 /// The clang++ that stands in for the missing sparc64 g++, if it can

@@ -568,7 +568,7 @@ fn thunks_reach_callees_beyond_two_gigabytes_of_the_toc() {
          .fartext : { *(.fartext) }\n}\n",
     );
     t.cc(&["-c", "far.s", "-o", "far.o"]);
-    t.bald_ok(&["far.o", "-T", "far.lds", "-o", "far"]);
+    t.bald_ok(&["far.o", "-T", "far.lds", "-e", "_start", "-o", "far"]);
     assert_eq!(t.run("far", &[]).1, Some(42));
 }
 

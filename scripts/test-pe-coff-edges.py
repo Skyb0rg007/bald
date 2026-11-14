@@ -268,6 +268,44 @@ class Edges(unittest.TestCase):
                                     self.assertEqual(image.bytes(ilt, 2 * width), ordinal)
                                     self.assertEqual(image.bytes(iat, 2 * width), ordinal)
 
+    def test_split_gnu_import_words_remain_adjacent(self):
+        gnu = (os.environ.get('BALD_REFERENCE_PE_GNU_LD') or
+               os.environ.get('BALD_REFERENCE_PE_GNU') or shutil.which('x86_64-w64-mingw32-ld'))
+        if not gnu:
+            self.skipTest('requires GNU PE emulation')
+        entry = self.entry()
+        ordinal = (0x8000000000000001).to_bytes(8, 'little') + bytes(8)
+        for null in (False, True):
+            header = self.cc('split-header-' + str(null),
+                '.section .idata$2,"dw"\n.p2align 2\n.rva split_ilt\n.long 0,0\n'
+                '.rva split_name\n.rva split_iat\n' +
+                ('.section .idata$3,"dw"\n.p2align 2\n.space 20\n' if null else '') +
+                '.section .idata$7,"dr"\nsplit_name:.asciz "split.dll"\n')
+            fragments = []
+            for i, word in enumerate((1, 0x80000000, 0, 0)):
+                fragments.append(self.cc('split-part-' + str(i),
+                    '.section .idata$4,"dw"\n.p2align 2\n' +
+                    ('.globl split_ilt\nsplit_ilt:\n' if i == 0 else '') + f'.long {word}\n' +
+                    '.section .idata$5,"dw"\n.p2align 2\n' +
+                    ('.globl split_iat\nsplit_iat:\n' if i == 0 else '') + f'.long {word}\n'))
+            inputs = [entry, header, *fragments]
+            for gnu_mode in (False, True):
+                reference = gnu if gnu_mode else reference_lld('lld-link')
+                for binary in (BINARY, reference):
+                    with self.subTest(null=null, gnu=gnu_mode, binary=binary):
+                        if gnu_mode:
+                            path = self.root / 'split-gnu.exe'
+                            self.tool([binary, '-m', 'i386pep', '-e', 'entry', '-o', path, *inputs])
+                            image = Image(path)
+                        else:
+                            image = self.link('split-msvc', inputs, binary=binary)
+                        imports = image.imports()
+                        self.assertEqual(len(imports), 1)
+                        ilt, name, iat = imports[0]
+                        self.assertEqual(image.bytes(name, 10), b'split.dll\0')
+                        self.assertEqual(image.bytes(ilt, 16), ordinal)
+                        self.assertEqual(image.bytes(iat, 16), ordinal)
+
     def test_wholearchive_short_imports_are_eager(self):
         for binary in (BINARY, reference_lld('lld-link')):
             ent, lib = self.entry(), self.imp()

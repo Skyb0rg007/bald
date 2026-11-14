@@ -287,8 +287,8 @@ pub fn gc_keeps_definitions_dsos_reference(prefix: &str, qemu: &str, sysroot: &s
 }
 
 /// Writable protected-function pointers follow each frontend's binding policy.
-/// GNU AArch64 and RISC-V permit a non-PIC canonical address and the loader
-/// warns about unequal pointers; LLD keeps those pointers equal. Read-only
+/// GNU AArch64, ARM, RISC-V and s390x permit distinct non-PIC canonical
+/// addresses; AArch64 and RISC-V warn, while LLD keeps their pointers equal. Read-only
 /// storage has additional target-specific constraints. The sources are C and
 /// C++ alike: targets without a cross g++ use gcc.
 pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sysroot: &str) {
@@ -300,6 +300,7 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
     }
     let absolute_calls = prefix.starts_with("m68k") || prefix.starts_with("sh4");
     let gnu_canonical = prefix.starts_with("aarch64") || prefix.starts_with("riscv");
+    let gnu_entry_differs = ["aarch64", "arm-", "riscv", "s390x"].iter().any(|target| prefix.starts_with(target));
     let accepts_canonical = ["arm-", "riscv", "s390x", "sparc64"].iter().any(|target| prefix.starts_with(target));
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
@@ -342,11 +343,13 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
             let out = run_emulated(qemu, sysroot, &exe, dir);
             assert!(out.status.success(), "{prefix} {options:?}: {out:?}");
             let stdout = String::from_utf8_lossy(&out.stdout);
-            let expected = if gnu_canonical && !lld && flags[1] == "-no-pie" {
-                assert!(
-                    String::from_utf8_lossy(&out.stderr).contains("direct reference to protected function `pfun'"),
-                    "{prefix}: {out:?}"
-                );
+            let expected = if gnu_entry_differs && !lld && flags[1] == "-no-pie" {
+                if gnu_canonical {
+                    assert!(
+                        String::from_utf8_lossy(&out.stderr).contains("direct reference to protected function `pfun'"),
+                        "{prefix}: {out:?}"
+                    );
+                }
                 "0 42 7\n"
             } else if absolute_calls && flags[1] == "-no-pie" {
                 // These GNU backends' absolute call words require a canonical entry.

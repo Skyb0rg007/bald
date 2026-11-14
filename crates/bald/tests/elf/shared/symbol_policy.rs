@@ -125,6 +125,11 @@ fn start_stop_visibility_decides_whether_a_library_exports_its_markers() {
                     assert_eq!(fields[4], if exported { "GLOBAL" } else { "LOCAL" }, "{line}");
                     assert_eq!(fields[5], shown, "{line}");
                 }
+                let start = bald_test_support_base::elf_tools::sym_addr(&so, "__start_items");
+                let stop = bald_test_support_base::elf_tools::sym_addr(&so, "__stop_items");
+                let item = bald_test_support_base::elf_tools::sym_addr(&so, "item");
+                assert_eq!(start, item);
+                assert_eq!(stop, item + 4);
                 if hidden {
                     // Keeping GNU metadata exported does not make the bounds preemptible.
                     let relocations = text(&so, "-r");

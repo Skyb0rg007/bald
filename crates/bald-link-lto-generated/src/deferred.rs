@@ -10,7 +10,7 @@ pub fn references<'link: 'names, 'names>(
     undefined: &[&[u8]],
     native: &mut NativeSymbols<'names>,
 ) {
-    if undefined.is_empty()
+    if (undefined.is_empty() && native.shared_references.is_empty())
         || !inputs.iter().any(|input| matches!(input, RawInput::Dso(dso) if dso.as_needed && !dso.refs.is_empty() && !dso.defs.is_empty()))
     {
         return;
@@ -22,7 +22,7 @@ pub fn references<'link: 'names, 'names>(
         for symbol in &file.symbols {
             let name = symbol.name.as_slice();
             if symbol.kind == LDPK_UNDEF
-                && undefined.contains(name)
+                && (undefined.contains(name) || (!file.probed && native.shared_references.contains_key(name)))
                 && !native.defines(name, false)
                 && !native.dynamic.contains(name)
             {
@@ -38,6 +38,9 @@ pub fn references<'link: 'names, 'names>(
     let defaults: FxHashMap<_, _> = reads
         .iter()
         .filter_map(|(&name, &at)| {
+            if !undefined.contains(name) {
+                return None;
+            }
             let split = name.windows(2).position(|part| part == b"@@")?;
             Some(((&name[..split], &name[split + 2..]), at))
         })
@@ -50,20 +53,20 @@ pub fn references<'link: 'names, 'names>(
         }
         let at = rank(positions[index]);
         let demanded = if reads.len() <= dso.defs.len() {
-            reads.iter().any(|(&name, &read)| read < at && dso.definition(name).is_some())
+            reads.iter().any(|(&name, &read)| read < at && undefined.contains(name) && dso.definition(name).is_some())
         } else {
             dso.defs.iter().any(|(&name, symbol)| {
-                reads.get(name).is_some_and(|&read| read < at)
+                reads.get(name).is_some_and(|&read| read < at && undefined.contains(name))
                     || symbol
                         .version
                         .is_some_and(|version| defaults.get(&(name, version)).is_some_and(|&read| read < at))
             })
         };
-        if demanded {
-            callbacks.extend(dso.refs.iter().filter_map(|reference| {
-                (reference.kind != bald_dynamic::DsoRefKind::Needed).then_some(reference.name)
-            }));
-        }
+        callbacks.extend(dso.refs.iter().filter_map(|reference| {
+            (reference.kind != bald_dynamic::DsoRefKind::Needed
+                && (demanded || reads.get(reference.name).is_some_and(|&read| read < at)))
+            .then_some(reference.name)
+        }));
     }
     if callbacks.is_empty() {
         return;

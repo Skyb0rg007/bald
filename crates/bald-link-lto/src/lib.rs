@@ -595,12 +595,14 @@ pub fn run<'link: 'options, 'options>(
             .extend(selection.script_definitions.iter().cloned().map(|name| (name, 0)));
     }
     if !options.symbols.extraction.ld_lld {
-        bald_link_lto_generated::deferred::references(
-            &kept,
-            (&kept_positions, selection.as_ref().and_then(|s| s.index_order.as_deref()), &claimed),
-            &lto_undefined,
-            &mut native,
-        );
+        if !lto_references.is_empty() {
+            bald_link_lto_generated::deferred::references(
+                &kept,
+                (&kept_positions, selection.as_ref().and_then(|s| s.index_order.as_deref()), &claimed),
+                &lto_undefined,
+                &mut native,
+            );
+        }
         bald_lto_symbols::initial_bindings::preserve_definitions_at(
             &kept,
             &kept_positions,

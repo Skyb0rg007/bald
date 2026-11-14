@@ -135,7 +135,11 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && (
             want.e_machine(),
             want.is_32bit(),
-            args.elf.optimization.big_endian.filter(|_| !args.elf.linking.ld_lld).unwrap_or(want.big_endian()),
+            args.elf
+                .optimization
+                .big_endian
+                .filter(|_| !args.elf.linking.ld_lld && !ignores_byte_order(args.elf, arch))
+                .unwrap_or(want.big_endian()),
         ) != (arch.e_machine(), arch.is_32bit(), arch.big_endian())
     {
         // When only the byte order differs, say so, as GNU ld does ("compiled
