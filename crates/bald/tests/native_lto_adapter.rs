@@ -471,7 +471,8 @@ fn bitcode_from_a_newer_llvm_selects_that_llvms_liblto_and_builds_its_helper() {
             );
             // Where nothing that new is installed, the error says what to do.
             if !llvm.installed_where_bald_looks() {
-                let result = link(&std::env::var_os("PATH").unwrap_or_default());
+                let older_only = llvm.path_without_newer_clang(&path("older-only"));
+                let result = link(&older_only);
                 let stderr = String::from_utf8_lossy(&result.stderr);
                 assert!(
                     !result.status.success()

@@ -58,6 +58,29 @@ impl NewerLlvm {
         std::env::join_paths(std::iter::once(dir.to_owned()).chain(std::env::split_paths(&inherited))).unwrap()
     }
 
+    /// A PATH for missing-backend probes, exposing only the current compiler's
+    /// real executable. Other versioned clangs and shared-prefix launchers must
+    /// not make the newer SDK discoverable through the inherited PATH.
+    #[cfg(unix)]
+    pub fn path_without_newer_clang(&self, dir: &Path) -> OsString {
+        std::fs::create_dir_all(dir).unwrap();
+        let real = Command::new("clang")
+            .arg("-print-prog-name=clang")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .map(|path| PathBuf::from(path.trim()))
+            .filter(|path| path.is_file());
+        if let Some(real) = real {
+            let link = dir.join("clang");
+            if !link.exists() {
+                std::os::unix::fs::symlink(real, link).unwrap();
+            }
+        }
+        std::env::join_paths([dir]).unwrap()
+    }
+
     /// Whether bald could find this LLVM without help: it is in a standard
     /// place, or the system clang is as new.
     pub fn installed_where_bald_looks(&self) -> bool {

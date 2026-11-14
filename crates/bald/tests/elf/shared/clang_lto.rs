@@ -644,8 +644,8 @@ fn bitcode_from_a_newer_llvm_links_with_that_llvms_plugin() {
         }
         // Where no LLVM that new is installed, the error says what to do.
         if !llvm.installed_where_bald_looks() {
-            let inherited = std::env::var_os("PATH").unwrap_or_default();
-            let (output, _) = link("lld", &lld, &inherited, false, &objects);
+            let older_only = llvm.path_without_newer_clang(&t.path("older-only"));
+            let (output, _) = link("lld", &lld, &older_only, false, &objects);
             assert!(!output.status.success());
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(
