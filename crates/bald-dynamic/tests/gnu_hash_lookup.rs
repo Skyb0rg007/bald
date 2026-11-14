@@ -22,9 +22,9 @@ fn host_libraries() -> Vec<PathBuf> {
 
 #[test]
 fn hashed_lookups_match_the_eager_map() {
-    let storage = LinkStorage::new();
     let (mut libraries, mut covered, mut keys, mut ordered) = (0, 0, 0, 0);
     for path in host_libraries() {
+        let storage = LinkStorage::new();
         let Ok(data) = std::fs::read(&path) else { continue };
         let data: &[u8] = storage.retain(data);
         let name = path.display().to_string();
