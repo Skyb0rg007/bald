@@ -637,7 +637,7 @@ fn gnu_undefined_root_keeps_an_unversioned_library_for_a_later_native_member_def
 /// GNU ld does not form).
 #[test]
 fn gnu_unneeded_as_needed_library_reference_does_not_keep_an_ir_callback() {
-    if !have(&["gcc", "readelf"]) {
+    if !have(&["gcc", "ar", "readelf"]) {
         return;
     }
     let case = Case::new();
@@ -667,4 +667,34 @@ fn gnu_unneeded_as_needed_library_reference_does_not_keep_an_ir_callback() {
     }
     case.link("bald", "bald.out", &args);
     assert_eq!((case.run("bald.out"), case.needed("bald.out")), expected, "libL2.so stays unneeded");
+    // A real root keeps the callback independently of the library's own
+    // reference, so its f6 call must still retain the earlier provider.
+    let mut rooted = args.to_vec();
+    rooted.insert(0, "-Wl,-u,f1");
+    let expected = ("ctor L2\nctor a00\nmain\n".to_owned(), vec!["libL2.so".to_owned()]);
+    case.compile(&["-fPIC"], "l3.c", "const char *f1(void); const char *other(void) { return f1(); }\n");
+    case.shared("l3.o", "libL3.so");
+    let mut later = args.to_vec();
+    later.insert(later.len() - 1, "-lL3");
+    for (name, args) in [("rooted", rooted), ("later-callback", later)] {
+        for linker in ["ref", "bald"] {
+            if linker == "ref" && !case.reference() {
+                continue;
+            }
+            let image = format!("{name}-{linker}.out");
+            case.link(linker, &image, &args);
+            assert_eq!((case.run(&image), case.needed(&image)), expected, "{linker}: {name}");
+        }
+    }
+    // An unselected lazy IR definition cannot acquire callback demand.
+    case.ar("libA.a", &["a00.o"]);
+    let lazy = ["-flto", "main.o", "-L.", "-Wl,--as-needed", "-lL2", "libA.a", "-Wl,--no-as-needed"];
+    for linker in ["ref", "bald"] {
+        if linker == "ref" && !case.reference() {
+            continue;
+        }
+        let image = format!("lazy-{linker}.out");
+        case.link(linker, &image, &lazy);
+        assert_eq!((case.run(&image), case.needed(&image)), ("main\n".to_owned(), Vec::<String>::new()), "{linker}: lazy callback");
+    }
 }

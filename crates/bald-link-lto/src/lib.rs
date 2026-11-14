@@ -294,7 +294,10 @@ fn claim_inputs<'link: 'names, 'names>(
                     record_shared(&mut native, &dso);
                     native.references.extend(dso_references(&dso));
                 } else {
-                    native.shared_references.extend(dso_references(&dso));
+                    for name in dso_references(&dso) {
+                        let at = native.shared_references.entry(name).or_insert(index);
+                        *at = (*at).max(index);
+                    }
                 }
                 kept_positions.push(index);
                 kept.push(RawInput::Dso(dso));

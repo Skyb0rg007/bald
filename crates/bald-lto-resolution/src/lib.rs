@@ -1,5 +1,4 @@
-//! Settle each claimed IR symbol against the rest of the link and answer the plugin's resolution query. Strong beats
-//! common, then weak; equal weak definitions preserve command-line order, including each IR input's position.
+//! Settle claimed IR symbols against native, shared and IR inputs, then answer the plugin in input order.
 
 use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -61,8 +60,8 @@ pub struct NativeSymbols<'a> {
     pub dynamic: FxHashSet<&'a [u8]>,
     pub dynamic_commons: FxHashSet<&'a [u8]>,
     pub references: FxHashSet<&'a [u8]>,
-    /// Explicit shared-input references preserve only exportable IR definitions.
-    pub shared_references: FxHashSet<&'a [u8]>,
+    /// Latest deferred shared reference; preserve only preceding IR definitions.
+    pub shared_references: FxHashMap<&'a [u8], usize>,
     /// Nondefault native references; definition visibility shares its existing row.
     pub local_references: FxHashSet<&'a [u8]>,
     pub weak_references: Option<Box<FxHashSet<&'a [u8]>>>,
@@ -698,7 +697,8 @@ fn resolve_one(
                     && options.version_script.is_none_or(|script| script.classify(name).is_some());
                 if options.preserve_all && options.lld
                     || native.references.contains(lookup)
-                    || (!options.lld && exportable && native.shared_references.contains(lookup))
+                    || (!options.lld && exportable
+                        && native.shared_references.get(lookup).is_some_and(|&at| claimed[claim].position.index < at))
                     || native.definitions.contains_key(lookup)
                     // LLD treats an explicit export as visible to regular
                     // objects, even for omittable linkonce_odr definitions.
