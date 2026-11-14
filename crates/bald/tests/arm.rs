@@ -1053,8 +1053,13 @@ fn thumb1_address_bytes_and_narrow_data_words() {
         let result = t.bald(&args);
         assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     };
+    // Relocate only the emulator's host mappings; all guest addresses stay exact.
+    let run = |exe: &str| {
+        let out = Command::new(t.qemu).env("QEMU_GUEST_BASE", "0x100000000").arg(t.path(exe)).output().unwrap();
+        assert_eq!(out.status.code(), Some(42), "{exe}: {}", String::from_utf8_lossy(&out.stderr));
+    };
     link("xo", &["xo.o", "values.o"]);
-    assert_eq!(t.run("xo", &[]).1, Some(42));
+    run("xo");
     let mut ld = vec!["-o", "xo.ld"];
     ld.extend_from_slice(&layout);
     ld.extend_from_slice(&["xo.o", "values.o"]);
@@ -1064,7 +1069,7 @@ fn thumb1_address_bytes_and_narrow_data_words() {
     // The addends survive `-r`.
     assert!(t.bald(&["--no-fork", "-r", "-o", "xo.r.o", "xo.o"]).status.success());
     link("xo.r", &["xo.r.o", "values.o"]);
-    assert_eq!(t.run("xo.r", &[]).1, Some(42));
+    run("xo.r");
     // A byte holds -128..255.
     let values = std::fs::read_to_string(t.path("values.s")).unwrap();
     t.write("far.s", &values.replace("v8, 20", "v8, 256"));
@@ -2027,7 +2032,7 @@ fn thunks_open_at_boundaries_off_a_word() {
     }
     t.write(
         "far.s",
-        ".syntax unified\n.thumb\n.text\n.globl _start\n.thumb_func\n\
+        ".syntax unified\n.thumb\n.text\n.space 17 << 20\n.globl _start\n.thumb_func\n\
          _start:\n bl far\n .space 17 << 20\n.globl far\n.thumb_func\nfar:\n bx lr\n",
     );
     t.tool("as", &["far.s", "-o", "far.o"]);
