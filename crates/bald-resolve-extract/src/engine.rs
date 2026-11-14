@@ -522,8 +522,23 @@ where
     let name_hash_keys = storage.name_hash().keys();
     chosen.lld_omit_member_causes = why.is_none();
     let want_why = why.is_some() || chosen.in_order() || chosen.lld_order();
-    let mut worklist =
-        Worklist { lazy, read_definitions: Vec::new(), queue: Vec::new(), causes: Vec::new(), live, order: Vec::new() };
+    // The queue holds at most a reference per archive member symbol. Reserve
+    // that up front: untouched capacity costs address space only, and growth
+    // by copying sits on the serial drain.
+    let bound: usize = (files.iter())
+        .map(|file| match file.extraction_view() {
+            ExtractionView::Summary { syms, lazy: true, .. } => syms.len(),
+            ExtractionView::Object(_) | ExtractionView::Summary { .. } | ExtractionView::Dso(_) => 0,
+        })
+        .sum();
+    let mut worklist = Worklist {
+        lazy,
+        read_definitions: Vec::new(),
+        queue: Vec::with_capacity(bound),
+        causes: Vec::new(),
+        live,
+        order: Vec::new(),
+    };
     seed_command_line(storage, name_hash_keys, (undefined, forced), want_why, &mut worklist);
     let command_line_seeds = worklist.queue.len();
     chosen.map_walk.strong_roots(name_hash_keys, lazy, &worklist.queue);
