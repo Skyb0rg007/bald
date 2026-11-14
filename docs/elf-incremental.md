@@ -829,7 +829,12 @@ the archive's headers say, so an edit past the limit below is told before
 the archive is read. And refusals that keep coming are spaced out: after
 three in a row that each cost the link 50 ms or more, the next four links
 are not tried, then eight, then sixteen, until a patch is made again
-(`<cache>.elf-refused` keeps the count).
+(`<cache>.elf-refused` keeps the count). A patch that took 50 ms longer
+than the link in full last did counts as a refusal, and an attempt of
+200 ms or more that took twice the link's time, patched or refused,
+counts as three. `BALD_REPLACE_SPACING=0` turns the spacing off, for
+whatever compares one link with another and must not depend on how long
+an earlier one took.
 
 A patch is worth making while the edit is small beside the program. Laying
 a megabyte of a C or C++ debug build's objects out again takes some thirty

@@ -9,7 +9,8 @@
 //! patch that is made starts the count again, unless it took longer than
 //! the link in full last did: it is counted with the refusals, for the
 //! link it kept waiting would have been sooner (a 12 MiB edit of DuckDB
-//! took a patch 630 ms and takes a link 260).
+//! took a patch 630 ms and takes a link 260). An attempt that took twice
+//! what the link in full does, patched or refused, is spaced out at once.
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -28,7 +29,15 @@ pub struct Record {
 }
 
 impl Record {
+    /// The record beside `cache`; none where `BALD_REPLACE_SPACING=0`. What
+    /// a link does must not follow from how long another took where links
+    /// are compared with one another: a test suite turns this off.
     pub fn of(cache: Option<&Path>) -> Self {
+        let spaced = std::env::var_os("BALD_REPLACE_SPACING").is_none_or(|value| value != "0");
+        Self::at(cache.filter(|_| spaced))
+    }
+
+    fn at(cache: Option<&Path>) -> Self {
         let path = cache.map(|cache| bald_input_cache_io::side_file(cache, ".elf-refused"));
         let bytes = path.as_deref().and_then(|path| std::fs::read(path).ok()).filter(|bytes| bytes.len() == 12);
         let word = |at: usize| {
@@ -58,7 +67,10 @@ impl Record {
             link.1 = took;
         }
         if took >= COSTLY {
-            self.refused = self.refused.saturating_add(1);
+            // One that took twice what the link in full does is as good as
+            // three: the next links are not kept waiting to learn it again.
+            let twice = self.full != 0 && took >= 4 * COSTLY && took.as_millis() > 2 * u128::from(self.full);
+            self.refused = self.refused.saturating_add(1).max(if twice { 3 } else { 0 });
             self.skip = match self.refused {
                 0..=2 => 0,
                 3 => 4,
@@ -74,7 +86,7 @@ impl Record {
         if let Some(link) = link().as_mut() {
             link.2 = true;
         }
-        if self.full != 0 && took.as_millis() > u128::from(self.full) {
+        if self.full != 0 && took > Duration::from_millis(self.full.into()) + COSTLY {
             return self.refused(took);
         }
         if self.refused != 0 {
@@ -120,7 +132,7 @@ mod tests {
     fn refusals_in_a_row_space_the_attempts_out() {
         let dir = tempfile::tempdir().unwrap();
         let cache = dir.path().join("out.bald-cache");
-        let of = || Record::of(Some(&cache));
+        let of = || Record::at(Some(&cache));
         // Quick refusals never count; three costly ones skip four links.
         of().refused(COSTLY / 2);
         assert!(of().skips().is_none());
@@ -143,15 +155,21 @@ mod tests {
         assert!(of().skips().is_none());
         // One slower than the link in full is no better than a refusal.
         of().linked(COSTLY * 2);
+        // (By 50 ms or more: less is no loss to count, and starts over.)
         of().placed(COSTLY * 3);
-        of().placed(COSTLY * 3);
+        for _ in 0..3 {
+            assert!(of().skips().is_none());
+            of().placed(COSTLY * 4 - COSTLY / 2);
+        }
         assert_eq!(of().skips(), Some((3, 3)));
         of().placed(COSTLY);
         assert!(of().skips().is_none());
-        // A link in full is measured from where it began to look for a patch.
-        super::begin();
-        of().refused(COSTLY);
-        super::linked(Some(&cache));
-        assert!(of().full >= 1);
+        // One attempt at more than twice the link's time is enough.
+        of().refused(COSTLY * 5);
+        assert_eq!(of().skips(), Some((3, 3)));
+        of().placed(COSTLY);
+        of().placed(COSTLY * 5);
+        assert_eq!(of().skips(), Some((3, 3)));
+        of().placed(COSTLY);
     }
 }

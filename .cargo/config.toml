@@ -3,6 +3,9 @@
 # Tests of the default personality remove this variable themselves.
 [env]
 BALD_PERSONALITY = "gnu"
+# An `--incremental` link stops trying patches for a while after ones that
+# were refused or slow. Tests compare links, not their times: not here.
+BALD_REPLACE_SPACING = "0"
 
 # The bald binary's link places its hot functions first and together; every
 # other link is plain `cc`. See scripts/link-ordered.sh.
