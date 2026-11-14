@@ -3,6 +3,7 @@
 //! GNU ld 2.44 and LLD 23 on small `llvm-mc` inputs.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -62,22 +63,10 @@ fn symbol(image: &Path, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{name} not in {}", image.display()))
 }
 
-/// Severity: wrong-decision (valid link refused).
-/// Reference: GNU ld 2.44 and LLD 23 measure `R_RISCV_ALIGN` /
-/// `R_LARCH_ALIGN` padding on the address the aligned instruction finally
-/// gets, so an input section placed under a script's `SUBALIGN(n)` (which
-/// lowers its alignment below what its padding asks) still comes out
-/// aligned: both put `g` at 0x10010 below.
-/// Repro: `.text : SUBALIGN(2) { *(.text.a) *(.text.b) }`, `.text.a` holds
-/// a relaxable `call f` (riscv64) / `la.local` (loongarch64) and `.text.b`
-/// a `.p2align 4` before `g`; bald refuses with "R_RISCV_ALIGN at 0x2 does
-/// not align after relaxation: its section is less aligned than the padding
-/// asks" (and the `R_LARCH_ALIGN` twin), in both personalities.
-/// Offender: `bald-layout-relax/src/lib.rs` `Section::plan` and
-/// `bald-layout-relax-loongarch64/src/lib.rs` `plan_section` (the ALIGN arm
-/// keeps `(-(base + off - deleted)) & (align - 1)` bytes, assuming the
-/// section keeps its unrelaxed address modulo the padding's alignment —
-/// the premise `bald-layout-relax-drift` states and SUBALIGN breaks).
+/// SUBALIGN explicitly lowers each input's placement alignment. GNU ld 2.44
+/// and LLD 23 retain the ALIGN padding's section-relative offset under that
+/// override: `g` remains 16 bytes after `f`, while its absolute address need
+/// not be 16-byte aligned. Relaxed and unrelaxed links must both remain valid.
 #[test]
 fn a34_relax_01_align_padding_under_subalign() {
     let dir = scratch("subalign");
@@ -117,8 +106,9 @@ fn a34_relax_01_align_padding_under_subalign() {
                     continue;
                 }
                 let g = symbol(&dir.join(&out), "g");
-                if g % 16 != 0 {
-                    failures.push(format!("{out}: g at {g:#x} is not 16-byte aligned"));
+                let f = symbol(&dir.join(&out), "f");
+                if g.checked_sub(f) != Some(16) {
+                    failures.push(format!("{out}: g at {g:#x} is not 16 bytes after f at {f:#x}"));
                 }
             }
         }
@@ -223,19 +213,9 @@ fn a34_relax_03_gp_window_when_gp_follows_bss_end() {
     linked(&dir, "ld", &["-T", "s.ld", "s.o", "-o", "s"]);
 }
 
-/// Severity: wrong-output (low: an initial-exec GOT slot and load LLD does
-/// not emit).
-/// Reference: LLD 23 rewrites a loongarch32 executable's initial-exec
-/// `pcalau12i`+`ld.w` pair against a thread-local it defines to local-exec
-/// (`nop; ori $a0, $zero, 16`), with or without `--no-relax`, and emits no
-/// `.got` — exactly as it rewrites loongarch64's `ld.d` form.
-/// Repro: `la.tls.ie $a0, t1` (llvm-mc `-triple loongarch32 -mattr=+relax`),
-/// `t1` at TLS offset 16; `ld.lld t.o` → bald keeps `pcalau12i $a0, ...;
-/// ld.w $a0, ...` from a TP-offset GOT slot (its loongarch64 twin is
-/// rewritten).
-/// Offender: `bald-reloc-scan-loongarch64/src/lib.rs` `tls_ie_low_index`
-/// (accepts only an `ld.d` low part, so the LA32 `ld.w` pair never takes the
-/// IE→LE arm in `bald-output-apply-loongarch64`).
+/// LLD rewrites the legacy LA32 PCALA initial-exec pair to a local-exec
+/// constant. Spell its relocations explicitly: LLVM 22's `la.tls.ie` pseudo
+/// now emits PCADD relocations, which LLD 23 also leaves as a GOT load.
 #[test]
 fn a34_relax_04_lld_loongarch32_ie_becomes_le() {
     let dir = scratch("la32-ie-le");
@@ -244,13 +224,24 @@ fn a34_relax_04_lld_loongarch32_ie_becomes_le() {
         "loongarch32",
         "+relax",
         "t",
-        ".text\n.globl _start\n_start:\n la.tls.ie $a0, t1\n ret\n\
+        ".text\n.globl _start\n_start:\n\
+         .reloc ., R_LARCH_TLS_IE_PC_HI20, t1\n.reloc ., R_LARCH_RELAX\n pcalau12i $a0, 0\n\
+         .reloc ., R_LARCH_TLS_IE_PC_LO12, t1\n.reloc ., R_LARCH_RELAX\n ld.w $a0, $a0, 0\n ret\n\
          .section .tbss,\"awT\",@nobits\n.space 16\nt1: .space 4\n",
     );
-    linked(&dir, "ld.lld", &["t.o", "-o", "t"]);
-    let text = disassemble(&dir.join("t"));
-    assert!(
-        !text.contains("pcalau12i") && !text.contains("ld.w") && text.contains("ori"),
-        "initial-exec GOT load kept:\n{text}"
-    );
+    for flags in [&[][..], &["--no-relax"][..], &["-pie"][..]] {
+        let args = [&["t.o", "-o", "t"][..], flags].concat();
+        linked(&dir, "ld.lld", &args);
+        let image = dir.join("t");
+        let text = disassemble(&image);
+        assert!(
+            !text.contains("pcalau12i") && !text.contains("ld.w") && text.contains("ori"),
+            "{flags:?}: initial-exec GOT load kept:\n{text}"
+        );
+        // ori $a0, $zero, 16 must materialize this thread-local's TP offset.
+        let code = read_at_va(&image, symbol(&image, "_start"), 8);
+        assert!(code.chunks_exact(4).any(|word| word == [0x04, 0x40, 0x80, 0x03]), "{text}");
+        let sections = readelf_stdout(&["-SW"], &image);
+        assert!(!sections.lines().any(|line| line.split_whitespace().any(|column| column == ".got")), "{sections}");
+    }
 }

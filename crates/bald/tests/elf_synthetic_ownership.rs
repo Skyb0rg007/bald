@@ -54,8 +54,10 @@ fn unclaimed_copy_storage_is_inside_script_bss() {
     let out =
         Command::new(t.path("ld.lld")).arg("-shared").arg(library).arg("-o").arg(t.path("lib.so")).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    // Keep GNU as's empty .data off the .dynamic page: LLD preserves it
+    // as the start of a zero-file LOAD, which would clear dynamic metadata.
     for common in ["", "*(COMMON)"] {
-        std::fs::write(t.path("s.ld"), format!("SECTIONS {{ . = 0x400000 + SIZEOF_HEADERS; .text : {{ *(.text) }} .dynamic ALIGN(0x1000) : {{ *(.dynamic) }} .bss ALIGN(0x1000) : {{ *(.bss) {common} }} }}")).unwrap();
+        std::fs::write(t.path("s.ld"), format!("SECTIONS {{ . = 0x400000 + SIZEOF_HEADERS; .text : {{ *(.text) }} .dynamic ALIGN(0x1000) : {{ *(.dynamic) }} .data ALIGN(0x1000) : {{ *(.data) }} .bss ALIGN(0x1000) : {{ *(.bss) {common} }} }}")).unwrap();
         let out = Command::new(t.path("ld.lld"))
             // Keep COPY ownership separate from LLD's zero-file LOAD sharing
             // the RELRO page; the reference image also faults with RELRO.

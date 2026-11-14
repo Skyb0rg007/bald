@@ -38,6 +38,9 @@ fn clang(dir: &Path, target: &str, name: &str, source: &str) -> PathBuf {
     let obj = dir.join(format!("{name}.o"));
     let out = Command::new("clang")
         .arg(format!("--target={target}"))
+        // The orphan-ranking fixture needs small-data sections regardless of
+        // the compiler release's default threshold.
+        .args(target.starts_with("riscv").then_some("-msmall-data-limit=8"))
         .args(["-O2", "-ffreestanding", "-fno-pic", "-fno-asynchronous-unwind-tables", "-c"])
         .arg(&src)
         .arg("-o")

@@ -3,7 +3,10 @@
 //! x86-64 inputs (llvm-readobj / llvm-objdump of both images).
 #![cfg(target_os = "linux")]
 
-use bald_test_support_pe::pe::{P, bald_as_lld_link, pe_data_directory, pe_has_section, pe_section, read_u32, tools};
+use bald_test_support_lld::{Flavor, reference_lld};
+use bald_test_support_pe::pe::{
+    P, bald_as_lld_link, pe_data_directory, pe_has_section, pe_section, read_at_rva, read_u32, tools,
+};
 use std::path::{Path, PathBuf};
 
 /// Assemble `source` for `x86_64-pc-windows-msvc` into `<name>.obj`.
@@ -488,15 +491,10 @@ fn pe_data_directory_32(image: &Path, index: usize) -> (u32, u32) {
     (read_u32(&file, at), read_u32(&file, at + 4))
 }
 
-/// Severity: wrong-output (extra section). LLD 23 gives the x64
-/// `__tailMerge_<dll>` a `.pdata` record but writes none for the ARM64
-/// helper. Repro: ARM64 `bl kf1; bl kf2` with `__delayLoadHelper2` defined,
-/// `lld-link a.obj k.lib /delayload:k.dll` -> LLD 23 image has `.text
-/// .rdata .data .reloc` and no exception directory; bald adds an 8-byte
-/// `.pdata` (and its unwind data in `.rdata`). Offender:
-/// crates/bald-pe-import/src/delay.rs (`unwind_size`/`pdata` for ARM64).
+/// LLD 23 omits ARM64 delay-helper unwind data. Bald supplies an exception
+/// row covering the resolver's frame, including its restoring epilogue.
 #[test]
-fn a34_lldlinkopts_16_arm64_delay_helper_has_no_pdata() {
+fn a34_lldlinkopts_16_arm64_delay_helper_has_native_unwind_coverage() {
     if !tools() {
         return;
     }
@@ -507,8 +505,33 @@ fn a34_lldlinkopts_16_arm64_delay_helper_has_no_pdata() {
         "aarch64-pc-windows-msvc",
         ".text\n.globl mainCRTStartup\nmainCRTStartup: bl kf1\nbl kf2\nret\n.globl __delayLoadHelper2\n__delayLoadHelper2: ret\n",
     );
+    let reference = t.path("reference.exe");
+    let result = reference_lld(Flavor::LldLink)
+        .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib", "/delayload:k.dll"])
+        .arg(format!("/out:{}", reference.display()))
+        .args([&object, &lib])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(pe_data_directory(&reference, 3), (0, 0));
+    assert!(!pe_has_section(&reference, b".pdata"));
+
     let image = link(&t, "d.exe", &[&object, &lib], &["/delayload:k.dll"]);
-    assert!(!pe_has_section(&image, b".pdata"), "no unwind record for the ARM64 tail-merge helper");
+    let (directory, size) = pe_data_directory(&image, 3);
+    let (pdata_rva, pdata) = pe_section(&image, b".pdata");
+    assert_eq!((u64::from(directory), size as usize), (pdata_rva, pdata.len()));
+    assert_eq!(pdata.len(), 8, "one exception row for the delay resolver");
+    let start = read_u32(&pdata, 0);
+    let unwind_rva = read_u32(&pdata, 4);
+    assert_eq!(unwind_rva & 3, 0, "full ARM64 unwind information");
+    let unwind = read_at_rva(&image, u64::from(unwind_rva), 16);
+    let length = (read_u32(&unwind, 0) & 0x3ffff) * 4;
+    let code = read_at_rva(&image, u64::from(start), length as usize);
+    assert_eq!(read_u32(&code, 0), 0xa9b27bfd, "save FP/LR and allocate the 224-byte frame");
+    assert_eq!(read_u32(&code, code.len() - 8), 0xa8ce7bfd, "restore FP/LR and release the frame");
+    assert_eq!(read_u32(&code, code.len() - 4), 0xd61f0200, "the unwind range includes the tail branch");
+    let epilogue_offset = (read_u32(&unwind, 4) & 0x3ffff) * 4;
+    assert_eq!(epilogue_offset as usize, code.len() - 8);
 }
 
 /// Severity: wrong-output (identical data not folded). LLD's

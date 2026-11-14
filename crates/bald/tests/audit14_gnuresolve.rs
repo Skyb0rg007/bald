@@ -5,6 +5,7 @@
 //! constructors print their names).
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::compiler_archiver;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -434,7 +435,7 @@ fn bitcode_weak_member_extracts_for_a_common_in_gnu_mode() {
         "#include <stdio.h>\n__attribute__((weak)) int v1 = 193;\n\
          __attribute__((constructor)) static void k(void) { puts(\"ctor a00\"); }\n",
     );
-    archive(&dir, "lib.a", &["a"]);
+    ok(Command::new(compiler_archiver("clang")).args(["rcs", "lib.a", "a.o"]).current_dir(&dir), "LLVM archive");
     let bin = format!("-B{}", dir.join("bin").display());
     let link = Command::new("clang")
         .args(["-fuse-ld=bfd", &bin, "-flto", "main.o", "lib.a", "-o", "prog"])

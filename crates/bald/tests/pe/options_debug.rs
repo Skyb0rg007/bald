@@ -8,8 +8,8 @@ mod lto;
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, bald, bald_as_lld_link, has, header_field, pdb_stream, read_u32, readobj, run, run_err, stderr,
-    tools,
+    P, assert_runs_42, bald, bald_as_lld_link, bald_msvc, has, header_field, pdb_stream, read_u32, readobj, run,
+    run_err, stderr, tools,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -579,7 +579,10 @@ fn pe_large_address_aware_can_be_disabled() {
     let object = t.cc("laa.c", "int entry(void){return 0;}\n");
     let normal = t.link_bald("normal.exe", "entry", &[&object]);
     let disabled = t.path("disabled.exe");
-    run(bald("entry", &disabled).arg("--disable-large-address-aware").arg(&object));
+    // GNU's x86-64 PE emulation rejects the i386-only long option.
+    let error = run_err(bald("entry", &disabled).arg("--disable-large-address-aware").arg(&object));
+    assert!(error.contains("unrecognized option"), "{error}");
+    run(bald_msvc("entry", &disabled).arg("/largeaddressaware:no").arg(&object));
     let laa = |path: &Path| readobj(&["--file-headers"], path).contains("IMAGE_FILE_LARGE_ADDRESS_AWARE");
     assert!(laa(&normal));
     assert!(!laa(&disabled));

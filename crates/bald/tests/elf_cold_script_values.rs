@@ -232,9 +232,33 @@ fn absolute_values_in_section_bodies_do_not_acquire_relative_relocations() {
     ] {
         std::fs::write(t.path("symbols.ld"), script).unwrap();
         for linker in [bald_executable(), lld.clone()] {
-            let library = link(&t, &linker, &["--strip-all"]);
-            output_ok(Command::new(&loader).arg(&library).arg("0x12345"), "load absolute section-body value");
-            assert!(!readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"));
+            for explicit in [false, true] {
+                let library = t.path("library.so");
+                let mut command = Command::new(&linker);
+                if linker == bald_executable() {
+                    command.arg("--personality=gnu");
+                }
+                command
+                    .env("BALD_CACHE", "off")
+                    .args(["--no-fork", "-shared", "-Bsymbolic", "--strip-all", "-o"])
+                    .arg(&library)
+                    .args(&t.objects);
+                if explicit {
+                    command.arg("-T");
+                }
+                let linked = command.arg(t.path("symbols.ld")).output().unwrap();
+                if !explicit && script.contains("INSERT") && linker == bald_executable() {
+                    // GNU treats positional output-section scripts as a
+                    // replacement, so there is no default .data to augment.
+                    assert!(!linked.status.success());
+                    let error = String::from_utf8_lossy(&linked.stderr);
+                    assert!(error.contains(".data not found for insert"), "{error}");
+                    continue;
+                }
+                assert!(linked.status.success(), "{command:?}: {}", String::from_utf8_lossy(&linked.stderr));
+                output_ok(Command::new(&loader).arg(&library).arg("0x12345"), "load absolute section-body value");
+                assert!(!readelf_stdout(&["-rW"], &library).contains("R_X86_64_RELATIVE"));
+            }
         }
     }
 }

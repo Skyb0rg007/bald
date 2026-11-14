@@ -1,6 +1,27 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
-use bald_test_support_base::{bald_executable, elf_core::TestDir, elf_tools::readelf_stdout};
+use bald_test_support_base::{
+    bald_executable,
+    elf_core::TestDir,
+    elf_tools::{read_at_va, readelf_stdout},
+};
+use std::path::Path;
 use std::process::Command;
+
+// A zero-entry lookup table is harmless even when the linker discarded all
+// unwind records. GNU may omit it; Bald may retain the empty header.
+fn frame_header_entries(image: &Path) -> Option<u32> {
+    let sections = readelf_stdout(&["-SW"], image);
+    let row = sections.lines().find(|line| line.split_whitespace().any(|field| field == ".eh_frame_hdr"))?;
+    let fields: Vec<&str> = row.split(']').nth(1).unwrap().split_whitespace().collect();
+    let address = u64::from_str_radix(fields[2], 16).unwrap();
+    let size = usize::from_str_radix(fields[4], 16).unwrap();
+    let bytes = read_at_va(image, address, size);
+    assert!(bytes.len() >= 12, "truncated unwind header: {bytes:x?}");
+    assert_eq!(&bytes[..4], &[1, 0x1b, 3, 0x3b], "unexpected unwind header encoding");
+    let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    assert_eq!(bytes.len(), 12 + count as usize * 8, "unwind search table size");
+    Some(count)
+}
 
 #[test]
 fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
@@ -36,8 +57,10 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
                     let symbols = readelf_stdout(&["-sW"], &image);
                     assert!(symbols.contains(" personality"), "{linker:?}: {symbols}");
                     assert!(symbols.contains(" dependency"), "{linker:?}: {symbols}");
-                    if !keep {
-                        assert!(!sections.contains(" .eh_frame_hdr "), "{sections}");
+                    if keep {
+                        assert_eq!(frame_header_entries(&image), Some(1), "{linker:?}: {sections}");
+                    } else {
+                        assert!(frame_header_entries(&image).is_none_or(|count| count == 0), "{linker:?}: {sections}");
                     }
                 }
             }
@@ -97,6 +120,7 @@ fn replacing_gnu_script_must_keep_unwind_before_gc_edges_fire() {
             .unwrap();
         assert!(out.status.success(), "{flags:?}: {out:?}");
         assert!(readelf_stdout(&["-SW"], &image).contains(" .eh_frame "), "{flags:?}");
+        assert!(frame_header_entries(&image).is_some_and(|count| count > 0), "{flags:?}");
     }
     std::fs::write(
         &script,

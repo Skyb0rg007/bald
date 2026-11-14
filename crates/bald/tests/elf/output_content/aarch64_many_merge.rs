@@ -183,7 +183,8 @@ fn absolute_input(be: bool, rtype: u32, addend: i64) -> Vec<u8> {
 }
 
 #[test]
-fn absolute_fields_preserve_signed_boundaries_and_byte_order() {
+fn absolute_fields_follow_personality_ranges_and_byte_order() {
+    // GNU ABS32 requires a zero-extended value; LLD also accepts signed i32.
     for personality in ["gnu", "lld"] {
         for be in [false, true] {
             for rtype in [257, 258] {
@@ -194,18 +195,23 @@ fn absolute_fields_preserve_signed_boundaries_and_byte_order() {
                     std::fs::write(&input, absolute_input(be, rtype, value)).unwrap();
                     let result = Command::new(bald_executable())
                         .env("BALD_CACHE", "off")
-                        .env("BALD_PERSONALITY", personality)
+                        .arg(format!("--personality={personality}"))
                         .args(["--no-fork", "-static", "-e", "_start", "-o"])
                         .arg(&output)
                         .arg(input)
                         .output()
                         .unwrap();
-                    if personality == "gnu" && rtype == 258 && value < 0 {
-                        assert!(!result.status.success(), "GNU accepted negative ABS32 {value} (be={be})");
-                        assert!(String::from_utf8_lossy(&result.stderr).contains("out of range for ABS32"));
+                    let allowed = rtype == 257 || value >= 0 || personality == "lld";
+                    let stderr = String::from_utf8_lossy(&result.stderr);
+                    assert_eq!(
+                        result.status.success(),
+                        allowed,
+                        "{personality}: type={rtype}, value={value}: {stderr}"
+                    );
+                    if !allowed {
+                        assert!(stderr.contains("out of range for ABS32"));
                         continue;
                     }
-                    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
                     let elf = std::fs::read(output).unwrap();
                     let info = section(&elf, b".debug_info", be);
                     for at in [0, 8] {
@@ -224,20 +230,23 @@ fn absolute_fields_preserve_signed_boundaries_and_byte_order() {
 
 #[test]
 fn absolute_fields_reject_values_beyond_both_32_bit_bounds() {
-    for be in [false, true] {
-        for value in [i64::from(i32::MIN) - 1, i64::from(u32::MAX) + 1] {
-            let dir = tempfile::tempdir().unwrap();
-            let input = dir.path().join("input.o");
-            std::fs::write(&input, absolute_input(be, 258, value)).unwrap();
-            let result = Command::new(bald_executable())
-                .env("BALD_CACHE", "off")
-                .args(["--no-fork", "-static", "-e", "_start", "-o"])
-                .arg(dir.path().join("output"))
-                .arg(input)
-                .output()
-                .unwrap();
-            assert!(!result.status.success(), "accepted ABS32 {value} (be={be})");
-            assert!(String::from_utf8_lossy(&result.stderr).contains("out of range for ABS32"));
+    for personality in ["gnu", "lld"] {
+        for be in [false, true] {
+            for value in [i64::from(i32::MIN) - 1, i64::from(u32::MAX) + 1] {
+                let dir = tempfile::tempdir().unwrap();
+                let input = dir.path().join("input.o");
+                std::fs::write(&input, absolute_input(be, 258, value)).unwrap();
+                let result = Command::new(bald_executable())
+                    .env("BALD_CACHE", "off")
+                    .arg(format!("--personality={personality}"))
+                    .args(["--no-fork", "-static", "-e", "_start", "-o"])
+                    .arg(dir.path().join("output"))
+                    .arg(input)
+                    .output()
+                    .unwrap();
+                assert!(!result.status.success(), "{personality} accepted ABS32 {value} (be={be})");
+                assert!(String::from_utf8_lossy(&result.stderr).contains("out of range for ABS32"));
+            }
         }
     }
 }

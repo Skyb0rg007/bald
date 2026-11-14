@@ -62,30 +62,11 @@ fn segments(text: &str) -> Vec<(String, u64, u64, String)> {
         .collect()
 }
 
-/// Severity: wrong-output. Input: real-script:Fedora redhat-rpm-config
-/// package-notes (`-Wl,-dT,<script>`, an `INSERT AFTER .note.gnu.build-id`
-/// fragment adding `.note.package`; Fedora builds ppc64le packages with
-/// it), compiler-generated ppc64le PIE.
-///
-/// On 64-bit PowerPC the `.plt` section is the writable array of PLT call
-/// targets (`SHF_ALLOC|SHF_WRITE`, filled by `R_PPC64_JMP_SLOT`); GNU ld's
-/// default script places it in the data segment after `.dynamic`, inside
-/// PT_GNU_RELRO under `-z now`, and an INSERT fragment leaves it there
-/// (GNU ld 2.42: two PT_LOADs, `R E` and `RW`, `.plt` in RELRO). With any
-/// INSERT script (`INSERT AFTER .text`/`BEFORE .data`/`AFTER .bss` alike)
-/// bald lays the default script out with `.plt` among the code statements,
-/// between `.init` and `.glink`/`.text`: the image gets four PT_LOADs (`R E`
-/// headers+`.init`, `RW` `.plt`, `R E` `.glink .text …`, `RW` data), the PLT
-/// slots stay writable after relocation (outside PT_GNU_RELRO), and with
-/// U-Boot's sandbox `u-boot.lds` (`INSERT AFTER .data`) every section ends up
-/// in one `RWE` PT_LOAD without PT_GNU_RELRO. Bald's own `--verbose` script
-/// for ppc64le has the same `.plt` statement and gives the same `RWE` image.
-/// Without a script bald places `.plt` with the data. Likely: the GNU
-/// default section collection used for INSERT layouts and `--verbose`
-/// (crates/bald-layout-script-defaults), which treats `.plt` as code on
-/// every machine.
+/// PPC64's writable PLT slots belong to RELRO under eager binding and
+/// remain writable under lazy binding. An INSERT fragment must preserve
+/// both policies while keeping data out of the executable LOAD.
 #[test]
-fn gnu_ppc64_insert_script_keeps_plt_in_the_relro_data_segment() {
+fn gnu_ppc64_insert_script_preserves_binding_dependent_plt_protection() {
     let Some(mut cross) = Cross::glibc(
         "powerpc64le-linux-gnu-",
         &["qemu-ppc64le-static", "qemu-ppc64le"],
@@ -104,31 +85,144 @@ fn gnu_ppc64_insert_script_keeps_plt_in_the_relro_data_segment() {
          BYTE(0x46) BYTE(0x44) BYTE(0x4f) BYTE(0x00)\n    BYTE(0x7b) BYTE(0x7d) BYTE(0x00) BYTE(0x00)\n    \
          BYTE(0x00) BYTE(0x00) BYTE(0x00) BYTE(0x00)\n  }\n}\nINSERT AFTER .note.gnu.build-id;\n",
     );
-    cross.cc(&[
-        "-O1",
-        "-pie",
-        "-fPIE",
-        "p.c",
-        "-Wl,-z,relro,-z,now",
-        "-Wl,--build-id",
-        "-Wl,-dT,package-notes.ld",
-        "-o",
-        "p",
-    ]);
-    let (out, code) = cross.run("p", &[]);
-    assert_eq!((out.as_str(), code), ("ok\n", Some(0)));
+    for binding in ["lazy", "now"] {
+        for reference in [true, false] {
+            let name = format!("{}-{binding}", if reference { "gnu" } else { "bald" });
+            let options = format!("-Wl,-z,relro,-z,{binding}");
+            let args =
+                ["-O1", "-pie", "-fPIE", "p.c", &options, "-Wl,--build-id", "-Wl,-dT,package-notes.ld", "-o", &name];
+            if reference {
+                cross.gnu(&args);
+            } else {
+                cross.cc(&args);
+            }
+            let (out, code) = cross.run(&name, &[]);
+            assert_eq!((out.as_str(), code), ("ok\n", Some(0)), "{name}");
 
-    let phdrs = segments(&cross.readelf(&["-l"], "p"));
-    let loads: Vec<_> = phdrs.iter().filter(|s| s.0 == "LOAD").collect();
-    let executable = loads.iter().filter(|s| s.3.contains('E')).count();
-    let writable_code = loads.iter().any(|s| s.3.contains('E') && s.3.contains('W'));
-    assert!(executable == 1 && !writable_code, "INSERT link should keep GNU's one `R E` code segment, got {loads:?}");
-    let (plt, _) = cross.section("p", ".plt").expect("no .plt in a PIE calling puts");
-    let (start, end) = phdrs.iter().find(|s| s.0 == "GNU_RELRO").map(|s| (s.1, s.1 + s.2)).expect("no PT_GNU_RELRO");
-    assert!(
-        (start..end).contains(&plt),
-        ".plt at {plt:#x} lies outside PT_GNU_RELRO [{start:#x},{end:#x}) under -z now"
-    );
+            let phdrs = segments(&cross.readelf(&["-l"], &name));
+            let loads: Vec<_> = phdrs.iter().filter(|s| s.0 == "LOAD").collect();
+            let executable = loads.iter().filter(|s| s.3.contains('E')).count();
+            let writable_code = loads.iter().any(|s| s.3.contains('E') && s.3.contains('W'));
+            assert!(
+                executable == 1 && !writable_code,
+                "{name}: INSERT link should keep GNU's one `R E` code segment, got {loads:?}"
+            );
+            let (plt, size) = cross.section(&name, ".plt").expect("no .plt in a PIE calling puts");
+            let (start, end) =
+                phdrs.iter().find(|s| s.0 == "GNU_RELRO").map(|s| (s.1, s.1 + s.2)).expect("no PT_GNU_RELRO");
+            let protected = plt >= start && plt + size <= end;
+            assert_eq!(
+                protected,
+                binding == "now",
+                "{name}: .plt [{plt:#x},{:#x}) and PT_GNU_RELRO [{start:#x},{end:#x})",
+                plt + size
+            );
+            if binding == "lazy" {
+                assert!(plt + size <= start || plt >= end, "{name}: lazy PLT slots overlap RELRO");
+            }
+        }
+    }
+}
+
+fn section_bounds(image: &Path, name: &str) -> (u64, u64) {
+    readelf(&["-S"], image)
+        .lines()
+        .find_map(|line| {
+            let fields: Vec<_> = line.split(']').nth(1)?.split_whitespace().collect();
+            (fields.first() == Some(&name)).then(|| (hex(fields[2]), hex(fields[4])))
+        })
+        .unwrap_or_else(|| panic!("missing {name} in {}", image.display()))
+}
+
+/// GNU ld 2.44 moves eager PLT tables before the GOT on both PPC64 ABIs.
+/// INSERT AFTER .toc remains beyond RELRO in both binding modes.
+#[test]
+fn gnu_ppc64_plt_binding_policy_matches_both_abis_with_and_without_insert() {
+    if !tools(&["powerpc64le-linux-gnu-as", "powerpc64le-linux-gnu-ld", "readelf"]) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let bin = driver_dir(dir.path());
+    let script = dir.path().join("insert.ld");
+    std::fs::write(&script, "SECTIONS { .aftertoc : { *(.wtab) } } INSERT AFTER .toc;\n").unwrap();
+    for (abi, endian, emulation) in [(1, "-mbig", "elf64ppc"), (2, "-mlittle", "elf64lppc")] {
+        let mut objects = Vec::new();
+        for (name, body) in [("imported", "blr\n"), ("_start", "bl imported\nnop\nblr\n")] {
+            let header = if abi == 1 {
+                format!(
+                    ".section .opd,\"aw\",@progbits\n.p2align 3\n.globl {name}\n.type {name},@function\n\
+                     {name}: .quad .Lcode, .TOC.@tocbase, 0\n.text\n.p2align 2\n.Lcode:\n"
+                )
+            } else {
+                format!(".text\n.p2align 2\n.globl {name}\n.type {name},@function\n{name}:\n")
+            };
+            let tables = if name == "_start" {
+                ".section .toc,\"aw\",@progbits\n.p2align 3\n.quad data\n.data\ndata: .quad 1\n\
+                 .section .wtab,\"aw\",@progbits\n.p2align 3\n.quad 1, 2\n"
+            } else {
+                ""
+            };
+            let source = dir.path().join(format!("abi{abi}-{name}.s"));
+            let object = source.with_extension("o");
+            std::fs::write(
+                &source,
+                format!(".abiversion {abi}\n{header}{body}{tables}.section .note.GNU-stack,\"\",@progbits\n"),
+            )
+            .unwrap();
+            run_ok(
+                Command::new("powerpc64le-linux-gnu-as").args(["-a64", endian]).arg(&source).arg("-o").arg(&object),
+                "assemble PPC64 fixture",
+            );
+            objects.push(object);
+        }
+        let library = dir.path().join(format!("abi{abi}-lib.so"));
+        run_ok(
+            Command::new("powerpc64le-linux-gnu-ld")
+                .args(["-m", emulation, "-shared"])
+                .arg(&objects[0])
+                .arg("-o")
+                .arg(&library),
+            "link PPC64 reference library",
+        );
+        for binding in ["lazy", "now"] {
+            for insert in [false, true] {
+                for reference in [true, false] {
+                    let tag = format!("abi{abi}-{binding}-{insert}-{reference}");
+                    let image = dir.path().join(&tag);
+                    let mut command =
+                        if reference { Command::new("powerpc64le-linux-gnu-ld") } else { Command::new(bin.join("ld")) };
+                    command
+                        .env("BALD_PERSONALITY", "gnu")
+                        .args(["-m", emulation, "-pie", "-e", "_start", "-z", "relro", "-z", binding]);
+                    if insert {
+                        command.arg("-T").arg(&script);
+                    }
+                    run_ok(command.arg(&objects[1]).arg(&library).arg("-o").arg(&image), &tag);
+                    let phdrs = segments(&readelf(&["-l"], &image));
+                    let (start, end) = phdrs
+                        .iter()
+                        .find(|segment| segment.0 == "GNU_RELRO")
+                        .map(|segment| (segment.1, segment.1 + segment.2))
+                        .expect("missing GNU_RELRO");
+                    let (plt, size) = section_bounds(&image, ".plt");
+                    assert_eq!(plt >= start && plt + size <= end, binding == "now", "{tag}: PLT protection");
+                    if binding == "lazy" {
+                        assert!(plt + size <= start || plt >= end, "{tag}: lazy PLT overlaps RELRO");
+                    }
+                    if insert {
+                        let (writable, _) = section_bounds(&image, ".aftertoc");
+                        assert!(writable >= end, "{tag}: INSERT AFTER .toc must remain writable");
+                    }
+                    assert!(
+                        !phdrs.iter().any(|segment| {
+                            segment.0 == "LOAD" && segment.3.contains('W') && segment.3.contains('E')
+                        }),
+                        "{tag}: writable executable segment"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// Fedora's package-notes INSERT fragment (redhat-rpm-config

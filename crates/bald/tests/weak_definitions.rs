@@ -520,9 +520,10 @@ fn aarch64_pc_relative_references_to_an_unbound_weak_symbol() {
 
 /// A PIE that names its interpreter but links no shared library still has a
 /// loader, which may bind an undefined weak function: the call goes through
-/// a PLT entry with a JUMP_SLOT for it, as GNU ld and lld link it, where it
-/// became a NOP (AArch64) or a call to 0 (x86-64). `-z
-/// nodynamic-undefined-weak` and a static PIE still settle it to zero.
+/// a PLT entry with a JUMP_SLOT for it, as GNU ld links it, where it became
+/// a NOP (AArch64) or a call to 0 (x86-64). GNU AArch64 ignores `-z
+/// nodynamic-undefined-weak`; GNU x86-64 honors it. LLD settles these calls
+/// to zero without a shared input, and a static PIE also settles them.
 #[test]
 fn a_pie_with_an_interpreter_lets_the_loader_bind_weak_calls() {
     for (target, call, loader) in
@@ -534,15 +535,17 @@ fn a_pie_with_an_interpreter_lets_the_loader_bind_weak_calls() {
         let object = t.assembly("call", &format!(".weak wf\n.text\n.globl f\nf:\n{call}\nret\n"));
         for (extra, dynamic) in [(&[][..], true), (&["-z", "nodynamic-undefined-weak"], false)] {
             let flags = [&["-e", "f", "-pie", "-dynamic-linker", loader][..], extra].concat();
-            let out = t.link("pie", &[&object], &flags);
-            assert!(out.status.success(), "{target}: {out:?}");
-            let relocations = readelf_stdout(&["-rW"], &t.path("pie"));
-            assert_eq!(
-                relocations.contains("JUMP_SLOT") && relocations.contains("wf"),
-                dynamic,
-                "{target} {extra:?}:\n{relocations}"
-            );
-            assert!(readelf_stdout(&["-lW"], &t.path("pie")).contains("INTERP"));
+            for (lld, name) in [(false, "pie-gnu"), (true, "pie-lld")] {
+                let out = if lld { t.link_lld(name, &[&object], &flags) } else { t.link(name, &[&object], &flags) };
+                assert!(out.status.success(), "{target} lld={lld}: {out:?}");
+                let relocations = readelf_stdout(&["-rW"], &t.path(name));
+                assert_eq!(
+                    relocations.contains("JUMP_SLOT") && relocations.contains("wf"),
+                    !lld && (dynamic || target == "aarch64"),
+                    "{target} lld={lld} {extra:?}:\n{relocations}"
+                );
+                assert!(readelf_stdout(&["-lW"], &t.path(name)).contains("INTERP"));
+            }
         }
         let flags = ["-e", "f", "-pie", "--no-dynamic-linker"];
         let out = t.link("static-pie", &[&object], &flags);

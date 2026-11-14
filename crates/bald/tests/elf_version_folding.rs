@@ -73,11 +73,13 @@ fn matching_tls_versions_still_link() {
     let mut t = TestDir::new();
     let script = version_script(&t);
     for version in ["@V", "@@V"] {
+        // GNU ld rejects a default-version alias of its own plain definition.
+        let definition = if version == "@@V" { "impl" } else { "foo" };
         let provider = t.obj(
             "provider.s",
             &format!(
-                ".section .tdata,\"awT\",@progbits\n.globl foo\n.type foo,@tls_object\n\
-                 foo: .long 7\n.symver foo,foo{version}\n"
+                ".section .tdata,\"awT\",@progbits\n.globl {definition}\n.type {definition},@tls_object\n\
+                 {definition}: .long 7\n.symver {definition},foo{version}\n"
             ),
             &[],
         );

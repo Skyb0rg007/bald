@@ -4,6 +4,7 @@
 //! compared with GNU ld 2.42/2.44 and LLD 23.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -219,17 +220,14 @@ fn macho_sdk(dir: &Path) -> PathBuf {
     root
 }
 
-/// Severity: wrong-decision (valid link refused). Input: llvm-mc-generated.
-///
-/// An x86_64 object with 256 data sections `__DATA,__d0` .. `__d255`
-/// (257 sections with `__text`) and one global, `_v`, in `__d99` (input
-/// section 101). ld64.lld 23 keeps unranked sections in input order, so
-/// `__d99` is output section 101 and the link succeeds (`_v` is
-/// `(__DATA,__d99)`). bald refuses it ("Mach-O section number exceeds
-/// u8"): `crates/bald-macho-layout/src/lib.rs` orders output sections within
-/// a segment group by section name, so `__d99` sorts after `__d0`, `__d1`,
-/// `__d10`, `__d100`, ... and becomes section 257, which `n_sect` cannot
-/// hold (`crates/bald-macho-write/src/lib.rs` `output_section_number`).
+/// Preserve input order for unranked Mach-O output sections so a symbol
+/// whose ordinal fits in a byte remains representable. Two valid objects
+/// contribute 128 data sections each: the combined output has 257 sections,
+/// but `_v` in `__d99` belongs to section 101 and `_last` in `__d253` to
+/// section 255. Sorting section names would move `_v` to section 257. Splitting the inputs keeps each object's own
+/// section ordinals within the Mach-O byte limit accepted by LLVM 22.
+/// A second case defines a symbol in the last output section and must fail
+/// instead of truncating its section ordinal back to a different section.
 #[test]
 fn a34_scale_03_macho_section_order_keeps_symbols_below_256() {
     if !have("llvm-mc") {
@@ -237,29 +235,52 @@ fn a34_scale_03_macho_section_order_keeps_symbols_below_256() {
         return;
     }
     let dir = scratch("macho256");
-    let mut source = String::from(".globl _main\n.text\n_main: ret\n");
-    for i in 0..256 {
-        writeln!(source, ".section __DATA,__d{i}").unwrap();
-        if i == 99 {
-            source.push_str(".globl _v\n_v:\n");
-        }
-        source.push_str(" .quad _main\n");
-    }
-    assemble(&dir, "x86_64-apple-macos11", "many", &source);
     let root = macho_sdk(&dir);
-    let out = Command::new(driver(&dir, "ld64.lld"))
-        .current_dir(&dir)
-        .env("BALD_CACHE", "0")
-        .args(["-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0", "-syslibroot"])
-        .arg(&root)
-        .args(["-lSystem", "many.o", "-o", "many"])
-        .output()
-        .unwrap();
-    ok(&out, "bald as ld64.lld (257 sections, symbol in the 101st)");
-    let nm = run(&dir, "llvm-nm", &["-m", "many"]);
-    ok(&nm, "llvm-nm");
-    let listing = String::from_utf8_lossy(&nm.stdout);
-    assert!(listing.lines().any(|line| line.ends_with("(__DATA,__d99) external _v")), "{listing}");
+    let bald = driver(&dir, "ld64.lld");
+    let reference = reference_lld_path(Flavor::Ld64Lld);
+    for overflow in [false, true] {
+        for part in 0..2 {
+            let mut source = if part == 0 { String::from(".globl _main\n.text\n_main: ret\n") } else { String::new() };
+            for i in part * 128..(part + 1) * 128 {
+                writeln!(source, ".section __DATA,__d{i}").unwrap();
+                if i == 99 {
+                    source.push_str(".globl _v\n_v:\n");
+                }
+                if i == 253 {
+                    source.push_str(".globl _last\n_last:\n");
+                }
+                if overflow && i == 255 {
+                    source.push_str(".globl _overflow\n_overflow:\n");
+                }
+                source.push_str(" .quad _main\n");
+            }
+            assemble(&dir, "x86_64-apple-macos11", &format!("part{part}"), &source);
+        }
+        // LLD 23 wraps the unrepresentable ordinal in the negative case;
+        // only use it as the oracle for the representable symbol.
+        let linkers = if overflow { vec![("bald", &bald)] } else { vec![("bald", &bald), ("reference", &reference)] };
+        for (name, linker) in linkers {
+            let out = Command::new(linker)
+                .current_dir(&dir)
+                .env("BALD_CACHE", "0")
+                .args(["-arch", "x86_64", "-platform_version", "macos", "11.0", "11.0", "-syslibroot"])
+                .arg(&root)
+                .args(["-lSystem", "part0.o", "part1.o", "-o", name])
+                .output()
+                .unwrap();
+            if overflow {
+                assert!(!out.status.success(), "a symbol in section 257 must not wrap its ordinal");
+                assert!(String::from_utf8_lossy(&out.stderr).contains("section number exceeds u8"), "{out:?}");
+            } else {
+                ok(&out, &format!("{name} (257 sections, symbol in the 101st)"));
+                let nm = run(&dir, "llvm-nm", &["-m", name]);
+                ok(&nm, "llvm-nm");
+                let listing = String::from_utf8_lossy(&nm.stdout);
+                assert!(listing.lines().any(|line| line.ends_with("(__DATA,__d99) external _v")), "{listing}");
+                assert!(listing.lines().any(|line| line.ends_with("(__DATA,__d253) external _last")), "{listing}");
+            }
+        }
+    }
 }
 
 /// Severity: wrong-decision (out-of-range branch accepted). Input:

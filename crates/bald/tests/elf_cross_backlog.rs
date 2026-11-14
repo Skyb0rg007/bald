@@ -194,13 +194,30 @@ fn aarch64_ie_relaxes_only_a_local_standard_pair() {
     let exe = t.ok_lld("exe", &[], &[&obj]);
     assert_eq!(t.word(&exe, "_start", 0), 0xd2a00000);
     assert_eq!(t.word(&exe, "_start", 4), 0xf2800200); // TCB is 16 bytes.
-    let retained = t.ok_lld("retained", &["--emit-relocs"], &[&obj]);
-    let relocs = readelf_stdout(&["-Wr"], &retained);
-    // GNU ld and LLD retain the original relocation records after relaxation.
-    assert!(relocs.contains("R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21"), "{relocs}");
-    assert!(relocs.contains("R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC"), "{relocs}");
-    assert_eq!(t.word(&retained, "_start", 0), t.word(&exe, "_start", 0));
-    assert_eq!(t.word(&retained, "_start", 4), t.word(&exe, "_start", 4));
+    // Both GNU and LLD keep the input IE relocations with --emit-relocs,
+    // even though the executable instructions use the fixed LE offset.
+    for (mode, personality) in [("ld", "--personality=gnu"), ("ld.lld", "--personality=lld")] {
+        let output = t.link(mode, "retained", &[personality, "--emit-relocs"], &[&obj]);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let retained = t.path("retained");
+        assert_eq!(t.word(&retained, "_start", 0), t.word(&exe, "_start", 0));
+        assert_eq!(t.word(&retained, "_start", 4), t.word(&exe, "_start", 4));
+        let relocs = readelf_stdout(&["-Wr"], &retained);
+        let records: Vec<_> = relocs
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .filter(|fields| fields.get(2).is_some_and(|kind| kind.starts_with("R_AARCH64_")))
+            .collect();
+        assert_eq!(records.len(), 2, "{relocs}");
+        for (record, offset, kind) in [
+            (&records[0], 0, "R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21"),
+            (&records[1], 4, "R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC"),
+        ] {
+            assert_eq!(u64::from_str_radix(record[0], 16).unwrap(), sym_addr(&retained, "_start") + offset);
+            assert_eq!(record[2], kind);
+            assert_eq!(record[4], "x");
+        }
+    }
     let plain = t.ok_lld("plain", &["--no-relax"], &[&obj]);
     assert_eq!(t.word(&plain, "_start", 4), t.word(&exe, "_start", 4));
     let shared = t.ok_lld("shared", &["-shared"], &[&obj]);

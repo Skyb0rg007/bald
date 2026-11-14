@@ -216,16 +216,17 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
     }
     // Some x86-64 kernels cannot execute i386 code even with multilib installed.
     let i386_qemu = std::env::var("BALD_TEST_I386_QEMU").unwrap_or_default();
+    let i386_sysroot = std::env::var("BALD_TEST_I386_SYSROOT").unwrap_or_default();
     let targets: [(&[&str], &str, &str); 7] = [
         (&["gcc"], "", ""),
-        (&["gcc", "-m32"], i386_qemu.as_str(), ""),
+        (&["gcc", "-m32"], i386_qemu.as_str(), i386_sysroot.as_str()),
         (&["aarch64-linux-gnu-gcc"], AARCH64[1], AARCH64[2]),
         (&["riscv64-linux-gnu-gcc"], RISCV64[1], RISCV64[2]),
         (&["arm-linux-gnueabihf-gcc"], ARM[1], ARM[2]),
         (&["s390x-linux-gnu-gcc"], S390X[1], S390X[2]),
         (&[LOONGARCH64_GCC], LOONGARCH64[1], LOONGARCH64[2]),
     ];
-    for (cc, qemu, sysroot) in targets {
+    for (cc, mut qemu, sysroot) in targets {
         if !available(cc[0]) || !qemu.is_empty() && !available(qemu) {
             eprintln!("skipping {cc:?}: compiler or qemu not available");
             continue;
@@ -241,6 +242,19 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
             if !probe.status.success() {
                 eprintln!("skipping gcc -m32: reference multilib startup objects/libraries unavailable");
                 continue;
+            }
+            if qemu.is_empty() {
+                match Command::new(t.path("multilib")).output() {
+                    Ok(out) => assert!(out.status.success(), "reference i386 startup failed: {out:?}"),
+                    Err(error) if error.raw_os_error() == Some(8) => {
+                        if !available("qemu-i386") {
+                            eprintln!("skipping gcc -m32: kernel cannot execute i386 and qemu-i386 is unavailable");
+                            continue;
+                        }
+                        qemu = "qemu-i386";
+                    }
+                    Err(error) => panic!("run reference i386 startup: {error}"),
+                }
             }
         }
         let build = |args: &[&str]| {
@@ -266,6 +280,7 @@ fn data_pointers_in_writable_data_are_bound_by_name() {
         for flags in [["-no-pie", "-fno-pie"], ["-pie", "-fPIE"]] {
             build(&[flags[0], flags[1], "-O1", "m.c", "-L.", "-lpd", "-o", "m"]);
             let out = run_cross(&t, qemu, sysroot);
+            assert!(out.status.success(), "{cc:?} {flags:?}: {out:?}");
             assert_eq!(
                 String::from_utf8_lossy(&out.stdout),
                 "42 1 5 7\n",
@@ -437,7 +452,13 @@ fn run_cross(t: &TestDir, qemu: &str, sysroot: &str) -> std::process::Output {
         std::process::Command::new(t.path("m"))
     } else {
         let mut command = std::process::Command::new(qemu);
-        command.env("QEMU_LD_PREFIX", sysroot_path(sysroot)).arg(t.path("m"));
+        // An empty target root must preserve the emulator's configured default.
+        // In particular, the generic extracted-toolchain prefix is not an i386 sysroot.
+        if !sysroot.is_empty() {
+            let root = std::path::Path::new(sysroot);
+            command.env("QEMU_LD_PREFIX", if root.exists() { root.to_path_buf() } else { sysroot_path(sysroot) });
+        }
+        command.arg(t.path("m"));
         command
     };
     command.env("LD_LIBRARY_PATH", t.dir.path()).output().unwrap()

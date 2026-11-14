@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::compiler_archiver;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
@@ -253,7 +254,7 @@ fn gnu_lto_output_of_a_member_the_group_rescan_extracts_follows_the_objects_befo
         let ir = format!("f_{driver}.o");
         let archive = format!("libf_{driver}.a");
         case.run(driver, &["-O1", "-fPIE", "-flto", "-c", "f.c", "-o", &ir]);
-        case.run("ar", &["rcs", &archive, &ir]);
+        case.run(&compiler_archiver(driver), &["rcs", &archive, &ir]);
         failures.push(case.check(
             driver,
             &format!("group_{driver}"),
@@ -325,7 +326,7 @@ fn gnu_lto_group_rescan_probes_an_ir_member_before_a_later_archive_upgrades_the_
         for name in ["w", "s"] {
             let ir = format!("{name}_{driver}.o");
             case.run(driver, &["-O1", "-fPIE", "-flto", "-c", &format!("{name}.c"), "-o", &ir]);
-            case.run("ar", &["rcs", &format!("lib{name}_{driver}.a"), &ir]);
+            case.run(&compiler_archiver(driver), &["rcs", &format!("lib{name}_{driver}.a"), &ir]);
         }
         let (weak, strong) = (format!("libw_{driver}.a"), format!("libs_{driver}.a"));
         let args = ["-O1", "-pie", "-flto", "-Wl,--start-group", &weak, "m.o", "-Wl,--end-group", &strong];
@@ -493,7 +494,7 @@ fn gnu_lto_group_rescan_member_reference_does_not_need_an_earlier_as_needed_libr
         }
         let (ir, archive) = (format!("a_{driver}.o"), format!("liba_{driver}.a"));
         case.run(driver, &["-O1", "-fno-pie", "-flto", "-c", "a.c", "-o", &ir]);
-        case.run("ar", &["rcs", &archive, &ir]);
+        case.run(&compiler_archiver(driver), &["rcs", &archive, &ir]);
         failures.push(case.check(
             driver,
             &format!("group_{driver}"),

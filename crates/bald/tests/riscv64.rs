@@ -680,8 +680,9 @@ void _start(void){
 "#,
         "medany",
     );
-    // (script, must relax): bald's own anchor would be 0x700 past the
-    // script's value in the first, past `.bss` in the second.
+    // An absolute ADDR expression permits conservative code, as GNU ld
+    // emits. A section-relative assignment retains the owner proof needed
+    // to use the complete GP window, even when .bss extends beyond it.
     for (i, (script, relax)) in [
         (
             "SECTIONS { . = 0x10000; .text : { *(.text*) } . = 0x400000;\n\
@@ -694,6 +695,12 @@ void _start(void){
              .small : { *(.sdata*) *(.data*) }\n\
              .bss : { *(.sbss*) *(.bss*) . += 0x4000; }\n\
              __global_pointer$ = ADDR(.small) + 0x800; }\n",
+            false,
+        ),
+        (
+            "SECTIONS { . = 0x10000; .text : { *(.text*) } . = 0x400000;\n\
+             .small : { __global_pointer$ = . + 0x800; *(.sdata*) *(.data*) }\n\
+             .bss : { *(.sbss*) *(.bss*) . += 0x4000; } }\n",
             true,
         ),
     ]
@@ -712,9 +719,14 @@ void _start(void){
         let insn = insn_at(&exe, access);
         let relaxed = (insn >> 15) & 0x1f == 3;
         assert!(relaxed || !relax, "get1 did not relax to gp:\n{dis}");
-        if relaxed {
-            assert_eq!((gp as i64 + lo_i(insn)) as u64, sym_addr(&exe, "g1"), "{script}:\n{dis}");
-        }
+        let target = if relaxed {
+            (gp as i64 + lo_i(insn)) as u64
+        } else {
+            let high = insn_at(&exe, access - 4);
+            assert_eq!(high & 0x7f, 0x17, "expected auipc before the unrelaxed load:\n{dis}");
+            (access - 4).wrapping_add_signed(i64::from((high & 0xffff_f000) as i32) + lo_i(insn))
+        };
+        assert_eq!(target, sym_addr(&exe, "g1"), "{script}:\n{dis}");
     }
 }
 
@@ -2128,7 +2140,8 @@ fn plt32_and_got32_pcrel_words_resolve() {
     let t = R::new();
     let object = t.cc_abi(
         "words.s",
-        ".text\n.globl _start\n_start:\nlla a0, pt\nlw a1, 0(a0)\nadd a1, a1, a0\n\
+        ".text\n.globl _start\n_start:\n.option push\n.option norelax\n\
+         lla gp, __global_pointer$\n.option pop\nlla a0, pt\nlw a1, 0(a0)\nadd a1, a1, a0\n\
          lla a2, f_far\nsub a3, a1, a2\nlw a4, 4(a0)\naddi a5, a0, 4\nadd a4, a4, a5\n\
          ld a4, 0(a4)\nlla a5, s1\nsub a4, a4, a5\nor a0, a3, a4\nli a7, 93\necall\n\
          .globl f_far\nf_far: ret\n.data\n.globl pt\npt: .reloc ., R_RISCV_PLT32, f_far\n.word 0\n\

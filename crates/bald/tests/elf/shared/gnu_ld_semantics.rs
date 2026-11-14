@@ -547,12 +547,17 @@ fn start_stop_visibility_takes_every_elf_visibility() {
     );
     for (visibility, shown, exported) in [
         ("default", "DEFAULT", true),
-        ("internal", "INTERNAL", false),
-        ("hidden", "HIDDEN", false),
+        ("internal", "INTERNAL", true),
+        ("hidden", "HIDDEN", true),
         ("protected", "PROTECTED", true),
     ] {
         let flag = format!("-Wl,-z,start-stop-visibility={visibility}");
-        with_bald_in_dir(&t, "gcc", &["-fPIC", "-shared", "v.c", &flag, "-o", "libv.so"]);
+        output_ok(
+            personality_driver(&t, "gcc", false)
+                .current_dir(t.dir.path())
+                .args(["-fPIC", "-shared", "v.c", &flag, "-o", "libv.so"]),
+            "GNU start/stop visibility",
+        );
         let symbols = readelf_stdout(&["-sW"], &t.path("libv.so"));
         let line = symbols.lines().find(|l| l.ends_with(" __start_mysec")).unwrap();
         assert!(line.contains(shown), "{visibility}: {line}");

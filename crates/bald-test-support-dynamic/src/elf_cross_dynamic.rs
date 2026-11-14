@@ -286,12 +286,11 @@ pub fn gc_keeps_definitions_dsos_reference(prefix: &str, qemu: &str, sysroot: &s
     assert_eq!(String::from_utf8_lossy(&out.stdout), "r=42\n", "{prefix}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// A non-PIC executable storing a library's protected function's address
-/// in writable data takes a symbolic dynamic relocation, as in lld, so the
-/// pointer equals the library's own; read-only data would need a canonical
-/// PLT entry, which a protected function cannot have, and is refused (but
-/// for GNU ld's warning on m68k and SH-4). The
-/// sources are C and C++ alike: targets without a cross g++ use gcc.
+/// Writable protected-function pointers follow each frontend's binding policy.
+/// GNU AArch64 and RISC-V permit a non-PIC canonical address and the loader
+/// warns about unequal pointers; LLD keeps those pointers equal. Read-only
+/// storage has additional target-specific constraints. The sources are C and
+/// C++ alike: targets without a cross g++ use gcc.
 pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sysroot: &str) {
     let gxx = format!("{prefix}g++");
     let cc = if available(&gxx) { gxx } else { format!("{prefix}gcc") };
@@ -300,6 +299,7 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
         return;
     }
     let absolute_calls = prefix.starts_with("m68k") || prefix.starts_with("sh4");
+    let gnu_canonical = prefix.starts_with("aarch64") || prefix.starts_with("riscv");
     let accepts_canonical = ["arm-", "riscv", "s390x", "sparc64"].iter().any(|target| prefix.starts_with(target));
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
@@ -332,18 +332,30 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
     let libs = lib_args(dir, "plib");
     let libs = libs.each_ref().map(String::as_str);
     for flags in [["-O2", "-no-pie", "-fno-pie"], ["-O2", "-pie", "-fPIE"]] {
-        let exe = cross_build(&t, &cc, &bdir, ("pmain.c", &main), "pmain.out", &flags, &libs);
-        let out = run_emulated(qemu, sysroot, &exe, dir);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        // m68k and SH-4 non-PIC code calls through an absolute word, which
-        // takes the canonical entry GNU ld warns about: the library's own
-        // address of its protected function is not that.
-        let expected = if absolute_calls && flags[1] == "-no-pie" {
-            stdout.strip_suffix(" 42 7\n").map_or("", |_| &stdout)
-        } else {
-            "1 42 7\n"
-        };
-        assert_eq!(stdout, expected, "{prefix} {flags:?}: {}", String::from_utf8_lossy(&out.stderr));
+        for lld in [false, true] {
+            if lld && !gnu_canonical {
+                continue;
+            }
+            let mut options = flags.to_vec();
+            options.push(if lld { "-Wl,--personality=lld" } else { "-Wl,--personality=gnu" });
+            let exe = cross_build(&t, &cc, &bdir, ("pmain.c", &main), "pmain.out", &options, &libs);
+            let out = run_emulated(qemu, sysroot, &exe, dir);
+            assert!(out.status.success(), "{prefix} {options:?}: {out:?}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let expected = if gnu_canonical && !lld && flags[1] == "-no-pie" {
+                assert!(
+                    String::from_utf8_lossy(&out.stderr).contains("direct reference to protected function `pfun'"),
+                    "{prefix}: {out:?}"
+                );
+                "0 42 7\n"
+            } else if absolute_calls && flags[1] == "-no-pie" {
+                // These GNU backends' absolute call words require a canonical entry.
+                stdout.strip_suffix(" 42 7\n").map_or("", |_| &stdout)
+            } else {
+                "1 42 7\n"
+            };
+            assert_eq!(stdout, expected, "{prefix} {options:?}: {}", String::from_utf8_lossy(&out.stderr));
+        }
     }
     // Require read-only storage: some GNU target defaults permit DT_TEXTREL.
     let src = t.path("ro.c");

@@ -106,3 +106,14 @@ pub fn objdump_text(exe: &std::path::Path) -> String {
     let output = std::process::Command::new("llvm-objdump").arg("-d").arg(exe).output().unwrap();
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
+
+/// Index Clang bitcode with the matching LLVM archiver; GNU ar handles GCC IR.
+pub fn compiler_archiver(compiler: &str) -> String {
+    if !Path::new(compiler).file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("clang")) {
+        return "ar".into();
+    }
+    let output = output_ok(Command::new(compiler).arg("-print-prog-name=llvm-ar"), "locate LLVM archiver");
+    let program = String::from_utf8(output.stdout).unwrap().trim().to_owned();
+    assert!(!program.is_empty(), "clang returned no LLVM archiver");
+    program
+}

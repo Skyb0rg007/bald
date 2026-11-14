@@ -274,20 +274,24 @@ fn gnu_dot_assignments_reading_later_symbols_settle_like_gnu() {
     assert_eq!(symbol(&case, "end_sym"), 0x1018);
 }
 
-/// GNU ld 2.44 and pinned LLD 23 both apply SUBALIGN(1) to the output
-/// alignment as well as the input placements. The mixed natural alignments
-/// therefore produce .a at 0x1002 (alignment 1, size 9), then .c at 0x100b.
+/// `SUBALIGN(n)` sets both input placement and output header alignment to
+/// `n`, even when an input has a larger natural alignment. GNU ld 2.44 and
+/// LLD agree: the eight-byte `.b` input is packed after the one-byte `.a`
+/// input without raising the output section's alignment back to eight.
 #[test]
-fn gnu_subalign_uses_the_requested_alignment() {
+fn subalign_overrides_input_and_output_section_alignment() {
     let case = Case::new(
         BASE,
         "SECTIONS { . = 0x1001; .text : { *(.text) } .a : SUBALIGN(1) { *(.a) *(.b) } .c : { *(.c) } }\n",
     );
-    case.link("ld.lld", &[]);
-    assert_eq!(case.section_address(".a"), 0x1002, "ld.lld control");
-    case.link("ld", &[]);
-    assert_eq!(case.section_address(".a"), 0x1002, "{}", case.readelf("-SW"));
-    assert_eq!(case.section_address(".c"), 0x100b);
+    for linker in ["ld", "ld.lld"] {
+        case.link(linker, &[]);
+        assert_eq!(case.section_address(".a"), 0x1002, "{linker}: {}", case.readelf("-SW"));
+        assert_eq!(case.section_address(".c"), 0x100b, "{linker}");
+        let sections = case.readelf("-SW");
+        let row = sections.lines().find(|line| line.split_whitespace().any(|field| field == ".a")).unwrap();
+        assert_eq!(row.split_whitespace().last(), Some("1"), "{linker}: {row}");
+    }
 }
 
 /// Severity: wrong-output (load address).

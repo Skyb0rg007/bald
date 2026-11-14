@@ -730,11 +730,11 @@ int main() {
     }
 }
 
-/// Relaxation: a static glibc image shrinks exactly as far as mold's (both
-/// take the same relaxations with one pass of decisions) and strictly more
-/// than with --no-relax, with `pcaddi` and `$tp`-relative rewrites in it.
+/// Relaxation shrinks a static glibc image and preserves its calls and TLS
+/// accesses. Compare the application's optimized instructions with mold;
+/// whole-image sizes also depend on each linker's section ordering.
 #[test]
-fn relaxation_shrinks_text_like_mold() {
+fn relaxation_shrinks_text_and_preserves_calls_like_mold() {
     if !tools() {
         return;
     }
@@ -757,7 +757,20 @@ fn relaxation_shrinks_text_like_mold() {
     assert!(text_size(&relaxed) < text_size(&plain), "relaxation deleted nothing");
     if mold_dir(&la.t).is_some() {
         let mold = la.gcc("mold", "mold", &["-static", "-O2"], &[&src]);
-        assert_eq!(text_size(&relaxed), text_size(&mold), "bald and mold relax a different number of instructions");
+        la.check(&mold, "ok counter=42");
+        if available(OBJDUMP) {
+            let main_instructions = |image: &Path| {
+                let output = Command::new(OBJDUMP).args(["-d", "--disassemble=main"]).arg(image).output().unwrap();
+                assert!(output.status.success());
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .filter_map(|line| line.split('\t').nth(2).map(|mnemonic| mnemonic.trim().to_string()))
+                    .collect::<Vec<_>>()
+            };
+            let instructions = main_instructions(&relaxed);
+            assert!(instructions.iter().any(|instruction| instruction == "bl"), "{instructions:?}");
+            assert_eq!(instructions, main_instructions(&mold), "application call and address relaxations");
+        }
     }
     if available(OBJDUMP) {
         let out = Command::new(OBJDUMP).arg("-d").arg(&relaxed).output().unwrap();
@@ -1135,7 +1148,7 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     }
     let got = assemble("got", "pcalau12i $a0, %got_pc_hi20(abs1)\nld.d $a0, $a0, %got_pc_lo12(abs1)");
-    let src = la.write("defsym.s", ".text\n.globl f\nf:\npcalau12i $a0, %pc_hi20(dabs)\nbl dabs\nret\n");
+    let src = la.write("defsym.s", ".text\n.p2align 2\n.globl f\nf:\npcalau12i $a0, %pc_hi20(dabs)\nbl dabs\nret\n");
     let defsym = la.path("defsym.o");
     la.object(&src, &defsym, &[]);
     for (args, obj) in [(&["-pie"][..], &got), (&["-pie", "--defsym=dabs=0x5000"], &defsym)] {

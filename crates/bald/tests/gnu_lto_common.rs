@@ -32,7 +32,9 @@ fn run(t: &TestDir, inputs: &[&str], allowed: &[&str]) {
             command.arg(format!("-B{}/", bin.display()));
             command
         } else {
-            driver(t, "gcc")
+            let mut command = driver(t, "gcc");
+            command.arg("-Wl,--no-fork");
+            command
         };
         let image = t.path(if reference { "reference-out" } else { "out" });
         let output = command
@@ -59,6 +61,10 @@ fn run(t: &TestDir, inputs: &[&str], allowed: &[&str]) {
 #[test]
 fn post_plugin_rescan_upgrades_late_common() {
     if !elf_x86_64_host() {
+        return;
+    }
+    if bald_test_support_elf::elf_script::system_ld_path().is_none() {
+        eprintln!("skipping: GNU reference unavailable for compiler-dependent COMMON binding");
         return;
     }
     for ir_common in [false, true] {
@@ -90,6 +96,10 @@ int d2[1]; int u1(void){printf("d2=%d",d2[0]);return 0;}"#,
 #[test]
 fn gcc_ir_common_and_weak_probes_contribute_referenced_code() {
     if !elf_x86_64_host() {
+        return;
+    }
+    if bald_test_support_elf::elf_script::system_ld_path().is_none() {
+        eprintln!("skipping: GNU reference unavailable for compiler-dependent COMMON binding");
         return;
     }
     for fat in [false, true] {

@@ -51,7 +51,12 @@ fn traditional_mingw_import_library_builds_a_loadable_table() {
         "traditional.c",
         "__declspec(dllimport) void __stdcall ExitProcess(unsigned);\nvoid mainCRTStartup(void){ ExitProcess(42); }\n",
     );
-    let bald = t.link_bald("traditional.exe", "mainCRTStartup", &[&object, &library]);
+    // LLD sizes its import directory to descriptors; GNU spans .idata.
+    let bald = t.path("traditional.exe");
+    run(bald_as_lld_link(t.dir.path())
+        .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", bald.display()))
+        .args([&object, &library]));
     let lld = t.link_lld("traditional_lld.exe", "mainCRTStartup", &[&object, &library]);
 
     assert_eq!(pe_data_directory(&bald, 1).1, pe_data_directory(&lld, 1).1);
@@ -86,7 +91,12 @@ fn traditional_and_short_import_libraries_share_one_table() {
          void mainCRTStartup(void){ ExitProcess(GetSystemMetrics(0) > 0 ? 42 : 41); }\n",
     );
 
-    let bald = t.link_bald("mixed_imports.exe", "mainCRTStartup", &[&object, &traditional, &short]);
+    // LLD sizes its import directory to descriptors; GNU spans .idata.
+    let bald = t.path("mixed_imports.exe");
+    run(bald_as_lld_link(t.dir.path())
+        .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
+        .arg(format!("/out:{}", bald.display()))
+        .args([&object, &traditional, &short]));
     let lld = t.link_lld("mixed_imports_lld.exe", "mainCRTStartup", &[&object, &traditional, &short]);
 
     assert_eq!(pe_data_directory(&bald, 1).1, 60);

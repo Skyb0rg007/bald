@@ -279,10 +279,20 @@ fn repeated_hidden_global_replacements_keep_one_current_definition() {
         t.obj("lib.c", &lib(nops), FLAGS);
         let (_, log) = link(&t, &inputs, false);
         assert_runs_like_fresh(&t, &inputs, &log, "replace");
-        let table = bald_test_support_base::elf_tools::readelf_stdout(&["--syms", "-W"], &t.path("out"));
-        let names: Vec<_> =
-            table.lines().filter(|line| line.ends_with(" hidden_value") && line.contains("HIDDEN")).collect();
-        assert_eq!(names.len(), 1, "{table}");
+        assert_eq!(stdout(&t.path("out"), &[]), "hi 4 4\n");
+        let metadata = |image: &str| {
+            let table = bald_test_support_base::elf_tools::readelf_stdout(&["--syms", "-W"], &t.path(image));
+            let names: Vec<_> = table.lines().filter(|line| line.ends_with(" hidden_value")).collect();
+            assert_eq!(names.len(), 1, "{image}: {table}");
+            let fields: Vec<_> = names[0].split_whitespace().collect();
+            assert_eq!(fields[3], "FUNC", "{image}: {table}");
+            assert_eq!(fields[4], "LOCAL", "{image}: {table}");
+            assert_ne!(fields[6], "UND", "{image}: {table}");
+            fields[2..6].iter().map(|field| (*field).to_owned()).collect::<Vec<_>>()
+        };
+        // PIE localizes hidden globals: GNU clears their visibility, LLD keeps it.
+        // The current body size and metadata must agree with the fresh link too.
+        assert_eq!(metadata("out"), metadata("fresh"));
     }
 }
 

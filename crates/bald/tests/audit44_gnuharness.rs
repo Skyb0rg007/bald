@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::compiler_archiver;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
@@ -347,8 +348,8 @@ fn gnu_lto_common_beside_an_ir_weak_member_displaced_by_a_library_extracts_no_la
         let (libw, libdd) = (format!("libW_{driver}.a"), format!("libD_{driver}.a"));
         let iw = case.object(driver, "iw", true, "-fPIE");
         let id = case.object(driver, "id", true, "-fPIE");
-        case.run("ar", &["rcs", &libw, &iw]);
-        case.run("ar", &["rcs", &libdd, &id]);
+        case.run(&compiler_archiver(driver), &["rcs", &libw, &iw]);
+        case.run(&compiler_archiver(driver), &["rcs", &libdd, &id]);
         failures.push(case.check(
             driver,
             &format!("later_{driver}"),
@@ -667,7 +668,7 @@ fn gnu_clang_lto_weak_wrapped_reference_extracts_the_archive_wrapper() {
     let m = case.object("clang", "m", true, "-fPIE");
     let t = case.object("clang", "t", true, "-fPIE");
     let w = case.object("clang", "w", true, "-fPIE");
-    case.run("ar", &["rcs", "libw.a", &w]);
+    case.run(&compiler_archiver("clang"), &["rcs", "libw.a", &w]);
     let args = ["-flto", "-pie", "-Wl,--wrap=t", &m, "libw.a", &t];
     if Path::new(GNU_LD).is_file() {
         let reference = case.link_and_run("gnu", "clang", "wrap.gnu", &args);

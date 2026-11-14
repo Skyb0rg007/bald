@@ -16,6 +16,7 @@ use bald_test_support_base::cross::{gcc_file, gnu_and_qemu};
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_libc::bald_as_ld;
 use bald_test_support_base::elf_tools::readelf;
+use bald_test_support_base::fs::make_file_link;
 use bald_test_support_dynamic::elf_cross_dynamic::{
     cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call, nopie_dynamic_lazy_binding,
 };
@@ -659,10 +660,10 @@ fn dynamic_relocations_match_gnu_ld() {
     }
 }
 
-/// ELFv1 objects call through function descriptors bald does not build;
-/// they are refused by name rather than mislinked.
+/// GNU ld preserves an input's ELFv1 ABI flag in a relocatable output,
+/// including a little-endian object; the LLD frontend requires ELFv2.
 #[test]
-fn elfv1_objects_are_refused() {
+fn elfv1_flags_follow_the_frontend_policy() {
     let Some(p) = setup() else { return };
     let src = p.write("v1.c", "int f(void) { return 1; }\n");
     let obj = p.object(&src, &[]);
@@ -670,9 +671,27 @@ fn elfv1_objects_are_refused() {
     // e_flags sits at 48 in a 64-bit header; 1 says ELFv1.
     bytes[48..52].copy_from_slice(&1u32.to_le_bytes());
     std::fs::write(&obj, bytes).unwrap();
-    let output = p.bald(&["-r"], &p.t.path("out.o"), &[&obj]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("ELFv1"), "{}", String::from_utf8_lossy(&output.stderr));
+    let linked = p.t.path("out.o");
+    let output = Command::new(bald_test_support_base::bald_executable())
+        .env("BALD_PERSONALITY", "gnu")
+        .arg("-r")
+        .arg(&obj)
+        .arg("-o")
+        .arg(&linked)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let bytes = std::fs::read(&linked).unwrap();
+    assert_eq!(u32::from_le_bytes(bytes[48..52].try_into().unwrap()) & 3, 1);
+    let lld = p.t.path(&format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
+    make_file_link(bald_test_support_base::bald_executable(), &lld).unwrap();
+    let rejected = Command::new(lld).arg("-r").arg(&obj).arg("-o").arg(&linked).output().unwrap();
+    assert!(!rejected.status.success());
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("ELFv1"),
+        "{}",
+        String::from_utf8_lossy(&rejected.stderr)
+    );
 }
 
 /// Power10 code (`-mcpu=power10`) keeps no TOC pointer: its calls are
@@ -941,6 +960,12 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
         p.object(&src, &["-mcpu=power10"])
     };
     let out = p.t.path("out");
+    // This test covers LLD's absolute-symbol bounds. GNU accepts TOC forms.
+    let lld = p.t.path(&format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
+    make_file_link(bald_test_support_base::bald_executable(), &lld).unwrap();
+    let link = |args: &[&str], inputs: &[&Path]| {
+        Command::new(&lld).args(args).arg("-o").arg(&out).args(inputs).output().unwrap()
+    };
     for (name, body, rtype) in [
         ("pcrel", "paddi 3, 0, abs1@pcrel, 1", "R_PPC64_PCREL34"),
         ("rel16", "addis 3, 12, abs1-f@ha\naddi 3, 3, abs1-f@l", "R_PPC64_REL16_HA"),
@@ -950,7 +975,7 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
     ] {
         let obj = assemble(name, body);
         for kind in ["-pie", "-shared"] {
-            let refused = p.bald(&[kind, "-e", "f"], &out, &[&obj]);
+            let refused = link(&[kind, "-e", "f"], &[&obj]);
             let stderr = String::from_utf8_lossy(&refused.stderr);
             assert!(
                 !refused.status.success()
@@ -958,14 +983,27 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
                 "{name} {kind}: {stderr}"
             );
         }
-        let fixed = p.bald(&["-e", "f"], &out, &[&obj]);
+        if name == "toc" {
+            for kind in ["-pie", "-shared"] {
+                let gnu = Command::new(bald_test_support_base::bald_executable())
+                    .env("BALD_PERSONALITY", "gnu")
+                    .args([kind, "-e", "f"])
+                    .arg(&obj)
+                    .arg("-o")
+                    .arg(&out)
+                    .output()
+                    .unwrap();
+                assert!(gnu.status.success(), "{kind}: {}", String::from_utf8_lossy(&gnu.stderr));
+            }
+        }
+        let fixed = link(&["-e", "f"], &[&obj]);
         assert!(fixed.status.success(), "{}", String::from_utf8_lossy(&fixed.stderr));
     }
     let got = assemble("got", "pld 3, abs1@got@pcrel(0), 1");
     let src = p.write("defsym.s", ".abiversion 2\n.text\n.globl f\nf:\npaddi 3, 0, dabs@pcrel, 1\nblr\n");
     let defsym = p.object(&src, &["-mcpu=power10"]);
     for (args, obj) in [(&["-pie"][..], &got), (&["-pie", "--defsym=dabs=0x5000"], &defsym)] {
-        let linked = p.bald(&[&["-e", "f"][..], args].concat(), &out, &[obj]);
+        let linked = link(&[&["-e", "f"][..], args].concat(), &[obj]);
         assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
     }
 }

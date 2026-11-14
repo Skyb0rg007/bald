@@ -10,9 +10,10 @@ fn link(t: &TestDir, objects: &[&Path], script: &str, flags: &[&str]) -> Output 
     std::fs::write(t.path("script.ld"), script).unwrap();
     Command::new(bald_executable())
         .env("BALD_CACHE", "off")
+        .env("BALD_PERSONALITY", "gnu")
+        .args(flags)
         .args(["--no-fork", "-T"])
         .arg(t.path("script.ld"))
-        .args(flags)
         .args(objects)
         .arg("-o")
         .arg(t.path("image"))

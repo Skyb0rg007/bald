@@ -582,9 +582,27 @@ fn static_programs_run_on_la64_qemu() {
     let image = t.link(&b, &["-static", "-pie", "--no-dynamic-linker"], &pie, "spie");
     assert!(readelf(&["-rW"], &image).contains("R_LARCH_RELATIVE"));
     run_ok(&image, true);
-    let image =
-        t.link(&b, &["-static", "-pie", "--no-dynamic-linker", "-z", "pack-relative-relocs"], &pie, "spie_relr");
-    assert!(readelf(&["-SW"], &image).contains(".relr.dyn"));
+}
+
+#[test]
+fn packed_relative_relocations_follow_the_selected_personality() {
+    if !tools() {
+        return;
+    }
+    let t = T::new();
+    let pie = t.program(true, &[]);
+    let flags = ["-static", "-pie", "--no-dynamic-linker", "-z", "pack-relative-relocs"];
+    let gnu = t.link(&bald(), &[&["--personality=gnu"][..], &flags].concat(), &pie, "gnu_relr");
+    assert!(!readelf(&["-SW"], &gnu).contains(".relr.dyn"));
+    assert!(readelf(&["-rW"], &gnu).contains("R_LARCH_RELATIVE"));
+    if available(QEMU) {
+        run_ok(&gnu, true);
+    }
+    let reference = t.link(&reference_lld_path(Flavor::LdLld), &flags, &pie, "lld_relr");
+    let image = t.link(&bald(), &[&["--personality=lld"][..], &flags].concat(), &pie, "bald_lld_relr");
+    for output in [&reference, &image] {
+        assert!(readelf(&["-SW"], output).contains(".relr.dyn"));
+    }
 }
 
 /// The harness itself is checked against another linker: the reference
@@ -617,14 +635,35 @@ fn relaxation_matches_mold() {
     // mold does not take R_LARCH_PCREL20_S2 as input.
     let exe = t.program(false, &["NO_PCREL20"]);
     let ours = t.link(&bald(), &["-static"], &exe, "bald");
-    let theirs = t.link(&mold, &["-static"], &exe, "mold");
     let ours_asm = mnemonics(&ours, "asm_checks");
     assert!(ours_asm.iter().any(|m| m == "bl"), "{ours_asm:?}");
     assert!(!ours_asm.iter().any(|m| m == "pcaddu18i"), "{ours_asm:?}");
+    if available(QEMU) {
+        run_ok(&ours, false);
+    }
+    let theirs = t.path("mold");
+    let result = Command::new(&mold)
+        .args(["-m", "elf32loongarch", "-static"])
+        .args(&exe)
+        .arg("-o")
+        .arg(&theirs)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let errors: Vec<_> = stderr.lines().filter(|line| line.contains("error:")).collect();
+    if !result.status.success()
+        && !errors.is_empty()
+        && errors
+            .iter()
+            .all(|line| (128..=133).any(|code| line.ends_with(&format!("unknown relocation: unknown (0x{code:x})"))))
+    {
+        eprintln!("skipping: mold cannot link clang's LoongArch32 PCADD relocations");
+        return;
+    }
+    assert!(result.status.success(), "{}: {stderr}", mold.display());
     assert_eq!(ours_asm, mnemonics(&theirs, "asm_checks"));
     assert_eq!(mnemonics(&ours, "callee"), mnemonics(&theirs, "callee"));
     if available(QEMU) {
-        run_ok(&ours, false);
         run_ok(&theirs, false);
     }
 }

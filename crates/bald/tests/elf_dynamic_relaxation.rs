@@ -138,18 +138,17 @@ fn link_riscv(t: &TestDir, source: &str, check: impl Fn(&Path, bool, bool)) {
     // final pointer and target symbols as the coordinate oracle. Exercise both
     // personalities: GNU RISC-V ignores RELR while LLD can encode even sites.
     let linker = bald_executable();
+    // GNU's RISC-V backend ignores packing; exercise its classic RELA
+    // coordinates as well as LLD's RELR coordinates under the same relaxation.
     for lld in [false, true] {
+        let personality = if lld { "--personality=lld" } else { "--personality=gnu" };
         for mode in ["-pie", "-shared"] {
             for packed in [false, true] {
                 for relaxed in [false, true] {
                     for threads in ["--threads=1", "--threads=4"] {
                         let image = t.path("image");
                         let mut command = Command::new(&linker);
-                        command.env("BALD_CACHE", "off").args([mode, "-Bsymbolic", "-z", "notext"]).arg(if lld {
-                            "--personality=lld"
-                        } else {
-                            "--personality=gnu"
-                        });
+                        command.env("BALD_CACHE", "off").arg(personality).args([mode, "-Bsymbolic", "-z", "notext"]);
                         if linker == bald_executable() {
                             command.args(["--no-fork", threads]);
                         }
@@ -162,9 +161,13 @@ fn link_riscv(t: &TestDir, source: &str, check: impl Fn(&Path, bool, bool)) {
                         if !relaxed {
                             command.arg("--no-relax");
                         }
-                        output_ok(command.arg(&object).arg("-o").arg(&image), "link relaxed dynamic relocations");
+                        let output =
+                            output_ok(command.arg(&object).arg("-o").arg(&image), "link relaxed dynamic relocations");
                         if !packed || !lld {
                             assert!(relr_places(&image).is_empty());
+                        }
+                        if packed && !lld {
+                            assert!(String::from_utf8_lossy(&output.stderr).contains("pack-relative-relocs ignored"));
                         }
                         check(&image, packed && lld, relaxed);
                     }
@@ -269,6 +272,8 @@ fn dynamic_relocation_sites_follow_deleted_instructions_and_recheck_relr_alignme
                     let mut records = relative_records(image);
                     records.sort_unstable();
                     if packed {
+                        // LLD's RELR direct entries require only an even address;
+                        // a site four bytes off word alignment remains packable.
                         let mut expected = if stable_target == "target" { vec![stable] } else { vec![] };
                         if pointer.is_multiple_of(2) {
                             expected.push(pointer);

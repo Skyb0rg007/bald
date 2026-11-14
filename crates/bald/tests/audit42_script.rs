@@ -194,10 +194,13 @@ fn lld_orphan_small_data_is_not_moved_past_an_input_less_bss_kept_by_its_symbols
          \x20   sys_exit(ready + counter - 7);\n}\n",
     )
     .unwrap();
+    // Keep .bss input-less: these globals must be emitted into .sdata/.sbss
+    // even on compiler releases that default to disabling small data.
     let out = Command::new("clang")
         .current_dir(&dir)
         .args([
             "--target=riscv64-linux-gnu",
+            "-msmall-data-limit=8",
             "-O2",
             "-ffreestanding",
             "-fno-pic",

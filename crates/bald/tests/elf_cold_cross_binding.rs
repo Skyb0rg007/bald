@@ -134,7 +134,9 @@ fn s390x_runtime_weak_gd_loads_the_loader_bound_tp_offset() {
                         personality,
                     );
                     if personality == "gnu" {
-                        assert!(String::from_utf8_lossy(&linked.stderr).contains("undefined-weak ignored"));
+                        let option = if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" };
+                        let diagnostics = String::from_utf8_lossy(&linked.stderr);
+                        assert!(diagnostics.contains(&format!("-z {option} ignored")), "{diagnostics}");
                     }
                     let code = read_at_va(&image, sym_addr(&image, "get") + marker, 6);
                     // GD -> IE must load the slot into r2; GD -> LE uses a NOP.
@@ -230,7 +232,10 @@ fn riscv_runtime_weak_calls_use_the_plt_and_keep_zero_symbol_values() {
                                 personality,
                             );
                             if personality == "gnu" {
-                                assert!(String::from_utf8_lossy(&linked.stderr).contains("undefined-weak ignored"));
+                                let option =
+                                    if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" };
+                                let diagnostics = String::from_utf8_lossy(&linked.stderr);
+                                assert!(diagnostics.contains(&format!("-z {option} ignored")), "{diagnostics}");
                             }
                             let address = sym_addr(&image, "get");
                             let target = riscv_call_target(&image, address, width);
@@ -257,7 +262,10 @@ fn riscv_runtime_weak_calls_use_the_plt_and_keep_zero_symbol_values() {
                                 assert_eq!(target, address);
                                 assert!(!records.contains("R_RISCV_JUMP_SLOT"), "{records}");
                                 let symbols = readelf_stdout(&["-sW"], &image);
-                                let hook = symbols.lines().find(|line| line.split_whitespace().last() == Some("hook")).unwrap();
+                                let hook = symbols
+                                    .lines()
+                                    .find(|line| line.split_whitespace().last() == Some("hook"))
+                                    .unwrap();
                                 let fields: Vec<_> = hook.split_whitespace().collect();
                                 assert_eq!(u64::from_str_radix(fields[1], 16).unwrap(), 0);
                                 assert_eq!(fields[4], "WEAK");

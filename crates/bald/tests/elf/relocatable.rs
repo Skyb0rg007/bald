@@ -240,8 +240,8 @@ fn relocatable_output_past_65k_sections_uses_extended_indices() {
 /// symbol in a high section with SHN_XINDEX and its `.symtab_shndx` entry,
 /// where it used to take a clamped index in the reserved range (SHN_ABS,
 /// SHN_COMMON, ...), and `.dynsym`, which has no such table, says
-/// SHN_XINDEX, as lld writes it, rather than a reserved value the loader
-/// read as absolute.
+/// SHN_XINDEX in LLD mode, rather than a reserved value the loader read as
+/// absolute. GNU mode rejects that unrepresentable dynamic section index.
 #[test]
 fn final_link_past_65k_sections_uses_extended_symbol_indices() {
     if !elf_x86_64_host() {
@@ -272,7 +272,7 @@ fn final_link_past_65k_sections_uses_extended_symbol_indices() {
                 // GNU cannot represent this many dynamic-symbol section indices;
                 // LLD emits SHN_XINDEX without a dynamic auxiliary index table.
                 assert!(!linked.status.success(), "GNU unexpectedly accepted extended dynsym indices");
-                assert!(String::from_utf8_lossy(&linked.stderr).contains("extended-index"), "{linked:?}");
+                assert!(String::from_utf8_lossy(&linked.stderr).contains("extended-index table"), "{linked:?}");
                 if let Some(reference) = bald_test_support_elf::elf_script::system_ld_path() {
                     let result = Command::new(reference)
                         .args(args)

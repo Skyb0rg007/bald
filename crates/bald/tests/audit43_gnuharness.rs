@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::compiler_archiver;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
@@ -294,7 +295,7 @@ fn gnu_lto_member_whose_common_answers_a_reference_is_claimed_before_the_members
         for src in ["t", "c"] {
             case.run(driver, &["-O1", "-flto", "-fPIE", "-c", &format!("{src}.c"), "-o", &format!("{src}_{driver}.o")]);
         }
-        case.run("ar", &["rcs", &lib, &format!("t_{driver}.o"), &format!("c_{driver}.o")]);
+        case.run(&compiler_archiver(driver), &["rcs", &lib, &format!("t_{driver}.o"), &format!("c_{driver}.o")]);
         failures.push(case.check(
             driver,
             &format!("order_{driver}"),
@@ -364,7 +365,7 @@ fn gnu_lto_common_displaced_by_an_as_needed_library_probes_no_later_ir_member() 
         let (c, cm, lib) = (format!("c_{driver}.o"), format!("cm_{driver}.o"), format!("libA_{driver}.a"));
         case.run(driver, &["-O1", "-flto", "-fPIE", "-c", "c.c", "-o", &c]);
         case.run(driver, &["-O1", "-flto", "-fPIE", "-c", "cm.c", "-o", &cm]);
-        case.run("ar", &["rcs", &lib, &cm]);
+        case.run(&compiler_archiver(driver), &["rcs", &lib, &cm]);
         failures.push(case.check(
             driver,
             &format!("displaced_{driver}"),
@@ -686,7 +687,7 @@ fn gnu_lto_group_rescan_does_not_load_an_ir_common_member_for_a_later_native_com
         }
         let (ir, lib) = (format!("cm_{driver}.o"), format!("libA_{driver}.a"));
         case.run(driver, &["-O1", "-flto", "-fPIE", "-c", "cm.c", "-o", &ir]);
-        case.run("ar", &["rcs", &lib, &ir]);
+        case.run(&compiler_archiver(driver), &["rcs", &lib, &ir]);
         failures.push(case.check(
             driver,
             &format!("group_{driver}"),

@@ -1,4 +1,5 @@
 use super::*;
+use bald_test_support_base::elf_tools::compiler_archiver;
 
 #[test]
 fn clang_raw_bitcode_lto_links_and_inlines() {
@@ -80,7 +81,7 @@ fn clang_lto_claims_zero_symbol_bitcode() {
         }
         let archive = t.path(&format!("libempty-{mode}.a"));
         output_ok(
-            Command::new("ar").arg("crs").arg(&archive).arg(&empty_obj),
+            Command::new(compiler_archiver("clang")).arg("crs").arg(&archive).arg(&empty_obj),
             &format!("archive {mode}-LTO empty module"),
         );
 
@@ -278,7 +279,7 @@ fn library_calls_lto_adds_follow_driver_policy_while_ir_references_extract() {
     let archive_greet = compile_with(&t, "clang", &["-O2"], "ga.c", "int greet(void) { return 2; }\n");
     let shared_greet = compile_with(&t, "clang", &["-O2", "-fPIC"], "gs.c", "int greet(void) { return 1; }\n");
     for (archive, member) in [("libmem.a", &mem), ("libgreet.a", &archive_greet)] {
-        output_ok(Command::new("ar").arg("crs").arg(t.path(archive)).arg(member), "ar");
+        output_ok(Command::new(compiler_archiver("clang")).arg("crs").arg(t.path(archive)).arg(member), "ar");
     }
     output_ok(
         Command::new("clang").args(["-shared", "-o"]).arg(t.path("libgreet.so")).arg(&shared_greet),
@@ -335,7 +336,7 @@ fn library_calls_lto_adds_bind_to_as_needed_shared_libraries() {
         "#include \"uniq.h\"\nextern \"C\" __int128 __divti3(__int128 a, __int128 b) \
          { return (long long)a / (long long)b + bump(); }\n",
     );
-    output_ok(Command::new("ar").arg("crs").arg(t.path("libutil.a")).arg(&util), "ar");
+    output_ok(Command::new(compiler_archiver("clang")).arg("crs").arg(t.path("libutil.a")).arg(&util), "ar");
     let exe = t.path("divti3.out");
     for lld in [false, true] {
         let output = personality_driver(&t, "clang", lld)
@@ -528,7 +529,7 @@ fn foreign_target_bitcode_is_refused_once_extracted() {
     let gb = clang_object(&t, "gb", "int g(void){return 2;}", foreign);
     let native = clang_object(&t, "f", "int f(void){return 0;}", &[]);
     for (archive, member) in [("libga.a", &ga), ("libgb.a", &gb)] {
-        output_ok(Command::new("ar").arg("crs").arg(t.path(archive)).arg(member), "ar");
+        output_ok(Command::new(compiler_archiver("clang")).arg("crs").arg(t.path(archive)).arg(member), "ar");
     }
     let link = |args: &[&std::ffi::OsStr]| {
         Command::new(bald_executable()).arg(&main).args(args).arg("-o").arg(t.path("foreign.out")).output().unwrap()

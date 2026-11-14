@@ -1,4 +1,5 @@
 use super::*;
+use bald_test_support_base::elf_tools::compiler_archiver;
 
 fn gcc_lto_host() -> bool {
     bald_test_support_dynamic::prerequisites::runtime_host(
@@ -156,7 +157,8 @@ fn equal_weak_ir_definitions_go_to_the_first_extracted_member() {
         "#include <stdio.h>\nint file1(void);\n__attribute__((weak)) int pick(void);\n\
          int main(void) { printf(\"%d %d\\n\", file1(), pick()); return 0; }\n",
     );
-    let lib = archive(&t, "l.a", &[&f0, &f1]);
+    let lib = t.path("l.a");
+    output_ok(Command::new(compiler_archiver("clang")).arg("rcs").arg(&lib).args([&f0, &f1]), "LLVM archive");
     let exe = t.path("pick.out");
     output_ok(
         Command::new("clang")

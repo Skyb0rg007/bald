@@ -64,6 +64,19 @@ fn addressed_slot(image: &Path, target: &str, offsets: (u64, u64), pcadd: bool) 
     }
 }
 
+fn loader_slot(records: &str, pair: bool) -> u64 {
+    let slot_row = records
+        .lines()
+        .find(|line| {
+            line.split_whitespace().nth(4) == Some("hook") && line.contains(if pair { "DTPMOD" } else { "TPREL" })
+        })
+        .or_else(|| {
+            records.lines().find(|line| line.split_whitespace().nth(4) == Some("hook") && line.contains("TPOFF"))
+        })
+        .unwrap_or_else(|| panic!("missing loader-bound TLS slot: {records}"));
+    u64::from_str_radix(slot_row.split_whitespace().next().unwrap(), 16).unwrap()
+}
+
 fn check(target: &str) {
     if !available("clang") {
         eprintln!("skipping: clang required for cross-target TLS instructions");
@@ -147,19 +160,7 @@ fn check(target: &str) {
                     );
                     let records = readelf_stdout(&["-rW"], &image);
                     let pair = gd && (target != "sparc64" || mode == "-shared");
-                    let slot_row = records
-                        .lines()
-                        .find(|line| {
-                            line.split_whitespace().nth(4) == Some("hook")
-                                && line.contains(if pair { "DTPMOD" } else { "TPREL" })
-                        })
-                        .or_else(|| {
-                            records
-                                .lines()
-                                .find(|line| line.split_whitespace().nth(4) == Some("hook") && line.contains("TPOFF"))
-                        })
-                        .unwrap_or_else(|| panic!("missing loader-bound TLS slot: {records}"));
-                    let slot = u64::from_str_radix(slot_row.split_whitespace().next().unwrap(), 16).unwrap();
+                    let slot = loader_slot(&records, pair);
                     let get = sym_addr(&image, "get");
                     if target == "sparc64" && gd && mode != "-shared" {
                         let call = relocation_offset(&object, "R_SPARC_TLS_GD_CALL");
@@ -200,15 +201,12 @@ fn check(target: &str) {
                 if personality == "gnu" && policy == "-z" && target != "powerpc" {
                     // GNU implements this switch only for x86 and PowerPC.
                     assert!(String::from_utf8_lossy(&linked.stderr).contains("-z nodynamic-undefined-weak ignored"));
-                    let slot = addressed_slot(&image, target, (high, low), pcadd);
-                    assert!(
-                        records.lines().any(|line| {
-                            line.split_whitespace().nth(4) == Some("hook")
-                                && line.split_whitespace().next().and_then(|s| u64::from_str_radix(s, 16).ok())
-                                    == Some(slot)
-                        }),
-                        "{records}"
-                    );
+                    let slot = loader_slot(&records, gd && target != "sparc64");
+                    assert_eq!(addressed_slot(&image, target, (high, low), pcadd), slot, "{records}");
+                    if gd && target == "sparc64" {
+                        let call = relocation_offset(&object, "R_SPARC_TLS_GD_CALL");
+                        assert_eq!(instruction(&image, sym_addr(&image, "get") + call + 4, true), 0x9001_c008);
+                    }
                     continue;
                 }
                 assert!(!records.lines().any(|line| line.split_whitespace().nth(4) == Some("hook")), "{records}");

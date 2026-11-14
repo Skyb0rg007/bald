@@ -539,7 +539,12 @@ fn forwarded_exports_match_lld_and_bind_through_the_loader() {
         assert!(exports.contains("ForwardedTo: KERNEL32.GetCurrentProcessId"), "{exports}");
     }
     let definition = std::fs::read_to_string(&definition).unwrap();
-    assert!(definition.contains("forwarded=KERNEL32.GetCurrentProcessId @1"), "{definition}");
+    assert!(
+        definition
+            .lines()
+            .any(|line| line.split_whitespace().collect::<String>() == "forwarded=KERNEL32.GetCurrentProcessId@1"),
+        "{definition}"
+    );
 
     assert_client_exits_42(
         &t,

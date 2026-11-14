@@ -108,10 +108,9 @@ fn qemu(arch: &str) -> Option<String> {
     Command::new(&tool).arg("--version").output().ok().filter(|o| o.status.success()).map(|_| tool)
 }
 
-/// Rewrites the type of the first `SHT_RELA` record of type `from` in a
-/// little-endian ELF64 object to `to`: the system assembler cannot spell
-/// some relocation types, so the test assembles a neighbour and retypes it.
-fn retype_first_rela(obj: &Path, from: u32, to: u32) {
+/// Retypes the relocation at a chosen instruction in a little-endian ELF64
+/// object. Explicit `.reloc` records need not precede assembler fixups.
+fn retype_rela_at(obj: &Path, at: usize, from: u32, to: u32) {
     let mut bytes = std::fs::read(obj).unwrap();
     let u16_at = |b: &[u8], o: usize| u16::from_le_bytes(b[o..o + 2].try_into().unwrap()) as usize;
     let u64_at = |b: &[u8], o: usize| u64::from_le_bytes(b[o..o + 8].try_into().unwrap()) as usize;
@@ -124,14 +123,14 @@ fn retype_first_rela(obj: &Path, from: u32, to: u32) {
         let (offset, size) = (u64_at(&bytes, header + 0x18), u64_at(&bytes, header + 0x20));
         for record in (offset..offset + size).step_by(24) {
             let info = record + 8;
-            if u32::from_le_bytes(bytes[info..info + 4].try_into().unwrap()) == from {
+            if u64_at(&bytes, record) == at && u32::from_le_bytes(bytes[info..info + 4].try_into().unwrap()) == from {
                 bytes[info..info + 4].copy_from_slice(&to.to_le_bytes());
                 std::fs::write(obj, bytes).unwrap();
                 return;
             }
         }
     }
-    panic!("no relocation of type {from} in {}", obj.display());
+    panic!("no relocation of type {from} at {at:#x} in {}", obj.display());
 }
 
 /// Runs `prog` under qemu; the program exits 42 when its relocated value
@@ -168,7 +167,7 @@ fn gnu_ppc64_rel16dx_ha_addpcis_links_and_runs() {
          \t.reloc ., R_PPC64_REL16_LO, v+1\n\taddi 3, 3, 0\n{PPC64LE_CHECK}"
     );
     let obj = assemble(&dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
-    retype_first_rela(&obj, 252, 246);
+    retype_rela_at(&obj, 0, 252, 246);
     let exe = dir.join("a.out");
     let out = link(&dir, "ld", &["-static"], &[&obj], &exe);
     assert_linked(&out, "ld -static (R_PPC64_REL16DX_HA)");
@@ -200,7 +199,7 @@ fn gnu_ppc64_d34_pli_links_and_runs() {
         "\t.abiversion 2\n\t.text\n\t.globl _start\n_start:\n\t.reloc ., R_PPC64_PCREL34, v+1\n\tpli 3, 0\n{PPC64LE_CHECK}"
     );
     let obj = assemble(&dir, "powerpc64le-linux-gnu", &["-mcpu=pwr10"], "a", &source);
-    retype_first_rela(&obj, 132, 128);
+    retype_rela_at(&obj, 0, 132, 128);
     let exe = dir.join("a.out");
     let out = link(&dir, "ld", &["-static"], &[&obj], &exe);
     assert_linked(&out, "ld -static (R_PPC64_D34)");

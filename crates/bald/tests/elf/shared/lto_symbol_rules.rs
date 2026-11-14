@@ -1,6 +1,7 @@
 //! How IR definitions compete with native ones and each other, `--wrap`
 //! across LTO, ThinLTO archive members and plugin diagnostics.
 use super::*;
+use bald_test_support_base::elf_tools::compiler_archiver;
 use bald_test_support_lld::fuse_ld_lld;
 
 /// The compilers and LTO modes to try: GCC's plugin, then LLVMgold in
@@ -121,7 +122,7 @@ fn thin_lto_keeps_same_named_archive_members_apart() {
         members.push(compile_with(&t, "clang", &["-O2", "-flto=thin"], &format!("{directory}/x.c"), source));
     }
     let archive = t.path("libsame.a");
-    output_ok(Command::new("ar").arg("rc").arg(&archive).args(&members), "ar");
+    output_ok(Command::new(compiler_archiver("clang")).arg("rcs").arg(&archive).args(&members), "ar");
     let main = compile_with(
         &t,
         "clang",
@@ -174,9 +175,9 @@ fn assert_runs_like_reference(
     assert_eq!(reference_output(t, compiler, flag, args, inputs), expected, "{compiler} {flag}: reference {what}");
 }
 
-fn archive(t: &TestDir, name: &str, members: &[&Path]) -> PathBuf {
+fn archive(t: &TestDir, compiler: &str, name: &str, members: &[&Path]) -> PathBuf {
     let path = t.path(name);
-    output_ok(Command::new("ar").arg("rcs").arg(&path).args(members), "ar");
+    output_ok(Command::new(compiler_archiver(compiler)).arg("rcs").arg(&path).args(members), "ar");
     path
 }
 
@@ -192,7 +193,7 @@ fn ir_archive_members_load_only_when_they_define_a_needed_symbol() {
             "#include <stdio.h>\nint foo(void){return 99;}\nint main(void){printf(\"%d\\n\",foo());return 0;}\n",
         );
         let library = ir("library.c", "int foo(void){return 20;}\n");
-        let overrides = archive(&t, "liboverride.a", &[&library]);
+        let overrides = archive(&t, cc, "liboverride.a", &[&library]);
         assert_runs_like_reference(&t, cc, flag, &[], &[&main, &overrides], "99\n", "override");
 
         // Two members define the name; only the first is needed.
@@ -202,7 +203,7 @@ fn ir_archive_members_load_only_when_they_define_a_needed_symbol() {
         );
         let first = ir("first.c", "int pick2(void){return 1;}\n");
         let second = ir("second.c", "int pick2(void){return 2;}\nint other2(void){return 3;}\n");
-        let both = archive(&t, "libboth.a", &[&first, &second]);
+        let both = archive(&t, cc, "libboth.a", &[&first, &second]);
         assert_runs_like_reference(&t, cc, flag, &[], &[&main, &both], "1\n", "first member");
 
         // An unneeded member's constructor never runs.
@@ -211,13 +212,13 @@ fn ir_archive_members_load_only_when_they_define_a_needed_symbol() {
             "ctor.c",
             "#include <stdio.h>\n__attribute__((constructor)) static void c(void){puts(\"CTOR\");}\nint unused_api(void){return 5;}\n",
         );
-        let constructors = archive(&t, "libctor.a", &[&constructor]);
+        let constructors = archive(&t, cc, "libctor.a", &[&constructor]);
         assert_runs_like_reference(&t, cc, flag, &[], &[&main, &constructors], "main\n", "unused constructor");
 
         // The entry is a root like `-u`.
         let entry =
             ir("entry.c", "#include <stdio.h>\n#include <stdlib.h>\nvoid lto_entry(void){puts(\"entry\");exit(0);}\n");
-        let entries = archive(&t, "libentry.a", &[&entry]);
+        let entries = archive(&t, cc, "libentry.a", &[&entry]);
         assert_runs_like_reference(&t, cc, flag, &["-Wl,-e,lto_entry"], &[&main, &entries], "entry\n", "entry member");
     }
 }

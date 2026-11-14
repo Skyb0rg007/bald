@@ -43,15 +43,23 @@ fn wasm_compile(dir: &Path, name: &str, source: &str, flags: &[&str]) -> PathBuf
 }
 
 /// Links with the reference wasm-ld or bald.
-fn wasm_link(reference: bool, args: &[&str], object: &Path, out: &Path) -> Output {
-    let mut command = if reference {
-        Command::new(reference_lld_path(Flavor::WasmLd))
+fn wasm_link(reference: Option<&Path>, args: &[&str], object: &Path, out: &Path) -> Output {
+    let mut command = if let Some(reference) = reference {
+        Command::new(reference)
     } else {
         let mut command = Command::new(bald_executable());
-        command.env("BALD_CACHE", "0").arg("--wasm");
+        command.env("BALD_CACHE", "0").arg("--wasm").arg("--lto-library").arg(clang_path("-print-file-name=libLTO.so"));
         command
     };
     command.args(args).arg(object).arg("-o").arg(out).output().unwrap()
+}
+
+fn clang_path(option: &str) -> PathBuf {
+    let output = Command::new("clang").arg(option).output().unwrap();
+    assert!(output.status.success(), "clang {option}: {}", String::from_utf8_lossy(&output.stderr));
+    let path = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+    assert!(path.is_file(), "clang {option} returned unavailable tool {}", path.display());
+    path
 }
 
 /// Severity: rejection. Input: compiler-generated (round-32 probing of
@@ -83,12 +91,55 @@ fn lld_partitioned_lto_accepts_an_unused_non_tls_declaration_of_a_tls_variable()
         &["-flto", "-matomics", "-mbulk-memory"],
     );
     let args = ["--no-entry", "--export=bump", "--shared-memory", "--max-memory=131072", "--lto-partitions=2"];
-    let reference = wasm_link(true, &args, &object, &dir.join("ref.wasm"));
-    assert!(reference.status.success(), "reference wasm-ld failed: {}", String::from_utf8_lossy(&reference.stderr));
-    let bald = wasm_link(false, &args, &object, &dir.join("bald.wasm"));
-    assert!(
-        bald.status.success(),
-        "wasm-ld 23 links partitioned LTO output with TLS; bald failed: {}",
-        String::from_utf8_lossy(&bald.stderr)
-    );
+    let pinned = reference_lld_path(Flavor::WasmLd);
+    let matching = clang_path("-print-prog-name=wasm-ld");
+    let pinned_out = dir.join("pinned.wasm");
+    let reference = wasm_link(Some(&pinned), &args, &object, &pinned_out);
+    assert!(reference.status.success(), "pinned wasm-ld failed: {}", String::from_utf8_lossy(&reference.stderr));
+    // LLVM22's functionless partition explicitly disallows shared memory;
+    // LLVM23 no longer emits that restriction. Compare Bald with Clang's
+    // own linker/backend before isolating the unused TLS-declaration check.
+    let reference = wasm_link(Some(&matching), &args, &object, &dir.join("matching.wasm"));
+    let bald = wasm_link(None, &args, &object, &dir.join("bald-strict.wasm"));
+    assert_eq!(bald.status.success(), reference.status.success(), "{}", String::from_utf8_lossy(&bald.stderr));
+    if !reference.status.success() {
+        for output in [&reference, &bald] {
+            assert!(String::from_utf8_lossy(&output.stderr).contains("--shared-memory is disallowed"), "{output:?}");
+        }
+    }
+    let mut images = vec![pinned_out];
+    for (mode, flags) in
+        [("one", vec!["--lto-partitions=1"]), ("two", vec!["--lto-partitions=2", "--no-check-features"])]
+    {
+        let mut args = args[..4].to_vec();
+        args.extend(flags);
+        for (name, linker) in [("matching", Some(matching.as_path())), ("bald", None)] {
+            let image = dir.join(format!("{name}-{mode}.wasm"));
+            let output = wasm_link(linker, &args, &object, &image);
+            assert!(output.status.success(), "{name}/{mode}: {}", String::from_utf8_lossy(&output.stderr));
+            images.push(image);
+        }
+    }
+    if tool_available("node") {
+        for image in images {
+            let output = Command::new("node")
+                .args([
+                    "-e",
+                    r#"
+const fs=require('fs'), assert=require('assert');
+const bytes=fs.readFileSync(process.argv[1]);
+assert(WebAssembly.validate(bytes));
+const instance=new WebAssembly.Instance(new WebAssembly.Module(bytes));
+assert(instance.exports.memory.buffer instanceof SharedArrayBuffer);
+assert.equal(instance.exports.bump(),8); assert.equal(instance.exports.bump(),9);
+"#,
+                ])
+                .arg(image)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        }
+    } else {
+        eprintln!("runtime verification unavailable: node missing; all link controls checked");
+    }
 }

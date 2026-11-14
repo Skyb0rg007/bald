@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::compiler_archiver;
 
 const GNU_LD: &str = "/opt/bald-test/binutils-2.44/bin/ld";
 
@@ -221,8 +222,8 @@ fn gnu_clang_lto_common_probe_member_contributes_its_constructor() {
     case.write("x.c", "#include <stdio.h>\n__attribute__((constructor)) static void c(void) { puts(\"ctor x\"); }\n");
     case.run("clang", &["-O1", "-fcommon", "-c", "m.c", "x.c"]);
     case.run("clang", &["-O1", "-fcommon", "-flto", "-c", "b.c", "w.c"]);
-    case.run("ar", &["rcs", "libb.a", "b.o"]);
-    case.run("ar", &["rcs", "libw.a", "w.o"]);
+    case.run(&compiler_archiver("clang"), &["rcs", "libb.a", "b.o"]);
+    case.run(&compiler_archiver("clang"), &["rcs", "libw.a", "w.o"]);
     assert_clean(&[
         case.check(
             "clang",
