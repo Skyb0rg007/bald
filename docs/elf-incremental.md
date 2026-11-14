@@ -243,8 +243,9 @@ reading them.
   finds the data by name, through the export, whose value follows. The
   link runs in full where that set cannot be had exactly: an input that
   cannot be read, an object an earlier patch placed only in part, another
-  name the link gave the same data (`--defsym`, a script), or more than
-  2,048 objects. Data in a section that also holds a function moves with
+  name the link gave the same data (`--defsym`, a script), or more
+  objects than an edit may change (below). Data in a section that also
+  holds a function moves with
   it, and no jump is left.
 * A section whose place in the image is its meaning does not move.
   `.init_array`, `.fini_array` and `.preinit_array` run in link order: a
@@ -821,8 +822,10 @@ image's size in objects (and more than 1 MiB) links in full. A megabyte of
 rustc's objects is code and symbols in thousands of sections and takes
 twice as long again to lay out, and a full link of them writes over the
 copy kept of the output rustc deleted: of those the limit is a
-sixty-fourth. An edit that reaches more than 2,048 objects links in full
-too. A debug
+sixty-fourth. Each object costs a patch some 5 ms however small it is, in
+which a full link writes 12 MiB of image: an edit that changes more
+objects than the image has twelves of MiB links in full too (64 are
+always tried, and more than 2,048 never). A debug
 build of a Rust program whose generic library changes is the common case:
 one line rebuilds most of the program's code. So is a C++ program whose
 edited template twenty objects instantiate: an 80 MB image links in 60 ms,

@@ -56,7 +56,9 @@ fn broad_local_data(unwind: bool) {
         }
         let log = link(dir, false, &["entry.o", "@inputs.rsp"]);
         if variant == "body" {
-            let reason = if unwind { "remaining patch segment capacity" } else { "no unwind tables for re-placement" };
+            // More objects than a patch lays out sooner than a link, which
+            // is told before the room they would need is measured.
+            let reason = if unwind { "which a full link places sooner" } else { "no unwind tables for re-placement" };
             assert!(log.contains(reason), "{log}");
             if !unwind {
                 assert!(!log.contains("replace-prove:"), "{log}");

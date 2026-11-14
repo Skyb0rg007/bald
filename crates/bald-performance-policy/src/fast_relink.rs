@@ -88,6 +88,18 @@ impl FastRelinkPolicy {
         (image / if rustc { 64 } else { 48 }).max(1 << 20)
     }
 
+    /// The changed objects a re-placing patch lays out sooner than a full
+    /// link writes an image of `image` bytes, however small they are: each
+    /// costs a patch some 5 ms to find, read and place, and a full link
+    /// writes 12 MiB of image in that. ruff's 196 MiB image links in
+    /// 125 ms: its edits of 16 to 20 objects took a patch 140 to 160 ms,
+    /// and ones of 160 to 190, half a second. Under 64 objects the patch
+    /// is tried whatever the image, and over 2,048 never.
+    #[inline]
+    pub fn replace_sooner_objects(self, image: u64) -> usize {
+        ((image >> 20) / 12).clamp(64, 2048) as usize
+    }
+
     #[inline]
     pub fn inspection_route(
         self,
@@ -166,6 +178,10 @@ mod tests {
         assert!((43 * MIB..63 * MIB).contains(&rust), "{rust}");
         assert_eq!(PRODUCTION.replace_sooner_bytes(1008 * MIB, false), 21 * MIB);
         assert_eq!(PRODUCTION.replace_sooner_bytes(MIB, true), MIB);
+        // ruff, mold's Rust build, and a program past every limit.
+        assert_eq!(PRODUCTION.replace_sooner_objects(196 * MIB), 64);
+        assert_eq!(PRODUCTION.replace_sooner_objects(3065 * MIB), 255);
+        assert_eq!(PRODUCTION.replace_sooner_objects(1 << 40), 2048);
     }
 
     #[test]

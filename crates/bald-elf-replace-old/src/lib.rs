@@ -441,6 +441,15 @@ pub fn rustc(loaded: &Loaded<'_>) -> bool {
     let direct = loaded.index.keys().filter(|key| !key.contains(&b'(')).filter_map(|key| std::str::from_utf8(key).ok());
     direct.into_iter().any(|path| matches!(bald_input_name::stable_input_name(path), std::borrow::Cow::Owned(_)))
 }
+/// Fail if `objects` are more than a patch of an image of `size` bytes
+/// lays out sooner than a link writes it (`replace_sooner_objects`).
+pub fn fewer(objects: usize, size: usize) -> Result<(), String> {
+    let most = bald_performance_policy::fast_relink::PRODUCTION.replace_sooner_objects(size as u64);
+    match objects > most {
+        true => Err(format!("the edit changes {objects} objects, more than {most}, which a full link places sooner")),
+        false => Ok(()),
+    }
+}
 /// The bytes of the loose objects an edit rebuilt.
 pub fn loose(changes: &ForeignChanges) -> usize {
     let loose = |file: &&ChangedInput| !file.data.starts_with(b"!<arch>\n");
