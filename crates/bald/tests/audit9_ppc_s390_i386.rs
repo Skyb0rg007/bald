@@ -159,6 +159,14 @@ fn i386_gnu_shared_go_tls_gotie_with_stacked_gotpc_links() {
             .arg(&exe),
         "gcc -m32",
     );
-    let out = run_ok(&mut Command::new(&exe), "program");
+    let mut program = match std::env::var_os("BALD_TEST_I386_RUNNER") {
+        Some(runner) => {
+            let mut command = Command::new(runner);
+            command.arg(&exe);
+            command
+        }
+        None => Command::new(&exe),
+    };
+    let out = run_ok(&mut program, "program");
     assert_eq!(out.trim(), "42 7", "the library's thread-local slot is read and written per thread");
 }

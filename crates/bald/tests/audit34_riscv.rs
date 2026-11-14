@@ -311,9 +311,20 @@ fn auipc_load_targets(image: &Path) -> Vec<(u64, u64)> {
         .filter_map(|line| {
             let (address, rest) = line.trim_start().split_once(':')?;
             let address = u64::from_str_radix(address, 16).ok()?;
-            let bytes: Vec<u8> =
-                rest.split_whitespace().take(4).map(|b| u8::from_str_radix(b, 16)).collect::<Result<_, _>>().ok()?;
-            (bytes.len() == 4).then(|| (address, u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])))
+            let first = rest.split_whitespace().next()?;
+            // LLVM prints either one instruction word or four raw bytes.
+            let word = if first.len() == 8 {
+                u32::from_str_radix(first, 16).ok()?
+            } else {
+                let bytes: Vec<u8> = rest
+                    .split_whitespace()
+                    .take(4)
+                    .map(|b| u8::from_str_radix(b, 16))
+                    .collect::<Result<_, _>>()
+                    .ok()?;
+                u32::from_le_bytes(bytes.try_into().ok()?)
+            };
+            Some((address, word))
         })
         .collect();
     let mut targets = Vec::new();

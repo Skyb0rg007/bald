@@ -43,9 +43,10 @@ fn ld_dir(dir: &Path, name: &str, target: &Path) -> PathBuf {
 fn run_program(exe: &Path) -> (i32, String) {
     use std::os::unix::process::ExitStatusExt;
     let out = match Command::new(exe).output() {
-        Err(error) if error.raw_os_error() == Some(8) && available("qemu-i386") => {
-            Command::new("qemu-i386").arg(exe).output()
-        }
+        Err(error) if error.raw_os_error() == Some(8) && available("qemu-i386") => Command::new("qemu-i386")
+            .env("QEMU_LD_PREFIX", bald_test_support_base::cross::sysroot_path("/"))
+            .arg(exe)
+            .output(),
         result => result,
     }
     .expect("run program");

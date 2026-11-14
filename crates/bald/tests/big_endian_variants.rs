@@ -850,7 +850,13 @@ fn static_pie_relocates_itself() {
         assert!(relocs.contains("_RELATIVE"), "{}: {relocs}", v.name);
         assert!(!relocs.contains("DTPMOD"), "{}: {relocs}", v.name);
         let tags = readelf_out(&["-d"], &packed);
-        assert!(tags.contains("(RELR)"), "{}: {tags}", v.name);
+        if v.name.starts_with("aarch64") {
+            assert!(tags.contains("(RELR)"), "{}: {tags}", v.name);
+        } else {
+            // GNU target ports without RELR support ignore this -z option.
+            assert!(!tags.contains("(RELR)"), "{}: {tags}", v.name);
+            assert!(readelf_out(&["-r"], &packed).contains("_RELATIVE"), "{}", v.name);
+        }
     }
 }
 
