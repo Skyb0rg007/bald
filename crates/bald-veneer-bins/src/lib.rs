@@ -92,6 +92,12 @@ impl Call {
     #[inline]
     #[must_use]
     pub fn in_reach(&self, range: i64) -> bool {
+        self.in_reach_with_wide(range, range)
+    }
+
+    /// Legacy Thumb reach limits island spacing, not ARM-state branch reach.
+    #[inline]
+    pub fn in_reach_with_wide(&self, range: i64, wide_range: i64) -> bool {
         let o = self.origin;
         if o == Origin::UNKNOWN_FORCED {
             return false;
@@ -99,8 +105,8 @@ impl Call {
         if o == Origin::UNKNOWN_AARCH64_PLT32 {
             return i32::try_from(i128::from(self.target) - i128::from(self.site)).is_ok();
         }
-        let range = o.conditional_range().map_or(range, |short| range.min(short));
         let wide = o == Origin::UNKNOWN_WIDE;
+        let range = if wide { wide_range } else { o.conditional_range().map_or(range, |short| range.min(short)) };
         let (back, ahead) = if wide { (2 * range + 56, 2 * range + 68) } else { (range, range - 1) };
         let distance = i128::from(self.target) - i128::from(self.site);
         (-i128::from(back)..=i128::from(ahead)).contains(&distance)
@@ -262,7 +268,12 @@ pub struct FileWalk {
 
 impl FileWalk {
     #[inline(always)]
-    pub fn observe(&mut self, mut call: Call, range: i64, near_limit: u64, skip_near: bool) {
+    pub fn observe(&mut self, call: Call, range: i64, near_limit: u64, skip_near: bool) {
+        self.observe_with_wide(call, range, range, near_limit, skip_near);
+    }
+
+    #[inline(always)]
+    pub fn observe_with_wide(&mut self, mut call: Call, range: i64, wide_range: i64, near_limit: u64, skip_near: bool) {
         let short = if let Some(reach) = call.origin.conditional_range() {
             let reach = reach.min(range);
             let safe = reach - (reach >> 3);
@@ -275,7 +286,7 @@ impl FileWalk {
             false
         };
         self.short |= short;
-        let in_reach = call.in_reach(range);
+        let in_reach = call.in_reach_with_wide(range, wide_range);
         self.out_of_range |= !in_reach;
         if short || !in_reach || call.target.abs_diff(call.site) >= near_limit {
             call.index = self.count as u32;
@@ -310,5 +321,24 @@ mod tests {
         assert!(!call(Origin::UNKNOWN_SHORT, 3 << 20).in_reach(1 << 24));
         assert!(!call(Origin::UNKNOWN, 3 << 20).short_at_risk(true));
         assert!(call(Origin::UNKNOWN, 3 << 20).in_reach(1 << 24));
+    }
+    #[test]
+    fn arm_state_reach_does_not_inherit_legacy_thumb_or_conditional_spacing() {
+        let range = (1 << 24) - 32;
+        let site = 1_u64 << 28;
+        for spacing in [(1 << 22) - 32, super::ARM_CONDITIONAL_RANGE] {
+            for (delta, want) in
+                [(-(1_i64 << 25) + 4, false), (-(1 << 25) + 8, true), ((1 << 25) + 4, true), ((1 << 25) + 8, false)]
+            {
+                let call = Call { site, target: site.wrapping_add_signed(delta), ..call(Origin::UNKNOWN_WIDE, 0) };
+                assert_eq!(call.in_reach_with_wide(spacing, range), want, "{spacing} {delta}");
+            }
+            assert!(!call(Origin::UNKNOWN, 5 << 20).in_reach_with_wide(spacing, range));
+            assert!(call(Origin::UNKNOWN_WIDE, 20 << 20).in_reach_with_wide(spacing, range));
+            assert!(!call(Origin::UNKNOWN_FORCED, 0).in_reach_with_wide(spacing, range));
+        }
+        assert!(!call(Origin::UNKNOWN_WIDE, 20 << 20).in_reach_with_wide(4096, 4096));
+        assert_eq!(std::mem::size_of::<Origin>(), 16);
+        assert_eq!(std::mem::size_of::<Call>(), 40);
     }
 }

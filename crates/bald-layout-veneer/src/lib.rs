@@ -225,6 +225,7 @@ struct IslandRef {
 }
 pub struct Plan {
     islands: Islands,
+    wide_range: i64,
     /// that every file still has as many.
     bases: Vec<usize>,
     /// The far branches in relocation order, by file, when each one's origin
@@ -258,16 +259,17 @@ fn preceding_shift(groups: &IslandSection, offset: u64, stride: u64) -> u64 {
 pub fn plan(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
-    range: i64,
+    (range, wide_range): (i64, i64),
     skip_near: bool,
     stub_ends: &[(OutputSectionId, u64)],
 ) -> anyhow::Result<Option<Plan>> {
-    plan_spaced(files, layout, range, range, skip_near, stub_ends)
+    plan_spaced(files, layout, range, wide_range, range, skip_near, stub_ends)
 }
 fn plan_spaced(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
     range: i64,
+    wide_range: i64,
     spacing: i64,
     skip_near: bool,
     stub_ends: &[(OutputSectionId, u64)],
@@ -288,7 +290,7 @@ fn plan_spaced(
                 outputs: Vec::new(),
             };
             file_calls(files, layout, file_idx, |call| {
-                walk.observe(call, range, near_limit, skip_near);
+                walk.observe_with_wide(call, range, wide_range, near_limit, skip_near);
             })?;
             Ok(walk)
         })
@@ -299,7 +301,7 @@ fn plan_spaced(
     let short_range = layout.conditional_range();
     if spacing > short_range && walked.iter().any(|walk| walk.short) {
         let branches = if layout.ppc64.is_some() { range } else { short_range };
-        return plan_spaced(files, layout, branches, short_range, skip_near, stub_ends);
+        return plan_spaced(files, layout, branches, wide_range, short_range, skip_near, stub_ends);
     }
     let mut bases = Vec::with_capacity(files.len() + 1);
     let mut total = 0usize;
@@ -325,7 +327,8 @@ fn plan_spaced(
         .into_par_iter()
         .map(|mut walk| {
             if layout.arm.is_some() {
-                walk.far.retain(|call| !call.in_reach(spacing - (spacing >> 3)));
+                walk.far
+                    .retain(|call| !call.in_reach_with_wide(spacing - (spacing >> 3), wide_range - (wide_range >> 3)));
             }
             walk.far
         })
@@ -538,6 +541,7 @@ fn plan_spaced(
         }
     }
     Ok(Some(Plan {
+        wide_range,
         islands: Islands { range: range as i64, sections, stride, ppc64: layout.ppc64.is_some(), pads, unwind },
         bases,
         far: exact.then_some(by_file),
@@ -595,7 +599,7 @@ fn walk_parts(
                 file_calls(files, layout, file_idx, |call| {
                     let index = next;
                     next += 1;
-                    if failure.is_some() || call.in_reach(range) {
+                    if failure.is_some() || call.in_reach_with_wide(range, plan.wide_range) {
                         return;
                     }
                     let Some(&planned) = plan.routes[..end].get(index) else {

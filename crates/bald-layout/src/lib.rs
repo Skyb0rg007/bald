@@ -419,9 +419,9 @@ fn thunk_layout<'link>(
     let (veneer_plan, mut islands, mut layout, mut route) = loop {
         let skip_near = attempt == ThunkAttempt::SkipNear;
         let stub_ends = patches.stub_ends(files, &planning.sections.placements);
-        let Some(veneer_plan) =
-            veneer::plan(files, bald_layout_veneer_view::of(&planning, resolution), range, skip_near, &stub_ends)?
-        else {
+        let ranges = (range, plan.retry.aarch64_branch_range);
+        let view = bald_layout_veneer_view::of(&planning, resolution);
+        let Some(veneer_plan) = veneer::plan(files, view, ranges, skip_near, &stub_ends)? else {
             if !stripped {
                 return Ok(planning);
             }
