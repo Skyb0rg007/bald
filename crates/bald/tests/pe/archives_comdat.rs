@@ -590,7 +590,8 @@ fn import_free_images_omit_import_sections_and_directories() {
         [("amd64", "x86_64-pc-windows-msvc", "x64"), ("arm64", "aarch64-pc-windows-msvc", "arm64")]
     {
         let object = t.cc_target(target, &format!("no_imports_{tag}.c"), "void mainCRTStartup(void) {}\n");
-        let bald = t.link_bald(&format!("no_imports_{tag}.exe"), "mainCRTStartup", &[&object]);
+        let bald = t.path(&format!("no_imports_{tag}.exe"));
+        run(bald_test_support_pe::pe::bald_msvc("mainCRTStartup", &bald).arg(&object));
         let lld = t.path(&format!("no_imports_{tag}_lld.exe"));
         run(lld_link("mainCRTStartup", &lld).arg(format!("/machine:{machine}")).arg(&object));
         for image in [&bald, &lld] {

@@ -577,12 +577,32 @@ fn pe_large_address_aware_can_be_disabled() {
     }
     let t = P::new();
     let object = t.cc("laa.c", "int entry(void){return 0;}\n");
-    let normal = t.link_bald("normal.exe", "entry", &[&object]);
-    let disabled = t.path("disabled.exe");
-    run(bald("entry", &disabled).arg("--disable-large-address-aware").arg(&object));
+    let normal = t.path("normal.exe");
+    run(bald("entry", &normal).env("BALD_PERSONALITY", "gnu").arg(&object));
     let laa = |path: &Path| readobj(&["--file-headers"], path).contains("IMAGE_FILE_LARGE_ADDRESS_AWARE");
     assert!(laa(&normal));
-    assert!(!laa(&disabled));
+    // GNU's x86-64 emulation has no large-address-aware toggle.
+    for option in ["--large-address-aware", "--disable-large-address-aware"] {
+        let error = run_err(bald("entry", &t.path("rejected.exe"))
+            .env("BALD_PERSONALITY", "gnu").arg(option).arg(&object));
+        assert!(error.contains("unrecognized option"), "{error}");
+    }
+    let i386 = t.cc_target("i686-pc-windows-msvc", "laa32.c", "int entry(void){return 0;}\n");
+    for enabled in [true, false] {
+        let image = t.path("i386.exe");
+        run(bald("_entry", &image).env("BALD_PERSONALITY", "gnu")
+            .arg(if enabled { "--large-address-aware" } else { "--disable-large-address-aware" }).arg(&i386));
+        assert_eq!(laa(&image), enabled);
+        // MSVC exposes the 64-bit toggle as /LARGEADDRESSAWARE[:NO].
+        let option = if enabled { "/largeaddressaware" } else { "/largeaddressaware:no" };
+        for reference in [false, true] {
+            let image = t.path(if reference { "reference.exe" } else { "lld.exe" });
+            let mut command = if reference { reference_lld(Flavor::LldLink) } else { bald_as_lld_link(t.dir.path()) };
+            run(command.args(["/entry:entry", "/subsystem:console", "/nodefaultlib", option])
+                .arg(format!("/out:{}", image.display())).arg(&object));
+            assert_eq!(laa(&image), enabled);
+        }
+    }
 }
 
 /// `--image-base` is shared with ELF's `-Ttext-segment` plumbing, but on a
