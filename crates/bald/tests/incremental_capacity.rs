@@ -233,3 +233,27 @@ fn pinned_data_larger_than_patch_capacity_still_replaces_in_place() {
         assert_eq!(Command::new(dir.join(output)).status().unwrap().code(), Some(2));
     }
 }
+
+/// A build that archives its objects is told that an edit rebuilds more
+/// than a patch places sooner than a link from the archive's headers: a
+/// member of another size than it was has changed. The archive is not read
+/// to find that out, nor its members proved.
+#[test]
+fn a_resized_archive_member_past_the_limit_declines_before_the_archive_is_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let entry = ".text\n.globl entry\nentry: .cfi_startproc\nlea big(%rip), %rax\nret\n.cfi_endproc\n";
+    compile_asm(dir, "x86_64-linux-gnu", "entry", &format!("{entry}.section .note.GNU-stack,\"\",@progbits\n"));
+    let member = |bytes: usize| {
+        let asm = format!(".data\n.globl big\nbig: .fill {bytes},1,7\n.section .note.GNU-stack,\"\",@progbits\n");
+        compile_asm(dir, "x86_64-linux-gnu", "big", &asm);
+        let _ = std::fs::remove_file(dir.join("libbig.a"));
+        checked(Command::new("ar").current_dir(dir).args(["rcs", "libbig.a", "big.o"]));
+    };
+    member(3 << 20);
+    link(dir, false, &["entry.o", "libbig.a"]);
+    member((3 << 20) + 64);
+    let log = link(dir, false, &["entry.o", "libbig.a"]);
+    assert!(log.contains("re-place not tried: its changed inputs: InspectionBytePolicy"), "{log}");
+    assert!(!log.contains("replace-inputs:") && !log.contains("replace-declined:"), "{log}");
+}

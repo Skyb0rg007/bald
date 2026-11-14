@@ -113,6 +113,20 @@ fn loose(loaded: &Loaded<'_>, candidate: &Candidate<'_, '_>) -> bool {
     loaded.index.get(candidate.check.cache_path.as_bytes()).is_some_and(|entry| !archive(entry))
 }
 
+/// The bytes of an archive's members whose size is not the one the link
+/// recorded for them. A member it did not record, or one of the same size,
+/// counts for nothing: this is the least an edit rebuilt.
+fn resized(loaded: &Loaded<'_>, candidate: &Candidate<'_, '_>) -> u64 {
+    let mapped = bald_input_patch_bytes::InputBytes::map(&candidate.check.disk_path, candidate.observed, u64::MAX);
+    let Some((bytes, _)) = mapped else {
+        return 0;
+    };
+    let was = |name: &str| loaded.index.get(format!("{}({name})", candidate.check.cache_path).as_bytes());
+    let members = bald_elf_archive_patch::regular_members(&bytes).unwrap_or_default();
+    let resized = members.iter().filter(|(name, data)| was(name).is_some_and(|entry| entry.size != data.len() as u64));
+    resized.map(|(_, data)| data.len() as u64).fold(0, u64::saturating_add)
+}
+
 fn inspection_bytes(candidates: &[Candidate<'_, '_>]) -> u64 {
     inspection_bytes_of(candidates.iter())
 }
@@ -138,7 +152,16 @@ pub fn inspect<P: Send>(
     }
     if let Some(most) = limit.rebuilt_limit {
         let rebuilt = |c: &&Candidate<'_, '_>| c.kind == CandidateKind::SizeChanged && loose(loaded, c);
-        let bytes = inspection_bytes_of(candidates.iter().filter(rebuilt));
+        let mut bytes = inspection_bytes_of(candidates.iter().filter(rebuilt));
+        // An archive's members of another size than they were changed too,
+        // which its headers say: a build that archives its objects is told
+        // so before the archive is read (120 ms of DuckDB's every link).
+        let archived = |c: &&Candidate<'_, '_>| c.kind == CandidateKind::SizeChanged && !loose(loaded, c);
+        for candidate in candidates.iter().filter(archived) {
+            if bytes <= most {
+                bytes = bytes.saturating_add(resized(loaded, candidate));
+            }
+        }
         if bytes > most {
             return Err(FastRelinkMiss::InspectionBytePolicy { bytes, limit: most });
         }
