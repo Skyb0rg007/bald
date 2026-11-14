@@ -584,8 +584,8 @@ fn universal_archive_input_resolves_through_the_targets_slice() {
         // 42 is the arm64 member; 11 would be the x86_64 one.
         assert_eq!(exit_code(&exe), Some(42), "the wrong universal slice was linked in");
     } else {
-        // No loader to ask, but the link must succeed and _helper resolve.
-        let exe = t.link_ok(&[&main_o, &universal], &[]);
+        // A static image needs no libSystem while preserving universal-slice resolution.
+        let exe = t.link_ok(&[&main_o, &universal], &["-static", "-e", "_main"]);
         assert!(nm_has(&exe, " _helper"), "_helper was not pulled out of the universal archive:\n{}", nm(&exe));
     }
 }
