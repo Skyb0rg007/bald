@@ -117,6 +117,10 @@ impl MapWalk {
             };
             match file.extraction_view() {
                 ExtractionView::Object(object) => {
+                    // The parse saw every symbol; most objects have no COMMON.
+                    if object.symbol_features.commons() == Some(false) {
+                        return;
+                    }
                     for symbol in &object.symbols[object.first_global..] {
                         if symbol.is_common() {
                             add(object.sym_name(symbol));

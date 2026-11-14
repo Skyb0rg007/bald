@@ -9,7 +9,14 @@ impl SymbolFeatures {
     pub fn observe(&mut self, symbol: &bald_elf_abi::Sym) {
         self.0 |= u8::from(symbol.sym_type() == bald_elf_types::STT_GNU_IFUNC)
             | (u8::from(symbol.st_value >= (1u64 << 31) - (16 << 20)) << 1)
-            | (u8::from(symbol.sym_type() == bald_elf_types::STT_TLS) << 4);
+            | (u8::from(symbol.sym_type() == bald_elf_types::STT_TLS) << 4)
+            | (u8::from(symbol.is_common()) << 6);
+    }
+    /// Whether any symbol is COMMON, once the complete parser has walked
+    /// the table (see [`SymbolFeatures::with_tls_sections`]); unknown otherwise.
+    #[inline]
+    pub fn commons(self) -> Option<bool> {
+        (self.0 & 8 != 0).then_some(self.0 & 64 != 0)
     }
     /// Published after the complete parser walks; synthetic records stay unknown.
     #[inline]
