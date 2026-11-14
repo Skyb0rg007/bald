@@ -749,12 +749,12 @@ def suite(args, work, oracle):
         assert "libctf" not in dependencies, "native linker has a direct libctf dependency"
     commands, passed, failed = [], [], []
 
-    def case(name, arguments, native_arguments=None, selected_inputs=None):
+    def case(name, arguments, native_arguments=None, selected_inputs=None, reference_linker=None):
         reference, candidate = work / f"{name}.gnu.o", work / f"{name}.native.o"
         # Reusing --work after a failed link must never relink a stale output.
         reference.unlink(missing_ok=True)
         candidate.unlink(missing_ok=True)
-        command = [args.reference, *arguments, "-o", reference]
+        command = [reference_linker or args.reference, *arguments, "-o", reference]
         commands.append(command)
         run(command)
         source_proof = None
@@ -763,7 +763,7 @@ def suite(args, work, oracle):
             # A GNU relocatable merge supplies exact linked graph signatures,
             # including forward completion and normalized function names.
             source_proof = work / f"{name}.source-proof.o"
-            command = [args.reference, "--ctf-variables", "-r", *selected_inputs, "-o", source_proof]
+            command = [reference_linker or args.reference, "--ctf-variables", "-r", *selected_inputs, "-o", source_proof]
             commands.append(command)
             run(command)
         command = [args.bald, *(native_arguments or arguments), "-o", candidate]
@@ -823,7 +823,13 @@ def suite(args, work, oracle):
         if probe.returncode:
             print(f"SKIP {emulation}: compiler does not support -gctf", flush=True)
             continue
-        case(emulation, ["-m", emulation, "-r", str(cross)])
+        # The host GNU linker need not implement a cross target's emulation.
+        # Use the matching compiler toolchain's linker for that oracle case.
+        reference_linker = shutil.which(compiler[:-3] + "ld")
+        if not reference_linker:
+            print(f"SKIP {emulation}: matching GNU cross linker unavailable", flush=True)
+            continue
+        case(emulation, ["-m", emulation, "-r", str(cross)], reference_linker=reference_linker)
     if not args.oracle_self_test:
         malformed_failures = malformed_cases(args, work, native_env)
         failed.extend(malformed_failures)
