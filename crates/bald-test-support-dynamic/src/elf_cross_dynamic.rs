@@ -340,6 +340,11 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
         // address of its protected function is not that.
         let expected = if absolute_calls && flags[1] == "-no-pie" {
             stdout.strip_suffix(" 42 7\n").map_or("", |_| &stdout)
+        } else if flags[1] == "-no-pie"
+            && ["aarch64", "arm-", "riscv", "s390x"].iter().any(|target| prefix.starts_with(target))
+        {
+            // GNU's canonical executable entry differs from the protected DSO entry.
+            "0 42 7\n"
         } else {
             "1 42 7\n"
         };
