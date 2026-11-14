@@ -242,10 +242,14 @@ pub fn installs(major: u32) -> Vec<Install> {
 /// `lib/LLVMgold.so`) in the nearest installation of LLVM `major` or newer
 /// that has one.
 pub fn find(major: u32, files: &[&str]) -> Option<Found> {
-    find_in(&installs(major), files)
+    find_in_at_least(&installs(major), files, major)
 }
 
 pub fn find_in(installs: &[Install], files: &[&str]) -> Option<Found> {
+    find_in_at_least(installs, files, 0)
+}
+
+fn find_in_at_least(installs: &[Install], files: &[&str], minimum: u32) -> Option<Found> {
     installs.iter().find_map(|install| {
         files.iter().find_map(|file| {
             let path = install.root.join(file);
@@ -256,10 +260,17 @@ pub fn find_in(installs: &[Install], files: &[&str]) -> Option<Found> {
                 let major = install.major;
                 [format!("{file}.{major}.1"), format!("{file}.{major}")]
             });
-            std::iter::once(path)
-                .chain(versioned.into_iter().flatten().map(|file| install.root.join(file)))
-                .find(|path| path.is_file())
-                .map(|path| Found { major: install.major, path })
+            std::iter::once(path).chain(versioned.into_iter().flatten().map(|file| install.root.join(file))).find_map(
+                |path| {
+                    if !path.is_file() {
+                        return None;
+                    }
+                    // A shared prefix can advertise several SDKs while this
+                    // artifact is a symlink into an older release.
+                    let major = major_of_file(&path).unwrap_or(install.major);
+                    (major >= minimum).then_some(Found { major, path })
+                },
+            )
         })
     })
 }
@@ -388,6 +399,63 @@ mod tests {
         assert_eq!(
             find_in(&found, &["lib/libLTO.so"]).map(|found| found.path),
             Some(lib.join("llvm-24").canonicalize().unwrap().join("lib/libLTO.so.24.1"))
+        );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod fallback_artifacts {
+    use super::{Found, Install, find_in, find_in_at_least};
+    use std::path::Path;
+    fn artifact(root: &Path, resource: Option<&str>, name: &str) {
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        if let Some(resource) = resource {
+            std::fs::create_dir_all(root.join("lib/clang").join(resource)).unwrap();
+        }
+        std::fs::write(root.join(name), []).unwrap();
+    }
+    #[test]
+    fn fallback_skips_an_older_artifact_below_a_shared_newer_prefix() {
+        for name in ["lib/LLVMgold.so", "lib/libLTO.so"] {
+            let t = tempfile::tempdir().unwrap();
+            let (old, shared, newer) = (t.path().join("old"), t.path().join("shared"), t.path().join("newer"));
+            artifact(&old, Some("19"), name);
+            artifact(&newer, Some("22"), name);
+            std::fs::create_dir_all(shared.join("lib/clang/22")).unwrap();
+            std::os::unix::fs::symlink(old.join(name), shared.join(name)).unwrap();
+            let first = Install { major: 22, root: shared.clone() };
+            assert_eq!(
+                find_in(std::slice::from_ref(&first), &[name]),
+                Some(Found { major: 19, path: shared.join(name) })
+            );
+            assert_eq!(find_in_at_least(std::slice::from_ref(&first), &[name], 22), None);
+            assert_eq!(
+                find_in_at_least(&[first, Install { major: 22, root: newer.clone() }], &[name], 22),
+                Some(Found { major: 22, path: newer.join(name) })
+            );
+        }
+    }
+    #[test]
+    fn fallback_uses_the_required_floor_instead_of_the_prefix_advertisement() {
+        let t = tempfile::tempdir().unwrap();
+        let old = t.path().join("old");
+        let shared = t.path().join("shared");
+        artifact(&old, Some("21"), "lib/libLTO.so");
+        std::fs::create_dir_all(shared.join("lib/clang/23")).unwrap();
+        std::os::unix::fs::symlink(old.join("lib/libLTO.so"), shared.join("lib/libLTO.so")).unwrap();
+        assert_eq!(
+            find_in_at_least(&[Install { major: 23, root: shared.clone() }], &["lib/libLTO.so"], 20),
+            Some(Found { major: 21, path: shared.join("lib/libLTO.so") })
+        );
+    }
+    #[test]
+    fn fallback_preserves_unknown_artifact_versions() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("unknown");
+        artifact(&root, None, "lib/libLTO.so");
+        assert_eq!(
+            find_in_at_least(&[Install { major: 22, root: root.clone() }], &["lib/libLTO.so"], 22),
+            Some(Found { major: 22, path: root.join("lib/libLTO.so") })
         );
     }
 }
