@@ -1240,6 +1240,44 @@ fn a_function_a_data_word_finds_by_its_distance_keeps_one_address() {
     }
 }
 
+/// A function that leaves a jump where it was keeps that address for every
+/// name it has, one an edit gives it too: a second name it gains is the
+/// jump's, not where the code went, or the two names of one function would
+/// compare unequal. (The relink fuzz found it once its programs had second
+/// names: the new name's address was where its section went.)
+#[test]
+fn a_name_an_edit_gives_a_function_that_jumps_has_the_functions_address() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = |twin: bool| {
+        let (declared, same) = if twin { ("int twin(int);\n", "twin == known") } else { ("", "held() == known") };
+        format!(
+            "#include <stdio.h>\nint known(int);\nint (*held(void))(int);\n{declared}\
+             int main(int argc, char **argv) {{ printf(\"%d %d\\n\", {same}, known(argc)); return 0; }}\n"
+        )
+    };
+    let lib = |twin: bool| {
+        let (more, alias) = if twin {
+            ("  x = x * 7 + 3;\n", "__typeof__(known) twin __attribute__((alias(\"known\")));\n")
+        } else {
+            ("", "")
+        };
+        format!(
+            "__attribute__((noinline)) int known(int x) {{\n{more}  return x + 50;\n}}\n{alias}\
+             int (*held(void))(int) {{ static int (*volatile const at)(int) = known; return at; }}\n"
+        )
+    };
+    let inputs = [t.obj("main.c", &main(false), FLAGS), t.obj("lib.c", &lib(false), FLAGS)];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    t.obj("main.c", &main(true), FLAGS);
+    t.obj("lib.c", &lib(true), FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert_eq!(stdout(&t.path("out"), &[]), "1 60\n", "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
 /// Of two archives that define a name, a link takes the member of the one
 /// first on its command line, and what says which members a full link
 /// would select takes it from there too: not from the one whose path sorts

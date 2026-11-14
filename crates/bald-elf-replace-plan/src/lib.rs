@@ -18,12 +18,10 @@ pub struct Pinned {
     pub size: u64,
     /// Its definition is weak: one of several a link chooses among.
     pub weak: bool,
-    /// Its definition's own visibility, where the records keep it: the
-    /// image may hold a hidden one as a plain local.
+    /// Its definition's own visibility, where the records keep it.
     pub visibility: Option<u8>,
-    /// Its address is other sections' too, which identical code folding
-    /// put there: the bytes stay, and a definition that is laid out again
-    /// goes elsewhere, with no jump from here.
+    /// Its address is other sections' too, as identical code folding left
+    /// it: a definition laid out again goes elsewhere, with no jump from here.
     pub shared: bool,
 }
 /// Where a changed object is in the image now.
@@ -974,14 +972,16 @@ fn lay_out(
         let Some(base) = address.get(section).copied().flatten() else {
             continue;
         };
-        // Pinned names keep their address and room; new names, and moved
-        // data's, follow their section.
+        // Pinned names keep their address; new and moved ones follow their section.
         let pin = pinned.get(&name);
         // What is left at a shared address is the other sections'.
         let goes = moved[section] || left.contains(&(section, value));
         if let Some(pin) = pin.filter(|_| goes) {
             plan.moved.push((name.clone(), pin.address, if pin.shared { 0 } else { pin.room }));
         }
+        // A new name of a function that left a jump is the jump's too: the
+        // function has one address, whichever name asks for it.
+        let pin = pin.or_else(|| pinned_in[section].iter().find(|(v, _)| *v == value).map(|(_, p)| p));
         // So does every name of a template laid out afresh.
         let afresh = plan.template.is_some() && object.elf.sections[section].flags & SHF_TLS != 0;
         let (address, room) = pin
