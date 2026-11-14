@@ -70,12 +70,27 @@ class Z2(unittest.TestCase):
         self.serial += 1
         out = self.root / f'out{self.serial}'
         linker = ([self.cross(arch, 'ld')] if mode == 'gnu' else
-                  [LLD, '-flavor', 'gnu'] if mode == 'lld' else [self.root / mode])
+                  [LLD, '-flavor', 'gnu'] if mode == 'lld' else
+                  [self.root / mode, '--personality=' + ('gnu' if mode == 'ld' else 'lld')])
         result = self.tool([*linker, '-m', TARGETS[arch][1], *args, '-o', out], ok)
         return out if ok else result
 
     def read(self, arch, out, *flags):
         return self.tool([self.cross(arch, 'readelf'), '-W', *flags, out]).stdout
+
+    def symbol_value(self, arch, out, name):
+        for line in self.read(arch, out, '-s').splitlines():
+            fields = line.split()
+            if len(fields) >= 8 and fields[-1] == name:
+                return int(fields[1], 16)
+        self.fail(f'{name} missing from {out}')
+
+    def field_word(self, arch, out, section):
+        dump = self.root / 'field-bytes'
+        self.tool([self.cross(arch, 'objcopy'), '--dump-section', section + '=' + str(dump), out])
+        data = dump.read_bytes()
+        self.assertEqual(len(data), 4 if arch == 'ppc32' else 8)
+        return int.from_bytes(data, 'big')
 
     def start(self, arch):
         return '.text\n.globl _start\n_start: ' + TARGETS[arch][2] + '\n'
@@ -170,12 +185,18 @@ class Z2(unittest.TestCase):
                             if not pic and mode in ('gnu', 'ld') and arch == 'sparc64':
                                 continue  # GNU canonical-address policy retained here.
                             self.assertEqual(result.returncode, 0, result.stderr)
-                            if mode == 'gnu' and not pic and (arch == 's390x' or arch == 'ppc32' and function):
-                                continue  # GNU chooses COPY/canonical PLT in non-PIE output.
                             out = self.root / f'out{self.serial}'
                             records = self.read(arch, out, '-r')
-                            self.assertIn(record, records)
-                            self.assertNotIn('COPY', records)
+                            if mode in ('gnu', 'ld') and not pic and (arch == 's390x' or arch == 'ppc32' and function):
+                                # Both native GNU and Bald GNU use a COPY for data
+                                # or a canonical callable PLT for a function.
+                                self.assertIn('JMP_SLOT' if function else 'COPY', records)
+                                self.assertNotIn(record, records)
+                                self.assertEqual(self.field_word(arch, out, '.rodata'),
+                                                 self.symbol_value(arch, out, 'v'))
+                            else:
+                                self.assertIn(record, records)
+                                self.assertNotIn('COPY', records)
 
     def test_s390x_nopie_pc64(self):
         arch = 's390x'
@@ -187,10 +208,22 @@ class Z2(unittest.TestCase):
                 if function is None:
                     dso = self.dso(arch, tls=True)  # use another name below instead
                     obj = self.obj(arch, self.start(arch) + '.data\nw: .quad missing-.+8\n.weak missing\n')
-                for mode in ('ld', 'ld.lld'):
+                for mode in ('gnu', 'ld', 'lld', 'ld.lld'):
                     out = self.link(arch, mode, '-no-pie', obj, dso)
-                    dump = self.read(arch, out, '-x', '.data')
-                    self.assertNotRegex(dump, r'0x[0-9a-f]+\s+00000000 00000000')
+                    records = self.read(arch, out, '-r')
+                    word = self.field_word(arch, out, '.data')
+                    if 'R_390_PC64' in records:
+                        # RELA's loader uses its explicit addend, not this field.
+                        self.assertRegex(records, r'R_390_PC64.*\bv \+ 8')
+                        self.assertEqual(word, 0)
+                    else:
+                        value = 0 if function is None else self.symbol_value(arch, out, 'v')
+                        place = self.symbol_value(arch, out, 'w')
+                        self.assertEqual(word, (value + 8 - place) & ((1 << 64) - 1))
+                        if function is not None:
+                            self.assertIn('JMP_SLOT' if function else 'COPY', records)
+                    if mode in ('gnu', 'ld') and function is False:
+                        self.assertIn('R_390_PC64', records)
 
     def test_s390x_protected_plt(self):
         obj = self.obj('s390x', '.text\n.globl _start\n_start: larl %r1,v@PLT\nbr %r14\n')
@@ -264,9 +297,16 @@ class Z2(unittest.TestCase):
                     caller = self.obj('sparc64', self.start('sparc64'))
                     self.link('sparc64', 'gnu', caller, out)
 
+    def sparc_runtime(self):
+        libc = SPARC_SYSROOT / 'lib/libc.so.6'
+        for relative in ('lib64/ld-linux.so.2', 'lib/ld-linux.so.2'):
+            loader = SPARC_SYSROOT / relative
+            if libc.is_file() and loader.is_file():
+                return libc, loader, '/' + relative
+        self.skipTest('SPARC glibc sysroot with its real dynamic loader unavailable')
+
     def test_sparc_ifunc_word_addend(self):
-        if not (SPARC_SYSROOT / 'lib/libc.so.6').exists():
-            self.skipTest('SPARC glibc sysroot unavailable')
+        libc, loader, interpreter = self.sparc_runtime()
         library = self.obj('sparc64', '.text\n.balign 4\n.globl v\n.type v,@gnu_indirect_function\n'
                            'v: rd %pc,%g5\nsethi %pc22(impl+4),%g1\nor %g1,%pc10(impl+8),%g1\n'
                            'retl\nadd %g5,%g1,%o0\nimpl:retl\nmov 42,%o0\n')
@@ -279,9 +319,9 @@ class Z2(unittest.TestCase):
         sysroot = SPARC_SYSROOT
         for mode in ('gnu', 'ld', 'ld.lld'):
             with self.subTest(mode=mode):
-                out = self.link('sparc64', mode, '-no-pie', '--dynamic-linker', '/lib64/ld-linux.so.2',
-                                '-rpath', self.root, obj, dso, sysroot / 'lib/libc.so.6',
-                                sysroot / 'lib/ld-linux.so.2')
+                out = self.link('sparc64', mode, '-no-pie', '--dynamic-linker', interpreter,
+                                '-rpath', self.root, obj, dso, libc,
+                                loader)
                 records = self.read('sparc64', out, '-r')
                 self.assertIn('R_SPARC_JMP_SLOT', records)
                 self.assertNotRegex(records, r'R_SPARC_64.*v \+ 8')
@@ -291,8 +331,7 @@ class Z2(unittest.TestCase):
                     self.assertEqual(result.returncode, 42, result.stderr)
 
     def test_sparc_instruction_fields_keep_opcodes_when_loader_bound(self):
-        if not (SPARC_SYSROOT / 'lib/libc.so.6').exists():
-            self.skipTest('SPARC glibc sysroot unavailable')
+        libc, loader, interpreter = self.sparc_runtime()
         library = self.obj('sparc64', '.register %g7,__thread_self\n.text\n.globl f\n.type f,@function\n'
                            'f:sethi %hi(value),%o0\nretl\nor %o0,%lo(value),%o0\n.globl value\nvalue=0x1234\n')
         caller = self.obj('sparc64', '.register %g7,__thread_self\n.text\n.globl _start\n'
@@ -306,8 +345,8 @@ class Z2(unittest.TestCase):
                                           '-soname', dso.name, library), dso)
                 self.assertIn('R_SPARC_HI22', self.read('sparc64', dso, '-r'))
                 out = self.link('sparc64', 'gnu', '-no-pie', '--export-dynamic',
-                                '--dynamic-linker', '/lib64/ld-linux.so.2', '-rpath', self.root,
-                                caller, dso, sysroot / 'lib/libc.so.6', sysroot / 'lib/ld-linux.so.2')
+                                '--dynamic-linker', interpreter, '-rpath', self.root,
+                                caller, dso, libc, loader)
                 qemu = shutil.which('qemu-sparc64-static') or shutil.which('qemu-sparc64')
                 if qemu:
                     result = self.tool([qemu, '-L', sysroot, out], ok=False)
