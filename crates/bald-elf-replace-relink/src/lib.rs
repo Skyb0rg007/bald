@@ -281,7 +281,7 @@ fn place(
         cache.name_hash_keys().ok_or("no cache name keys")?,
         context,
     )
-    .of_image(image);
+    .of_image(image, &attempt.eager);
     let tables = std::cell::OnceCell::new();
     bald_elf_replace_demand::preflight(
         state.as_ref(),

@@ -41,6 +41,8 @@ pub struct Shelf<'l, 'c, 'link> {
     pub state: Option<&'l State>,
     pub keys: &'l bald_input_name::NameHashKeys,
     context: &'c InputContext<'link>,
+    /// Where the command line has each input it names (what it does not, after).
+    order: FxHashMap<String, usize>,
     maps: OnceCell<Vec<Mapped<'link>>>,
     /// The inputs the cache keeps no names of.
     pub others: Others<'l, 'c, 'link>,
@@ -163,18 +165,19 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         context: &'c InputContext<'link>,
     ) -> Self {
         let others = Others::new(loaded, changes, context);
-        Self { loaded, changes, state, keys, context, maps: OnceCell::new(), others, copies: Default::default() }
+        let (maps, order) = (OnceCell::new(), FxHashMap::default());
+        Self { loaded, changes, state, keys, context, order, maps, others, copies: Default::default() }
     }
-    /// The shelf of a link whose output is `image`.
-    pub fn of_image(mut self, image: &[u8]) -> Self {
+    /// The shelf of a link whose output is `image`, its inputs in the
+    /// command line's `order`: a link takes a name from the first archive.
+    pub fn of_image(mut self, image: &[u8], order: &FxHashMap<String, usize>) -> Self {
         self.others.machine = image.get(18..20).map(|field| u16::from_le_bytes([field[0], field[1]]));
+        self.order = order.clone();
         self
     }
-    /// Whether an input of the cached link may use one of `names`: name it,
-    /// other than to define it in a section of its own (bit 20 of a
-    /// record). It goes by the hashes the cache keeps of every global name:
-    /// a yes can be a collision, a no is certain. It does not know the
-    /// objects patches have placed since.
+    /// Whether an input of the cached link may name one of `names`, other
+    /// than to define it in a section (bit 20 of a record), by the cache's
+    /// hashes: a yes can be a collision. Objects patches placed are unknown.
     pub fn may_use(&self, names: &FxHashSet<Vec<u8>>) -> bool {
         let wanted: FxHashSet<(u32, u64, u64)> = (names.iter())
             .map(|n| (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n)))
@@ -404,6 +407,8 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 Err(member) => incomplete = incomplete.or_else(|| Some(self.key(&member))),
             }
         }
+        let place = |t: &Table<'_>| self.order.get(&bald_elf_replace_old::stable(&t.member.path)).copied();
+        tables.sort_by_key(|table| place(table).unwrap_or(usize::MAX));
         Tables { tables, incomplete, lookup: OnceCell::new() }
     }
     /// What the objects other than `skip` (by their bytes' address) say

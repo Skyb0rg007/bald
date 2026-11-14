@@ -6,10 +6,9 @@ use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use rustc_hash::FxHashSet;
 
 /// The indices into `tables` of the archive members a full link would
-/// select now: those defining a name the objects (unchanged ones, and the
-/// changed objects as they are now) leave undefined, and what those
-/// members leave undefined in turn. A shared library's definitions count;
-/// its references select nothing.
+/// select now: those defining a name the objects (as they are now) leave
+/// undefined, and what those leave undefined in turn. A shared library's
+/// definitions count; its references select nothing.
 pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>], provider_only: bool) -> Result<FxHashSet<usize>, String> {
     let lookup = tables.lookup();
     if !lookup.unreadable.is_empty() {

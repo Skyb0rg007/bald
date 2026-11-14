@@ -12,11 +12,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub type Kept<'a> = dyn Fn(&str, usize) -> bool + 'a;
 
 impl<'t> Tables<'t> {
-    /// Refine the rare added-definition proof by the unchanged input's live
-    /// sections. Undefined symbols in discarded functions never bound zero.
-    /// An object a patch replaced does not record its sections: its names
-    /// count as used. Not if `strict`, which also takes a reference to a
-    /// name the object defines itself, from another section than its own.
+    /// Refine the added-definition proof by the unchanged input's live
+    /// sections: a discarded function's undefined symbols never bound. A
+    /// replaced object records no sections, so its names count as used;
+    /// `strict` instead takes a section's reference to the object's own name.
     pub fn live_references(
         &self,
         names: &FxHashSet<Vec<u8>>,
@@ -103,12 +102,10 @@ impl<'t> Tables<'t> {
 }
 
 impl Shelf<'_, '_, '_> {
-    /// Those of `names` that a section the image keeps of an unchanged
-    /// object refers to (from another section, where the object defines the
-    /// name), the objects `skip` identifies and those with `keys` aside:
-    /// the objects that name one not found yet are read a few at a time,
-    /// and an object a patch replaced answers by its record. `None` where
-    /// an input is unreadable.
+    /// Those of `names` that a kept section of an unchanged object refers
+    /// to (from another section, where the object defines the name), but
+    /// for the objects of `skip` and `keys`: read a few objects at a time,
+    /// a replaced one answering by its record. `None` if one is unreadable.
     pub fn live_users(
         &self,
         names: &FxHashSet<Vec<u8>>,

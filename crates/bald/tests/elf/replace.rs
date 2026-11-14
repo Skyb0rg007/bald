@@ -1080,6 +1080,92 @@ fn a_full_link_writes_over_the_kept_copy_of_a_deleted_output() {
     assert_eq!(stdout(&image, &[]), expected);
 }
 
+/// Of two archives that define a name, a link takes the member of the one
+/// first on its command line, and what says which members a full link
+/// would select takes it from there too: not from the one whose path sorts
+/// first, nor from the unchanged one. (DuckDB keeps its bundled libraries
+/// both in its main archive and beside it, and no edit of it was patched.)
+#[test]
+fn a_name_two_archives_define_is_the_first_archives_on_the_command_line() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = |gone: bool| {
+        let (declared, called) = if gone { ("int gone_name(int);\n", " + gone_name(argc)") } else { ("", "") };
+        format!(
+            "#include <stdio.h>\nint shared_helper(int);\n{declared}\
+             int main(int argc, char **argv) {{ printf(\"%d\\n\", shared_helper(argc){called}); return 0; }}\n"
+        )
+    };
+    let archive = |t: &mut TestDir, name: &str, source: &str| {
+        let member = t.obj(&format!("{name}.c"), source, FLAGS);
+        let archive = t.path(&format!("lib{name}.a"));
+        output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(member), "pack");
+        archive
+    };
+    // The first on the line sorts last by its path.
+    let first = archive(
+        &mut t,
+        "zfirst",
+        "int shared_helper(int x) { return x + 1; }\nint gone_name(int x) { return x * 2; }\n",
+    );
+    let second = archive(&mut t, "afterwards", "int shared_helper(int x) { return x + 100; }\n");
+    let inputs = [t.obj("main.c", &main(true), FLAGS), first, second];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    // The edit stops asking for one of the member's names: it is still
+    // selected for the other, in the archive it was selected from.
+    t.obj("main.c", &main(false), FLAGS);
+    let (_, log) = link(&t, &inputs, false);
+    assert_runs_like_fresh(&t, &inputs, &log, "replace");
+}
+
+/// GNU ld takes a name from the first archive after the object that asks
+/// for it; LLD, from the first archive on the line. An object between two
+/// archives that both define its names gets the later one's member from
+/// the one and the earlier one's from the other, and an edit to it is
+/// patched, or linked in full, to what a full link of each makes.
+#[test]
+fn each_dialects_choice_between_two_archives_survives_an_edit() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for (dialect, verdict) in [("lld", "replace"), ("gnu", "full")] {
+        let mut t = TestDir::new();
+        let main = t.obj(
+            "main.c",
+            "#include <stdio.h>\nint user(int);\nint main(int argc, char **argv) { printf(\"%d\\n\", user(argc)); return 0; }\n",
+            FLAGS,
+        );
+        let archive = |t: &mut TestDir, name: &str, add: i32| {
+            let source = format!("int both(int x) {{ return x + {add}; }}\nint gone(int x) {{ return x * {add}; }}\n");
+            let member = t.obj(&format!("{name}.c"), &source, FLAGS);
+            let archive = t.path(&format!("lib{name}.a"));
+            output_ok(Command::new("ar").arg("rcs").arg(&archive).arg(member), "pack");
+            archive
+        };
+        let (early, late) = (archive(&mut t, "early", 1), archive(&mut t, "late", 1000));
+        let user = |gone: bool| {
+            let called = if gone { " + gone(x)" } else { "" };
+            format!("int both(int);\nint gone(int);\nint user(int x) {{ return both(x){called}; }}\n")
+        };
+        let inputs = [main, early, t.obj("user.c", &user(true), FLAGS), late];
+        let link = |t: &TestDir, cold: bool| {
+            let image = t.path(if cold { "fresh" } else { "out" });
+            let mut command = driver(t, "cc");
+            command.args(LINK).arg("-o").arg(&image).args(&inputs);
+            command.env("BALD_PERSONALITY", dialect).env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
+            let out = command.output().unwrap();
+            assert_success(&out);
+            (stdout(&image, &[]), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        assert_eq!(route(&link(&t, false).1), "full");
+        t.obj("user.c", &user(false), FLAGS);
+        let (patched, log) = link(&t, false);
+        assert_eq!((route(&log), patched), (verdict, link(&t, true).0), "{dialect}: {log}");
+    }
+}
+
 /// `--shuffle-sections` orders a table's members by the seed, the table's
 /// name and how many they are: an edit that gives another object a section
 /// an earlier input did not have, so that the link meets its output
