@@ -5214,6 +5214,17 @@ counter:
         env.pop('BALD_LTO_ADAPTER',None)
         command=[executable,*shlex.split(os.environ.get('BALD_WASM_ARGS','')),
                  '--no-entry','--export=result','--lto-CGO2',obj,'-o',out]
+        # Helpers beside libLTO take priority over executable/PATH discovery.
+        # Give this installation fixture its own copy of the selected runtime.
+        probe=run(*command,'--verbose','--lto-adapter='+str(worker),env=env,ok=False)
+        self.assertEqual(probe.returncode,0,probe.stderr)
+        self.assertEqual(self.execute(out,'e.result()'),42)
+        runtime_line=next(line for line in probe.stderr.splitlines() if 'using libLTO ' in line)
+        runtime=Path(runtime_line.split('using libLTO ',1)[1])
+        runtime_dir=self.dir/'runtime';runtime_dir.mkdir()
+        library=runtime_dir/runtime.name
+        shutil.copy2(runtime,library)
+        command.append('--lto-library='+str(library))
         result=run(*command,env=env,ok=False)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(self.execute(out,'e.result()'),42)
