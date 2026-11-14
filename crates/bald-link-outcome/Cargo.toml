@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-replace-spaced = { path = "../bald-elf-replace-spaced" }
 bald-output-retain = { path = "../bald-output-retain" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

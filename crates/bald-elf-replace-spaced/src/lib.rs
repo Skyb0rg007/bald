@@ -6,9 +6,13 @@
 //! link, where a link without `--incremental` takes 270. After three
 //! refusals in a row that each took long enough to matter, the next four
 //! links are not tried; refused again, the next eight, then sixteen. A
-//! patch that is made starts the count again.
+//! patch that is made starts the count again, unless it took longer than
+//! the link in full last did: it is counted with the refusals, for the
+//! link it kept waiting would have been sooner (a 12 MiB edit of DuckDB
+//! took a patch 630 ms and takes a link 260).
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// A refusal sooner than this costs a link too little to count.
 const COSTLY: Duration = Duration::from_millis(50);
@@ -19,21 +23,23 @@ pub struct Record {
     path: Option<PathBuf>,
     refused: u32,
     skip: u32,
+    /// What the last link in full took, in milliseconds; 0 if none is known.
+    full: u32,
 }
 
 impl Record {
     pub fn of(cache: Option<&Path>) -> Self {
         let path = cache.map(|cache| bald_input_cache_io::side_file(cache, ".elf-refused"));
-        let bytes = path.as_deref().and_then(|path| std::fs::read(path).ok()).filter(|bytes| bytes.len() == 8);
+        let bytes = path.as_deref().and_then(|path| std::fs::read(path).ok()).filter(|bytes| bytes.len() == 12);
         let word = |at: usize| {
             bytes.as_deref().and_then(|bytes| bytes.get(at..at + 4)?.try_into().ok()).map(u32::from_le_bytes)
         };
-        Self { path, refused: word(0).unwrap_or(0), skip: word(4).unwrap_or(0) }
+        Self { path, refused: word(0).unwrap_or(0), skip: word(4).unwrap_or(0), full: word(8).unwrap_or(0) }
     }
 
     fn write(&self) {
         if let Some(path) = &self.path {
-            let bytes = [self.refused.to_le_bytes(), self.skip.to_le_bytes()].concat();
+            let bytes = [self.refused.to_le_bytes(), self.skip.to_le_bytes(), self.full.to_le_bytes()].concat();
             let _ = std::fs::write(path, bytes);
         }
     }
@@ -48,6 +54,9 @@ impl Record {
 
     /// An attempt was refused after `took`.
     pub fn refused(mut self, took: Duration) {
+        if let Some(link) = link().as_mut() {
+            link.1 = took;
+        }
         if took >= COSTLY {
             self.refused = self.refused.saturating_add(1);
             self.skip = match self.refused {
@@ -60,11 +69,46 @@ impl Record {
         }
     }
 
-    /// A patch was made.
-    pub fn placed(self) {
-        if let Some(path) = self.path.filter(|_| self.refused != 0) {
-            let _ = std::fs::remove_file(path);
+    /// A patch was made, in `took`.
+    pub fn placed(mut self, took: Duration) {
+        if let Some(link) = link().as_mut() {
+            link.2 = true;
         }
+        if self.full != 0 && took.as_millis() > u128::from(self.full) {
+            return self.refused(took);
+        }
+        if self.refused != 0 {
+            (self.refused, self.skip) = (0, 0);
+            self.write();
+        }
+    }
+
+    /// A link in full was made, in `took`.
+    pub fn linked(mut self, took: Duration) {
+        self.full = u32::try_from(took.as_millis()).unwrap_or(u32::MAX).max(1);
+        self.write();
+    }
+}
+
+/// When this process's link began to look for a patch, what the attempt
+/// took before it was refused, and whether a patch was made instead.
+static LINK: Mutex<Option<(Instant, Duration, bool)>> = Mutex::new(None);
+
+fn link() -> std::sync::MutexGuard<'static, Option<(Instant, Duration, bool)>> {
+    LINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A link that may be patched begins: it is measured from here.
+pub fn begin() -> Instant {
+    link().get_or_insert_with(|| (Instant::now(), Duration::ZERO, false)).0
+}
+
+/// The link is done. If it ran in full, what that took, less the attempt
+/// at a patch before it, is noted beside `cache` for the next patch to be
+/// measured against.
+pub fn linked(cache: Option<&Path>) {
+    if let Some((began, attempt, false)) = link().take() {
+        Record::of(cache).linked(began.elapsed().saturating_sub(attempt));
     }
 }
 
@@ -94,8 +138,20 @@ mod tests {
             assert_eq!((0..20).filter(|_| of().skips().is_some()).count(), skipped);
         }
         // A patch starts over.
-        of().placed();
+        of().placed(COSTLY);
         of().refused(COSTLY);
         assert!(of().skips().is_none());
+        // One slower than the link in full is no better than a refusal.
+        of().linked(COSTLY * 2);
+        of().placed(COSTLY * 3);
+        of().placed(COSTLY * 3);
+        assert_eq!(of().skips(), Some((3, 3)));
+        of().placed(COSTLY);
+        assert!(of().skips().is_none());
+        // A link in full is measured from where it began to look for a patch.
+        super::begin();
+        of().refused(COSTLY);
+        super::linked(Some(&cache));
+        assert!(of().full >= 1);
     }
 }

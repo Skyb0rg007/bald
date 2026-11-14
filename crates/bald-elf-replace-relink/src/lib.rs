@@ -97,6 +97,7 @@ pub fn prepare(
     let FastVerdict::Full(miss) = verdict else {
         return Err(None);
     };
+    let began = bald_elf_replace_spaced::begin();
     // A unit swapped for another leaves the list as long: no rename then.
     let churned = matches!(miss, FastRelinkMiss::CommandChanged | FastRelinkMiss::ManifestRejected);
     if !churned
@@ -114,7 +115,6 @@ pub fn prepare(
     if let Some(why) = bald_elf_replace_admit::refusal(args) {
         return Err(Some(why.into()));
     }
-    let began = std::time::Instant::now();
     let mut spaced = bald_elf_replace_spaced::Record::of(context.cache_read().cache_path());
     if let Some((refused, left)) = spaced.skips() {
         return Err(Some(format!("its last {refused} attempts were refused: {left} more links before the next")));
@@ -223,7 +223,7 @@ pub fn run(
     let spaced = bald_elf_replace_spaced::Record::of(cache.read().cache_path());
     let placed = place(attempt, context, cache, output, transaction, timer);
     match &placed {
-        Ok(()) => spaced.placed(),
+        Ok(()) => spaced.placed(attempt.began.elapsed()),
         Err(_) => spaced.refused(attempt.began.elapsed()),
     }
     placed

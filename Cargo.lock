@@ -7846,6 +7846,7 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-args-types",
  "bald-driver-reports",
+ "bald-elf-replace-spaced",
  "bald-error",
  "bald-input-cache-state",
  "bald-input-cache-store",
