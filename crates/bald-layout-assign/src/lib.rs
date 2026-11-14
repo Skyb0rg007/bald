@@ -644,9 +644,7 @@ pub fn assign_addresses<'link>(
         folded,
         lazy_locals: options.lazy_local_values,
     };
-    let localize_hidden = options.sections.shared
-        || options.sections.pie
-        || options.localize_hidden && layout.synthetic.dyn_info.is_some();
+    let localize_hidden = options.sections.shared || options.localize_hidden && layout.synthetic.dyn_info.is_some();
     // GNU exports synthesized bounds even with hidden/internal visibility.
     // Script-localized records still stay local; ordinary definitions do too.
     let gnu_bounds: FxHashSet<&[u8]> = resolution
@@ -669,9 +667,10 @@ pub fn assign_addresses<'link>(
                 return (Vec::new(), Vec::new(), 0);
             }
             macro_rules! compact_records {
-                ($lld:literal) => {{
+                ($lld:literal, $preserve_bounds:literal) => {{
                     let local_record = |symbol: &Sym, name: &[u8]| {
-                        symtab_local(symbol, name, $lld, localize_hidden) && ($lld || !preserve_bound(symbol, name))
+                        symtab_local(symbol, name, $lld, localize_hidden)
+                            && ($lld || !$preserve_bounds || !preserve_bound(symbol, name))
                     };
                     let visibility = |symbol, local| symtab_visibility(symbol, $lld, local);
                     match &global_records {
@@ -706,7 +705,15 @@ pub fn assign_addresses<'link>(
                     }
                 }};
             }
-            if options.sections.lld { compact_records!(true) } else { compact_records!(false) }
+            // Keep the ordinary empty-bound record loops free of the bound-set
+            // capture; only links with real synthesized bounds need that policy.
+            if options.sections.lld {
+                compact_records!(true, false)
+            } else if gnu_bounds.is_empty() {
+                compact_records!(false, false)
+            } else {
+                compact_records!(false, true)
+            }
         },
         || build_file_symbols(&file_symbol_context),
     );
