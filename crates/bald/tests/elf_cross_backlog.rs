@@ -196,9 +196,11 @@ fn aarch64_ie_relaxes_only_a_local_standard_pair() {
     assert_eq!(t.word(&exe, "_start", 4), 0xf2800200); // TCB is 16 bytes.
     let retained = t.ok_lld("retained", &["--emit-relocs"], &[&obj]);
     let relocs = readelf_stdout(&["-Wr"], &retained);
-    assert!(relocs.contains("R_AARCH64_TLSLE_MOVW_TPREL_G1"), "{relocs}");
-    assert!(relocs.contains("R_AARCH64_TLSLE_MOVW_TPREL_G0_NC"), "{relocs}");
-    assert!(!relocs.contains("R_AARCH64_TLSIE_"), "{relocs}");
+    // GNU ld and LLD retain the original relocation records after relaxation.
+    assert!(relocs.contains("R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21"), "{relocs}");
+    assert!(relocs.contains("R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC"), "{relocs}");
+    assert_eq!(t.word(&retained, "_start", 0), t.word(&exe, "_start", 0));
+    assert_eq!(t.word(&retained, "_start", 4), t.word(&exe, "_start", 4));
     let plain = t.ok_lld("plain", &["--no-relax"], &[&obj]);
     assert_eq!(t.word(&plain, "_start", 4), t.word(&exe, "_start", 4));
     let shared = t.ok_lld("shared", &["-shared"], &[&obj]);

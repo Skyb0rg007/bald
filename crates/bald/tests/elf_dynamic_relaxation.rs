@@ -89,6 +89,29 @@ fn relative_records(image: &Path) -> Vec<(u64, u64)> {
         .collect()
 }
 
+fn assert_call_bytes(image: &Path, count: usize, relaxed: bool) {
+    let start = sym_addr(image, "_start");
+    let callee = sym_addr(image, "callee");
+    for index in 0..count {
+        let address = start + index as u64 * if relaxed { 4 } else { 8 };
+        let instruction = u32::from_le_bytes(read_at_va(image, address, 4).try_into().unwrap());
+        let displacement = if relaxed {
+            assert_eq!(instruction & 0x7f, 0x6f); // JAL, not a surviving AUIPC.
+            let immediate = (instruction >> 31) << 20
+                | (instruction >> 12 & 0xff) << 12
+                | (instruction >> 20 & 1) << 11
+                | (instruction >> 21 & 0x3ff) << 1;
+            ((immediate << 11) as i32 >> 11) as i64
+        } else {
+            assert_eq!(instruction & 0x7f, 0x17);
+            let jump = u32::from_le_bytes(read_at_va(image, address + 4, 4).try_into().unwrap());
+            assert_eq!(jump & 0x7f, 0x67);
+            (instruction & 0xffff_f000) as i32 as i64 + (jump as i32 >> 20) as i64
+        };
+        assert_eq!(address.wrapping_add_signed(displacement) & !1, callee);
+    }
+}
+
 fn link_riscv(t: &TestDir, source: &str, check: impl Fn(&Path, bool, bool)) {
     if !available("clang") {
         eprintln!("skipping: clang RISC-V assembler required");
@@ -111,30 +134,40 @@ fn link_riscv(t: &TestDir, source: &str, check: impl Fn(&Path, bool, bool)) {
             .arg(&library),
         "link RELR ABI provider",
     );
-    // LLD also leaves these dynamic relocation coordinates unrelaxed.
-    // The oracle is the final address of the pointer and its target.
+    // Reference linkers can leave dynamic coordinates unrelaxed, so use the
+    // final pointer and target symbols as the coordinate oracle. Exercise both
+    // personalities: GNU RISC-V ignores RELR while LLD can encode even sites.
     let linker = bald_executable();
-    for mode in ["-pie", "-shared"] {
-        for packed in [false, true] {
-            for relaxed in [false, true] {
-                for threads in ["--threads=1", "--threads=4"] {
-                    let image = t.path("image");
-                    let mut command = Command::new(&linker);
-                    command.env("BALD_CACHE", "off").args([mode, "-Bsymbolic", "-z", "notext"]);
-                    if linker == bald_executable() {
-                        command.args(["--no-fork", threads]);
-                    }
-                    if packed {
-                        command.args(["-z", "pack-relative-relocs"]);
-                        if mode == "-shared" {
-                            command.arg(&library);
+    for lld in [false, true] {
+        for mode in ["-pie", "-shared"] {
+            for packed in [false, true] {
+                for relaxed in [false, true] {
+                    for threads in ["--threads=1", "--threads=4"] {
+                        let image = t.path("image");
+                        let mut command = Command::new(&linker);
+                        command.env("BALD_CACHE", "off").args([mode, "-Bsymbolic", "-z", "notext"]).arg(if lld {
+                            "--personality=lld"
+                        } else {
+                            "--personality=gnu"
+                        });
+                        if linker == bald_executable() {
+                            command.args(["--no-fork", threads]);
                         }
+                        if packed {
+                            command.args(["-z", "pack-relative-relocs"]);
+                            if mode == "-shared" {
+                                command.arg(&library);
+                            }
+                        }
+                        if !relaxed {
+                            command.arg("--no-relax");
+                        }
+                        output_ok(command.arg(&object).arg("-o").arg(&image), "link relaxed dynamic relocations");
+                        if !packed || !lld {
+                            assert!(relr_places(&image).is_empty());
+                        }
+                        check(&image, packed && lld, relaxed);
                     }
-                    if !relaxed {
-                        command.arg("--no-relax");
-                    }
-                    output_ok(command.arg(&object).arg("-o").arg(&image), "link relaxed dynamic relocations");
-                    check(&image, packed, relaxed);
                 }
             }
         }
@@ -193,6 +226,7 @@ fn relative_addends_follow_targets_in_relaxed_sections() {
          .data\n.balign 8\n.globl pointer\npointer: .quad .text+8\n\
          .section .note.GNU-stack,\"\",@progbits\n",
         |image, packed, relaxed| {
+            assert_call_bytes(image, 1, relaxed);
             let pointer = sym_addr(image, "pointer");
             let target = sym_addr(image, "target");
             assert_eq!(target - sym_addr(image, "_start"), if relaxed { 4 } else { 8 });
@@ -209,7 +243,7 @@ fn relative_addends_follow_targets_in_relaxed_sections() {
 #[test]
 fn dynamic_relocation_sites_follow_deleted_instructions_and_recheck_relr_alignment() {
     let t = TestDir::new();
-    for (calls, padding) in [(1, 0), (2, 0), (1, 4)] {
+    for (calls, padding) in [(1, 0), (2, 0), (1, 4), (1, 1)] {
         for stable_target in ["target", "0"] {
             link_riscv(
                 &t,
@@ -224,25 +258,26 @@ fn dynamic_relocation_sites_follow_deleted_instructions_and_recheck_relr_alignme
                     "call callee\n".repeat(calls),
                 ),
                 |image, packed, relaxed| {
-                    // If the initial layout has no packable site, rebinning
-                    // can retain its ordinary table even when a site aligns.
-                    let packed = packed && (padding == 0 || stable_target == "target");
+                    assert_call_bytes(image, calls, relaxed);
                     let pointer = sym_addr(image, "pointer");
                     let stable = sym_addr(image, "stable");
                     let target = sym_addr(image, "target");
+                    if stable_target == "0" {
+                        assert_eq!(u64::from_le_bytes(read_at_va(image, stable, 8).try_into().unwrap()), 0);
+                    }
                     assert_eq!(target - sym_addr(image, "_start"), (calls * if relaxed { 4 } else { 8 }) as u64);
                     let mut records = relative_records(image);
                     records.sort_unstable();
                     if packed {
                         let mut expected = if stable_target == "target" { vec![stable] } else { vec![] };
-                        if pointer.is_multiple_of(8) {
+                        if pointer.is_multiple_of(2) {
                             expected.push(pointer);
                         }
                         expected.sort_unstable();
                         let mut places = relr_places(image);
                         places.sort_unstable();
                         assert_eq!(places, expected);
-                        assert_eq!(records, if pointer.is_multiple_of(8) { vec![] } else { vec![(pointer, target)] });
+                        assert_eq!(records, if pointer.is_multiple_of(2) { vec![] } else { vec![(pointer, target)] });
                         for place in places {
                             assert_eq!(u64::from_le_bytes(read_at_va(image, place, 8).try_into().unwrap()), target);
                         }
