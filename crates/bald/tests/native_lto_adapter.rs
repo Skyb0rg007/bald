@@ -35,28 +35,30 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         }
         let installed_worker = modern_bin.join(worker_name);
         std::fs::copy(&worker, &installed_worker).unwrap();
-        // A co-located SDK (the Windows one) keeps a helper beside libLTO,
-        // where discovery would find it. Give the bare linker a mirror of
-        // libLTO's libraries without one.
+        // Isolate both linkers from SDK helpers, which discovery prefers to
+        // the executable-local fixture. Keep the SDK libraries and PATH
+        // available without any helper from its lib or bin directory.
         let library_dir = library.parent().unwrap();
         let is_helper = |name: &std::ffi::OsStr| name.to_string_lossy().contains("bald-lto");
-        let (bare_library, bare_path) =
-            if std::fs::read_dir(library_dir).unwrap().flatten().any(|entry| is_helper(&entry.file_name())) {
-                let mirror = path("bare-lto");
-                std::fs::create_dir(&mirror).unwrap();
-                for entry in std::fs::read_dir(library_dir).unwrap().flatten() {
-                    let name = entry.file_name();
-                    if entry.path().extension() == library.extension() && !is_helper(&name) {
-                        let target = mirror.join(&name);
-                        if std::fs::hard_link(entry.path(), &target).is_err() {
-                            std::fs::copy(entry.path(), &target).unwrap();
-                        }
+        let (bare_library, bare_path) = if [library_dir, bin.as_path()]
+            .iter()
+            .any(|dir| std::fs::read_dir(dir).unwrap().flatten().any(|entry| is_helper(&entry.file_name())))
+        {
+            let mirror = path("bare-lto");
+            std::fs::create_dir(&mirror).unwrap();
+            for entry in std::fs::read_dir(library_dir).unwrap().flatten() {
+                let name = entry.file_name();
+                if entry.path().extension() == library.extension() && !is_helper(&name) {
+                    let target = mirror.join(&name);
+                    if std::fs::hard_link(entry.path(), &target).is_err() {
+                        std::fs::copy(entry.path(), &target).unwrap();
                     }
                 }
-                (mirror.join(library.file_name().unwrap()), mirror)
-            } else {
-                (library.clone(), bin.clone())
-            };
+            }
+            (mirror.join(library.file_name().unwrap()), mirror)
+        } else {
+            (library.clone(), bin.clone())
+        };
         let compile = |name: &str, source: &str, mode: &str| {
             let src = path(&format!("{name}.c"));
             let obj = path(&format!("{name}.o"));
@@ -85,16 +87,17 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         let command = |inputs: &[&Path], output: &Path, modern: bool| {
             let mut c = Command::new(if modern { &modern_bin } else { &bare_bin }.join(executable_name));
             c.env_remove("BALD_LTO_ADAPTER");
-            c.env("PATH", if modern { &bin } else { &bare_path });
+            c.env("PATH", &bare_path);
             c.env("BALD_CACHE", path("link-cache"));
             c.args(["--no-fork", "--stats", "-o"]).arg(output);
             if macho {
                 c.args(["-arch", "arm64", "-platform_version", "macos", "13", "13"]);
-                c.arg("-lto_library");
             } else {
-                c.args(["/entry:main", "/nodefaultlib", "/subsystem:console", "/incremental", "--lto-library"]);
+                c.args(["/entry:main", "/nodefaultlib", "/subsystem:console", "/incremental"]);
             }
-            c.arg(if modern { &library } else { &bare_library }).args(inputs);
+            // Mach-O's compatibility -lto_library spelling is ignored.
+            // The explicit override must select this isolated SDK mirror.
+            c.arg("--lto-library").arg(&bare_library).args(inputs);
             if macho {
                 match &sdk {
                     Some(sdk) => c.args(["-syslibroot", sdk, "-lSystem"]),
@@ -272,11 +275,17 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             // and --verbose says why. The worker is a cache dependency, not
             // just a command-line path, so the link is not reused.
             std::fs::write(&installed_worker, b"invalid shared library").unwrap();
+            // Same argv as the valid warm/null link above: the helper change
+            // must invalidate reuse. --verbose intentionally disables null
+            // links, so check its diagnostic in a separate invocation.
+            let invalidated = link(&inputs, &modern, true);
+            assert!(!String::from_utf8_lossy(&invalidated.stderr).contains("null-link"), "{invalidated:?}");
+            execute(&modern, 42);
+            assert_eq!(calls(&disassemble(&modern)), calls(&new));
             let skipped = command(&inputs, &modern, true).arg("--verbose").output().unwrap();
             let stderr = String::from_utf8_lossy(&skipped.stderr);
             assert!(
                 skipped.status.success()
-                    && !stderr.contains("null-link")
                     && stderr.contains(&format!("skipping LTO helper {}: ", installed_worker.display())),
                 "{target}: {skipped:?}"
             );
