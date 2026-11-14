@@ -112,7 +112,9 @@ pub struct Areas {
 }
 pub struct Options<'a> {
     pub name_keys: &'a bald_input_name::NameHashKeys,
-    pub hidden_call_targets: &'a [(u32, u64, u64)],
+    pub hidden_call_targets: &'a bald_elf_replace_state::calls::Proof,
+    pub fixed_local: &'a FxHashSet<Vec<u8>>,
+    pub call_all_fixed: bool,
     pub gc: bool,
     pub pie: bool,
     pub relax: bool,
@@ -166,6 +168,8 @@ pub enum Slot {
 }
 pub struct Plan {
     pub gnu_calls: Vec<Vec<(u32, u64, u64)>>,
+    pub gnu_call_deltas: Vec<(u32, i32)>,
+    pub gnu_calls_changed: bool,
     /// A pinned name changed objects: later edits must prove storage ownership.
     pub shared_ownership: bool,
     pub objects: Vec<Laid>,
@@ -380,6 +384,8 @@ pub fn plan(
     let mut plan = Plan {
         shared_ownership: false,
         gnu_calls: Vec::new(),
+        gnu_call_deltas: Vec::new(),
+        gnu_calls_changed: false,
         objects: Vec::new(),
         thunks: Vec::new(),
         stubs: Vec::new(),

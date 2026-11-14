@@ -941,6 +941,36 @@ fn dynamic_shape(file: &Path) -> Vec<String> {
     shape
 }
 
+/// GNU AArch64 keeps lazy descriptor resolver tags which mold omits.
+/// Validate their actual targets before allowing that policy difference.
+fn assert_aarch64_tlsdesc_tags(file: &Path, expected: bool) {
+    let elf = Elf::read(file);
+    let dynamic = elf.section(".dynamic").expect("AArch64 .dynamic");
+    let mut tags = Vec::new();
+    for at in (dynamic.4..dynamic.4 + dynamic.5).step_by(16) {
+        let tag = elf.uint(at as usize, 8);
+        if matches!(tag, 0x6fff_fef6 | 0x6fff_fef7) {
+            tags.push((tag, elf.uint(at as usize + 8, 8)));
+        }
+    }
+    if !expected {
+        assert!(tags.is_empty(), "{}: unexpected lazy TLSDESC tags: {tags:?}", file.display());
+        return;
+    }
+    assert_eq!(tags.len(), 2, "{}: exactly one TLSDESC tag pair: {tags:?}", file.display());
+    for (tag, section_name, width) in [(0x6fff_fef6, ".plt", 16), (0x6fff_fef7, ".got", 8)] {
+        let values: Vec<u64> = tags.iter().filter(|entry| entry.0 == tag).map(|entry| entry.1).collect();
+        assert_eq!(values.len(), 1, "{}: unique {tag:#x}: {tags:?}", file.display());
+        let section = elf.section(section_name).expect("AArch64 resolver section");
+        let value = values[0];
+        assert!(
+            value >= section.3 && value.checked_add(width).is_some_and(|end| end <= section.3 + section.5),
+            "{}: {tag:#x} target {value:#x} outside {section_name}",
+            file.display()
+        );
+    }
+}
+
 #[test]
 fn shared_libraries_and_their_users_match_mold() {
     if !mold() {
@@ -977,8 +1007,22 @@ fn shared_libraries_and_their_users_match_mold() {
             // Assert that frontend contract before normalizing the comparison.
             assert!(!dynamic_shape(&ours).iter().any(|line| line == "phdr PHDR"), "{} {tag} GNU DSO", v.name);
             assert!(dynamic_shape(&theirs).iter().any(|line| line == "phdr PHDR"), "{} {tag} mold DSO", v.name);
+            // GNU AArch64 uses a lazy descriptor resolver; mold uses its
+            // eager scheme. Keep every other dynamic tag and relocation exact.
+            let gnu_aarch64_tlsdesc = v.is("aarch64_be") && std::env::var("BALD_PERSONALITY").as_deref() == Ok("gnu");
+            if gnu_aarch64_tlsdesc {
+                assert_aarch64_tlsdesc_tags(&ours, true);
+                assert_aarch64_tlsdesc_tags(&theirs, false);
+            }
             let shape = |file: &Path| -> Vec<String> {
-                dynamic_shape(file).into_iter().filter(|l| !ifunc_binding(l) && l != "phdr PHDR").collect()
+                dynamic_shape(file)
+                    .into_iter()
+                    .filter(|l| {
+                        !ifunc_binding(l)
+                            && l != "phdr PHDR"
+                            && !(gnu_aarch64_tlsdesc && matches!(l.as_str(), "tag (TLSDESC_GOT)" | "tag (TLSDESC_PLT)"))
+                    })
+                    .collect()
             };
             assert_eq!(shape(&ours), shape(&theirs), "{} {tag} shared library", v.name);
             let app = t.cc(big, "app", APP_C, &["-fno-pic"]);
@@ -1022,7 +1066,7 @@ fn shared_libraries_and_their_users_match_mold() {
             let gnu = t.path("gnu.so");
             let out = Command::new(ld[0])
                 .args(&ld[1..])
-                .args(["-shared", "-soname", "libt.so"])
+                .args(["-shared", "-soname", "libt.so", "--hash-style=both"])
                 .arg(&lib)
                 .args(Some(t.path("lib-desc-be.o")).filter(|desc| desc.exists()))
                 .arg(t.path("libc-be.so"))

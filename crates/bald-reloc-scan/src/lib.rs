@@ -22,7 +22,7 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
 
 /// Per-file demands discovered while streaming allocated relocations.
 pub struct ScanResult {
-    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId)>>>,
+    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
     pub got: Vec<GotEntry>,
     /// Ordinary global addresses queued for layout's typed namespace merge.
     pub deferred_global_addresses: bool,
@@ -813,7 +813,7 @@ pub mod import_filter;
 /// GNU PIE call demands localize hidden definitions without changing ELF visibility.
 #[inline]
 pub fn record_hidden_call(
-    calls: &mut Option<Box<Vec<(GlobalId, InputSymbolId)>>>,
+    calls: &mut Option<Box<Vec<(GlobalId, InputSymbolId, bool)>>>,
     cx: &ScanCommonInputs<'_>,
     target: (Option<GlobalId>, InputSymbolId),
 ) {
@@ -822,7 +822,7 @@ pub fn record_hidden_call(
     {
         let global = &cx.resolution.globals[id.index()];
         if matches!(global.visibility(), 1 | 2) && matches!(global.def, Definition::Section(_)) {
-            calls.get_or_insert_with(Default::default).push((id, target.1));
+            calls.get_or_insert_with(Default::default).push((id, target.1, false));
         }
     }
 }

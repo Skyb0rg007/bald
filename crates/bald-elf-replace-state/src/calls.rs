@@ -1,76 +1,185 @@
-//! Sparse source identities of targets GNU PIE localized for actual calls.
+//! Sparse source identities and contributor counts for GNU PIE call binding.
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-type Identity = (u32, u64, u64);
-const MAGIC: &[u8; 8] = b"BALDHCL1";
-fn encode(generation: [u8; 16], mut targets: Vec<Identity>) -> Vec<u8> {
-    targets.sort_unstable();
-    targets.dedup();
-    let mut bytes = MAGIC.to_vec();
-    bytes.extend_from_slice(&generation);
-    for (len, hash, confirm) in targets {
-        bytes.extend_from_slice(&len.to_le_bytes());
-        bytes.extend_from_slice(&hash.to_le_bytes());
-        bytes.extend_from_slice(&confirm.to_le_bytes());
-    }
-    let check = bald_input_cache_check::blob_check(&bytes);
-    bytes.extend_from_slice(&check.to_le_bytes());
-    bytes
+pub type Identity = (u32, u64, u64);
+const MAGIC: &[u8; 8] = b"BALDHCL2";
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Proof {
+    aliases: Vec<(Identity, u32)>,
+    groups: Vec<(u32, u32, bool)>,
 }
-fn decode(bytes: &[u8], generation: &[u8; 16]) -> Option<Vec<Identity>> {
-    let end = bytes.len().checked_sub(4)?;
-    let check = u32::from_le_bytes(bytes.get(end..)?.try_into().ok()?);
-    if bytes.get(..8)? != MAGIC
-        || bytes.get(8..24)? != generation
-        || bald_input_cache_check::blob_check(bytes.get(..end)?) != check
-    {
-        return None;
-    }
-    let rows = bytes.get(24..end)?.as_chunks::<20>();
-    if !rows.1.is_empty() {
-        return None;
-    }
-    let targets: Vec<_> = rows
-        .0
-        .iter()
-        .map(|row| {
-            (
-                u32::from_le_bytes(row[..4].try_into().expect("identity length")),
-                u64::from_le_bytes(row[4..12].try_into().expect("identity hash")),
-                u64::from_le_bytes(row[12..].try_into().expect("identity confirmation")),
-            )
+impl Proof {
+    fn new(sources: impl Iterator<Item = (Identity, u32, u32, bool)>) -> Option<Self> {
+        let (mut aliases, mut groups) = (BTreeMap::new(), BTreeMap::<u32, (BTreeSet<_>, bool)>::new());
+        for (source, target, owner, fixed) in sources {
+            if aliases.insert(source, target).is_some_and(|old| old != target) {
+                return None;
+            }
+            let group = groups.entry(target).or_default();
+            group.0.insert((owner, source));
+            group.1 |= fixed;
+        }
+        Some(Self {
+            aliases: aliases.into_iter().collect(),
+            groups: groups
+                .into_iter()
+                .map(|(id, (owners, fixed))| Some((id, u32::try_from(owners.len()).ok()?, fixed)))
+                .collect::<Option<_>>()?,
         })
-        .collect();
-    targets.windows(2).all(|pair| pair[0] < pair[1]).then_some(targets)
-}
-/// An explicit empty proof distinguishes a link with no hidden calls from a missing proof.
-pub fn write(cache: &Path, generation: [u8; 16], targets: impl Iterator<Item = Identity>) {
-    let path = bald_input_cache_io::side_file(cache, ".elf-hidden-calls");
-    let temporary = bald_input_cache_io::side_file(&path, ".tmp");
-    if std::fs::write(&temporary, encode(generation, targets.collect())).is_err()
-        || std::fs::rename(&temporary, &path).is_err()
-    {
-        let _ = std::fs::remove_file(path);
+    }
+    pub fn contains(&self, source: &Identity) -> bool {
+        self.aliases.binary_search_by_key(source, |&(key, _)| key).is_ok()
+    }
+    /// Aggregate changed-owner deltas before testing the metadata's zero/nonzero class.
+    pub fn changes(&self, changes: &[(Identity, i32)]) -> Result<Vec<(u32, i32)>, String> {
+        let mut sources = BTreeMap::<Identity, i32>::new();
+        for &(key, delta) in changes {
+            *sources.entry(key).or_default() += delta;
+        }
+        let mut groups = BTreeMap::<u32, i32>::new();
+        for (key, delta) in sources.into_iter().filter(|&(_, delta)| delta != 0) {
+            let alias = self
+                .aliases
+                .binary_search_by_key(&key, |&(key, _)| key)
+                .map_err(|_| "a first call to a hidden GNU PIE target needs a full link")?;
+            *groups.entry(self.aliases[alias].1).or_default() += delta;
+        }
+        let groups: Vec<_> = groups.into_iter().filter(|&(_, delta)| delta != 0).collect();
+        for &(id, delta) in &groups {
+            let index = self
+                .groups
+                .binary_search_by_key(&id, |&(id, _, _)| id)
+                .map_err(|_| "the GNU hidden-call group is missing")?;
+            let (_, count, fixed) = self.groups[index];
+            let next = i64::from(count) + i64::from(delta);
+            if next < 0 || next > i64::from(u32::MAX) || (!fixed && (count == 0) != (next == 0)) {
+                return Err("changed calls to a hidden GNU PIE target need a full link".into());
+            }
+        }
+        Ok(groups)
+    }
+    pub fn apply(&mut self, changes: &[(u32, i32)]) {
+        for &(id, delta) in changes {
+            let index = self.groups.binary_search_by_key(&id, |&(id, _, _)| id).expect("proved group");
+            self.groups[index].1 =
+                u32::try_from(i64::from(self.groups[index].1) + i64::from(delta)).expect("proved count");
+        }
+    }
+    fn encode(&self, generation: [u8; 16]) -> Vec<u8> {
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&generation);
+        bytes.extend_from_slice(&(self.aliases.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(self.groups.len() as u32).to_le_bytes());
+        for &((len, hash, confirm), group) in &self.aliases {
+            bytes.extend_from_slice(&len.to_le_bytes());
+            bytes.extend_from_slice(&hash.to_le_bytes());
+            bytes.extend_from_slice(&confirm.to_le_bytes());
+            bytes.extend_from_slice(&group.to_le_bytes());
+        }
+        for &(group, count, fixed) in &self.groups {
+            bytes.extend_from_slice(&group.to_le_bytes());
+            bytes.extend_from_slice(&count.to_le_bytes());
+            bytes.extend_from_slice(&u32::from(fixed).to_le_bytes());
+        }
+        let check = bald_input_cache_check::blob_check(&bytes);
+        bytes.extend_from_slice(&check.to_le_bytes());
+        bytes
+    }
+    fn decode(bytes: &[u8], generation: &[u8; 16]) -> Option<Self> {
+        let end = bytes.len().checked_sub(4)?;
+        let u32_at = |at| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+        let u64_at = |at| Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?));
+        if bytes.get(..8)? != MAGIC
+            || bytes.get(8..24)? != generation
+            || bald_input_cache_check::blob_check(bytes.get(..end)?) != u32_at(end)?
+        {
+            return None;
+        }
+        let (aliases, groups) = (u32_at(24)? as usize, u32_at(28)? as usize);
+        let grouped = 32usize.checked_add(aliases.checked_mul(24)?)?;
+        if grouped.checked_add(groups.checked_mul(12)?)? != end {
+            return None;
+        }
+        let aliases: Vec<_> = (0..aliases)
+            .map(|i| {
+                let at = 32 + i * 24;
+                Some(((u32_at(at)?, u64_at(at + 4)?, u64_at(at + 12)?), u32_at(at + 20)?))
+            })
+            .collect::<Option<_>>()?;
+        let groups: Vec<_> = (0..groups)
+            .map(|i| {
+                let at = grouped + i * 12;
+                Some((
+                    u32_at(at)?,
+                    u32_at(at + 4)?,
+                    match u32_at(at + 8)? {
+                        0 => false,
+                        1 => true,
+                        _ => return None,
+                    },
+                ))
+            })
+            .collect::<Option<_>>()?;
+        if !aliases.windows(2).all(|p| p[0].0 < p[1].0)
+            || !groups.windows(2).all(|p| p[0].0 < p[1].0)
+            || aliases.iter().any(|&(_, id)| groups.binary_search_by_key(&id, |&(id, _, _)| id).is_err())
+        {
+            return None;
+        }
+        Some(Self { aliases, groups })
+    }
+    pub fn save(&self, cache: &Path, generation: [u8; 16]) {
+        let path = bald_input_cache_io::side_file(cache, ".elf-hidden-calls");
+        let temporary = bald_input_cache_io::side_file(&path, ".tmp");
+        if std::fs::write(&temporary, self.encode(generation)).is_err() || std::fs::rename(&temporary, &path).is_err() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
-/// The full link's provenance remains valid through patches that keep its call bindings.
-pub fn read(cache: &Path, generation: &[u8; 16]) -> Result<Vec<Identity>, String> {
-    let path = bald_input_cache_io::side_file(cache, ".elf-hidden-calls");
-    let bytes = std::fs::read(path).map_err(|_| "the GNU hidden-call proof is missing or unreadable")?;
-    decode(&bytes, generation).ok_or_else(|| "the GNU hidden-call proof is stale or damaged".into())
+/// An explicit empty proof distinguishes no sensitive calls from missing provenance.
+pub fn write(cache: &Path, generation: [u8; 16], sources: impl Iterator<Item = (Identity, u32, u32, bool)>) {
+    match Proof::new(sources) {
+        Some(proof) => proof.save(cache, generation),
+        None => {
+            let _ = invalidate(cache);
+        }
+    }
+}
+pub fn read(cache: &Path, generation: &[u8; 16]) -> Result<Proof, String> {
+    let bytes = std::fs::read(bald_input_cache_io::side_file(cache, ".elf-hidden-calls"))
+        .map_err(|_| "the GNU hidden-call proof is missing or unreadable")?;
+    Proof::decode(&bytes, generation).ok_or_else(|| "the GNU hidden-call proof is stale or damaged".into())
+}
+/// Before a changed-count output transaction, absence makes interruption fail closed.
+pub fn invalidate(cache: &Path) -> Result<(), String> {
+    std::fs::remove_file(bald_input_cache_io::side_file(cache, ".elf-hidden-calls"))
+        .map_err(|_| "the GNU hidden-call proof cannot be invalidated".into())
 }
 #[cfg(test)]
 mod tests {
-    use super::{decode, encode};
+    use super::Proof;
     #[test]
-    fn sparse_proofs_distinguish_empty_stale_truncated_and_damaged() {
-        for targets in [vec![], vec![(1, 2, 3), (4, 5, 6)]] {
-            let bytes = encode([7; 16], targets.clone());
-            assert_eq!(decode(&bytes, &[7; 16]), Some(targets));
-            assert_eq!(decode(&bytes, &[8; 16]), None);
-            assert_eq!(decode(&bytes[..bytes.len() - 1], &[7; 16]), None);
+    fn counted_alias_groups_preserve_survivors_and_fixed_local_policy() {
+        let (a, b) = ((1, 2, 3), (4, 5, 6));
+        let mut proof = Proof::new([(a, 7, 0, false), (a, 7, 0, false), (b, 7, 1, false)].into_iter()).unwrap();
+        let changes = proof.changes(&[(a, -1)]).unwrap();
+        proof.apply(&changes);
+        assert!(proof.changes(&[(b, -1)]).is_err());
+        assert!(proof.changes(&[(a, 1), (b, -1)]).is_ok());
+        let fixed = Proof::new([(a, 7, 0, true)].into_iter()).unwrap();
+        assert!(fixed.changes(&[(a, -1)]).is_ok());
+        assert!(fixed.changes(&[(b, 1)]).is_err());
+    }
+    #[test]
+    fn proofs_distinguish_empty_stale_truncated_and_damaged() {
+        for proof in [Proof::default(), Proof::new([((1, 2, 3), 4, 5, false)].into_iter()).unwrap()] {
+            let bytes = proof.encode([7; 16]);
+            assert_eq!(Proof::decode(&bytes, &[7; 16]), Some(proof));
+            assert_eq!(Proof::decode(&bytes, &[8; 16]), None);
+            assert_eq!(Proof::decode(&bytes[..bytes.len() - 1], &[7; 16]), None);
             let mut damaged = bytes;
-            damaged[23] ^= 1;
-            assert_eq!(decode(&damaged, &[7; 16]), None);
+            damaged[24] ^= 1;
+            assert_eq!(Proof::decode(&damaged, &[7; 16]), None);
         }
     }
 }

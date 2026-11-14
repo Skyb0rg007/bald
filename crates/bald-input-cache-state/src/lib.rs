@@ -162,6 +162,10 @@ impl<'link> CacheRecorder<'link> {
     pub fn next_generation(self) -> [u8; 16] {
         self.0.map_or([0; 16], |s| *s.recording.generation.get_or_init(bald_cache_generation::fresh))
     }
+    /// The input-name identity used by this recording's format-specific proofs.
+    pub fn name_hash_keys(self) -> Option<&'link NameHashKeys> {
+        self.0.map(CacheSession::name_hash_keys)
+    }
 
     pub fn record_code_root(self, root: [u8; 16]) {
         if let Some(session) = self.0 {

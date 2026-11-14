@@ -10,7 +10,7 @@ use bald_reloc_scan::import_filter::ImportFilter;
 use bald_reloc_scan::{ScanResult, TlsForm, pic_error, readonly_word_import, tls_form};
 /// One file's demands, in relocation order.
 pub struct Demands {
-    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId)>>>,
+    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
     pub got: Vec<GotEntry>,
     pub relaxable_got: bool,
     pub narrow_got: bool,

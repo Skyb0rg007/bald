@@ -371,7 +371,12 @@ fn relaxation_shortens_rv32_code() {
         return;
     }
     let t = T::new();
-    let objs = t.program(("rv32gc", "ilp32d"), false);
+    let mut objs = t.program(("rv32gc", "ilp32d"), false);
+    // LLVM may emit no small-data inputs. Keep the checked live global in
+    // the script-owned section so GP relaxation has a real section owner.
+    let main = MAIN_C.replace("int global = 7;", "__attribute__((section(\".sdata\"))) int global = 7;");
+    let main = main.replace("CHECK(*global_ptr == 7);", "CHECK(*global_ptr == 7); CHECK(global == 7);");
+    objs[1] = t.cc("main-relax", &main, ("rv32gc", "ilp32d"), &["-fno-pic"]);
     let size = |exe: &Path| {
         let sections = readelf_out(&["-S"], exe);
         let line = sections.lines().find(|l| l.contains(" .text ")).unwrap();

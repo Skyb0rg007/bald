@@ -61,11 +61,15 @@ fn remember(state: &mut State, verified: Vec<(String, u64)>) {
     unchanged.sort_unstable();
     state.unchanged = unchanged;
 }
-fn save_state(cache: &std::path::Path, state: &State) {
+fn save_state(cache: &std::path::Path, state: &State) -> bool {
     let saved = state_path(cache);
     let temporary = bald_input_cache_io::side_file(cache, ".elf-replace.tmp");
     if std::fs::write(&temporary, state.encode()).is_err() || std::fs::rename(&temporary, &saved).is_err() {
         let _ = std::fs::remove_file(&saved);
+        let _ = bald_elf_replace_state::calls::invalidate(cache);
+        false
+    } else {
+        true
     }
 }
 fn state_path(cache: &std::path::Path) -> std::path::PathBuf {
@@ -301,17 +305,14 @@ fn place(
     let mut parsed = bald_elf_replace_image::Image::parse(image)?;
     parsed.folds = folds;
     parsed.kept = kept;
-    let (mut inputs, verified) =
+    let (inputs, verified) =
         bald_elf_replace_old::changed_objects(loaded, &parsed, state.as_ref(), &attempt.changes, &remembered)?;
-    let hidden_call_targets =
+    let mut hidden_call_targets =
         if !attempt.lld && !attempt.shared && parsed.pie && parsed.symtab.is_some() && !inputs.is_empty() {
             bald_elf_replace_state::calls::read(cache_path, &loaded.generation)?
         } else {
-            Vec::new()
+            bald_elf_replace_state::calls::Proof::default()
         };
-    for input in &mut inputs {
-        input.old.gnu_calls.retain(|key| hidden_call_targets.binary_search(key).is_ok());
-    }
     let verified: Vec<_> = remembered.into_iter().chain(verified).collect();
     // A changed archive may contain no live edits. Preserve that null proof
     // even on an image without the tables a real re-placement requires.
@@ -401,6 +402,10 @@ fn place(
         let complete::Completed { changed: all, mut unused, wanted } =
             complete::complete(loaded, &parsed, state.as_ref(), std::mem::take(&mut changed), &shelf, &tables, grows)?;
         changed = all;
+        // Completion and movement can admit owners after the initial inputs.
+        for input in &mut changed {
+            input.old.gnu_calls.retain(|key| hidden_call_targets.contains(key));
+        }
         bald_elf_replace_imports::defined(&hidden, &changed)?;
         visibility.kept(&parsed, keys, &changed, &shelf, &tables, attempt.exports.is_some() || !attempt.gc)?;
         // A shared library's thread-locals are found through the loader
@@ -578,6 +583,9 @@ fn place(
     let old_id =
         patched.build_id.and_then(|(at, len)| Some((image.len(), image.get(at as usize..at as usize + len)?.to_vec())));
     drop(map);
+    if patched.gnu_calls_changed {
+        bald_elf_replace_state::calls::invalidate(cache_path)?;
+    }
     bald_output_io::stage_for_patch(output, &file, transaction, bald_output_io::OutputMode::Executable)
         .map_err(|error| error.to_string())?;
     let mut dirty = Vec::with_capacity(patched.writes.bytes.len());
@@ -632,7 +640,10 @@ fn place(
         let (code, constants, data, relocated) = (of(state.code), of(state.rodata), of(state.data), of(state.relro));
         eprintln!("bald: patch segments: code {code}, read-only {constants}, data {data}, relocated {relocated} bytes");
     }
-    save_state(cache_path, &state);
+    if save_state(cache_path, &state) && patched.gnu_calls_changed {
+        hidden_call_targets.apply(&patched.gnu_call_deltas);
+        hidden_call_targets.save(cache_path, loaded.generation);
+    }
     bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
     timer.phase("replace-link");
     Ok(())

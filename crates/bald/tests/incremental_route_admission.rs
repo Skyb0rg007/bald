@@ -60,7 +60,10 @@ fn deferred_scalar_routes_require_the_invocations_binding_proof() {
                 if rewrite {
                     assert!(log.contains("patch-link"), "{log}");
                 } else {
-                    assert!(log.contains("landing-pad facts"), "{log}");
+                    assert!(
+                        log.contains("fast relink declined: proof: changed inputs are not safely patchable"),
+                        "{log}"
+                    );
                     assert!(!log.contains("patch-link"), "{log}");
                 }
             }

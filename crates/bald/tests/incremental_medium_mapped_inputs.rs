@@ -82,7 +82,10 @@ fn medium_batches_match_full_links_and_keep_relocation_changes_out_of_patches() 
         let changed_relocation = link(false);
         assert!(!changed_relocation.contains("patch-link"), "{changed_relocation}");
         if incremental {
-            assert!(changed_relocation.contains("landing-pad facts"), "{changed_relocation}");
+            assert!(
+                changed_relocation.contains("fast relink declined: proof: changed inputs are not safely patchable"),
+                "{changed_relocation}"
+            );
         }
         fresh_equal(3);
         let cache = if default_cache { "out.bald-cache" } else { "cache" };

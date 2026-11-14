@@ -628,11 +628,8 @@ pub fn assign_addresses<'link>(
         );
         bald_layout_assign_records::localize_call_records(
             &mut global_records,
-            layout
-                .synthetic
-                .dyn_info
-                .as_ref()
-                .and_then(|info| info.metadata.gnu_hidden_calls.as_deref().map(Vec::as_slice)),
+            layout.synthetic.dyn_info.as_mut().and_then(|info| info.metadata.gnu_hidden_calls.as_deref_mut()),
+            options.localize_hidden,
         );
     }
     if let Some(dynamic) = layout.synthetic.dyn_info.as_ref() {

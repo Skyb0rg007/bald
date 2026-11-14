@@ -16,7 +16,7 @@ pub struct Changed<'a> {
 }
 pub struct Options<'a> {
     pub name_keys: &'a bald_input_name::NameHashKeys,
-    pub hidden_call_targets: &'a [(u32, u64, u64)],
+    pub hidden_call_targets: &'a bald_elf_replace_state::calls::Proof,
     pub gc: bool,
     pub relax: bool,
     pub lld: bool,
@@ -87,6 +87,8 @@ impl From<&str> for Refused {
 }
 pub struct Patched {
     pub writes: Writes,
+    pub gnu_call_deltas: Vec<(u32, i32)>,
+    pub gnu_calls_changed: bool,
     pub length: u64,
     pub build_id: Option<(u64, usize)>,
     pub state: State,
@@ -237,7 +239,10 @@ pub fn patch(
         (name.clone(), bald_elf_replace_image::Import { index: past + n as u32, ..Default::default() })
     };
     let shared = options.shared.then(|| added.iter().enumerate().map(export).collect());
+    let fixed_local = localized.union(&scripted).cloned().collect();
     let options = bald_elf_replace_plan::Options {
+        fixed_local: &fixed_local,
+        call_all_fixed: hidden_form != bald_elf_replace_symtab::Hidden::Global,
         name_keys: options.name_keys,
         hidden_call_targets: options.hidden_call_targets,
         shared,
@@ -350,5 +355,13 @@ pub fn patch(
     let length = state.end().max(data.len() as u64);
     state.output_size = length;
     let unexported = exported.map(|e| e.removed).unwrap_or_default();
-    Ok(Patched { writes, length, build_id: headers.build_id, state, unexported })
+    Ok(Patched {
+        writes,
+        gnu_call_deltas: plan.gnu_call_deltas,
+        gnu_calls_changed: plan.gnu_calls_changed,
+        length,
+        build_id: headers.build_id,
+        state,
+        unexported,
+    })
 }

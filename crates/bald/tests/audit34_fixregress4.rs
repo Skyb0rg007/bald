@@ -36,7 +36,7 @@ impl Case {
 
     /// Assemble x86-64 `source` with GNU as into `name`.
     fn assemble(&self, name: &str, source: &str) {
-        self.write(&format!("{name}.s"), source);
+        self.write(&format!("{name}.s"), &format!("{source}\n.section .note.GNU-stack,\"\",@progbits\n"));
         self.tool("as", &[&format!("{name}.s"), "-o", name]);
     }
 
@@ -295,7 +295,7 @@ fn hidden_pie_call_transitions_match_fresh_links_and_keep_ordinary_edits_fast() 
     case.assemble("entry.o", ".text\n.globl entry\nentry:\ncall caller1\nmov %eax,%ebx\ncall caller2\nadd %ebx,%eax\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
     case.assemble(
         "provider.o",
-        ".text\n.globl h\n.hidden h\n.type h,@function\nh: mov $42,%eax\nret\n.fill 128,1,0x90\n",
+        ".text\n.globl h\n.hidden h\n.type h,@function\nh:\n.cfi_startproc\nmov $42,%eax\nret\n.cfi_endproc\n.fill 128,1,0x90\n",
     );
     let provider = std::fs::read(case.dir.join("provider.o")).unwrap();
     let common = [
@@ -303,6 +303,7 @@ fn hidden_pie_call_transitions_match_fresh_links_and_keep_ordinary_edits_fast() 
         "--threads=1",
         "--incremental",
         "--stats",
+        "--eh-frame-hdr",
         "-pie",
         "--no-dynamic-linker",
         "--build-id=none",
@@ -359,7 +360,7 @@ fn hidden_pie_call_transitions_match_fresh_links_and_keep_ordinary_edits_fast() 
         for image in ["warm", "fresh"] {
             assert_eq!(Command::new(case.dir.join(image)).status().unwrap().code(), Some(84));
         }
-        if step == 2 {
+        if step == 2 || step == 5 {
             assert!(route.contains("patch-link") || route.contains("replace-link"), "{route}");
         }
         assert!(warm().contains("null-link"), "step {step}");
@@ -387,8 +388,9 @@ fn cross_pie_hidden_metadata_uses_target_relocation_families() {
     ] {
         let header = if target.starts_with("powerpc") { ".abiversion 2\n" } else { "" };
         case.write("defs.s", &format!("{header}.text\n.globl h\n.hidden h\n.type h,@function\nh: {ret}\n"));
+        let target_flag = format!("--target={target}");
         let probe = Command::new("clang")
-            .args(["--target", target, "-c", "defs.s", "-o", "defs.o"])
+            .args([target_flag.as_str(), "-c", "defs.s", "-o", "defs.o"])
             .current_dir(&case.dir)
             .output()
             .unwrap();
@@ -397,14 +399,24 @@ fn cross_pie_hidden_metadata_uses_target_relocation_families() {
             continue;
         }
         case.write("dso.s", &format!("{header}.text\n.globl g\ng: {ret}\n"));
-        case.tool("clang", &["--target", target, "-c", "dso.s", "-o", "dso.o"]);
+        case.tool("clang", &[target_flag.as_str(), "-c", "dso.s", "-o", "dso.o"]);
         for (imported, allocated) in [(false, true), (true, true), (false, false)] {
+            // Allocation matters only for families that localize on a call;
+            // nonlocalizing short branches can overflow from a debug VMA of zero.
+            if !allocated && !local {
+                continue;
+            }
             let word = if target.starts_with("i386") { ".long" } else { ".quad" };
             let data = if imported { format!(".data\n{word} g\n") } else { String::new() };
             let section = if allocated { ".text" } else { ".section .debug_ref,\"\",@progbits" };
             case.write("refs.s", &format!("{header}.section .text.entry,\"ax\",@progbits\n.globl entry\nentry: {ret}\n{section}\n{reference}\n{ret}\n{data}"));
-            case.tool("clang", &["--target", target, "-c", "refs.s", "-o", "refs.o"]);
+            case.tool("clang", &[target_flag.as_str(), "-c", "refs.s", "-o", "refs.o"]);
             for flavor in ["ld", "ld.lld"] {
+                // LLD 23 rejects nonallocated narrow branch relocations. The
+                // allocation predicate here belongs to GNU's metadata policy.
+                if !allocated && flavor == "ld.lld" {
+                    continue;
+                }
                 case.link(flavor, &["-m", emulation, "-shared", "dso.o", "-o", "provider.so"]);
                 let mut args = vec![
                     "-m",
@@ -422,6 +434,11 @@ fn cross_pie_hidden_metadata_uses_target_relocation_families() {
                     args.push("provider.so");
                 }
                 case.link(flavor, &args);
+                if !allocated {
+                    let headers = case.tool("readelf", &["-SW", "out"]);
+                    let section = headers.lines().find(|line| line.contains(".debug_ref ")).unwrap();
+                    assert!(!section.split_whitespace().any(|field| field.contains('A')), "{section}");
+                }
                 let expected = if flavor == "ld.lld" {
                     ("LOCAL", "HIDDEN")
                 } else if local && allocated {
@@ -446,12 +463,13 @@ fn visible_calls_and_wrapped_hidden_calls_keep_exact_source_provenance() {
         let name = if wrapped_hidden { "__wrap_h" } else { "h" };
         let visibility = if wrapped_hidden { ".hidden __wrap_h\n" } else { "" };
         case.assemble("entry.o", ".text\n.globl entry\nentry: call caller\nmov %eax,%edi\nmov $60,%eax\nsyscall\n");
-        case.assemble("provider.o", &format!(".text\n.globl {name}\n{visibility}.type {name},@function\n{name}: mov $42,%eax\nret\n.fill 128,1,0x90\n"));
+        case.assemble("provider.o", &format!(".text\n.globl {name}\n{visibility}.type {name},@function\n{name}:\n.cfi_startproc\nmov $42,%eax\nret\n.cfi_endproc\n.fill 128,1,0x90\n"));
         let mut common = vec![
             "--no-fork",
             "--threads=1",
             "--incremental",
             "--stats",
+            "--eh-frame-hdr",
             "-pie",
             "--no-dynamic-linker",
             "--build-id=none",
@@ -516,5 +534,94 @@ fn visible_calls_and_wrapped_hidden_calls_keep_exact_source_provenance() {
             }
             assert!(warm().contains("null-link"), "{wrapped_hidden} step {step}");
         }
+    }
+}
+
+/// GC can admit another section of an owner that already calls a hidden target.
+/// That owner contributes once, including after later whole-object replacement.
+#[test]
+fn partial_gc_admission_preserves_hidden_call_owner_counts() {
+    let case = Case::new();
+    let entry = |calls: bool| {
+        format!(
+            ".section .text.entry,\"ax\"\n.globl entry\n.type entry,@function\nentry: lea h(%rip),%r10\n{}\n\
+             call active\nmov %eax,%edi\nmov $60,%eax\nsyscall\n.fill {},1,0x90\n",
+            if calls { "call h@PLT" } else { "mov $42,%eax" },
+            if calls { 64 } else { 2048 }
+        )
+    };
+    let owner = |calls: bool| {
+        ".file \"owner.s\"\n".to_owned() + &["keep", "newly"].map(|name| format!(
+            ".section .text.{name},\"ax\"\n.globl {name}\n.type {name},@function\n{name}: {}\nret\n.fill 128,1,0x90\n",
+            if calls { "call h@PLT" } else { "mov $42,%eax" }
+        )).concat()
+    };
+    let phase = |expanded: bool| {
+        format!(
+            ".section .text.active,\"ax\"\n.globl active\n.type active,@function\nactive: call keep\n{}\nret\n.fill {},1,0x90\n",
+            if expanded { "mov %eax,%ebx\ncall newly\nadd %ebx,%eax" } else { "" },
+            if expanded { 2048 } else { 64 }
+        )
+    };
+    case.assemble("entry.o", &entry(true));
+    case.assemble("provider.o", ".section .text.h,\"ax\"\n.globl h\n.hidden h\n.type h,@function\nh: mov $42,%eax\nret\n.section .text.unwind_anchor,\"ax\"\n.globl unwind_anchor\n.type unwind_anchor,@function\nunwind_anchor:\n.cfi_startproc\nret\n.cfi_endproc\n");
+    let common = [
+        "-u",
+        "unwind_anchor",
+        "--gc-sections",
+        "--eh-frame-hdr",
+        "-pie",
+        "--no-dynamic-linker",
+        "--build-id=none",
+        "-e",
+        "entry",
+        "entry.o",
+        "phase.o",
+        "owner.o",
+        "provider.o",
+    ];
+    let native = ["--no-fork", "--threads=1", "--incremental", "--stats"];
+    let warm = || {
+        let output = Command::new(case.dir.join("ld"))
+            .args(native)
+            .args(common)
+            .args(["-o", "warm"])
+            .current_dir(&case.dir)
+            .env("BALD_CACHE", case.dir.join("cache"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let reference = bald_test_support_elf::elf_script::system_ld();
+    for step in 0..4 {
+        if step < 2 {
+            case.assemble("phase.o", &phase(step == 1));
+        }
+        if step == 0 || step == 2 {
+            case.assemble("owner.o", &owner(step == 0));
+        }
+        if step == 3 {
+            case.assemble("entry.o", &entry(false));
+        }
+        let route = warm();
+        case.link("ld", &[native.as_slice(), common.as_slice(), &["-o", "fresh"]].concat());
+        let expected = if step == 3 { ("GLOBAL".into(), "HIDDEN".into()) } else { ("LOCAL".into(), "DEFAULT".into()) };
+        let exit = if step == 0 { 42 } else { 84 };
+        for image in ["warm", "fresh"] {
+            assert_eq!(case.symtab_entry(image, "h"), expected, "step {step}: {route}");
+            assert_eq!(Command::new(case.dir.join(image)).status().unwrap().code(), Some(exit));
+        }
+        if let Some(reference) = reference {
+            case.tool(reference, &[common.as_slice(), &["-o", "gnu"]].concat());
+            assert_eq!(case.symtab_entry("gnu", "h"), expected, "GNU step {step}");
+            assert_eq!(Command::new(case.dir.join("gnu")).status().unwrap().code(), Some(exit));
+        }
+        if step == 1 || step == 2 {
+            assert!(route.contains("replace-link"), "step {step}: {route}");
+        } else {
+            assert!(!route.contains("patch-link") && !route.contains("replace-link"), "step {step}: {route}");
+        }
+        assert!(warm().contains("null-link"), "step {step}");
     }
 }

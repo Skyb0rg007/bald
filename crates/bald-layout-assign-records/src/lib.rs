@@ -677,9 +677,15 @@ pub fn ranked_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
 /// Apply sparse GNU PIE call facts while records still use global identities.
 pub fn localize_call_records(
     records: &mut GlobalRecords<'_>,
-    calls: Option<&[(GlobalId, bald_input_types::InputSymbolId)]>,
+    calls: Option<&mut Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>,
+    fixed: bool,
 ) {
-    for (id, _) in calls.into_iter().flatten() {
+    let Some(calls) = calls else { return };
+    // Snapshot nomination before any duplicate caller makes the record local.
+    for (id, _, forced) in calls.iter_mut() {
+        *forced = fixed || record_mut(records, id.index()).is_some_and(|symbol| symbol.binding() == STB_LOCAL);
+    }
+    for (id, _, _) in calls.iter() {
         if let Some(symbol) = record_mut(records, id.index())
             && !symbol.is_undef()
             && matches!(symbol.st_other & 3, 1 | 2)

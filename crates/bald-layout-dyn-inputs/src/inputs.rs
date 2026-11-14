@@ -10,7 +10,7 @@ use bald_layout_types::{GlobalSet, IpltTable};
 use bald_resolve_types::{Definition, Resolution};
 use rustc_hash::FxHashMap;
 pub struct DynamicInputs {
-    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId)>>>,
+    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
     pub direct_sites: Option<Box<bald_reloc_recovery_records::DirectSites>>,
     pub exports: Vec<GlobalId>,
     pub dso_name_globals: Vec<Option<GlobalId>>,
@@ -193,7 +193,7 @@ pub fn collect(
     let mut notoc_plt = false;
     let mut toc_base = false;
     let (mut relaxed_imports, mut gnu_hidden_calls) =
-        (Vec::new(), None::<Box<Vec<(GlobalId, bald_input_types::InputSymbolId)>>>);
+        (Vec::new(), None::<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>);
     let folded = bald_folded_sections::FoldedSections::new(folds, files.iter().map(|object| object.sections.len()));
     let excluded = files.iter().any(|file| file.section_features.has_excluded(scan_options.prepare.lld_exports));
     if separate_direct && !descriptor_direct && direct_ifuncs.len() > 1 && iplt.slots.len() != iplt.keys.len() {

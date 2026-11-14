@@ -3235,6 +3235,7 @@ dependencies = [
  "bald-elf-replace-reloc",
  "bald-elf-replace-settle",
  "bald-elf-replace-spans",
+ "bald-elf-replace-state",
  "bald-elf-replace-tls",
  "bald-elf-types",
  "bald-input-name",

@@ -61,7 +61,9 @@ pub fn fast_relink_with_routes<'arg>(
         let file = inspect::build_patch_file(loaded, output, check, data, hash, mtime)
             .ok_or(FastRelinkMiss::PatchProofFailed)?;
         if !allow_deferred_routes && !file.route_changes.is_empty() {
-            return Err(FastRelinkMiss::LandingPadState);
+            // An unhandled numeric route declines the byte patch, not a CET
+            // state proof. Structural re-placement can prove it independently.
+            return Err(FastRelinkMiss::PatchProofFailed);
         }
         Ok(file)
     });

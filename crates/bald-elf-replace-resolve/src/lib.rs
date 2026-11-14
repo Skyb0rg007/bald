@@ -61,7 +61,9 @@ pub fn resolve(
         if machine.calls_bodies() { plan.thunks.iter().copied().collect() } else { FxHashMap::default() };
     // A GNU link reads a thread-local its dynamic image exports through
     // a slot the loader fills, wherever the access allows one.
-    let call_metadata = !options.lld && options.pie && options.shared.is_none() && image.symtab.is_some();
+    let call_metadata =
+        !options.lld && options.pie && options.shared.is_none() && image.symtab.is_some() && !options.call_all_fixed;
+    let mut call_deltas = Vec::new();
     let identity = |name: &[u8]| {
         (
             name.len() as u32,
@@ -75,7 +77,7 @@ pub fn resolve(
         exported_thread_locals(image, objects, machine)
     };
     for (k, (object, old)) in objects.iter().enumerate() {
-        let mut calls = Vec::new();
+        let mut calls = if old.present.is_some() { old.gnu_calls.clone() } else { Vec::new() };
         // An object's stubs and slots are its own: laid out again, it
         // leaves none behind that another object reads.
         let mut stubs: FxHashMap<Vec<u8>, u64> = FxHashMap::default();
@@ -130,7 +132,8 @@ pub fn resolve(
                     && object.symbols[index].binding() != STB_LOCAL
                     && machine.gnu_localizing_call(rela.kind)
                     && (target.gnu_hidden
-                        || target.gnu_localized && options.hidden_call_targets.binary_search(&identity(&name)).is_ok())
+                        || target.gnu_localized && options.hidden_call_targets.contains(&identity(&name)))
+                    && !options.fixed_local.contains(&name)
                 {
                     calls.push(identity(&name));
                 }
@@ -252,14 +255,18 @@ pub fn resolve(
         }
         calls.sort_unstable();
         calls.dedup();
-        // A visible call that goes away cannot change this GNU metadata policy.
         if call_metadata && old.gnu_calls != calls {
-            return Err("changed calls to a hidden GNU PIE target need a full link".into());
+            plan.gnu_calls_changed = true;
+            call_deltas
+                .extend(old.gnu_calls.iter().filter(|key| calls.binary_search(key).is_err()).map(|&key| (key, -1)));
+            call_deltas
+                .extend(calls.iter().filter(|key| old.gnu_calls.binary_search(key).is_err()).map(|&key| (key, 1)));
         }
         plan.gnu_calls.push(calls);
         plan.objects[k].targets = targets;
         plan.owned.push((plan.stubs.len(), plan.slots.len()));
     }
+    plan.gnu_call_deltas = options.hidden_call_targets.changes(&call_deltas)?;
     Ok(())
 }
 /// The thread-locals among the objects' names that the image defines and

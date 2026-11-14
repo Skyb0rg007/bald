@@ -718,19 +718,24 @@ fn write_inner(
             && !layout.target.lld
             && bald_input_cache_state::incremental_enabled(cache.read())
             && layout.dynamic.info.as_ref().is_none_or(|info| !info.metadata.shared)
-            && let (Some(path), Some(keys)) = (cache.read().cache_path(), cache.read().name_hash_keys())
+            && let (Some(path), Some(keys)) = (cache.read().cache_path(), cache.name_hash_keys())
         {
             let calls = layout.dynamic.info.as_ref().and_then(|info| info.metadata.gnu_hidden_calls.as_deref());
             bald_elf_replace_state::calls::write(
                 path,
                 cache.next_generation(),
-                calls.into_iter().flatten().map(|&(_, source)| {
+                calls.into_iter().flatten().map(|&(target, source, fixed)| {
                     let object = files[source.file.index()];
                     let name = object.sym_name(&object.symbols[source.sym.index()]);
                     (
-                        name.len() as u32,
-                        bald_input_name::name_bytes_hash(name),
-                        bald_input_name::name_confirm(keys, name),
+                        (
+                            name.len() as u32,
+                            bald_input_name::name_bytes_hash(name),
+                            bald_input_name::name_confirm(keys, name),
+                        ),
+                        target.get(),
+                        source.file.get(),
+                        fixed,
                     )
                 }),
             );
