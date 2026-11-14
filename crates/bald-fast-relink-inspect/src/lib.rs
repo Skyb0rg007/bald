@@ -84,7 +84,14 @@ fn unchanged(check: &FileCheck<'_>, observed: Option<MetadataIdentity>) -> Optio
     thread_local!(static PIECE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) });
     let path = std::path::Path::new(check.disk_path.as_ref());
     let before = observed.or_else(|| bald_input_cache_io::stat_path(path).map(|(_, id)| id))?;
-    if !cfg!(target_os = "linux") || check.renamed || check.chash == UNKNOWN_CONTENT_HASH || before.size != check.size {
+    // A wide input is hashed in pieces where it is mapped whole.
+    let wide = before.size >= bald_input_fingerprint::WIDE as u64;
+    if !cfg!(target_os = "linux")
+        || check.renamed
+        || check.chash == UNKNOWN_CONTENT_HASH
+        || before.size != check.size
+        || wide
+    {
         return None;
     }
     PIECE.with_borrow_mut(|piece| {

@@ -21,14 +21,43 @@ const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 /// never returns it, so it matches no file.
 pub const UNKNOWN_CONTENT_HASH: u64 = 0;
 
+/// From this many bytes an input is hashed in pieces, on several cores.
+pub const WIDE: usize = 64 << 20;
+const PIECE: usize = 8 << 20;
+
 /// Unchanged-byte proof: XXH3-128 folded to 64 bits. Timestamp churn relies
 /// on this hash alone; the previous multiply-xor lanes cancelled paired
 /// high-bit edits.
+///
+/// An input of [`WIDE`] bytes or more is the hash of its length and of
+/// each 8 MiB piece's XXH3-128, the pieces hashed on threads of their own:
+/// one core took 115 ms for a gigabyte archive, on every relink that read
+/// it. The threads are not the link's pool's, whose workers take other
+/// work while they wait and may then ask for what the caller is making.
 pub fn probe_hash(bytes: &[u8]) -> u64 {
-    fold_hash(twox_hash::XxHash3_128::oneshot(bytes))
+    if bytes.len() < WIDE {
+        return fold_hash(twox_hash::XxHash3_128::oneshot(bytes));
+    }
+    let pieces: Vec<&[u8]> = bytes.chunks(PIECE).collect();
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(pieces.len()).min(16);
+    let mut hashes = vec![0u128; pieces.len()];
+    std::thread::scope(|scope| {
+        let share = pieces.len().div_ceil(threads);
+        for (pieces, hashes) in pieces.chunks(share).zip(hashes.chunks_mut(share)) {
+            scope.spawn(move || {
+                for (piece, hash) in pieces.iter().zip(hashes) {
+                    *hash = twox_hash::XxHash3_128::oneshot(piece);
+                }
+            });
+        }
+    });
+    let mut whole = twox_hash::XxHash3_128::new();
+    whole.write(&(bytes.len() as u64).to_le_bytes());
+    hashes.iter().for_each(|hash| whole.write(&hash.to_le_bytes()));
+    fold_hash(whole.finish_128())
 }
 
-/// [`probe_hash`] of bytes that arrive in pieces.
+/// [`probe_hash`] of bytes that arrive in pieces, fewer than [`WIDE`] in all.
 pub struct ProbeHasher(twox_hash::XxHash3_128);
 
 impl Default for ProbeHasher {
@@ -50,6 +79,21 @@ impl ProbeHasher {
 fn fold_hash(wide: u128) -> u64 {
     let folded = (wide as u64) ^ ((wide >> 64) as u64);
     if folded == UNKNOWN_CONTENT_HASH { 1 } else { folded }
+}
+
+#[test]
+fn a_wide_input_is_told_from_one_that_differs_anywhere() {
+    let mut bytes = vec![7u8; WIDE + 3 * PIECE + 5];
+    let hash = probe_hash(&bytes);
+    assert_eq!(hash, probe_hash(&bytes.clone()));
+    for at in [0, PIECE - 1, PIECE, WIDE, bytes.len() - 1] {
+        bytes[at] ^= 0x80;
+        assert_ne!(probe_hash(&bytes), hash, "{at}");
+        bytes[at] ^= 0x80;
+    }
+    // Nor is it one of the same pieces with another length.
+    assert_ne!(probe_hash(&bytes[..bytes.len() - 1]), hash);
+    assert_ne!(probe_hash(&bytes[..WIDE - 1]), probe_hash(&bytes[..WIDE]));
 }
 
 #[test]
