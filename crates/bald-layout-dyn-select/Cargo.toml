@@ -9,6 +9,7 @@ edition.workspace = true
 
 [dependencies]
 bald-script-early = { path = "../bald-script-early" }
+bald-dso-definitions = { path = "../bald-dso-definitions" }
 bald-dso-group-rescan = { path = "../bald-dso-group-rescan" }
 bald-layout-dyn-demand = { path = "../bald-layout-dyn-demand" }
 bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }

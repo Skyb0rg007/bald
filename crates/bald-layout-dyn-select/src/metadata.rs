@@ -11,30 +11,39 @@ pub(super) fn effective_dynamic(
     retained_dsos: &[DsoId],
     options: crate::SelectionOptions<'_>,
 ) -> FxHashMap<GlobalId, EffectiveDynamic> {
+    use rayon::prelude::*;
+    // Each import's metadata is its own; judge them in parallel and insert in
+    // import order, so the map is built as a walk would build it.
+    let mut first = rustc_hash::FxHashSet::default();
+    let imports: Vec<GlobalId> =
+        import_order.iter().chain(naked_dynamic_imports).copied().filter(|&global| first.insert(global)).collect();
+    let judged: Vec<Option<EffectiveDynamic>> = (imports.par_iter())
+        .with_min_len(256)
+        .map(|&global_index| {
+            let global = &resolution.globals[global_index.index()];
+            if !matches!(global.def, Definition::Dynamic { .. } | Definition::WeakUndef | Definition::DeferredUndef) {
+                return None;
+            }
+            let original = original_metadata(global);
+            let (source, sym_type, size) =
+                bald_dso_selection_policy::selected_metadata(dsos, global, retained_dsos, options.lld);
+            let mut selected = EffectiveDynamic { source, sym_type, size };
+            if options.lld && selected.source.dso().is_none() {
+                selected.sym_type = bald_layout_dyn_common::undefined::lld_type(
+                    files,
+                    dsos,
+                    resolution,
+                    global_index,
+                    options.order.file_positions,
+                    options.order.dso_positions,
+                );
+            }
+            (selected != original).then_some(selected)
+        })
+        .collect();
     let mut effective = FxHashMap::default();
-    for &global_index in import_order.iter().chain(naked_dynamic_imports) {
-        if effective.contains_key(&global_index) {
-            continue;
-        }
-        let global = &resolution.globals[global_index.index()];
-        if !matches!(global.def, Definition::Dynamic { .. } | Definition::WeakUndef | Definition::DeferredUndef) {
-            continue;
-        }
-        let original = original_metadata(global);
-        let (source, sym_type, size) =
-            bald_dso_selection_policy::selected_metadata(dsos, global, retained_dsos, options.lld);
-        let mut selected = EffectiveDynamic { source, sym_type, size };
-        if options.lld && selected.source.dso().is_none() {
-            selected.sym_type = bald_layout_dyn_common::undefined::lld_type(
-                files,
-                dsos,
-                resolution,
-                global_index,
-                options.order.file_positions,
-                options.order.dso_positions,
-            );
-        }
-        if selected != original {
+    for (global_index, selected) in imports.into_iter().zip(judged) {
+        if let Some(selected) = selected {
             effective.insert(global_index, selected);
         }
     }

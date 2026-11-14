@@ -417,20 +417,25 @@ fn walk_occurrences<'link>(
             if state.direct_identities.as_ref().is_some_and(|seen| seen.contains(&identities[index])) {
                 return (state.used_dsos.len(), state.dso_undefined_generation);
             }
-            let answers = |d: &Demand, symbol, provider: Option<&DsoId>| {
+            let answers = |d: &Demand, symbol: &bald_dso_definitions::DsoSym<'_>, provider: Option<&DsoId>| {
                 d.regular && provider.is_none_or(|provider| provider.index() == index)
                     || d.dso && !already_available
                     || d.common && dso.displaces_common(symbol)
                     || d.archive && dso.archive_mode.is_some()
             };
+            // Whether any name answers is a question about each name alone:
+            // large walks ask in parallel.
+            let large = dso.defs.len().min(state.unresolved.len()) >= 4096;
             let demanded_directly = if dso.defs.len() < state.unresolved.len() {
-                (dso.defs.iter()).any(|(name, symbol)| {
+                let hit = |(name, symbol): (&&[u8], &&bald_dso_definitions::DsoSym<'_>)| {
                     state.unresolved.get(name).is_some_and(|d| answers(d, symbol, state.common_providers.get(name)))
-                })
+                };
+                if large { dso.defs.par_iter().any(hit) } else { dso.defs.iter().any(hit) }
             } else {
-                (state.unresolved.iter()).any(|(name, demand)| {
+                let hit = |(name, demand): (&&[u8], &Demand)| {
                     dso.definition(name).is_some_and(|s| answers(demand, s, state.common_providers.get(name)))
-                })
+                };
+                if large { state.unresolved.par_iter().any(hit) } else { state.unresolved.iter().any(hit) }
             };
             let demanded_directly = demanded_directly
                 || (!lld

@@ -6499,6 +6499,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-dso-definitions",
  "bald-dso-group-rescan",
  "bald-dso-selection-policy",
  "bald-dynamic",
