@@ -759,6 +759,14 @@ fn relaxation_shrinks_text_and_preserves_calls_like_mold() {
         let mold = la.gcc("mold", "mold", &["-static", "-O2"], &[&src]);
         la.check(&mold, "ok counter=42");
         if available(OBJDUMP) {
+            let rewrites = |image: &Path| {
+                let output = Command::new(OBJDUMP).arg("-d").arg(image).output().unwrap();
+                assert!(output.status.success());
+                let dis = String::from_utf8_lossy(&output.stdout);
+                ["pcaddi", "lu12i.w", "add.d", "ori"]
+                    .map(|opcode| dis.lines().filter(|line| line.split_whitespace().nth(2) == Some(opcode)).count())
+            };
+            assert_eq!(rewrites(&relaxed), rewrites(&mold), "address/TLS relaxation rewrites differ");
             let main_instructions = |image: &Path| {
                 let output = Command::new(OBJDUMP).args(["-d", "--disassemble=main"]).arg(image).output().unwrap();
                 assert!(output.status.success());
