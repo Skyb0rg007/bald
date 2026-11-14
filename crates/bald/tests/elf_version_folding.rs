@@ -3,6 +3,8 @@
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_base::elf_tools::readelf_stdout;
+use bald_test_support_elf::elf_script::system_ld;
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -73,7 +75,7 @@ fn matching_tls_versions_still_link() {
     let mut t = TestDir::new();
     let script = version_script(&t);
     for version in ["@V", "@@V"] {
-        // GNU ld rejects a default-version alias of its own plain definition.
+        // A distinct implementation name avoids GNU's duplicate self-alias rule.
         let definition = if version == "@@V" { "impl" } else { "foo" };
         let provider = t.obj(
             "provider.s",
@@ -98,13 +100,6 @@ fn matching_tls_versions_still_link() {
                     &[&reference, &provider],
                     &["-shared", &script, if lld { "--personality=lld" } else { "--personality=gnu" }],
                 );
-                // GNU treats a default-version alias to the same definition
-                // as a duplicate; LLD accepts that self-alias.
-                if !lld && version == "@@V" {
-                    assert!(!out.status.success(), "GNU accepted a duplicate default-version self-alias");
-                    assert!(String::from_utf8_lossy(&out.stderr).contains("multiple definition"), "{out:?}");
-                    continue;
-                }
                 assert!(out.status.success(), "{out:?}");
                 let symbols = readelf_stdout(&["--dyn-syms", "-W"], &t.path("out"));
                 assert!(
@@ -112,6 +107,40 @@ fn matching_tls_versions_still_link() {
                     "{symbols}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn default_tls_version_self_alias_follows_the_linker_dialect() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: host cannot assemble x86-64 ELF");
+        return;
+    }
+    let mut t = TestDir::new();
+    let script = version_script(&t);
+    let object = t.obj(
+        "self.s",
+        ".section .tdata,\"awT\",@progbits\n.globl foo\n.type foo,@tls_object\nfoo: .long 7\n.symver foo,foo@@V\n",
+        &[],
+    );
+    for lld in [false, true] {
+        let out =
+            link(&t, &[&object], &["-shared", &script, if lld { "--personality=lld" } else { "--personality=gnu" }]);
+        assert_eq!(out.status.success(), lld, "{out:?}");
+        if !lld {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("multiple definition"), "{out:?}");
+        }
+        let reference = if lld { Some(reference_lld_path(Flavor::LdLld)) } else { system_ld().map(Into::into) };
+        if let Some(reference) = reference {
+            let out = Command::new(reference)
+                .args(["-shared", &script])
+                .arg(&object)
+                .arg("-o")
+                .arg(t.path("reference"))
+                .output()
+                .unwrap();
+            assert_eq!(out.status.success(), lld, "{out:?}");
         }
     }
 }

@@ -230,10 +230,15 @@ fn check(target: &str) {
                     // The input relocation points at the immediate, two bytes
                     // into the ADDIS that replaces the GOT load or address.
                     assert_eq!(instruction(&image, get + high - 2, true), 0x3c62_0000);
-                    assert_eq!(instruction(&image, get + high + 2, true), 0x3863_0000);
+                    let low = relocation_offset(&object, if gd { "R_PPC_TLSGD" } else { "R_PPC_TLS" });
+                    assert_eq!(instruction(&image, get + low, true), 0x3863_0000);
                     assert!(!records.contains("__tls_get_addr"), "{records}");
-                } else if target.starts_with("loongarch") && !gd && personality == "lld" {
-                    // LLD relaxes local IE even with --no-relax: no GOT remains.
+                } else if target.starts_with("loongarch")
+                    && !gd
+                    && instruction(&image, get + high, false) == 0x0340_0000
+                {
+                    // A relaxed IE sequence materializes exactly TP + 0.
+                    // PCADD inputs can retain a GOT load even under LLD.
                     assert_eq!(instruction(&image, get + high, false), 0x0340_0000);
                     assert_eq!(instruction(&image, get + low, false), 0x0380_0004);
                     assert_eq!(
