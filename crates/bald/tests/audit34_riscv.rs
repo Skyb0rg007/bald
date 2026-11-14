@@ -3,6 +3,8 @@
 //! attribute merging) against GNU ld 2.44 (riscv64 cross) and LLD 23.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::elf_tools::{available, read_at_va};
+use bald_test_support_lld::{Flavor, reference_lld_path};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -303,30 +305,23 @@ fn a34_riscv_07_lld_pie_readonly_word_to_a_library_symbol_uses_copy_and_canonica
 }
 
 /// Every `auipc rd` followed by a load from `rd`: (auipc address, load
-/// target), from `llvm-objdump -d`'s raw little-endian instruction bytes.
+/// target). Read instruction bytes directly: objdump releases print either
+/// individual bytes or a single little-endian instruction word.
 fn auipc_load_targets(image: &Path) -> Vec<(u64, u64)> {
-    let text = tool("llvm-objdump", &["-d", "-j", ".text"], image);
-    let insns: Vec<(u64, u32)> = text
-        .lines()
-        .filter_map(|line| {
-            let (address, rest) = line.trim_start().split_once(':')?;
-            let address = u64::from_str_radix(address, 16).ok()?;
-            let first = rest.split_whitespace().next()?;
-            // LLVM prints either one instruction word or four raw bytes.
-            let word = if first.len() == 8 {
-                u32::from_str_radix(first, 16).ok()?
-            } else {
-                let bytes: Vec<u8> = rest
-                    .split_whitespace()
-                    .take(4)
-                    .map(|b| u8::from_str_radix(b, 16))
-                    .collect::<Result<_, _>>()
-                    .ok()?;
-                u32::from_le_bytes(bytes.try_into().ok()?)
-            };
-            Some((address, word))
-        })
-        .collect();
+    let (address, size) = section(image, ".text");
+    let bytes = read_at_va(image, address, size as usize);
+    let mut insns = Vec::new();
+    let mut at = 0;
+    while at + 2 <= bytes.len() {
+        if bytes[at] & 3 != 3 {
+            at += 2;
+            continue;
+        }
+        assert!(at + 4 <= bytes.len(), "truncated instruction at {at:#x}");
+        let word = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+        insns.push((address + at as u64, word));
+        at += 4;
+    }
     let mut targets = Vec::new();
     for (i, &(address, word)) in insns.iter().enumerate() {
         if word & 0x7f != 0x17 {
@@ -392,16 +387,64 @@ fn a34_riscv_08_tlsdesc_hi20_addends_follow_each_personality() {
          addi a0, a0, %tlsdesc_add_lo(.Lc)\n jalr t0, 0(a1), %tlsdesc_call(.Lc)\n\
          .section .tbss,\"awT\",@nobits\n.globl lv\nlv: .zero 16\n",
     );
-    linked(&dir, "ld", &["-shared", "main.o", "-o", "gnu.so"]);
-    let image = dir.join("gnu.so");
-    let slot = dynamic_slot(&image, "R_RISCV_TLSDESC", "lv");
-    let first = auipc_load_targets(&image)[0];
-    assert_eq!(first.1, slot, "GNU ld 2.44 drops the addend: the load reads lv's descriptor at {slot:#x}");
-    linked(&dir, "ld.lld", &["-shared", "ext.o", "-o", "libext.so"]);
-    linked(&dir, "ld.lld", &["main.o", "libext.so", "-o", "lld"]);
-    let image = dir.join("lld");
-    let slot = dynamic_slot(&image, "R_RISCV_TLS_TPREL64", "ext");
-    let loads = auipc_load_targets(&image);
-    assert_eq!(loads.len(), 1, "one initial-exec load: {loads:x?}");
-    assert_eq!(loads[0].1, slot + 4, "LLD 23 loads from the TP-offset slot + the addend");
+    for (name, linker, lld) in [
+        ("gnu-reference", PathBuf::from("riscv64-linux-gnu-ld"), false),
+        ("gnu", driver(&dir, "ld"), false),
+        ("lld-reference", reference_lld_path(Flavor::LdLld), true),
+        ("lld", driver(&dir, "ld.lld"), true),
+    ] {
+        if name == "gnu-reference" && !available("riscv64-linux-gnu-ld") {
+            eprintln!("skipping GNU reference row: riscv64-linux-gnu-ld unavailable");
+            continue;
+        }
+        let mut previous = None;
+        let library = format!("{name}-ext.so");
+        let output = format!("{name}-out");
+        for cache in [PathBuf::from("0"), dir.join(format!("{name}-cache"))] {
+            for _ in 0..2 {
+                let run = |args: &[&str]| {
+                    let out = Command::new(&linker)
+                        .current_dir(&dir)
+                        .env("BALD_PERSONALITY", if lld { "lld" } else { "gnu" })
+                        .env("BALD_CACHE", &cache)
+                        .args(args)
+                        .output()
+                        .unwrap();
+                    assert!(out.status.success(), "{name} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+                };
+                if lld {
+                    run(&["-shared", "ext.o", "-o", &library]);
+                    run(&["main.o", &library, "-o", &output]);
+                } else {
+                    run(&["-shared", "main.o", "-o", &output]);
+                }
+                let image = dir.join(&output);
+                let loads = auipc_load_targets(&image);
+                let slot = if lld {
+                    let slot = dynamic_slot(&image, "R_RISCV_TLS_TPREL64", "ext");
+                    assert_eq!(loads.len(), 1, "{name}: one initial-exec load: {loads:x?}");
+                    assert_eq!(loads[0].1, slot + 4, "{name}: initial-exec slot plus addend");
+                    slot
+                } else {
+                    let slot = dynamic_slot(&image, "R_RISCV_TLSDESC", "lv");
+                    let ext = dynamic_slot(&image, "R_RISCV_TLSDESC", "ext");
+                    assert_eq!(loads.len(), 2, "{name}: two descriptor loads: {loads:x?}");
+                    assert_eq!(loads[0].1, slot, "{name}: GNU drops lv's descriptor addend");
+                    assert_eq!(loads[1].1, ext, "{name}: GNU drops ext's descriptor addend");
+                    slot
+                };
+                let (text_address, text_size) = section(&image, ".text");
+                let current = (
+                    slot,
+                    loads,
+                    read_at_va(&image, text_address, text_size as usize),
+                    read_at_va(&image, slot, if lld { 8 } else { 16 }),
+                );
+                if let Some(previous) = &previous {
+                    assert_eq!(&current, previous, "{name}: cold and cached instructions, targets and slot bytes");
+                }
+                previous = Some(current);
+            }
+        }
+    }
 }

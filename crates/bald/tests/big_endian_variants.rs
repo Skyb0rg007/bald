@@ -806,7 +806,7 @@ fn assert_twins(v: &Variant, be: &Path, le: &Path) {
     assert!(compared > 0, "{}: no data objects compared", v.name);
     // Tables of words the linker filled.
     let word = if b.wide { 8 } else { 4 };
-    for name in [".got", ".got.plt", ".igot", ".init_array", ".fini_array", ".data.rel.ro", ".ARM.exidx"] {
+    for name in [".got", ".got.plt", ".igot", ".init_array", ".fini_array", ".data.rel.ro", ".ARM.exidx", ".relr.dyn"] {
         let Some(section) = b.section(name) else {
             continue;
         };
@@ -843,19 +843,32 @@ fn static_pie_relocates_itself() {
         }
         let t = T::new(v);
         let flags = ["-static", "-pie", "--no-dynamic-linker"];
-        let (pie, _) = t.twins(true, &flags, "spie");
-        let relr = [&flags[..], &["-z", "pack-relative-relocs"]].concat();
-        let (packed, _) = t.twins(true, &relr, "spie-relr");
+        let ordinary = [&flags[..], &["--personality=gnu"]].concat();
+        let (pie, _) = t.twins(true, &ordinary, "spie");
+        let relr = [&ordinary[..], &["-z", "pack-relative-relocs"]].concat();
+        let (packed, _) = t.twins(true, &relr, "spie-gnu-relr");
         let relocs = readelf_out(&["-r"], &pie);
         assert!(relocs.contains("_RELATIVE"), "{}: {relocs}", v.name);
         assert!(!relocs.contains("DTPMOD"), "{}: {relocs}", v.name);
+        if v.name.starts_with("riscv") {
+            let tags = readelf_out(&["-d"], &pie);
+            assert!(tags.contains("(RELA)") && !tags.contains("(RELR)"), "{}: {tags}", v.name);
+        }
         let tags = readelf_out(&["-d"], &packed);
         if v.name.starts_with("aarch64") {
             assert!(tags.contains("(RELR)"), "{}: {tags}", v.name);
         } else {
-            // GNU target ports without RELR support ignore this -z option.
+            // GNU target ports without RELR support ignore the request.
             assert!(!tags.contains("(RELR)"), "{}: {tags}", v.name);
             assert!(readelf_out(&["-r"], &packed).contains("_RELATIVE"), "{}", v.name);
+        }
+        if v.name.starts_with("riscv") {
+            // Keep a positive packed-RELR image and endian twin comparison
+            // beside the GNU port's ignored-option control.
+            let relr = [&flags[..], &["--personality=lld", "-z", "pack-relative-relocs"]].concat();
+            let (packed, _) = t.twins(true, &relr, "spie-lld-relr");
+            let tags = readelf_out(&["-d"], &packed);
+            assert!(tags.contains("(RELR)"), "{}: {tags}", v.name);
         }
     }
 }
