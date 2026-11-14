@@ -362,7 +362,7 @@ pub fn apply_section_order(
                 match section_order {
                     bald_args_elf::SectionOrder::Reverse => list.reverse(),
                     &bald_args_elf::SectionOrder::Shuffle(seed) => {
-                        shuffle(&mut list, seed, output_section);
+                        shuffle(&mut list, seed, &outsecs.secs[output_section].name);
                     }
                     bald_args_elf::SectionOrder::ShuffleMatching(rules) => {
                         for (glob, seed) in rules.iter() {
@@ -379,7 +379,7 @@ pub fn apply_section_order(
                             if seed == u64::MAX {
                                 matched.reverse();
                             } else {
-                                shuffle(&mut matched, seed, output_section);
+                                shuffle(&mut matched, seed, &outsecs.secs[output_section].name);
                             }
                             for (&at, section) in places.iter().zip(matched) {
                                 list[at] = section;
@@ -656,10 +656,15 @@ pub fn apply_link_order(
     }
     link_order_targets
 }
-fn shuffle<T>(list: &mut [T], seed: u64, output_section: OutputSectionId) {
+/// An output section's shuffled order follows from the seed, its name and
+/// how many sections it has, and from nothing else in the link: an edit to
+/// another object leaves it as it was, as a patch of the image does.
+fn shuffle<T>(list: &mut [T], seed: u64, output_section: &[u8]) {
+    let named = output_section
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325u64, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3));
     for i in (1..list.len()).rev() {
-        let j = (splitmix64(seed ^ ((output_section.get() as u64) << 32) ^ (i as u64).wrapping_mul(0x9E37))
-            % (i as u64 + 1)) as usize;
+        let j = (splitmix64(seed ^ named ^ (i as u64).wrapping_mul(0x9E37)) % (i as u64 + 1)) as usize;
         list.swap(i, j);
     }
 }
@@ -706,7 +711,12 @@ fn place_ranked(
     place_first(&orphans, files, deletions, placements, outsecs, incremental);
     Ok(())
 }
-pub fn shuffle_plans(files: &[FileRef], plans: &mut [ScriptSecPlan], order: &bald_args_elf::SectionOrder) {
+pub fn shuffle_plans(
+    files: &[FileRef],
+    plans: &mut [ScriptSecPlan],
+    order: &bald_args_elf::SectionOrder,
+    outsecs: &OutSecs,
+) {
     for plan in plans {
         for group in &plan.order_groups {
             let bald_layout_script_types::ScriptOrderGroup::Unsorted(range) = group else { continue };
@@ -715,7 +725,9 @@ pub fn shuffle_plans(files: &[FileRef], plans: &mut [ScriptSecPlan], order: &bal
             let mut items: Vec<_> = positions.iter().map(|&at| plan.items[at].clone()).collect();
             match order {
                 bald_args_elf::SectionOrder::Reverse => items.reverse(),
-                bald_args_elf::SectionOrder::Shuffle(seed) => shuffle(&mut items, *seed, plan.out_sec),
+                bald_args_elf::SectionOrder::Shuffle(seed) => {
+                    shuffle(&mut items, *seed, &outsecs.secs[plan.out_sec].name)
+                }
                 bald_args_elf::SectionOrder::ShuffleMatching(rules) => {
                     for (pattern, seed) in rules.iter() {
                         let pattern = bald_symbol_pattern::Pattern::parse(pattern);
@@ -734,7 +746,7 @@ pub fn shuffle_plans(files: &[FileRef], plans: &mut [ScriptSecPlan], order: &bal
                         if *seed == u64::MAX {
                             selected.reverse();
                         } else {
-                            shuffle(&mut selected, *seed, plan.out_sec);
+                            shuffle(&mut selected, *seed, &outsecs.secs[plan.out_sec].name);
                         }
                         for (index, item) in positions.into_iter().zip(selected) {
                             items[index] = item;
@@ -768,7 +780,7 @@ pub fn shuffle_before_ordering(
         );
     if early && !relocatable {
         if scripted {
-            shuffle_plans(files, plans, order);
+            shuffle_plans(files, plans, order, outsecs);
         } else {
             apply_section_order(diagnostics, files, false, false, order, deletions, outsecs, placements, incremental);
         }

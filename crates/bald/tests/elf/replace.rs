@@ -290,7 +290,7 @@ fn repeated_hidden_global_replacements_keep_one_current_definition() {
             assert_ne!(fields[6], "UND", "{image}: {table}");
             fields[2..6].iter().map(|field| (*field).to_owned()).collect::<Vec<_>>()
         };
-        // PIE localizes hidden globals: GNU clears their visibility, LLD keeps it.
+        // Calls localize hidden globals: GNU clears visibility, LLD keeps it.
         // The current body size and metadata must agree with the fresh link too.
         assert_eq!(metadata("out"), metadata("fresh"));
     }
@@ -1078,6 +1078,65 @@ fn a_full_link_writes_over_the_kept_copy_of_a_deleted_output() {
     assert_eq!(stdout(&image, &[]), expected);
     assert_eq!(route(&bound()), "null");
     assert_eq!(stdout(&image, &[]), expected);
+}
+
+/// `--shuffle-sections` orders a table's members by the seed, the table's
+/// name and how many they are: an edit that gives another object a section
+/// an earlier input did not have, so that the link meets its output
+/// sections in another order, leaves the table as it was, and as the patch
+/// leaves it. (The order followed the table's place among the output
+/// sections, and the patched library summed its table otherwise than a
+/// full link's.)
+#[test]
+fn a_shuffled_table_keeps_its_order_when_another_object_changes() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nextern unsigned __start_tab[], __stop_tab[];\nint first(int);\n\
+         int main(int argc, char **argv) {\n  unsigned h = first(argc);\n\
+           for (unsigned *m = __start_tab; m < __stop_tab; m++) h = h * 31u + *m;\n\
+           printf(\"%u\\n\", h);\n  return 0;\n}\n",
+        FLAGS,
+    );
+    // With the table of addresses, this object is the first to have
+    // relocated constants; without, a member of the table comes first.
+    let first = |pointers: bool| {
+        let table = if pointers { "static int one; static int *const at[] = {&one, &one};\n" } else { "" };
+        let read = if pointers { " + (at[x & 1] != 0)" } else { " + 1" };
+        format!("{table}int first(int x) {{ return x{read}; }}\n")
+    };
+    let member = |n: u32| {
+        format!(
+            "static int own{n};\nunsigned member{n} __attribute__((section(\"tab\"), used)) = {n};\n\
+             int *const at{n}[] __attribute__((used)) = {{&own{n}}};\n"
+        )
+    };
+    t.obj("first.c", &first(true), FLAGS);
+    let mut inputs = vec![main, t.path("first.o")];
+    inputs.extend((1..=5).map(|n| t.obj(&format!("m{n}.c"), &member(n), FLAGS)));
+    let link = |t: &TestDir, cold: bool| {
+        let image = t.path(if cold { "fresh" } else { "out" });
+        let mut command = driver(t, "cc");
+        command
+            .args(LINK)
+            .args(["-Wl,--shuffle-sections=*=3", "-Wl,-z,nostart-stop-gc"])
+            .arg("-o")
+            .arg(&image)
+            .args(&inputs);
+        command.env("BALD_PERSONALITY", "lld").env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
+        let out = command.output().unwrap();
+        assert_success(&out);
+        (stdout(&image, &[]), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (with, log) = link(&t, false);
+    assert_eq!(route(&log), "full");
+    t.obj("first.c", &first(false), FLAGS);
+    let (patched, log) = link(&t, false);
+    assert_eq!(route(&log), "replace", "{log}");
+    assert_eq!((patched.as_str(), link(&t, true).0.as_str()), (with.as_str(), with.as_str()), "{log}");
 }
 
 /// An edit to code using thread-local variables, in each access model: the

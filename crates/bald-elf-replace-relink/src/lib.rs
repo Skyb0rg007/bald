@@ -14,6 +14,8 @@ use bald_input_load::InputContext;
 use std::os::unix::fs::FileExt as _;
 /// A relink the re-placing patch may take, with its changed inputs.
 pub struct Attempt {
+    /// When the attempt began, for what a refusal of it cost.
+    began: std::time::Instant,
     changes: ForeignChanges,
     gc: bool,
     relax: bool,
@@ -118,6 +120,11 @@ pub fn prepare(
     if let Some(why) = bald_elf_replace_admit::refusal(args) {
         return Err(Some(why.into()));
     }
+    let began = std::time::Instant::now();
+    let mut spaced = bald_elf_replace_spaced::Record::of(context.cache_read().cache_path());
+    if let Some((refused, left)) = spaced.skips() {
+        return Err(Some(format!("its last {refused} attempts were refused: {left} more links before the next")));
+    }
     let shared = elf.output_kind == OutputKind::Shared;
     let script = elf.dynamic.version_script.clone().map(std::sync::Arc::new);
     let exports = exports::Policy::of(elf, script.clone()).map(std::sync::Arc::new);
@@ -150,6 +157,7 @@ pub fn prepare(
     let inputs = args.common.inputs.iter().enumerate().filter_map(outright);
     let eager = bald_elf_replace_demand::order::eager_positions(inputs);
     let attempt = |changes| Attempt {
+        began,
         changes,
         gc: elf.layout.gc_sections,
         relax: elf.optimization.relax,
@@ -195,7 +203,10 @@ pub fn prepare(
     }
     match bald_fast_relink_probe::cached_replace_relink(context.cache_read(), &args.common.inputs) {
         ForeignVerdict::Changed(changes) => Ok(attempt(changes)),
-        ForeignVerdict::Full(miss) => Err(Some(format!("its changed inputs: {miss:?}"))),
+        ForeignVerdict::Full(miss) => {
+            spaced.refused(began.elapsed());
+            Err(Some(format!("its changed inputs: {miss:?}")))
+        }
         ForeignVerdict::Null(_) => Err(None),
     }
 }
@@ -215,12 +226,31 @@ pub fn run(
     transaction: &bald_output_io::OutputTransaction,
     timer: &mut bald_timing::Timer,
 ) -> Result<(), String> {
+    let spaced = bald_elf_replace_spaced::Record::of(cache.read().cache_path());
+    let placed = place(attempt, context, cache, output, transaction, timer);
+    match &placed {
+        Ok(()) => spaced.placed(),
+        Err(_) => spaced.refused(attempt.began.elapsed()),
+    }
+    placed
+}
+
+fn place(
+    attempt: &Attempt,
+    context: &InputContext<'_>,
+    cache: CacheCommit<'_>,
+    output: &std::path::Path,
+    transaction: &bald_output_io::OutputTransaction,
+    timer: &mut bald_timing::Timer,
+) -> Result<(), String> {
     timer.phase("replace-prove");
     let read = cache.read();
     let loaded = read.loaded().ok_or("the cache is unreadable")?;
     let size = std::fs::metadata(output).map_or(0, |meta| meta.len() as usize);
     let loose = bald_elf_replace_old::loose(&attempt.changes);
     bald_elf_replace_old::sooner(loose, size, bald_elf_replace_old::rustc(loaded))?;
+    let loose = |file: &&bald_fast_relink_plan::ChangedInput| !file.data.starts_with(b"!<arch>\n");
+    bald_elf_replace_old::fewer(attempt.changes.files.iter().filter(loose).count(), size)?;
     let cache_path = read.cache_path().ok_or("no relink cache")?;
     let state = load_state(read)?;
     let remembered = if state.is_none() { verified::load(cache_path, loaded) } else { Vec::new() };
@@ -305,13 +335,7 @@ pub fn run(
         timer.phase("null-link");
         return Ok(());
     }
-    if inputs.len() > complete::MOST_OBJECTS {
-        return Err(format!(
-            "the edit changes {} objects, more than {}, which a full link places sooner",
-            inputs.len(),
-            complete::MOST_OBJECTS
-        ));
-    }
+    bald_elf_replace_old::fewer(inputs.len(), image.len())?;
     let mut changed = Vec::with_capacity(inputs.len());
     let keys = cache.name_hash_keys().ok_or("no cache name keys")?;
     let mut visibility = bald_elf_replace_imports::Visibility::default();

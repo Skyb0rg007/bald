@@ -3309,6 +3309,7 @@ dependencies = [
  "bald-elf-replace-reach",
  "bald-elf-replace-resolve",
  "bald-elf-replace-room",
+ "bald-elf-replace-spaced",
  "bald-elf-replace-state",
  "bald-elf-replace-symtab",
  "bald-elf-types",
@@ -3412,6 +3413,14 @@ name = "bald-elf-replace-settle"
 version = "1.0.0"
 dependencies = [
  "bald-rayon",
+]
+
+[[package]]
+name = "bald-elf-replace-spaced"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "tempfile",
 ]
 
 [[package]]

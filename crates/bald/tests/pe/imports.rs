@@ -2,8 +2,8 @@
 
 use bald_test_support_lld::{Flavor, reference_lld};
 use bald_test_support_pe::pe::{
-    P, assert_exit_in_prefix, assert_runs_42, bald, bald_as_lld_link, has, hex, pe_data_directory, read_u32, readobj,
-    run, run_err, stderr, tools,
+    P, assert_exit_in_prefix, assert_runs_42, bald, bald_as_lld_link, bald_msvc, has, hex, pe_data_directory, read_u32,
+    readobj, run, run_err, stderr, tools,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -53,10 +53,7 @@ fn traditional_mingw_import_library_builds_a_loadable_table() {
     );
     // LLD sizes its import directory to descriptors; GNU spans .idata.
     let bald = t.path("traditional.exe");
-    run(bald_as_lld_link(t.dir.path())
-        .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
-        .arg(format!("/out:{}", bald.display()))
-        .args([&object, &library]));
+    run(bald_msvc("mainCRTStartup", &bald).args([&object, &library]));
     let lld = t.link_lld("traditional_lld.exe", "mainCRTStartup", &[&object, &library]);
 
     assert_eq!(pe_data_directory(&bald, 1).1, pe_data_directory(&lld, 1).1);
@@ -93,10 +90,7 @@ fn traditional_and_short_import_libraries_share_one_table() {
 
     // LLD sizes its import directory to descriptors; GNU spans .idata.
     let bald = t.path("mixed_imports.exe");
-    run(bald_as_lld_link(t.dir.path())
-        .args(["/entry:mainCRTStartup", "/subsystem:console", "/nodefaultlib"])
-        .arg(format!("/out:{}", bald.display()))
-        .args([&object, &traditional, &short]));
+    run(bald_msvc("mainCRTStartup", &bald).args([&object, &traditional, &short]));
     let lld = t.link_lld("mixed_imports_lld.exe", "mainCRTStartup", &[&object, &traditional, &short]);
 
     assert_eq!(pe_data_directory(&bald, 1).1, 60);

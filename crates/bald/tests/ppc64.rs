@@ -72,7 +72,11 @@ impl Ppc {
     }
     /// Run bald itself.
     fn bald(&self, args: &[&str], output: &Path, inputs: &[&Path]) -> std::process::Output {
+        self.bald_as("gnu", args, output, inputs)
+    }
+    fn bald_as(&self, personality: &str, args: &[&str], output: &Path, inputs: &[&Path]) -> std::process::Output {
         Command::new(bald_test_support_base::bald_executable())
+            .env("BALD_PERSONALITY", personality)
             .args(args)
             .arg("-o")
             .arg(output)
@@ -671,27 +675,13 @@ fn elfv1_flags_follow_the_frontend_policy() {
     // e_flags sits at 48 in a 64-bit header; 1 says ELFv1.
     bytes[48..52].copy_from_slice(&1u32.to_le_bytes());
     std::fs::write(&obj, bytes).unwrap();
-    let linked = p.t.path("out.o");
-    let output = Command::new(bald_test_support_base::bald_executable())
-        .env("BALD_PERSONALITY", "gnu")
-        .arg("-r")
-        .arg(&obj)
-        .arg("-o")
-        .arg(&linked)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let bytes = std::fs::read(&linked).unwrap();
+    let gnu = p.bald(&["-r"], &p.t.path("gnu.o"), &[&obj]);
+    assert!(gnu.status.success(), "{}", String::from_utf8_lossy(&gnu.stderr));
+    let bytes = std::fs::read(p.t.path("gnu.o")).unwrap();
     assert_eq!(u32::from_le_bytes(bytes[48..52].try_into().unwrap()) & 3, 1);
-    let lld = p.t.path(&format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
-    make_file_link(bald_test_support_base::bald_executable(), &lld).unwrap();
-    let rejected = Command::new(lld).arg("-r").arg(&obj).arg("-o").arg(&linked).output().unwrap();
-    assert!(!rejected.status.success());
-    assert!(
-        String::from_utf8_lossy(&rejected.stderr).contains("ELFv1"),
-        "{}",
-        String::from_utf8_lossy(&rejected.stderr)
-    );
+    let output = p.bald_as("lld", &["-r"], &p.t.path("out.o"), &[&obj]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("ELFv1"), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 /// Power10 code (`-mcpu=power10`) keeps no TOC pointer: its calls are
@@ -960,51 +950,38 @@ fn pc_relative_references_to_absolute_symbols_are_refused_in_pic_output() {
         p.object(&src, &["-mcpu=power10"])
     };
     let out = p.t.path("out");
-    // This test covers LLD's absolute-symbol bounds. GNU accepts TOC forms.
-    let lld = p.t.path(&format!("ld.lld{}", std::env::consts::EXE_SUFFIX));
-    make_file_link(bald_test_support_base::bald_executable(), &lld).unwrap();
-    let link = |args: &[&str], inputs: &[&Path]| {
-        Command::new(&lld).args(args).arg("-o").arg(&out).args(inputs).output().unwrap()
-    };
-    for (name, body, rtype) in [
-        ("pcrel", "paddi 3, 0, abs1@pcrel, 1", "R_PPC64_PCREL34"),
-        ("rel16", "addis 3, 12, abs1-f@ha\naddi 3, 3, abs1-f@l", "R_PPC64_REL16_HA"),
-        ("toc", "addis 3, 2, abs1@toc@ha\naddi 3, 3, abs1@toc@l", "R_PPC64_TOC16_HA"),
-        ("call", "bl abs1\nnop", "R_PPC64_REL24"),
-        ("word", ".reloc ., R_PPC64_REL32, abs1\n.long 0", "R_PPC64_REL32"),
-    ] {
-        let obj = assemble(name, body);
-        for kind in ["-pie", "-shared"] {
-            let refused = link(&[kind, "-e", "f"], &[&obj]);
-            let stderr = String::from_utf8_lossy(&refused.stderr);
-            assert!(
-                !refused.status.success()
-                    && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
-                "{name} {kind}: {stderr}"
-            );
-        }
-        if name == "toc" {
+    for personality in ["gnu", "lld"] {
+        for (name, body, rtype) in [
+            ("pcrel", "paddi 3, 0, abs1@pcrel, 1", "R_PPC64_PCREL34"),
+            ("rel16", "addis 3, 12, abs1-f@ha\naddi 3, 3, abs1-f@l", "R_PPC64_REL16_HA"),
+            ("toc", "addis 3, 2, abs1@toc@ha\naddi 3, 3, abs1@toc@l", "R_PPC64_TOC16_HA"),
+            ("call", "bl abs1\nnop", "R_PPC64_REL24"),
+            ("word", ".reloc ., R_PPC64_REL32, abs1\n.long 0", "R_PPC64_REL32"),
+        ] {
+            let obj = assemble(name, body);
             for kind in ["-pie", "-shared"] {
-                let gnu = Command::new(bald_test_support_base::bald_executable())
-                    .env("BALD_PERSONALITY", "gnu")
-                    .args([kind, "-e", "f"])
-                    .arg(&obj)
-                    .arg("-o")
-                    .arg(&out)
-                    .output()
-                    .unwrap();
-                assert!(gnu.status.success(), "{kind}: {}", String::from_utf8_lossy(&gnu.stderr));
+                let refused = p.bald_as(personality, &[kind, "-e", "f"], &out, &[&obj]);
+                let stderr = String::from_utf8_lossy(&refused.stderr);
+                if personality == "gnu" && name == "toc" {
+                    assert!(refused.status.success(), "{name} {kind}: {stderr}");
+                    continue;
+                }
+                assert!(
+                    !refused.status.success()
+                        && stderr.contains(&format!("{rtype} cannot refer to absolute symbol `abs1`")),
+                    "{name} {kind}: {stderr}"
+                );
             }
+            let fixed = p.bald_as(personality, &["-e", "f"], &out, &[&obj]);
+            assert!(fixed.status.success(), "{}", String::from_utf8_lossy(&fixed.stderr));
         }
-        let fixed = link(&["-e", "f"], &[&obj]);
-        assert!(fixed.status.success(), "{}", String::from_utf8_lossy(&fixed.stderr));
-    }
-    let got = assemble("got", "pld 3, abs1@got@pcrel(0), 1");
-    let src = p.write("defsym.s", ".abiversion 2\n.text\n.globl f\nf:\npaddi 3, 0, dabs@pcrel, 1\nblr\n");
-    let defsym = p.object(&src, &["-mcpu=power10"]);
-    for (args, obj) in [(&["-pie"][..], &got), (&["-pie", "--defsym=dabs=0x5000"], &defsym)] {
-        let linked = link(&[&["-e", "f"][..], args].concat(), &[obj]);
-        assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+        let got = assemble("got", "pld 3, abs1@got@pcrel(0), 1");
+        let src = p.write("defsym.s", ".abiversion 2\n.text\n.globl f\nf:\npaddi 3, 0, dabs@pcrel, 1\nblr\n");
+        let defsym = p.object(&src, &["-mcpu=power10"]);
+        for (args, obj) in [(&["-pie"][..], &got), (&["-pie", "--defsym=dabs=0x5000"], &defsym)] {
+            let linked = p.bald_as(personality, &[&["-e", "f"][..], args].concat(), &out, &[obj]);
+            assert!(linked.status.success(), "{}", String::from_utf8_lossy(&linked.stderr));
+        }
     }
 }
 

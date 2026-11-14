@@ -28,8 +28,10 @@ pub fn dependents<'a>(
     let tables = shelf.asked(tables, &narrowed, names);
     let users = tables.users(names).ok_or("data moves, and an input that may read it is unreadable")?;
     let held: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
-    if users.iter().filter(|(recorded, _)| !held.contains(stable(recorded).as_str())).count() > MOST_OBJECTS {
-        return Err(format!("an edit that lays more than {MOST_OBJECTS} objects out again needs a full link"));
+    let reached = held.len() + users.iter().filter(|(recorded, _)| !held.contains(stable(recorded).as_str())).count();
+    let most = PRODUCTION.replace_sooner_objects(image.elf.data.len() as u64);
+    if reached > most {
+        return Err(format!("what moves reaches {reached} objects, more than {most}, which a full link places sooner"));
     }
     // Told before a user is read: laying them out is most of what this costs.
     let relocatable = |data: &[u8]| data.get(16..18) == Some(&bald_elf_types::ET_REL.to_le_bytes());
