@@ -695,6 +695,169 @@ fn gnu_unneeded_as_needed_library_reference_does_not_keep_an_ir_callback() {
         }
         let image = format!("lazy-{linker}.out");
         case.link(linker, &image, &lazy);
-        assert_eq!((case.run(&image), case.needed(&image)), ("main\n".to_owned(), Vec::<String>::new()), "{linker}: lazy callback");
+        assert_eq!(
+            (case.run(&image), case.needed(&image)),
+            ("main\n".to_owned(), Vec::<String>::new()),
+            "{linker}: lazy callback"
+        );
     }
+}
+
+#[test]
+fn gnu_conditional_library_callbacks_follow_the_original_ir_read_order() {
+    if !have(&["gcc", "ar", "readelf"]) {
+        return;
+    }
+    let case = Case::new();
+    if !have_gcc_lto(&case.dir) {
+        eprintln!("skipping GNU callback chronology: GCC LTO unavailable");
+        return;
+    }
+    if !case.reference() {
+        eprintln!("skipping GNU callback chronology: GNU reference linker unavailable");
+        return;
+    }
+    eprintln!("running 23 GNU callback chronology cases against Bald and GNU");
+    case.compile(&["-fPIC"], "l2.c", "#include <stdio.h>\nconst char *f1(void); const char *f6(void){return \"L2:f6\";} void use(void){puts(f1());} __attribute__((constructor)) static void c(void){puts(\"ctor L2\");puts(f1());}\n");
+    case.shared("l2.o", "libL2.so");
+    let callback = "#include <stdio.h>\nconst char *f6(void); const char *f1(void){return f6();} int keep(void){return 1;} __attribute__((constructor)) static void c(void){puts(\"ctor a00\");}\n";
+    case.compile(&["-flto"], "a00.c", callback);
+    case.compile(&["-flto"], "same.c", &format!("{callback}\nint main(void){{puts(\"main\");f1();return 0;}}\n"));
+    case.compile(&[], "native.c", callback);
+    case.compile(
+        &["-flto"],
+        "missing.c",
+        &callback.replace(
+            "return f6();",
+            "extern const char *missing_callback_helper(void); return missing_callback_helper();",
+        ),
+    );
+    case.ar("libA.a", &["a00.o"]);
+    case.compile(&[], "force.c", "int keep(void); int (*force)(void)=keep;\n");
+    for (name, body) in [
+        ("main", "return 0;"),
+        ("main_keep", "return keep()!=1;"),
+        ("main_f1", "f1();return 0;"),
+        ("main_f6", "f6();return 0;"),
+    ] {
+        case.compile(&["-flto"], &format!("{name}.c"), &format!("#include <stdio.h>\nint keep(void);const char *f1(void),*f6(void);int main(void){{puts(\"main\");{body}}}\n"));
+    }
+    case.compile(&["-flto"], "dead_global.c", "#include <stdio.h>\nconst char *f1(void); void dead(void){puts(f1());} int main(void){puts(\"main\");return 0;}\n");
+    case.compile(&["-flto"], "dead_local.c", "#include <stdio.h>\nconst char *f1(void); static void dead(void){puts(f1());} int main(void){puts(\"main\");return 0;}\n");
+    case.write("version.map", "V1 {};\n");
+    for (name, version) in [("default", "@@"), ("nondefault", "@")] {
+        case.compile(&["-flto"], &format!("{name}.c"), &format!("#include <stdio.h>\nconst char *f6(void); __attribute__((symver(\"f1{version}V1\"))) const char *f1_impl(void){{return f6();}} __attribute__((constructor)) static void c(void){{puts(\"ctor a00\");}}\n"));
+    }
+    // None requires a reference-supported failure: a nondefault callback cannot
+    // answer unversioned demand; a same-module call does not retain an earlier
+    // library for f6. Successful cases require exact ctor/runtime and metadata.
+    let cases: &[(&str, &[&str], Option<bool>)] = &[
+        ("early", &["main.o", "--as-needed", "-lL2", "a00.o"], Some(false)),
+        ("late", &["main.o", "--as-needed", "a00.o", "-lL2"], Some(true)),
+        ("same_module_early", &["--as-needed", "-lL2", "same.o"], None),
+        ("same_module_late", &["--as-needed", "same.o", "-lL2"], Some(true)),
+        ("dead_global", &["dead_global.o", "--as-needed", "-lL2", "a00.o"], Some(true)),
+        ("dead_local", &["dead_local.o", "--as-needed", "-lL2", "a00.o"], Some(false)),
+        (
+            "whole_early",
+            &["main.o", "--as-needed", "-lL2", "--whole-archive", "libA.a", "--no-whole-archive"],
+            Some(false),
+        ),
+        (
+            "whole_late",
+            &["main.o", "--as-needed", "--whole-archive", "libA.a", "--no-whole-archive", "-lL2"],
+            Some(true),
+        ),
+        ("archive_early", &["main_keep.o", "--as-needed", "-lL2", "libA.a"], Some(false)),
+        ("archive_late", &["main_keep.o", "--as-needed", "libA.a", "-lL2"], Some(true)),
+        ("group", &["main.o", "--as-needed", "--start-group", "libA.a", "-lL2", "force.o", "--end-group"], Some(true)),
+        ("duplicate", &["main.o", "--as-needed", "-lL2", "a00.o", "-lL2"], Some(true)),
+        ("toggle", &["main.o", "--as-needed", "-lL2", "a00.o", "--no-as-needed", "-lL2"], Some(true)),
+        ("unconditional", &["main.o", "--no-as-needed", "-lL2", "a00.o"], Some(true)),
+        ("forced", &["main.o", "--as-needed", "-u", "f1", "-lL2", "a00.o"], Some(true)),
+        ("native", &["main.o", "--as-needed", "-lL2", "native.o"], Some(true)),
+        ("live_f1", &["main_f1.o", "--as-needed", "-lL2", "a00.o"], Some(true)),
+        ("live_f6", &["main_f6.o", "--as-needed", "-lL2", "a00.o"], Some(true)),
+        ("default_early", &["main.o", "--as-needed", "-lL2", "default.o", "--version-script=version.map"], Some(true)),
+        ("default_late", &["main.o", "--as-needed", "default.o", "-lL2", "--version-script=version.map"], Some(true)),
+        ("nondefault_early", &["main.o", "--as-needed", "-lL2", "nondefault.o", "--version-script=version.map"], None),
+        ("nondefault_late", &["main.o", "--as-needed", "nondefault.o", "-lL2", "--version-script=version.map"], None),
+        ("dead_missing", &["main.o", "--as-needed", "-lL2", "missing.o"], Some(false)),
+    ];
+    for &(name, arguments, needed) in cases {
+        for linker in ["ref", "bald"] {
+            let image = format!("{name}-{linker}");
+            let mut command = Command::new("gcc");
+            command.arg(format!("-B{}/", case.dir.join(linker).display())).args(["-flto", "-L.", "-o", &image]);
+            for &argument in arguments {
+                if argument.starts_with("--") || argument == "-u" || argument == "f1" {
+                    command.arg(format!("-Wl,{argument}"));
+                } else {
+                    command.arg(argument);
+                }
+            }
+            let out = command
+                .arg("-Wl,--no-as-needed")
+                .env("BALD_CACHE", "0")
+                .env("BALD_PERSONALITY", "gnu")
+                .current_dir(&case.dir)
+                .output()
+                .unwrap();
+            let Some(needed) = needed else {
+                assert!(!out.status.success(), "{name}/{linker}: nondefault definition answered unversioned demand");
+                let missing = if name == "same_module_early" { "f6" } else { "f1" };
+                let error = String::from_utf8_lossy(&out.stderr);
+                let reference = format!("undefined reference to `{missing}'");
+                let bald = format!("undefined symbol: {missing} ");
+                assert!(
+                    error.contains(&reference) || (linker == "bald" && error.contains(&bald)),
+                    "{name}/{linker}: {error}"
+                );
+                continue;
+            };
+            assert!(out.status.success(), "{name}/{linker}: {}", String::from_utf8_lossy(&out.stderr));
+            let ran = Command::new(case.dir.join(&image)).env("LD_LIBRARY_PATH", &case.dir).output().unwrap();
+            assert_eq!(ran.status.code(), Some(0), "{name}/{linker}: {}", String::from_utf8_lossy(&ran.stderr));
+            assert!(ran.stderr.is_empty(), "{name}/{linker}");
+            assert_eq!(
+                String::from_utf8_lossy(&ran.stdout),
+                if needed { "ctor L2\nL2:f6\nctor a00\nmain\n" } else { "ctor a00\nmain\n" },
+                "{name}/{linker}"
+            );
+            assert_eq!(
+                case.needed(&image),
+                if needed { vec!["libL2.so".to_owned()] } else { vec![] },
+                "{name}/{linker}"
+            );
+            for dynamic in [false, true] {
+                let table = ok(
+                    Command::new("readelf")
+                        .args([if dynamic { "--dyn-syms" } else { "--syms" }, "-W", &image])
+                        .current_dir(&case.dir),
+                    "callback symbols",
+                );
+                let symbols = String::from_utf8_lossy(&table.stdout);
+                let rows: Vec<_> = symbols
+                    .lines()
+                    .filter_map(|line| {
+                        let f: Vec<_> = line.split_whitespace().collect();
+                        (f.len() >= 8 && (f[7] == "f1" || f[7] == "f1@@V1") && f[6] != "UND").then_some(f)
+                    })
+                    .collect();
+                assert_eq!(!rows.is_empty(), needed, "{name}/{linker}/dynamic={dynamic}: {symbols}");
+                for fields in rows {
+                    assert_eq!(
+                        (&fields[3], &fields[4], &fields[5]),
+                        (&"FUNC", &"GLOBAL", &"DEFAULT"),
+                        "{name}/{linker}: {fields:?}"
+                    );
+                    assert!(
+                        u64::from_str_radix(fields[1], 16).unwrap() > 0 && fields[2].parse::<u64>().unwrap() > 0,
+                        "{name}/{linker}: {fields:?}"
+                    );
+                }
+            }
+        }
+    }
+    eprintln!("completed {} GNU callback chronology cases / {} linker comparisons", cases.len(), cases.len() * 2);
 }
