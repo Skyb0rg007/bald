@@ -6,6 +6,7 @@ on that baseline; checks use real COFF files, image bytes and PDB records.
 """
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -118,13 +119,13 @@ class Edges(unittest.TestCase):
         self.link_log = r.stderr
         return Image(out) if success else r
 
-    def traditional(self, null=True, external=True, arch='x86_64', code=False, align=3):
+    def traditional(self, null=True, external=True, arch='x86_64', code=False, align=3, descriptors=1):
         directive = '.quad' if arch != 'i686' else '.long'
         ordinal = '0x8000000000000001' if arch != 'i686' else '0x80000001'
-        return self.cc(f'trad-{null}-{external}-{arch}-{code}-{align}',
+        return self.cc(f'trad-{null}-{external}-{arch}-{code}-{align}-{descriptors}',
                        '.section .idata$2,"' + ('xr' if code else 'dw') + '"\n.p2align 2\n' +
                        ('.globl head\nhead:\n' if external else '') +
-                       '.rva ilt\n.long 0,0\n.rva dllname\n.rva iat\n' +
+                       '.rva ilt\n.long 0,0\n.rva dllname\n.rva iat\n' * descriptors +
                        ('.section .idata$3,"dw"\n.p2align 2\n.space 20\n' if null else '') +
                        f'.section .idata$4,"dw"\n.p2align {align}\nilt:' + directive + ' ' + ordinal + ',0\n'
                        f'.section .idata$5,"dw"\n.p2align {align}\niat:' + directive + ' ' + ordinal + ',0\n'
@@ -195,7 +196,7 @@ class Edges(unittest.TestCase):
             width = 4 if arch == 'i686' else 8
             pointer = '.long' if width == 4 else '.quad'
             for null, mixed in ((False, False), (True, False), (True, True), (False, True)):
-                for align in (3, 5):
+                for align in (2, 3, 5):
                     obj = self.entry(arch, '.data\n' + pointer + ' api\n' if mixed else '')
                     inputs = [obj, self.traditional(null, arch=arch, align=align)]
                     if mixed:
@@ -225,6 +226,47 @@ class Edges(unittest.TestCase):
                                         ordinal = ((1 << (8 * width - 1)) | 1).to_bytes(width, 'little') + bytes(width)
                                         self.assertEqual(image.bytes(ilt, 2 * width), ordinal)
                                         self.assertEqual(image.bytes(iat, 2 * width), ordinal)
+
+    def test_traditional_pointer_alignment_follows_frontend(self):
+        gnu = (os.environ.get('BALD_REFERENCE_PE_GNU_LD') or
+               os.environ.get('BALD_REFERENCE_PE_GNU') or shutil.which('x86_64-w64-mingw32-ld'))
+        if not gnu:
+            self.skipTest('requires GNU PE emulations; set BALD_REFERENCE_PE_GNU_LD')
+        supported = self.tool([gnu, '-V'], success=False)
+        if 'i386pep' not in supported.stdout or 'i386pe' not in supported.stdout:
+            self.skipTest('requires GNU i386pe and i386pep emulations')
+        for arch in ('x86_64', 'i686'):
+            width = 4 if arch == 'i686' else 8
+            entry = self.entry(arch)
+            for null in (False, True):
+                for align in (2, 3, 5):
+                    native = self.traditional(null, arch=arch, align=align, descriptors=2)
+                    for gnu_mode in (False, True):
+                        reference = gnu if gnu_mode else reference_lld('lld-link')
+                        for binary in (BINARY, reference):
+                            with self.subTest(arch=arch, null=null, align=align, gnu=gnu_mode, binary=binary):
+                                if gnu_mode:
+                                    path = self.root / 'gnu-alignment.exe'
+                                    self.tool([binary, '-m', 'i386pe' if width == 4 else 'i386pep',
+                                               '-e', '_entry' if width == 4 else 'entry',
+                                               '-o', path, entry, native])
+                                    image = Image(path)
+                                else:
+                                    image = self.link('msvc-alignment', [entry, native], binary=binary)
+                                imports = image.imports()
+                                self.assertEqual(len(imports), 2)
+                                directory, size = image.directory(1)
+                                self.assertGreaterEqual(size, 60)
+                                if not gnu_mode:
+                                    self.assertEqual(size, 60)
+                                self.assertEqual(image.bytes(directory + 40, 20), bytes(20))
+                                required = max(1 << align, width) if gnu_mode else 1 << align
+                                ordinal = ((1 << (8 * width - 1)) | 1).to_bytes(width, 'little') + bytes(width)
+                                for ilt, name, iat in imports:
+                                    self.assertEqual(image.bytes(name, 8), b'old.dll\0')
+                                    self.assertEqual((ilt % required, iat % required), (0, 0))
+                                    self.assertEqual(image.bytes(ilt, 2 * width), ordinal)
+                                    self.assertEqual(image.bytes(iat, 2 * width), ordinal)
 
     def test_wholearchive_short_imports_are_eager(self):
         for binary in (BINARY, reference_lld('lld-link')):

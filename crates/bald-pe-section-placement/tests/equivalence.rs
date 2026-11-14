@@ -5,6 +5,94 @@ use bald_pe_section_plan::SectionPlan;
 use bald_pe_write_plan::{OutSec, Placement};
 use bald_pe_write_types::{InputSectionRef, OutputSectionId};
 
+#[test]
+fn gnu_import_tables_observe_target_words_without_changing_msvc_alignment() {
+    for machine in [0x14cu16, 0x8664, 0xaa64] {
+        let word = if machine == 0x14c { 4 } else { 8 };
+        for null in [false, true] {
+            for declared in [4u64, 8, 32] {
+                let mut sections = vec![(b".idata$2", 40u32, 4)];
+                if null {
+                    sections.push((b".idata$3", 20, 4));
+                }
+                sections.extend([(b".idata$4", 2 * word, declared), (b".idata$5", 2 * word, declared)]);
+                let mut bytes = vec![0u8; 20 + 40 * sections.len()];
+                bytes[..2].copy_from_slice(&machine.to_le_bytes());
+                bytes[2..4].copy_from_slice(&(sections.len() as u16).to_le_bytes());
+                for (i, (name, size, align)) in sections.iter().enumerate() {
+                    let at = 20 + 40 * i;
+                    let offset = bytes.len() as u32;
+                    bytes[at..at + 8].copy_from_slice(*name);
+                    bytes[at + 16..at + 20].copy_from_slice(&size.to_le_bytes());
+                    bytes[at + 20..at + 24].copy_from_slice(&offset.to_le_bytes());
+                    let chars = 0xc0000040u32 | (align.trailing_zeros() + 1) << 20;
+                    bytes[at + 36..at + 40].copy_from_slice(&chars.to_le_bytes());
+                    bytes.resize(bytes.len() + *size as usize, 0);
+                }
+                let objects = [CoffObject::parse("native-tables", &bytes).unwrap()];
+                let out = OutputSectionId::from_usize_unchecked(0);
+                for defaults in [bald_pe_section_plan::DefaultMerges::None, bald_pe_section_plan::DefaultMerges::Msvc] {
+                    let discovered = Discovered {
+                        outsecs: vec![OutSec {
+                            name: b".idata".to_vec(),
+                            chars: 0xc0000040,
+                            align: declared,
+                            size: 0,
+                            rva: 0,
+                            file_off: 0,
+                            has_raw: true,
+                            initialized_size: None,
+                        }],
+                        out_index: [(b".idata".as_slice(), out)].into_iter().collect(),
+                        placements: vec![vec![Placement { out, ..Default::default() }; sections.len()]],
+                        contributions: (0..sections.len())
+                            .map(|i| (InputSectionRef::from_indices_unchecked(0, i), out, 0))
+                            .collect(),
+                    };
+                    let plan = bald_pe_section_placement::place(
+                        &objects,
+                        discovered,
+                        Vec::new(),
+                        Default::default(),
+                        false,
+                        defaults,
+                        None,
+                    )
+                    .unwrap();
+                    let table = if null { 2 } else { 1 };
+                    let gnu = defaults == bald_pe_section_plan::DefaultMerges::None;
+                    let required = if gnu { declared.max(u64::from(word)) } else { declared };
+                    for index in [table, table + 1] {
+                        assert_eq!(plan.placements[0][index].off % required, 0);
+                    }
+                    assert_eq!(plan.traditional_import.unwrap().dir_size, 60);
+                    if declared == 4 {
+                        assert_eq!(plan.placements[0][table].off, if gnu && word == 8 { 64 } else { 60 });
+                    }
+                }
+            }
+        }
+    }
+    let empty = Discovered {
+        outsecs: Vec::new(),
+        out_index: Default::default(),
+        placements: Vec::new(),
+        contributions: Vec::new(),
+    };
+    let plan = bald_pe_section_placement::place(
+        &[],
+        empty,
+        Vec::new(),
+        Default::default(),
+        false,
+        bald_pe_section_plan::DefaultMerges::None,
+        None,
+    )
+    .unwrap();
+    assert!(plan.traditional_import.is_none());
+    assert!(plan.outsecs.is_empty());
+}
+
 fn object_bytes(directives: &[u8]) -> Vec<u8> {
     let mut bytes = vec![0u8; 20 + 40 * 32];
     bytes[..2].copy_from_slice(&0x8664u16.to_le_bytes());

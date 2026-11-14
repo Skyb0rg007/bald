@@ -60,19 +60,29 @@ pub fn place_with_roots<'a>(
             *out = plan.placements[input.object().index()][input.section().index()].out;
         }
     }
+    // GNU's default PE scripts align the lookup table to the target word
+    // after the descriptor terminator, even when dlltool declares ALIGN(4).
+    // MSVC contributions retain their declared alignment.
+    let gnu_idata =
+        (default_merges == DefaultMerges::None).then(|| plan.out_index.get(b".idata".as_slice()).copied()).flatten();
+    let import_word = if objects.first().is_some_and(|object| object.header.machine == 0x14c) { 4 } else { 8 };
     let SectionPlan { outsecs, placements, contribution_order: contributions, .. } = &mut plan;
     for &(input, out, _) in contributions.iter() {
         let object = input.object().index();
         let section = input.section().index();
         let sh = &objects[object].sections[section];
         let os = &mut outsecs[out.index()];
-        let align = align_of_characteristics(sh.characteristics).max(
+        let mut align = align_of_characteristics(sh.characteristics).max(
             if guard_cf && aligned[object][section] && sh.characteristics & IMAGE_SCN_MEM_EXECUTE != 0 {
                 16
             } else {
                 1
             },
         );
+        if gnu_idata == Some(out) && matches!(objects[object].section_name_at(section), b".idata$4" | b".idata$5") {
+            align = align.max(import_word);
+            os.align = os.align.max(align);
+        }
         // `/FUNCTIONPADMIN`: room for a hot patch's jump ahead of the code.
         let padding = if sh.characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE != 0 {
             u64::from(objects[object].hotpatch_padding)
