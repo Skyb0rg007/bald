@@ -107,13 +107,21 @@ fn every_tls_model_links_statically_dynamically_and_in_a_library() {
         if model != "local-exec" {
             // Kept in a library: DTPMOD/DTPOFF and TPOFF for the loader.
             let lib = format!("lib{}.so", model.replace('-', ""));
-            t.cc(&["-shared", &object, "-o", &lib]);
+            let dso_object = if model == "local-dynamic" {
+                // A forced LD access must name this module's TLS block.
+                // An external ext uses GD, covered separately above and below.
+                t.write("tls-local.c", &TLS.replace("extern __thread int ext;", "static __thread int ext;"));
+                t.cc(&["-O2", "-fPIC", &flag, "-c", "tls-local.c", "-o", "tls-local.o"]);
+                "tls-local.o"
+            } else {
+                &object
+            };
+            t.cc(&["-shared", dso_object, "-o", &lib]);
             let exe = format!("{model}-dso");
             let name = format!("-l{}", model.replace('-', ""));
             t.cc(&["main.o", "-L.", &name, "-ldef", "-o", &exe, "-lpthread"]);
             let want = if model == "local-dynamic" {
-                // `ext` forced local-dynamic names this library's block,
-                // as GNU ld's output does too.
+                // This module-local ext starts at zero in each thread.
                 "48 48\n"
             } else {
                 "1048 1048\n"
@@ -198,7 +206,7 @@ fn script_data_is_big_endian_and_byte_order_options_must_agree() {
     t.cc(&["data.c", "-Wl,-T,data.lds", "-Wl,-EB", "-o", "data"]);
     t.expect("data", "112233445566778899aabbccddeeff\n");
     let error = t.fails(&["data.c", "-Wl,-T,data.lds", "-Wl,-EL", "-o", "le"]);
-    assert!(error.contains("-EL does not match"), "{error}");
+    assert!(error.contains("invalid-invocation") && error.contains("S390x") && error.contains("big-endian"), "{error}");
 }
 
 /// A PC-relative reference to an absolute symbol cannot be carried out in a

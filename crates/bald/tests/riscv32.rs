@@ -379,12 +379,24 @@ fn relaxation_shortens_rv32_code() {
         let at = fields.iter().position(|f| *f == "PROGBITS").unwrap();
         u64::from_str_radix(fields[at + 3], 16).unwrap()
     };
-    // This program's small-data section starts after the globals it reads.
-    // Put GP at a named live variable so those reads are inside its window.
-    let gp = "--defsym=__global_pointer$=global+0x800";
-    let relaxed = size(&t.bald_ok(&["-static", gp], &objs, "relaxed"));
-    let plain = size(&t.bald_ok(&["-static", gp, "--no-relax"], &objs, "plain"));
+    // Give GP a typed section owner and leave room inside its signed window.
+    // An absolute --defsym value cannot prove how data moves during relaxation.
+    let script = t.path("gp.ld");
+    std::fs::write(
+        &script,
+        "SECTIONS { .sdata : { __global_pointer$ = . + 0x700; *(.sdata .sdata.*) } } INSERT AFTER .data;\n",
+    )
+    .unwrap();
+    let gp = script.to_str().unwrap();
+    let relaxed_image = t.bald_ok(&["-static", "-T", gp], &objs, "relaxed");
+    let plain_image = t.bald_ok(&["-static", "-T", gp, "--no-relax"], &objs, "plain");
+    let relaxed = size(&relaxed_image);
+    let plain = size(&plain_image);
     assert!(relaxed < plain, "relaxed {relaxed:#x} vs {plain:#x}");
+    if qemu() {
+        run_ok(&relaxed_image);
+        run_ok(&plain_image);
+    }
     // Relaxed data accesses go through gp: `lw a0, -N(gp)`.
     let disasm = Command::new("llvm-objdump").args(["-d", "--mattr=+c"]).arg(t.path("relaxed")).output();
     if let Ok(out) = disasm
@@ -403,8 +415,14 @@ fn static_pie_relocates_itself_with_rela_and_relr() {
     let objs = t.program(("rv32gc", "ilp32d"), true);
     let flags = ["-static", "-pie", "--no-dynamic-linker"];
     let pie = t.bald_ok(&flags, &objs, "spie");
-    let relr_flags = [&flags[..], &["-z", "pack-relative-relocs"]].concat();
-    let relr = t.bald_ok(&relr_flags, &objs, "spie-relr");
+    let ignored_flags = [&flags[..], &["-z", "pack-relative-relocs"]].concat();
+    let ignored = t.bald(&ignored_flags, &objs, "spie-gnu-ignored");
+    assert!(ignored.status.success(), "{}", String::from_utf8_lossy(&ignored.stderr));
+    assert!(String::from_utf8_lossy(&ignored.stderr).contains("-z pack-relative-relocs ignored"));
+    assert!(!readelf_out(&["-d"], &t.path("spie-gnu-ignored")).contains("(RELR)"));
+    let relr_flags = [&flags[..], &["--pack-dyn-relocs=relr"]].concat();
+    let relr = t.bald_lld_ok(&relr_flags, &objs, "spie-relr");
+    let reference = t.lld_ok(&relr_flags, &objs, "spie-relr-reference");
     // Elf32_Rela: twelve bytes a record, and the tags say RELA.
     let dynamic = readelf_out(&["-d", "-S"], &pie);
     assert_eq!(dynamic_tag(&dynamic, "(RELAENT)"), "12 (bytes)", "{dynamic}");
@@ -415,11 +433,15 @@ fn static_pie_relocates_itself_with_rela_and_relr() {
     assert!(relocs.contains("R_RISCV_RELATIVE") && relocs.contains("R_RISCV_IRELATIVE"), "{relocs}");
     // RELR words are four bytes at ELFCLASS32.
     let packed = readelf_out(&["-d", "-S"], &relr);
-    assert_eq!(dynamic_tag(&packed, "(RELRENT)"), "4 (bytes)", "{packed}");
-    assert!(packed.lines().any(|l| l.contains(".relr.dyn") && l.contains(" 04 ")), "{packed}");
+    for packed in [packed, readelf_out(&["-d", "-S"], &reference)] {
+        assert_eq!(dynamic_tag(&packed, "(RELRENT)"), "4 (bytes)", "{packed}");
+        assert!(packed.lines().any(|l| l.contains(".relr.dyn") && l.contains(" 04 ")), "{packed}");
+    }
     if qemu() {
         run_ok(&pie);
+        run_ok(&t.path("spie-gnu-ignored"));
         run_ok(&relr);
+        run_ok(&reference);
     }
 }
 

@@ -17,8 +17,20 @@ fn folded_elfv1_descriptor_entry_words_are_relocated_in_pic_images() {
         for mode in ["-pie", "-shared"] {
             for icf in ["--icf=all", "--icf=safe"] {
                 let image = t.path("out");
+                if program.file_name().is_some_and(|name| name == "ld.lld") {
+                    let rejected = Command::new(&program)
+                        .args(["--no-fork", mode, icf, "-e", "first", "-o"])
+                        .arg(&image)
+                        .args(&objects)
+                        .output()
+                        .unwrap();
+                    assert!(!rejected.status.success());
+                    assert!(String::from_utf8_lossy(&rejected.stderr).contains("ELFv1"));
+                    continue;
+                }
                 output_ok(
                     Command::new(&program)
+                        .env("BALD_PERSONALITY", "gnu")
                         .args(["--no-fork", mode, icf, "-e", "first", "-o"])
                         .arg(&image)
                         .args(&objects),
