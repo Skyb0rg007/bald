@@ -371,6 +371,26 @@ fn riscv64_relinks_match_scratch_links() {
     }
 }
 
+/// A link run as `ld` takes LLD's behaviour unless told otherwise, on every
+/// machine.
+#[test]
+fn aarch64_relinks_as_lld_match_scratch_links() {
+    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
+        if let Some(elf) = cross("aarch64-linux-gnu-", "qemu-aarch64-static", shape) {
+            fuzz(&elf.lld(), 1, 8);
+        }
+    }
+}
+
+#[test]
+fn riscv64_relinks_as_lld_match_scratch_links() {
+    for shape in [Shape::Static, Shape::Pie, Shape::Shared] {
+        if let Some(elf) = cross("riscv64-linux-gnu-", "qemu-riscv64-static", shape) {
+            fuzz(&elf.lld(), 1, 8);
+        }
+    }
+}
+
 /// Every kind of edit at least once, in an order the audits found bugs
 /// with: plain edits, then the same under `--incremental`, then with
 /// reordering flags on top.
