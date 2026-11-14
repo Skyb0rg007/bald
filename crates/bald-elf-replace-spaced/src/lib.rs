@@ -5,7 +5,7 @@
 //! for the proof and the refusal on every link: 200 ms of each 480 ms
 //! link, where a link without `--incremental` takes 270. After three
 //! refusals in a row that each took long enough to matter, the next four
-//! links are not tried; refused again, the next eight, then sixteen. A
+//! links are not tried; refused again, the next eight, and so on to 64. A
 //! patch that is made starts the count again, unless it took longer than
 //! the link in full last did: it is counted with the refusals, for the
 //! link it kept waiting would have been sooner (a 12 MiB edit of DuckDB
@@ -71,11 +71,12 @@ impl Record {
             // three: the next links are not kept waiting to learn it again.
             let twice = self.full != 0 && took >= 4 * COSTLY && took.as_millis() > 2 * u128::from(self.full);
             self.refused = self.refused.saturating_add(1).max(if twice { 3 } else { 0 });
+            // Twice as many each time, to 64: a build no patch serves then
+            // pays for one attempt in 65 links, and one whose edits become
+            // patchable again waits that long at most to find out.
             self.skip = match self.refused {
                 0..=2 => 0,
-                3 => 4,
-                4 => 8,
-                _ => 16,
+                refused => 4 << (refused - 3).min(4),
             };
             self.write();
         }
@@ -144,10 +145,10 @@ mod tests {
             (0..5).map(|_| of().skips()).collect::<Vec<_>>(),
             [Some((3, 3)), Some((3, 2)), Some((3, 1)), Some((3, 0)), None]
         );
-        // Refused again: eight, then sixteen, and no more than that.
-        for skipped in [8, 16, 16] {
+        // Refused again: twice as many each time, and no more than 64.
+        for skipped in [8, 16, 32, 64, 64] {
             of().refused(COSTLY);
-            assert_eq!((0..20).filter(|_| of().skips().is_some()).count(), skipped);
+            assert_eq!((0..80).filter(|_| of().skips().is_some()).count(), skipped);
         }
         // A patch starts over.
         of().placed(COSTLY);
