@@ -5,9 +5,10 @@ use bald_input_types::{GsymMeta, LazySym, ObjectFile};
 use bald_resolve_demand_preparation as preparation;
 use bald_resolve_demand_state::candidates::{Candidates, Referrers};
 use bald_resolve_demand_state::catalog::Names;
+use bald_resolve_demand_state::definers;
 use bald_resolve_demand_state::hits::HitCache;
 use bald_resolve_demand_state::{FirstSeen, PluginRescan};
-use bald_resolve_extract_types::demand::{Kind as DemandKind, group_limit, plugin_references, settled_shared};
+use bald_resolve_extract_types::demand::{Kind as DemandKind, group_limit, settled_shared};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
 use bald_resolve_types::name_confirm;
@@ -73,8 +74,9 @@ pub fn at_group_read<'link, T: ExtractionInput<'link>>(
     cache: &mut Option<DemandScan>,
 ) -> bool {
     let mut demand = Demand::new(keys, files, live, cache, files[library].group_event_pass() != 0);
-    for (index, file) in files.iter().enumerate() {
-        if index != library && file.group_input_kept() && matches!(file.extraction_view(), ExtractionView::Dso(_)) {
+    // `shared` holds the libraries this pass shows.
+    for &index in &demand.shared {
+        if index != library && files[index].group_input_kept() {
             demand.known.insert(index, true);
         }
     }
@@ -633,6 +635,8 @@ struct Demand<'a, T> {
     track_weak: bool,
     group_definitions: FxHashMap<usize, FxHashSet<&'a [u8]>>,
     rescan_groups: bool,
+    /// The first shown library with edited definitions.
+    first_edited: std::sync::OnceLock<usize>,
 }
 impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
     fn new(keys: &'a NameHashKeys, files: &'a [T], live: &'a [bool], cache: &Option<DemandScan>, rescan: bool) -> Self {
@@ -655,6 +659,7 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             shared,
             track_weak,
             group_definitions: FxHashMap::default(),
+            first_edited: std::sync::OnceLock::new(),
         }
     }
 }
@@ -824,43 +829,8 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
                     ExtractionView::Dso(_) => 0,
                 };
                 interest.hits.get_or_scan((self.files.len(), index), (plugin, identity), || {
-                    let mut hits = Vec::new();
-                    match file.extraction_view() {
-                        ExtractionView::Object(object) => {
-                            preparation::object::scan_object(
-                                self.name_hash_keys,
-                                object,
-                                (&interest.names, &interest.renames),
-                                &mut hits,
-                            );
-                            if plugin {
-                                plugin_references(&mut hits);
-                            }
-                        }
-                        ExtractionView::Summary { syms, meta, .. } => {
-                            if plugin {
-                                preparation::summary::scan::<true>(
-                                    self.name_hash_keys,
-                                    syms,
-                                    meta,
-                                    &interest.names,
-                                    &interest.renames,
-                                    &mut hits,
-                                );
-                            } else {
-                                preparation::summary::scan::<false>(
-                                    self.name_hash_keys,
-                                    syms,
-                                    meta,
-                                    &interest.names,
-                                    &interest.renames,
-                                    &mut hits,
-                                );
-                            }
-                        }
-                        ExtractionView::Dso(_) => {}
-                    }
-                    hits
+                    let names = (&*interest.names, &interest.renames);
+                    preparation::scan_input(self.name_hash_keys, file.extraction_view(), plugin, names)
                 })
             })
             .collect()
@@ -876,10 +846,21 @@ impl<'a, 'link: 'a, T: ExtractionInput<'link>> Demand<'a, T> {
             ExtractionView::Object(_) | ExtractionView::Summary { .. } => None,
         });
         let definers = scan.definers.of(name, self.files.len(), libraries);
-        for (index, dso) in self.shared_before(library) {
-            if self.known.get(&index) == Some(&false)
-                || !bald_resolve_demand_state::definers::defines(&definers, index, dso, name, hash)
-            {
+        let edited = *self.first_edited.get_or_init(|| {
+            (self.shared.iter().copied())
+                .find(|&at| self.dso(at).is_some_and(|dso| dso.defs.is_edited()))
+                .unwrap_or(usize::MAX)
+        });
+        // At a library's first read, those before it are the shown ones earlier on the line.
+        let preceding = if self.files[library].group_event_pass() == 0 && definers.0 >= library && edited >= library {
+            definers::vouched(&definers, (&self.shared, library), |at| self.dso(at), name, hash)
+        } else {
+            (self.shared_before(library))
+                .filter(|&(index, dso)| definers::defines(&definers, index, dso, name, hash))
+                .collect()
+        };
+        for (index, dso) in preceding {
+            if self.known.get(&index) == Some(&false) {
                 continue;
             }
             if self.kept(index, dso) {

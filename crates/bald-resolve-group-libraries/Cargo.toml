@@ -15,6 +15,7 @@ bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
 bald-resolve-extract-types = { path = "../bald-resolve-extract-types" }
 bald-resolve-lazy-table = { path = "../bald-resolve-lazy-table" }
+bald-resolve-scan-order = { path = "../bald-resolve-scan-order" }
 rustc-hash.workspace = true
 
 [lints]

@@ -57,3 +57,22 @@ pub fn defines(entry: &Entry, index: usize, dso: &SharedObject<'_>, name: &[u8],
         Err(_) => false,
     }
 }
+
+/// The libraries among `shown` (ascending input positions) before input
+/// `before` that define `name`, for an `entry` covering them all when none of
+/// them has edited definitions: those it recorded, in order.
+pub fn vouched<'a, 'link: 'a>(
+    entry: &Entry,
+    (shown, before): (&[usize], usize),
+    dso: impl Fn(usize) -> Option<&'a SharedObject<'link>>,
+    name: &[u8],
+    hash: u32,
+) -> Vec<(usize, &'a SharedObject<'link>)> {
+    (entry.1.iter())
+        .filter(|&&(at, _)| at < before && shown.binary_search(&at).is_ok())
+        .filter_map(|&(at, identity)| {
+            let dso = dso(at)?;
+            (dso.source_identity() == identity || dso.defs.contains_key_hashed(name, hash)).then_some((at, dso))
+        })
+        .collect()
+}

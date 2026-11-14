@@ -5,6 +5,33 @@ use bald_dynamic::SharedObject;
 use bald_input_name::NameHashKeys;
 use bald_resolve_types::name_confirm;
 use rayon::prelude::*;
+/// An input's matches against `names` (through `renames`), as references
+/// from a plugin when `plugin`.
+pub fn scan_input(
+    keys: &NameHashKeys,
+    view: bald_resolve_extract_types::ExtractionView<'_, '_>,
+    plugin: bool,
+    (names, renames): (&bald_resolve_demand_state::catalog::Names, &object::Renames),
+) -> Vec<(usize, bald_resolve_extract_types::demand::Kind)> {
+    use bald_resolve_extract_types::ExtractionView;
+    let mut hits = Vec::new();
+    match view {
+        ExtractionView::Object(object) => {
+            object::scan_object(keys, object, (names, renames), &mut hits);
+            if plugin {
+                bald_resolve_extract_types::demand::plugin_references(&mut hits);
+            }
+        }
+        ExtractionView::Summary { syms, meta, .. } if plugin => {
+            summary::scan::<true>(keys, syms, meta, names, renames, &mut hits);
+        }
+        ExtractionView::Summary { syms, meta, .. } => {
+            summary::scan::<false>(keys, syms, meta, names, renames, &mut hits)
+        }
+        ExtractionView::Dso(_) => {}
+    }
+    hits
+}
 pub fn selected(total: usize, largest: usize) -> bool {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {

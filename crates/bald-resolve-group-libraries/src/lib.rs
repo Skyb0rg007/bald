@@ -7,7 +7,11 @@ use bald_resolve_extract_seed_inputs::FileSeed;
 use bald_resolve_extract_types::group_input::Input;
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::LazyTable;
+use bald_resolve_scan_order::Visit;
 use rustc_hash::FxHashMap;
+/// The last query point, the shown inputs by read, and how far the shown
+/// inputs and the members (by visit) are reached.
+type Window = (Visit, Vec<(Visit, usize)>, usize, usize);
 #[derive(Default)]
 pub struct Libraries {
     pub passes: Vec<Option<u32>>,
@@ -89,6 +93,14 @@ impl Libraries {
             .collect();
         let mut before = vec![false; files.len()];
         let mut views = self.inputs(files);
+        // Members in the order their visits come: a later query point
+        // reaches more of them.
+        let mut by_visit: Vec<(Visit, usize)> =
+            (0..files.len()).filter(|&index| kinds[index].0).map(|index| (visits[index], index)).collect();
+        by_visit.sort_unstable();
+        // The views and `before` of the last query point, and the shown inputs
+        // by read; `None` once a library is kept.
+        let mut window: Option<Window> = None;
         for pass in 0..=last_pass {
             for (input, file) in files.iter().enumerate() {
                 if self.passes[input].is_some() || !file.grouped() || never.as_ref().is_some_and(|never| never[input]) {
@@ -99,20 +111,53 @@ impl Libraries {
                     continue;
                 }
                 let at = reads[input].with_group_pass(pass);
-                for (index, (view, before)) in views.iter_mut().zip(&mut before).enumerate() {
-                    let (shown, pass) = (self.passes[index].is_some(), self.passes[index].unwrap_or(0));
-                    view.visible = shown && reads[index].with_group_pass(pass) <= at;
-                    view.pass = pass;
+                let joins = |index: usize, visible: bool| {
                     let (member, dso) = kinds[index];
-                    *before = live[index] && (!member || visits[index] <= at) && view.visible && !dso;
+                    live[index] && (!member || visits[index] <= at) && visible && !dso
+                };
+                match &mut window {
+                    // Within a pass the query point only moves on: only
+                    // inputs it passes since the last one change.
+                    Some((last, by_read, read, visit)) if *last <= at => {
+                        while let Some(&(key, index)) = by_read.get(*read).filter(|&&(key, _)| key <= at) {
+                            views[index].visible = true;
+                            before[index] = joins(index, key <= at);
+                            *read += 1;
+                        }
+                        while let Some(&(_, index)) = by_visit.get(*visit).filter(|&&(key, _)| key <= at) {
+                            before[index] = joins(index, views[index].visible);
+                            *visit += 1;
+                        }
+                        *last = at;
+                    }
+                    _ => {
+                        let mut by_read = Vec::new();
+                        for (index, (view, before)) in views.iter_mut().zip(&mut before).enumerate() {
+                            let (shown, pass) = (self.passes[index].is_some(), self.passes[index].unwrap_or(0));
+                            let key = reads[index].with_group_pass(pass);
+                            view.visible = shown && key <= at;
+                            view.pass = pass;
+                            *before = joins(index, view.visible);
+                            if shown {
+                                by_read.push((key, index));
+                            }
+                        }
+                        by_read.sort_unstable();
+                        let read = by_read.partition_point(|&(key, _)| key <= at);
+                        let visit = by_visit.partition_point(|&(key, _)| key <= at);
+                        window = Some((at, by_read, read, visit));
+                    }
                 }
                 views[input].visible = true;
                 views[input].pass = pass;
                 let scan = self.scan.as_deref_mut().unwrap();
                 scan.as_mut().unwrap().prepare_group_query(&before);
-                if at_group_read(keys, &views, input, &before, scan) {
+                let kept = at_group_read(keys, &views, input, &before, scan);
+                (views[input].visible, views[input].pass) = (false, 0);
+                if kept {
                     self.passes[input] = Some(pass);
                     changed = true;
+                    window = None;
                 }
             }
         }

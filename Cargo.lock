@@ -16033,6 +16033,7 @@ dependencies = [
  "bald-resolve-extract-seed-inputs",
  "bald-resolve-extract-types",
  "bald-resolve-lazy-table",
+ "bald-resolve-scan-order",
  "rustc-hash",
 ]
 
