@@ -19,8 +19,8 @@
 //! records and disassembly, and equal values in every data word. That is how
 //! the big-endian RISC-V images are checked, beside GNU ld's and mold's.
 //! Shared libraries and the executables that use them cannot run without a
-//! loader; their dynamic tables are compared with mold's, which links all
-//! five, and with the little-endian twin's.
+//! loader; their dynamic tables are compared with mold's (GNU ld's for ARM
+//! big-endian, which mold does not support), and with the little-endian twin's.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -566,19 +566,22 @@ impl T {
         assert!(o.status.success(), "{}: bald {args:?} -o {out}: {}", self.v.name, String::from_utf8_lossy(&o.stderr));
         self.path(out)
     }
-    /// mold, as the reference for what every variant's dynamic tables hold.
-    fn mold_ok(&self, big: bool, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
-        let emulation = if big { self.v.emulation } else { self.v.emulation_le };
-        let o = Command::new(MOLD)
-            .args(["-m", emulation])
-            .args(if big && self.v.is("armeb") { &["--be8"][..] } else { &[] })
-            .args(args)
-            .args(objs)
-            .arg("-o")
-            .arg(self.path(out))
-            .output()
-            .expect("run mold");
-        assert!(o.status.success(), "{}: mold {args:?}: {}", self.v.name, String::from_utf8_lossy(&o.stderr));
+    /// mold is the dynamic-table reference except for ARM big-endian,
+    /// which it does not support. GNU ld supplies that independent oracle.
+    fn reference_ok(&self, big: bool, args: &[&str], objs: &[PathBuf], out: &str) -> PathBuf {
+        let mut command = if big && self.v.is("armeb") {
+            let ld = self.v.gnu_ld.expect("ARM big-endian GNU reference");
+            let mut command = Command::new(ld[0]);
+            command.args(&ld[1..]).arg("--hash-style=both");
+            command
+        } else {
+            let emulation = if big { self.v.emulation } else { self.v.emulation_le };
+            let mut command = Command::new(MOLD);
+            command.args(["-m", emulation]);
+            command
+        };
+        let o = command.args(args).args(objs).arg("-o").arg(self.path(out)).output().expect("run reference linker");
+        assert!(o.status.success(), "{}: reference {args:?}: {}", self.v.name, String::from_utf8_lossy(&o.stderr));
         self.path(out)
     }
     /// Run a program that prints "ok" and exits zero when every check held.
@@ -941,16 +944,17 @@ fn dynamic_shape(file: &Path) -> Vec<String> {
     shape
 }
 
-/// GNU AArch64 keeps lazy descriptor resolver tags which mold omits.
+/// GNU ARM and AArch64 keep lazy descriptor resolver tags which mold omits.
 /// Validate their actual targets before allowing that policy difference.
-fn assert_aarch64_tlsdesc_tags(file: &Path, expected: bool) {
+fn assert_gnu_tlsdesc_tags(file: &Path, expected: bool) {
     let elf = Elf::read(file);
-    let dynamic = elf.section(".dynamic").expect("AArch64 .dynamic");
+    let dynamic = elf.section(".dynamic").expect("ARM .dynamic");
+    let word = if elf.wide { 8 } else { 4 };
     let mut tags = Vec::new();
-    for at in (dynamic.4..dynamic.4 + dynamic.5).step_by(16) {
-        let tag = elf.uint(at as usize, 8);
+    for at in (dynamic.4..dynamic.4 + dynamic.5).step_by(2 * word) {
+        let tag = elf.uint(at as usize, word);
         if matches!(tag, 0x6fff_fef6 | 0x6fff_fef7) {
-            tags.push((tag, elf.uint(at as usize + 8, 8)));
+            tags.push((tag, elf.uint(at as usize + word, word)));
         }
     }
     if !expected {
@@ -958,21 +962,30 @@ fn assert_aarch64_tlsdesc_tags(file: &Path, expected: bool) {
         return;
     }
     assert_eq!(tags.len(), 2, "{}: exactly one TLSDESC tag pair: {tags:?}", file.display());
-    for (tag, section_name, width) in [(0x6fff_fef6, ".plt", 16), (0x6fff_fef7, ".got", 8)] {
+    let resolver_size = if elf.wide { 16 } else { 32 };
+    for (tag, section_name, width) in [(0x6fff_fef6, ".plt", resolver_size), (0x6fff_fef7, ".got", word as u64)] {
         let values: Vec<u64> = tags.iter().filter(|entry| entry.0 == tag).map(|entry| entry.1).collect();
         assert_eq!(values.len(), 1, "{}: unique {tag:#x}: {tags:?}", file.display());
-        let section = elf.section(section_name).expect("AArch64 resolver section");
+        let section = elf.section(section_name).expect("ARM resolver section");
         let value = values[0];
         assert!(
             value >= section.3 && value.checked_add(width).is_some_and(|end| end <= section.3 + section.5),
             "{}: {tag:#x} target {value:#x} outside {section_name}",
             file.display()
         );
+        if !elf.wide {
+            assert_eq!(
+                value + width,
+                section.3 + section.5,
+                "{}: ARM resolver occupies the section tail",
+                file.display()
+            );
+        }
     }
 }
 
 #[test]
-fn shared_libraries_and_their_users_match_mold() {
+fn shared_libraries_and_their_users_match_reference_linkers() {
     if !mold() {
         eprintln!("skipping: no mold");
         return;
@@ -999,20 +1012,27 @@ fn shared_libraries_and_their_users_match_mold() {
             }
             let so = ["-shared", "-soname", "libt.so"];
             let ours = t.bald_ok(big, &so, &lib, &format!("{tag}.so"));
-            let theirs = t.mold_ok(big, &so, &lib, &format!("mold-{tag}.so"));
+            let theirs = t.reference_ok(big, &so, &lib, &format!("reference-{tag}.so"));
+            let gnu_reference = big && v.is("armeb");
             // bald binds the library's call to its own exported IFUNC as GNU
             // ld does, through a JUMP_SLOT, where mold uses IRELATIVE.
             let ifunc_binding = |line: &String| line.contains("IRELATIVE") || line.contains("JUMP_SLOT lib_ifunc");
             // GNU ld omits PT_PHDR from a DSO; mold deliberately retains it.
             // Assert that frontend contract before normalizing the comparison.
             assert!(!dynamic_shape(&ours).iter().any(|line| line == "phdr PHDR"), "{} {tag} GNU DSO", v.name);
-            assert!(dynamic_shape(&theirs).iter().any(|line| line == "phdr PHDR"), "{} {tag} mold DSO", v.name);
-            // GNU AArch64 uses a lazy descriptor resolver; mold uses its
-            // eager scheme. Keep every other dynamic tag and relocation exact.
-            let gnu_aarch64_tlsdesc = v.is("aarch64_be") && std::env::var("BALD_PERSONALITY").as_deref() == Ok("gnu");
-            if gnu_aarch64_tlsdesc {
-                assert_aarch64_tlsdesc_tags(&ours, true);
-                assert_aarch64_tlsdesc_tags(&theirs, false);
+            assert_eq!(
+                dynamic_shape(&theirs).iter().any(|line| line == "phdr PHDR"),
+                !gnu_reference,
+                "{} {tag} reference DSO",
+                v.name
+            );
+            // GNU ARM and AArch64 use a lazy descriptor resolver; mold uses
+            // its eager scheme. Validate both backends before normalizing it.
+            let gnu_tlsdesc = (v.is("aarch64_be") || (v.is("armeb") && arm_gcc()))
+                && std::env::var("BALD_PERSONALITY").as_deref() == Ok("gnu");
+            if gnu_tlsdesc {
+                assert_gnu_tlsdesc_tags(&ours, true);
+                assert_gnu_tlsdesc_tags(&theirs, gnu_reference);
             }
             let shape = |file: &Path| -> Vec<String> {
                 dynamic_shape(file)
@@ -1020,7 +1040,9 @@ fn shared_libraries_and_their_users_match_mold() {
                     .filter(|l| {
                         !ifunc_binding(l)
                             && l != "phdr PHDR"
-                            && !(gnu_aarch64_tlsdesc && matches!(l.as_str(), "tag (TLSDESC_GOT)" | "tag (TLSDESC_PLT)"))
+                            && !(gnu_tlsdesc && matches!(l.as_str(), "tag (TLSDESC_GOT)" | "tag (TLSDESC_PLT)"))
+                            // BFD exposes local section symbols in ARM's dynsym.
+                            && !(gnu_reference && file == theirs.as_path() && l.starts_with("sym SECTION LOCAL "))
                     })
                     .collect()
             };
@@ -1030,7 +1052,7 @@ fn shared_libraries_and_their_users_match_mold() {
             let objs = vec![app.clone(), ours.clone(), libc.clone()];
             let exe = t.bald_ok(big, &interp, &objs, &format!("app-{tag}"));
             let objs = [app, theirs, libc.clone()];
-            let mold_exe = t.mold_ok(big, &interp, &objs, &format!("mold-app-{tag}"));
+            let reference_exe = t.reference_ok(big, &interp, &objs, &format!("reference-app-{tag}"));
             // mold also marks an executable that uses initial-exec TLS
             // DF_STATIC_TLS, which GNU ld and bald keep for libraries,
             // exports RISC-V's `__global_pointer$` from one, and on SH-4 —
@@ -1044,7 +1066,7 @@ fn shared_libraries_and_their_users_match_mold() {
                 });
                 shape
             };
-            assert_eq!(executable(&exe), executable(&mold_exe), "{} {tag} executable", v.name);
+            assert_eq!(executable(&exe), executable(&reference_exe), "{} {tag} executable", v.name);
             let pie_app = t.cc(big, "app-pie", APP_C, &["-fPIE"]);
             let pie = t.bald_ok(
                 big,
