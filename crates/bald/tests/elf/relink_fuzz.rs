@@ -161,9 +161,9 @@ impl Elf {
         command.arg(format!("-B{}/", spec.aux.display()));
         command.env("BALD_PERSONALITY", if self.lld { "lld" } else { "gnu" });
         command.args(["-Wl,--no-fork", "-Wl,--stats"]);
-        // No option a link is never re-placed with, where every link is to
-        // be one that may be: the other sessions have them.
-        let unplaced = |flag: &&str| self.incremental && ["--emit-relocs", "-zpack-relative-relocs"].contains(flag);
+        // Not the option no link is re-placed with, where every link is to
+        // be one that may be: the other sessions have it.
+        let unplaced = |flag: &&str| self.incremental && *flag == "--emit-relocs";
         let mut flags = spec.flags(self.flags);
         flags.retain(|flag| !unplaced(flag));
         if self.incremental && !flags.contains(&"--incremental") {

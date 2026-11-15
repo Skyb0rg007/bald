@@ -4,7 +4,7 @@
 use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, made, string, u64_at};
 use bald_elf_types::{
-    DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, DT_RELR, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_LOAD, PT_NULL, PT_TLS,
+    DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_LOAD, PT_NULL, PT_TLS,
     SHN_UNDEF, SHT_DYNSYM, SHT_RELA, SHT_SYMTAB, STB_LOCAL,
 };
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
@@ -132,9 +132,8 @@ impl<'a> Image<'a> {
             })
             .map(|dynamic| dynamic.ok_or("the dynamic section is malformed"))
             .transpose()?;
-        if dynamic.as_ref().is_some_and(|d| {
-            d.get(DT_RELR as u64).is_some() || d.get(0x6000000f).is_some() || d.get(0x60000011).is_some()
-        }) {
+        // (`DT_RELR`'s are re-placed: `bald_elf_replace_relr`. Android's are not.)
+        if dynamic.as_ref().is_some_and(|d| d.get(0x6000000f).is_some() || d.get(0x60000011).is_some()) {
             return Err("packed dynamic relocations are not re-placed".into());
         }
         let machine = Machine::of(elf.header.machine);

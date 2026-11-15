@@ -34,7 +34,7 @@ pub fn room(size: u64) -> u64 {
 pub fn unwind_room(name: &[u8], size: u64) -> u64 {
     match name {
         b".eh_frame" if size != 0 => size + (256 << 10),
-        b".eh_frame_hdr" | b".rela.dyn" if size != 0 => size + (64 << 10),
+        b".eh_frame_hdr" | b".rela.dyn" | b".relr.dyn" if size != 0 => size + (64 << 10),
         _ => 0,
     }
 }

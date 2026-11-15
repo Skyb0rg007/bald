@@ -31,6 +31,7 @@ pub struct Tables {
     pub eh_frame: (u64, u64, u64),
     pub eh_frame_hdr: (u64, u64, u64),
     pub rela_dyn: Option<(u64, u64, u64)>,
+    pub relr: Option<(u64, u64, u64)>,
     /// The dynamic symbol tables a patch that changed the exports moved.
     pub dynamic: Vec<Moved>,
     /// How many libraries `.gnu.version_r` names, if the patch rebuilt it.
@@ -137,6 +138,9 @@ pub fn rewrite(
     if let Some(rela_dyn) = tables.rela_dyn {
         set(b".rela.dyn", rela_dyn);
     }
+    if let Some(relr) = tables.relr {
+        set(b".relr.dyn", relr);
+    }
     for &(name, extent) in &tables.dynamic {
         set(name, extent);
     }
@@ -160,7 +164,7 @@ pub fn rewrite(
     // Its constants follow the tables a first patch moved there, if any.
     let within =
         |area: &&bald_elf_replace_state::Area| state.rodata.vaddr <= area.vaddr && area.vaddr < state.rodata.end();
-    let areas_moved = [state.eh_frame, state.eh_frame_hdr, state.rela_dyn];
+    let areas_moved = [state.eh_frame, state.eh_frame_hdr, state.rela_dyn, state.relr];
     let constants = areas_moved.iter().filter(within).map(|area| area.vaddr.checked_add(area.capacity)).max();
     let constants =
         constants.unwrap_or(Some(state.rodata.vaddr)).ok_or("the replacement read-only arena is malformed")?;

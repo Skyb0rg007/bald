@@ -22,9 +22,20 @@ pub fn resolve(
     // A slot an earlier patch made for one of these objects goes with the
     // object's old layout: it is not one to read again.
     let gone = bald_elf_replace_plan::replaced(objects, false);
+    // Nor is one an earlier patch made for another object: it is that
+    // object's, and goes when the object changes again, with whatever
+    // still read it (a library's function then loaded a null address).
+    // Only the link's own slots are every object's: its tables', below
+    // the room it left for a patch's.
+    let tables = [b".got".as_slice(), b".got.plt"].map(|name| image.elf.find(name).map(|i| image.elf.sections[i]));
+    let (room, end) = (areas.room, areas.relro.end);
+    let linked = |at: u64| {
+        (room == 0 || at < room || at >= end)
+            && tables.iter().flatten().any(|table| table.addr <= at && at - table.addr < table.size)
+    };
     for import in imports.values_mut().chain(plan.preemptible.values_mut()) {
         for slot in [&mut import.got, &mut import.plt_got, &mut import.thread_got] {
-            *slot = slot.filter(|&at| !gone.contains(at));
+            *slot = slot.filter(|&at| !gone.contains(at) && linked(at));
         }
     }
     // A slot the loader binds on a function's first call holds its entry's
@@ -206,7 +217,7 @@ pub fn resolve(
                     if let Some((sym, slot)) = known {
                         let key = [name.as_slice(), b"@tpoff"].concat();
                         target.got = Some(match slot {
-                            Some(slot) if !gone.contains(slot) => {
+                            Some(slot) if !gone.contains(slot) && linked(slot) => {
                                 plan.thread_slots.insert(slot);
                                 slot
                             }
@@ -326,7 +337,10 @@ fn slots_held(image: &Image<'_>, room: u64) -> FxHashMap<u64, u64> {
     let relocated = image.dynamic_relocations().iter().filter(|rela| within(rela.offset));
     if image.elf.header.kind == bald_elf_types::ET_DYN {
         let relative = image.machine.unwrap_or(bald_elf_replace_arch::Machine::X86_64).kinds().relative;
-        let addressed = relocated.filter(|rela| rela.kind == relative && rela.sym == 0);
+        // Those a link packs are in a table of their own, with each value in its slot.
+        let packed = bald_elf_replace_relr::relatives(image, relative);
+        let addressed = relocated.chain(packed.iter().filter(|rela| within(rela.offset)));
+        let addressed = addressed.filter(|rela| rela.kind == relative && rela.sym == 0);
         return addressed.map(|rela| (rela.addend as u64, rela.offset)).collect();
     }
     // Where nothing is relocated at load, a slot holds its address already.

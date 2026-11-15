@@ -221,6 +221,74 @@ fn the_first_patch_leaves_the_unwind_records_where_they_are() {
     }
 }
 
+/// A link that packs its relative relocations (`-z pack-relative-relocs`,
+/// which some distributions make every link) is patched as another is: the
+/// table (`.relr.dyn`) is written again without the changed objects' old
+/// places and with their new ones, in the room the link left after it, and
+/// each new place holds the value the loader adds to. Such an image was
+/// never patched before.
+#[test]
+fn packed_relative_relocations_are_re_placed() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    // Under each behaviour: LLD marks the versions only weak imports need,
+    // and the one a link requires of the loader for its packed table
+    // (`GLIBC_ABI_DT_RELR`) is no import's. An edit that adds an import
+    // writes the requirements again.
+    for behaviour in ["gnu", "lld"] {
+        packed_relocations(behaviour);
+    }
+}
+
+fn packed_relocations(behaviour: &str) {
+    let mut t = TestDir::new();
+    let main = "#include <stdio.h>\nint pick(int x);\nextern const char *const names[];\nextern int count;\n\
+        static const char *const own[] = {\"one\", \"two\", \"three\"};\n\
+        int main(int argc, char **argv) {\n  \
+        printf(\"%d %s %s %d\\n\", pick(argc), names[argc % count], own[argc % 3], count);\n  return 0;\n}\n";
+    let lib = |count: usize| {
+        let names: String = (0..count).map(|n| format!("\"name {n}\", ")).collect();
+        let import = if count % 2 == 0 { " + (getppid() > 0)" } else { "" };
+        format!(
+            "#include <unistd.h>\nint count = {count};\nconst char *const names[] = {{{names}}};\n\
+             int add(int x) {{ return x + {count}{import}; }}\nint scale(int x) {{ return x * {count}; }}\n\
+             static int (*const table[])(int) = {{add, scale, add}};\n\
+             __attribute__((noinline)) int pick(int x) {{ return table[x % 3](x) + {count}; }}\n"
+        )
+    };
+    let inputs = [t.obj("main.c", main, FLAGS), t.obj("lib.c", &lib(3), FLAGS)];
+    let link = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(LINK).arg("-Wl,-z,pack-relative-relocs").arg("-o").arg(t.path(image)).args(&inputs);
+        command.env("BALD_PERSONALITY", behaviour);
+        let out =
+            command.env("BALD_CACHE", if image == "out" { t.path("cache") } else { "0".into() }).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let table = |t: &TestDir, image: &str| {
+        let sections = Command::new("readelf").args(["-W", "-S"]).arg(t.path(image)).output().unwrap();
+        let sections = String::from_utf8_lossy(&sections.stdout).into_owned();
+        let row = sections.lines().find(|line| line.contains(" .relr.dyn ")).expect("no .relr.dyn").to_owned();
+        row.split(" .relr.dyn ").nth(1).unwrap().split_whitespace().take(3).map(str::to_owned).collect::<Vec<_>>()
+    };
+    assert_eq!(route(&link(&t, "out")), "full");
+    let placed = table(&t, "out");
+    for count in [40, 7, 150, 2] {
+        t.obj("lib.c", &lib(count), FLAGS);
+        let log = link(&t, "out");
+        assert_eq!(route(&log), "replace", "{log}");
+        link(&t, "fresh");
+        for args in [&[][..], &["a", "b"], &["a", "b", "c", "d"]] {
+            assert_eq!(stdout(&t.path("out"), args), stdout(&t.path("fresh"), args), "{count}: {log}");
+        }
+        assert_loads_like(&t.path("out"), &t.path("fresh"));
+        // Where the link wrote it, whatever its size has become.
+        assert_eq!(table(&t, "out")[..2], placed[..2], "{log}");
+    }
+}
+
 /// A load through the global offset table that no link relaxes reads the
 /// slot the image has for the address: a patch adds none for it, patch
 /// after patch, and adds one for an address the table lacks.
@@ -3006,6 +3074,62 @@ fn thread_locals_come_and_go_with_a_template_laid_out_afresh() {
         };
         let (template, protected) = (extent("TLS"), extent("GNU_RELRO"));
         assert!(protected.0 <= template.0 && template.1 <= protected.1, "{template:x?} in {protected:x?}");
+    }
+}
+
+/// A slot a patch makes for one object is that object's: it goes when the
+/// object changes again. Another object patched in between does not read
+/// it, though it holds the address the object wants: it gets its own. (It
+/// read the first object's, which a later patch of that object took the
+/// relocation of, and loaded a null address. The relink fuzz found it in a
+/// RISC-V library; the slots are every machine's.)
+#[test]
+fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let pic = [FLAGS, &["-fPIC"]].concat();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint first(int); int second(int);\n\
+         int main(void) { printf(\"%d %d\\n\", first(1), second(2)); return 0; }\n",
+        FLAGS,
+    );
+    // An export of the library's own: what reads it loads its address
+    // from a slot the loader fills, and at first nothing reads it.
+    let unit = |name: &str, reads: bool, add: i32| {
+        let read = if reads { " + shared_value" } else { "" };
+        format!("extern int shared_value;\nint {name}(int x) {{ return x + {add}{read}; }}\n")
+    };
+    t.obj("value.c", "int shared_value = 500;\n", &pic);
+    t.obj("first.c", &unit("first", false, 10), &pic);
+    t.obj("second.c", &unit("second", false, 20), &pic);
+    let inputs = [t.path("value.o"), t.path("first.o"), t.path("second.o")];
+    let relink = |t: &TestDir| {
+        let mut command = driver(t, "cc");
+        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let out = command.arg(t.path("libuse.so")).args(&inputs).env("BALD_CACHE", t.path("cache")).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t)), "full");
+    let mut program = driver(&t, "cc");
+    program.arg("-o").arg(t.path("program")).arg(&main).arg(t.path("libuse.so"));
+    program.args(["-Wl,-rpath,$ORIGIN", "-Wl,--no-fork"]);
+    output_ok(&mut program, "program");
+    assert_eq!(stdout(&t.path("program"), &[]), "11 22\n");
+    // The first object reads it, then the second too, then the first no more.
+    for (name, reads, add, says) in [
+        ("first", true, 10, "511 22\n"),
+        ("second", true, 20, "511 522\n"),
+        ("first", false, 30, "31 522\n"),
+        ("second", true, 40, "31 542\n"),
+    ] {
+        t.obj(&format!("{name}.c"), &unit(name, reads, add), &pic);
+        let log = relink(&t);
+        assert_eq!(route(&log), "replace", "{log}");
+        assert_eq!(stdout(&t.path("program"), &[]), says, "{log}");
     }
 }
 

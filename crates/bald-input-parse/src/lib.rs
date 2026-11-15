@@ -330,6 +330,9 @@ fn parse_symbol_tables<'link, const LLD: bool>(
     }
     if has_large_common {
         symbols = bald_input_scan::normalize_large_commons(storage, symbols);
+        // `observe` saw these large commons before they became SHN_COMMON.
+        let common = symbols.iter().find(|symbol| symbol.is_common());
+        common.inspect(|symbol| symbol_features.observe(symbol));
     }
     if LLD {
         (symbols, strtab) = bald_input_scan::lld_reference_names(storage, symbols, strtab);

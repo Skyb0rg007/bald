@@ -30,6 +30,8 @@ pub struct Room {
     pub unwind: Option<(u64, u64)>,
     /// How many bytes `.rela.dyn` may come to where it is.
     pub relocations: Option<u64>,
+    /// How many bytes `.relr.dyn` may.
+    pub packed: Option<u64>,
 }
 
 fn path(cache: &Path) -> PathBuf {
@@ -46,7 +48,9 @@ pub fn write(cache: &Path, generation: [u8; 16], room: Room) {
     }
     let mut record = MAGIC.to_vec();
     record.extend_from_slice(&generation);
-    let pairs = [room.protected, room.unwind, room.relocations.map(|capacity| (capacity, 0))];
+    // A table with room has some size: no capacity is none.
+    let tables = (room.relocations.unwrap_or(0), room.packed.unwrap_or(0));
+    let pairs = [room.protected, room.unwind, Some(tables).filter(|&tables| tables != (0, 0))];
     record.push(u8::from(pairs[0].is_some()) | u8::from(pairs[1].is_some()) << 1 | u8::from(pairs[2].is_some()) << 2);
     for (first, second) in pairs.map(Option::unwrap_or_default) {
         record.extend_from_slice(&first.to_le_bytes());
@@ -65,10 +69,13 @@ pub fn read(cache: &Path, generation: &[u8; 16]) -> Room {
         let word = |at: usize| Some(u64::from_le_bytes(record.get(at..at + 8)?.try_into().ok()?));
         (record[..8] == *MAGIC && record[8..24] == *generation).then_some(())?;
         let pair = |bit: u8, at: usize| Some((record[24] & bit != 0).then_some((word(at)?, word(at + 8)?)));
+        let (relocations, packed) = pair(4, 57)?.unwrap_or_default();
+        let some = |capacity: u64| Some(capacity).filter(|&capacity| capacity != 0);
         Some(Room {
             protected: pair(1, 25)?,
             unwind: pair(2, 41)?,
-            relocations: pair(4, 57)?.map(|(capacity, _)| capacity),
+            relocations: some(relocations),
+            packed: some(packed),
         })
     };
     read().unwrap_or_default()
@@ -82,7 +89,9 @@ fn the_room_is_read_by_the_link_that_left_it() {
     for room in [
         Room { protected: Some((0x4000, 0x800)), ..Room::default() },
         Room { unwind: Some((0x9000, 0x300)), ..Room::default() },
-        Room { protected: Some((0x4000, 0)), unwind: Some((0x9000, 0x300)), relocations: Some(0x180) },
+        Room { protected: Some((0x4000, 0)), unwind: Some((0x9000, 0x300)), relocations: Some(0x180), packed: None },
+        Room { packed: Some(0x40), ..Room::default() },
+        Room { relocations: Some(0x180), packed: Some(0x40), ..Room::default() },
     ] {
         write(&cache, [1; 16], room);
         assert_eq!(read(&cache, &[1; 16]), room);
