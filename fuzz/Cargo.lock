@@ -910,6 +910,7 @@ version = "1.0.0"
 dependencies = [
  "bald-dso-gnu-hash",
  "bald-elf-abi",
+ "bald-elf-hash",
  "bald-elf-types",
  "bald-input-storage",
  "bald-rayon",
