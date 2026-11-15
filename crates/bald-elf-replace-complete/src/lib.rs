@@ -274,7 +274,10 @@ pub struct Bindings {
 /// Returns whether no object the image holds uses one of its bound symbols,
 /// which `bounds_unused` says the last patch already found (`None` on the
 /// first patch of an image).
-#[expect(clippy::too_many_arguments, reason = "the image, its changes and the old patch's answers are independent inputs")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the image, its changes and the old patch's answers are independent inputs"
+)]
 pub fn transitions<'s>(
     image: &Image<'_>,
     changed: &[Changed<'_>],
