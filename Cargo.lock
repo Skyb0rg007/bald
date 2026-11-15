@@ -7021,6 +7021,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-script-groups"
+version = "1.0.0"
+dependencies = [
+ "bald-layout-merge-types",
+]
+
+[[package]]
 name = "bald-layout-script-imports"
 version = "1.0.0"
 dependencies = [
@@ -7327,6 +7334,7 @@ dependencies = [
  "bald-layout-builtin-segments",
  "bald-layout-merge-types",
  "bald-layout-placement",
+ "bald-layout-script-groups",
  "bald-layout-script-output",
  "bald-layout-script-phdr",
  "bald-layout-script-phdr-members",

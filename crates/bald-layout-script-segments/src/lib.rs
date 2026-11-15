@@ -20,6 +20,7 @@ use bald_address_domains::{FileOffset, Lma};
 use bald_elf_types::{PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WRITE};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Paging, Segment, SegmentRules};
+use bald_layout_script_groups::{backwards_pages, original_lmas};
 use bald_layout_script_output::congruent;
 use bald_layout_script_phdr::load_groups_at;
 use bald_script_sections::Sections;
@@ -145,6 +146,7 @@ fn layout_retained(
 
     // Group them into segments.
     let mut groups: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut backwards = false;
     let (mut writable, mut executable, mut lead_perm) = (false, false, 0);
     let mut last: Option<(u64, u64, u64, bool)> = None; // (lma, vma, size, loaded)
     let lld_relro = policy.rules.lld.and_then(|lld| lld.relro);
@@ -248,6 +250,7 @@ fn layout_retained(
             }
         };
         if new_segment {
+            backwards |= last.is_some_and(|(_, address, _, _)| o.addr < address);
             groups.push(Vec::new());
             writable = false;
             executable = false;
@@ -330,6 +333,12 @@ fn layout_retained(
                     && o.lma.get() >= headers_size
                     && o.addr >= headers_size)
         });
+    if backwards && policy.script.lld && !declared && policy.rules.paging == Paging::Demand {
+        if !backwards_pages(&mut groups, outsecs, page) && !headers_in_first {
+            // Sparse backwards LOADs that share no page keep LLD's file order.
+            groups.sort_by_key(|group| group[0].0);
+        }
+    }
     // lld keeps the headers off code with its read-only segment.
     let headers_off_code = match policy.rules.lld {
         Some(lld) => lld.rosegment,
@@ -557,36 +566,6 @@ fn layout_retained(
         }
     }
     Ok(Laid { address_diagnostics, segments, file_end: offset, image_end, relro: relro.bounds() })
-}
-
-fn original_lmas(group: &[(usize, usize)], outputs: &[OutputSection], diagnostics: &mut Vec<(bool, String)>) {
-    let mut previous: Option<(usize, u128)> = None;
-    for &(_, index) in group {
-        let section = &outputs[index];
-        if section.is_nobits() || section.size == 0 {
-            continue;
-        }
-        let start = u128::from(section.lma.get());
-        let end = start + u128::from(section.size);
-        if let Some((prior, prior_end)) = previous
-            && start < prior_end
-        {
-            diagnostics.push((
-                true,
-                format!(
-                    "section {} LMA [{start:#x},{:#x}] overlaps section {} LMA [{:#x},{:#x}]",
-                    String::from_utf8_lossy(&section.name),
-                    end - 1,
-                    String::from_utf8_lossy(&outputs[prior].name),
-                    outputs[prior].lma.get(),
-                    prior_end - 1
-                ),
-            ));
-        }
-        if previous.is_none_or(|(_, prior_end)| end > prior_end) {
-            previous = Some((index, end));
-        }
-    }
 }
 
 pub type RelroInput = (Option<(u64, u64)>, Option<(u64, u64, u64)>);
