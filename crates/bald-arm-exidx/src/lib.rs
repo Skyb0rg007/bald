@@ -231,8 +231,9 @@ fn grow(files: &[FileRef], plans: &mut [ScriptSecPlan], outsecs: &mut [OutputSec
     }
 }
 
-/// Per table: (output section, offset, entry index, what it says) for
-/// every entry the table will hold, in no order.
+/// Per table: (output section, offset, entry order, what it says) for
+/// every entry the table will hold, in no order. Synthetic coverage has
+/// order zero; inputs and used thunks have one-based order.
 type Entries = Vec<(usize, u64, usize, Description)>;
 
 /// Each table's entries, with how many its inputs bring, and which table
@@ -288,7 +289,7 @@ fn table_entries(
                 if obj.big_endian { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) }
             });
             let kind = unwind_kind(word, referenced);
-            tables[table].0.push((output, offset, entry, kind));
+            tables[table].0.push((output, offset, entry + 1, kind));
         }
     }
     Some((exidx, tables))
@@ -313,19 +314,22 @@ fn table_references(count: usize, offsets: impl Iterator<Item = u64>) -> Vec<boo
 /// output section of code, and the terminating CANTUNWIND in the table
 /// that takes it, but never less than the inputs' own entries, which are
 /// placed in the table at their offsets. Merging can only spare added
-/// entries.
+/// entries. Before the first input or used thunk the unwinder already
+/// has no program, so synthetic prefix coverage needs no added room.
 fn room(entries: &mut Entries, copied: u64, terminated: bool, merge: bool) -> u64 {
     // Stable, so an entry listed first stays first at its offset.
     entries.sort_by_key(|&(output, offset, entry, _)| (output, offset, entry));
     let mut kept = u64::from(terminated);
     let mut walk = Walk { last: None, merge };
     let mut run = None;
-    for &(output, _, _, kind) in entries.iter() {
+    let mut described = false;
+    for &(output, _, order, kind) in entries.iter() {
         if run != Some(output) {
             run = Some(output);
             walk.last = None;
         }
-        kept += u64::from(walk.keeps(kind));
+        described |= order != 0;
+        kept += u64::from(described && walk.keeps(kind));
     }
     kept.max(copied)
 }
@@ -370,7 +374,7 @@ pub fn reserve_thunks(files: &[FileRef], bin: &mut Bin<'_>, groups: &[(OutputSec
     };
     let (entries, copied) = std::mem::take(&mut tables[exidx]);
     // A group goes before the input section at its offset.
-    let thunks = groups.iter().map(|&(output, offset)| (output.index(), offset, 0, Description::CantUnwind));
+    let thunks = groups.iter().map(|&(output, offset)| (output.index(), offset, 1, Description::CantUnwind));
     let with: Entries = thunks.chain(entries.iter().copied()).collect();
     let bytes = [false, true]
         .into_iter()
@@ -583,9 +587,9 @@ fn write_table(
     let mut first = None;
     let mut kept = 0;
     let mut previous = None;
-    for entry in &mut entries {
+    for (index, entry) in entries.iter_mut().enumerate() {
         if entry.3 {
-            first.get_or_insert(*entry);
+            first.get_or_insert((index, *entry));
         }
         described |= entry.3;
         // After coverage selection the ownership bit records a required entry.
@@ -603,10 +607,22 @@ fn write_table(
         return Err(bald_error::internal(".ARM.exidx reservation has no distinct coverage entries"));
     }
     let mut spare = slots - kept;
+    // Prefer actual later coverage boundaries over repeating the first
+    // descriptor at an unused leading slot. Keep those leading slots only
+    // when the inputs' physical storage cannot otherwise be filled.
+    let leading = first.map_or(0, |(index, _)| index);
+    let mut leading_spare = spare.saturating_sub(entries.len() - leading - kept);
+    let first = first.map(|(_, entry)| entry);
     let mut i = 0;
     let mut range = 0;
     let mut within = 0;
     for (function, unwind, extab, required) in entries {
+        if first.is_some_and(|entry| function < entry.0) {
+            if leading_spare == 0 {
+                continue;
+            }
+            leading_spare -= 1;
+        }
         // No unwind program precedes the first input/used thunk. Spare slots
         // there repeat that real descriptor, as GNU does for zero-length code.
         let (function, unwind, extab, _) =

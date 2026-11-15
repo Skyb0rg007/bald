@@ -176,3 +176,54 @@ fn used_leading_thunk_and_real_cantunwind_remain_required() {
         );
     }
 }
+
+#[test]
+fn synthetic_prefix_does_not_reserve_required_unwind_coverage() {
+    let entries = vec![
+        (0, 0, 0, Description::CantUnwind),
+        (0, 4, 1, Description::Inline(0x80a8b0b0)),
+        (0, 8, 1, Description::Inline(0x80a8b0b0)),
+        (0, 12, 1, Description::Inline(0x80a8b0b0)),
+        (0, 16, 1, Description::Inline(0x80a8b0b0)),
+    ];
+    assert_eq!(super::room(&mut entries.clone(), 4, true, true), 4);
+    assert_eq!(super::room(&mut entries.clone(), 4, true, false), 5);
+    let mut used_thunk = entries;
+    used_thunk[0].2 = 1;
+    assert_eq!(super::room(&mut used_thunk, 4, true, false), 6);
+}
+
+#[test]
+fn spare_slots_use_later_boundaries_before_repeating_leading_coverage() {
+    use bald_layout_script_types::OutSecs;
+    for (merge, slots) in [(true, 4), (false, 5)] {
+        let mut outputs = OutSecs::default();
+        let id = outputs.get_script_sec(b".ARM.exidx", 2, 0x7000_0001, 0);
+        let section = &mut outputs.secs[id];
+        section.addr = 0x4000;
+        section.size = slots * 8;
+        let mut image = vec![0; section.size as usize];
+        let entries = std::iter::once((0x1000, EXIDX_CANTUNWIND, None, false))
+            .chain((0..4).map(|i| (0x1100 + i * 0x10, 0x80a8b0b0, None, true)))
+            .chain(std::iter::once((0x1140, EXIDX_CANTUNWIND, None, false)))
+            .collect();
+        super::write_table(&mut image, section, &[], entries, false, merge, None).unwrap();
+        let rows: Vec<_> = image
+            .chunks_exact(8)
+            .enumerate()
+            .map(|(i, row)| {
+                (
+                    super::prel31(u32::from_le_bytes(row[..4].try_into().unwrap()), 0x4000 + i as u64 * 8),
+                    u32::from_le_bytes(row[4..].try_into().unwrap()),
+                )
+            })
+            .collect();
+        assert!(rows.windows(2).all(|pair| pair[0].0 < pair[1].0), "{rows:?}");
+        assert_eq!(rows.first(), Some(&(0x1100, 0x80a8b0b0)));
+        assert_eq!(rows.last(), Some(&(0x1140, EXIDX_CANTUNWIND)));
+        for pc in 0x1100..0x1140 {
+            let index = rows.partition_point(|entry| entry.0 <= pc);
+            assert_eq!(rows[index - 1].1, 0x80a8b0b0);
+        }
+    }
+}
