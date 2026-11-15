@@ -43,7 +43,7 @@ pub fn rewrite(
         align: 4,
     };
     writes.put(segment_at(image, index), hdr.encode().to_vec());
-    let rela_dyn = rela_dyn(image, state, objects, (plan, applied), exports, writes)?;
+    let (rela_dyn, relr) = rela_dyn(image, state, objects, (plan, applied), exports, writes)?;
     // A thread-local template laid out afresh: the loader's segment, and
     // the two sections that are its parts.
     let mut moved = exports.map(|e| e.sections.clone()).unwrap_or_default();
@@ -98,6 +98,7 @@ pub fn rewrite(
         eh_frame: extent(state.eh_frame, eh_size),
         eh_frame_hdr: extent(state.eh_frame_hdr, hdr_size),
         rela_dyn,
+        relr,
         dynamic: moved,
         versioned: exports.and_then(|e| e.versioned),
     })
@@ -112,7 +113,7 @@ fn rela_dyn(
     (plan, applied): (&Plan, &Applied),
     exports: Option<&bald_elf_replace_dynsym::Rebuilt>,
     writes: &mut Writes,
-) -> Result<Option<(u64, u64, u64)>, String> {
+) -> Result<(Option<(u64, u64, u64)>, Option<(u64, u64, u64)>), String> {
     let set = |writes: &mut Writes, tag: i64, value: u64| -> Result<(), String> {
         let dynamic = image.dynamic.as_ref().ok_or("the image has no .dynamic")?;
         let (at, _) = dynamic.get(tag as u64).ok_or("a dynamic entry is missing")?;
@@ -121,18 +122,21 @@ fn rela_dyn(
     };
     let old = replaced(objects, false);
     let in_old = |address: u64| old.contains(address);
+    // The relative ones a link packs are in a table of their own.
+    let relative = image.machine.ok_or("the image's machine is not re-placed")?.kinds().relative;
+    let (new, relr) = bald_elf_replace_relr::rewrite(image, state, &in_old, &applied.dynamic, relative, writes)?;
     // Where nothing renumbers the symbols, the table the last patch left
     // is changed where this one changes it.
     let made = writes.bytes.len();
     let plain = exports.is_none() && plan.template.is_none();
-    let changed = plain.then(|| in_place(image, state, &in_old, &applied.dynamic, writes)).flatten();
+    let changed = plain.then(|| in_place(image, state, &in_old, &new, writes)).flatten();
     if let Some((size, relative)) = changed {
         if cfg!(debug_assertions) {
             // A debug build makes the table whole too, and compares them.
             let relative_kind = image.machine.ok_or("the image's machine is not re-placed")?.kinds().relative;
             let current = image.rela_dyn().map(|(_, records)| records).unwrap_or_default();
             let kept = current.into_iter().filter(|r| !in_old(r.offset));
-            let mut whole: Vec<Rela> = kept.chain(applied.dynamic.iter().copied()).collect();
+            let mut whole: Vec<Rela> = kept.chain(new.iter().copied()).collect();
             let mut bytes = image.elf.data[state.rela_dyn.offset as usize..][..state.rela_dyn.used as usize].to_vec();
             bytes.resize(size as usize, 0);
             for (at, put) in &writes.bytes[made..] {
@@ -153,13 +157,13 @@ fn rela_dyn(
         state.rela_dyn.used = size;
         set(writes, DT_RELASZ, size)?;
         set(writes, DT_RELACOUNT, relative)?;
-        return Ok(Some(extent(state.rela_dyn, size)));
+        return Ok((Some(extent(state.rela_dyn, size)), relr));
     }
     writes.bytes.truncate(made);
     let renumbered = exports.map(|e| e.index.as_slice());
     let Some((_, current)) = image.rela_dyn() else {
-        if applied.dynamic.is_empty() {
-            return Ok(None);
+        if new.is_empty() {
+            return Ok((None, relr));
         }
         return Err("the image has no .rela.dyn for new dynamic relocations".into());
     };
@@ -178,7 +182,7 @@ fn rela_dyn(
     };
     let kept = |r: &Rela| !in_old(r.offset) && !unimported(r.sym) && !unread(r);
     let mut records: Vec<Rela> = current.into_iter().filter(kept).collect();
-    records.extend_from_slice(&applied.dynamic);
+    records.extend_from_slice(&new);
     // Each names its symbol where the patch put it: an export among the
     // others again, an import the patch adds after the image's.
     // A slot that bound an export the patch removes goes with it: nothing
@@ -204,7 +208,7 @@ fn rela_dyn(
     if dynamic.get(DT_RELACOUNT as u64).is_some() {
         set(writes, DT_RELACOUNT, relative)?;
     }
-    Ok(Some(extent(state.rela_dyn, size)))
+    Ok((Some(extent(state.rela_dyn, size)), relr))
 }
 
 /// Change the table an earlier patch left where this one changes it:

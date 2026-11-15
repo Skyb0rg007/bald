@@ -57,6 +57,10 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Room)
     });
     let rela_dyn = (room.relocations.and_then(|capacity| in_room(image, b".rela.dyn", capacity)))
         .unwrap_or_else(|| at.take(section_size(image, b".rela.dyn") * 2 + MIB / 16, 16));
+    // The packed ones, where the image has any: small, and rewritten whole.
+    let packed = section_size(image, b".relr.dyn");
+    let relr = (room.packed.and_then(|capacity| in_room(image, b".relr.dyn", capacity)))
+        .unwrap_or_else(|| at.take(if packed == 0 { 0 } else { packed * 2 + MIB / 16 }, 16));
     // A later dynamic-table rewrite takes room from the constants' tail.
     // Ordinary patches keep the original segment sizes and file geometry.
     let dynamic = bald_elf_replace_dynsym::NAMES.map(|_| at.take(0, 16));
@@ -83,6 +87,7 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Room)
         eh_frame,
         eh_frame_hdr,
         rela_dyn,
+        relr,
         dynamic,
         regions: names.into_iter().collect(),
         original_symbols: original_symbols(image),

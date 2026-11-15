@@ -337,7 +337,10 @@ fn slots_held(image: &Image<'_>, room: u64) -> FxHashMap<u64, u64> {
     let relocated = image.dynamic_relocations().iter().filter(|rela| within(rela.offset));
     if image.elf.header.kind == bald_elf_types::ET_DYN {
         let relative = image.machine.unwrap_or(bald_elf_replace_arch::Machine::X86_64).kinds().relative;
-        let addressed = relocated.filter(|rela| rela.kind == relative && rela.sym == 0);
+        // Those a link packs are in a table of their own, with each value in its slot.
+        let packed = bald_elf_replace_relr::relatives(image, relative);
+        let addressed = relocated.chain(packed.iter().filter(|rela| within(rela.offset)));
+        let addressed = addressed.filter(|rela| rela.kind == relative && rela.sym == 0);
         return addressed.map(|rela| (rela.addend as u64, rela.offset)).collect();
     }
     // Where nothing is relocated at load, a slot holds its address already.

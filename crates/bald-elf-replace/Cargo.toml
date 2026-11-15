@@ -20,6 +20,7 @@ bald-elf-replace-debug = { path = "../bald-elf-replace-debug" }
 bald-elf-replace-object = { path = "../bald-elf-replace-object" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
 bald-elf-replace-room = { path = "../bald-elf-replace-room" }
+bald-elf-replace-relr = { path = "../bald-elf-replace-relr" }
 bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
 bald-elf-replace-arch = { path = "../bald-elf-replace-arch" }
 bald-elf-replace-eh = { path = "../bald-elf-replace-eh" }

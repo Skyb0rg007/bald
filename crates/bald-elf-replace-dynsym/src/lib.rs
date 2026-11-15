@@ -196,6 +196,8 @@ pub fn rewrite(
         Some(at) => {
             let old = image.elf.bytes(at).filter(|old| old.len() == symbols.len() * 2);
             let old = old.ok_or("the image's .gnu.version is malformed")?;
+            let had = old.as_chunks::<2>().0.iter().map(|v| u16::from_le_bytes(*v));
+            requirements.had(&had.chain(imported.iter().map(|&(_, version)| version)).map(|v| v & 0x7fff).collect());
             let mut versions: Vec<u8> = stay.iter().flat_map(|&i| [old[i * 2], old[i * 2 + 1]]).collect();
             versions.extend(imported.iter().flat_map(|(_, version)| version.to_le_bytes()));
             for entry in &entries {

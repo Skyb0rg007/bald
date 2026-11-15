@@ -130,6 +130,9 @@ pub struct State {
     pub eh_frame: Area,
     pub eh_frame_hdr: Area,
     pub rela_dyn: Area,
+    /// `.relr.dyn`, the packed relative relocations: where the link left
+    /// room after it, or moved to `rodata`; no capacity where none is.
+    pub relr: Area,
     /// Room in `rodata` for `.dynsym`, `.dynstr`, `.gnu.hash`,
     /// `.gnu.version` and `.gnu.version_r`, each of which moves there
     /// (`used` is then not zero) once a patch changes it: what the image
@@ -195,7 +198,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x18";
+const MAGIC: &[u8; 8] = b"BALDERP\x19";
 
 struct Writer(Vec<u8>);
 
@@ -280,7 +283,7 @@ impl State {
         w.0.extend_from_slice(&self.generation);
         w.u64(self.output_size);
         let fixed = [self.code, self.rodata, self.data, self.relro, self.eh_frame, self.eh_frame_hdr, self.rela_dyn];
-        for area in fixed.into_iter().chain(self.dynamic) {
+        for area in fixed.into_iter().chain([self.relr]).chain(self.dynamic) {
             w.area(area);
         }
         for value in self.original_symbols {
@@ -387,6 +390,7 @@ impl State {
             eh_frame: r.area()?,
             eh_frame_hdr: r.area()?,
             rela_dyn: r.area()?,
+            relr: r.area()?,
             dynamic: [r.area()?, r.area()?, r.area()?, r.area()?, r.area()?],
             original_symbols: [r.u64()?, r.u64()?, r.u64()?, r.u64()?, r.u64()?],
             empty_abbreviations: Some(r.u64()?).filter(|&at| at != u64::MAX),

@@ -178,8 +178,9 @@ link with no writable global offset table leaves none, and such data
 goes to the writable segment, unprotected.
 
 The unwind records and the dynamic relocations grow where they are. The
-full link leaves room after `.eh_frame`, after `.eh_frame_hdr` and after
-`.rela.dyn`, as much again as each holds and 256 KiB, 64 KiB and 64 KiB:
+full link leaves room after `.eh_frame`, after `.eh_frame_hdr`, after
+`.rela.dyn` and after `.relr.dyn`, as much again as each holds and
+256 KiB for the first and 64 KiB for the others:
 address space no section has, inside the segment that holds them, and a
 hole in the file. It notes what each may come to beside the cache, with
 the protected room. The first patch then appends its records, merges its
@@ -570,6 +571,17 @@ made it so has dropped that view.
   that comes takes the place of one that goes, the relative ones close up
   from their end, and the few that are not relative are written after
   them. The loader takes the records in any order, relative ones first.
+* **Packed relative relocations** (`-z pack-relative-relocs`, which some
+  distributions pass to every link). `.relr.dyn` says where the loader
+  adds the load address with a bit for each word after an address, so
+  nothing in it changes where it is: a patch reads the table whole, drops
+  the changed objects' old places, adds their new ones and writes it
+  again, in the room the link left after it (or, without that room, in
+  the read-only segment), and updates `DT_RELR` and `DT_RELRSZ`. The
+  value the loader adds to is in the relocated word itself, which the
+  patch writes. A relative relocation at an odd address cannot be packed
+  and goes to `.rela.dyn`, as in a full link. Android's packings
+  (`--pack-dyn-relocs=android`) link in full.
 * **Dynamic symbol tables**, when the patch changes what the image exports
   or adds an import.
   `.dynsym`, `.dynstr`, `.gnu.hash` and `.gnu.version` are rebuilt in room

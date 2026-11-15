@@ -2817,6 +2817,7 @@ dependencies = [
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
+ "bald-elf-replace-relr",
  "bald-elf-replace-resolve",
  "bald-elf-replace-riscv",
  "bald-elf-replace-room",
@@ -3378,6 +3379,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-relr"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-relr",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-state",
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-elf-replace-resolve"
 version = "1.0.0"
 dependencies = [
@@ -3387,6 +3399,7 @@ dependencies = [
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
  "bald-elf-replace-reloc",
+ "bald-elf-replace-relr",
  "bald-elf-replace-settle",
  "bald-elf-replace-tls",
  "bald-elf-reserved-symbols",

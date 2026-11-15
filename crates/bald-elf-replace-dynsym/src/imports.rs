@@ -49,6 +49,10 @@ pub(crate) struct Requirements {
     /// The next unused version index.
     next: u16,
     pub(crate) changed: bool,
+    /// The versions no symbol of the image has: a link requires them of
+    /// itself (`GLIBC_ABI_DT_RELR`, of a loader that reads packed
+    /// relocations), and they stay as it made them.
+    bare: rustc_hash::FxHashSet<u16>,
 }
 
 /// The SysV hash a version requirement carries.
@@ -125,17 +129,28 @@ impl Requirements {
     /// and the libraries left with none.
     pub(crate) fn keep(&mut self, used: &rustc_hash::FxHashSet<u16>) {
         let before: usize = self.libraries.iter().map(|library| library.versions.len()).sum();
+        let bare = &self.bare;
         for library in &mut self.libraries {
-            library.versions.retain(|version| used.contains(&(version.index & 0x7fff)));
+            let stays = |index: u16| used.contains(&index) || bare.contains(&index);
+            library.versions.retain(|version| stays(version.index & 0x7fff));
         }
         self.libraries.retain(|library| !library.versions.is_empty());
         self.changed |= before != self.libraries.iter().map(|library| library.versions.len()).sum::<usize>();
     }
 
+    /// The image's symbols have the versions `had`: the others it
+    /// requires are the link's own.
+    pub(crate) fn had(&mut self, had: &rustc_hash::FxHashSet<u16>) {
+        let indices = self.libraries.iter().flat_map(|library| &library.versions).map(|version| version.index & 0x7fff);
+        self.bare = indices.filter(|index| !had.contains(index)).collect();
+    }
+
     /// Mark each version weak that no import in `strong` has, as LLD
     /// does: the loader then only warns where a library lacks it.
     pub(crate) fn weaken(&mut self, strong: &rustc_hash::FxHashSet<u16>) {
-        for version in self.libraries.iter_mut().flat_map(|library| &mut library.versions) {
+        let bare = &self.bare;
+        let versions = self.libraries.iter_mut().flat_map(|library| &mut library.versions);
+        for version in versions.filter(|version| !bare.contains(&(version.index & 0x7fff))) {
             let flags = if strong.contains(&(version.index & 0x7fff)) { version.flags & !2 } else { version.flags | 2 };
             self.changed |= flags != version.flags;
             version.flags = flags;
