@@ -1,7 +1,7 @@
 //! x86-64 LARGE_COMMON retains common merging but allocates in the large-data area.
 use anyhow::Result;
 use bald_elf_abi::{Shdr, Sym};
-use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHN_ABS, SHT_NOBITS, SHT_SYMTAB, STB_GLOBAL, STT_OBJECT};
+use bald_elf_types::{SHF_ALLOC, SHF_WRITE, SHT_NOBITS, SHT_SYMTAB, STB_GLOBAL, STT_OBJECT};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSymbolId, ObjectFile, SymbolId};
 use bald_resolve_types::{Definition, Resolution};
@@ -30,19 +30,6 @@ fn original_indices(file: FileRef<'_>) -> Vec<usize> {
             (symbol.st_shndx == 0xff02).then_some(index)
         })
         .collect()
-}
-
-/// LLD interprets the processor-specific index as an absolute definition.
-pub fn lld_symbols<'a>(storage: &'a LinkStorage, files: &mut [FileRef<'a>]) {
-    for file in files.iter_mut().filter(|file| file.section_features.has_large_common()) {
-        let mut symbols = file.symbols.to_vec();
-        for index in original_indices(file) {
-            symbols[index].st_shndx = SHN_ABS;
-        }
-        // SAFETY: link-owned symbols and all source borrows outlive the object.
-        *file =
-            unsafe { storage.retain_borrowed(ObjectFile { symbols: storage.retain(symbols).as_slice(), ..**file }) };
-    }
 }
 
 pub fn materialize<'a>(

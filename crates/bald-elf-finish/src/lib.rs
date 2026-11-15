@@ -66,9 +66,6 @@ pub fn finish_link_expanded<'link>(
     let version_args = bald_elf_partial_policy::version_exports(storage, args.elf, &mut files)?;
     let local_args = version_args.as_ref().map(|elf| LinkArgs { common: args.common, elf });
     let args = local_args.as_ref().unwrap_or(args);
-    if args.elf.linking.ld_lld {
-        bald_layout_common_storage::large::lld_symbols(storage, &mut files);
-    }
     bald_elf_needed::bind_weak(&files, &needed.libraries, &mut dsos, &mut dso_indices);
     let typed = bald_script_page_types::resolve(args.elf, &files, &dsos)?;
     let args = &LinkArgs { common: args.common, elf: typed.as_deref().unwrap_or(args.elf) };
