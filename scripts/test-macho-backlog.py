@@ -80,7 +80,7 @@ class Backlog(unittest.TestCase):
 
     def link_patchable(self, arch, objects, flags=(), **kwargs):
         # Converted __init_offsets tables retain a same-shape byte proof,
-        # not the general incremental placer (docs/macho-incremental.md).
+        # not the general incremental placer.
         return self.link(arch, objects, [*flags, '-no_fixup_chains'], **kwargs)
 
     def test_incremental_member_losing_its_selected_definition_is_unloaded(self):

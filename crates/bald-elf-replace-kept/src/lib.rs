@@ -1,5 +1,5 @@
 //! What keeps a link's tables as they are, kept beside the cache for the
-//! re-placing patch (`docs/elf-incremental.md`).
+//! re-placing patch.
 //!
 //! A link that collects unused sections keeps a table's member (a section
 //! whose name is an identifier, which the program finds between

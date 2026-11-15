@@ -1,5 +1,5 @@
 //! What identical code folding did in a full link, kept beside the cache
-//! for the re-placing patch (`docs/elf-incremental.md`).
+//! for the re-placing patch.
 //!
 //! A folded section has no bytes of its own in the image: its symbols are
 //! at its representative's. The image does not say which sections those

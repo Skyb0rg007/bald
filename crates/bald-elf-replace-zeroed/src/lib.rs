@@ -1,6 +1,5 @@
 //! Where a full `--incremental` link put each object's zero-filled
-//! sections, kept beside the cache for the re-placing patch
-//! (`docs/elf-incremental.md`).
+//! sections, kept beside the cache for the re-placing patch.
 //!
 //! A section with bytes is where the cache's record of the copy says. A
 //! zero-filled one has no copy, and the image shows only where its named

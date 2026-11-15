@@ -428,7 +428,6 @@ are rejected. Dynamic TLS requires `--shared-memory`.
   transformations before relocation application. This handles added functions,
   new data, changed debug/custom metadata and partial outputs. `--stats` reports
   actual reused chunks, reused relocated chunks and rebuilt chunks separately.
-  See [structural incremental relinking](../../docs/incremental-replans.md).
 - **Patches.** A caching full link also records, in
   `<cache>.wasm-patch`, where each live function body and data payload
   landed. When changed

@@ -1991,8 +1991,7 @@ its address.
   same target share a thunk while it is in reach, and a call to an import
   reaches its stub through one. A branch that reaches its target goes there
   directly. Unlike ld64 the thunks get no symbols. Such an image is never
-  patched or relinked incrementally: each relink is a full link (see
-  [macho-incremental.md](macho-incremental.md)).
+  patched or relinked incrementally: each relink is a full link.
 - Objective-C selector stubs carry local symbols. `-objc_stubs_small` uses
   12-byte arm64 selector stubs that load the selector and branch to the
   dispatcher; x86-64 warns and retains its fast form. The last of
@@ -2741,7 +2740,7 @@ storage in Bald, nor do its bounds contributions.) Before it, as in lld-link, ea
 DLL with import thunks has a `<dll>` module without a stream and an
 `Import:<dll>` module with an `S_THUNK32` per thunk, both naming the import
 library. Incremental patches keep these records as a fresh link writes
-them (see [PE incremental relinking](pe-incremental.md)); a re-placing
+them; a re-placing
 patch that changes the image's section table (`.reloc` grows, shrinks or
 goes) updates the PDB's section headers, section map and `S_SECTION`
 records to match. `/PDBPAGESIZE`, `/PDBALTPATH`, `/PDBSOURCEPATH`, `/TIMESTAMP`, embedded
@@ -2816,8 +2815,7 @@ explicit `BALD_CACHE` path sets the cache location.
   new static initializer takes a spare table entry. Incremental links keep
   what `/OPT:REF` would drop. It falls back when other data an unchanged
   object uses would move, a library could select different members, or a
-  COMDAT is selected by contents. See
-  [pe-incremental.md](pe-incremental.md).
+  COMDAT is selected by contents.
 
 ### ARM64 and validation
 

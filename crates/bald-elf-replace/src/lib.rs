@@ -1,4 +1,4 @@
-//! Re-place changed ELF objects in added image segments; see `docs/elf-incremental.md`.
+//! Re-place changed ELF objects in added image segments.
 mod apply;
 use bald_elf_replace_headers as headers;
 mod tables;

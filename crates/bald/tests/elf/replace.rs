@@ -1,6 +1,6 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: the re-placing patch (`docs/elf-incremental.md`).
+//! ELF end-to-end tests: the re-placing patch.
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_elf::elf_harness::{assert_success, driver};

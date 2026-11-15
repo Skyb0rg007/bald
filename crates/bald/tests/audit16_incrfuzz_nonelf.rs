@@ -62,8 +62,8 @@ fn export_of_f(image: &Path) -> String {
 /// so a fresh link resolves `f` to `m1.o`'s weak definition, no longer
 /// extracts `m2.o`, and exports `_f [weak_def]` (bald with `BALD_CACHE=0`
 /// agrees). Bald's Mach-O `--incremental` patch takes the edit (`patch-link`)
-/// although `docs/macho-incremental.md` says a changed object's new external
-/// names must not be names an unchanged object referenced: the new name is
+/// although a changed object's new external names must not be names an
+/// unchanged object referenced: the new name is
 /// only weak, and the patch keeps `m2.o` in the image and every reference
 /// bound to its strong `f`. The relinked dylib exports a plain `_f` whose
 /// body is the archive's, so `run()` returns 33 * 79 + 4989 = 7596 instead

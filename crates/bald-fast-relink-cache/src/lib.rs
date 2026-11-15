@@ -170,7 +170,7 @@ pub fn foreign_relink_manifest(
 }
 
 /// The objects a re-placing patch lays out sooner than a full link writes
-/// the image (`docs/elf-incremental.md`). A project whose every edit
+/// the image. A project whose every edit
 /// rebuilds more is told so before a byte of them is read.
 fn rebuilt_limit(cache: CacheRead<'_>) -> Option<u64> {
     let loaded = cache.loaded()?;

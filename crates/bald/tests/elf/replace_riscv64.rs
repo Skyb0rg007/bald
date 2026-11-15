@@ -1,7 +1,7 @@
 #![cfg(not(windows))]
 
-//! ELF end-to-end tests: the re-placing patch on RISC-V
-//! (`docs/elf-incremental.md`), cross-compiled with GCC and run under
+//! ELF end-to-end tests: the re-placing patch on RISC-V,
+//! cross-compiled with GCC and run under
 //! qemu-user.
 
 use bald_test_support_base::elf_core::TestDir;

@@ -145,9 +145,7 @@ time and after each links the inputs twice: through the relink cache into
 `live/` and with `BALD_CACHE=0` into `scratch/`.
 Outputs must match the scratch link byte for byte except in the cases below,
 and the program must run. A PE re-placing patch and a Mach-O
-`--incremental` patch match a full link only in behaviour
-([pe-incremental.md](../docs/pe-incremental.md),
-[macho-incremental.md](../docs/macho-incremental.md)), and so does a PE
+`--incremental` patch match a full link only in behaviour, and so does a PE
 full link whose tail reserves grew for objects earlier patches touched (its
 section table differs from the scratch link's). Then the PE check compares
 PDB publics and what the programs print under Wine (their checksum and

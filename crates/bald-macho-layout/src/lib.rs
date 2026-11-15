@@ -143,7 +143,7 @@ fn layout_regions(request: LayoutRequest<'_>, session: Option<&bald_relink_reuse
         }
     }
     // An incremental image keeps room at the end of the sections a later
-    // link may write into (docs/macho-incremental.md).
+    // link may write into.
     if opts.header.incremental {
         let selector_align =
             out_secs.iter().filter(|s| s.sectname == "__objc_selrefs").map(|s| s.align_pow2).max().unwrap_or(3).max(3);

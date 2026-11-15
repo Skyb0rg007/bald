@@ -23,8 +23,8 @@ fn wine_exit(dir: &Path, exe: &str) -> Option<i32> {
 
 /// Severity: runtime. Input: compiler-generated.
 ///
-/// `docs/pe-incremental.md` promises that the re-placing patch's output
-/// "matches a full link in behaviour". lld-link (and a fresh bald link)
+/// The re-placing patch's output must match a full link in behaviour.
+/// lld-link (and a fresh bald link)
 /// lays `.CRT$XCU` initializer entries out in input order, so the CRT's
 /// `_initterm` walk over `__xc_a..__xc_z` runs `u1.o`'s dynamic initializer
 /// before `main.o`'s. Here an edit turns `u1_base = 5` into

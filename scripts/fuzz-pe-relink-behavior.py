@@ -302,7 +302,7 @@ class Program:
         for name in names:
             lines.append(f'  v = {name}(); h = h * 31 + v; printf("{name} %d\\n", v);')
         # One constructor log per unit: a patch runs a new initializer after
-        # the others (pe-incremental.md), so only the order within a unit,
+        # the others, so only the order within a unit,
         # which C++ fixes, must match a full link.
         for index in range(len(self.units)):
             lines.append(f'  printf("ctor_log u{index}=%d\\n", ctor_logs[{index}]);')
@@ -677,7 +677,7 @@ class Session:
         except (emulator.EmulationError, ValueError, IndexError) as error:
             problems.append(f"an image after a {verdict} link does not parse: {error}")
             return "\n".join(problems)
-        # A patch keeps the image's import descriptors (pe-incremental.md),
+        # A patch keeps the image's import descriptors,
         # so imports nothing uses any more may stay; none may be missing.
         live_imports, scratch_imports = shape["live"]["imports"], shape["scratch"]["imports"]
         missing = {dll: sorted(set(names) - set(live_imports.get(dll, [])))

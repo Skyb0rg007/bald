@@ -1,7 +1,6 @@
 //! The re-placing PE incremental patch: changed objects are laid out again
 //! within the image, in their old slots or its reserves, and the image's
-//! base relocations and exception table are rebuilt around them. See
-//! docs/pe-incremental.md.
+//! base relocations and exception table are rebuilt around them.
 pub mod replay;
 use bald_pe_incr_emit as emit;
 use bald_pe_incr_weak_state::native as weak;

@@ -1,7 +1,7 @@
 """Compare ELF relinks without confusing owned patch reserves with corruption.
 
 In-place patches and full links retain their byte oracle. Re-placing patches
-may change layout, as documented in docs/elf-incremental.md; compare their
+may change layout; compare their
 loader-facing facts and global names, independently validate both images, and
 compare their execution separately. This follows the Rust loader_view oracle.
 """

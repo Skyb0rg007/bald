@@ -1,6 +1,5 @@
 //! Where a full `--incremental` link left room that the loader protects,
-//! kept beside the cache for the re-placing patch
-//! (`docs/elf-incremental.md`).
+//! kept beside the cache for the re-placing patch.
 //!
 //! The loader makes one range of an image read-only once it has relocated
 //! it: the tables of addresses a program never writes (`.data.rel.ro`, the

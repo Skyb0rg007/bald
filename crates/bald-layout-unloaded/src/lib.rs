@@ -1,7 +1,7 @@
 //! Where the sections a link does not load go in the file, after the loaded
 //! ones; and with `--incremental`, room after each debug section, which a
-//! re-placing patch appends a changed object's contributions to in place
-//! (`docs/elf-incremental.md`). The room is a hole in the file.
+//! re-placing patch appends a changed object's contributions to in place.
+//! The room is a hole in the file.
 
 use bald_address_domains::FileOffset;
 use bald_arithmetic::align_up_pow2 as align_up;

@@ -300,8 +300,8 @@ impl Format for Pe {
         };
         let replaced = verdicts.iter().any(|v| *v == "replace" || *v == "diverged");
         // Tail reserves grow for objects patches touched, so a full link
-        // with a history lays sections out differently from a scratch one
-        // (pe-incremental.md); within one layout, bytes must agree.
+        // with a history lays sections out differently from a scratch one;
+        // within one layout, bytes must agree.
         let relaid = bytes.is_err()
             && section_table(&live.with_extension("exe"))? != section_table(&scratch.with_extension("exe"))?;
         if bytes.is_ok() || !(replaced || relaid) {
@@ -531,7 +531,7 @@ fn pdb_summary(pdb: &Path) -> Result<PdbSummary, String> {
 
 /// Whether a re-placing patch's PDB (`live`) holds the records a fresh
 /// link's (`scratch`) does. What patches leave behind may stay, as for the
-/// image (pe-incremental.md): publics of definitions nothing uses, import
+/// image: publics of definitions nothing uses, import
 /// thunks no code calls any more (and their DLLs' modules), the modules of
 /// objects that are gone (defining nothing, their contributions empty), and
 /// `S_COFFGROUP`s a patch's sections no longer need. The linker module's

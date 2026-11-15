@@ -1,5 +1,5 @@
 //! Mach-O incremental relinking: the patch that re-places only changed
-//! objects (docs/macho-incremental.md).
+//! objects.
 
 mod coalescing;
 pub mod patch;

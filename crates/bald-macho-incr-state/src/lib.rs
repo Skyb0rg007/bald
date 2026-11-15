@@ -1,5 +1,5 @@
 //! What an incremental Mach-O link records so that a later link can
-//! re-place only the objects that changed (docs/macho-incremental.md).
+//! re-place only the objects that changed.
 //!
 //! The image itself already holds the symbol table, unwind table, function
 //! starts and data-in-code entries; a patch decodes those from the output

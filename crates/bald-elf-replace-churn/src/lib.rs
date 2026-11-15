@@ -1,5 +1,5 @@
 //! A relink whose command line differs from the cached link's only in
-//! rustc's codegen-unit objects (`docs/elf-incremental.md`): rustc gives a
+//! rustc's codegen-unit objects: rustc gives a
 //! binary crate's items to codegen units as it sees fit, and passes each as
 //! a direct input. The rest of the command line is proved unchanged by a
 //! hash that leaves those objects out, kept beside the cache; the cache's

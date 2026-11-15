@@ -1,4 +1,4 @@
-//! Re-placed objects' section locations and symbols (`docs/elf-incremental.md`).
+//! Re-placed objects' section locations and symbols.
 use bald_elf_replace_eh::Selected;
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;

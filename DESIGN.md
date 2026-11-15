@@ -103,9 +103,8 @@ process-lifetime retention rather than leaked references.
 
 ## Output reuse and process lifetime
 
-Output reuse rolls back on failure. Incremental guarantees are described in
-the [Mach-O](docs/macho-incremental.md) and [PE](docs/pe-incremental.md) guides;
-some patches preserve behavior rather than bytes. On supported Unix paths
+Output reuse rolls back on failure. Incremental patches match a full link in
+behavior; some do not preserve its bytes. On supported Unix paths
 Bald forks before creating workers: the
 parent returns after the output is committed and the child finishes teardown
 (`--no-fork` disables this).

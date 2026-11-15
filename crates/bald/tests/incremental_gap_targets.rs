@@ -110,7 +110,7 @@ fn writable_data_edits_preserve_elf_icf_but_candidate_edits_recompute_it() {
         let result = link(false);
         assert_eq!(result.contains("patch-link:"), patch, "{result}");
         // An edit that makes two functions identical may be re-placed, and
-        // a patch folds nothing anew (`docs/elf-incremental.md`): under
+        // a patch folds nothing anew: under
         // `--icf=all` whether they compare equal is the link's choice.
         let replaced = result.contains("replace-link:");
         link(true);

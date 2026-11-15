@@ -283,9 +283,8 @@ const RECEIVER_B: &str = "int f6(int x) { return x * 3 + 107; }\nint anchor_b(vo
 /// values).
 ///
 /// Reference rule: every call to a defined function reaches its code. A
-/// re-placing patch keeps a moved function's address ("A name keeps its
-/// address when it moves to another changed object",
-/// `docs/elf-incremental.md`), so the code at and around that address must
+/// re-placing patch keeps a moved function's address when it moves to
+/// another changed object, so the code at and around that address must
 /// stay live for as long as anything calls it.
 ///
 /// Repro: x86-64 `-no-pie` or `-pie`, `--incremental`. Two sequences, each

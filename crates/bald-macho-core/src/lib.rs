@@ -265,7 +265,7 @@ pub struct HeaderOptions {
     pub no_version_command: bool,
     pub no_dysymtab: bool,
     /// `--incremental`: lay the image out with room for a later link to
-    /// patch it in place (docs/macho-incremental.md).
+    /// patch it in place.
     pub incremental: bool,
     /// `-no_pie` for x86-64: no MH_PIE, and so no rebases.
     pub no_pie: bool,

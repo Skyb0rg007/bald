@@ -147,7 +147,7 @@ fn gdb_break(program: &Path, function: &str) -> String {
 
 /// Severity: wrong-output. Input: compiler-generated.
 ///
-/// `docs/elf-incremental.md`: when an edit grows a pinned function out of
+/// When an edit grows a pinned function out of
 /// its slot, the re-placing patch moves the body to the patch code segment,
 /// turns the old address into a `jmp`, and makes the object's old compile
 /// unit empty "so a debugger sees one description of each function". But

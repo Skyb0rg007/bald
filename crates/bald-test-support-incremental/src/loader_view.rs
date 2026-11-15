@@ -114,7 +114,7 @@ pub fn loader_view(image: &Path) -> Vec<String> {
 /// go by. Their addresses and sizes are layout. Visibility is left out: a
 /// name's is merged from every object's view of it, and a patch that drops
 /// one object's hidden view leaves an unchanged definition marked hidden
-/// where a full link would mark it default again (`docs/elf-incremental.md`).
+/// where a full link would mark it default again.
 /// Nothing reads that mark but the next patch, which links in full where
 /// it would matter.
 pub fn global_symbols(image: &Path) -> Vec<String> {

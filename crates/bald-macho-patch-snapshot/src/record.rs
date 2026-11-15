@@ -25,7 +25,7 @@ pub struct PatchSource<'link> {
 }
 
 /// The rest of a finished incremental link: its names, definitions, output
-/// sections and import slots (docs/macho-incremental.md).
+/// sections and import slots.
 pub struct IncrementalSource<'link> {
     pub lto_facts: bald_macho_core::LtoFacts,
     pub weak_dylib_imports: FxHashSet<bald_macho_names::NameId>,

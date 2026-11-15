@@ -1,5 +1,5 @@
 //! What first reached each section a collecting link kept, kept beside
-//! the cache for the re-placing patch (`docs/elf-incremental.md`).
+//! the cache for the re-placing patch.
 //!
 //! A link that collects unused sections keeps one for a chain of
 //! references from a root. A patch takes an unchanged object's section for

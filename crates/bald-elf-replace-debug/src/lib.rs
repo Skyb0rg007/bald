@@ -1,7 +1,7 @@
 //! A re-placing patch's debug sections: each changed object's contributions
 //! appended to the debug sections it adds to, relocated, and its old compile
 //! units and address ranges emptied, so a debugger sees one description of
-//! each function (`docs/elf-incremental.md`).
+//! each function.
 
 pub mod rewrite;
 
