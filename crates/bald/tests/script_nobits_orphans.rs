@@ -75,3 +75,34 @@ fn gnu_orphan_bss_follows_the_scripts_last_nobits_output() {
         assert_eq!(order(&link(&t, script, &object)), expected, "{script}");
     }
 }
+
+/// BFD copies an input's ELF type to its output only where their flags
+/// agree, so a `(NOLOAD)` output has none while orphans are placed: an
+/// orphan `.bss` passes it by for the NOBITS output before it.
+#[test]
+fn gnu_orphan_bss_does_not_follow_a_noload_output() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let object = t.obj(
+        "noload.s",
+        ".text\n.globl _start\n_start: ret\n.section .rodata,\"a\"\n.quad 1\n.data\n.quad 5\n\
+         .section .rw2,\"aw\"\n.long 6\n.section .nb1,\"aw\",@nobits\n.zero 40\n.bss\n.zero 100\n",
+        &[],
+    );
+    for (script, expected) in [
+        (
+            "SECTIONS { . = 0x10000; .text : { *(.text*) } .nb1 : { *(.nb1) } .data (NOLOAD) : { *(.data) } \
+             .rodata : { *(.rodata) } }",
+            &[".text", ".nb1", ".bss", ".data", ".rw2", ".rodata"][..],
+        ),
+        (
+            "SECTIONS { . = 0x10000; .text : { *(.text*) } .nb1 : { *(.nb1) } .rw2 : { *(.rw2) } \
+             .data (NOLOAD) : { *(.data) } .rodata : { *(.rodata) } }",
+            &[".text", ".nb1", ".bss", ".rw2", ".data", ".rodata"],
+        ),
+    ] {
+        assert_eq!(order(&link(&t, script, &object)), expected, "{script}");
+    }
+}

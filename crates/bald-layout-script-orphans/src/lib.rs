@@ -191,7 +191,7 @@ pub fn positions(
         }
     };
     let statement_of = |entry: Entry| -> Option<Statement> {
-        let (command, name, body) = match entry {
+        let (command, name, body, noload) = match entry {
             Entry::Orphan(oi) => {
                 let o = &outsecs[oi];
                 return Some(Statement {
@@ -201,7 +201,7 @@ pub fn positions(
                 });
             }
             Entry::Command(ci) => match &commands[ci] {
-                Command::Output(os) if !sc.dropped(ci) => (ci, os.name.as_bytes(), &os.body),
+                Command::Output(os) if !sc.dropped(ci) => (ci, os.name.as_bytes(), &os.body, os.noload),
                 Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => return None,
             },
         };
@@ -256,6 +256,9 @@ pub fn positions(
             .or_else(|| input_type(oi))
             .or_else(|| o.script_input_type())
         {
+            // BFD gives a `(NOLOAD)` output, whose flags differ from its
+            // inputs', no ELF type yet: no typed search matches it.
+            let sh_type = if noload { bald_elf_types::SHT_NULL } else { sh_type };
             return Some(Statement { flags: input_flags(oi), sh_type: Some(sh_type), inputs: true });
         }
         if named != 0
@@ -273,7 +276,8 @@ pub fn positions(
                 && !body.iter().any(|c| matches!(c, SecCommand::Data(_)))
                 && body.iter().any(|c| matches!(c, SecCommand::Input(_))))
         {
-            return Some(Statement { flags: input_flags(oi), sh_type: Some(o.sh_type), inputs: true });
+            let sh_type = if noload { bald_elf_types::SHT_NULL } else { o.sh_type };
+            return Some(Statement { flags: input_flags(oi), sh_type: Some(sh_type), inputs: true });
         }
         // Script data supplies storage, but no input ELF type yet.
         if body.iter().any(|c| matches!(c, SecCommand::Data(_))) {
