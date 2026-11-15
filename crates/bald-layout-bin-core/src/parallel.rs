@@ -174,25 +174,43 @@ pub(super) fn bin<'link>(
             None
         }
         Some(MergePreparation::Deduplicated(ps)) => {
-            // GC may have swept prescanned merge sections since.
-            fold()?;
-            Some(ps.reconcile(storage, cache, files, &merge_inputs, opts.naming())?)
+            // GC may have swept prescanned merge sections since. Reconciling
+            // reads neither the fold's sections nor its offsets: run it
+            // beside the serial fold.
+            let (folded, reconciled) =
+                rayon::join(fold, || ps.reconcile(storage, cache, files, &merge_inputs, opts.naming()));
+            folded?;
+            Some(reconciled?)
         }
         pipeline => {
-            let (folded, r) = rayon::join(fold, || match pipeline {
-                Some(MergePreparation::Pipeline { loaded_indices, scans }) => scan_merge_sections_dispatch_pipelined(
-                    storage,
-                    cache.read(),
-                    files,
-                    &merge_inputs,
-                    opts.mode.relocatable(),
-                    loaded_indices,
-                    scans,
-                ),
-                _ => scan_merge_sections_dispatch(storage, cache.read(), files, &merge_inputs, opts.mode.relocatable()),
+            // Folding chunks into output sections is serial; deduplication
+            // reads neither its sections nor its offsets, so it runs beside
+            // the fold instead of after it.
+            let (folded, deduplicated) = rayon::join(fold, || {
+                let scanned = match pipeline {
+                    Some(MergePreparation::Pipeline { loaded_indices, scans }) => {
+                        scan_merge_sections_dispatch_pipelined(
+                            storage,
+                            cache.read(),
+                            files,
+                            &merge_inputs,
+                            opts.mode.relocatable(),
+                            loaded_indices,
+                            scans,
+                        )
+                    }
+                    _ => scan_merge_sections_dispatch(
+                        storage,
+                        cache.read(),
+                        files,
+                        &merge_inputs,
+                        opts.mode.relocatable(),
+                    ),
+                };
+                record_and_dedup(storage, cache, files, &merge_inputs, scanned?, opts.naming())
             });
             folded?;
-            Some(record_and_dedup(storage, cache, files, &merge_inputs, r?, opts.naming())?)
+            Some(deduplicated?)
         }
     };
     let gnu_text_groups = if !opts.mode.lld() && script.is_none() {
