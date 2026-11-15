@@ -34,7 +34,8 @@ impl At {
 /// `room` is where the full link left room that the loader protects after
 /// relocation (`bald_elf_replace_room`), if it did: no segment, but the end
 /// of the image's own global offset table. And the room it left after the
-/// unwind records and their table, which then stay where they are.
+/// unwind records, their table and the dynamic relocations, which then
+/// stay where they are.
 pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Room) -> State {
     let protected = (room.protected)
         .and_then(|(vaddr, capacity)| Some(Area { vaddr, offset: image.elf.offset_of(vaddr)?, used: 0, capacity }));
@@ -54,7 +55,8 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Room)
         let eh_frame = at.take(section_size(image, b".eh_frame") * 2 + MIB / 4, 16);
         (eh_frame, at.take(section_size(image, b".eh_frame_hdr") * 2 + MIB / 16, 16))
     });
-    let rela_dyn = at.take(section_size(image, b".rela.dyn") * 2 + MIB / 16, 16);
+    let rela_dyn = (room.relocations.and_then(|capacity| in_room(image, b".rela.dyn", capacity)))
+        .unwrap_or_else(|| at.take(section_size(image, b".rela.dyn") * 2 + MIB / 16, 16));
     // A later dynamic-table rewrite takes room from the constants' tail.
     // Ordinary patches keep the original segment sizes and file geometry.
     let dynamic = bald_elf_replace_dynsym::NAMES.map(|_| at.take(0, 16));
@@ -93,37 +95,41 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Room)
     }
 }
 
-/// The unwind records and their search table as areas where the full link
-/// wrote them, each with the room to `capacities` that it left after: one
-/// loaded segment's file bytes all of it, and no other section's. The
+/// A table as an area where the full link wrote it, with the room to
+/// `capacity` that it left after: one loaded segment's file bytes all of
+/// it, and no other section's.
+fn in_room(image: &Image<'_>, name: &[u8], capacity: u64) -> Option<Area> {
+    let elf = &image.elf;
+    let section = elf.sections[elf.find(name)?];
+    let end = section.addr.checked_add(capacity).filter(|_| section.size <= capacity)?;
+    let holds = |s: &bald_elf_replace_elf::Segment| {
+        s.kind == PT_LOAD
+            && s.vaddr <= section.addr
+            && end <= s.vaddr + s.filesz
+            && section.offset == s.offset + (section.addr - s.vaddr)
+    };
+    let apart = |other: &bald_elf_replace_elf::Section| {
+        other.flags & bald_elf_types::SHF_ALLOC == 0
+            || other.size == 0
+            || other.addr == section.addr
+            || other.addr + other.size <= section.addr + section.size
+            || other.addr >= end
+    };
+    (elf.segments.iter().any(holds) && elf.sections.iter().all(apart)).then_some(Area {
+        vaddr: section.addr,
+        offset: section.offset,
+        used: section.size,
+        capacity,
+    })
+}
+
+/// The unwind records and their search table where the full link wrote
+/// them, each with the room to `capacities` that it left after. The
 /// records are as far as their lengths go, to a terminator or the end.
 fn unwind(image: &Image<'_>, capacities: (u64, u64)) -> Option<(Area, Area)> {
-    let elf = &image.elf;
-    let area = |name: &[u8], capacity: u64| {
-        let section = elf.sections[elf.find(name)?];
-        let end = section.addr.checked_add(capacity).filter(|_| section.size <= capacity)?;
-        let holds = |s: &&bald_elf_replace_elf::Segment| {
-            s.kind == PT_LOAD
-                && s.vaddr <= section.addr
-                && end <= s.vaddr + s.filesz
-                && section.offset == s.offset + (section.addr - s.vaddr)
-        };
-        let apart = |other: &bald_elf_replace_elf::Section| {
-            other.flags & bald_elf_types::SHF_ALLOC == 0
-                || other.size == 0
-                || other.addr == section.addr
-                || other.addr + other.size <= section.addr + section.size
-                || other.addr >= end
-        };
-        (elf.segments.iter().any(|s| holds(&s)) && elf.sections.iter().all(apart)).then_some(Area {
-            vaddr: section.addr,
-            offset: section.offset,
-            used: section.size,
-            capacity,
-        })
-    };
-    let (mut records, table) = (area(b".eh_frame", capacities.0)?, area(b".eh_frame_hdr", capacities.1)?);
-    let bytes = elf.bytes(elf.find(b".eh_frame")?)?;
+    let (mut records, table) =
+        (in_room(image, b".eh_frame", capacities.0)?, in_room(image, b".eh_frame_hdr", capacities.1)?);
+    let bytes = image.elf.bytes(image.elf.find(b".eh_frame")?)?;
     records.used = bald_elf_replace_eh::end(bytes)? as u64;
     Some((records, table))
 }

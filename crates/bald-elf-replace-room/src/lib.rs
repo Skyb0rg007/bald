@@ -28,6 +28,8 @@ pub struct Room {
     /// How many bytes `.eh_frame` and `.eh_frame_hdr` may each come to
     /// where they are.
     pub unwind: Option<(u64, u64)>,
+    /// How many bytes `.rela.dyn` may come to where it is.
+    pub relocations: Option<u64>,
 }
 
 fn path(cache: &Path) -> PathBuf {
@@ -44,8 +46,8 @@ pub fn write(cache: &Path, generation: [u8; 16], room: Room) {
     }
     let mut record = MAGIC.to_vec();
     record.extend_from_slice(&generation);
-    let pairs = [room.protected, room.unwind];
-    record.push(u8::from(pairs[0].is_some()) | u8::from(pairs[1].is_some()) << 1);
+    let pairs = [room.protected, room.unwind, room.relocations.map(|capacity| (capacity, 0))];
+    record.push(u8::from(pairs[0].is_some()) | u8::from(pairs[1].is_some()) << 1 | u8::from(pairs[2].is_some()) << 2);
     for (first, second) in pairs.map(Option::unwrap_or_default) {
         record.extend_from_slice(&first.to_le_bytes());
         record.extend_from_slice(&second.to_le_bytes());
@@ -59,11 +61,15 @@ pub fn write(cache: &Path, generation: [u8; 16], room: Room) {
 /// The room the full link whose cache has `generation` left.
 pub fn read(cache: &Path, generation: &[u8; 16]) -> Room {
     let read = || {
-        let record = std::fs::read(path(cache)).ok().filter(|record| record.len() == 57)?;
+        let record = std::fs::read(path(cache)).ok().filter(|record| record.len() == 73)?;
         let word = |at: usize| Some(u64::from_le_bytes(record.get(at..at + 8)?.try_into().ok()?));
         (record[..8] == *MAGIC && record[8..24] == *generation).then_some(())?;
         let pair = |bit: u8, at: usize| Some((record[24] & bit != 0).then_some((word(at)?, word(at + 8)?)));
-        Some(Room { protected: pair(1, 25)?, unwind: pair(2, 41)? })
+        Some(Room {
+            protected: pair(1, 25)?,
+            unwind: pair(2, 41)?,
+            relocations: pair(4, 57)?.map(|(capacity, _)| capacity),
+        })
     };
     read().unwrap_or_default()
 }
@@ -74,9 +80,9 @@ fn the_room_is_read_by_the_link_that_left_it() {
     let cache = directory.path().join("out.bald-cache");
     assert_eq!(read(&cache, &[1; 16]), Room::default());
     for room in [
-        Room { protected: Some((0x4000, 0x800)), unwind: None },
-        Room { protected: None, unwind: Some((0x9000, 0x300)) },
-        Room { protected: Some((0x4000, 0)), unwind: Some((0x9000, 0x300)) },
+        Room { protected: Some((0x4000, 0x800)), ..Room::default() },
+        Room { unwind: Some((0x9000, 0x300)), ..Room::default() },
+        Room { protected: Some((0x4000, 0)), unwind: Some((0x9000, 0x300)), relocations: Some(0x180) },
     ] {
         write(&cache, [1; 16], room);
         assert_eq!(read(&cache, &[1; 16]), room);

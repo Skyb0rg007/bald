@@ -158,7 +158,12 @@ pub fn room(layout: &Layout<'_>, cache: &std::path::Path, generation: [u8; 16]) 
         .then_some(section.size + room)
     };
     let unwind = capacity(b".eh_frame").zip(capacity(b".eh_frame_hdr"));
-    bald_elf_replace_room::write(cache, generation, bald_elf_replace_room::Room { protected: room, unwind });
+    let relocations = capacity(b".rela.dyn");
+    bald_elf_replace_room::write(
+        cache,
+        generation,
+        bald_elf_replace_room::Room { protected: room, unwind, relocations },
+    );
 }
 
 /// Leave beside `cache` where each object's zero-filled sections are, for

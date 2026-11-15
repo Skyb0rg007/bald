@@ -157,11 +157,13 @@ pub fn rewrite(
     sections[strings].offset = names_at;
     sections[strings].size = strtab_size;
     // The patch segments' own sections.
-    let constants = state
-        .rela_dyn
-        .vaddr
-        .checked_add(state.rela_dyn.capacity)
-        .ok_or("the replacement read-only arena is malformed")?;
+    // Its constants follow the tables a first patch moved there, if any.
+    let within =
+        |area: &&bald_elf_replace_state::Area| state.rodata.vaddr <= area.vaddr && area.vaddr < state.rodata.end();
+    let areas_moved = [state.eh_frame, state.eh_frame_hdr, state.rela_dyn];
+    let constants = areas_moved.iter().filter(within).map(|area| area.vaddr.checked_add(area.capacity)).max();
+    let constants =
+        constants.unwrap_or(Some(state.rodata.vaddr)).ok_or("the replacement read-only arena is malformed")?;
     let extents = [
         (state.code, state.code.vaddr, SHF_ALLOC | SHF_EXECINSTR, 16),
         (state.rodata, constants, SHF_ALLOC, 16),

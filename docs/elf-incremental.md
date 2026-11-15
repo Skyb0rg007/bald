@@ -159,7 +159,7 @@ into `PT_LOAD` segments above the image's highest address:
 | Segment | Holds |
 | --- | --- |
 | code (`R E`) | Re-placed code, and jumps (thunks) for moved functions |
-| read-only (`R`) | Constants, exception tables, the moved `.rela.dyn`, room for the dynamic symbol tables (and `.eh_frame` and `.eh_frame_hdr`, where the link left no room after them) |
+| read-only (`R`) | Constants, exception tables, room for the dynamic symbol tables (and `.eh_frame`, `.eh_frame_hdr` and `.rela.dyn`, where the link left no room after them) |
 | writable (`RW`) | Data |
 
 Each segment has a fixed file and address capacity, gaps included. Its file
@@ -177,15 +177,16 @@ patch lays out afresh. When the room is full the link runs in full; a
 link with no writable global offset table leaves none, and such data
 goes to the writable segment, unprotected.
 
-The unwind records grow where they are. The full link leaves room after
-`.eh_frame` and after `.eh_frame_hdr`, as much again as each holds and
-256 KiB and 64 KiB: address space no section has, inside the segment that
-holds them, and a hole in the file. It notes what each may come to beside
-the cache, with the protected room. The first patch then appends its
-records and merges its entries into the table as every later one does. It
-used to move both to a patch segment to have room, reading and rewriting
-every record: 100 ms of the first patch after each full link of a 3 GiB
-Rust program.
+The unwind records and the dynamic relocations grow where they are. The
+full link leaves room after `.eh_frame`, after `.eh_frame_hdr` and after
+`.rela.dyn`, as much again as each holds and 256 KiB, 64 KiB and 64 KiB:
+address space no section has, inside the segment that holds them, and a
+hole in the file. It notes what each may come to beside the cache, with
+the protected room. The first patch then appends its records, merges its
+entries into the search table and changes the relocations as every later
+one does. It used to move all three to a patch segment to have room,
+reading and rewriting every record: 150 ms of the first patch after each
+full link of a 3 GiB Rust program, which now takes what a later one does.
 
 A zero-filled section has no bytes whose copy the cache could record, and
 the image shows only where its named symbols are. The full link notes
@@ -564,7 +565,7 @@ made it so has dropped that view.
 * **Dynamic relocations** of a PIE. `.rela.dyn` is rewritten in the read-only
   segment: the changed objects' old entries are dropped and their new ones
   added. `RELATIVE` entries come first, as `DT_RELACOUNT` requires.
-  `DT_RELA`, `DT_RELASZ` and `DT_RELACOUNT` are updated in place. A first patch moves the table, and one that renumbers the
+  `DT_RELA`, `DT_RELASZ` and `DT_RELACOUNT` are updated in place. A first patch of an image whose link left no room after the table moves it, and one that renumbers the
   dynamic symbols rewrites it. Any other changes it where it is: a record
   that comes takes the place of one that goes, the relative ones close up
   from their end, and the few that are not relative are written after
