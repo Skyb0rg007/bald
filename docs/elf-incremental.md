@@ -562,9 +562,9 @@ made it so has dropped that view.
   library's variable reads the offset the loader puts in a GOT slot, the
   image's or one the patch adds. A general-dynamic one links in full: a full
   link keeps its `__tls_get_addr` call, and imports that from the loader.
-* **Dynamic relocations** of a PIE. `.rela.dyn` is rewritten in the read-only
-  segment: the changed objects' old entries are dropped and their new ones
-  added. `RELATIVE` entries come first, as `DT_RELACOUNT` requires.
+* **Dynamic relocations** of a PIE. `.rela.dyn` is changed in the room the
+  full link left after it: the changed objects' old entries are dropped and
+  their new ones added. `RELATIVE` entries come first, as `DT_RELACOUNT` requires.
   `DT_RELA`, `DT_RELASZ` and `DT_RELACOUNT` are updated in place. A first patch of an image whose link left no room after the table moves it, and one that renumbers the
   dynamic symbols rewrites it. Any other changes it where it is: a record
   that comes takes the place of one that goes, the relative ones close up
