@@ -2616,12 +2616,9 @@ fn archives_after_a_claimed_file_upgrade_a_later_common() {
             assert_eq!(status, Some(code), "{linker:?} {inputs:?}");
         }
     }
-    let Some(gold) = bald_test_support_dynamic::elf_dynamic::glob_first("/usr/lib/llvm-*/lib/LLVMgold.so") else {
+    let Some(gold) = bald_test_support_dynamic::elf_dynamic::clang_llvmgold_path() else {
         return;
     };
-    if !bald_test_support_dynamic::elf_dynamic::clang_llvmgold_available() {
-        return;
-    }
     output_ok(
         Command::new("clang").current_dir(t.path("")).args(["-flto", "-O2", "-c", "-o", "ir.o", "ir.c"]),
         "clang -flto",

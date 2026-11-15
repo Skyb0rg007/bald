@@ -60,12 +60,16 @@ int read_tunable(void) { return tunable; }      /* intra-library data ref */
     (plain.status.code().unwrap(), preloaded.status.code().unwrap())
 }
 
+/// The gold plugin belonging to the Clang selected by PATH.
+pub fn clang_llvmgold_path() -> Option<PathBuf> {
+    let output = Command::new("clang").arg("-print-file-name=LLVMgold.so").output().ok()?;
+    let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+    (output.status.success() && path.is_file()).then_some(path)
+}
+
 /// Query clang's own gold plugin so extracted SDKs exercise raw-bitcode LTO.
 pub fn clang_llvmgold_available() -> bool {
-    Command::new("clang")
-        .arg("-print-file-name=LLVMgold.so")
-        .output()
-        .is_ok_and(|out| out.status.success() && Path::new(String::from_utf8_lossy(&out.stdout).trim()).is_file())
+    clang_llvmgold_path().is_some()
 }
 
 /// First path matching a single `*` glob in the parent directory, if any.
