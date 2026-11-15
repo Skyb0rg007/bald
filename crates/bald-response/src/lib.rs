@@ -52,8 +52,6 @@ enum Program {
     Environment(std::ffi::OsString),
 }
 
-type PrefixHook = fn(Option<&str>) -> Result<()>;
-
 /// Owned command-line and response-file storage.
 ///
 /// Arguments are represented as ranges into a handful of whole-file buffers,
@@ -107,10 +105,6 @@ impl Arguments {
     /// same command-line buffer the linker will parse and hash.
     pub fn load_with_raw_first(before: impl FnOnce(Option<&str>) -> Result<()>) -> bald_error::Result<Self> {
         Self::load_inner(Some(before)).with_kind(ErrorKind::InvalidInvocation)
-    }
-
-    pub fn load_with_prefix(hook: PrefixHook) -> bald_error::Result<Self> {
-        Self::load_with_raw_first(hook)
     }
     fn load_inner(before: Option<impl FnOnce(Option<&str>) -> Result<()>>) -> Result<Self> {
         let mut arguments = Self::default();

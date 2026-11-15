@@ -5,8 +5,7 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
-use bald_test_support_lld::{Flavor, reference_lld};
-use bald_test_support_pe::pe::{P, bald_as_lld_link, has, pe_command, run, stderr, tools};
+use bald_test_support_pe::pe::{P, has, pe_command, run, stderr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

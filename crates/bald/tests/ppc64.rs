@@ -16,7 +16,6 @@ use bald_test_support_base::cross::{gcc_file, gnu_and_qemu};
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_libc::bald_as_ld;
 use bald_test_support_base::elf_tools::readelf;
-use bald_test_support_base::fs::make_file_link;
 use bald_test_support_dynamic::elf_cross_dynamic::{
     cross_cxx_exceptions, cross_dso_polymorphism, interpose_intra_dso_call, nopie_dynamic_lazy_binding,
 };

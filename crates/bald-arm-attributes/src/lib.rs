@@ -446,12 +446,6 @@ pub fn cpu_arch(merged: &[u8], big: bool) -> u64 {
     parse(merged, big, &mut BTreeMap::new()).map_or(0, |parsed| int(&parsed, TAG_CPU_ARCH))
 }
 
-/// Header float-ABI bits cannot constrain an LLD input that declares no
-/// VFP argument convention (assembly commonly leaves this tag absent).
-pub fn has_vfp_args(data: &[u8], big: bool) -> Result<bool> {
-    Ok(parse(data, big, &mut BTreeMap::new())?.contains_key(&TAG_ABI_VFP_ARGS))
-}
-
 /// An explicit VFP calling convention; absence must not override an earlier one.
 pub fn vfp_args(data: &[u8], big: bool) -> Result<Option<u64>> {
     let parsed = parse(data, big, &mut BTreeMap::new())?;

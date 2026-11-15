@@ -105,9 +105,6 @@ pub fn is_relro(name: &[u8], flags: u64, now: bool) -> bool {
             && (name == b".got.plt"
                 || (matches!(name, b".plt" | b".iplt") && flags & (SHF_WRITE | SHF_EXECINSTR) == SHF_WRITE)))
 }
-pub fn in_relro(section: &OutputSection, now: bool) -> bool {
-    in_relro_for(section, now, false)
-}
 pub fn in_relro_for(section: &OutputSection, now: bool, lld: bool) -> bool {
     (lld || !matches!(section.name.as_ref(), b".toc" | b".got2") || section.rank == 34)
         && section.flags & SHF_WRITE != 0

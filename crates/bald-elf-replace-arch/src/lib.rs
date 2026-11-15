@@ -11,8 +11,7 @@ use bald_elf_types::{
     R_AARCH64_RELATIVE, R_AARCH64_TLS_TPREL64, R_RISCV_64, R_RISCV_COPY, R_RISCV_IRELATIVE, R_RISCV_JUMP_SLOT,
     R_RISCV_RELATIVE, R_RISCV_TLS_TPREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_COPY, R_X86_64_GLOB_DAT,
     R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_GOTTPOFF, R_X86_64_IRELATIVE, R_X86_64_JUMP_SLOT, R_X86_64_PC32,
-    R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_RELATIVE, R_X86_64_REX_GOTPCRELX, R_X86_64_TLSGD, R_X86_64_TLSLD,
-    R_X86_64_TPOFF64,
+    R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_RELATIVE, R_X86_64_REX_GOTPCRELX, R_X86_64_TLSGD, R_X86_64_TPOFF64,
 };
 
 /// AArch64's thread control block, which the thread pointer names: the
@@ -333,19 +332,6 @@ impl Machine {
     /// links do.
     pub fn exports_loaded(self, kind: u32) -> bool {
         self == Machine::Riscv64 && bald_elf_replace_reloc_riscv64::takes_slot(kind)
-    }
-
-    /// For a general- or local-dynamic access of type `kind` that a patch
-    /// makes local-exec: how far after it the relocation of its
-    /// `__tls_get_addr` call is, which is then not applied.
-    pub fn dropped_call(self, kind: u32) -> Option<u64> {
-        match kind {
-            // data16 lea x@tlsgd(%rip),%rdi; data16 data16 rex.W call
-            R_X86_64_TLSGD if self == Machine::X86_64 => Some(8),
-            // lea x@tlsld(%rip),%rdi; call
-            R_X86_64_TLSLD if self == Machine::X86_64 => Some(5),
-            _ => None,
-        }
     }
 
     /// Whether `kind` is a general-dynamic access to a thread-local.

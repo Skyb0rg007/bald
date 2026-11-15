@@ -791,14 +791,6 @@ pub fn check_oformat(name: &str) -> Result<Option<bald_args_elf_formats::RawForm
     )))
 }
 
-/// lld's `--image-base` and GNU ld's PE numbers: `0x` hexadecimal, a
-/// leading `0` octal, or decimal (see [`parse_c_u64`]).
-/// ELF image bases require an exact base-zero number; PE callers retain their
-/// existing whitespace policy through `parse_address`.
-pub fn parse_image_address(text: &str) -> Result<u64> {
-    parse_c_u64(text).ok_or_else(|| msg(format!("cannot parse address `{text}`")))
-}
-
 pub fn parse_address(text: &str) -> Result<u64> {
     parse_c_u64(text.trim()).ok_or_else(|| msg(format!("cannot parse address `{text}`")))
 }

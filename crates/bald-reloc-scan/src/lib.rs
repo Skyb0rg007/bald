@@ -423,18 +423,6 @@ pub fn loader_type_word(arch: Arch, rtype: u32) -> bool {
         || arch.is_loongarch() && matches!(rtype, R_LARCH_TLS_DTPREL32 | R_LARCH_TLS_DTPREL64)
 }
 
-/// GNU PPC64 loaders can fill each absolute instruction half directly.
-#[inline]
-pub fn ppc64_absolute_field(rtype: u32) -> bool {
-    use bald_elf_ppc64::{
-        R_PPC64_ADDR16, R_PPC64_ADDR16_DS, R_PPC64_ADDR16_HA, R_PPC64_ADDR16_HIGH, R_PPC64_ADDR16_HIGHA,
-        R_PPC64_ADDR16_HIGHER, R_PPC64_ADDR16_HIGHESTA, R_PPC64_ADDR16_LO_DS, R_PPC64_ADDR32,
-    };
-    matches!(rtype, R_PPC64_ADDR32 | R_PPC64_ADDR16..=R_PPC64_ADDR16_HA
-        | R_PPC64_ADDR16_HIGHER..=R_PPC64_ADDR16_HIGHESTA | R_PPC64_ADDR16_HIGH..=R_PPC64_ADDR16_HIGHA
-        | R_PPC64_ADDR16_DS | R_PPC64_ADDR16_LO_DS)
-}
-
 /// A ppc64 shared library's R_PPC64_TPREL64 word (GNU ld): never
 /// base-relative; naming this module's own variable, its record has no
 /// symbol and the variable's offset in the TLS segment as addend.

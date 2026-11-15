@@ -7,7 +7,7 @@ use bald_elf_types::{
     Arch, R_386_PC32, R_386_SIZE32, R_AARCH64_JUMP26, R_X86_64_PC32, R_X86_64_PLT32, R_X86_64_SIZE32, R_X86_64_SIZE64,
     SHF_EXECINSTR, SHF_WRITE, STT_GNU_IFUNC, STT_SECTION,
 };
-use bald_got_types::{GotEntry, GotTable, GotTarget};
+use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{
     DynamicSymbolId, FileId, FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionRelocationId,
     SymbolId, SymbolValue,

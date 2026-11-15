@@ -11,7 +11,7 @@ use bald_elf_replace_reloc::{Context, Paired, Target};
 use bald_elf_types::{
     EM_AARCH64, EM_RISCV, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_NONE, R_AARCH64_TLS_DTPREL64, R_RISCV_32,
     R_RISCV_64, R_RISCV_NONE, R_RISCV_SET_ULEB128, R_RISCV_SUB_ULEB128, R_RISCV_TLS_DTPREL32, R_RISCV_TLS_DTPREL64,
-    R_X86_64_32, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE, STT_SECTION,
+    R_X86_64_32, R_X86_64_64, R_X86_64_DTPOFF32, R_X86_64_DTPOFF64, R_X86_64_NONE,
 };
 
 /// A thread-local variable's offset in a RISC-V debug location is
@@ -186,12 +186,6 @@ pub fn relocate(
         );
     }
     Ok(())
-}
-
-/// Whether `object`'s symbol `index` names a section, debug or not.
-pub fn names_section(object: &Object<'_>, index: usize) -> Option<usize> {
-    let symbol = object.symbols.get(index)?;
-    (symbol.kind() == STT_SECTION || symbol.in_section()).then_some(symbol.shndx as usize)
 }
 
 /// The one-entry abbreviation table an emptied unit uses: code 1, a compile

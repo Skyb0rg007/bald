@@ -40,19 +40,6 @@ fn chosen_definitions(
     chosen
 }
 
-/// Liveness for a link that does not dead strip: every atom, except the
-/// copies of weak functions resolution did not choose, which ld64 discards
-/// as it coalesces them. Every reference by name reaches the chosen copy;
-/// a copy anything reaches otherwise, through a section or a local label,
-/// is kept. `None` when there is nothing to discard.
-pub fn coalesce_weak_copies(
-    objects: &[MachoObject],
-    names: &NameTable,
-    object_names: &ObjectNames,
-) -> Option<LiveSections> {
-    coalesce_with_aliases(objects, names, object_names, &[])
-}
-
 pub fn coalesce_with_aliases(
     objects: &[MachoObject],
     names: &NameTable,

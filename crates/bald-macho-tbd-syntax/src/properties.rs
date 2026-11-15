@@ -224,14 +224,6 @@ fn version(node: &Node, key: &str) -> Result<Option<Value>> {
         .transpose()
 }
 
-/// Convert resolved YAML to the existing v5 representation, retaining exact
-/// scalar bytes. Alias references share nodes rather than cloning subtrees.
-#[cold]
-#[inline(never)]
-pub fn as_json(text: &str, arch: Option<&str>) -> Result<Value> {
-    as_json_with_policy(text, arch, |_, _, _| false)
-}
-
 pub fn as_json_with_policy(
     text: &str,
     arch: Option<&str>,

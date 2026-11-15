@@ -4,7 +4,6 @@
 #![cfg(target_os = "linux")]
 
 use bald_test_support_base::bald_executable;
-use std::path::Path;
 use std::process::Command;
 
 fn has(tool: &str) -> bool {

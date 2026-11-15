@@ -136,19 +136,6 @@ pub fn find_reexport_fallback(
     candidates.into_iter().flat_map(|path| [path.with_extension("tbd"), path]).find(|candidate| exists(candidate))
 }
 
-/// Validate the platform of the selected binary slice, and gather flat-namespace
-/// dependencies. A dylib without version metadata is platform-neutral.
-pub fn binary_dependencies(
-    data: &[u8],
-    name: &str,
-    cpu: i32,
-    subtype: Option<i32>,
-    platform: u32,
-    flat: bool,
-) -> anyhow::Result<Vec<String>> {
-    binary_dependencies_with_minimum(data, name, cpu, subtype, platform, flat).map(|(dependencies, _)| dependencies)
-}
-
 /// The matching platform's deployment minimum, gathered during validation.
 pub fn binary_dependencies_with_minimum(
     data: &[u8],
