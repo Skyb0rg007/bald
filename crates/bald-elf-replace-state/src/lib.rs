@@ -163,6 +163,16 @@ pub struct State {
     pub unchanged: Vec<(String, u64)>,
 }
 
+/// A state being read ([`State::fetch`]).
+pub struct Fetching(std::sync::Mutex<Option<Wait>>);
+type Wait = Box<dyn FnOnce() -> Result<Option<State>, String> + Send>;
+impl Fetching {
+    /// What was read, once.
+    pub fn take(&self) -> Result<Option<State>, String> {
+        let read = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        read.ok_or("the re-placement state was taken already")?()
+    }
+}
 impl State {
     /// The end of the file data the segments and regions take.
     pub fn end(&self) -> u64 {
@@ -283,6 +293,19 @@ impl State {
             Ok(()) => !header.starts_with(&MAGIC[..7]) || Self::identifies(&header, generation, output_size),
             Err(error) => error.kind() != std::io::ErrorKind::NotFound,
         }
+    }
+    /// [`Self::read_matching`], on a thread of its own: the state of a
+    /// large program takes 15 ms to take apart, and what reads it first
+    /// waits as long for the changed inputs to be told.
+    pub fn fetch(path: std::path::PathBuf, generation: [u8; 16], output_size: u64) -> Fetching {
+        let read = move || Self::read_matching(&path, &generation, output_size);
+        let unread = "the re-placement state is unreadable";
+        // Read here, if no thread can be had.
+        let wait: Wait = match std::thread::Builder::new().spawn(read.clone()) {
+            Ok(worker) => Box::new(move || worker.join().map_err(|_| unread)?),
+            Err(_) => Box::new(read),
+        };
+        Fetching(std::sync::Mutex::new(Some(wait)))
     }
     /// Ignore unrelated state; a matching old or malformed body requires a full link.
     pub fn read_matching(

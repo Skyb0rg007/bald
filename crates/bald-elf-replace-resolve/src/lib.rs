@@ -388,13 +388,15 @@ fn slot_for(
     slots.insert(key.to_vec(), at);
     Ok(at)
 }
+/// What the changed objects define, each name's first, and the image's imports.
+type Named<'a> = (&'a FxHashMap<Vec<u8>, bald_elf_replace_plan::Pinned>, &'a FxHashMap<Vec<u8>, Import>);
 fn symbol_target(
     k: usize,
     index: usize,
     objects: &[(&Object<'_>, &Old)],
     plan: &Plan,
     image_globals: &FxHashMap<Vec<u8>, Symbol>,
-    (defined_first, imports): (&FxHashMap<Vec<u8>, bald_elf_replace_plan::Pinned>, &FxHashMap<Vec<u8>, Import>),
+    (defined_first, imports): Named<'_>,
     escaped_data: &dyn Fn() -> bool,
 ) -> Result<Target, String> {
     let object = objects[k].0;

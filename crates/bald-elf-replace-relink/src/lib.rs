@@ -13,6 +13,7 @@ use std::os::unix::fs::FileExt as _;
 pub struct Attempt {
     began: std::time::Instant,
     changes: ForeignChanges,
+    state: Option<bald_elf_replace_state::Fetching>,
     gc: bool,
     relax: bool,
     lld: bool,
@@ -53,14 +54,6 @@ fn remember(state: &mut State, verified: Vec<(String, u64)>) {
 }
 fn state_path(cache: &std::path::Path) -> std::path::PathBuf {
     bald_input_cache_io::side_file(cache, ".elf-replace")
-}
-/// The state the last re-placing patch left, if it describes this cache's
-/// output.
-fn load_state(cache: CacheRead<'_>) -> Result<Option<State>, String> {
-    cache
-        .loaded()
-        .zip(cache.cache_path())
-        .map_or(Ok(None), |(loaded, path)| State::read_matching(&state_path(path), &loaded.generation, loaded.out_size))
 }
 /// Whether a re-placing patch changed the output since its full link: the
 /// in-place patch's records then describe another image.
@@ -139,9 +132,15 @@ pub fn prepare(
     };
     let inputs = args.common.inputs.iter().enumerate().filter_map(outright);
     let eager = bald_elf_replace_demand::order::eager_positions(inputs);
+    let read = context.cache_read();
+    let fetch = |(loaded, path): (&bald_input_cache_format::Loaded<'_>, _)| {
+        State::fetch(state_path(path), loaded.generation, loaded.out_size)
+    };
+    let state = read.loaded().zip(read.cache_path()).map(fetch);
     let attempt = |changes| Attempt {
         began,
         changes,
+        state,
         gc: elf.layout.gc_sections,
         relax: elf.optimization.relax,
         lld: elf.linking.ld_lld,
@@ -235,7 +234,7 @@ fn place(
     let loose = |file: &&bald_fast_relink_plan::ChangedInput| !file.data.starts_with(b"!<arch>\n");
     bald_elf_replace_old::fewer(attempt.changes.files.iter().filter(loose).count(), size, loaded)?;
     let cache_path = read.cache_path().ok_or("no relink cache")?;
-    let state = load_state(read)?;
+    let state = attempt.state.as_ref().map_or(Ok(None), bald_elf_replace_state::Fetching::take)?;
     let remembered = if state.is_none() { verified::load(cache_path, loaded) } else { Vec::new() };
     if attempt.stats && !remembered.is_empty() {
         eprintln!("bald: archive member proofs: {} retained hashes", remembered.len());
