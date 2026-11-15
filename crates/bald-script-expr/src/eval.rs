@@ -160,6 +160,9 @@ impl<'a> Evaluator<'a> {
     fn end_offset(&mut self, value: u64, base: &Base) -> u64 {
         match base {
             Base::Offset(s) | Base::ForcedOffset(s) if value == u64::MAX => offset_end(self.env, self.section, s),
+            // Before an output section is placed, LLD reads `.` against its
+            // address-zero placeholder, whose end marker no address reaches.
+            Base::DotSection(s) if !self.env.section_ref_processed(s) => value,
             Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => self
                 .env
                 .section_ref(s)
