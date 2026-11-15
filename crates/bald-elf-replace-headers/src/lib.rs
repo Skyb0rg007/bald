@@ -57,10 +57,13 @@ fn area_sections(image: &Image<'_>) -> [u32; 3] {
 /// The section index for a symbol at `address`.
 pub fn section_of<'a>(image: &'a Image<'_>, state: &'a State) -> impl Fn(u64) -> u32 + 'a {
     let areas = area_sections(image);
-    let original =
-        image.elf.find(b".bald.eh_frame.orig").map(|i| (i as u32, image.elf.sections[i])).or_else(|| {
-            image.elf.find(b".eh_frame").map(|i| (image.elf.sections.len() as u32 + 3, image.elf.sections[i]))
-        });
+    let original = image.elf.find(b".bald.eh_frame.orig").map(|i| (i as u32, image.elf.sections[i])).or_else(|| {
+        // The records a first patch moves leave their copy a section
+        // of its own; those that stay where they are have theirs.
+        let moved = |i: usize| image.elf.sections[i].addr != state.eh_frame.vaddr;
+        (image.elf.find(b".eh_frame"))
+            .map(|i| (if moved(i) { image.elf.sections.len() as u32 + 3 } else { i as u32 }, image.elf.sections[i]))
+    });
     move |address| {
         if let Some((index, section)) = original
             && section.addr <= address
@@ -181,7 +184,7 @@ pub fn rewrite(
                 ..Section::default()
             });
         }
-        if let Some(index) = image.elf.find(b".eh_frame") {
+        if let Some(index) = image.elf.find(b".eh_frame").filter(|&i| image.elf.sections[i].addr != tables.eh_frame.0) {
             let name = names.len() as u32;
             names.extend_from_slice(b".bald.eh_frame.orig\0");
             sections.push(Section { name, ..image.elf.sections[index] });

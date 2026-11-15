@@ -9,49 +9,79 @@
 //! full link's never is. The link leaves zeros at the end of its global
 //! offset table instead, inside the range, and notes where: nothing in the
 //! image tells them from the table's own slots.
+//!
+//! The link also leaves room after its unwind records and after their
+//! search table, unnamed address space and a hole in the file, so that a
+//! first patch appends to them where they are: it moved both, most of a
+//! million records of a large image, to have room at all.
 
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"BALDROOM";
+const MAGIC: &[u8; 8] = b"BALDROO2";
+
+/// The room a full link left.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    /// The start and size of the room the loader protects, at the end of
+    /// the global offset table.
+    pub protected: Option<(u64, u64)>,
+    /// How many bytes `.eh_frame` and `.eh_frame_hdr` may each come to
+    /// where they are.
+    pub unwind: Option<(u64, u64)>,
+}
 
 fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".elf-room")
 }
 
-/// Leave beside `cache` where the link that records `generation` left
-/// `size` bytes of room at address `start`; none, where it left none.
-pub fn write(cache: &Path, generation: [u8; 16], room: Option<(u64, u64)>) {
+/// Leave beside `cache` the `room` the link that records `generation`
+/// left; no record, where it left none.
+pub fn write(cache: &Path, generation: [u8; 16], room: Room) {
     let path = path(cache);
-    let Some((start, size)) = room else {
+    if room == Room::default() {
         let _ = std::fs::remove_file(&path);
         return;
-    };
+    }
     let mut record = MAGIC.to_vec();
     record.extend_from_slice(&generation);
-    record.extend_from_slice(&start.to_le_bytes());
-    record.extend_from_slice(&size.to_le_bytes());
+    let pairs = [room.protected, room.unwind];
+    record.push(u8::from(pairs[0].is_some()) | u8::from(pairs[1].is_some()) << 1);
+    for (first, second) in pairs.map(Option::unwrap_or_default) {
+        record.extend_from_slice(&first.to_le_bytes());
+        record.extend_from_slice(&second.to_le_bytes());
+    }
     let temporary = bald_input_cache_io::side_file(&path, ".tmp");
     if std::fs::write(&temporary, record).and_then(|()| std::fs::rename(&temporary, &path)).is_err() {
         let _ = std::fs::remove_file(&path);
     }
 }
 
-/// The room (start, size) the full link whose cache has `generation` left.
-pub fn read(cache: &Path, generation: &[u8; 16]) -> Option<(u64, u64)> {
-    let record = std::fs::read(path(cache)).ok().filter(|record| record.len() == 40)?;
-    let word = |at: usize| Some(u64::from_le_bytes(record.get(at..at + 8)?.try_into().ok()?));
-    (record[..8] == *MAGIC && record[8..24] == *generation).then_some(())?;
-    Some((word(24)?, word(32)?))
+/// The room the full link whose cache has `generation` left.
+pub fn read(cache: &Path, generation: &[u8; 16]) -> Room {
+    let read = || {
+        let record = std::fs::read(path(cache)).ok().filter(|record| record.len() == 57)?;
+        let word = |at: usize| Some(u64::from_le_bytes(record.get(at..at + 8)?.try_into().ok()?));
+        (record[..8] == *MAGIC && record[8..24] == *generation).then_some(())?;
+        let pair = |bit: u8, at: usize| Some((record[24] & bit != 0).then_some((word(at)?, word(at + 8)?)));
+        Some(Room { protected: pair(1, 25)?, unwind: pair(2, 41)? })
+    };
+    read().unwrap_or_default()
 }
 
 #[test]
 fn the_room_is_read_by_the_link_that_left_it() {
     let directory = tempfile::tempdir().unwrap();
     let cache = directory.path().join("out.bald-cache");
-    assert_eq!(read(&cache, &[1; 16]), None);
-    write(&cache, [1; 16], Some((0x4000, 0x800)));
-    assert_eq!(read(&cache, &[1; 16]), Some((0x4000, 0x800)));
-    assert_eq!(read(&cache, &[2; 16]), None);
-    write(&cache, [1; 16], None);
-    assert_eq!(read(&cache, &[1; 16]), None);
+    assert_eq!(read(&cache, &[1; 16]), Room::default());
+    for room in [
+        Room { protected: Some((0x4000, 0x800)), unwind: None },
+        Room { protected: None, unwind: Some((0x9000, 0x300)) },
+        Room { protected: Some((0x4000, 0)), unwind: Some((0x9000, 0x300)) },
+    ] {
+        write(&cache, [1; 16], room);
+        assert_eq!(read(&cache, &[1; 16]), room);
+        assert_eq!(read(&cache, &[2; 16]), Room::default());
+    }
+    write(&cache, [1; 16], Room::default());
+    assert_eq!(read(&cache, &[1; 16]), Room::default());
 }

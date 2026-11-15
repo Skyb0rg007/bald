@@ -128,7 +128,9 @@ pub fn write(kept: Option<&Kept>, cache: &std::path::Path, generation: [u8; 16])
 /// Leave beside `cache` where the link left room at the end of its global
 /// offset table (`bald_layout_unloaded::protected_room`), if it did: the
 /// table is then longer than its slots by just that room, and the slots
-/// end where the room starts.
+/// end where the room starts. And what its unwind records and their table
+/// may come to where they are, if no other section is in the room after
+/// either.
 pub fn room(layout: &Layout<'_>, cache: &std::path::Path, generation: [u8; 16]) {
     let outsecs = &layout.sections.outsecs;
     let size = bald_layout_unloaded::protected(outsecs, layout.target.arch, layout.synthetic.got.size);
@@ -142,7 +144,21 @@ pub fn room(layout: &Layout<'_>, cache: &std::path::Path, generation: [u8; 16]) 
         let slots = table.size.checked_sub(size).filter(|&slots| slots >= layout.synthetic.got.size)?;
         (slots - layout.synthetic.got.size < 4096).then_some((table.addr + slots, size))
     });
-    bald_elf_replace_room::write(cache, generation, room);
+    let loaded = |section: &&bald_layout_merge_types::OutputSection| {
+        section.flags & bald_elf_types::SHF_ALLOC != 0 && section.size != 0
+    };
+    let capacity = |name: &[u8]| {
+        let section = outsecs.iter().filter(loaded).find(|section| section.name.as_ref() == name)?;
+        let (end, room) = (section.addr + section.size, bald_layout_unloaded::unwind_room(name, section.size));
+        let free =
+            |other: &bald_layout_merge_types::OutputSection| other.addr + other.size <= end || other.addr >= end + room;
+        (room != 0
+            && !section.is_nobits()
+            && outsecs.iter().filter(loaded).all(|other| other.addr == section.addr || free(other)))
+        .then_some(section.size + room)
+    };
+    let unwind = capacity(b".eh_frame").zip(capacity(b".eh_frame_hdr"));
+    bald_elf_replace_room::write(cache, generation, bald_elf_replace_room::Room { protected: room, unwind });
 }
 
 /// Leave beside `cache` where each object's zero-filled sections are, for

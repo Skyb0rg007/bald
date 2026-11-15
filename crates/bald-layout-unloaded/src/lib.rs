@@ -28,10 +28,33 @@ pub fn room(size: u64) -> u64 {
     size / 2 + (64 << 10)
 }
 
+/// The room a link leaves after its unwind records, and after their search
+/// table, of `size` bytes: as much again and a little, which is what a
+/// first patch gave the copies it moved.
+pub fn unwind_room(name: &[u8], size: u64) -> u64 {
+    match name {
+        b".eh_frame" if size != 0 => size + (256 << 10),
+        b".eh_frame_hdr" if size != 0 => size + (64 << 10),
+        _ => 0,
+    }
+}
+
+/// The sections `unwind_room` is left after.
+fn unwinds(section: &&mut OutputSection) -> bool {
+    section.flags & SHF_ALLOC != 0 && !section.is_nobits() && unwind_room(&section.name, section.size) != 0
+}
+
 /// With `slack`, lay the non-allocated sections out again from where the
 /// first one starts, with room after each debug section. Returns the new end
-/// of the file's section data, given the old one.
-pub fn add_room(slack: bool, outsecs: &mut [OutputSection], order: &[OutputSectionId], end: u64) -> u64 {
+/// of the file's section data, given the old one. With `unwind`, the
+/// unwind sections that `protected_room` made longer by their room are
+/// what they hold again: the room stays, as address space no section has.
+pub fn add_room(slack: bool, unwind: bool, outsecs: &mut [OutputSection], order: &[OutputSectionId], end: u64) -> u64 {
+    for section in outsecs.iter_mut().filter(|_| unwind).filter(unwinds) {
+        // `size + size + k` was made of `size`.
+        let k = unwind_room(&section.name, 1) - 1;
+        section.size = (section.size - k) / 2;
+    }
     if !slack {
         return end;
     }
@@ -101,6 +124,11 @@ pub fn protected(outsecs: &[OutputSection], arch: Arch, got_size: u64) -> u64 {
 pub fn protected_room(slack: bool, arch: Arch, got_size: u64, outsecs: &mut [OutputSection]) {
     if !slack {
         return;
+    }
+    // And room after the unwind records and their table, for as long as
+    // the addresses are being given out (`add_room`).
+    for section in outsecs.iter_mut().filter(unwinds) {
+        section.size += unwind_room(&section.name, section.size);
     }
     let room = protected(outsecs, arch, got_size);
     let table = |section: &&mut OutputSection| {

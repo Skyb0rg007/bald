@@ -1,11 +1,12 @@
-//! The unwind records of a re-placed image: `.eh_frame`, where a first
-//! patch moves it so that it can grow, and its search table.
+//! The unwind records of a re-placed image: `.eh_frame` and its search
+//! table, in the room the full link left after each, or where a first
+//! patch moves them where it left none.
 //!
 //! A large image has most of a million records in tens of megabytes. A
-//! first patch moves them all. A later one touches what it changes: it
-//! empties the records of the code it replaces, which the search table
-//! finds, appends those of the code it lays out, and merges both into the
-//! table. The records it leaves are not read.
+//! patch touches what it changes: it empties the records of the code it
+//! replaces, which the search table finds, appends those of the code it
+//! lays out, and merges both into the table. The records it leaves are
+//! not read, unless a first patch has to move them all.
 use bald_elf_replace_eh::{Selected, empty, fde_at, header, initial_location, moved, parse, range_of};
 use bald_elf_replace_elf::{Rela, Writes, span};
 use bald_elf_replace_image::Image;
@@ -56,8 +57,11 @@ pub fn rewrite(
     plan: &Plan,
     writes: &mut Writes,
 ) -> Result<(u64, u64), String> {
+    // The full link's own records and table, where it left room after
+    // them, are as good as ones a patch moved.
+    let here = image.elf.find(b".eh_frame").is_some_and(|i| image.elf.sections[i].addr == state.eh_frame.vaddr);
     let table = span(image.elf.data, state.eh_frame_hdr.offset, state.eh_frame_hdr.used);
-    let Some(table) = table.filter(|table| !first && table.starts_with(&TABLE)) else {
+    let Some(table) = table.filter(|table| (!first || here) && table.starts_with(&TABLE)) else {
         return rebuild(image, state, first, objects, plan, writes);
     };
     // A debug build makes both and compares them.

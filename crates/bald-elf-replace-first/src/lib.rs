@@ -1,6 +1,7 @@
 //! Where the first re-placing patch puts its segments and moved tables.
 
 use bald_elf_replace_image::Image;
+use bald_elf_replace_room::Room;
 use bald_elf_replace_state::{Area, Region, State};
 use bald_elf_types::{PT_LOAD, SHT_NOBITS};
 
@@ -32,10 +33,12 @@ impl At {
 ///
 /// `room` is where the full link left room that the loader protects after
 /// relocation (`bald_elf_replace_room`), if it did: no segment, but the end
-/// of the image's own global offset table.
-pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Option<(u64, u64)>) -> State {
-    let protected =
-        room.and_then(|(vaddr, capacity)| Some(Area { vaddr, offset: image.elf.offset_of(vaddr)?, used: 0, capacity }));
+/// of the image's own global offset table. And the room it left after the
+/// unwind records and their table, which then stay where they are.
+pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Room) -> State {
+    let protected = (room.protected)
+        .and_then(|(vaddr, capacity)| Some(Area { vaddr, offset: image.elf.offset_of(vaddr)?, used: 0, capacity }));
+    let unwind = room.unwind.and_then(|capacities| unwind(image, capacities));
     let page =
         image.elf.segments.iter().filter(|s| s.kind == PT_LOAD).map(|s| s.align).max().unwrap_or(0x1000).max(0x1000);
     // The names grow where they are when nothing a patch keeps follows them.
@@ -47,8 +50,10 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Optio
     let code = at.take((text / 2).max(2 * MIB), page);
     // The read-only segment: the moved tables, then constants.
     let start = (at.0, at.1);
-    let eh_frame = at.take(section_size(image, b".eh_frame") * 2 + MIB / 4, 16);
-    let eh_frame_hdr = at.take(section_size(image, b".eh_frame_hdr") * 2 + MIB / 16, 16);
+    let (eh_frame, eh_frame_hdr) = unwind.unwrap_or_else(|| {
+        let eh_frame = at.take(section_size(image, b".eh_frame") * 2 + MIB / 4, 16);
+        (eh_frame, at.take(section_size(image, b".eh_frame_hdr") * 2 + MIB / 16, 16))
+    });
     let rela_dyn = at.take(section_size(image, b".rela.dyn") * 2 + MIB / 16, 16);
     // A later dynamic-table rewrite takes room from the constants' tail.
     // Ordinary patches keep the original segment sizes and file geometry.
@@ -86,6 +91,41 @@ pub fn first(image: &Image<'_>, generation: [u8; 16], file_len: u64, room: Optio
         objects: Vec::new(),
         unchanged: Vec::new(),
     }
+}
+
+/// The unwind records and their search table as areas where the full link
+/// wrote them, each with the room to `capacities` that it left after: one
+/// loaded segment's file bytes all of it, and no other section's. The
+/// records are as far as their lengths go, to a terminator or the end.
+fn unwind(image: &Image<'_>, capacities: (u64, u64)) -> Option<(Area, Area)> {
+    let elf = &image.elf;
+    let area = |name: &[u8], capacity: u64| {
+        let section = elf.sections[elf.find(name)?];
+        let end = section.addr.checked_add(capacity).filter(|_| section.size <= capacity)?;
+        let holds = |s: &&bald_elf_replace_elf::Segment| {
+            s.kind == PT_LOAD
+                && s.vaddr <= section.addr
+                && end <= s.vaddr + s.filesz
+                && section.offset == s.offset + (section.addr - s.vaddr)
+        };
+        let apart = |other: &bald_elf_replace_elf::Section| {
+            other.flags & bald_elf_types::SHF_ALLOC == 0
+                || other.size == 0
+                || other.addr == section.addr
+                || other.addr + other.size <= section.addr + section.size
+                || other.addr >= end
+        };
+        (elf.segments.iter().any(|s| holds(&s)) && elf.sections.iter().all(apart)).then_some(Area {
+            vaddr: section.addr,
+            offset: section.offset,
+            used: section.size,
+            capacity,
+        })
+    };
+    let (mut records, table) = (area(b".eh_frame", capacities.0)?, area(b".eh_frame_hdr", capacities.1)?);
+    let bytes = elf.bytes(elf.find(b".eh_frame")?)?;
+    records.used = bald_elf_replace_eh::end(bytes)? as u64;
+    Some((records, table))
 }
 
 /// `.strtab` as a region where the full link wrote it, with room to grow

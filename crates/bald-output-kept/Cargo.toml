@@ -13,6 +13,7 @@ bald-elf-replace-reach = { path = "../bald-elf-replace-reach" }
 bald-elf-replace-room = { path = "../bald-elf-replace-room" }
 bald-elf-replace-zeroed = { path = "../bald-elf-replace-zeroed" }
 bald-layout-unloaded = { path = "../bald-layout-unloaded" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-types = { path = "../bald-layout-types" }

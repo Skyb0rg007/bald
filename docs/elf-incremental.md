@@ -159,7 +159,7 @@ into `PT_LOAD` segments above the image's highest address:
 | Segment | Holds |
 | --- | --- |
 | code (`R E`) | Re-placed code, and jumps (thunks) for moved functions |
-| read-only (`R`) | Constants, exception tables, the moved `.eh_frame`, `.eh_frame_hdr` and `.rela.dyn`, room for the dynamic symbol tables |
+| read-only (`R`) | Constants, exception tables, the moved `.rela.dyn`, room for the dynamic symbol tables (and `.eh_frame` and `.eh_frame_hdr`, where the link left no room after them) |
 | writable (`RW`) | Data |
 
 Each segment has a fixed file and address capacity, gaps included. Its file
@@ -176,6 +176,16 @@ so do a slot a patch adds to the table and a thread-local template a
 patch lays out afresh. When the room is full the link runs in full; a
 link with no writable global offset table leaves none, and such data
 goes to the writable segment, unprotected.
+
+The unwind records grow where they are. The full link leaves room after
+`.eh_frame` and after `.eh_frame_hdr`, as much again as each holds and
+256 KiB and 64 KiB: address space no section has, inside the segment that
+holds them, and a hole in the file. It notes what each may come to beside
+the cache, with the protected room. The first patch then appends its
+records and merges its entries into the table as every later one does. It
+used to move both to a patch segment to have room, reading and rewriting
+every record: 100 ms of the first patch after each full link of a 3 GiB
+Rust program.
 
 A zero-filled section has no bytes whose copy the cache could record, and
 the image shows only where its named symbols are. The full link notes
@@ -574,15 +584,19 @@ made it so has dropped that view.
   version and library records index too, and the new ones are appended. A
   new name gets the base version. With `--gc-sections`, a definition the
   patch exports is kept as a full link keeps it.
-* **Unwind data.** `.eh_frame` moves to the read-only segment, with room to
-  grow. The changed objects' old FDEs get an empty range, and their new
-  CIEs and FDEs are appended. Each moved FDE's PC-relative fields are
-  adjusted. `.eh_frame_hdr`'s sorted table is rebuilt beside it, and
-  `PT_GNU_EH_FRAME` points to it. That is the first patch, which reads
-  every record. A later one reads none it does not change: the table,
+* **Unwind data.** The changed objects' old FDEs get an empty range, and
+  their new CIEs and FDEs are appended to `.eh_frame` in the room the
+  full link left after it. No record a patch does not change is read: the
+  search table (`.eh_frame_hdr`),
   which is in the order of the functions, finds the records of the code
   the patch replaces, the new records' entries are merged into it, and it
-  is written from the first entry that differs. (A large image has most
+  is written from the first entry that differs. Where the link left no
+  room (its note is gone, or another section is in the way), or its table
+  is not one of four-byte entries, the first patch moves `.eh_frame` to
+  the read-only segment, with room to grow, adjusts each moved FDE's
+  PC-relative fields, rebuilds the table beside it and points
+  `PT_GNU_EH_FRAME` there; the image's own records stay where they were,
+  as `.bald.eh_frame.orig`. (A large image has most
   of a million records in tens of megabytes; a debug build of the linker
   makes the table both ways and compares them.) An incremental link
   makes the search table whether or not its command line asks for one,

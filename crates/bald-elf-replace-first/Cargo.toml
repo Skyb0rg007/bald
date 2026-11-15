@@ -8,7 +8,9 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-replace-eh = { path = "../bald-elf-replace-eh" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-replace-room = { path = "../bald-elf-replace-room" }
 bald-elf-replace-dynsym = { path = "../bald-elf-replace-dynsym" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }

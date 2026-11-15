@@ -2819,6 +2819,7 @@ dependencies = [
  "bald-elf-replace-reloc",
  "bald-elf-replace-resolve",
  "bald-elf-replace-riscv",
+ "bald-elf-replace-room",
  "bald-elf-replace-state",
  "bald-elf-replace-symtab",
  "bald-elf-replace-tls",
@@ -3007,8 +3008,10 @@ name = "bald-elf-replace-first"
 version = "1.0.0"
 dependencies = [
  "bald-elf-replace-dynsym",
+ "bald-elf-replace-eh",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
+ "bald-elf-replace-room",
  "bald-elf-replace-state",
  "bald-elf-types",
 ]
@@ -11469,6 +11472,7 @@ dependencies = [
  "bald-elf-replace-zeroed",
  "bald-elf-types",
  "bald-input-types",
+ "bald-layout-merge-types",
  "bald-layout-types",
  "bald-layout-unloaded",
  "bald-output-build",

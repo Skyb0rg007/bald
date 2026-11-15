@@ -174,6 +174,53 @@ fn the_first_patch_leaves_the_names_where_they_are() {
     assert!(String::from_utf8_lossy(&symbols.stdout).contains("a_function_with_a_name_the_image_lacked"));
 }
 
+/// The first patch adds its unwind records after the image's, where the
+/// full link left room for them, and its entries to the search table where
+/// that is: it moved both to have room (most of a million records of a
+/// large program, 100 ms of the first patch after every full link), and
+/// left the original records a section of their own.
+#[test]
+fn the_first_patch_leaves_the_unwind_records_where_they_are() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let lib = |extra: &str| {
+        format!(
+            "#include <execinfo.h>\n#include <stdio.h>\n{extra}\
+             __attribute__((noinline)) static int deep(int x) {{\n  void *frames[32];\n  \
+             printf(\"frames %d\\n\", backtrace(frames, 32));\n  return x * 3;\n}}\n\
+             int value(int x) {{ return deep(x) + 1; }}\nconst char *greet(void) {{ return \"hello\"; }}\n"
+        )
+    };
+    let inputs = [t.obj("main.c", MAIN, FLAGS), t.obj("lib.c", &lib(""), FLAGS)];
+    assert_eq!(route(&link(&t, &inputs, false).1), "full");
+    let sections = |image: &std::path::Path| {
+        let sections = Command::new("readelf").args(["-W", "-S"]).arg(image).output().unwrap();
+        String::from_utf8_lossy(&sections.stdout).into_owned()
+    };
+    let place = |sections: &str, name: &str| {
+        let row = sections.lines().find(|line| line.contains(name)).unwrap_or_else(|| panic!("no{name}"));
+        let mut fields = row.split(name).nth(1).unwrap().split_whitespace().skip(1);
+        let mut hex = || u64::from_str_radix(fields.next().unwrap(), 16).unwrap();
+        (hex(), hex(), hex())
+    };
+    let before = sections(&t.path("out"));
+    for round in 1..=3 {
+        let more: String = (0..round).map(|n| format!("int more_{n}(int x) {{ return x + {n}; }}\n")).collect();
+        t.obj("lib.c", &lib(&more), FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+        let after = sections(&t.path("out"));
+        assert!(!after.contains(".bald.eh_frame.orig"), "{after}");
+        for (name, grows) in [(" .eh_frame ", true), (" .eh_frame_hdr ", false)] {
+            let ((at, offset, size), (now, now_offset, grown)) = (place(&before, name), place(&after, name));
+            assert_eq!((at, offset), (now, now_offset), "{name}");
+            assert!(if grows { grown > size } else { grown >= size }, "{name}: {size:#x} became {grown:#x}");
+        }
+    }
+}
+
 /// A load through the global offset table that no link relaxes reads the
 /// slot the image has for the address: a patch adds none for it, patch
 /// after patch, and adds one for an address the table lacks.

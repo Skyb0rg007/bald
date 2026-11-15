@@ -796,7 +796,7 @@ pub fn prepare<'link>(
     let phnum = adjusted_phnum.unwrap_or(phnum);
     validate_elf_program_header_count(phnum)?;
     let slack = opts.incremental.0 && opts.script.is_none();
-    let file_data_end = bald_layout_unloaded::add_room(slack, &mut outsecs, &order, file_data_end);
+    let file_data_end = bald_layout_unloaded::add_room(slack, reserve, &mut outsecs, &order, file_data_end);
     bald_layout_script_phdr::refresh_nonallocated(arch, opts.script, &outsecs, &order, script.script_phdrs.as_mut())?;
     let base = headers_addr.unwrap_or(base);
     if !opts.lld && opts.script.is_none() && requested_image_base != base {

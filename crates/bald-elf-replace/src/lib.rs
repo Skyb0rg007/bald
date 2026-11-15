@@ -40,8 +40,9 @@ pub struct Options<'a> {
     /// The data names the patch may move: every object that names one is
     /// among the changed ones.
     pub movable: &'a rustc_hash::FxHashSet<Vec<u8>>,
-    /// Where the full link left room the loader protects after relocation.
-    pub room: Option<(u64, u64)>,
+    /// The room the full link left: what the loader protects after
+    /// relocation, and after the unwind records.
+    pub room: bald_elf_replace_room::Room,
     /// The link neither sorts nor shuffles an object's sections.
     pub several: bool,
     /// The output is a shared library.

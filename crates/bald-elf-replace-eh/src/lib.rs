@@ -199,6 +199,20 @@ pub fn parse(data: &[u8]) -> Result<Frames, String> {
     Ok(Frames { cies, fdes, end: at })
 }
 
+/// Where the records of `data`, an `.eh_frame` section, end: at their
+/// terminator, or with the section. Their lengths alone are read.
+pub fn end(data: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    while at + 4 <= data.len() {
+        match u32_at(data, at)? as usize {
+            0 => return Some(at),
+            length if length < 4 || length == 0xffff_ffff || length > data.len() - at - 4 => return None,
+            length => at += 4 + length,
+        }
+    }
+    (at == data.len()).then_some(at)
+}
+
 /// The FDE at `at` of `data`, an `.eh_frame` section, read with its CIE
 /// alone: a patch of a large image looks at a handful of its records.
 pub fn fde_at(data: &[u8], at: usize) -> Option<Fde> {
