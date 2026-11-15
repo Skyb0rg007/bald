@@ -64,7 +64,6 @@ pub fn places(image: &Elf<'_>, ranges: &[(u64, u64, bool)], pinned: impl Iterato
             own.give(kind, start, size);
         }
     }
-    own.sort();
     own
 }
 

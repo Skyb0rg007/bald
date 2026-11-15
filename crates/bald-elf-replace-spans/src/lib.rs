@@ -89,47 +89,40 @@ pub fn holding(ranges: impl Iterator<Item = (u64, u64)>) -> impl Fn(u64, u64) ->
 /// what it has now goes there again, where it fits, before a patch
 /// segment's unused room is taken for it.
 #[derive(Default)]
-pub struct Own(Vec<Vec<(u64, u64)>>);
+pub struct Own(Vec<std::collections::BTreeSet<(u64, u64)>>);
 
 impl Own {
     /// A place of a `kind`: only sections that ask for the kind go there.
     pub fn give(&mut self, kind: usize, start: u64, size: u64) {
         if self.0.len() <= kind {
-            self.0.resize(kind + 1, Vec::new());
+            self.0.resize(kind + 1, std::collections::BTreeSet::new());
         }
-        self.0[kind].push((start, start.saturating_add(size)));
-    }
-
-    /// Call once every place is given.
-    pub fn sort(&mut self) {
-        self.0.iter_mut().for_each(|places| places.sort_unstable());
+        self.0[kind].insert((size, start));
     }
 
     /// A place for `size` bytes at `align` among the kinds, the first asked
-    /// first: one of just that size, or else the first that has room, of
-    /// the few places looked at.
+    /// first: the smallest that has room, which is one of just that size
+    /// while there is one. (An object of Rust's has hundreds of exception
+    /// tables of a hundred bytes: the first place with room, of the first
+    /// few, left those few in slivers, and the tables took new room in
+    /// every patch until a segment was full.)
     pub fn take(&mut self, kinds: &[usize], size: u64, align: u64) -> Option<u64> {
         let align = align.max(1);
         for &kind in kinds {
             let Some(places) = self.0.get_mut(kind) else {
                 continue;
             };
-            let fit = |&(start, end): &(u64, u64)| {
-                let at = start.div_ceil(align) * align;
-                at.checked_add(size).filter(|&to| to <= end).map(|to| (at, to))
-            };
-            let near = &places[..places.len().min(32)];
-            let exact = near.iter().position(|place| fit(place).is_some_and(|(at, to)| (at, to) == *place));
-            let Some(index) = exact.or_else(|| near.iter().position(|place| fit(place).is_some())) else {
+            let fit = |&&(room, start): &&(u64, u64)| start.div_ceil(align) * align - start + size <= room;
+            // Few are passed over: one of another alignment's leavings.
+            let Some(&(room, start)) = places.range((size, 0)..).take(64).find(fit) else {
                 continue;
             };
-            let (_, end) = places[index];
-            let (at, to) = fit(&places[index])?;
+            places.remove(&(room, start));
+            let at = start.div_ceil(align) * align;
             // What is left after it serves another; a few bytes serve none.
-            if end - to >= 16 {
-                places[index] = (to, end);
-            } else {
-                places.remove(index);
+            let left = start + room - (at + size);
+            if left >= 16 {
+                places.insert((left, at + size));
             }
             return Some(at);
         }
@@ -146,14 +139,16 @@ mod tests {
         let mut own = Own::default();
         [(0x100, 0x20), (0x200, 0x40), (0x300, 0x18)].iter().for_each(|&(start, size)| own.give(1, start, size));
         own.give(0, 0x1000, 0x80);
-        own.sort();
         assert_eq!(own.take(&[1], 0x40, 16), Some(0x200));
+        // The smallest with room, and what is left of it if that is much.
+        assert_eq!(own.take(&[1], 0x10, 16), Some(0x300));
         assert_eq!(own.take(&[1], 0x10, 16), Some(0x100));
-        // Sixteen bytes are left of the first.
+        assert_eq!(own.take(&[1], 0x10, 32), None);
         assert_eq!(own.take(&[1], 0x10, 16), Some(0x110));
-        assert_eq!(own.take(&[1], 0x18, 32), Some(0x300));
         assert_eq!(own.take(&[1], 0x18, 32), None);
         assert_eq!(own.take(&[1, 0], 0x18, 32), Some(0x1000));
+        assert_eq!(own.take(&[0], 0x68, 8), Some(0x1018));
+        assert_eq!(own.take(&[0], 1, 1), None);
         assert_eq!(own.take(&[2], 1, 1), None);
     }
 
