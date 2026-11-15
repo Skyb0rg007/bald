@@ -223,7 +223,7 @@ fn handle_option<'arg, I: Iterator<Item = &'arg str>>(
         "--enable-auto-image-base" => pe.auto_image_base = true,
         "--disable-auto-image-base" => pe.auto_image_base = false,
         "--disable-runtime-pseudo-reloc" => pe.runtime_pseudo_reloc = false,
-        // Short import members leave null-prefix lists to the client's linker.
+        // Accepted and ignored.
         "--use-nul-prefixed-import-tables" => {}
         "--exclude-modules-for-implib" => {
             let modules = next(arg)?;

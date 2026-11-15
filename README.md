@@ -314,10 +314,8 @@ parser corpora and their content-addressed filenames.
 Cargo installs one universal linker executable, `bald`. It uses the dynamic
 runtime for both ordinary object links and LTO, loading LLVM libraries and
 GNU linker plugins in the same process. No companion executable is required.
-On Linux/glibc, `bald` uses pinned mimalloc 2.3.2 for C/C++ allocations;
-its arenas commit pages on demand. Explicit `MIMALLOC_*` overrides are preserved.
-Compact RELR relocations are enabled when the build-time runtime probe
-confirms host support. Do not force `-C target-feature=+crt-static` when
+On Linux/glibc, `bald` uses mimalloc for C/C++ allocations; explicit
+`MIMALLOC_*` overrides are preserved. Do not force `-C target-feature=+crt-static` when
 shared plugins are needed: static glibc cannot safely load LLVM's dynamic
 thread-local storage.
 The standalone `bald-wasm` still offers its adjacent `bald-wasm-lto` host
@@ -327,10 +325,4 @@ See [WebAssembly setup](crates/bald-wasm/README.md#use).
 The project is a cargo workspace of small crates, so release builds
 parallelize codegen and an edit recompiles only its crate and dependents.
 `crates/bald` dispatches to the format frontends and owns the integration tests.
-`bald-native-runtime`, `bald-native-process`, and `bald-native-types` share
-invocation setup, process cleanup, and frontend capabilities. The ELF and
-Mach-O format definitions live in `bald-elf-types` and `bald-macho-types`. The ELF
-pipeline flows through the crate families elf → args/input → resolve → gc →
-layout-{types,bin,dyn} + reloc + eh-frame → layout → output-{apply,dyn} →
-output; the Mach-O and PE backends mirror it under `crates/bald-macho-*` and
-`crates/bald-pe-*`. See [DESIGN.md](DESIGN.md).
+See [DESIGN.md](DESIGN.md).

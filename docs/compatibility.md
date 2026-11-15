@@ -223,21 +223,18 @@ too.
   group (by signature, not by section name). An allocated section's reference to a global whose section
   `/DISCARD/` removed is an error ("defined in discarded section"), as in
   GNU ld and lld; under `--noinhibit-exec` it is reported and the output
-  is written anyway, as in GNU ld. A debug-info kernel's DWARF sections are byte-identical to
-  ld's. Assembler temporaries (`.L`
+  is written anyway, as in GNU ld. Assembler temporaries (`.L`
   locals an `as -L` object carries) reach `.symtab` as in GNU ld: by default
   all but those in SHF_MERGE sections (none on RISC-V and LoongArch, whose
   backends drop them), none under `-X`, and every one, at its merged address,
   under `--discard-none`.
-- glibc 2.39 builds with bald, configures exactly as with GNU ld, and its
-  test suite gives the same results (5,277 passes; the remaining failures
-  are timing-sensitive tests that fail under load with either linker,
-  including GNU ld). Behaviors
+- glibc builds with bald, configures exactly as with GNU ld, and its test
+  suite gives the same results. Behaviors
   matched to GNU ld along the way: `.preinit_array` (DT_PREINIT_ARRAY in
   executables, `__preinit_array_start`/`end`, refused in a DSO); an implicit
   linker script's assignments define symbols; any
-  positive power-of-two `-z max-page-size` (unsigned C-style literals;
-  GNU ld also accepts zero and a leading `+`, which bald refuses); a command-line shared library's strong
+  power-of-two `-z max-page-size` (unsigned C-style literals with an
+  optional `+`; zero selects the default, as in GNU ld); a command-line shared library's strong
   unversioned undefined references extract archive members; on x86-64 an
   executable's function pointer in writable data to an import stays a
   symbolic dynamic relocation and a call gets a plain PLT entry (canonical PLT entries only
@@ -687,8 +684,9 @@ too.
 - `-z relro`, `-z now` (PT_GNU_RELRO, in static executables too, with the TLS
   template `.tdata` leading the region as in GNU ld and lld), `--build-id`
   (`sha1`/`tree` 20 bytes, `md5` and `uuid` 16, `fast` 8 as in lld, `0x...`,
-  and `sha256` a real SHA-256 as in mold; another style is an error, as in
-  lld),
+  and `sha256` a real SHA-256 as in mold; another style is an error in the
+  ld.lld personality, and in the GNU one a warning that omits the note, as
+  in GNU ld),
   `-z defs`/`--no-undefined`, `-init`/`-fini`, `-z max-page-size`.
 - Under `--gc-sections` a name only collected code referenced is no import:
   it stays out of `.dynsym`, and an `--as-needed` library nothing live uses
@@ -780,8 +778,7 @@ too.
 - In GNU mode, `-z memory-seal` adds `GNU_PROPERTY_MEMORY_SEAL` to
   `.note.gnu.property`; `-z nomemory-seal` cancels it. The last option wins.
 - `-z retpolineplt` (lld's Spectre v2 mitigation, x86-64 and i386; ignored
-  elsewhere, as in lld) writes lld's retpoline PLT byte for byte (checked
-  against 18.1.3 and 23.1.1): x86-64's 48-byte header and 32-byte lazy entries (`mov slot(%rip),%r11; call
+  elsewhere, as in lld) writes lld's retpoline PLT: x86-64's 48-byte header and 32-byte lazy entries (`mov slot(%rip),%r11; call
   thunk`, lazy slots at the entry's `push`), its `-z now` form (32-byte
   thunk header, 16-byte entries, slots left zero), and i386's PIC (`%ebx`)
   and absolute forms, which always bind lazily. IFUNC stubs (bald's `.iplt`,
@@ -806,8 +803,7 @@ too.
   `-z memtag-heap` and `-z memtag-stack` give a dynamic AArch64 output
   DT_AARCH64_MEMTAG_MODE (1 for async), `_HEAP` and `_STACK`, and with
   `--android-memtag-note` (which a later `--no-android-memtag-note` does not
-  cancel) an AArch64 image, not a `-r` output, gets the note, byte-identical
-  to LLD's and placed after the build ID and before `.note.package`, as LLD
+  cancel) an AArch64 image, not a `-r` output, gets LLD's note, placed after the build ID and before `.note.package`, as LLD
   orders them. Without a mode (or with `none`) each switch is a warned no-op,
   with LLD's wording. GNU ld 2.44 has no memory-tagging options, so
   `-z memtag-*` stays an ignored keyword there. (LLD 23 crashes writing a
@@ -995,8 +991,7 @@ too.
   final region declarations and page constants; LLD evaluates at the parser
   phase. Region-dependent TYPE/FILL queries reject cycles and nesting beyond
   32 queries. Region expressions depending on script symbols remain unsupported
-  in `TYPE`, as before. `objcopy -O binary` images are byte-identical
-  to GNU ld's; a fuzzer compares against ld.
+  in `TYPE`.
 - `PHDRS` (`FILEHDR`, `PHDRS`, `FLAGS`, `:name`, `:NONE`). As in GNU ld, a
   declared LOAD lays its sections out in the file by load address
   (offset = p_offset + lma - p_paddr) whatever their addresses, so one may
@@ -1092,8 +1087,7 @@ too.
   merged as ld merges them: per output section and class (flags, entry
   size, alignment), in input order, into one block where the script put the
   first input of the class, with duplicates kept once and a string ending
-  another kept as its tail. The kernel's `.rodata` is byte-identical to
-  ld's; a fuzzer compares against ld. Orphans and code sections merge
+  another kept as its tail. Orphans and code sections merge
   too.
 - Inputs load in ld's order: a `-T` script ahead of some inputs loads the
   files its specs name literally (`crt0.o(.text)`) before them, which
@@ -1464,146 +1458,35 @@ too.
 
 ### Parse cache and incremental relinking
 
-- **Linking again at once.** A forked link returns to its build when the
-  output is written and writes its cache afterwards, with the copy of the
-  output a rustc-driven relink patches. For an output of 32 MiB or more,
-  and for a first link, whose output has no size under its name yet, it
-  marks that time with `<cache>.busy`, a file it locks and removes when it
-  is done. A link that finds the mark locked waits for it, at most a
-  millisecond per MiB of that output or as long as that link took, whichever
-  is more (50 ms to 5 s): a full link beats neither. Without the wait it
-  would find no cache, link
-  in full, and leave the link after it the same. A mark whose process died
-  is not locked and is not waited for.
-- **Parse cache.** `<output>.bald-cache` stores validated parse-derived
-  tables. `BALD_CACHE=0` disables reuse; `BALD_CACHE=/path/out.cache` keeps
-  the cache at that path instead. One cache describes one output: outputs
-  sharing a path reuse each other's parse tables but never null- or
-  patch-relink, and concurrent links of one output are not supported. A link
-  updates a cache in place only while its path still names the file the link
-  loaded, so a cache renamed over it meanwhile is left intact. Stale data
-  triggers a full link. Objects beyond the compact patch format's limits
-  still retain parse caching and unchanged null links. An input counts as
-  unchanged when its size,
-  nanosecond mtime, inode and ctime all match what the cache recorded. When
-  only the times or inode moved, an XXH3 content check decides. Inputs
-  changed within a timestamp tick of being read are always content-checked
-  on the next link. Cached parse tables are served only to an input whose
-  inode and ctime are also unchanged, and each cache entry carries checksums
-  of its tables and patch data: a cache damaged on disk is ignored entry by
-  entry, never trusted. The input notes a null link or patch proves itself
-  against carry a checksum too, rewritten with every note field; damaged
-  notes mean a full link. A cache is the linker's that wrote it: one
-  known by its build ID (`NT_GNU_BUILD_ID`, read from the running image),
-  so a hard link to the linker, a copy of it or a restored build cache
-  relinks from the cache, and another build does not. A linker without a
-  build ID is known by its file's size, times and inode. Auxiliary files (`-T` scripts and their `INCLUDE`s,
-  version scripts, dynamic lists, `--symbol-ordering-file`,
-  `--retain-symbols-file`, call-graph and remap files) are part of the
-  command identity by content. A direct input renamed to a same-length path
-  with identical bytes still null-links or patches, unless its name can reach
-  the output: a renamed shared library, thin archive or linker script, an
-  object renamed into or out of `crtbegin*`/`crtend*` (whose `.ctors` and
-  `.dtors` stay out of `.init_array`), a link whose objects carry `.deplibs`
-  requests (skipped when a direct input names the library), or a link with
-  a script input spec naming files, `--exclude-libs`,
-  `--remap-inputs` or `-b binary` inputs, gets a full link.
-- Fast paths are taken only when the result is byte-identical to a full
-  relink.
-- **Null links.** When nothing changed (including byte-identical inputs with
-  new timestamps), the link validates the stored proof (command-line hash,
-  every opened file's identity, every failed library-search probe, the
-  output's size, mtime, ctime, inode and device, so an in-place edit that
-  puts the mtime back still relinks; Windows has no ctime to check. The
-  kernel stamps ctime from a coarse clock, so an edit that restores the
-  mtime within the same clock tick as the link's last write, usually a
-  millisecond, still matches; bald does not wait the tick out on every
-  link to close that window) and
-  stops. On Unix, the process umask is part of the command identity, so a
-  changed mask creates a new output with the current permissions.
-  The native command identity includes the working directory: identical
-  relative inputs can resolve different absolute dependencies through
-  `$ORIGIN`. The cache also checks the linker's own file identity, including
-  ctime on Unix, so an in-place upgrade preserving size and mtime cannot
-  reuse output from the old executable.
-  On a filesystem with coarse timestamps (FAT's two seconds, whole
-  seconds on HFS+, ext4 with 128-byte inodes and many FUSE mounts, told by
-  the trailing zeros of the output's times), a same-size edit later in the
-  second the output was recorded in moves none of them, so there the cache
-  also records a digest of the output: the content-hash build ID when the
-  link wrote a 20-byte one (`--build-id`, `sha1`), otherwise the same
-  chunked hash of the bytes the link wrote, taken from memory as it writes
-  them (the ELF mapping before it is unmapped, the PE, Mach-O and Wasm
-  images before or as they are written), not read back. A patch updates the
-  digest the proof computed, rehashing only the chunks it rewrote. Outputs
-  a later step rewrites (`--oformat binary`, `--gdb-index`, a separate debug
-  file), ELF `-r` outputs and Wasm images streamed to disk are hashed when
-  their identity is recorded. A null link, patch or rename proof against
-  such a record first rehashes the output, reading it in parallel (on a
-  whole-second FUSE passthrough about 27 ms for 31 MB and 140 ms for
-  226 MB, where faulting in a mapping took 37 and 210 ms), and a mismatch
-  or a missing digest means a full link. Fine-grained filesystems record and check no
-  digest, and the writers take none (one `fstatfs` and `fstat`, or `statfs`
-  and `stat`, tell). A forked link records the output in its
-  teardown, after the build was released; it settles (touches) the output
-  and notes its identity before the release, so an edit after it
-  (`bald ... && patchelf ...`) moves that identity. Network and FUSE
-  filesystems, which stamp the mtime at writeback, settle in teardown
-  instead, so there the forked link notes the output's digest before the
-  release (the one it wrote, without opening the output: about 0.1 ms on a
-  Python FUSE passthrough at 25 and 200 MiB, where reading it back took
-  13-20 ms and 90-150 ms), and teardown records the output only if it still
-  matches that digest; an output rewritten in between is recorded under an
-  identity no file has, and the next link is full. `--no-fork` links and
-  null or patch links record before the release and need none of this.
-  Repeated warm invocations reuse the retained worker pool. A null
-  link or patch writes `--dependency-file` from the inputs the cache
-  recorded; options that report what reading the inputs finds
-  (`--reproduce`, `--why-extract`, `--print-archive-stats`,
-  `--print-symbol-counts`, `--print-symbol-order`, `-y`, `--trace`,
-  `--why-live`, `--cref`, `--print-dependencies`, `--print-gc-sections`,
-  `--print-memory-usage`, `--verbose`; Mach-O `-t` and `-why_load`) always
-  link in full. A PE `--insert-timestamp` stamp is part of the proof: under
-  `SOURCE_DATE_EPOCH` a relink takes the fast paths while the value holds,
-  and a clock stamp moves every second, so those links are in effect full.
-- **Shape-preserving patches** (x86-64, AArch64 and riscv64). A changed object
-  with identical section table, symbols, relocations and merge/eh_frame
-  content is patched in place: new bytes are copied to their slots, relocation
-  windows are re-applied, and the content-hash build-id is recomputed. Size
-  drift, symbol or relocation changes and merge-string edits fall back to a
-  full link, as does any case where a full link is cheaper. The cached
-  architecture is part of the proof. `-r` outputs are never patched, and a
-  patch that would write through a hard link (or into an output whose mode a
-  full link replaces) falls back to a full link. A full link creates an
-  executable output 0777 less the umask, as GNU ld, lld, ld64 and wasm-ld do
-  (0666 less it for ELF and Mach-O `-r` objects and other non-executable
-  outputs; wasm-ld creates even `-r` outputs executable), on every format, and that is the mode a patch reuses, so patches happen under
-  `umask 027` or `077` too; the umask is read once, at startup.
-- **`--incremental`** lays out `.text`-class sections in growth slots (a
-  1-1.5-2 ladder, about 22–33% headroom). A function that grows or shrinks
-  within its slot and keeps its relocation set (type, symbol, addend) is
-  patched in place, including chained edits; output stays byte-identical to a
-  scratch incremental link. `st_size` and the function's `.eh_frame` FDE
-  (`pc_range` and CFI advance deltas) are repaired, in `.symtab` and `.dynsym`
-  (shared libraries and `--export-dynamic` executables patch too). A size-field
-  relocation in any object, including one whose compressed debug data makes
-  it unpatchable, requires a full relink when symbol sizes change. Full-link
-  fallbacks: slot overflow, new relocations, GOT/TLS forms, structural
-  `.eh_frame` changes, moved AArch64 or riscv64 instruction relocations.
-  AArch64 and riscv64 resizes transplant only raw ABS/PREL integer fields; a
-  riscv64 section that relaxation shrank, or that carries
-  `R_RISCV_RELAX`/`R_RISCV_ALIGN`, is not resized. Growth slots enlarge the
-  file. Sections reordered by `--symbol-ordering-file`, call-graph ordering,
-  `--sort-section`, `--shuffle-sections` or `--reverse-sections` keep their
-  slots; slots exist only in executable `.text*` output sections, so a
-  script that routes `.text*` inputs elsewhere patches same-size edits only.
-- **Regular archives.** Rebuilt archives can patch their selected ELF members
-  using the same section and relocation proofs as loose objects. Member names
-  and order must stay fixed; duplicate names, changed unselected ELF/bitcode
-  members, or a changed selected member's symbol/section structure require a
-  full link. Ignored foreign members, including Rust metadata, may change while
-  remaining foreign. GNU and BSD archive indexes and headers are re-read; the
-  linker resolves members itself rather than trusting the archive index.
+- **Cache.** `<output>.bald-cache` stores validated parse-derived tables and
+  the state relinks need. `BALD_CACHE=0` disables reuse;
+  `BALD_CACHE=/path/out.cache` keeps the cache at that path instead. One cache
+  describes one output; concurrent links of one output are not supported.
+- **Proof.** A relink reuses the cache only when it can prove what a full link
+  of the current inputs would see: the command line (auxiliary files such as
+  scripts, version scripts, dynamic lists and ordering files by content; the
+  working directory; on Unix the umask), every opened input and failed
+  library-search probe, the existing output, and the linker executable
+  itself. A stale, damaged or unprovable cache means a full link. One known
+  gap: an in-place edit of the output that restores its mtime within the
+  kernel's ctime granularity of the link's last write goes unnoticed.
+- **Null links and patches.** When nothing changed, the link stops without
+  writing. Otherwise it may patch the existing output in place; a patch
+  matches a full link in behaviour, not necessarily in bytes. `-r` outputs are
+  not patched, nor is an output a patch would reach through a hard link. A
+  patch keeps the output's mode, which a full link sets as the reference
+  linkers do (0777 less the umask for executables).
+- **`--incremental`** leaves room in the output so more edits can be patched,
+  at the cost of a larger file.
+- Options that report what reading the inputs finds (`--reproduce`,
+  `--why-extract`, `--print-archive-stats`, `--print-symbol-counts`,
+  `--print-symbol-order`, `-y`, `--trace`, `--why-live`, `--cref`,
+  `--print-dependencies`, `--print-gc-sections`, `--print-memory-usage`,
+  `--verbose`; Mach-O `-t` and `-why_load`) always link in full. A null link or
+  patch writes `--dependency-file` from the inputs the cache recorded.
+- A forked link returns once the output is written and writes its cache
+  afterwards; a link of the same output that starts meanwhile waits briefly
+  for it rather than linking in full.
 
 ### LTO
 
@@ -1966,8 +1849,7 @@ its address.
   `-no_deduplicate` turn off). This is deliberate: a folded image cannot take
   bald's same-size in-place relink patches, so a default fold would send
   every default-flag relink (rustc never passes `-no_deduplicate`) back to a
-  full link. The cost is a somewhat larger `__text` (1–5% on Rust links)
-  where a build relies on ld64's default.
+  full link. The cost is a somewhat larger `__text` where a build relies on ld64's default.
 - Weak definitions coalesce at load time as with ld64. A dylib's references to
   its own exported weak definitions (calls through a stub, GOT loads and data
   pointers) are weak-bound, so dyld points them at the copy every image
@@ -2156,16 +2038,13 @@ ones, from COFF objects, import libraries and static archives.
   default name beside the output. `--base-file FILE` writes the RVAs
   of `.reloc`'s entries as 64-bit words in address order (GNU ld also
   lists debug sections' absolute relocations). `--base_file`, the spelling
-  GNU ld's `--help` shows, is rejected as GNU ld rejects it. `--compat-implib` is
-  refused: its `___imp_` aliases need GNU ld's long-format import members
-  (a weak alias member does not pull in GNU ld).
+  GNU ld's `--help` shows, is rejected as GNU ld rejects it. `--compat-implib`
+  adds GNU ld's `___imp_` compatibility symbols to the import library.
   `--exclude-modules-for-implib=a.o,b.o` keeps the named objects (by the
   name the command line gave, or an archive member's own name) out of the
   automatic exports and puts them whole into the import library, under
   their own names, as GNU ld does. `--use-nul-prefixed-import-tables`
-  shapes only GNU ld's long-format import members; Bald's short ones leave
-  the lookup and address lists to the client's linker, so it changes
-  nothing.
+  is accepted and ignored.
   GNU ld defaults to long section names only when debug sections survive.
   `--enable-long-section-names` forces them, and
   `--disable-long-section-names` leaves each section header the first 8
@@ -3454,8 +3333,8 @@ and `-r`, following mold's `arch-sh4.cc`. Inputs are ELFCLASS32.
 
 - SH-4 relocations are RELA in form only: addends live in the relocated word
   and `r_addend` is zero. bald reads the word (as mold and GNU ld do). `-r` and
-  `--emit-relocs` write zero addends with rebased in-place words, matching GNU
-  ld byte for byte. Dynamic relocations are ordinary RELA. Relocated places
+  `--emit-relocs` write zero addends with rebased in-place words, as GNU ld
+  does. Dynamic relocations are ordinary RELA. Relocated places
   are always written, so `--no-apply-dynamic-relocs` is refused.
 - **Relocations** (mold's set): `R_SH_DIR32`, `REL32`, `PLT32`, `GOT32`,
   `GOTOFF`, `GOTPC`, `TLS_GD_32`, `TLS_LD_32`, `TLS_LDO_32`, `TLS_IE_32`,
@@ -3473,8 +3352,8 @@ and `-r`, following mold's `arch-sh4.cc`. Inputs are ELFCLASS32.
   dynamic relocations; GCC's literal pools in `.text`, and the toolchain's
   own `Scrt1.o`, then need text relocations. Because the platform's own
   startup file needs them, SH-4 defaults to `-z notext` (as GNU ld and mold
-  link it) and a PIE gets `DT_TEXTREL`; every other target defaults to
-  `-z text`, as in ld.lld. An explicit `-z text` still refuses them.
+  link it) and a PIE gets `DT_TEXTREL`; other targets default to `-z text`
+  in the ld.lld personality and `-z notext` in the GNU one. An explicit `-z text` still refuses them.
 - **TLS**: variant 1, 8-byte TCB; LE, IE (`TLS_TPOFF32`), GD/LD
   (`TLS_DTPMOD32`/`TLS_DTPOFF32`). No descriptors; executables keep GD/LD.
 - **Not supported**: IFUNC (no `IRELATIVE` in glibc's SH loader;

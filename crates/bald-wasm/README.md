@@ -559,35 +559,9 @@ line-program advances cannot be repaired from relocations.
 Shared-everything types, custom descriptors and exact references, and
 continuation types are rejected.
 
-## Implementation
+## Validation
 
 Linking checks input bounds, linking metadata, symbols, cross-object types,
 features, relocation widths and values, and every index it remaps. It does not
 type-check copied function bodies or shared-library code; see
-[VALIDATION.md](VALIDATION.md). There is no production dependency on
-wasmparser or wasm-encoder. Parsing uses these crates:
-
-- [bald-wasm-sections](../bald-wasm-sections/README.md): allocation-free
-  module framing for archive scans and shared-library loading.
-- [bald-wasm-value-types](../bald-wasm-value-types/README.md): packed scalar,
-  reference and global types. Recursive groups and their type checks live in
-  `bald-wasm-rec-types` and `bald-wasm-type-check`.
-- [bald-wasm-const-expr](../bald-wasm-const-expr/README.md): global and
-  element initializers.
-- [bald-wasm-instructions](../bald-wasm-instructions/README.md): function-body
-  scanning for relocation checks.
-
-Shared bald crates provide bounds-checked reads and LEB decoding
-(`bald-binary-read`), LEB encoding (`bald-binary-write`), checked alignment
-(`bald-arithmetic`), function-signature interning (`bald-name-table`), input
-loading and ownership (`bald-input-load`, `bald-input-storage`), archives
-(`bald-input-archive`, `bald-pool`) and response files (`bald-response`).
-Function bodies, data payloads and signatures borrow from input storage;
-relocation writes use an output-owned buffer. Index encodings keep their
-five-byte limit; 64-bit addresses use ten-byte encodings. Symbol precedence,
-reachability, index remapping and output sections are Wasm-specific.
-
-The relink cache is the native one (`bald-input-cache-state`, proved by
-`bald-fast-relink-cache`); parse results are not cached. Wasm keeps its own
-atomic temporary-file publication because the native output writer can expose
-a partially written file.
+[VALIDATION.md](VALIDATION.md).
