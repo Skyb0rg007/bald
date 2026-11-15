@@ -28,13 +28,15 @@ void _start(void) {
 }
 "#;
 
-/// Text symbols in address order, as `nm -n` lists them.
+/// Code symbols in address order, as `nm -n` lists them.
+/// GNU image bounds can also be `T` when there are no data sections.
 fn text_symbol_order(exe: &Path) -> Vec<String> {
     let out = Command::new("nm").arg("-n").arg(exe).output().expect("nm");
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .filter(|l| l.contains(" T "))
         .filter_map(|l| l.split_whitespace().nth(2).map(str::to_string))
+        .filter(|name| !["__bss_start", "_edata", "_end"].contains(&name.as_str()))
         .collect()
 }
 

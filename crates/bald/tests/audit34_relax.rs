@@ -63,10 +63,10 @@ fn symbol(image: &Path, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{name} not in {}", image.display()))
 }
 
-/// SUBALIGN explicitly lowers each input's placement alignment. GNU ld 2.44
-/// and LLD 23 retain the ALIGN padding's section-relative offset under that
-/// override: `g` remains 16 bytes after `f`, while its absolute address need
-/// not be 16-byte aligned. Relaxed and unrelaxed links must both remain valid.
+/// SUBALIGN lowers each input's placement alignment, but ALIGN relocations
+/// still trim padding to align `g`'s absolute address. GNU ld 2.44 and LLD 23
+/// place `g` at 0x10010 in both modes; relaxing the preceding section moves
+/// `f` earlier and leaves more padding between it and `g`.
 #[test]
 fn a34_relax_01_align_padding_under_subalign() {
     let dir = scratch("subalign");
@@ -107,8 +107,15 @@ fn a34_relax_01_align_padding_under_subalign() {
                 }
                 let g = symbol(&dir.join(&out), "g");
                 let f = symbol(&dir.join(&out), "f");
-                if g.checked_sub(f) != Some(16) {
-                    failures.push(format!("{out}: g at {g:#x} is not 16 bytes after f at {f:#x}"));
+                let expected_f = match (arch, no_relax) {
+                    ("rv", false) => 0x10006,
+                    ("rv", true) => 0x1000a,
+                    ("la", false) => 0x10008,
+                    ("la", true) => 0x1000c,
+                    _ => unreachable!(),
+                };
+                if (f, g) != (expected_f, 0x10010) {
+                    failures.push(format!("{out}: (f, g) = ({f:#x}, {g:#x}), expected ({expected_f:#x}, 0x10010)"));
                 }
             }
         }

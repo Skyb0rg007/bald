@@ -398,7 +398,9 @@ fn cxx_exceptions_unwind_across_a_library_and_through_gc_icf_and_relocatable_lin
     ]);
     t.expect("gc", "caught 35\n");
     assert!(t.readelf(&["-n"], "gc").contains("Build ID"));
-    assert!(t.readelf(&["-r"], "gc").contains("R_SPARC_WDISP30"));
+    // Clang's external calls use WPLT30, including calls resolved locally.
+    let relocs = t.readelf(&["-r"], "gc");
+    assert!(relocs.lines().any(|line| line.contains("R_SPARC_WPLT30") && line.contains("_Z7throweri")), "{relocs}");
     // A big-endian relocatable object that both linkers take back.
     t.cc(&["-r", "thrower.o", "catcher.o", "-o", "partial.o"]);
     assert!(t.readelf(&["-h"], "partial.o").contains("big endian"));

@@ -797,13 +797,14 @@ fn pdb_public_function_flags_follow_each_linker() {
         return;
     }
     let t = P::new();
-    let object = t.cc_flags(
+    // Public function flags come from COFF symbols, independently of CodeView.
+    // GNU ld 2.44 can omit all publics for path-dependent CodeView records.
+    let object = t.cc_target(
         "x86_64-w64-mingw32",
         "m.c",
         "__declspec(dllimport) void __stdcall Sleep(unsigned);\n\
          void __stdcall ExitProcess(unsigned);\n\
          int start(void){ Sleep(0); ExitProcess(3); return 0; }\n",
-        &["-g", "-gcodeview"],
     );
     let flags = |command: &mut Command, pdb: &Path| {
         run(command.arg(&object).arg(kernel32));
@@ -813,7 +814,7 @@ fn pdb_public_function_flags_follow_each_linker() {
             let at = lines
                 .iter()
                 .position(|line| line.ends_with(&format!("`{name}`")))
-                .unwrap_or_else(|| panic!("no public {name}:\n{publics}"));
+                .unwrap_or_else(|| panic!("no public {name} from {command:?}:\n{publics}"));
             lines[at + 1].split(',').next().unwrap().to_owned()
         })
     };

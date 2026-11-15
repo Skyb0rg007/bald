@@ -969,9 +969,12 @@ fn a_cross_link_loads_needed_libraries_like_a_cross_gnu_ld() {
         ]));
         let dep = t.path("dep").display().to_string();
         let rpath = format!("-Wl,-rpath,{dep}");
-        let cases: [(&[&str], Env, bool); 3] = [
+        let cases: [(&[&str], Env, bool); 4] = [
             (&["-Wl,-rpath-link,dep"], vec![], true),
-            (&[rpath.as_str()], vec![], true),
+            // Absolute -rpath entries are prefixed by the linker's sysroot.
+            // The compiler may have its own SDK root; this fixture is outside it.
+            (&[rpath.as_str(), "-Wl,--sysroot=/"], vec![], true),
+            (&["-Wl,-rpath,dep"], vec![], true),
             (&[], vec![("LD_LIBRARY_PATH", dep.clone())], false),
         ];
         for (flags, env, links) in &cases {

@@ -189,7 +189,7 @@ fn cxx_exceptions_unwind_across_a_library_and_through_gc_icf_and_relocatable_lin
 }
 
 #[test]
-fn script_data_is_big_endian_and_byte_order_options_must_agree() {
+fn script_data_stays_big_endian_with_either_byte_order_option() {
     let Some(t) = setup() else {
         return;
     };
@@ -203,10 +203,18 @@ fn script_data_is_big_endian_and_byte_order_options_must_agree() {
         "#include <stdio.h>\nextern unsigned char mydata[];\nint main(void){ for (int i = 0; \
          i < 15; i++) printf(\"%02x\", mydata[i]); printf(\"\\n\"); return 0; }\n",
     );
-    t.cc(&["data.c", "-Wl,-T,data.lds", "-Wl,-EB", "-o", "data"]);
+    t.cc(&["data.c", "-Wl,-T,data.lds", "-o", "data"]);
+    let baseline = std::fs::read(t.path("data")).unwrap();
     t.expect("data", "112233445566778899aabbccddeeff\n");
-    let error = t.fails(&["data.c", "-Wl,-T,data.lds", "-Wl,-EL", "-o", "le"]);
-    assert!(error.contains("invalid-invocation") && error.contains("S390x") && error.contains("big-endian"), "{error}");
+    // Like GNU ld and LLD, s390x keeps its target byte order even when
+    // -EL requests an unavailable little-endian target.
+    for (option, image) in [("-Wl,-EB", "be"), ("-Wl,-EL", "le")] {
+        t.cc(&["data.c", "-Wl,-T,data.lds", option, "-o", image]);
+        assert_eq!(std::fs::read(t.path(image)).unwrap(), baseline, "{option} changed the image");
+        let header = t.readelf(&["-h"], image);
+        assert!(header.contains("big endian") && header.contains("IBM S/390"), "{header}");
+        t.expect(image, "112233445566778899aabbccddeeff\n");
+    }
 }
 
 /// A PC-relative reference to an absolute symbol cannot be carried out in a
