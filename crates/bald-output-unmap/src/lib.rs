@@ -234,7 +234,6 @@ pub unsafe fn digest_mapped_prefix(
         const GROUP: usize = 16;
         let chunk = bald_output_digest::DIGEST_CHUNK;
         assert!(count <= data.len() / chunk);
-        let discards = Throttled::default();
         let batches: Vec<Vec<_>> = data[..count * chunk]
             .par_chunks(GROUP * chunk)
             .enumerate()
@@ -244,82 +243,18 @@ pub unsafe fn digest_mapped_prefix(
                     .enumerate()
                     .map(|(index, bytes)| partial(batch * GROUP + index, bytes))
                     .collect();
-                // The caller proved this completed shared-file prefix; groups
-                // are page-aligned and do not overlap other groups.
-                discards.discard(bytes);
+                // SAFETY: the caller proved this completed shared-file prefix;
+                // groups are page-aligned and do not overlap other groups.
+                unsafe {
+                    libc::madvise(bytes.as_ptr() as *mut libc::c_void, bytes.len(), libc::MADV_DONTNEED);
+                }
                 partials
             })
             .collect();
-        discards.finish();
         batches.into_iter().flatten().collect()
     }
     #[cfg(not(target_os = "linux"))]
     bald_output_digest::digest_partials(data, 0, count)
-}
-
-/// Page discards from many digest tasks, at most [`Throttled::WORKERS`] at a
-/// time. Every discarded page of a shared file mapping takes the file's
-/// dirty-page lock: with all workers discarding at once, ClickHouse spent
-/// 80% of its discard time spinning on that lock. A task that finds both
-/// slots taken queues its range and keeps digesting; a slot holder drains
-/// the queue.
-#[cfg(target_os = "linux")]
-#[derive(Default)]
-struct Throttled<'a> {
-    pending: std::sync::Mutex<Vec<&'a [u8]>>,
-    active: std::sync::atomic::AtomicUsize,
-}
-
-#[cfg(target_os = "linux")]
-impl<'a> Throttled<'a> {
-    const WORKERS: usize = 2;
-
-    /// Queue `bytes` (page-aligned, inside a completed shared file mapping
-    /// that no writer still uses) for `MADV_DONTNEED`.
-    fn discard(&self, bytes: &'a [u8]) {
-        self.lock().push(bytes);
-        self.drain();
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<&'a [u8]>> {
-        self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    fn drain(&self) {
-        use std::sync::atomic::Ordering::SeqCst;
-        loop {
-            if self.active.try_update(SeqCst, SeqCst, |n| (n < Self::WORKERS).then_some(n + 1)).is_err() {
-                // A slot holder re-checks the queue after releasing its slot.
-                return;
-            }
-            loop {
-                let next = self.lock().pop();
-                let Some(bytes) = next else { break };
-                advise_dontneed(bytes);
-            }
-            self.active.fetch_sub(1, SeqCst);
-            if self.lock().is_empty() {
-                return;
-            }
-        }
-    }
-
-    /// Discard whatever is still queued once every task has joined.
-    fn finish(self) {
-        for bytes in self.pending.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
-            advise_dontneed(bytes);
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn advise_dontneed(bytes: &[u8]) {
-    // SAFETY: `Throttled::discard` callers pass page-aligned ranges of a
-    // completed shared file mapping. MADV_DONTNEED keeps the page-cache
-    // contents; it only drops this process's translations.
-    unsafe {
-        libc::madvise(bytes.as_ptr() as *mut libc::c_void, bytes.len(), libc::MADV_DONTNEED);
-    }
 }
 
 #[cfg(all(test, target_os = "linux"))]
