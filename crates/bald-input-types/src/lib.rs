@@ -799,45 +799,38 @@ impl<'link> ObjectFile<'link> {
     /// this is a plain slice index (and already aligned for 2-aligned members).
     /// A non-allocated section's CREL table is decoded and kept on first use.
     pub fn relas_for(&self, idx: usize) -> Result<&'link Relocations<'link>> {
-        let relas = self.relas.get(idx);
         match self.lazy_relas_for(idx) {
-            Some(lazy) if relas.is_empty() => {
+            Some(lazy) => {
                 lazy.decoded(self.storage).map_err(|e| context_error(e, format!("{}: section {idx}", self.name)))
             }
-            _ => Ok(relas),
+            None => Ok(self.relas.get(idx)),
         }
     }
 
     /// Relocations for one pass over section `idx`: a lazily decoded table
     /// uses this thread's scratch buffer instead of being retained.
     pub fn relas_scratch(&self, idx: usize) -> Result<ScratchRelocations<'link>> {
-        let relas = self.relas.get(idx);
         match self.lazy_relas_for(idx) {
-            Some(lazy) if relas.is_empty() => {
-                lazy.scratch().map_err(|e| context_error(e, format!("{}: section {idx}", self.name)))
-            }
-            _ => Ok(ScratchRelocations::Kept(relas)),
+            Some(lazy) => lazy.scratch().map_err(|e| context_error(e, format!("{}: section {idx}", self.name))),
+            None => Ok(ScratchRelocations::Kept(self.relas.get(idx))),
         }
     }
 
     /// Number of relocations targeting section `idx`, without decoding.
     pub fn relocation_count(&self, idx: usize) -> usize {
-        let relas = self.relas.get(idx);
         match self.lazy_relas_for(idx) {
-            Some(lazy) if relas.is_empty() => lazy.count(),
-            _ => relas.len(),
+            Some(lazy) => lazy.count(),
+            None => self.relas.get(idx).len(),
         }
     }
 
     #[inline]
     fn lazy_relas_for(&self, idx: usize) -> Option<&'link LazyRelocations<'link>> {
-        if self.lazy_relas.is_empty() {
+        if self.lazy_relas.is_empty() || !self.relas.get(idx).is_empty() {
             return None;
         }
-        self.lazy_relas
-            .binary_search_by_key(&idx, |table| table.target as usize)
-            .ok()
-            .map(|index| &self.lazy_relas[index])
+        let index = self.lazy_relas.binary_search_by_key(&idx, |table| table.target as usize).ok()?;
+        Some(&self.lazy_relas[index])
     }
 }
 

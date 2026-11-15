@@ -10,7 +10,7 @@
 //! they were, none of those that differ may be one an input with a part in
 //! such an ordered section defines.
 use bald_elf_replace::Changed;
-use bald_elf_replace_elf::Elf;
+use bald_elf_replace_elf::{Elf, Section};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::Shelf;
 use bald_elf_replace_old::stable;
@@ -38,11 +38,11 @@ fn by_place(name: &[u8], section: &bald_elf_replace_elf::Section) -> bool {
     section.size != 0 && (array || identifier && section.flags & SHF_ALLOC != 0)
 }
 
-/// The file extents of the image's sections ordered so.
-fn ordered(image: &Image<'_>) -> Vec<(u64, u64)> {
+/// Extents of the image's ordered sections, using `coordinate` for their starts.
+fn ordered(image: &Image<'_>, coordinate: impl Fn(&Section) -> u64) -> Vec<(u64, u64)> {
     let sections = image.elf.sections.iter().enumerate();
     let placed = sections.filter(|&(i, section)| by_place(image.elf.section_name(i).unwrap_or_default(), section));
-    placed.map(|(_, section)| (section.offset, section.size)).collect()
+    placed.map(|(_, section)| (coordinate(section), section.size)).collect()
 }
 
 /// Fail if a changed object asks otherwise than it did for a name that an
@@ -78,7 +78,7 @@ pub fn unchanged(
         let defined = 1 << 19 | 1 << 20 | GsymMeta::REPLACE_FULL_LINK;
         let placed = state.and_then(|state| state.objects.iter().find(|object| object.key == c.key));
         let was: Vec<Key> = match (placed, entries.get(&c.key)) {
-            (Some(object), _) => strong_requests(object, &key),
+            (Some(object), _) => crate::strong_requests(object).map(&key).collect(),
             (None, Some(entry)) => {
                 (entry.meta.iter()).filter(|m| m.flags & defined == 0).map(|m| (m.len, m.h, m.c)).collect()
             }
@@ -127,11 +127,7 @@ pub fn unchanged(
     // link made, as one no patch has placed is: what the edit asks of it
     // matters only if it has a part in an ordered section, which is where
     // the patch that placed it left it.
-    let sections = image.elf.sections.iter().enumerate();
-    let tables: Vec<(u64, u64)> = sections
-        .filter(|&(i, section)| by_place(image.elf.section_name(i).unwrap_or_default(), section))
-        .map(|(_, section)| (section.addr, section.size))
-        .collect();
+    let tables = ordered(image, |section| section.addr);
     let in_table = |&(at, size, _): &(u64, u64, bool)| {
         tables.iter().any(|&(start, length)| at < start + length && start < at + size.max(1))
     };
@@ -141,7 +137,7 @@ pub fn unchanged(
     if placed.flat_map(|object| &object.names).any(|name| differing.contains(&key(&name.name))) {
         return Err("the edit changes what it asks of an input a patch has placed".into());
     }
-    let ordered = ordered(image);
+    let ordered = ordered(image, |section| section.offset);
     if differing.is_empty() || ordered.is_empty() {
         return Ok(());
     }
@@ -303,12 +299,6 @@ fn asked_before(
     })
 }
 
-/// Extraction follows strong requests; a weak name becoming strong is new.
-fn strong_requests(object: &bald_elf_replace_state::Object, key: &dyn Fn(&[u8]) -> Key) -> Vec<Key> {
-    let weak: FxHashSet<&[u8]> = object.weak_undefined.iter().map(Vec::as_slice).collect();
-    object.undefined.iter().filter(|name| !weak.contains(name.as_slice())).map(|name| key(name)).collect()
-}
-
 /// The first occurrence controls whether an unchanged earlier object must
 /// already have loaded a member. A later repeated archive cannot prove it.
 pub fn eager_positions(inputs: impl Iterator<Item = (String, usize)>) -> FxHashMap<String, usize> {
@@ -321,7 +311,8 @@ pub fn eager_positions(inputs: impl Iterator<Item = (String, usize)>) -> FxHashM
 
 #[cfg(test)]
 mod tests {
-    use super::{eager_positions, strong_requests};
+    use super::eager_positions;
+    use crate::strong_requests;
     use bald_elf_replace_state::{Object, State};
 
     #[test]
@@ -334,9 +325,9 @@ mod tests {
         let state = State { objects: vec![object], ..State::default() };
         let mut state = State::decode(&state.encode()).unwrap();
         let key = |name: &[u8]| (name.len() as u32, u64::from(name[0]), 0);
-        assert_eq!(strong_requests(&state.objects[0], &key), [key(b"g")]);
+        assert_eq!(strong_requests(&state.objects[0]).map(key).collect::<Vec<_>>(), [key(b"g")]);
         state.objects[0].weak_undefined.clear();
-        assert_eq!(strong_requests(&state.objects[0], &key), [key(b"f"), key(b"g")]);
+        assert_eq!(strong_requests(&state.objects[0]).map(key).collect::<Vec<_>>(), [key(b"f"), key(b"g")]);
     }
 
     #[test]

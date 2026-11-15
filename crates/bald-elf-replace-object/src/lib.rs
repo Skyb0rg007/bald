@@ -6,7 +6,7 @@ pub mod aliases;
 pub mod folded;
 pub mod trim;
 
-use bald_elf_replace_elf::{Elf, Rela, Symbol, u32_at};
+use bald_elf_replace_elf::{Elf, Rela, Section, Symbol, u32_at};
 use bald_elf_types::{
     EM_AARCH64, EM_RISCV, EM_X86_64, ET_REL, SHF_ALLOC, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY,
     SHT_NOTE, SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
@@ -87,18 +87,9 @@ pub fn empty() -> &'static [u8] {
             (9, SHT_STRTAB, 88, 1, 0, 0, 0),
             (17, SHT_STRTAB, 89, names.len() as u64, 0, 0, 0),
         ];
-        for (name, kind, offset, size, link, info, entsize) in sections {
-            out.extend_from_slice(&name.to_le_bytes());
-            out.extend_from_slice(&kind.to_le_bytes());
-            out.extend_from_slice(&0u64.to_le_bytes());
-            out.extend_from_slice(&0u64.to_le_bytes());
-            out.extend_from_slice(&offset.to_le_bytes());
-            out.extend_from_slice(&size.to_le_bytes());
-            out.extend_from_slice(&link.to_le_bytes());
-            out.extend_from_slice(&info.to_le_bytes());
-            out.extend_from_slice(&1u64.to_le_bytes());
-            out.extend_from_slice(&entsize.to_le_bytes());
-        }
+        out.extend(sections.into_iter().flat_map(|(name, kind, offset, size, link, info, entsize)| {
+            Section { name, kind, offset, size, link, info, entsize, align: 1, ..Section::default() }.encode()
+        }));
         out
     });
     &EMPTY
@@ -248,10 +239,7 @@ impl<'a> Object<'a> {
         let section = self.elf.sections[index];
         let name = self.section_name(index);
         matches!(section.kind, SHT_INIT_ARRAY | SHT_FINI_ARRAY | SHT_PREINIT_ARRAY)
-            || name.starts_with(b".ctors")
-            || name.starts_with(b".dtors")
-            || name.starts_with(b".init")
-            || name.starts_with(b".fini")
+            || [&b".ctors"[..], b".dtors", b".init", b".fini"].iter().any(|prefix| name.starts_with(prefix))
             || (section.kind == SHT_NOTE && section.flags & SHF_ALLOC != 0)
     }
 
@@ -272,40 +260,25 @@ impl<'a> Object<'a> {
         }
         let mut expanded_groups = vec![false; self.groups.len()];
         let mut live = vec![false; self.elf.sections.len()];
-        let mut pending: Vec<usize> = Vec::new();
-        for root in roots {
-            if let Some(slot) = live.get_mut(root)
-                && !*slot
-            {
-                *slot = true;
-                pending.push(root);
-            }
-        }
+        let mut pending: Vec<usize> = roots
+            .into_iter()
+            .filter(|&root| live.get_mut(root).is_some_and(|slot| !std::mem::replace(slot, true)))
+            .collect();
         while let Some(section) = pending.pop() {
             let siblings =
                 self.group_of[section].filter(|&group| !std::mem::replace(&mut expanded_groups[group], true));
+            let relocations = self.relocations_of(section);
+            let targets = relocations.iter().filter_map(|rela| {
+                self.symbols.get(rela.sym as usize).filter(|s| s.in_section()).map(|s| s.shndx as usize)
+            });
             for target in dependents[section]
                 .iter()
                 .copied()
                 .chain(siblings.into_iter().flat_map(|group| self.groups[group].members.iter().copied()))
+                .chain(targets)
             {
-                if !skip(target) && !live[target] {
-                    live[target] = true;
-                    pending.push(target);
-                }
-            }
-            for rela in self.relocations_of(section) {
-                let Some(symbol) = self.symbols.get(rela.sym as usize) else {
-                    continue;
-                };
-                if !symbol.in_section() {
-                    continue;
-                }
-                let target = symbol.shndx as usize;
-                if skip(target) {
-                    continue;
-                }
-                if let Some(slot) = live.get_mut(target)
+                if !skip(target)
+                    && let Some(slot) = live.get_mut(target)
                     && !*slot
                 {
                     *slot = true;

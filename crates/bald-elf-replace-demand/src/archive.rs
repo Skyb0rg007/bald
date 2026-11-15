@@ -71,11 +71,8 @@ pub fn transitions<'s>(
             }
         }
         if let Some(old) = placed {
-            let weak: FxHashSet<&[u8]> = old.weak_undefined.iter().map(Vec::as_slice).collect();
             risky.extend(
-                old.undefined
-                    .iter()
-                    .filter(|name| !weak.contains(name.as_slice()))
+                crate::strong_requests(old)
                     .map(|n| bald_input_name::name_confirm(shelf.keys, n))
                     .filter(|hash| !unchanged.contains(hash)),
             );

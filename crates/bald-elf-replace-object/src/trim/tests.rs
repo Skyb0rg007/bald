@@ -1,8 +1,8 @@
 use super::trimmed;
-use crate::{Copies, Object};
+use crate::{Copies, Object, empty};
 use bald_elf_replace_elf::{Elf, Rela, Section, Symbol};
 use bald_elf_types::{
-    EM_RISCV, EM_X86_64, ET_REL, R_RISCV_64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_NONE, SHF_ALLOC, SHF_EXECINSTR,
+    EM_RISCV, EM_X86_64, R_RISCV_64, R_RISCV_ALIGN, R_RISCV_BRANCH, R_RISCV_NONE, SHF_ALLOC, SHF_EXECINSTR,
     SHT_PROGBITS, SHT_RELA, SHT_STRTAB, SHT_SYMTAB,
 };
 
@@ -31,12 +31,8 @@ fn object(
     pointers: &[Rela],
     symbols: &[Symbol],
 ) -> Vec<u8> {
-    let mut out = vec![0u8; 64];
-    out[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
-    out[16..18].copy_from_slice(&ET_REL.to_le_bytes());
+    let mut out = empty()[..64].to_vec();
     out[18..20].copy_from_slice(&machine.to_le_bytes());
-    out[52..54].copy_from_slice(&64u16.to_le_bytes());
-    out[58..60].copy_from_slice(&64u16.to_le_bytes());
     out[60..62].copy_from_slice(&8u16.to_le_bytes());
     out[62..64].copy_from_slice(&7u16.to_le_bytes());
     let records = |records: &[Rela]| records.iter().flat_map(|rela| rela.encode()).collect::<Vec<u8>>();
