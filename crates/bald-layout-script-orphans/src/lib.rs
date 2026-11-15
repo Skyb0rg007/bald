@@ -320,7 +320,7 @@ pub fn positions(
                         && statement_of(*entry).is_some_and(|s| !s.inputs && s.sh_type.is_none())
                 })
             }).flatten();
-            let found = empty_hold.or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, class != Class::Bss))
+            let found = empty_hold.or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, true))
                 .or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, false))?;
             Some(found)
         });

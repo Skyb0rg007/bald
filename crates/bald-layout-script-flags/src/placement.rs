@@ -1,5 +1,5 @@
 //! BFD flag matching for GNU orphan insertion anchors.
-use bald_elf_types::{SHT_NOTE, SHT_REL, SHT_RELA};
+use bald_elf_types::{SHT_NOBITS, SHT_NOTE, SHT_REL, SHT_RELA};
 const CONTENTS: u32 = 1 << 0;
 const ALLOC: u32 = 1 << 1;
 const LOAD: u32 = 1 << 2;
@@ -21,9 +21,12 @@ pub fn find<T: Copy>(
             if sh_type != SHT_NOTE && statement_type == Some(SHT_NOTE) {
                 return None;
             }
+            // An untyped statement that loads contents (an empty x86 GOT
+            // placeholder) is PROGBITS by then: no NOBITS orphan follows it.
             if typed
                 && (statement_type.is_some_and(|t| t != sh_type)
-                    || flags & (CONTENTS | LOAD | TLS) == 0 && (statement_flags ^ flags) & READONLY != 0)
+                    || flags & (CONTENTS | LOAD | TLS) == 0 && (statement_flags ^ flags) & READONLY != 0
+                    || sh_type == SHT_NOBITS && statement_type.is_none() && statement_flags & LOAD != 0)
             {
                 return None;
             }
