@@ -14,7 +14,8 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>], provider_only: boo
     if !lookup.unreadable.is_empty() {
         return Err("an archive symbol table is unreadable".into());
     }
-    let mut settled: FxHashSet<u64> = FxHashSet::default();
+    let names = lookup.globals.iter().map(Vec::len).sum(); // sized once: a million names grew it twenty times
+    let mut settled: FxHashSet<u64> = FxHashSet::with_capacity_and_hasher(names, Default::default());
     let mut wanted: Vec<u64> = Vec::new();
     for (k, table) in tables.tables.iter().enumerate() {
         if table.member.name.is_some() {
@@ -43,8 +44,7 @@ pub fn selected(tables: &Tables<'_>, changed: &[Changed<'_>], provider_only: boo
             }
         }
     }
-    // A hash two names share can only make a member look unneeded: the
-    // caller then links in full.
+    // A hash two names share can only make a member look unneeded: a full link.
     let provider = |hash| {
         if provider_only { lookup.provider(hash) } else { lookup.indexed_provider(hash) }
     };
