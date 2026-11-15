@@ -3047,7 +3047,11 @@ fn a_shared_library_is_re_placed_with_its_exports_interposable() {
     };
     assert_eq!(route(&relink(&t, "libuse.so")), "full");
     let mut program = driver(&t, "cc");
-    program.arg("-o").arg(t.path("program")).arg(&main).arg(t.path("libuse.so")).arg("-Wl,-rpath,$ORIGIN");
+    // In one process: the part of a link that goes on after it returns
+    // has its inputs open, and a library some process has open is linked
+    // in full, not patched (one run in three, with the suite's load).
+    program.arg("-o").arg(t.path("program")).arg(&main).arg(t.path("libuse.so"));
+    program.args(["-Wl,-rpath,$ORIGIN", "-Wl,--no-fork"]);
     output_ok(&mut program, "program");
     // Alone, and with a library loaded first that defines `api`.
     let runs = |t: &TestDir| {

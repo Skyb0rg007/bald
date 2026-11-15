@@ -79,6 +79,12 @@ impl Taken {
     }
 }
 
+/// Tells whether one of `ranges` (start, size) holds the whole of a range
+/// asked about: an object of thousands of sections asks for each of them.
+pub fn holding(ranges: impl Iterator<Item = (u64, u64)>) -> impl Fn(u64, u64) -> bool {
+    Taken { all: ranges.collect(), ..Taken::default() }.holds()
+}
+
 /// The places an object's sections had that nothing outside it knows:
 /// what it has now goes there again, where it fits, before a patch
 /// segment's unused room is taken for it.

@@ -290,6 +290,14 @@ pub fn from_cache(
     let noted = bald_elf_replace_zeroed::of(&loaded.generation).zip(owner);
     let noted = noted.and_then(|(zeroed, owner)| zeroed.get(&owner).cloned()).unwrap_or_default();
     old.ranges.extend(noted.iter().map(|&(_, at, size)| (at, size, false)));
+    // Each global is looked for in the ranges: sorted once, where they are
+    // apart, for an object of thousands of sections and as many names (a
+    // unity build's: 55 ms of a 400 ms patch went to looking through them
+    // all for each). Those a zero-filled symbol adds below follow these.
+    let placed = old.ranges.len();
+    let mut sorted: Vec<(u64, u64)> = old.ranges.iter().map(|&(start, size, _)| (start, size)).collect();
+    sorted.sort_unstable();
+    let apart = sorted.windows(2).all(|pair| pair[0].0.saturating_add(pair[0].1) <= pair[1].0);
     for (&input, &slot) in &blob.sym_slots {
         let symbol =
             image.addressed(Symbol::read(symtab, slot.index() * SYMBOL_SIZE).ok_or("a symbol slot is out of range")?);
@@ -328,8 +336,17 @@ pub fn from_cache(
         // at an address that is not; so is one others were folded into.
         let within = |&(start, size): &(u64, u64)| start <= symbol.value && symbol.value < start + size;
         let held = old.held.iter().copied().find(within);
-        let own =
-            (old.ranges.iter().map(|&(start, size, _)| (start, size))).chain(old.tls.iter().copied()).find(within);
+        let first = if apart {
+            sorted
+                .get(sorted.partition_point(|&(start, _)| start <= symbol.value).wrapping_sub(1))
+                .filter(|r| within(r))
+        } else {
+            None
+        };
+        let rest = &old.ranges[if apart { placed } else { 0 }..];
+        let own = first.copied().or_else(|| {
+            (rest.iter().map(|&(start, size, _)| (start, size))).chain(old.tls.iter().copied()).find(within)
+        });
         let shared = held.is_some() || folded(slot.index());
         let Some((start, size)) = own.or(held).or(shared.then_some((symbol.value, 0))) else {
             continue;

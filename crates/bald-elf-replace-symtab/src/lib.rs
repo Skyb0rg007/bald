@@ -189,7 +189,10 @@ pub fn rewrite(
     let kept = |symbols: &[Symbol], global: bool| -> Result<Vec<Symbol>, String> {
         let share = |share: &[Symbol]| share.iter().filter_map(|symbol| keep(symbol, global).transpose()).collect();
         let shares: Vec<Result<Vec<Symbol>, String>> = symbols.par_chunks(1 << 13).map(share).collect();
-        let mut kept = Vec::with_capacity(symbols.len());
+        // With room for the changed objects' own: a table of a million
+        // entries is not copied to add the first of them.
+        let spare: usize = objects.iter().map(|(object, _)| object.symbols.len()).sum();
+        let mut kept = Vec::with_capacity(symbols.len() + spare);
         for share in shares {
             kept.extend(share?);
         }

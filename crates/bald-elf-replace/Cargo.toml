@@ -27,6 +27,7 @@ bald-elf-replace-unwind = { path = "../bald-elf-replace-unwind" }
 bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
 bald-elf-replace-riscv = { path = "../bald-elf-replace-riscv" }
 bald-elf-replace-first = { path = "../bald-elf-replace-first" }
+bald-elf-replace-spans = { path = "../bald-elf-replace-spans" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 rayon.workspace = true
 rustc-hash.workspace = true
