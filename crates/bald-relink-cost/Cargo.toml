@@ -3,7 +3,7 @@ name = "bald-relink-cost"
 version = "1.0.0"
 edition.workspace = true
 include.workspace = true
-license-file.workspace = true
+license.workspace = true
 description.workspace = true
 
 [lints]

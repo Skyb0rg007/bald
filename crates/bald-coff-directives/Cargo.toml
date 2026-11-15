@@ -1,7 +1,7 @@
 [package]
 name = "bald-coff-directives"
 include.workspace = true
-license-file.workspace = true
+license.workspace = true
 description = "Tokenize linker options from COFF .drectve sections."
 version = "1.0.0"
 edition.workspace = true

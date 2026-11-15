@@ -1,6 +1,6 @@
 [package]
 name = "bald-pe-incr-namespace"
-license-file.workspace = true
+license.workspace = true
 description.workspace = true
 version = "1.0.0"
 edition.workspace = true

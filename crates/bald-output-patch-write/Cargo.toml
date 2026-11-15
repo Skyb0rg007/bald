@@ -1,5 +1,5 @@
 [package]
-license-file.workspace = true
+license.workspace = true
 name = "bald-output-patch-write"
 version = "1.0.0"
 edition.workspace = true

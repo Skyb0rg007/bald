@@ -1,5 +1,5 @@
 [package]
-license-file.workspace = true
+license.workspace = true
 name = "bald-pe-incr-state-codec"
 version = "1.0.0"
 edition.workspace = true

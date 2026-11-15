@@ -2,7 +2,7 @@
 name = "bald-driver-options"
 version = "1.0.0"
 include.workspace = true
-license-file.workspace = true
+license.workspace = true
 description.workspace = true
 edition.workspace = true
 

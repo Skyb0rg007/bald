@@ -1,5 +1,5 @@
 [package]
-license-file.workspace = true
+license.workspace = true
 name = "bald-pe-incr-weak-placement"
 description.workspace = true
 version = "1.0.0"

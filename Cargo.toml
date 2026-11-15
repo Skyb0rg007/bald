@@ -7,7 +7,7 @@ exclude = ["fuzz", "third-party/rayon", "third-party/rayon-core", "third-party/w
 # Package contents; crates with extra build inputs override this list.
 include = ["/src/**", "/LICENSE", "/build.rs"]
 repository = "https://github.com/kevinheavey/bald"
-license-file = "LICENSE"
+license = "MIT"
 # Internal packages inherit this; supported libraries override it.
 description = "External use not supported. This will break."
 edition = "2024"
