@@ -282,7 +282,7 @@ impl<'a> Evaluator<'a> {
         let env = self.env;
         if let Expr::Addr(name) | Expr::LoadAddr(name) | Expr::SizeOf(name) | Expr::AlignOf(name) = e
             && !env.section_exists(name)
-            && !(name == "NEXT_SECTION" && !env.lld() && matches!(e, Expr::AlignOf(_) | Expr::SizeOf(_)))
+            && !(name == "NEXT_SECTION" && matches!(e, Expr::AlignOf(_) | Expr::SizeOf(_)))
         {
             if matches!(e, Expr::SizeOf(_)) && env.lld() && name != "NEXT_SECTION" {
                 return Ok(self.number(0));

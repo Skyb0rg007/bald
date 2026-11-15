@@ -517,7 +517,8 @@ impl BaseEnv for LayoutEnv<'_> {
             .or_else(|| bald_script_decls::undeclared_region(name, self.sc.lld, &self.sc.lazy_warnings))
     }
     fn section_align(&self, name: &[u8]) -> Option<u64> {
-        if name == b"NEXT_SECTION" && !self.sc.lld {
+        // GNU ld's, which LLD 23 rejects: no reason to refuse its default scripts.
+        if name == b"NEXT_SECTION" {
             return self.empty.next_section.map(|index| self.outsecs[index].align);
         }
         let made = self.empty.made_align(name);
