@@ -1,17 +1,20 @@
 #![cfg(target_os = "linux")]
 //! i386 and 32-bit ARM relocation fields the relocation grid found wrong
 //! (Y30): each checked against what GNU ld 2.44 and LLD 23 do. The i386
-//! programs run natively against the host's 32-bit glibc.
-use bald_test_support_base::bald_executable;
+//! programs run natively or through the configured i386 runner against real 32-bit glibc.
 use bald_test_support_base::elf_core::TestDir;
 use bald_test_support_base::elf_tools::{available, clang_object, read_at_va, readelf_stdout, sym_addr};
+use bald_test_support_base::{bald_executable, i386};
+use bald_test_support_elf::elf_metadata::section_address;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const LIBC32: &str = "/usr/lib/i386-linux-gnu/libc.so.6";
-const LDSO32: &str = "/lib/ld-linux.so.2";
+fn libc32() -> PathBuf {
+    std::env::var_os("BALD_TEST_I386_LIBC")
+        .map_or_else(|| PathBuf::from("/usr/lib/i386-linux-gnu/libc.so.6"), PathBuf::from)
+}
 
-/// Bald as `ld` or, through a symlink, as `ld.lld`.
+/// Select GNU or LLD explicitly, independent of the default or inherited environment.
 fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], flags: &[&str]) -> Output {
     let program = if lld {
         let program = t.path("ld.lld");
@@ -24,6 +27,7 @@ fn link_as(t: &TestDir, lld: bool, image: &Path, inputs: &[&Path], flags: &[&str
     };
     Command::new(program)
         .env("BALD_CACHE", "off")
+        .arg(if lld { "--personality=lld" } else { "--personality=gnu" })
         .args(["--no-fork", "--threads=1"])
         .args(flags)
         .args(inputs)
@@ -49,7 +53,7 @@ fn records(image: &Path, what: &str) -> Vec<String> {
 fn i386_ready() -> bool {
     static OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *OK.get_or_init(|| {
-        let ok = Path::new(LIBC32).exists() && Path::new(LDSO32).exists() && {
+        let ok = libc32().exists() && i386::loader().exists() && {
             let t = TestDir::new();
             let src = t.path("probe.s");
             std::fs::write(&src, ".globl _start\n_start: mov $1, %eax\nxor %ebx, %ebx\nint $0x80\n").unwrap();
@@ -57,7 +61,7 @@ fn i386_ready() -> bool {
             let image = t.path("probe");
             Command::new("cc").args(["-m32", "-c", "-o"]).arg(&obj).arg(&src).output().is_ok_and(|o| o.status.success())
                 && link_as(&t, false, &image, &[&obj], &["-m", "elf_i386"]).status.success()
-                && Command::new(&image).output().is_ok_and(|o| o.status.success())
+                && i386::run(&image).is_ok_and(|o| o.status.success())
         };
         if !ok {
             eprintln!("skipping: 32-bit x86 toolchain and glibc required");
@@ -85,14 +89,16 @@ fn i386_library(t: &TestDir, name: &str, source: &str) -> PathBuf {
 /// exit status.
 fn i386_run(t: &TestDir, lld: bool, inputs: &[&Path], flags: &[&str]) -> i32 {
     let image = t.path(if lld { "prog.lld" } else { "prog.ld" });
+    let libc = libc32();
+    let loader = i386::loader();
     let mut all = inputs.to_vec();
-    all.push(Path::new(LIBC32));
-    let mut args = vec!["-m", "elf_i386", "-dynamic-linker", LDSO32, "-rpath"];
+    all.push(&libc);
+    let mut args = vec!["-m", "elf_i386", "-dynamic-linker", loader.to_str().unwrap(), "-rpath"];
     let dir = t.path("");
     args.push(dir.to_str().unwrap());
     args.extend_from_slice(flags);
     success(link_as(t, lld, &image, &all, &args));
-    let out = Command::new(&image).output().unwrap();
+    let out = i386::run(&image).unwrap();
     out.status.code().unwrap_or(-1)
 }
 
@@ -144,6 +150,7 @@ fn i386_pc16_out_of_range_is_refused() {
 /// A PIC image's word naming its own IFUNC with an addend is the `.iplt`
 /// stub's address plus it (R_386_RELATIVE), as with lld; R_386_IRELATIVE
 /// would have the loader call resolver+A (Y30-3, Y29-1's i386 form).
+/// A zero addend uses that stub with lld, and invokes the resolver with GNU ld.
 #[test]
 fn i386_ifunc_word_with_addend_is_relative_to_its_stub() {
     if !i386_ready() {
@@ -157,7 +164,7 @@ fn i386_ifunc_word_with_addend_is_relative_to_its_stub() {
          addl $_GLOBAL_OFFSET_TABLE_+(.-1b), %ebx\n\
          mov word@GOTOFF(%ebx), %eax\nsub $8, %eax\ncall *%eax\n\
          mov %eax, %ebx\nmov $1, %eax\nint $0x80\n\
-         .type f, @gnu_indirect_function\nf: call 2f\n2: pop %eax\n\
+         .type f, @gnu_indirect_function\nresolver:\nf: call 2f\n2: pop %eax\n\
          lea f_impl-2b(%eax), %eax\nret\n.balign 4\nf_impl: mov $42, %eax\nret\n\
          .data\n.globl word\nword: .long f+8\n.long f\n\
          .section .note.GNU-stack,\"\",@progbits\n",
@@ -172,8 +179,20 @@ fn i386_ifunc_word_with_addend_is_relative_to_its_stub() {
                 .find(|line| line.starts_with(&format!("{address:08x}")))
                 .unwrap_or_default()
         };
+        let stub = section_address(&image, ".iplt");
+        let resolver = sym_addr(&image, "resolver");
+        let value = |address| u32::from_le_bytes(read_at_va(&image, address, 4).try_into().unwrap()) as u64;
         assert!(at(word).contains("R_386_RELATIVE"), "{}", at(word));
-        assert!(at(word + 4).contains("R_386_IRELATIVE"), "{}", at(word + 4));
+        assert_eq!(value(word), stub + 8, "lld={lld}: IFUNC stub plus addend");
+        let kind = if lld { "R_386_RELATIVE" } else { "R_386_IRELATIVE" };
+        assert!(at(word + 4).contains(kind), "{}", at(word + 4));
+        assert_eq!(value(word + 4), if lld { stub } else { resolver }, "lld={lld}: zero-addend IFUNC word");
+        // The stub jumps through a distinct GOT slot, whose IRELATIVE invokes f's resolver.
+        assert_eq!(read_at_va(&image, stub, 2), [0xff, 0xa3]);
+        let displacement = i32::from_le_bytes(read_at_va(&image, stub + 2, 4).try_into().unwrap()) as i64;
+        let slot = sym_addr(&image, "_GLOBAL_OFFSET_TABLE_").checked_add_signed(displacement).unwrap();
+        assert!(at(slot).contains("R_386_IRELATIVE"), "{}", at(slot));
+        assert_eq!(value(slot), resolver, "lld={lld}: stub's IFUNC resolver addend");
     }
 }
 
@@ -299,7 +318,8 @@ fn i386_ldo32_against_imported_thread_local_is_refused() {
     );
     let image = t.path("image");
     for lld in [false, true] {
-        let flags = ["-m", "elf_i386", "-dynamic-linker", LDSO32];
+        let loader = i386::loader();
+        let flags = ["-m", "elf_i386", "-dynamic-linker", loader.to_str().unwrap()];
         let out = link_as(&t, lld, &image, &[&object, &library], &flags);
         refused(out, "unresolvable R_386_TLS_LDO_32");
     }

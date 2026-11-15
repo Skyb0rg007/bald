@@ -1,8 +1,8 @@
 #![cfg(target_os = "linux")]
 
-use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout, sym_addr};
+use bald_test_support_base::{bald_executable, i386};
 use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
 use std::process::Command;
 
@@ -54,8 +54,13 @@ fn defsym_size_relocations_use_the_alias_size_and_preserve_addends() {
                     );
                     // Some x86-64 kernels lack IA32 execution support. Still
                     // check the linked SIZE32 fields and folding on those hosts.
-                    match Command::new(&image).output() {
-                        Err(error) if bits == 32 && error.raw_os_error() == Some(8) => {
+                    let executed = if bits == 32 { i386::run(&image) } else { Command::new(&image).output() };
+                    match executed {
+                        Err(error)
+                            if bits == 32
+                                && error.raw_os_error() == Some(8)
+                                && std::env::var_os("BALD_TEST_I386_RUNNER").is_none() =>
+                        {
                             eprintln!("skipping: native i386 execution unavailable; checking output fields");
                         }
                         result => {

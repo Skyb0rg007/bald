@@ -2,6 +2,7 @@
 //! through a retpoline instead of an indirect `jmp`.
 
 use super::*;
+use bald_test_support_base::i386;
 use bald_test_support_lld::{Flavor, reference_lld, reference_lld_path};
 
 const CALLS: &str = ".text\n.globl call_all\n.type call_all, @function\ncall_all:\n \
@@ -254,5 +255,10 @@ fn i386_iplt_stubs_run_through_the_retpoline_thunk() {
 
 /// The exit code of `exe`, or `None` when the host cannot execute it.
 fn run_status(exe: &Path) -> Option<i32> {
-    Command::new(exe).output().ok()?.status.code()
+    match i386::run(exe) {
+        Err(error) if error.raw_os_error() == Some(8) && std::env::var_os("BALD_TEST_I386_RUNNER").is_none() => None,
+        result => {
+            Some(result.expect("run i386 retpoline image").status.code().expect("i386 image terminated by signal"))
+        }
+    }
 }

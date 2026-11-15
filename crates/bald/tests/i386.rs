@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use bald_test_support_base::elf_tools::{read_at_va, readelf, readelf_stdout, sym_addr};
+use bald_test_support_base::i386;
 use bald_test_support_dynamic::preemption::{Reference, Target, check_preemptible_references};
 
 /// Can this host build and run 32-bit x86 programs? Both halves matter: a
@@ -38,7 +39,7 @@ fn tools() -> bool {
                 .output()
                 .map(|o| o.status.success())
                 .unwrap_or(false)
-            && Command::new(dir.path().join("probe")).output().map(|o| o.status.success()).unwrap_or(false)
+            && i386::run(&dir.path().join("probe")).map(|o| o.status.success()).unwrap_or(false)
     })
 }
 
@@ -95,7 +96,7 @@ impl T {
 }
 
 fn run(exe: &Path) -> std::process::Output {
-    Command::new(exe).output().expect("run the linked program")
+    i386::run(exe).expect("run the linked program")
 }
 
 /// readelf's view of `path`, which must come with no complaint.
@@ -158,15 +159,8 @@ fn try_link_glibc32(
     let (crt1, begin, end) =
         if pie { ("Scrt1.o", "crtbeginS.o", "crtendS.o") } else { ("crt1.o", "crtbegin.o", "crtend.o") };
     Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args([
-            "--no-fork",
-            "-m",
-            "elf_i386",
-            "--eh-frame-hdr",
-            "--hash-style=gnu",
-            "-dynamic-linker",
-            "/lib/ld-linux.so.2",
-        ])
+        .args(["--no-fork", "-m", "elf_i386", "--eh-frame-hdr", "--hash-style=gnu", "-dynamic-linker"])
+        .arg(i386::loader())
         .args(if pie { &["-pie"][..] } else { &[] })
         .args(options)
         .arg("-o")
@@ -392,15 +386,17 @@ fn i386_script_symbols_wrap_to_32_bits() {
     assert_eq!(run(&exe).status.code(), Some(42));
 }
 
-/// The 32-bit toolchain's own runtime, if this host has one: `/lib32` plus
-/// the gcc 32-bit start files. A dynamic i386 test needs all of it.
+/// The 32-bit runtime: BALD_TEST_I386_GCC and BALD_TEST_I386_LIB name
+/// directories containing GCC startup files and glibc, respectively. The
+/// existing native paths remain the defaults; dynamic tests need both.
 fn glibc32() -> Option<(String, String)> {
-    let gcc32 = "/usr/lib/gcc/x86_64-linux-gnu/13/32";
-    let lib32 = "/usr/lib32";
-    (Path::new(gcc32).join("crtbeginS.o").exists()
-        && Path::new(lib32).join("Scrt1.o").exists()
-        && Path::new("/lib/ld-linux.so.2").exists())
-    .then(|| (gcc32.to_string(), lib32.to_string()))
+    let gcc32 =
+        std::env::var("BALD_TEST_I386_GCC").unwrap_or_else(|_| "/usr/lib/gcc/x86_64-linux-gnu/13/32".to_string());
+    let lib32 = std::env::var("BALD_TEST_I386_LIB").unwrap_or_else(|_| "/usr/lib32".to_string());
+    (Path::new(&gcc32).join("crtbeginS.o").exists()
+        && Path::new(&lib32).join("Scrt1.o").exists()
+        && i386::loader().exists())
+    .then_some((gcc32, lib32))
 }
 
 /// A dynamic 32-bit executable against the real glibc: PLT, GOT, `.rel.dyn`,
@@ -1082,12 +1078,18 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
     );
     let lib = t.path("libsz32.so");
     let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-m", "elf_i386", "-shared", "-soname", "libsz32.so", "-o"])
+        .args(["--no-fork", "--personality=gnu", "-m", "elf_i386", "-shared", "-soname", "libsz32.so", "-o"])
         .arg(&lib)
         .arg(&libobj)
         .output()
         .expect("run bald");
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let library_records = readelf_clean(&["-r", "-W"], &lib);
+    assert_eq!(library_records.matches("R_386_SIZE32").count(), 1, "{library_records}");
+    assert!(
+        library_records.lines().any(|line| line.contains("R_386_SIZE32") && line.ends_with("libobj")),
+        "{library_records}"
+    );
     let main = write(
         "main.s",
         ".data\n.globl exe_obj\n.type exe_obj,@object\n.size exe_obj, 40\nexe_obj: .zero 40\n\
@@ -1114,11 +1116,32 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
     let rpath = t.dir.path().to_str().unwrap();
     let expected = "40 39 24 26 33 1 1 1\n";
     let exe = t.path("check");
-    link_glibc32(&glibc, &exe, false, &["-rpath", rpath], &[&checkobj, &main, &lib]);
+    link_glibc32(&glibc, &exe, false, &["--personality=gnu", "-rpath", rpath], &[&checkobj, &main, &lib]);
     let ran = run(&exe);
     assert_eq!(String::from_utf8_lossy(&ran.stdout), expected, "bald");
-    let records = readelf_clean(&["-r", "-W"], &exe);
-    assert!(records.contains("R_386_SIZE32"), "{records}");
+    // A copy gives dsovar an executable-owned definition of size 24. GNU
+    // resolves its SIZE32 fields now; the library's preemptible libobj field
+    // above stays dynamic and must read the executable's larger size at run time.
+    let check_copy = |image: &Path| {
+        let records = readelf_clean(&["-r", "-W"], image);
+        assert!(!records.contains("R_386_SIZE32"), "{records}");
+        assert_eq!(
+            records.lines().filter(|line| line.contains("R_386_COPY") && line.ends_with("dsovar")).count(),
+            1,
+            "{records}"
+        );
+        let symbols = readelf_clean(&["--dyn-syms", "-W"], image);
+        let copied_size = symbols
+            .lines()
+            .find(|line| line.split_whitespace().last() == Some("dsovar"))
+            .and_then(|line| line.split_whitespace().nth(2)?.parse::<u64>().ok());
+        assert_eq!(copied_size, Some(24), "{symbols}");
+        assert_eq!(
+            read_at_va(image, sym_addr(image, "sizes32"), 16),
+            [40u32, 39, 24, 26].map(u32::to_le_bytes).concat()
+        );
+    };
+    check_copy(&exe);
     let ld_exe = t.path("check-ld");
     let cc = Command::new("cc")
         .args(["-m32", "-no-pie", "-o"])
@@ -1131,11 +1154,12 @@ fn i386_size32_and_got32_without_a_base_register_run_like_ld() {
         .expect("cc");
     assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
     assert_eq!(String::from_utf8_lossy(&run(&ld_exe).stdout), expected, "ld");
+    check_copy(&ld_exe);
 
     // No absolute slot address in a PIC image.
     for kind in ["-pie", "-shared"] {
         let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-m", "elf_i386", kind, "-o"])
+            .args(["--no-fork", "--personality=gnu", "-m", "elf_i386", kind, "-o"])
             .arg(t.path("pic"))
             .arg(&main)
             .arg(&lib)
@@ -1387,8 +1411,8 @@ fn i386_calls_to_preemptible_exports_go_through_the_plt() {
 /// and a `@gotntpoff` one not (initial-exec, R_386_TLS_TPOFF32 and
 /// R_386_TLS_TPOFF in a library). An executable relaxes `@indntpoff`, an
 /// absolute slot address, to local-exec, and the base-register GD form with
-/// its `nop` as GNU ld does; a library refuses both absolute forms, as lld
-/// does.
+/// its `nop` as GNU ld does. Bald's LLD personality rejects both absolute
+/// forms by default; GNU permits the initial-exec form with text relocations.
 #[test]
 #[cfg(unix)]
 fn i386_tls_offsets_take_the_sign_the_code_expects() {
@@ -1439,13 +1463,53 @@ fn i386_tls_offsets_take_the_sign_the_code_expects() {
         let obj = src.with_extension("o");
         object32(&src, &obj, &[]);
         let out = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-m", "elf_i386", "-shared", "-o"])
+            .args(["--no-fork", "--personality=lld", "-m", "elf_i386", "-shared", "-o"])
             .arg(t.path("refused.so"))
             .arg(&obj)
             .output()
             .expect("run bald");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && stderr.contains(message), "{name}: {stderr}");
+    }
+    // GNU permits this absolute initial-exec slot address with a text
+    // relocation, while -z text must still reject the same input.
+    let src = t.path("gnu-ie.s");
+    std::fs::write(&src, TLS_INDNTPOFF.replace("main", "getie")).expect("write");
+    let obj = src.with_extension("o");
+    object32(&src, &obj, &[]);
+    let lib = t.path("libgnu-ie.so");
+    for options in [&[][..], &["-z", "notext"], &["-z", "text"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .args(["--no-fork", "--personality=gnu", "-m", "elf_i386", "-shared", "-o"])
+            .arg(&lib)
+            .args(options)
+            .arg(&obj)
+            .output()
+            .expect("run bald");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if options == ["-z", "text"] {
+            assert!(
+                !out.status.success() && stderr.contains("R_386_TLS_IE") && stderr.contains("read-only section"),
+                "{stderr}"
+            );
+            continue;
+        }
+        assert!(out.status.success(), "{stderr}");
+        let dynamic = readelf_clean(&["-d", "-W"], &lib);
+        assert!(dynamic.contains("(TEXTREL)") && dynamic.contains("STATIC_TLS"), "{dynamic}");
+        let records = readelf_clean(&["-r", "-W"], &lib);
+        assert_eq!(records.matches("R_386_RELATIVE").count(), 1, "{records}");
+        assert_eq!(records.matches("R_386_TLS_TPOFF ").count(), 1, "{records}");
+        assert!(records.lines().any(|line| line.contains("R_386_TLS_TPOFF") && line.ends_with("tz")), "{records}");
+        for interpose in [false, true] {
+            let definition = if interpose { "__thread int tz = 47;" } else { "" };
+            let expected = if interpose { 16 } else { 0 };
+            let main =
+                format!("{definition} int getie(void); int main(void) {{ return getie() == {expected} ? 0 : 1; }}\n");
+            let exe = driver_with_bald(&t, "gcc", "gnu-ie-main.c", &main, &["-Wl,--personality=gnu"], &[&lib])
+                .expect("cc -m32");
+            assert_eq!(run(&exe).status.code(), Some(0), "{options:?}, interpose={interpose}");
+        }
     }
 }
 
@@ -2073,7 +2137,8 @@ fn asm_link(t: &T, args: &[&str], sources: &[(&str, &str)], out: &Path) -> Outpu
         })
         .collect();
     Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-m", "elf_i386", "-dynamic-linker", "/lib/ld-linux.so.2"])
+        .args(["--no-fork", "-m", "elf_i386", "-dynamic-linker"])
+        .arg(i386::loader())
         .args(args)
         .args(&objects)
         .arg("-o")
@@ -2089,7 +2154,12 @@ fn asm_link_ok(t: &T, args: &[&str], sources: &[(&str, &str)], out: &Path) {
 
 /// Run `exe` with the test directory on the library path; its exit code.
 fn run_in(t: &T, exe: &Path) -> Option<i32> {
-    Command::new(exe).env("LD_LIBRARY_PATH", t.dir.path()).output().expect("run the linked program").status.code()
+    i386::output(exe, |command| {
+        command.env("LD_LIBRARY_PATH", t.dir.path());
+    })
+    .expect("run the linked program")
+    .status
+    .code()
 }
 
 /// An i386 PIC image's `.iplt` stub jumps through %ebx, which a caller in
@@ -2099,7 +2169,7 @@ fn run_in(t: &T, exe: &Path) -> Option<i32> {
 /// resolver itself. bald exported the stub as STT_FUNC, and callers crashed.
 #[test]
 fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
-    if !tools() || !Path::new("/lib/ld-linux.so.2").exists() {
+    if !tools() || !i386::loader().exists() {
         eprintln!("skipping: no 32-bit toolchain, ia32 emulation or loader on this host");
         return;
     }
@@ -2128,7 +2198,8 @@ fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
         assert!(dynsym.lines().any(|l| l.contains("IFUNC") && l.ends_with(" gifn")), "{name}: {dynsym}");
         let exe = t.path("main");
         let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-            .args(["--no-fork", "-m", "elf_i386", "-dynamic-linker", "/lib/ld-linux.so.2"])
+            .args(["--no-fork", "-m", "elf_i386", "-dynamic-linker"])
+            .arg(i386::loader())
             .arg(t.path("main.o"))
             .arg(&lib)
             .arg("-o")
@@ -2163,7 +2234,8 @@ fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
     std::fs::write(&src, pie_main).expect("write source");
     object32(&src, &t.path("pie.o"), &[]);
     let linked = Command::new(env!("CARGO_BIN_EXE_bald"))
-        .args(["--no-fork", "-m", "elf_i386", "-pie", "-dynamic-linker", "/lib/ld-linux.so.2"])
+        .args(["--no-fork", "-m", "elf_i386", "-pie", "-dynamic-linker"])
+        .arg(i386::loader())
         .arg(t.path("pie.o"))
         .arg(&callit)
         .arg("-o")
@@ -2184,7 +2256,7 @@ fn i386_pic_ifuncs_are_exported_at_their_resolvers() {
 /// unresolved value for the call's GOT slot).
 #[test]
 fn i386_executables_relax_imported_general_dynamic_tls_to_initial_exec() {
-    if !tools() || !Path::new("/lib/ld-linux.so.2").exists() {
+    if !tools() || !i386::loader().exists() {
         eprintln!("skipping: no 32-bit toolchain, ia32 emulation or loader on this host");
         return;
     }
@@ -2249,7 +2321,7 @@ fn i386_executables_relax_imported_general_dynamic_tls_to_initial_exec() {
 /// outright.
 #[test]
 fn i386_shared_library_pc32_to_a_preemptible_symbol_is_a_dynamic_record() {
-    if !tools() || !Path::new("/lib/ld-linux.so.2").exists() {
+    if !tools() || !i386::loader().exists() {
         eprintln!("skipping: no 32-bit toolchain, ia32 emulation or loader on this host");
         return;
     }
