@@ -539,18 +539,18 @@ impl Shelf<'_, '_, '_> {
             let wants = |hash: u64, strong: bool| strong && mine.contains(&hash);
             let loose =
                 tables.tables.iter().zip(globals).filter(|(t, _)| t.member.name.is_none() && ahead(&t.member.path));
-            let asked = loose
-                .flat_map(|(_, globals)| globals)
-                .any(|global| wants(global.hash, !global.defined && !global.weak))
-                || changed.iter().filter(|c| !c.key.ends_with(')') && ahead(&c.key)).any(|c| {
-                    let strong = |symbol: &Symbol| {
-                        symbol.shndx == u32::from(SHN_UNDEF) && symbol.binding() == bald_elf_types::STB_GLOBAL
-                    };
-                    (c.object.symbols.iter().enumerate())
-                        .any(|(i, symbol)| wants(name_hash(c.object.symbol_name(i)), strong(symbol)))
-                });
+            let asked = || {
+                loose.flat_map(|(_, globals)| globals).any(|global| wants(global.hash, !global.defined && !global.weak))
+                    || changed.iter().filter(|c| !c.key.ends_with(')') && ahead(&c.key)).any(|c| {
+                        let strong = |symbol: &Symbol| {
+                            symbol.shndx == u32::from(SHN_UNDEF) && symbol.binding() == bald_elf_types::STB_GLOBAL
+                        };
+                        (c.object.symbols.iter().enumerate())
+                            .any(|(i, symbol)| wants(name_hash(c.object.symbol_name(i)), strong(symbol)))
+                    })
+            };
             let first = copies.iter().all(|&j| place < at(&tables.tables[j].member.path));
-            !self.context.lld() && !copies.is_empty() && !(asked && first)
+            !copies.is_empty() && !(first && asked())
         };
         for (k, (table, risked)) in tables.tables.iter().zip(risked).enumerate() {
             let goes = table.member.recorded.as_deref().is_some_and(|key| defined.contains(&stable(key)));
@@ -561,7 +561,7 @@ impl Shelf<'_, '_, '_> {
             if selected.is_none() {
                 selected = Some(selection::selected(tables, changed, provider_only)?);
             }
-            if selected.as_ref().is_some_and(|s| !s.contains(&k)) || disputed(k) {
+            if selected.as_ref().is_some_and(|s| !s.contains(&k)) || !self.context.lld() && disputed(k) {
                 let name = name.map_or("a name that goes".into(), String::from_utf8_lossy);
                 return Err(format!("{name} no longer demands its selected archive member"));
             }
