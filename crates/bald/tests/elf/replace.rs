@@ -3147,8 +3147,16 @@ fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
     let pic = [FLAGS, &["-fPIC"]].concat();
     let main = t.obj(
         "main.c",
-        "#include <stdio.h>\nint first(int); int second(int);\n\
-         int main(void) { printf(\"%d %d\\n\", first(1), second(2)); return 0; }\n",
+        "#include <stdio.h>\n#include <dlfcn.h>\n\
+         int main(void) {\n\
+           void *library = dlopen(\"libuse.so\", RTLD_NOW);\n\
+           if (!library) return 1;\n\
+           int (*first)(int) = dlsym(library, \"first\");\n\
+           int (*second)(int) = dlsym(library, \"second\");\n\
+           if (!first || !second) return 2;\n\
+           int a = first(1), b = second(2);\n\
+           if (dlclose(library)) return 3;\n\
+           printf(\"%d %d\\n\", a, b); return 0;\n}\n",
         FLAGS,
     );
     // An export of the library's own: what reads it loads its address
@@ -3170,7 +3178,10 @@ fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
     };
     assert_eq!(route(&relink(&t)), "full");
     let mut program = driver(&t, "cc");
-    program.arg("-o").arg(t.path("program")).arg(&main).arg(t.path("libuse.so"));
+    // Release the library with dlclose before the child exits. A completed
+    // process can leave its final mapped-file release pending beyond wait,
+    // which correctly refuses the next patch's exclusive output lease.
+    program.arg("-o").arg(t.path("program")).arg(&main).arg("-ldl");
     program.args(["-Wl,-rpath,$ORIGIN", "-Wl,--no-fork"]);
     output_ok(&mut program, "program");
     assert_eq!(stdout(&t.path("program"), &[]), "11 22\n");
