@@ -802,6 +802,7 @@ fn lay_out(
     let arrays: Vec<(u64, usize)> =
         kinds.iter().flat_map(|&kind| slots(image, object, old, kind, (&|i| live[i], several))).collect();
     let mut address = vec![None; sections];
+    let owns = bald_elf_replace_spans::holding(old.ranges.iter().map(|&(at, size, _)| (at, size)));
     let mut verify = Vec::new();
     let mut moved = vec![false; sections];
     let mut left: FxHashSet<(usize, u64)> = FxHashSet::default();
@@ -905,9 +906,7 @@ fn lay_out(
                     && (section.flags & SHF_WRITE == 0 || segment.flags & bald_elf_types::PF_W != 0)
                     && (!executable || segment.flags & bald_elf_types::PF_X != 0)
             });
-            let owned = old.ranges.iter().any(|&(at, size, _)| {
-                at <= base && base.checked_add(section.size).is_some_and(|end| end <= at.saturating_add(size))
-            });
+            let owned = base.checked_add(section.size).is_some() && owns(base, section.size);
             let fits = bald_elf_replace_object::identity::protection(object, i, base, &image.elf)
                 && consistent
                 && owned

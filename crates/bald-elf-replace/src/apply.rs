@@ -253,12 +253,15 @@ pub fn record(
     // A moved function's old slot holds its thunk: the object still owns it.
     // A name at an address folding made other sections' too owns nothing
     // there.
+    // (An object of thousands of sections has as many names: the ranges
+    // are not looked through for each.)
+    let mut taken = bald_elf_replace_spans::Taken::default();
+    ranges.iter().for_each(|&(start, size, _)| taken.push((start, size.max(1))));
     for pinned in plan.defined[k].values().filter(|pinned| !pinned.shared) {
-        let inside =
-            |&(start, size, _): &(u64, u64, bool)| start <= pinned.address && pinned.address < start + size.max(1);
         let thread_local = (tls.iter()).any(|&(at, size)| at <= pinned.address && pinned.address < at + size.max(1));
-        if !ranges.iter().any(inside) && !thread_local {
+        if !taken.meets(pinned.address, 1) && !thread_local {
             ranges.push((pinned.address, pinned.room, pinned.function));
+            taken.push((pinned.address, pinned.room.max(1)));
         }
     }
     // So are the stubs and slots the patch made for it.

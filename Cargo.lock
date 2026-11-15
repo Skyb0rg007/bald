@@ -2820,6 +2820,7 @@ dependencies = [
  "bald-elf-replace-resolve",
  "bald-elf-replace-riscv",
  "bald-elf-replace-room",
+ "bald-elf-replace-spans",
  "bald-elf-replace-state",
  "bald-elf-replace-symtab",
  "bald-elf-replace-tls",
