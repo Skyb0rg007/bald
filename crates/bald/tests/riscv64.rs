@@ -15,7 +15,7 @@ use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use bald_test_support_base::cross::{Cross, gnu_and_qemu, link_glibc, run_glibc};
+use bald_test_support_base::cross::{Cross, gnu_and_qemu, link_glibc, run_glibc, sysroot_path};
 use bald_test_support_base::elf_core::output_ok;
 use bald_test_support_base::elf_tools::{read_at_va, readelf, readelf_stdout, sym_addr};
 use bald_test_support_base::fs::make_file_link;
@@ -1752,6 +1752,7 @@ int main(void) {
     let object = t.path("tlsdesc.o");
     let compiled = Command::new("clang")
         .args(["--target=riscv64-linux-gnu", "-march=rv64gc", "-O1", "-fPIC", "-mtls-dialect=desc", "-c"])
+        .arg(format!("--sysroot={}", sysroot_path("/usr/riscv64-linux-gnu").display()))
         .arg(&source)
         .arg("-o")
         .arg(&object)
