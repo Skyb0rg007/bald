@@ -2,7 +2,7 @@ pub mod donors;
 use anyhow::{Context, Result};
 use bald_args_common::{Input, InputKind};
 use bald_input as input;
-use bald_input_load::{InputContext, mmap_input};
+use bald_input_load::InputContext;
 use bald_input_types::{ExpandedInputs, RawInput};
 use bald_resolve_defsym::JustSymbol;
 use bald_resolve_types as resolve;
@@ -15,25 +15,6 @@ pub fn static_output(args: &bald_args_elf::LinkArgs<'_, '_>) -> bool {
         && !args.common.shared
         && !args.elf.layout.dynamic_linker_given
         && !args.elf.layout.dynamic_linker.is_empty()
-}
-
-pub fn load_just_symbols(input_context: &InputContext<'_>, paths: &[String]) -> Result<Vec<JustSymbol>> {
-    use std::path::Path;
-    let mut out = Vec::new();
-    for path in paths {
-        let p = Path::new(path);
-        let data = mmap_input(input_context, p).with_context(|| format!("--just-symbols {path}"))?;
-        // ELF32 and big-endian files are read as the 64-bit little-endian
-        // form every other input is turned into.
-        let data = if bald_input_elf32::needs_transcoding(data) {
-            bald_input_elf32::transcode(input_context.storage(), path, data)
-                .with_context(|| format!("--just-symbols {path}"))?
-        } else {
-            data
-        };
-        out.extend(parse_just_symbols(path, data, input_context.lld())?);
-    }
-    Ok(out)
 }
 
 /// Each global's name, address, type, size, visibility and source section class.

@@ -539,10 +539,6 @@ pub const fn iplt_notoc_shift(count: u64) -> u64 {
 pub const fn iplt_size(count: u64) -> u64 {
     48 * count + 48
 }
-/// The IFUNC count of an `.iplt` of `size` bytes.
-pub const fn iplt_count(size: u64) -> u64 {
-    size.saturating_sub(48) / 48
-}
 
 /// ELFv1's `.plt` has the same landmarks at other sizes: a 16-byte tail
 /// (`ld r12, 0(r11); ld r2, 8(r11); mtctr r12; bctr`, r11 pointing at the
@@ -578,10 +574,6 @@ pub const fn v1_got_plt_size(count: u64) -> u64 {
 /// module, so no address stub is needed.
 pub const fn v1_iplt_size(count: u64) -> u64 {
     16 * count + 16
-}
-/// The IFUNC count of an ELFv1 `.iplt` of `size` bytes.
-pub const fn v1_iplt_count(size: u64) -> u64 {
-    size.saturating_sub(16) / 16
 }
 
 /// `DT_PPC64_GLINK`: glibc reads its lazy stubs from 32 bytes past it.

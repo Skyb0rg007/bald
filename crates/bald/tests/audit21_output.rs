@@ -68,12 +68,6 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
 }
 
-/// The padding between `first` (`len` bytes) and `second` (at 32).
-fn gap(text: &[u8], len: usize) -> &[u8] {
-    assert!(text.len() > 32, "unexpected .text: {}", hex(text));
-    &text[len..32]
-}
-
 /// Severity: wrong-output. Input: compiler-generated (`clang
 /// --target=powerpc64le-linux-gnu` and `--target=armv7a-linux-gnueabihf`,
 /// `-O2 -ffunction-sections`, a 32-byte aligned function after another).

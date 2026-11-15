@@ -40,11 +40,3 @@ pub struct Note<'link> {
     /// Stable bytes can defer their digest until persistence.
     pub content_hash: bald_input_copy_hash::Digest<'link>,
 }
-
-/// Order reads by path, then contents. The same file is often recorded more
-/// than once; its identical slices compare equal without scanning the bytes.
-pub fn path_then_data(a: &Note<'_>, b: &Note<'_>) -> std::cmp::Ordering {
-    a.path
-        .cmp(&b.path)
-        .then_with(|| if std::ptr::eq(a.data, b.data) { std::cmp::Ordering::Equal } else { a.data.cmp(b.data) })
-}

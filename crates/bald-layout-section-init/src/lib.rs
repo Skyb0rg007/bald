@@ -83,56 +83,6 @@ pub fn append_tail(
     outputs[id].size = start + size;
 }
 
-/// LLD gives inputless bodies the previous output's storage policy.
-#[cold]
-pub fn lld_inputless_header(
-    outputs: &mut [OutputSection],
-    id: bald_layout_merge_types::OutputSectionId,
-    script: &bald_script_sections::Sections,
-) {
-    use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_NOBITS, SHT_PROGBITS};
-    let Some(command) = outputs[id].script_index() else {
-        return;
-    };
-    let Some(bald_script_sections::Command::Output(description)) = script.commands().get(command) else {
-        return;
-    };
-    if description.class_reference
-        && let Some(header) = classes::header(script, description.name.as_bytes())
-    {
-        let output = &mut outputs[id];
-        output.flags = header.flags & if description.readonly { !SHF_WRITE } else { u64::MAX };
-        if description.nonalloc {
-            output.flags &= !SHF_ALLOC;
-        }
-        output.align = output.align.max(header.align);
-        output.entsize = header.align;
-        output.sh_type = description.sh_type.unwrap_or(header.sh_type);
-        if description.noload {
-            output.sh_type = SHT_NOBITS;
-        }
-        return;
-    }
-    let mask = SHF_ALLOC | SHF_WRITE | if description.class_reference { SHF_EXECINSTR } else { 0 };
-    let flags = outputs
-        .iter()
-        .filter(|section| {
-            section.script_index().is_some_and(|index| index < command) && (section.inputs.any() || section.size != 0)
-        })
-        .max_by_key(|section| section.script_index())
-        .map_or(SHF_ALLOC, |section| section.flags & mask);
-    let output = &mut outputs[id];
-    output.flags = flags & if description.readonly { !SHF_WRITE } else { u64::MAX };
-    if description.nonalloc {
-        output.flags &= !SHF_ALLOC;
-    }
-    output.entsize = u64::from(description.class_reference && output.size == 0);
-    output.sh_type = description.sh_type.unwrap_or(SHT_PROGBITS);
-    if description.noload {
-        output.sh_type = SHT_NOBITS;
-    }
-}
-
 /// Canonical payload statements of the GNU built-in script. Their inputs
 /// share statement order rather than the orphan payload-type partition.
 #[inline]

@@ -2561,24 +2561,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bald-elf-partial-object-only"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-args-common",
- "bald-args-elf",
- "bald-elf-driver-state",
- "bald-input-cache-state",
- "bald-input-load",
- "bald-input-parse",
- "bald-input-storage",
- "bald-input-types",
- "bald-layout-options",
- "bald-output-io",
- "tempfile",
-]
-
-[[package]]
 name = "bald-elf-partial-policy"
 version = "1.0.0"
 dependencies = [

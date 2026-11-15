@@ -432,17 +432,6 @@ pub fn anchor_order((arch, now): (Arch, Option<bool>), name: &[u8], after: bool,
     target_order(arch, now, name, flags, sh_type)
 }
 
-/// The default-script statement containing an inserted output. Follow other
-/// INSERT groups' anchors without making empty descriptions disappear.
-pub fn inserted_order(
-    sc: &Sections,
-    arch: Arch,
-    command: usize,
-    existing: impl Fn(&[u8]) -> Option<u16>,
-) -> Option<u16> {
-    inserted_position(sc, arch, command, existing).map(|(order, _)| order)
-}
-
 /// Default statement and side, following nested INSERT anchors.
 pub fn inserted_position(
     sc: &Sections,

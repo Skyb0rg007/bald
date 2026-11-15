@@ -178,12 +178,6 @@ pub struct Dictionary {
     pub labels: Vec<Label>,
 }
 
-impl Dictionary {
-    pub fn local_id(&self, index: usize) -> TypeId {
-        TypeId((index as u32 + 1) | if self.parent.is_some() { CHILD_BIT } else { 0 })
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     /// Archive member name; raw dictionaries use .ctf.

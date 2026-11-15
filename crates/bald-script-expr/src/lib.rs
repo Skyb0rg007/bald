@@ -130,18 +130,6 @@ impl Expr {
     pub fn reads_headers_size(&self) -> bool {
         self.any(&|e| matches!(e, Expr::SizeOfHeaders))
     }
-    pub fn reads_dot(&self) -> bool {
-        self.any(&|e| {
-            matches!(
-                e,
-                Expr::Dot
-                    | Expr::Align(None, _)
-                    | Expr::DataSegmentAlign(..)
-                    | Expr::DataSegmentRelroEnd(..)
-                    | Expr::DataSegmentEnd(_)
-            )
-        })
-    }
     pub fn marks_relro_end(&self) -> bool {
         self.any(&|e| matches!(e, Expr::DataSegmentRelroEnd(..)))
     }

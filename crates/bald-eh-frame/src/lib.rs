@@ -773,11 +773,6 @@ fn retain_live_cies(records: &mut Vec<Rec>, keys: &mut Vec<CieKey<'_>>) {
         keep
     });
 }
-#[inline(always)]
-pub fn frag_bytes<'link>(files: &[FileRef<'link>], frag: &Frag) -> Result<&'link [u8]> {
-    let data = files[frag.section.file().index()].section_bytes(frag.section.section().index())?;
-    Ok(&data[frag.in_off as usize..(frag.in_off + frag.len) as usize])
-}
 /// An input `.eh_frame`'s relocations in offset order, which the record
 /// walks rely on. Assemblers write them that way; a table that is not (a
 /// tool rewrote it; `EhFrames::unsorted`) is sorted into a copy, as lld

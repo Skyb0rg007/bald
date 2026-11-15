@@ -65,18 +65,6 @@ impl<'a> SectionIndex<'a> {
         }
     }
 
-    /// Where `value`, an address in object `oi`'s own address space, lands in
-    /// the output, through the atom that holds it.
-    pub fn addr_in_object(
-        &self,
-        out_secs: &[OutSec],
-        placements: &MachoPlacements,
-        oi: ObjectId,
-        value: u64,
-    ) -> Option<u64> {
-        self.lookup(out_secs, placements, oi, value, None)
-    }
-
     pub fn addr_in_input_section(
         &self,
         out_secs: &[OutSec],

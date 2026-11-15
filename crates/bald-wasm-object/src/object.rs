@@ -233,12 +233,6 @@ impl<'a> Object<'a> {
         self.relocations.slice(chunk.relocs.clone())
     }
 
-    /// Visit the symbol indices of one relocation kind without expanding the
-    /// compact parsed records. Offsets/addends are irrelevant to this view.
-    pub fn relocation_symbols(&self, kind: u8, mut f: impl FnMut(u32)) {
-        self.relocations.each_of_kind(kind, |_, index| f(index));
-    }
-
     /// Each R_WASM_TYPE_INDEX_LEB relocation's function (code chunk) and
     /// type index, in order, from one pass over the relocations.
     pub fn type_relocs(&self, mut f: impl FnMut(usize, u32)) {

@@ -655,15 +655,6 @@ pub fn tls_ie_low_index(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> Opti
     .then_some(low_index)
 }
 
-/// The high relocation of either half of a validated IE load pair.
-pub fn tls_ie_high_index(relas: &Relocations<'_>, i: usize, bytes: &[u8]) -> Option<usize> {
-    if relas.get(i)?.rtype() == R_LARCH_TLS_IE_PC_HI20 {
-        return tls_ie_low_index(relas, i, bytes).map(|_| i);
-    }
-    let high = i.checked_sub(if relas.get(i.checked_sub(1)?)?.rtype() == R_LARCH_RELAX { 2 } else { 1 })?;
-    (tls_ie_low_index(relas, high, bytes) == Some(i)).then_some(high)
-}
-
 #[cfg(test)]
 mod got_reach_tests {
     use super::bounded_pcala_gap;

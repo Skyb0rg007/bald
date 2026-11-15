@@ -349,20 +349,6 @@ pub fn bind_dot(
     )
 }
 
-/// LLD's relocatable walk evaluates raw addresses without placing in MEMORY.
-#[inline]
-pub fn placement_region(
-    inputs: &bald_layout_script_state::PassInputs<'_>,
-    regions: &[Region],
-    output: &bald_script_sections::OutputSection,
-) -> Result<Option<usize>> {
-    if inputs.lld && inputs.relocatable {
-        Ok(None)
-    } else {
-        bald_layout_script_state::declared_region(inputs.layout.sections, regions, output)
-    }
-}
-
 /// Capture assignment provenance after the frontend's stripped-output policy.
 #[inline]
 pub fn bind_value(

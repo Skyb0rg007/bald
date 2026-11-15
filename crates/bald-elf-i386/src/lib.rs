@@ -115,14 +115,6 @@ pub fn ie_relaxable(bytes: &[u8], offset: u64, kind: u32) -> bool {
     }
 }
 
-/// GNU rewrites a local GOT load with a displacement and base into LEA.
-pub fn got32_relaxable(bytes: &[u8], offset: u64) -> bool {
-    let Some(at) = (offset as usize).checked_sub(2) else { return false };
-    bytes
-        .get(at..at + 2)
-        .is_some_and(|instruction| instruction[0] == 0x8b && instruction[1] & 0xc0 == 0x80 && instruction[1] & 7 != 4)
-}
-
 /// GNU assembler-approved GOT32X instruction rewrite, shared by scan and apply.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Got32Use {
