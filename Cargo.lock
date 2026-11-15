@@ -3030,6 +3030,7 @@ dependencies = [
  "bald-elf-replace-notes",
  "bald-elf-types",
  "bald-rayon",
+ "memchr",
  "rustc-hash",
 ]
 
@@ -3437,6 +3438,7 @@ version = "1.0.0"
 dependencies = [
  "bald-input-cache-check",
  "bald-input-cache-io",
+ "memmap2",
 ]
 
 [[package]]

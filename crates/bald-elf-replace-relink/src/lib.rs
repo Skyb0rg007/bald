@@ -607,13 +607,11 @@ fn place(
             }
             dirty.push(to as usize..(to + length) as usize);
         }
-        for (offset, bytes) in &patched.writes.bytes {
-            file.write_all_at(bytes, *offset)?;
-            dirty.push(*offset as usize..*offset as usize + bytes.len());
-        }
+        // SAFETY: the staged output this process alone writes.
+        let mut map = unsafe { memmap2::MmapMut::map_mut(&file) }?;
+        patched.writes.store_in(&mut map)?;
+        dirty.extend(patched.writes.bytes.iter().map(|(at, bytes)| *at as usize..*at as usize + bytes.len()));
         if let Some((at, len)) = patched.build_id.filter(|_| loaded.bid_kind != 2) {
-            // SAFETY: the staged output this process alone writes.
-            let mut map = unsafe { memmap2::MmapMut::map_mut(&file) }?;
             let field = at as usize..at as usize + len;
             map[field.clone()].fill(0);
             let digest = match old_id.as_ref().filter(|_| bald_build_id_ledger::covers(len)) {

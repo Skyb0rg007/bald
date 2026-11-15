@@ -119,6 +119,86 @@ impl Writes {
             self.copies.push((from, to, length));
         }
     }
+
+    /// Store every write in `file`, the whole output mapped (`store`): the
+    /// pieces no other write touches are copied on every core, which
+    /// writes through a descriptor are not (the file's lock takes them one
+    /// at a time).
+    pub fn store_in(&self, file: &mut [u8]) -> std::io::Result<()> {
+        let (base, length) = (file.as_mut_ptr() as usize, file.len());
+        self.store(&|bytes, at| {
+            let end = usize::try_from(at).ok().and_then(|at| at.checked_add(bytes.len()));
+            if end.is_none_or(|end| end > length) {
+                return Err(std::io::Error::other("a write is past the end of the output"));
+            }
+            // SAFETY: the range is inside `file`, which this call borrows
+            // alone; `store` hands ranges that overlap to one thread, in
+            // their order, and the others to one thread each.
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), (base + at as usize) as *mut u8, bytes.len()) };
+            Ok(())
+        })
+    }
+
+    /// Store every write with `put` (bytes, offset). A patch of a large
+    /// image writes a hundred megabytes, most of it in a few pieces no
+    /// other write touches: those go on every core, some megabytes each,
+    /// and the ones that overlap after them, in their order.
+    pub fn store(&self, put: &(dyn Fn(&[u8], u64) -> std::io::Result<()> + Sync)) -> std::io::Result<()> {
+        use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
+        const PIECE: usize = 2 << 20;
+        let mut by_place: Vec<usize> = (0..self.bytes.len()).collect();
+        by_place.sort_unstable_by_key(|&i| self.bytes[i].0);
+        // One that starts before the furthest end so far meets the write
+        // that reached it; any other it meets met one such itself.
+        let mut alone = vec![true; self.bytes.len()];
+        let (mut reach, mut furthest) = (0u64, None);
+        for &i in &by_place {
+            let (at, bytes) = &self.bytes[i];
+            if *at < reach {
+                alone[i] = false;
+                furthest.into_iter().for_each(|other: usize| alone[other] = false);
+            }
+            if at + bytes.len() as u64 > reach {
+                (reach, furthest) = (at + bytes.len() as u64, Some(i));
+            }
+        }
+        let apart = self.bytes.iter().zip(&alone).filter(|(_, alone)| **alone).map(|(write, _)| write);
+        let pieces: Vec<(u64, &[u8])> = apart
+            .flat_map(|(at, bytes)| {
+                bytes.chunks(PIECE).enumerate().map(move |(n, piece)| (at + (n * PIECE) as u64, piece))
+            })
+            .collect();
+        if pieces.iter().map(|(_, piece)| piece.len()).sum::<usize>() < 2 * PIECE {
+            pieces.iter().try_for_each(|(at, piece)| put(piece, *at))?;
+        } else {
+            pieces.par_iter().try_for_each(|(at, piece)| put(piece, *at))?;
+        }
+        let met = self.bytes.iter().zip(&alone).filter(|(_, alone)| !**alone);
+        met.into_iter().try_for_each(|((at, bytes), _)| put(bytes, *at))
+    }
+}
+
+#[test]
+fn writes_that_meet_are_stored_in_their_order() {
+    let mut writes = Writes::default();
+    let big = vec![7u8; 5 << 20];
+    writes.put(0, big.clone());
+    writes.put(6 << 20, vec![1; 64]);
+    writes.put((6 << 20) + 32, vec![2; 64]);
+    writes.put(100, vec![3; 8]);
+    writes.put((6 << 20) + 40, vec![4; 4]);
+    writes.put(8 << 20, big);
+    let file = std::sync::Mutex::new(vec![0u8; 14 << 20]);
+    let put = |bytes: &[u8], at: u64| {
+        file.lock().unwrap()[at as usize..at as usize + bytes.len()].copy_from_slice(bytes);
+        Ok(())
+    };
+    writes.store(&put).unwrap();
+    let mut expected = vec![0u8; 14 << 20];
+    for (at, bytes) in &writes.bytes {
+        expected[*at as usize..*at as usize + bytes.len()].copy_from_slice(bytes);
+    }
+    assert!(*file.lock().unwrap() == expected);
 }
 
 /// `cell`'s value, which `make` makes if it has none yet. The value is made

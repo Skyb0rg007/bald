@@ -66,6 +66,9 @@ pub struct Image<'a> {
     pub has_gnu_hidden_calls: Option<&'a (dyn Fn() -> bool + Sync)>,
     /// What `localized` said of each name asked about.
     asked: std::sync::Mutex<FxHashMap<Vec<u8>, Option<Symbol>>>,
+    /// What the table said of each name `globals` looked for: a patch asks
+    /// of the same names over and over, and each look reads a million entries.
+    looked: std::sync::Mutex<FxHashMap<Vec<u8>, Option<Option<Symbol>>>>,
 }
 
 /// The thread-local template: where it starts, where its initialized part
@@ -179,6 +182,7 @@ impl<'a> Image<'a> {
             properties_verified: false,
             has_gnu_hidden_calls: None,
             asked: std::sync::Mutex::default(),
+            looked: std::sync::Mutex::default(),
         })
     }
     /// `.symtab`'s entries, decoded once.
@@ -202,25 +206,45 @@ impl<'a> Image<'a> {
         // A large image has a million symbols and few are asked for: each
         // is told from all of them by the first bytes of its name. Mangled
         // names share those by the thousand: one that does is measured.
-        let named = names.iter().copied().filter(|name| !name.contains(&0));
-        let (long, short): (Vec<&[u8]>, Vec<&[u8]>) = named.partition(|name| name.len() >= 8);
+        // (Not held while the table is read, on every core: one of them may ask too.)
+        let looked = || self.looked.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let fresh: Vec<&[u8]> = {
+            let looked = looked();
+            names.iter().copied().filter(|name| !name.contains(&0) && !looked.contains_key(*name)).collect()
+        };
+        let named = fresh.clone();
+        let (long, short): (Vec<&[u8]>, Vec<&[u8]>) = named.into_iter().partition(|name| name.len() >= 8);
         let mut headed: FxHashMap<&[u8], FxHashSet<&[u8]>> = FxHashMap::default();
+        // And of those, most are of no length that is asked for: a name's
+        // end is found a word at a time, and it is hashed only then.
+        let mut lengths = [false; 1024];
+        long.iter().for_each(|name| lengths[name.len().min(1023)] = true);
         long.into_iter().for_each(|name| _ = headed.entry(&name[..8]).or_default().insert(name));
         let hit = |symbol: &Symbol| {
             let rest = strings.get(symbol.name as usize..).filter(|_| eligible(symbol))?;
             let is = |name: &&&[u8]| rest.get(name.len()) == Some(&0) && rest.starts_with(name);
             let long = rest.get(..8).and_then(|head| headed.get(head));
-            let long = long.and_then(|named| named.get(rest.split(|&byte| byte == 0).next()?).copied());
+            let long = long.and_then(|named| {
+                let name = &rest[..memchr::memchr(0, rest)?];
+                lengths[name.len().min(1023)].then(|| named.get(name).copied()).flatten()
+            });
             long.or_else(|| short.iter().find(is).copied()).map(|name| (name, self.addressed(*symbol)))
         };
-        let hits: Vec<(&[u8], Symbol)> = if symbols.len() < 1 << 16 {
+        let hits: Vec<(&[u8], Symbol)> = if fresh.is_empty() {
+            Vec::new()
+        } else if symbols.len() < 1 << 16 {
             symbols.iter().filter_map(hit).collect()
         } else {
             symbols.par_iter().filter_map(hit).collect()
         };
+        let mut said: FxHashMap<&[u8], Option<Symbol>> = FxHashMap::default();
         for (name, symbol) in hits {
-            found.entry(name.to_vec()).and_modify(|seen| *seen = None).or_insert(Some(symbol));
+            said.entry(name).and_modify(|seen| *seen = None).or_insert(Some(symbol));
         }
+        let mut looked = looked();
+        looked.extend(fresh.iter().map(|name| (name.to_vec(), said.get(name).copied())));
+        found.extend(names.iter().filter_map(|name| Some((name.to_vec(), (*looked.get(*name)?)?))));
+        drop(looked);
         self.add_copied_globals(names, &mut found);
         self.add_folded(names, &mut found);
         self.add_localized(names, &mut found);

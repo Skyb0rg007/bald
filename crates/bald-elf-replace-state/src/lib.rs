@@ -263,11 +263,16 @@ impl State {
         generation: &[u8; 16],
         output_size: u64,
     ) -> Result<Option<Self>, String> {
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err("the re-placement state is unreadable".into()),
         };
+        // Mapped, not read: a large program's is 15 MB, and reading it into
+        // memory to take it apart again was 35 ms of each of its patches.
+        // SAFETY: the file is written whole beside its place and renamed
+        // there; no writer changes the bytes of the one that is open.
+        let bytes = unsafe { memmap2::Mmap::map(&file) }.map_err(|_| "the re-placement state is unreadable")?;
         if bytes.len() < 32 || !bytes.starts_with(&MAGIC[..7]) {
             return Err("the re-placement state header is unreadable".into());
         }

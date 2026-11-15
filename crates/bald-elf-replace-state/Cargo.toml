@@ -9,6 +9,7 @@ edition.workspace = true
 [dependencies]
 bald-input-cache-check = { path = "../bald-input-cache-check" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
+memmap2.workspace = true
 
 [lints]
 workspace = true
