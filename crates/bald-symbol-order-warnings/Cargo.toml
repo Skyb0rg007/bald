@@ -3,7 +3,6 @@ name = "bald-symbol-order-warnings"
 version = "1.0.0"
 edition.workspace = true
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description.workspace = true
 [dependencies]

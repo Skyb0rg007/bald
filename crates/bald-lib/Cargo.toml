@@ -1,7 +1,6 @@
 [package]
 name = "bald-lib"
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description = "An embeddable linker for ELF, Mach-O, PE/COFF and WebAssembly."
 version = "1.0.0"

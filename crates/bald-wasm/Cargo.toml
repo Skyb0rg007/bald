@@ -1,7 +1,6 @@
 [package]
 name = "bald-wasm"
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description = "A standalone WebAssembly linker."
 version = "1.0.0"

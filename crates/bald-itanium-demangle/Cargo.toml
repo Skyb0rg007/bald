@@ -1,7 +1,6 @@
 [package]
 name = "bald-itanium-demangle"
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description = "Itanium C++ ABI symbol demangling."
 version = "1.0.0"

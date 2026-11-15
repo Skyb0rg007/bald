@@ -1,7 +1,6 @@
 [package]
 name = "bald-lto-build"
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description = "Internal LLVM LTO helper build and packaging tool. External use is unsupported."
 version = "1.0.0"

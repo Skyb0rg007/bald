@@ -1,7 +1,6 @@
 [package]
 name = "bald-link-api"
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description = "Options for embedding Bald's linker frontends."
 version = "1.0.0"

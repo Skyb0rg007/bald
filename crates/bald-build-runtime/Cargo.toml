@@ -1,7 +1,6 @@
 [package]
 name = "bald-build-runtime"
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description = "Shared build-time probes for Bald executable runtime policy."
 version = "1.0.0"

@@ -2,7 +2,6 @@
 # Not a workspace member: builds only under `cargo fuzz`.
 [package]
 name = "bald-fuzz"
-license = "MIT"
 license-file = "../LICENSE"
 description = "External use not supported. This will break."
 version = "0.0.0"

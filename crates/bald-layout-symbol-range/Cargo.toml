@@ -3,7 +3,6 @@ name = "bald-layout-symbol-range"
 version = "1.0.0"
 edition.workspace = true
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description.workspace = true
 

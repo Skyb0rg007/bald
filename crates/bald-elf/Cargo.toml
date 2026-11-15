@@ -1,7 +1,6 @@
 [package]
 name = "bald-elf"
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description = "A standalone ELF linker."
 version = "1.0.0"

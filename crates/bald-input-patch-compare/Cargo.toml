@@ -1,5 +1,4 @@
 [package]
-license.workspace = true
 license-file.workspace = true
 name = "bald-input-patch-compare"
 version = "1.0.0"

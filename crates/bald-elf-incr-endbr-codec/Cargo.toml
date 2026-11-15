@@ -1,5 +1,4 @@
 [package]
-license.workspace = true
 license-file.workspace = true
 name = "bald-elf-incr-endbr-codec"
 version = "1.0.0"

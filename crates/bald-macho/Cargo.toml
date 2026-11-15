@@ -1,7 +1,6 @@
 [package]
 name = "bald-macho"
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description = "A standalone Mach-O linker."
 version = "1.0.0"

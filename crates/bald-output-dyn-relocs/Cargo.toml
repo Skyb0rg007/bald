@@ -1,6 +1,5 @@
 [package]
 name = "bald-output-dyn-relocs"
-license.workspace = true
 license-file.workspace = true
 description.workspace = true
 version = "1.0.0"

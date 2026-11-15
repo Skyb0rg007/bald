@@ -1,7 +1,6 @@
 [package]
 name = "bald-pe-incr-symtab"
 include.workspace = true
-license.workspace = true
 license-file.workspace = true
 description.workspace = true
 version = "1.0.0"
