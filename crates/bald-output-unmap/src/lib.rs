@@ -130,34 +130,22 @@ pub fn discard_pages(out: &mut [u8]) {
     let _ = out;
 }
 
-/// Drop a fresh output's translations from every worker when the policy
-/// expects that to beat unmapping it.
-pub fn discard_fresh_pages(_out: &mut [u8], _streaming_write: bool) -> bool {
+/// Drop a fresh output's translations before unmapping it, when the policy
+/// expects that to beat unmapping it. Every written page takes the file's
+/// dirty-page lock here, so more than two workers only contend on it (as for
+/// [`discard_pages`]).
+pub fn discard_fresh_pages(out: &mut [u8], streaming_write: bool) -> bool {
     #[cfg(target_os = "linux")]
     if bald_output_policy::output::PRODUCTION.parallel_page_discard(
-        _out.len(),
+        out.len(),
         rayon::current_num_threads(),
-        _streaming_write,
+        streaming_write,
     ) {
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        if page > 0 {
-            let page = page as usize;
-            let base = _out.as_mut_ptr() as usize;
-            let len = _out.len();
-            let pages = len.div_ceil(page);
-            let parts = rayon::current_num_threads().min(pages);
-            (0..parts).into_par_iter().for_each(|i| {
-                let start = pages * i / parts * page;
-                let end = (pages * (i + 1) / parts * page).min(len);
-                if end > start {
-                    unsafe {
-                        libc::madvise((base + start) as *mut libc::c_void, end - start, libc::MADV_DONTNEED);
-                    }
-                }
-            });
-            return true;
-        }
+        discard_pages(out);
+        return true;
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (out, streaming_write);
     false
 }
 
