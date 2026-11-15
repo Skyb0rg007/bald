@@ -38,7 +38,7 @@ pub struct Shelf<'l, 'c, 'link> {
     changes: &'c ForeignChanges,
     pub state: Option<&'l State>,
     pub keys: &'l bald_input_name::NameHashKeys,
-    context: &'c InputContext<'link>,
+    pub context: &'c InputContext<'link>,
     /// Where the command line has each input it names (what it does not, after).
     order: FxHashMap<String, usize>,
     maps: OnceCell<Vec<Mapped<'link>>>,

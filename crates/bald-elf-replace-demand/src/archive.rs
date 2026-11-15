@@ -158,7 +158,10 @@ pub fn transitions<'s>(
     // member. (The image kept the copy it had: a program of two archives
     // with other copies of the same members ran the wrong one.)
     let strong: FxHashSet<&[u8]> = globals.keys().map(Vec::as_slice).filter(|name| !weak.contains(name)).collect();
-    if !strong.is_empty() && unselected_defines(shelf, changed, &strong)? {
+    // LLD takes every name from the first archive that has it, whoever
+    // asks and when: the image's is that one already. (A Rust program's
+    // libraries hold other copies of what its generic code instantiates.)
+    if !shelf.context.lld() && !strong.is_empty() && unselected_defines(shelf, changed, &strong)? {
         return Err(
             "a new reference to a name an unselected archive member defines too needs command-line resolution".into()
         );
