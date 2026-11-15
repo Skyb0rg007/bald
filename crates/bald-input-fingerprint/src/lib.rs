@@ -1,3 +1,4 @@
+pub mod archive;
 mod branches;
 
 use bald_elf_types::{
@@ -37,6 +38,10 @@ const PIECE: usize = 8 << 20;
 pub fn probe_hash(bytes: &[u8]) -> u64 {
     if bytes.len() < WIDE {
         return fold_hash(twox_hash::XxHash3_128::oneshot(bytes));
+    }
+    // An archive's is its members' (`archive`).
+    if let Some(hash) = bytes.starts_with(b"!<arch>\n").then(|| archive::hash(bytes)).flatten() {
+        return fold_hash(hash);
     }
     let pieces: Vec<&[u8]> = bytes.chunks(PIECE).collect();
     let threads = std::thread::available_parallelism().map_or(1, usize::from).min(pieces.len()).min(16);

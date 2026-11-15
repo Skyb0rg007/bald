@@ -556,8 +556,17 @@ pub fn changed_objects<'a>(
         })
         .collect();
     let extent = |bytes: &[u8]| (bytes.as_ptr() as usize, bytes.len());
-    let digests: FxHashMap<(usize, usize), u64> =
-        rebuilt.par_iter().map(|member| (extent(member), bald_input_fingerprint::probe_hash(member))).collect();
+    // What the hash of a wide archive was made of is not made again.
+    let mut digests: FxHashMap<(usize, usize), u64> = FxHashMap::default();
+    for input in &changes.files {
+        let noted = bald_input_fingerprint::archive::members(input.data, input.content_hash);
+        let start = input.data.as_ptr() as usize;
+        digests.extend(noted.iter().flat_map(|noted| noted.iter()).map(|&(at, size, hash)| ((start + at, size), hash)));
+    }
+    let unread: Vec<&[u8]> = rebuilt.iter().copied().filter(|member| !digests.contains_key(&extent(member))).collect();
+    let read: Vec<_> =
+        unread.par_iter().map(|member| (extent(member), bald_input_fingerprint::probe_hash(member))).collect();
+    digests.extend(read);
     let hash = |bytes: &[u8]| {
         digests.get(&extent(bytes)).copied().unwrap_or_else(|| bald_input_fingerprint::probe_hash(bytes))
     };
