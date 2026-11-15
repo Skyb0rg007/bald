@@ -51,14 +51,14 @@ pub fn finish_link_expanded<'link>(
         write_workers: link_write_workers,
         ..
     } = prepared;
-    let storage = input_context.storage();
+    let (storage, facts) = (input_context.storage(), (early_defined.as_deref(), prepared.script_provided.is_some()));
     let object_only_native = match &unclaimed_ir {
         Some(indices) => {
             bald_input_parse::object_only::native_inputs(storage, &files, &file_indices, indices.as_slice())?
         }
         None => None,
     };
-    let wrap_args = bald_elf_provide_facts::adjusted(args, &files, &dsos, early_defined.as_deref(), &lto_definitions);
+    let wrap_args = bald_elf_provide_facts::adjusted(args, &files, &dsos, facts, &lto_definitions);
     let args = &LinkArgs { common: args.common, elf: wrap_args.as_ref().unwrap_or(args.elf) };
     if !args.elf.linking.ld_lld {
         bald_elf_section_edits::ctf::merge(input_context, &mut files)?;

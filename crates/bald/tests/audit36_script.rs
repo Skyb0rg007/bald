@@ -83,6 +83,7 @@ fn gnu_and_bald(files: &[(&str, &str)], prepare: &[&[&str]], args: &[&str]) -> O
             .env("BALD_CACHE", "0")
             .arg(format!("-B{}", ld_dir.display()))
             .args(["-no-pie", "main.o"])
+            .args((side == "bald").then_some("-Wl,--personality=gnu"))
             .args(args)
             .arg("-o")
             .arg(&exe)
@@ -357,28 +358,40 @@ fn gnu_assert_only_implicit_script_after_a_full_script_keeps_its_archive_demand(
 /// the plain assignment (or `--defsym`) as defining its name at its
 /// position regardless of operand readiness.
 ///
-/// Likely: `crates/bald-resolve-script-opening/src/lib.rs` (`process`:
-/// PROVIDE readiness against a preceding unfolded plain assignment).
+/// Regression: final PROVIDE activation must preserve ordered extraction
+/// proofs even when an earlier same-name assignment could not fold yet.
 #[test]
 fn gnu_provide_after_an_assignment_with_a_later_operand_is_taken() {
-    let Some([reference, bald]) = gnu_and_bald(
-        &[
-            ("board.ld", "__heap_start = board_heap;\n"),
-            ("sdk.ld", "PROVIDE(__heap_start = default_heap);\n"),
-            ("board.c", "char board_heap[64];\n"),
-            ("dflt.c", "char default_heap[64];\n"),
-            (
-                "main.c",
-                "#include <stdio.h>\nextern char __heap_start[], board_heap[], default_heap[];\n\
-                 int main(void) { printf(\"heap=%s\\n\", __heap_start == board_heap ? \"board\" : \
-                 __heap_start == default_heap ? \"default\" : \"other\"); return 0; }\n",
-            ),
-        ],
-        &[],
-        &["-Wl,board.ld", "-Wl,sdk.ld", "dflt.o", "board.o"],
-    ) else {
-        return;
-    };
-    assert_eq!(reference, "heap=default\n", "GNU ld 2.44");
-    assert_eq!(bald, reference, "the SDK PROVIDE is taken while board_heap is not yet loaded");
+    let files = [
+        ("board.ld", "__heap_start = board_heap;\n"),
+        ("sdk.ld", "PROVIDE(__heap_start = default_heap);\n"),
+        ("board.c", "char board_heap[64];\n"),
+        ("dflt.c", "char default_heap[64];\n"),
+        (
+            "main.c",
+            "#include <stdio.h>\nextern char __heap_start[], board_heap[], default_heap[];\n\
+             int main(void) { printf(\"heap=%s\\n\", __heap_start == board_heap ? \"board\" : \
+             __heap_start == default_heap ? \"default\" : \"other\"); return 0; }\n",
+        ),
+    ];
+    for assignment in ["-Wl,board.ld", "-Wl,--defsym=__heap_start=board_heap"] {
+        for archive in [false, true] {
+            for early in [false, true] {
+                let archive_command = ["ar", "crs", "libboard.a", "board.o"];
+                let prepare: &[&[&str]] = if archive { &[&archive_command] } else { &[] };
+                let operand = if archive { "libboard.a" } else { "board.o" };
+                let args = if early {
+                    [operand, assignment, "-Wl,sdk.ld", "dflt.o"]
+                } else {
+                    [assignment, "-Wl,sdk.ld", "dflt.o", operand]
+                };
+                let Some([reference, bald]) = gnu_and_bald(&files, prepare, &args) else {
+                    return;
+                };
+                let expected = if early { "heap=board\n" } else { "heap=default\n" };
+                assert_eq!(reference, expected, "GNU ld 2.44: {args:?}");
+                assert_eq!(bald, reference, "PROVIDE observes the preceding assignment's operand readiness: {args:?}");
+            }
+        }
+    }
 }

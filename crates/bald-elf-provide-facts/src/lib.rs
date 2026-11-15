@@ -379,7 +379,7 @@ pub fn adjusted(
     args: &LinkArgs<'_, '_>,
     files: &[bald_input_types::FileRef],
     dsos: &[bald_dynamic::SharedObject],
-    early_defined: Option<&Vec<Defined>>,
+    (early_defined, ordered): (Option<&Vec<Defined>>, bool),
     lto_definitions: &[&[u8]],
 ) -> Option<bald_args_elf::ElfArgs> {
     let mut wrap_args = None;
@@ -458,7 +458,7 @@ pub fn adjusted(
     {
         let elf = wrap_args.get_or_insert_with(|| args.elf.clone());
         if let Some(script) = &mut elf.script.script_sections {
-            activate_provides(std::sync::Arc::make_mut(script), early_defined);
+            activate_provides(std::sync::Arc::make_mut(script), early_defined, ordered);
         }
     }
     wrap_args
@@ -495,13 +495,15 @@ fn opening_provides(script: &bald_script_sections::Sections) -> FxHashSet<bald_s
     selected
 }
 
-fn activate_provides(script: &mut bald_script_sections::Sections, early_defined: Option<&Vec<Defined>>) {
+fn activate_provides(script: &mut bald_script_sections::Sections, early_defined: Option<&Vec<Defined>>, ordered: bool) {
     let effective = opening_provides(script);
     script.edit_commands(|commands| {
         let activate = |a: &mut bald_script_expr::Assign| {
-            // An input reference cannot revive a PROVIDE suppressed by an
-            // earlier script definition of the same name.
-            if effective.contains(&a.id) && bald_script_early::input_provided(early_defined, a.id) {
+            // Ordered proofs already account for earlier assignments whose
+            // operands were unavailable. Fallback facts keep the lexical filter.
+            if (effective.contains(&a.id) || ordered && !a.overlay_boundary)
+                && bald_script_early::input_provided(early_defined, a.id)
+            {
                 a.provide = false;
             }
         };
@@ -646,7 +648,7 @@ mod tests {
             for hidden in [false, true] {
                 let mut script = script("__load_start_shared", [0, 1], provides, overlays, hidden);
                 let facts = provide_facts(b"__load_start_shared");
-                activate_provides(&mut script, Some(&facts));
+                activate_provides(&mut script, Some(&facts), overlays != [false; 2]);
                 let actual: Vec<_> = script.symbol_assignments().map(|a| a.provide).collect();
                 assert_eq!(actual, expected, "provides={provides:?} overlays={overlays:?} hidden={hidden}");
                 assert!(script.symbol_assignments().all(|a| a.hidden == hidden));
@@ -669,7 +671,7 @@ mod tests {
                     script.cli_defined.set_positions(positions.to_vec());
                 }
                 let facts = provide_facts(b"__stack_size");
-                activate_provides(&mut script, Some(&facts));
+                activate_provides(&mut script, Some(&facts), false);
                 assert_eq!(
                     script.symbol_assignments().map(|a| a.provide).collect::<Vec<_>>(),
                     expected,
