@@ -3452,6 +3452,7 @@ dependencies = [
  "bald-elf-replace-image",
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
+ "bald-elf-replace-spans",
  "bald-elf-replace-state",
  "bald-elf-reserved-symbols",
  "bald-elf-types",

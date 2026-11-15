@@ -3199,6 +3199,50 @@ fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
     }
 }
 
+/// A function another object's identical one was folded into stays where
+/// it is when its object, unchanged, is laid out again for data that
+/// moved: the bytes are the other's too. It is named there once, and the
+/// next patch, which lays the object out again, leaves the bytes alone.
+#[test]
+fn a_function_others_were_folded_into_stays_through_two_patches() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.obj(
+        "main.c",
+        "#include <stdio.h>\nint same_b(void); int same_c(void); int reads(void); int size(void);\n\
+         int main(void) { printf(\"%d %d %d %d\\n\", same_b(), same_c(), reads(), size()); return 0; }\n",
+        FLAGS,
+    );
+    t.obj("b.c", "extern int table[];\nint same_b(void) { return 7; }\nint reads(void) { return table[1]; }\n", FLAGS);
+    t.obj("c.c", "int same_c(void) { return 7; }\n", FLAGS);
+    let table = |count: usize| {
+        format!("int table[{count}] = {{ 3, {count} }};\nint size(void) {{ return sizeof table / sizeof *table; }}\n")
+    };
+    t.obj("a.c", &table(2), FLAGS);
+    let inputs = [t.path("main.o"), t.path("b.o"), t.path("c.o"), t.path("a.o")];
+    let relink = |t: &TestDir| {
+        let mut command = driver(t, "cc");
+        command.args(LINK).arg("-Wl,--icf=all").arg("-o").arg(t.path("out")).args(&inputs);
+        let out = command.env("BALD_CACHE", t.path("cache")).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t)), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "7 7 2 2\n");
+    for count in [4000, 9000] {
+        t.obj("a.c", &table(count), FLAGS);
+        let log = relink(&t);
+        assert_eq!(route(&log), "replace", "{log}");
+        assert!(log.contains("1 added from unchanged inputs"), "{log}");
+        assert_eq!(stdout(&t.path("out"), &[]), format!("7 7 {count} {count}\n"), "{log}");
+        let names = output_ok(Command::new("readelf").arg("-sW").arg(t.path("out")), "readelf");
+        let named = String::from_utf8_lossy(&names.stdout).lines().filter(|line| line.ends_with(" same_b")).count();
+        assert_eq!(named, 1, "{log}");
+    }
+}
+
 /// A shared library is re-placed. Its default-visibility exports may be
 /// defined by whatever is loaded before it, so its own references to them
 /// go through slots and procedure linkage entries the loader binds: a

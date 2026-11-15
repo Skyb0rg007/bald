@@ -56,6 +56,10 @@ pub fn rewrite(
     let first_global = usize::try_from(section.info).map_err(|_| "bad .symtab")?;
     let replaced_spans = replaced(objects, false);
     let in_old = |address: u64| replaced_spans.contains(address);
+    // What other sections were folded into stays where it is, and is no
+    // range of its object's: an unchanged object laid out again names it
+    // there once more, and the name it had would be a second.
+    let held = bald_elf_replace_spans::Spans::new(objects.iter().flat_map(|(_, old)| old.held.iter().copied()));
     let globals: rustc_hash::FxHashSet<&[u8]> =
         objects.iter().flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice)).collect();
     let locals: rustc_hash::FxHashSet<&[u8]> =
@@ -101,7 +105,7 @@ pub fn rewrite(
                             && old.tls.iter().any(|&(at, size)| at <= address && address < at.saturating_add(size))
                     })
             } else {
-                in_old(symbol.value) && {
+                (in_old(symbol.value) || held.contains(symbol.value)) && {
                     let name = string(strings, symbol.name).unwrap_or_default();
                     if symbol.binding() == STB_LOCAL {
                         // Full links localize hidden globals. Retire their old

@@ -15,6 +15,7 @@ bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 bald-elf-replace-object = { path = "../bald-elf-replace-object" }
 bald-elf-replace-image = { path = "../bald-elf-replace-image" }
 bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
+bald-elf-replace-spans = { path = "../bald-elf-replace-spans" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
 rayon.workspace = true
 rustc-hash.workspace = true

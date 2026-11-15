@@ -233,7 +233,10 @@ pub fn record(
         .filter_map(|i| {
             let address = laid.address[i].filter(|_| laid.live[i])?;
             let section = object.elf.sections[i];
-            (section.flags & SHF_ALLOC != 0 && !template(i)).then_some((
+            // What other sections were folded into stayed, and is theirs:
+            // the next patch would clear it as this object's.
+            let held = changed.old.held.iter().any(|&(at, size)| at <= address && address - at < size.max(1));
+            (section.flags & SHF_ALLOC != 0 && !template(i) && !held).then_some((
                 address,
                 section.size,
                 section.flags & SHF_EXECINSTR != 0,
