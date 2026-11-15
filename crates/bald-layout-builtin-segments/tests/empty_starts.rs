@@ -160,6 +160,7 @@ fn readonly_physical_alignment_keeps_magic_headerless_and_other_arch_controls() 
                 off: &mut 0xb0,
                 relro_start: &mut None,
                 relro_end: &mut 0,
+                relro_pin: None,
             },
             None,
         )

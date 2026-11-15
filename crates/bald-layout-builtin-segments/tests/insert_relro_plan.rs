@@ -270,6 +270,7 @@ fn ppc64_address_assignment_preserves_eager_binding_until_insert_relro_classific
                         off: &mut 0x1000,
                         relro_start: &mut start,
                         relro_end: &mut end,
+                        relro_pin: None,
                     },
                     None,
                 )

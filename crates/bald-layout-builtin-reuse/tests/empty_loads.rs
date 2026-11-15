@@ -84,6 +84,7 @@ fn place(
             off: &mut file,
             relro_start: &mut None,
             relro_end: &mut 0,
+            relro_pin: None,
         },
         None,
     )

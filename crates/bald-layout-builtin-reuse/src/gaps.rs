@@ -105,6 +105,7 @@ fn once(input: &mut BuiltinLayout<'_, '_>, session: Option<&bald_relink_reuse::S
             off: input.off,
             relro_start: input.relro_start,
             relro_end: input.relro_end,
+            relro_pin: input.relro_pin,
         },
         session,
     )

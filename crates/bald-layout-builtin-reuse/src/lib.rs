@@ -1,4 +1,5 @@
 //! Retain the built-in ELF address plan by geometry rather than object bytes.
+pub mod cycle;
 pub mod gaps;
 pub mod unpaged;
 use bald_address_domains::FileOffset;
@@ -46,6 +47,7 @@ fn proof(i: &BuiltinLayout<'_, '_>, version: &[u8]) -> [u8; 16] {
         k.word(n);
     }
     k.optional(*i.relro_start);
+    k.optional(i.relro_pin);
     if let Some(script) = i.gnu_insert {
         k.bytes(b"gnu-insert-statements-v4");
         for section in i.outsecs.iter() {
@@ -121,7 +123,7 @@ fn restore(bytes: &[u8], i: &mut BuiltinLayout<'_, '_>) -> Option<()> {
     Some(())
 }
 pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> anyhow::Result<()> {
-    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v22"));
+    let key = session.map(|_| proof(&input, b"elf-builtin-addresses-v23"));
     if let Some((session, key)) = session.zip(key)
         && let Some(bytes) = session.probe_plan("layout", key)
         && restore(&bytes, &mut input).is_some()
@@ -156,6 +158,7 @@ pub fn layout(mut input: BuiltinLayout<'_, '_>, session: Option<&Session>) -> an
             off: input.off,
             relro_start: input.relro_start,
             relro_end: input.relro_end,
+            relro_pin: input.relro_pin,
         },
         session,
     )?;
@@ -321,6 +324,7 @@ pub fn positional_snapshot(
             off: &mut off,
             relro_start: &mut relro_start,
             relro_end: &mut relro_end,
+            relro_pin: None,
         },
         None,
     )?;
@@ -362,7 +366,8 @@ mod cache_version_tests {
             off: &mut 0,
             relro_start: &mut None,
             relro_end: &mut 0,
+            relro_pin: None,
         };
-        assert_ne!(proof(&input, b"elf-builtin-addresses-v21"), proof(&input, b"elf-builtin-addresses-v22"));
+        assert_ne!(proof(&input, b"elf-builtin-addresses-v22"), proof(&input, b"elf-builtin-addresses-v23"));
     }
 }

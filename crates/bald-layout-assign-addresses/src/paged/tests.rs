@@ -103,6 +103,7 @@ fn empty_header_carrier_converges_after_low_orphan_takes_headers() {
                                 off: &mut off,
                                 relro_start: &mut None,
                                 relro_end: &mut 0,
+                                relro_pin: None,
                             },
                             None,
                         )

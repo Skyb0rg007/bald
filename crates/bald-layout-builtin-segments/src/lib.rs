@@ -145,6 +145,8 @@ pub struct BuiltinLayout<'a, 'opts> {
     pub off: &'a mut u64,
     pub relro_start: &'a mut Option<u64>,
     pub relro_end: &'a mut u64,
+    /// A RELRO base the region starts at or below (`RelroCycle`).
+    pub relro_pin: Option<u64>,
 }
 pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relink_reuse::Session>) -> Result<()> {
     let BuiltinLayout {
@@ -172,6 +174,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
         off,
         relro_start,
         relro_end,
+        relro_pin,
     } = inputs;
     let got_plt_header = if !control.ld_lld
         && !now
@@ -401,7 +404,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                     &order[seg.first..],
                     (before.0, *vaddr),
                     page,
-                    (now, got_plt_header, arch),
+                    (now, got_plt_header, arch, relro_pin),
                     relro_enabled,
                     gnu_insert.unwrap(),
                 );
@@ -529,7 +532,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                         &order[position..],
                         (*vaddr, align_up(*vaddr, page) + (*vaddr & (page - 1))),
                         page,
-                        (now, got_plt_header, arch),
+                        (now, got_plt_header, arch, relro_pin),
                         relro_enabled,
                         gnu_insert.unwrap(),
                     );
@@ -928,13 +931,13 @@ fn insert_data_base(
     order: &[OutputSectionId],
     (previous, current): (u64, u64),
     page: u64,
-    (now, got_plt_header, arch): (bool, u64, Arch),
+    (now, got_plt_header, arch, pin): (bool, u64, Arch, Option<u64>),
     relro: bool,
     script: &bald_script_sections::Sections,
 ) -> u64 {
     let base = align_up(previous, page);
     if relro && order.iter().any(|id| insert_relro(script, &outsecs[*id], (now, arch), outsecs)) {
-        relro_base(outsecs, order, base, page, (now, got_plt_header, arch), Some(script))
+        relro_base(outsecs, order, base, page, (now, got_plt_header, arch), Some(script)).min(pin.unwrap_or(u64::MAX))
     } else {
         current
     }

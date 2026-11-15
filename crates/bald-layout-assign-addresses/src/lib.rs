@@ -197,6 +197,7 @@ pub fn assign_addresses(
                     off: &mut off,
                     relro_start: &mut relro_start,
                     relro_end: &mut relro_end,
+                    relro_pin: None,
                 },
                 reuse,
             )?;

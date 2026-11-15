@@ -86,6 +86,7 @@ pub(super) fn assign(
     let mut previous = None;
     let mut previous_headers = None;
     let mut reserve_headers = false;
+    let mut cycle = bald_layout_builtin_reuse::cycle::RelroCycle::default();
     for _ in 0..16 {
         if let Some(i) = bss {
             outputs[i].size = bss_size;
@@ -143,6 +144,7 @@ pub(super) fn assign(
                 off: &mut off,
                 relro_start: &mut relro_start,
                 relro_end: &mut relro_end,
+                relro_pin: cycle.pin(),
             },
             input.reuse,
         )?;
@@ -325,6 +327,7 @@ pub(super) fn assign(
         reserve_headers |= previous_headers == Some(next_headers) && next_headers != headers;
         let next_headers = if reserve_headers { next_headers.max(headers) } else { next_headers };
         let next_geometry: Vec<_> = outputs.iter().map(|s| (s.addr, s.lma, s.size)).collect();
+        cycle.observe(next_geometry.clone(), effective_relro.map(|(start, _)| start));
         if previous.as_ref() == Some(&next_geometry) && next_headers == headers && next_addresses == addresses {
             settled.check_assertions()?;
             let InsertSymbols {
