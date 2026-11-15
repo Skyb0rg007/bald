@@ -176,7 +176,11 @@ fn rebuilt_limit(cache: CacheRead<'_>) -> Option<u64> {
     let loaded = cache.loaded()?;
     let direct = loaded.index.keys().filter(|key| !key.contains(&b'(')).filter_map(|key| std::str::from_utf8(key).ok());
     let rustc = bald_output_retain::driven_by_rustc(direct);
-    Some(FAST_RELINK_POLICY.replace_sooner_bytes(loaded.output().identity().size, rustc))
+    let most = FAST_RELINK_POLICY.replace_sooner_bytes(loaded.output().identity().size, rustc);
+    // Or as many as an edit whose patch of this output lost to the link in
+    // full, less one: what a patch costs for its size is the project's.
+    let learned = bald_elf_replace_spaced::Record::of(cache.cache_path()).learned();
+    Some(learned.map_or(most, |lost| most.min(lost.saturating_sub(1))))
 }
 
 /// The patch keeps the changed inputs' bytes for the rest of the process,

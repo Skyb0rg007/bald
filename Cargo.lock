@@ -3744,6 +3744,7 @@ version = "1.0.0"
 dependencies = [
  "bald-chroot",
  "bald-elf-archive-patch",
+ "bald-elf-replace-spaced",
  "bald-fast-relink-inspect",
  "bald-fast-relink-plan",
  "bald-input-cache-format",

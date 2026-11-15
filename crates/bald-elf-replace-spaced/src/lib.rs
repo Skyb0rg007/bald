@@ -97,19 +97,36 @@ impl Record {
         }
     }
 
+    /// The size from which this link's edit is not tried, for a patch as
+    /// large having lost: asked before the changed inputs are read, where
+    /// their sizes alone say as much. None for every 32nd link, which is
+    /// tried whatever its size: `large` then says the same of it.
+    pub fn learned(mut self) -> Option<u64> {
+        if self.lost == 0 {
+            return None;
+        }
+        self.stopped = (self.stopped + 1) % 32;
+        self.write();
+        *lock(&TRIED) = Some(self.stopped == 0);
+        (self.stopped != 0).then_some(u64::from(self.lost) << 10)
+    }
+
     /// Whether an edit of `bytes` is as large as one whose patch lost:
-    /// then it is not tried, but for every 32nd.
+    /// then it is not tried, but for every 32nd link.
     pub fn large(&mut self, bytes: usize) -> bool {
         EDIT.store(bytes, std::sync::atomic::Ordering::Relaxed);
         if self.lost == 0 || bytes >> 10 < self.lost as usize {
             return false;
         }
-        self.stopped += 1;
-        if self.stopped >= 32 {
-            self.stopped = 0;
-        }
-        self.write();
-        self.stopped != 0
+        // `learned` counted this link already, if it was asked.
+        lock(&TRIED).map_or_else(
+            || {
+                self.stopped = (self.stopped + 1) % 32;
+                self.write();
+                self.stopped != 0
+            },
+            |tried| !tried,
+        )
     }
 
     /// A patch was made, in `took`.
@@ -141,11 +158,19 @@ impl Record {
 /// took before it was refused, and whether a patch was made instead.
 static LINK: Mutex<Option<(Instant, Duration, bool)>> = Mutex::new(None);
 
+/// Whether this process's link is one tried whatever its edit's size, once
+/// `Record::learned` has said.
+static TRIED: Mutex<Option<bool>> = Mutex::new(None);
+
+fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// The bytes of the objects this process's link found changed.
 static EDIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn link() -> std::sync::MutexGuard<'static, Option<(Instant, Duration, bool)>> {
-    LINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    lock(&LINK)
 }
 
 /// A link that may be patched begins: it is measured from here.
@@ -220,5 +245,12 @@ mod tests {
         assert_eq!((0..32).map(|_| of().large(16 << 20)).collect::<Vec<_>>(), [vec![true; 31], vec![false]].concat());
         of().placed(COSTLY);
         assert_eq!(stopped(8 << 20), 0);
+        // Asked before the inputs are read, the size stands for 31 links
+        // of 32, and `large` says of each what was said then.
+        of().placed(COSTLY * 5);
+        assert_eq!(of().learned(), Some(8 << 20));
+        assert!(of().large(8 << 20) && !of().large(7 << 20));
+        assert_eq!((0..31).filter_map(|_| of().learned()).count(), 30);
+        assert!(!of().large(8 << 20));
     }
 }
