@@ -8,7 +8,7 @@ use bald_elf_replace_inputs::{Shelf, Tables};
 use bald_elf_replace_object::Object;
 use bald_elf_replace_old::stable;
 use bald_elf_replace_state::State;
-use bald_elf_types::{SHN_UNDEF, STB_LOCAL};
+use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_name::{NameHashKeys, name_confirm};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -100,10 +100,7 @@ fn lost(old: &bald_elf_replace_state::Object, data: &[u8], keys: &NameHashKeys, 
         let Some(symbol) = Symbol::read(symbols, at) else {
             return;
         };
-        if symbol.binding() != STB_LOCAL
-            && symbol.binding() != bald_elf_types::STB_WEAK
-            && symbol.shndx == u32::from(SHN_UNDEF)
-        {
+        if symbol.binding() != STB_LOCAL && symbol.binding() != STB_WEAK && symbol.shndx == u32::from(SHN_UNDEF) {
             let Some(name) = string(strings, symbol.name) else {
                 return;
             };
@@ -123,4 +120,12 @@ fn lost(old: &bald_elf_replace_state::Object, data: &[u8], keys: &NameHashKeys, 
 pub(crate) fn strong_requests(object: &bald_elf_replace_state::Object) -> impl Iterator<Item = &[u8]> {
     let weak: FxHashSet<&[u8]> = object.weak_undefined.iter().map(Vec::as_slice).collect();
     object.undefined.iter().map(Vec::as_slice).filter(move |name| !weak.contains(name))
+}
+
+/// Strong undefined names in the current symbol table, retaining order and duplicates.
+pub(crate) fn requests<'a>(object: &'a Object<'_>) -> impl Iterator<Item = &'a [u8]> {
+    object.symbols.iter().enumerate().filter_map(|(i, symbol)| {
+        (symbol.binding() != STB_LOCAL && symbol.binding() != STB_WEAK && symbol.shndx == u32::from(SHN_UNDEF))
+            .then(|| object.symbol_name(i))
+    })
 }

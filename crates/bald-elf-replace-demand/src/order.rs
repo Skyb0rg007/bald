@@ -15,9 +15,7 @@ use bald_elf_replace_image::Image;
 use bald_elf_replace_inputs::Shelf;
 use bald_elf_replace_old::stable;
 use bald_elf_replace_state::State;
-use bald_elf_types::{
-    ET_REL, SHF_ALLOC, SHN_UNDEF, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY, STB_LOCAL, STB_WEAK,
-};
+use bald_elf_types::{ET_REL, SHF_ALLOC, SHN_UNDEF, SHT_FINI_ARRAY, SHT_INIT_ARRAY, SHT_PREINIT_ARRAY, STB_LOCAL};
 use bald_input_cache_format::Loaded;
 use bald_input_name::{NameHashKeys, name_bytes_hash, name_confirm};
 use bald_input_types::GsymMeta;
@@ -70,11 +68,7 @@ pub fn unchanged(
     let mut requests: Vec<(Vec<Key>, Vec<Key>)> = Vec::new();
     let mut dropped: FxHashSet<Key> = FxHashSet::default();
     for c in changed.iter().filter(|c| c.old.present.is_none()) {
-        let asks = |(i, symbol): (usize, &bald_elf_replace_elf::Symbol)| {
-            (symbol.binding() != STB_LOCAL && symbol.binding() != STB_WEAK && symbol.shndx == u32::from(SHN_UNDEF))
-                .then(|| key(c.object.symbol_name(i)))
-        };
-        let now: Vec<Key> = c.object.symbols.iter().enumerate().filter_map(asks).collect();
+        let now: Vec<Key> = crate::requests(&c.object).map(&key).collect();
         let defined = 1 << 19 | 1 << 20 | GsymMeta::REPLACE_FULL_LINK;
         let placed = state.and_then(|state| state.objects.iter().find(|object| object.key == c.key));
         let was: Vec<Key> = match (placed, entries.get(&c.key)) {

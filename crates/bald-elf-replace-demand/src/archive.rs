@@ -6,10 +6,6 @@ use bald_elf_types::{SHN_UNDEF, STB_LOCAL, STB_WEAK};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// The last question `transitions` asked of the archive selection, and
-/// its answer: a link asks again for each round of its patch.
-static ANSWERED: std::sync::Mutex<Option<(u64, Result<(), String>)>> = std::sync::Mutex::new(None);
-
 /// Body edits keep their existing proof. A name no longer demanded strongly,
 /// or newly defined, can remove a member; a new lazy provider can add one.
 pub fn transitions<'s>(
@@ -43,17 +39,9 @@ pub fn transitions<'s>(
             .old
             .globals
             .keys()
-            .map(|n| bald_input_name::name_confirm(shelf.keys, n))
-            .chain(
-                c.object
-                    .symbols
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, s)| {
-                        s.binding() != STB_LOCAL && s.binding() != STB_WEAK && s.shndx == u32::from(SHN_UNDEF)
-                    })
-                    .map(|(i, _)| bald_input_name::name_confirm(shelf.keys, c.object.symbol_name(i))),
-            )
+            .map(Vec::as_slice)
+            .chain(crate::requests(&c.object))
+            .map(|name| bald_input_name::name_confirm(shelf.keys, name))
             .collect();
         // What it defines that it did not: a copy of an inline function it
         // had before and has still, though another object's is the image's,
@@ -96,33 +84,17 @@ pub fn transitions<'s>(
     // one before did: the names at risk are the changed objects', and an
     // unchanged one is in the tables whether it is laid out again or not.
     // (The answer reads every member's names: 60 ms a round of DuckDB's.)
-    let asked = {
-        use std::hash::{Hash as _, Hasher as _};
-        // (One laid out again whole, for data that moves, is what it was.)
-        let edited = changed.iter().filter(|c| c.old.present.is_none() && c.old.was.is_none());
-        let (mut names, mut keys): (Vec<u64>, Vec<&str>) =
-            (risky.iter().copied().collect(), edited.map(|c| c.key.as_str()).collect());
-        (names.sort_unstable(), keys.sort_unstable());
-        let mut hasher = rustc_hash::FxHasher::default();
-        (shelf.loaded.generation, names, keys).hash(&mut hasher);
-        hasher.finish()
-    };
-    let mut answers = ANSWERED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let answer = match answers.as_ref().filter(|(question, _)| *question == asked) {
-        Some((_, answer)) => {
-            debug_assert_eq!(*answer, shelf.check_archive_demand(&risky, changed, tables, false));
-            answer.clone()
-        }
-        None => shelf.check_archive_demand(&risky, changed, tables, false),
-    };
-    *answers = Some((asked, answer.clone()));
-    drop(answers);
-    answer?;
+    // One laid out again whole, for data that moves, is what it was.
+    let edited = changed.iter().filter(|c| c.old.present.is_none() && c.old.was.is_none());
+    bald_elf_replace_old::archive_answer::check(
+        shelf.loaded.generation,
+        &risky,
+        edited.map(|c| c.key.as_str()),
+        || shelf.check_archive_demand(&risky, changed, tables, false),
+    )?;
     let mut names = FxHashSet::default();
     for c in changed.iter().filter(|c| c.old.present.is_none()) {
-        let mut uses = c.object.symbols.iter().enumerate().filter(|(_, symbol)| {
-            symbol.binding() != STB_LOCAL && symbol.binding() != STB_WEAK && symbol.shndx == u32::from(SHN_UNDEF)
-        });
+        let mut uses = crate::requests(&c.object);
         let Some(first) = uses.next() else { continue };
         // Only a previous strong reference already made the archive demand.
         // Index it once: a body edit can keep thousands of references.
@@ -149,8 +121,7 @@ pub fn transitions<'s>(
         } else {
             FxHashSet::default()
         };
-        for (i, _) in std::iter::once(first).chain(uses) {
-            let name = c.object.symbol_name(i);
+        for name in std::iter::once(first).chain(uses) {
             let known = if placed.is_some() {
                 previous.contains(name)
             } else {
