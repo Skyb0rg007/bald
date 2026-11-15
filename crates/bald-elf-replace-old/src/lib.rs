@@ -486,10 +486,21 @@ pub fn rustc(loaded: &Loaded<'_>) -> bool {
 }
 /// Fail if `objects` are more than a patch of an image of `size` bytes
 /// lays out sooner than a link writes it (`replace_sooner_objects`).
-pub fn fewer(objects: usize, size: usize) -> Result<(), String> {
-    let most = bald_performance_policy::fast_relink::PRODUCTION.replace_sooner_objects(size as u64);
+pub fn fewer(objects: usize, size: usize, loaded: &Loaded<'_>) -> Result<(), String> {
+    let most = bald_performance_policy::fast_relink::PRODUCTION.replace_sooner_objects(size as u64, rustc(loaded));
     match objects > most {
         true => Err(format!("the edit changes {objects} objects, more than {most}, which a full link places sooner")),
+        false => Ok(()),
+    }
+}
+/// Fail if `inputs`, the objects an edit changed, are more than a patch
+/// places sooner than a link (`fewer`), or as large as an edit whose
+/// patch of this output lost to the link in full (`bald_elf_replace_spaced`).
+pub fn tried(inputs: &[Input<'_>], size: usize, loaded: &Loaded<'_>, cache: &std::path::Path) -> Result<(), String> {
+    fewer(inputs.len(), size, loaded)?;
+    let bytes = inputs.iter().map(|input| input.data.len()).sum::<usize>();
+    match bald_elf_replace_spaced::Record::of(Some(cache)).large(bytes) {
+        true => Err(format!("the edit changes {} MiB, as much as one a full link placed sooner", bytes >> 20)),
         false => Ok(()),
     }
 }

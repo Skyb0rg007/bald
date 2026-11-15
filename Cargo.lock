@@ -3167,6 +3167,7 @@ dependencies = [
  "bald-elf-replace-kept",
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
+ "bald-elf-replace-spaced",
  "bald-elf-replace-state",
  "bald-elf-replace-zeroed",
  "bald-elf-types",

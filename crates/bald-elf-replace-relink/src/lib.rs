@@ -244,7 +244,7 @@ fn place(
     let loose = bald_elf_replace_old::loose(&attempt.changes);
     bald_elf_replace_old::sooner(loose, size, bald_elf_replace_old::rustc(loaded))?;
     let loose = |file: &&bald_fast_relink_plan::ChangedInput| !file.data.starts_with(b"!<arch>\n");
-    bald_elf_replace_old::fewer(attempt.changes.files.iter().filter(loose).count(), size)?;
+    bald_elf_replace_old::fewer(attempt.changes.files.iter().filter(loose).count(), size, loaded)?;
     let cache_path = read.cache_path().ok_or("no relink cache")?;
     let state = load_state(read)?;
     let remembered = if state.is_none() { verified::load(cache_path, loaded) } else { Vec::new() };
@@ -338,7 +338,7 @@ fn place(
         timer.phase("null-link");
         return Ok(());
     }
-    bald_elf_replace_old::fewer(inputs.len(), image.len())?;
+    bald_elf_replace_old::tried(&inputs, image.len(), loaded, cache_path)?;
     let mut changed = Vec::with_capacity(inputs.len());
     let keys = cache.name_hash_keys().ok_or("no cache name keys")?;
     let mut visibility = bald_elf_replace_imports::Visibility::default();

@@ -11,6 +11,13 @@
 //! link it kept waiting would have been sooner (a 12 MiB edit of DuckDB
 //! took a patch 630 ms and takes a link 260). An attempt that took twice
 //! what the link in full does, patched or refused, is spaced out at once.
+//!
+//! And an edit as large as one whose patch took longer than the link in
+//! full is not tried: what a patch costs for its size is the project's (a
+//! unity build's objects of thousands of sections, 40 ms a MiB where
+//! another's take 8), and no fixed share of the image tells it. The
+//! smallest such edit is remembered; every 32nd link it would stop is
+//! tried all the same, and one that then wins forgets it.
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -26,6 +33,10 @@ pub struct Record {
     skip: u32,
     /// What the last link in full took, in milliseconds; 0 if none is known.
     full: u32,
+    /// The KiB of the smallest edit whose patch lost to the link in full
+    /// (0 if none has), and the links not tried for being as large.
+    lost: u32,
+    stopped: u32,
 }
 
 impl Record {
@@ -39,16 +50,20 @@ impl Record {
 
     fn at(cache: Option<&Path>) -> Self {
         let path = cache.map(|cache| bald_input_cache_io::side_file(cache, ".elf-refused"));
-        let bytes = path.as_deref().and_then(|path| std::fs::read(path).ok()).filter(|bytes| bytes.len() == 12);
+        // (A record of 12 bytes is one from before edits' sizes were kept.)
+        let bytes =
+            path.as_deref().and_then(|path| std::fs::read(path).ok()).filter(|bytes| [12, 20].contains(&bytes.len()));
         let word = |at: usize| {
             bytes.as_deref().and_then(|bytes| bytes.get(at..at + 4)?.try_into().ok()).map(u32::from_le_bytes)
         };
-        Self { path, refused: word(0).unwrap_or(0), skip: word(4).unwrap_or(0), full: word(8).unwrap_or(0) }
+        let [refused, skip, full, lost, stopped] = [0, 4, 8, 12, 16].map(|at| word(at).unwrap_or(0));
+        Self { path, refused, skip, full, lost, stopped }
     }
 
     fn write(&self) {
         if let Some(path) = &self.path {
-            let bytes = [self.refused.to_le_bytes(), self.skip.to_le_bytes(), self.full.to_le_bytes()].concat();
+            let words = [self.refused, self.skip, self.full, self.lost, self.stopped];
+            let bytes = words.map(u32::to_le_bytes).concat();
             let _ = std::fs::write(path, bytes);
         }
     }
@@ -82,16 +97,35 @@ impl Record {
         }
     }
 
+    /// Whether an edit of `bytes` is as large as one whose patch lost:
+    /// then it is not tried, but for every 32nd.
+    pub fn large(&mut self, bytes: usize) -> bool {
+        EDIT.store(bytes, std::sync::atomic::Ordering::Relaxed);
+        if self.lost == 0 || bytes >> 10 < self.lost as usize {
+            return false;
+        }
+        self.stopped += 1;
+        if self.stopped >= 32 {
+            self.stopped = 0;
+        }
+        self.write();
+        self.stopped != 0
+    }
+
     /// A patch was made, in `took`.
     pub fn placed(mut self, took: Duration) {
         if let Some(link) = link().as_mut() {
             link.2 = true;
         }
+        let size = u32::try_from(EDIT.load(std::sync::atomic::Ordering::Relaxed) >> 10).unwrap_or(u32::MAX);
         if self.full != 0 && took > Duration::from_millis(self.full.into()) + COSTLY {
-            return self.refused(took);
+            // (An edit that was not measured has no size to remember.)
+            self.lost = if self.lost == 0 || size == 0 { self.lost.max(size) } else { self.lost.min(size) };
+            return self.refused(took.max(COSTLY));
         }
-        if self.refused != 0 {
+        if self.refused != 0 || self.lost != 0 && size >= self.lost {
             (self.refused, self.skip) = (0, 0);
+            self.lost = if size >= self.lost { 0 } else { self.lost };
             self.write();
         }
     }
@@ -106,6 +140,9 @@ impl Record {
 /// When this process's link began to look for a patch, what the attempt
 /// took before it was refused, and whether a patch was made instead.
 static LINK: Mutex<Option<(Instant, Duration, bool)>> = Mutex::new(None);
+
+/// The bytes of the objects this process's link found changed.
+static EDIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn link() -> std::sync::MutexGuard<'static, Option<(Instant, Duration, bool)>> {
     LINK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -172,5 +209,16 @@ mod tests {
         of().placed(COSTLY * 5);
         assert_eq!(of().skips(), Some((3, 3)));
         of().placed(COSTLY);
+        // An edit as large as one whose patch lost is not tried, but for
+        // every 32nd; a smaller one is, and a large one that wins forgets.
+        assert!(!of().large(8 << 20));
+        of().placed(COSTLY * 5);
+        assert!(!of().large(4 << 20));
+        of().placed(COSTLY);
+        let stopped = |bytes: usize| (0..64).filter(|_| of().large(bytes)).count();
+        assert_eq!((stopped(8 << 20), stopped(9 << 20), stopped((8 << 20) - 1024)), (62, 62, 0));
+        assert_eq!((0..32).map(|_| of().large(16 << 20)).collect::<Vec<_>>(), [vec![true; 31], vec![false]].concat());
+        of().placed(COSTLY);
+        assert_eq!(stopped(8 << 20), 0);
     }
 }

@@ -29,7 +29,7 @@ pub fn dependents<'a>(
     let users = tables.users(names).ok_or("data moves, and an input that may read it is unreadable")?;
     let held: FxHashSet<&str> = changed.iter().map(|c| c.key.as_str()).collect();
     let reached = held.len() + users.iter().filter(|(recorded, _)| !held.contains(stable(recorded).as_str())).count();
-    let most = PRODUCTION.replace_sooner_objects(image.elf.data.len() as u64);
+    let most = PRODUCTION.replace_sooner_objects(image.elf.data.len() as u64, bald_elf_replace_old::rustc(loaded));
     if reached > most {
         return Err(format!("what moves reaches {reached} objects, more than {most}, which a full link places sooner"));
     }

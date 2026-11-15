@@ -94,10 +94,14 @@ impl FastRelinkPolicy {
     /// writes 12 MiB of image in that. ruff's 196 MiB image links in
     /// 125 ms: its edits of 16 to 20 objects took a patch 140 to 160 ms,
     /// and ones of 160 to 190, half a second. Under 64 objects the patch
-    /// is tried whatever the image, and over 2,048 never.
+    /// is tried whatever the image, and over 2,048 never. `rustc`'s cost
+    /// more each, and its link in full less: 42 of mold's took a patch of
+    /// its 3.2 GiB image 640 ms where the link in full takes 950, and 133
+    /// (which had 63 unchanged ones laid out again) 1.5 s. An object for
+    /// each 40 MiB of image.
     #[inline]
-    pub fn replace_sooner_objects(self, image: u64) -> usize {
-        ((image >> 20) / 12).clamp(64, 2048) as usize
+    pub fn replace_sooner_objects(self, image: u64, rustc: bool) -> usize {
+        ((image >> 20) / if rustc { 40 } else { 12 }).clamp(64, 2048) as usize
     }
 
     #[inline]
@@ -179,9 +183,10 @@ mod tests {
         assert_eq!(PRODUCTION.replace_sooner_bytes(1008 * MIB, false), 21 * MIB);
         assert_eq!(PRODUCTION.replace_sooner_bytes(MIB, true), MIB);
         // ruff, mold's Rust build, and a program past every limit.
-        assert_eq!(PRODUCTION.replace_sooner_objects(196 * MIB), 64);
-        assert_eq!(PRODUCTION.replace_sooner_objects(3065 * MIB), 255);
-        assert_eq!(PRODUCTION.replace_sooner_objects(1 << 40), 2048);
+        assert_eq!(PRODUCTION.replace_sooner_objects(196 * MIB, false), 64);
+        assert_eq!(PRODUCTION.replace_sooner_objects(3065 * MIB, false), 255);
+        assert_eq!(PRODUCTION.replace_sooner_objects(3065 * MIB, true), 76);
+        assert_eq!(PRODUCTION.replace_sooner_objects(1 << 40, false), 2048);
     }
 
     #[test]
