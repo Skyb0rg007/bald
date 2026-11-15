@@ -142,12 +142,12 @@ fn load_flags_of(image: &Path, section: &str) -> (String, bool) {
     let relro = headers.iter().any(|line| line.starts_with("GNU_RELRO"));
     let mapping = text.split("Section to Segment mapping:").nth(1).unwrap_or("");
     for (index, row) in mapping.lines().skip(2).enumerate() {
-        if row.split_whitespace().skip(1).any(|name| name == section) {
-            if let Some(header) = headers.get(index).filter(|header| header.starts_with("LOAD")) {
-                let flags = header.split_whitespace().collect::<Vec<_>>();
-                // LOAD off vaddr paddr filesz memsz FLAGS... align
-                return (flags[6..flags.len() - 1].concat(), relro);
-            }
+        if row.split_whitespace().skip(1).any(|name| name == section)
+            && let Some(header) = headers.get(index).filter(|header| header.starts_with("LOAD"))
+        {
+            let flags = header.split_whitespace().collect::<Vec<_>>();
+            // LOAD off vaddr paddr filesz memsz FLAGS... align
+            return (flags[6..flags.len() - 1].concat(), relro);
         }
     }
     (String::new(), relro)

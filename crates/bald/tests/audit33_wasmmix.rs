@@ -229,7 +229,7 @@ fn lld_unextracted_library_member_gives_a_later_definition_its_export_position()
         "__attribute__((weak)) int hook(void) { return 6; }\nint lonly(void) { return 3; }\n",
         &flags,
     );
-    let library = archive(dir, "l.a", &[member.clone()]);
+    let library = archive(dir, "l.a", std::slice::from_ref(&member));
     for (mode, inputs) in [
         ("archive", vec![library.into_os_string(), main.clone().into_os_string()]),
         ("start-lib", vec!["--start-lib".into(), member.into_os_string(), "--end-lib".into(), main.into_os_string()]),
@@ -415,7 +415,7 @@ fn lld_archive_member_extracted_while_reading_keeps_its_comdat_for_a_later_objec
         "extern \"C\" void other();\nextern \"C\" void (*volatile keep)() = other;\n",
         &flags,
     );
-    let library = archive(dir, "lib.a", &[member.clone()]);
+    let library = archive(dir, "lib.a", std::slice::from_ref(&member));
     for (mode, inputs) in [
         ("archive", vec![first.as_os_str(), library.as_os_str(), later.as_os_str()]),
         (

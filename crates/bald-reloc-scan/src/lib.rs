@@ -20,9 +20,13 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
     }
 }
 
+/// GNU PIE calls to hidden definitions: the global, the calling symbol, and
+/// whether the call was localized.
+pub type HiddenCalls = Option<Box<Vec<(GlobalId, InputSymbolId, bool)>>>;
+
 /// Per-file demands discovered while streaming allocated relocations.
 pub struct ScanResult {
-    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
+    pub gnu_hidden_calls: HiddenCalls,
     pub got: Vec<GotEntry>,
     pub gnu_relaxed_got: Option<Box<Vec<GlobalId>>>,
     /// Ordinary global addresses queued for layout's typed namespace merge.
@@ -803,7 +807,7 @@ pub mod import_filter;
 /// GNU PIE call demands localize hidden definitions without changing ELF visibility.
 #[inline]
 pub fn record_hidden_call(
-    calls: &mut Option<Box<Vec<(GlobalId, InputSymbolId, bool)>>>,
+    calls: &mut HiddenCalls,
     cx: &ScanCommonInputs<'_>,
     target: (Option<GlobalId>, InputSymbolId),
 ) {

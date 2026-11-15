@@ -49,8 +49,8 @@ _start:
 /// at crates/bald-layout-symbol-range/src/lib.rs).
 ///
 /// Category B. Reference: LLD 23.1.1 links each of these and the programs
-/// run (the minimal one exits 48, `__init_array_end - __init_array_start`
-/// + 40). ld.lld-mode `-s`/`--strip-all` writes no `.symtab`, so the
+/// run (the minimal one exits 48, `__init_array_end - __init_array_start` +
+/// 40). ld.lld-mode `-s`/`--strip-all` writes no `.symtab`, so the
 /// output-section index table handed to `lld_end_section` is empty, and
 /// any reference to `__init_array_end` (`__fini_array_end`,
 /// `__preinit_array_end`) indexes it. glibc's static start-up names those

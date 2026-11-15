@@ -105,7 +105,7 @@ fn a34_fixregress15_01_provide_after_a_definition_of_the_same_name_stays_inactiv
     let verbose = String::from_utf8(verbose.stdout).unwrap();
     let mut lines = verbose.lines().skip_while(|line| !line.starts_with("=====")).skip(1);
     let default: Vec<&str> = lines.by_ref().take_while(|line| !line.starts_with("=====")).collect();
-    assert!(default.iter().any(|line| *line == "SECTIONS"), "ld --verbose prints its default script");
+    assert!(default.contains(&"SECTIONS"), "ld --verbose prints its default script");
     let full = default.join("\n").replacen("\nSECTIONS\n", "\nx = 1;\nPROVIDE(x = 2);\nSECTIONS\n", 1);
     std::fs::write(dir.join("full.ld"), full).unwrap();
     let cases: [&[&str]; 4] = [

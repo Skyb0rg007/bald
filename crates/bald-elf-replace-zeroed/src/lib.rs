@@ -62,7 +62,10 @@ pub fn read(cache: &Path, generation: &[u8; 16]) -> Option<Zeroed> {
 
 /// The records the links of this process have read, by generation: what
 /// finds where an object was has the cache's records, and not its path.
-static READ: Mutex<Vec<([u8; 16], Option<Arc<Zeroed>>)>> = Mutex::new(Vec::new());
+static READ: Mutex<Vec<Generation>> = Mutex::new(Vec::new());
+
+/// A cache generation, and its record if it has one.
+type Generation = ([u8; 16], Option<Arc<Zeroed>>);
 
 /// Read the record beside `cache` for [`of`] to answer from.
 pub fn load(cache: &Path, generation: &[u8; 16]) {

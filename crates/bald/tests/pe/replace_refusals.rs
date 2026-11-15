@@ -307,7 +307,13 @@ fn grouped_table_entries_stay_between_their_markers() {
         assert!(end >= start + 4, "reversed registry markers");
         let live = read_at_rva(&t.path("app.exe"), start + 4, (end - start - 4) as usize);
         let values = |bytes: &[u8]| {
-            bytes.chunks_exact(4).map(|word| read_u32(word, 0)).filter(|&value| value != 0).collect::<Vec<_>>()
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|word| read_u32(word, 0))
+                .filter(|&value| value != 0)
+                .collect::<Vec<_>>()
         };
         let expected: Vec<_> = (1..=count as u32).collect();
         assert_eq!(values(&live), expected, "all entries remain between markers");

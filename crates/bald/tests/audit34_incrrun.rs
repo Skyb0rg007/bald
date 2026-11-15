@@ -301,6 +301,7 @@ const RECEIVER_B: &str = "int f6(int x) { return x * 3 + 107; }\nint anchor_b(vo
 ///   constant in a.c's `f3` and relink: the patch frees the old range it
 ///   records for `a.o`, which covers `b.o`'s `f6` beside `f3`, and fills it
 ///   with `int3`.
+///
 /// In both, `main`'s call to `f6` traps.
 ///
 /// Offending function: `bald-elf-replace-plan/src/lib.rs` `plan`: `freed`

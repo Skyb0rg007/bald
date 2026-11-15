@@ -249,7 +249,7 @@ fn packed_relocations(behaviour: &str) {
         printf(\"%d %s %s %d\\n\", pick(argc), names[argc % count], own[argc % 3], count);\n  return 0;\n}\n";
     let lib = |count: usize| {
         let names: String = (0..count).map(|n| format!("\"name {n}\", ")).collect();
-        let import = if count % 2 == 0 { " + (getppid() > 0)" } else { "" };
+        let import = if count.is_multiple_of(2) { " + (getppid() > 0)" } else { "" };
         format!(
             "#include <unistd.h>\nint count = {count};\nconst char *const names[] = {{{names}}};\n\
              int add(int x) {{ return x + {count}{import}; }}\nint scale(int x) {{ return x * {count}; }}\n\

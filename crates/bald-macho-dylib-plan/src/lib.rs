@@ -35,7 +35,9 @@ pub fn plan_with_previous(
 ) -> Plan {
     // Keep the synthetic file's identity until symbol ownership is proved;
     // a separate input may export the same name under the same install name.
-    let mut winners: FxHashMap<&[u8], Option<(bool, usize, bool, usize)>> =
+    // Weak, reexport parent, reexported, index: the lowest rank wins.
+    type Rank = (bool, usize, bool, usize);
+    let mut winners: FxHashMap<&[u8], Option<Rank>> =
         previous.iter().flat_map(|edge| &edge.symbols).map(|symbol| (symbol.as_slice(), None)).collect();
     if !winners.is_empty() {
         for (index, library) in dylibs.iter().enumerate() {

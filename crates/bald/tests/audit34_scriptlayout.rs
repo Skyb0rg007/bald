@@ -245,6 +245,7 @@ fn symbol(case: &Case, name: &str) -> u64 {
 /// - `.a : { *(.a) . += end_sym > 0x1000 ? (end_sym - 0x1000) / 2 : 0; } .b :
 ///   {..} end_sym = .;` → GNU end_sym 0x1018 (self-consistent: `.a` is 0xd
 ///   bytes); bald end_sym 0x1010 with `.a` 1 byte (the first-pass value).
+///
 /// ld.lld mode matches LLD 23 for all three.
 /// Offender: GNU-mode script passes — crates/bald-layout-script-walk/src/walker.rs
 /// (`moved_back` raised on every pass), crates/bald-layout-script-regions

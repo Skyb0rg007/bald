@@ -207,7 +207,7 @@ fn lld_thin_lto_alias_symbolization_preserves_identity_and_determinism() {
                 ]),
                 "link alias caller",
             );
-            run_ok(&mut Command::new(dir.join("caller")).current_dir(dir), "alias calls and pointer identity");
+            run_ok(Command::new(dir.join("caller")).current_dir(dir), "alias calls and pointer identity");
         }
     };
     let results = link_and_symbolize(dir, &["-shared", "la.o", "lb.o"], &names);

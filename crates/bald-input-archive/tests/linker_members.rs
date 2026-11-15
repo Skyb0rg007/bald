@@ -6,7 +6,7 @@ use std::path::Path;
 fn member(archive: &mut Vec<u8>, name: &str, bytes: &[u8]) {
     archive.extend_from_slice(format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, 0, bytes.len()).as_bytes());
     archive.extend_from_slice(bytes);
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         archive.push(b'\n');
     }
 }

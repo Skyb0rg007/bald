@@ -234,6 +234,44 @@ pub fn sort_read_only_first(sections: &[OutputSection], order: &mut [OutputSecti
     });
 }
 
+/// Keep x86-64 large sections outside the contiguous small-model window.
+pub fn sort_large(sections: &[OutputSection], order: &mut [OutputSectionId], after_bss: bool) {
+    order.sort_by_key(|&id| {
+        let section = &sections[id];
+        let flags = section.flags;
+        if flags & SHF_ALLOC == 0 {
+            5
+        } else if section.rank < 15 {
+            0
+        } else if flags & (0x1000_0000 | SHF_EXECINSTR) == 0x1000_0000 | SHF_EXECINSTR {
+            1
+        } else if after_bss && flags & 0x1000_0000 != 0 && flags & SHF_WRITE == 0 {
+            3
+        } else if after_bss && flags & 0x1000_0000 != 0 && !section.is_nobits() {
+            4
+        } else {
+            2
+        }
+    });
+}
+
+/// GNU --rosegment puts code and the ELF headers before one readonly data run.
+#[cold]
+pub fn sort_rosegment(sections: &[OutputSection], order: &mut [OutputSectionId]) {
+    order.sort_by_key(|id| {
+        let flags = sections[*id].flags;
+        if flags & SHF_ALLOC == 0 {
+            3
+        } else if flags & SHF_EXECINSTR != 0 {
+            0
+        } else if flags & SHF_WRITE == 0 {
+            1
+        } else {
+            2
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::{sort, sort_read_only_first, unwind_place};
@@ -293,42 +331,4 @@ mod tests {
         sort_read_only_first(&sections, &mut order);
         assert_eq!(order.iter().map(|id| id.index()).collect::<Vec<_>>(), [1, 2, 3, 0, 4, 5]);
     }
-}
-
-/// Keep x86-64 large sections outside the contiguous small-model window.
-pub fn sort_large(sections: &[OutputSection], order: &mut [OutputSectionId], after_bss: bool) {
-    order.sort_by_key(|&id| {
-        let section = &sections[id];
-        let flags = section.flags;
-        if flags & SHF_ALLOC == 0 {
-            5
-        } else if section.rank < 15 {
-            0
-        } else if flags & (0x1000_0000 | SHF_EXECINSTR) == 0x1000_0000 | SHF_EXECINSTR {
-            1
-        } else if after_bss && flags & 0x1000_0000 != 0 && flags & SHF_WRITE == 0 {
-            3
-        } else if after_bss && flags & 0x1000_0000 != 0 && !section.is_nobits() {
-            4
-        } else {
-            2
-        }
-    });
-}
-
-/// GNU --rosegment puts code and the ELF headers before one readonly data run.
-#[cold]
-pub fn sort_rosegment(sections: &[OutputSection], order: &mut [OutputSectionId]) {
-    order.sort_by_key(|id| {
-        let flags = sections[*id].flags;
-        if flags & SHF_ALLOC == 0 {
-            3
-        } else if flags & SHF_EXECINSTR != 0 {
-            0
-        } else if flags & SHF_WRITE == 0 {
-            1
-        } else {
-            2
-        }
-    });
 }

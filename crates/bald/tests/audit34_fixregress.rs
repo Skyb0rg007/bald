@@ -136,7 +136,8 @@ fn sh4_object(
         off
     };
     // (name offset, type, flags, data, link, info, align, entsize)
-    let mut headers: Vec<(u32, u32, u32, Vec<u8>, u32, u32, u32, u32)> = Vec::new();
+    type Header = (u32, u32, u32, Vec<u8>, u32, u32, u32, u32);
+    let mut headers: Vec<Header> = Vec::new();
     for (name, kind, flags, data) in sections {
         let n = name_off(&mut shstr, name);
         headers.push((n, *kind, *flags, data.to_vec(), 0, 0, 4, 0));
@@ -184,13 +185,13 @@ fn sh4_object(
     let mut out = vec![0u8; 52];
     let mut placed = Vec::new();
     for header in &headers {
-        while out.len() % 4 != 0 {
+        while !out.len().is_multiple_of(4) {
             out.push(0);
         }
         placed.push(out.len() as u32);
         out.extend_from_slice(&header.3);
     }
-    while out.len() % 4 != 0 {
+    while !out.len().is_multiple_of(4) {
         out.push(0);
     }
     let shoff = out.len() as u32;

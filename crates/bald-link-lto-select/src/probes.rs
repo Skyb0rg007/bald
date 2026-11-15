@@ -147,7 +147,7 @@ pub(super) fn members(
                 RawInput::Dso(dso) if !dso.as_needed || kept_dsos.contains(&read) => {
                     // Query only the active COMMON names, never all shared symbols.
                     commons.retain(|name, &mut (_, local)| {
-                        local || !dso.defs.get(*name).is_some_and(|symbol| dso.displaces_common(symbol))
+                        local || !dso.defs.get(name).is_some_and(|symbol| dso.displaces_common(symbol))
                     });
                     if let Some(growth) = &mut growth {
                         for reference in &dso.refs {

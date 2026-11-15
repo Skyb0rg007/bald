@@ -326,7 +326,8 @@ fn elf32_object(
         symtab.extend_from_slice(&h16(shndx));
     }
     // (name, type, flags, link, info, align, entsize, bytes)
-    let mut headers: Vec<(u32, u32, u32, u32, u32, u32, u32, Vec<u8>)> = Vec::new();
+    type Header = (u32, u32, u32, u32, u32, u32, u32, Vec<u8>);
+    let mut headers: Vec<Header> = Vec::new();
     for (sec, kind, flags, bytes) in sections {
         let n = name(&mut shstr, sec);
         headers.push((n, *kind, *flags, 0, 0, 4, 0, bytes.clone()));
@@ -351,13 +352,13 @@ fn elf32_object(
     let mut out = vec![0u8; 52];
     let mut offsets = Vec::new();
     for header in &headers {
-        while out.len() % 4 != 0 {
+        while !out.len().is_multiple_of(4) {
             out.push(0);
         }
         offsets.push(out.len() as u32);
         out.extend_from_slice(&header.7);
     }
-    while out.len() % 4 != 0 {
+    while !out.len().is_multiple_of(4) {
         out.push(0);
     }
     let shoff = out.len() as u32;
@@ -556,7 +557,7 @@ fn a34_minorarch_08_gnu_loongarch_call_of_undefined_weak_jumps_to_zero() {
     );
     case.link("ld", &["--no-relax", &obj, "-o", "weakcall.out"]);
     let text = case.section_bytes("weakcall.out", ".text");
-    let words: Vec<u32> = text.chunks_exact(4).take(6).map(|w| u32::from_le_bytes(w.try_into().unwrap())).collect();
+    let words: Vec<u32> = text.as_chunks::<4>().0.iter().take(6).map(|&w| u32::from_le_bytes(w)).collect();
     assert_eq!(
         words,
         [0x4c00_0001, 0x4c00_0000, 0x1e00_0001, 0x4c00_0001, 0x1e00_000c, 0x4c00_0000],

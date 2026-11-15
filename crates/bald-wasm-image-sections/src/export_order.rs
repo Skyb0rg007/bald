@@ -12,79 +12,6 @@ pub struct ExportOrder<'a> {
     sections: HashMap<&'a str, usize>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use bald_wasm_object::object::{Import, Symbol};
-
-    fn symbol(name: &'static str, kind: u8) -> Symbol<'static> {
-        Symbol { name, kind, flags: 0, index: 0, offset: 0, size: 0, alignment: 0 }
-    }
-
-    #[test]
-    fn bounds_follow_live_segment_order_with_adjacent_endpoints() {
-        let mut order = ExportOrder::new(&Options::default(), &[], &[], true);
-        order.section_order(["zz_sec", "zz_sec", "mm_sec", "aa_sec"].into_iter());
-        let mut names =
-            ["__stop_aa_sec", "__start_aa_sec", "__stop_mm_sec", "__stop_zz_sec", "__start_mm_sec", "__start_zz_sec"];
-        names.sort_by_key(|name| order.rank(name));
-        assert_eq!(
-            names,
-            ["__start_zz_sec", "__stop_zz_sec", "__start_mm_sec", "__stop_mm_sec", "__start_aa_sec", "__stop_aa_sec",]
-        );
-        assert_eq!(order.sections.len(), 3);
-        assert!(order.rank("__tls_base") < order.rank(names[0]));
-    }
-
-    #[test]
-    fn only_linker_made_table_follows_optional_symbols() {
-        let opts = Options { export_table: true, ..Options::default() };
-        let native = Object { symbols: vec![symbol("go", 0)], ..Object::default() };
-        let order = ExportOrder::new(&opts, &[native], &[true], true);
-        assert!(order.rank("go") < order.rank("__heap_base"));
-        assert!(order.rank("__heap_base") < order.rank("__indirect_function_table"));
-        assert!(order.rank("__tls_base") < order.rank("__indirect_function_table"));
-        assert!(order.rank("__indirect_function_table") < order.rank("__start_items"));
-
-        for modern in [false, true] {
-            let object = Object {
-                symbols: if modern {
-                    vec![symbol("go", 0), symbol("__indirect_function_table", 5)]
-                } else {
-                    vec![symbol("go", 0)]
-                },
-                tables: vec![Import { module: "env", name: "__indirect_function_table", ty: 0 }],
-                ..Object::default()
-            };
-            let objects = [object];
-            let order = ExportOrder::new(&opts, &objects, &[true], true);
-            assert!(order.rank("go") < order.rank("__indirect_function_table"));
-            assert!(order.rank("__indirect_function_table") < order.rank("__heap_base"));
-        }
-    }
-
-    #[test]
-    fn input_bound_definition_keeps_its_input_position() {
-        let objects = [Object { symbols: vec![symbol("__stop_aa_sec", 1), symbol("go", 0)], ..Object::default() }];
-        let mut order = ExportOrder::new(&Options::default(), &objects, &[true], true);
-        order.section_order(["zz_sec", "aa_sec"].into_iter());
-        assert!(order.rank("__stop_aa_sec") < order.rank("go"));
-        assert!(order.rank("go") < order.rank("__start_zz_sec"));
-    }
-
-    #[test]
-    fn memory_flag_precedes_generated_bounds_but_not_input_definitions() {
-        let objects = [Object { symbols: vec![symbol("__stop_input", 1)], ..Object::default() }];
-        let mut order = ExportOrder::new(&Options::default(), &objects, &[true], true);
-        order.section_order(["zz_sec", "aa_sec"].into_iter());
-        let flag = order.rank("__wasm_init_memory_flag");
-        assert!(order.rank("__stop_input") < flag);
-        assert!(order.rank("__wasm_first_page_end") < flag);
-        assert!(flag < order.rank("__start_zz_sec"));
-        assert!(order.rank("__stop_aa_sec") < order.rank("__wasm_init_memory"));
-    }
-}
-
 /// Made after the inputs, when nothing refers to them first.
 const OPTIONAL: [&str; 13] = [
     "__dso_handle",
@@ -192,5 +119,78 @@ impl<'a> ExportOrder<'a> {
         } else {
             (7, 0, 0)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bald_wasm_object::object::{Import, Symbol};
+
+    fn symbol(name: &'static str, kind: u8) -> Symbol<'static> {
+        Symbol { name, kind, flags: 0, index: 0, offset: 0, size: 0, alignment: 0 }
+    }
+
+    #[test]
+    fn bounds_follow_live_segment_order_with_adjacent_endpoints() {
+        let mut order = ExportOrder::new(&Options::default(), &[], &[], true);
+        order.section_order(["zz_sec", "zz_sec", "mm_sec", "aa_sec"].into_iter());
+        let mut names =
+            ["__stop_aa_sec", "__start_aa_sec", "__stop_mm_sec", "__stop_zz_sec", "__start_mm_sec", "__start_zz_sec"];
+        names.sort_by_key(|name| order.rank(name));
+        assert_eq!(
+            names,
+            ["__start_zz_sec", "__stop_zz_sec", "__start_mm_sec", "__stop_mm_sec", "__start_aa_sec", "__stop_aa_sec",]
+        );
+        assert_eq!(order.sections.len(), 3);
+        assert!(order.rank("__tls_base") < order.rank(names[0]));
+    }
+
+    #[test]
+    fn only_linker_made_table_follows_optional_symbols() {
+        let opts = Options { export_table: true, ..Options::default() };
+        let native = Object { symbols: vec![symbol("go", 0)], ..Object::default() };
+        let order = ExportOrder::new(&opts, &[native], &[true], true);
+        assert!(order.rank("go") < order.rank("__heap_base"));
+        assert!(order.rank("__heap_base") < order.rank("__indirect_function_table"));
+        assert!(order.rank("__tls_base") < order.rank("__indirect_function_table"));
+        assert!(order.rank("__indirect_function_table") < order.rank("__start_items"));
+
+        for modern in [false, true] {
+            let object = Object {
+                symbols: if modern {
+                    vec![symbol("go", 0), symbol("__indirect_function_table", 5)]
+                } else {
+                    vec![symbol("go", 0)]
+                },
+                tables: vec![Import { module: "env", name: "__indirect_function_table", ty: 0 }],
+                ..Object::default()
+            };
+            let objects = [object];
+            let order = ExportOrder::new(&opts, &objects, &[true], true);
+            assert!(order.rank("go") < order.rank("__indirect_function_table"));
+            assert!(order.rank("__indirect_function_table") < order.rank("__heap_base"));
+        }
+    }
+
+    #[test]
+    fn input_bound_definition_keeps_its_input_position() {
+        let objects = [Object { symbols: vec![symbol("__stop_aa_sec", 1), symbol("go", 0)], ..Object::default() }];
+        let mut order = ExportOrder::new(&Options::default(), &objects, &[true], true);
+        order.section_order(["zz_sec", "aa_sec"].into_iter());
+        assert!(order.rank("__stop_aa_sec") < order.rank("go"));
+        assert!(order.rank("go") < order.rank("__start_zz_sec"));
+    }
+
+    #[test]
+    fn memory_flag_precedes_generated_bounds_but_not_input_definitions() {
+        let objects = [Object { symbols: vec![symbol("__stop_input", 1)], ..Object::default() }];
+        let mut order = ExportOrder::new(&Options::default(), &objects, &[true], true);
+        order.section_order(["zz_sec", "aa_sec"].into_iter());
+        let flag = order.rank("__wasm_init_memory_flag");
+        assert!(order.rank("__stop_input") < flag);
+        assert!(order.rank("__wasm_first_page_end") < flag);
+        assert!(flag < order.rank("__start_zz_sec"));
+        assert!(order.rank("__stop_aa_sec") < order.rank("__wasm_init_memory"));
     }
 }

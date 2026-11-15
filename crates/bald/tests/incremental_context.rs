@@ -162,7 +162,7 @@ fn in_place_linker_upgrade_cannot_reuse_its_old_output() {
     let view = bald_elf64_view::Elf64View::parse(&bytes).unwrap();
     let noted = (0..view.section_count()).filter_map(|i| view.section(i));
     let noted = noted.filter(|&s| view.section_name(s) == Some(b".note.gnu.build-id".as_slice()));
-    if let Some(id) = noted.filter_map(|s| s.file_range(bytes.len())).last() {
+    if let Some(id) = noted.filter_map(|s| s.file_range(bytes.len())).next_back() {
         bytes[id.end - 1] ^= 1;
     }
     let mut file = std::fs::OpenOptions::new().write(true).open(&binary).unwrap();

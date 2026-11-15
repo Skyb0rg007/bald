@@ -460,7 +460,7 @@ pub fn apply_section<'link>(
                 (sym >= obj.first_global).then(|| resolution.file_globals[file.index()][sym - obj.first_global]);
             let target =
                 bald_reloc_scan::target_of(global, InputSymbolId::new(file, SymbolId::from_usize_unchecked(sym)));
-            tlsdesc_form(layout.shared, interposable(sym), &layout.got, target)
+            tlsdesc_form(layout.shared, interposable(sym), layout.got, target)
         };
         match rtype {
             R_LARCH_32 => {

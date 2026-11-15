@@ -17,10 +17,15 @@ const WEAK_EXTERNAL: u8 = 105;
 const TEXT: u32 = 0x6050_0020;
 const DATA: u32 = 0xC030_0040;
 
+/// A relocation: `(offset, symbol index, type)`.
+type Relocation = (u32, u32, u16);
+/// A section: name, characteristics, data and relocations.
+type Section = ([u8; 8], u32, Vec<u8>, Vec<Relocation>);
+
 /// A COFF object built record by record.
 struct Coff {
     machine: u16,
-    sections: Vec<([u8; 8], u32, Vec<u8>, Vec<(u32, u32, u16)>)>,
+    sections: Vec<Section>,
     symbols: Vec<[u8; 18]>,
     strings: Vec<u8>,
 }
@@ -920,5 +925,5 @@ fn a34_coffin_20_arm64_thunk_growth_rechecks_direct_branches() {
     let (_, text) = pe_section(&image, b".text");
     // near is initially +32764 from main. The required far island moves it
     // out of reach, so the second planning pass also adds main's island.
-    assert_eq!(text.chunks_exact(4).filter(|word| *word == 0xd61f0200u32.to_le_bytes()).count(), 2);
+    assert_eq!(text.as_chunks::<4>().0.iter().filter(|&&word| word == 0xd61f0200u32.to_le_bytes()).count(), 2);
 }

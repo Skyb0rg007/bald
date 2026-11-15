@@ -50,9 +50,11 @@ fn observe(image: &Path) -> (Vec<String>, u32) {
     let inits = section(&data, "__mod_init_func").expect("an initializer table");
     let start = inits.file_offset as usize;
     let order = data[start..start + inits.size as usize]
-        .chunks_exact(8)
-        .map(|slot| {
-            let address = u64::from_le_bytes(slot.try_into().unwrap());
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|&slot| {
+            let address = u64::from_le_bytes(slot);
             (symbols.iter())
                 .find(|s| s.n_type & 0x0e == 0x0e && s.n_value == address)
                 .map_or_else(|| format!("{address:#x}"), |s| s.name.clone())

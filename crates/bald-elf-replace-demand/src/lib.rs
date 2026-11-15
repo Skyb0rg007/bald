@@ -123,8 +123,12 @@ pub(crate) fn strong_requests(object: &bald_elf_replace_state::Object) -> impl I
 
 /// Strong undefined names in the current symbol table, retaining order and duplicates.
 pub(crate) fn requests<'a>(object: &'a Object<'_>) -> impl Iterator<Item = &'a [u8]> {
-    object.symbols.iter().enumerate().filter_map(|(i, symbol)| {
-        (symbol.binding() != STB_LOCAL && symbol.binding() != STB_WEAK && symbol.shndx == u32::from(SHN_UNDEF))
-            .then(|| object.symbol_name(i))
-    })
+    object
+        .symbols
+        .iter()
+        .enumerate()
+        .filter(|&(_, symbol)| {
+            symbol.binding() != STB_LOCAL && symbol.binding() != STB_WEAK && symbol.shndx == u32::from(SHN_UNDEF)
+        })
+        .map(|(i, _)| object.symbol_name(i))
 }

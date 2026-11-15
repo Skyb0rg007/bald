@@ -74,7 +74,7 @@ fn lld_sysv_imported_ifunc_binds_after_archive_inserted_definitions() {
     }
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    bald_test_support_base::fs::make_file_link(&bald_executable(), &dir.join("ld.lld")).unwrap();
+    bald_test_support_base::fs::make_file_link(bald_executable(), dir.join("ld.lld")).unwrap();
     for (name, source) in [
         (
             "b",

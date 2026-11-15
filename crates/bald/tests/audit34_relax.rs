@@ -247,7 +247,7 @@ fn a34_relax_04_lld_loongarch32_ie_becomes_le() {
         );
         // ori $a0, $zero, 16 must materialize this thread-local's TP offset.
         let code = read_at_va(&image, symbol(&image, "_start"), 8);
-        assert!(code.chunks_exact(4).any(|word| word == [0x04, 0x40, 0x80, 0x03]), "{text}");
+        assert!(code.as_chunks::<4>().0.contains(&[0x04, 0x40, 0x80, 0x03]), "{text}");
         let sections = readelf_stdout(&["-SW"], &image);
         assert!(!sections.lines().any(|line| line.split_whitespace().any(|column| column == ".got")), "{sections}");
     }

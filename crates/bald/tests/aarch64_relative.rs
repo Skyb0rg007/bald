@@ -491,8 +491,8 @@ fn small_pic_ifunc_slots_remain_unsigned_reachable_across_multiple_pages() {
             let start = sym_addr(&image, "_start");
             let mut loaded = std::collections::BTreeSet::new();
             let loads = read_at_va(&image, start + 4, 4096);
-            for bytes in loads.chunks_exact(4) {
-                let instruction = u32::from_le_bytes(bytes.try_into().unwrap());
+            for &bytes in loads.as_chunks::<4>().0 {
+                let instruction = u32::from_le_bytes(bytes);
                 let slot = (anchor & !0xfff) + u64::from((instruction >> 10) & 0xfff) * 8;
                 assert!((slots..slots + 8192).contains(&slot));
                 loaded.insert(slot);

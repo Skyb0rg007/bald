@@ -52,52 +52,6 @@ fn default_allows_for(object: &str, symbol: &[u8], i386: bool, eager: bool) -> b
 
 #[cfg(test)]
 mod reference;
-#[cfg(test)]
-mod packed_tests {
-    use super::{default_allows, default_allows_for, reference};
-    #[test]
-    fn immutable_exclusion_packing_preserves_every_rule_and_boundary() {
-        let mut symbols = vec![b"user".to_vec(), vec![b'x', 0xff]];
-        for name in reference::EXCLUDED_SYMBOLS
-            .iter()
-            .chain(reference::EXCLUDED_I386_SYMBOLS)
-            .chain(reference::EXCLUDED_PREFIXES)
-            .chain(reference::EXCLUDED_SUFFIXES)
-        {
-            for value in [name.to_string(), format!("_{name}"), format!("{name}x"), format!("x{name}")] {
-                symbols.push(value.into_bytes());
-            }
-        }
-        let mut objects = vec!["user.o".to_owned(), "user.a(member.o)".to_owned()];
-        for name in reference::EXCLUDED_OBJECTS {
-            objects.extend([name.to_string(), format!("dir/{name}"), format!("dir\\{name}"), name.to_uppercase()]);
-        }
-        for name in reference::EXCLUDED_LIBRARIES {
-            for suffix in ["a", "lib", "so"] {
-                objects.extend([
-                    format!("{name}.{suffix}(member.o)"),
-                    format!("dir/{name}.{suffix}(member.o)"),
-                    format!("{name}.{suffix}(member.o"),
-                    format!("{name}x.{suffix}(member.o)"),
-                ]);
-            }
-        }
-        for object in objects {
-            for symbol in &symbols {
-                for i386 in [false, true] {
-                    assert_eq!(default_allows(&object, symbol, i386), reference::default_allows(&object, symbol, i386),);
-                    for eager in [false, true] {
-                        assert_eq!(
-                            default_allows_for(&object, symbol, i386, eager),
-                            reference::default_allows_for(&object, symbol, i386, eager),
-                            "{object} {symbol:?} i386={i386} eager={eager}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
 
 /// BFD's PE auto-export rules differ from LLD's runtime exclusions.
 fn gnu_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
@@ -162,5 +116,51 @@ fn gnu_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
             "crtend.o",
         ]
         .contains(&base(object))
+    }
+}
+#[cfg(test)]
+mod packed_tests {
+    use super::{default_allows, default_allows_for, reference};
+    #[test]
+    fn immutable_exclusion_packing_preserves_every_rule_and_boundary() {
+        let mut symbols = vec![b"user".to_vec(), vec![b'x', 0xff]];
+        for name in reference::EXCLUDED_SYMBOLS
+            .iter()
+            .chain(reference::EXCLUDED_I386_SYMBOLS)
+            .chain(reference::EXCLUDED_PREFIXES)
+            .chain(reference::EXCLUDED_SUFFIXES)
+        {
+            for value in [name.to_string(), format!("_{name}"), format!("{name}x"), format!("x{name}")] {
+                symbols.push(value.into_bytes());
+            }
+        }
+        let mut objects = vec!["user.o".to_owned(), "user.a(member.o)".to_owned()];
+        for name in reference::EXCLUDED_OBJECTS {
+            objects.extend([name.to_string(), format!("dir/{name}"), format!("dir\\{name}"), name.to_uppercase()]);
+        }
+        for name in reference::EXCLUDED_LIBRARIES {
+            for suffix in ["a", "lib", "so"] {
+                objects.extend([
+                    format!("{name}.{suffix}(member.o)"),
+                    format!("dir/{name}.{suffix}(member.o)"),
+                    format!("{name}.{suffix}(member.o"),
+                    format!("{name}x.{suffix}(member.o)"),
+                ]);
+            }
+        }
+        for object in objects {
+            for symbol in &symbols {
+                for i386 in [false, true] {
+                    assert_eq!(default_allows(&object, symbol, i386), reference::default_allows(&object, symbol, i386),);
+                    for eager in [false, true] {
+                        assert_eq!(
+                            default_allows_for(&object, symbol, i386, eager),
+                            reference::default_allows_for(&object, symbol, i386, eager),
+                            "{object} {symbol:?} i386={i386} eager={eager}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

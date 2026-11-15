@@ -5,6 +5,9 @@ use bald_script_expr::AssignId;
 use bald_script_sections::{Command, SecCommand};
 use rustc_hash::FxHashSet;
 
+/// A name an expression reads, and the DEFINED predicate guarding the read.
+pub type GuardedRead<'a> = (&'a [u8], Option<Box<bald_script_expr::Expr>>);
+
 pub fn explicit(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize, provides: &mut Vec<PositionalProvide>) {
     let Some(script) = args.elf.script.script_sections.as_deref().filter(|s| !s.lld) else {
         return;
@@ -89,9 +92,7 @@ fn arithmetic(expression: &bald_script_expr::Expr) -> bool {
 
 /// Preserve DEFINED-only branch predicates until the input boundary's known
 /// definitions can choose which value operands are actually read.
-pub fn guarded_arithmetic_reads(
-    expression: &bald_script_expr::Expr,
-) -> Option<Vec<(&[u8], Option<Box<bald_script_expr::Expr>>)>> {
+pub fn guarded_arithmetic_reads(expression: &bald_script_expr::Expr) -> Option<Vec<GuardedRead<'_>>> {
     if !arithmetic(expression) {
         return None;
     }

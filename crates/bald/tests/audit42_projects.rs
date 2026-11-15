@@ -228,8 +228,8 @@ fn gnu_clang_lto_common_probed_member_definition_is_not_final_for_a_weak_referen
 
 /// Severity: runtime (a shared library's calls bind to a different
 /// function). Input: compiler-generated (a GCC `-flto=auto` program whose
-/// link line names a shared library before the static library that uses it
-/// - the common `LIBS="-lS -lA"` order - with Ubuntu's default
+/// link line names a shared library before the static library that uses it -
+/// the common `LIBS="-lS -lA"` order - with Ubuntu's default
 /// `--as-needed`, where both libraries define a weak fallback of the same
 /// function; `projgen4.py` seed 4304 with gcc `-flto=auto` and clang
 /// `-flto=thin`, a chain `-ll1 -ll3 -ll2 -ll0` where `libl3.so` and an IR

@@ -86,7 +86,7 @@ fn place_inner(s: &mut Step<'_>, session: Option<&Session>) -> Option<()> {
             k.word(word);
         }
         // Initial section addresses are overwritten and are not dependencies.
-        for word in &snapshot(&s)[3..] {
+        for word in &snapshot(s)[3..] {
             k.word(*word);
         }
         k.finish()
@@ -177,7 +177,7 @@ fn place_inner(s: &mut Step<'_>, session: Option<&Session>) -> Option<()> {
         }
     }
     if let Some((session, key)) = session.zip(key) {
-        let words = snapshot(&s).map(u64::to_le_bytes);
+        let words = snapshot(s).map(u64::to_le_bytes);
         session.record(key, words.as_flattened());
     }
     Some(())

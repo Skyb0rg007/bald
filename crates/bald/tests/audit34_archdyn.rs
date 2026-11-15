@@ -317,8 +317,8 @@ fn ppc64_undefined_dynamic_symbols_keep_the_library_local_entry_bits() {
 /// LLD 23 (`ElfSym` for ppc32: `addOptionalRegular("_SDA_BASE_", nullptr,
 /// 0)`) defines `_SDA_BASE_` as an absolute 0 (LOCAL HIDDEN ABS), so in a
 /// PIE `.long _SDA_BASE_` (glibc's Scrt1.o has one) gets no dynamic
-/// relocation and reads 0 at run time. bald's ld.lld mode gives it `.sdata`
-/// + 0x8000 (or 0 without `.sdata`) and treats it as section-relative: the
+/// relocation and reads 0 at run time. bald's ld.lld mode gives it `.sdata` +
+/// 0x8000 (or 0 without `.sdata`) and treats it as section-relative: the
 /// word gets `R_PPC_RELATIVE` (addend 0 without `.sdata`), so at run time it
 /// holds the load base, while `.symtab` claims an ABS symbol. Repro:
 /// `.data; .long _SDA_BASE_`, `ld.lld -pie`. Offending code:

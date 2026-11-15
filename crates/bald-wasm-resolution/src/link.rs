@@ -31,10 +31,8 @@ fn got_only(object: &Object<'_>, symbol: usize) -> bool {
         .chain(object.custom.iter().map(|custom| &custom.chunk))
     {
         for relocation in object.relocs(chunk).iter() {
-            if relocation.kind != 6 && relocation.index() == symbol {
-                if !matches!(relocation.kind, 7 | 13) {
-                    return false;
-                }
+            if relocation.kind != 6 && relocation.index() == symbol && !matches!(relocation.kind, 7 | 13) {
+                return false;
             }
         }
     }

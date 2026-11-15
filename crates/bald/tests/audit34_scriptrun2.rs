@@ -220,10 +220,11 @@ fn relro_and_section(exe: &Path, name: &str) -> (Option<(u64, u64)>, Option<u64>
     let mut addr = None;
     for line in text.lines() {
         let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.first() == Some(&"GNU_RELRO") && fields.len() > 5 {
-            if let (Some(start), Some(size)) = (hex(fields[2]), hex(fields[5])) {
-                relro = Some((start, start + size));
-            }
+        if fields.first() == Some(&"GNU_RELRO")
+            && fields.len() > 5
+            && let (Some(start), Some(size)) = (hex(fields[2]), hex(fields[5]))
+        {
+            relro = Some((start, start + size));
         }
         if let Some(pos) = fields.iter().position(|f| *f == name)
             && fields.get(pos + 1) == Some(&"PROGBITS")

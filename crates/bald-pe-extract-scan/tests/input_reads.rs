@@ -4,7 +4,7 @@ use bald_pe_extract_scan::{events::Reads, walk};
 
 fn selected(mut reads: Reads) -> Vec<u64> {
     reads.definitions.sort_unstable_by(|a, b| b.cmp(a));
-    reads.references.sort_by(|a, b| b.0.cmp(&a.0));
+    reads.references.sort_by_key(|reference| std::cmp::Reverse(reference.0));
     let mut selected = Vec::new();
     let (_, state) = walk::extend(
         IdState::new(3).unwrap(),

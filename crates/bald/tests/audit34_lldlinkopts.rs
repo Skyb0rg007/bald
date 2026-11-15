@@ -571,7 +571,7 @@ fn a34_lldlinkopts_16_arm64_delay_helper_has_precise_unwind() {
                 let rows = if size == 0 { Vec::new() } else { read_at_rva(&image, u64::from(rva), size as usize) };
                 let mut prior = None;
                 let mut synthetic = 0;
-                for row in rows.chunks_exact(8) {
+                for row in rows.as_chunks::<8>().0 {
                     let begin = read_u32(row, 0);
                     assert!(prior.is_none_or(|previous| previous < begin));
                     prior = Some(begin);

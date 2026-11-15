@@ -133,6 +133,7 @@ pub fn indices<'a, 'link>(
     Ok(result)
 }
 
+#[expect(clippy::too_many_arguments, reason = "the recursive load threads the walk's shared state explicitly")]
 fn load<'a, 'link>(
     index: usize,
     nodes: &[Node<'a, 'link>],

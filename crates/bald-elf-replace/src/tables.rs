@@ -6,13 +6,14 @@ use bald_elf_replace_elf::{Rela, Segment, Writes};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Old, Plan, replaced};
+use bald_elf_replace_relr::Extent;
 use bald_elf_replace_state::{Area, State};
 use bald_elf_types::{DT_RELA, DT_RELACOUNT, DT_RELASZ, PF_R, PF_W, PF_X, PT_GNU_EH_FRAME, PT_LOAD};
 use rayon::prelude::*;
 
 use bald_elf_replace_headers::Tables;
 
-fn extent(area: Area, size: u64) -> (u64, u64, u64) {
+fn extent(area: Area, size: u64) -> Extent {
     (area.vaddr, area.offset, size)
 }
 
@@ -113,7 +114,7 @@ fn rela_dyn(
     (plan, applied): (&Plan, &Applied),
     exports: Option<&bald_elf_replace_dynsym::Rebuilt>,
     writes: &mut Writes,
-) -> Result<(Option<(u64, u64, u64)>, Option<(u64, u64, u64)>), String> {
+) -> Result<(Option<Extent>, Option<Extent>), String> {
     let set = |writes: &mut Writes, tag: i64, value: u64| -> Result<(), String> {
         let dynamic = image.dynamic.as_ref().ok_or("the image has no .dynamic")?;
         let (at, _) = dynamic.get(tag as u64).ok_or("a dynamic entry is missing")?;

@@ -307,7 +307,8 @@ pub fn preserve_with_plan<'link: 'names, 'names, 'roots>(
         }
     }
     drop(libraries);
-    for name in forced.into_iter().map(|name| &name[..]).chain(common_roots) {
+    // Shorten the forced roots to the COMMON roots borrowed from `claimed`.
+    for name in forced.into_iter().map(|name| -> &[u8] { name }).chain(common_roots) {
         if native.defines(name, false)
             || native.local_references.contains(name)
             || !claimed.iter().filter(|file| !file.probed && !file.excluded).any(|file| {

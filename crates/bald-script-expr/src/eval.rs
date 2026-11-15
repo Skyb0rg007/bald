@@ -1,4 +1,7 @@
 use crate::Expr;
+
+/// What a caller already knows of a condition's truth.
+pub type Conditions<'a> = &'a dyn Fn(&Expr) -> Option<bool>;
 use bald_script_env::values::{offset_end, vma};
 use bald_script_env::{Env, SectionRef, SymbolOrigin};
 use bald_script_operators::{BinOp, ConstantKind, align_n, alignment};
@@ -43,7 +46,7 @@ struct Evaluator<'a> {
     dot_assignment: bool,
     command_line: bool,
     invalid: bool,
-    conditions: Option<&'a dyn Fn(&Expr) -> Option<bool>>,
+    conditions: Option<Conditions<'a>>,
 }
 #[expect(clippy::wildcard_enum_match_arm)]
 impl<'a> Evaluator<'a> {
@@ -584,7 +587,7 @@ pub fn eval_load_query(
     e: &Expr,
     env: &dyn Env,
     scope: Option<&SectionRef>,
-    known: Option<&dyn Fn(&Expr) -> Option<bool>>,
+    known: Option<Conditions<'_>>,
     truth: bool,
 ) -> bald_error::Result<u64> {
     let mut evaluator = Evaluator::new(env, scope);

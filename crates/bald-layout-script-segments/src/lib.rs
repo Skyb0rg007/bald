@@ -333,11 +333,15 @@ fn layout_retained(
                     && o.lma.get() >= headers_size
                     && o.addr >= headers_size)
         });
-    if backwards && policy.script.lld && !declared && policy.rules.paging == Paging::Demand {
-        if !backwards_pages(&mut groups, outsecs, page) && !headers_in_first {
-            // Sparse backwards LOADs that share no page keep LLD's file order.
-            groups.sort_by_key(|group| group[0].0);
-        }
+    if backwards
+        && policy.script.lld
+        && !declared
+        && policy.rules.paging == Paging::Demand
+        && !backwards_pages(&mut groups, outsecs, page)
+        && !headers_in_first
+    {
+        // Sparse backwards LOADs that share no page keep LLD's file order.
+        groups.sort_by_key(|group| group[0].0);
     }
     // lld keeps the headers off code with its read-only segment.
     let headers_off_code = match policy.rules.lld {

@@ -197,7 +197,8 @@ pub fn unchanged(
     let lengths: FxHashSet<u32> = differing.iter().map(|key| key.0).collect();
     // `None` unless it defines one of the names: then whether it has such
     // a section, and the names it could give the image to export.
-    let loose = |(_, data): &(String, Option<&[u8]>)| -> Result<Option<(bool, Vec<Vec<u8>>)>, String> {
+    type Loose = Option<(bool, Vec<Vec<u8>>)>;
+    let loose = |(_, data): &(String, Option<&[u8]>)| -> Result<Loose, String> {
         let relocatable = |data: &&[u8]| {
             data.get(16..18) == Some(&ET_REL.to_le_bytes()[..]) && data.get(18..20) == Some(&machine[..])
         };

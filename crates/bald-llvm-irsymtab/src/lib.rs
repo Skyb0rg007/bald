@@ -36,6 +36,8 @@ pub fn range<'a>(header: &[u8], offset: usize, data: &'a [u8], stride: usize) ->
 }
 /// One global name of a bitcode module, borrowed from the file.
 pub type Symbol<'a> = (&'a [u8], SymbolKind);
+/// A [`Symbol`] with its ELF visibility.
+pub type VisibleSymbol<'a> = (&'a [u8], SymbolKind, u8);
 /// How a bitcode module uses one global name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SymbolKind {
@@ -56,7 +58,7 @@ pub fn linker_symbols_with_dependencies(data: &[u8]) -> Option<(Vec<Symbol<'_>>,
     linker_symbols_mapped(data, |symbol, _| symbol)
 }
 /// Decode ELF visibility alongside symbols without another bitstream traversal.
-pub fn linker_symbols_with_visibility(data: &[u8]) -> Option<(Vec<(&[u8], SymbolKind, u8)>, bool)> {
+pub fn linker_symbols_with_visibility(data: &[u8]) -> Option<(Vec<VisibleSymbol<'_>>, bool)> {
     linker_symbols_mapped(data, |(name, kind), visibility| (name, kind, visibility))
 }
 fn linker_symbols_mapped<'a, T>(data: &'a [u8], mut map: impl FnMut(Symbol<'a>, u8) -> T) -> Option<(Vec<T>, bool)> {

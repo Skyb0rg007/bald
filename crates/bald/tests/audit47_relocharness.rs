@@ -98,7 +98,9 @@ impl Case {
 /// `gnu|{aarch64,riscv64,s390x}|pic|dso|nopie|bsym|{cxx,cxt}`.
 #[test]
 fn gnu_non_pie_got_slot_of_a_unique_object_stays_dynamic() {
-    let cases: [(&str, &str, &str, &[&str], &[&str]); 3] = [
+    // (arch, C++ compiler, GNU ld, QEMU runner command, extra flags)
+    type Toolchain = (&'static str, &'static str, &'static str, &'static [&'static str], &'static [&'static str]);
+    let cases: [Toolchain; 3] = [
         ("x86_64", "g++", "/opt/bald-test/binutils-2.44/bin/ld", &[], &["-Wl,--no-relax"]),
         (
             "aarch64",

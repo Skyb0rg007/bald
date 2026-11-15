@@ -695,7 +695,7 @@ fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground
     let bytes = members.iter().fold(0usize, |bytes, r| bytes.saturating_add(r.data.len()));
     if incremental && out_stat.is_some() && !members.is_empty() && (!foreground || bytes <= FOREGROUND_MEMBER_BYTES) {
         let hashes = parallel_map(threads, &members, |r| r.data.len(), |r| probe_hash(r.data));
-        let members: Vec<(&str, u64)> = members.iter().map(|r| r.path.as_ref()).zip(hashes).collect();
+        let members: Vec<(&str, u64)> = members.iter().map(|r| r.path).zip(hashes).collect();
         let scope = [&generation[..], CacheHeader::output_identity_patch(output).bytes()].concat();
         bald_input_member_hashes::save(path, &scope, &members);
     }

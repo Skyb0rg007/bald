@@ -127,7 +127,9 @@ fn unused_leading_slots_repeat_real_coverage_without_changing_lookup() {
         )
         .unwrap();
         let rows: Vec<_> = image
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .enumerate()
             .map(|(i, row)| {
                 (
@@ -209,7 +211,9 @@ fn spare_slots_use_later_boundaries_before_repeating_leading_coverage() {
             .collect();
         super::write_table(&mut image, section, &[], entries, false, merge, None).unwrap();
         let rows: Vec<_> = image
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .enumerate()
             .map(|(i, row)| {
                 (

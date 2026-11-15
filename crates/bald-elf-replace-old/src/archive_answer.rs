@@ -15,7 +15,8 @@ pub fn check<'a>(
 ) -> Result<(), String> {
     let asked = {
         let (mut names, mut keys): (Vec<u64>, Vec<&str>) = (risky.iter().copied().collect(), edited.collect());
-        (names.sort_unstable(), keys.sort_unstable());
+        names.sort_unstable();
+        keys.sort_unstable();
         let mut hasher = rustc_hash::FxHasher::default();
         (generation, names, keys).hash(&mut hasher);
         hasher.finish()

@@ -21,12 +21,11 @@ fn arm64_resolvers_have_shared_full_unwind_and_tracked_exception_rows() {
             assert_eq!(plan.unwind_size(), 16);
             assert_eq!(output.xdata.len(), 16);
             assert_eq!(plan.code_chunks().pdata, (0..resolvers.len()).map(|i| (i as u64 * 8, 8)).collect::<Vec<_>>());
-            for (row, (_, start)) in output.pdata.chunks_exact(8).zip(resolvers) {
+            for (row, (_, start)) in output.pdata.as_chunks::<8>().0.iter().zip(resolvers) {
                 assert_eq!(u32::from_le_bytes(row[..4].try_into().unwrap()) as u64, 0x5000 + start);
                 assert_eq!(u32::from_le_bytes(row[4..].try_into().unwrap()), 0x7000);
                 let code = &output.text[start as usize..start as usize + 116];
-                let words: Vec<_> =
-                    code.chunks_exact(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect();
+                let words: Vec<_> = code.as_chunks::<4>().0.iter().map(|&word| u32::from_le_bytes(word)).collect();
                 assert_eq!(&words[..2], &[0xa9b27bfd, 0x910003fd]); // 224-byte FP/LR frame; establish FP.
                 assert_eq!(words[6], 0xf9002be8); // Preserve indirect-result register x8.
                 assert_eq!(words[22], 0xf9402be8);

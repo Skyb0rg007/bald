@@ -46,7 +46,7 @@ pub fn objects<'a>(
     // Past a few dozen objects a full link is sooner, and is not kept
     // waiting: the cache's records say how many have such data before any
     // input is read.
-    let having = loaded.index.keys().filter(|key| std::str::from_utf8(key).is_ok_and(&has)).count();
+    let having = loaded.index.keys().filter(|key| std::str::from_utf8(key).is_ok_and(has)).count();
     if having > MOST {
         return Err(format!(
             "{having} objects have thread-local data, more than {MOST}, which a full link places sooner"

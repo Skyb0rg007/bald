@@ -10,6 +10,9 @@
 //! and stays in `.rela.dyn`, as a full link leaves it.
 
 use bald_elf_replace_elf::{Rela, Writes, span};
+
+/// A table's extent for its section header: address, offset and size.
+pub type Extent = (u64, u64, u64);
 use bald_elf_replace_image::Image;
 use bald_elf_replace_state::State;
 use bald_elf_types::{DT_RELR, DT_RELRSZ};
@@ -87,7 +90,7 @@ pub fn rewrite(
     new: &[Rela],
     relative: u32,
     writes: &mut Writes,
-) -> Result<(Vec<Rela>, Option<(u64, u64, u64)>), String> {
+) -> Result<(Vec<Rela>, Option<Extent>), String> {
     let Some((_, places)) = table(image)? else {
         return Ok((new.to_vec(), None));
     };

@@ -217,6 +217,7 @@ pub fn apply_definitions(file_seeds: &[FileSeed<'_, '_>]) {
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the seeds, shadow facts and output queues are independent")]
 pub fn queue_file_seeds<'link, 'table>(
     file_seeds: &[FileSeed<'link, 'table>],
     shadows: &DsoShadows,

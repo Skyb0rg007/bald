@@ -252,8 +252,7 @@ fn lld_overwrite_legacy_arrays_keep_crt_sentinels_and_explicit_groups() {
                     .success()
             );
             let bytes = std::fs::read(dir.join("words")).unwrap();
-            let words: Vec<_> =
-                bytes.chunks_exact(8).map(|word| i64::from_le_bytes(word.try_into().unwrap())).collect();
+            let words: Vec<_> = bytes.as_chunks::<8>().0.iter().map(|&word| i64::from_le_bytes(word)).collect();
             assert_eq!(words, expected, "{label} {section}");
         }
     }

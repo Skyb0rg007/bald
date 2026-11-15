@@ -433,7 +433,7 @@ fn elf32_rela_to_crel(object: &[u8]) -> Vec<u8> {
         let mut crel = Vec::new();
         uleb(&mut crel, (size / 12) as u64 * 8 + 4);
         let (mut at, mut symbol, mut kind, mut addend) = (0u32, 0u32, 0u32, 0i32);
-        for record in object[offset..offset + size].chunks_exact(12) {
+        for record in object[offset..offset + size].as_chunks::<12>().0 {
             let (r_offset, info, r_addend) = (word(record, 0), word(record, 4), word(record, 8) as i32);
             let delta = u64::from(r_offset.wrapping_sub(at));
             at = r_offset;
@@ -459,7 +459,7 @@ fn elf32_rela_to_crel(object: &[u8]) -> Vec<u8> {
                 addend = r_addend;
             }
         }
-        while out.len() % 4 != 0 {
+        while !out.len().is_multiple_of(4) {
             out.push(0);
         }
         let start = out.len() as u32;

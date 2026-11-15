@@ -105,7 +105,7 @@ impl<'a> ArchiveNames<'a> {
         let id = self.count;
         self.count += 1;
         if name.starts_with(b"__imp_") {
-            self.record_import_name(id, &name);
+            self.record_import_name(id, name.clone());
         }
         self.shards[shard(hash)].insert_unique(hash, ArchiveName { hash, name, id }, |e| e.hash);
         id
@@ -113,8 +113,8 @@ impl<'a> ArchiveNames<'a> {
 
     #[cold]
     #[inline(never)]
-    fn record_import_name(&mut self, id: usize, name: &Cow<'a, [u8]>) {
-        self.import_names.push((id, name.clone()));
+    fn record_import_name(&mut self, id: usize, name: Cow<'a, [u8]>) {
+        self.import_names.push((id, name));
     }
 
     /// Intern `names` in order: the result, and every ID assigned, equals

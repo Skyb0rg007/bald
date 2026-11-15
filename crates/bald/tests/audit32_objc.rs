@@ -75,9 +75,11 @@ fn initializer_order(image: &Path) -> Vec<String> {
         })
         .collect();
     bytes
-        .chunks_exact(8)
-        .map(|slot| {
-            let address = u64::from_le_bytes(slot.try_into().unwrap());
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|&slot| {
+            let address = u64::from_le_bytes(slot);
             symbols
                 .iter()
                 .find(|(value, _)| *value == address)

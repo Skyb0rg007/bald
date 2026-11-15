@@ -8,12 +8,15 @@ use bald_script_early::{DefaultPhase, Defined, FactKind};
 use bald_script_linker_made::gnu_bound as bound;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+/// LLD mode, the selected IR definitions, and the names version validation knows.
+pub type LtoDefinitions<'a, 'link> = (bool, &'a [(Vec<u8>, u8)], &'a [&'link [u8]]);
+
 /// Version validation may know lazy IR names that never define the output.
 /// Only selected IR definitions can suppress LLD's conditional assignments.
 pub fn selected_lto_definitions<'link>(
     storage: &'link bald_input_storage::LinkStorage,
     provided: &FxHashSet<&[u8]>,
-    (lld, selected, versions): (bool, &[(Vec<u8>, u8)], &[&'link [u8]]),
+    (lld, selected, versions): LtoDefinitions<'_, 'link>,
 ) -> Vec<&'link [u8]> {
     if provided.is_empty() {
         Vec::new()

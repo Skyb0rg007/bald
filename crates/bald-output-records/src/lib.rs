@@ -268,6 +268,7 @@ pub fn write(
 }
 
 /// GNU's symbolsrec target adds a textual symbol prelude to ordinary S-records.
+#[expect(clippy::too_many_arguments, reason = "the S-record prelude reads independent layout tables")]
 pub fn write_symbols(
     (path, name): (&Path, &str),
     files: &[FileRef<'_>],

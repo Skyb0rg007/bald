@@ -52,20 +52,6 @@ pub fn encoded_name(name: &str, port: Port) -> Cow<'_, str> {
     Cow::Borrowed(name)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{Port, display, format, parts};
-    #[test]
-    fn physical_identity_does_not_change_diagnostic_member_paths() {
-        let archive = "lib(at 7:old).a";
-        let name = format!("{archive}(at 88:dir/日本(at 9:x).o)");
-        let (path, member, offset) = parts(&name, archive.len()).unwrap();
-        assert_eq!(display(path, member), "lib(at 7:old).a(dir/日本(at 9:x).o)");
-        assert_eq!(format(path, member, offset, Port::Elf), "lib(at 7:old).a(日本(at 9:x).o at 88)");
-        assert_eq!(format(path, member, offset, Port::Macho), "lib(at 7:old).a(日本(at 9:x).o)88");
-    }
-}
-
 /// Backend files must never acquire a directory inside the member parentheses.
 /// Original names remain on the units for provenance and archive exclusions.
 pub fn module_name(
@@ -91,4 +77,18 @@ pub fn module_name(
         return std::borrow::Cow::Borrowed(name);
     }
     std::borrow::Cow::Owned(format!("{}({basename})", &name[..prefix]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Port, display, format, parts};
+    #[test]
+    fn physical_identity_does_not_change_diagnostic_member_paths() {
+        let archive = "lib(at 7:old).a";
+        let name = format!("{archive}(at 88:dir/日本(at 9:x).o)");
+        let (path, member, offset) = parts(&name, archive.len()).unwrap();
+        assert_eq!(display(path, member), "lib(at 7:old).a(dir/日本(at 9:x).o)");
+        assert_eq!(format(path, member, offset, Port::Elf), "lib(at 7:old).a(日本(at 9:x).o at 88)");
+        assert_eq!(format(path, member, offset, Port::Macho), "lib(at 7:old).a(日本(at 9:x).o)88");
+    }
 }

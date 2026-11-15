@@ -94,8 +94,8 @@ impl Case {
 }
 
 /// Severity: wrong-output. Input: realistic script (the heap-default idiom
-/// of `audit25_native::gnu_defsym_over_an_object_definition_keeps_the_script_provide_inactive`
-/// - a script `PROVIDE(heap_base = small_heap);` and a later
+/// of `audit25_native::gnu_defsym_over_an_object_definition_keeps_the_script_provide_inactive` -
+/// a script `PROVIDE(heap_base = small_heap);` and a later
 /// `-Wl,--defsym=heap_base=big_heap` - in a `gcc -flto` build where the
 /// object that defines `heap_base` itself is an IR object; found probing
 /// c715c2e13 with LTO inputs; clang `-flto` (LLVMgold), a plain override
@@ -445,10 +445,13 @@ fn gnu_static_defaults_with_versioned_objects_need_no_shared_provider() {
             "{symbols}"
         );
         assert!(!symbols.contains("unused_default") && !symbols.contains("missing_operand"), "{symbols}");
-        assert!(symbols.lines().any(|line| {
-            let fields: Vec<_> = line.split_whitespace().collect();
-            fields.len() >= 8 && fields[6] != "UND" && fields[7].split('@').next() == Some("versioned")
-        }), "versioned input was not retained: {symbols}");
+        assert!(
+            symbols.lines().any(|line| {
+                let fields: Vec<_> = line.split_whitespace().collect();
+                fields.len() >= 8 && fields[6] != "UND" && fields[7].split('@').next() == Some("versioned")
+            }),
+            "versioned input was not retained: {symbols}"
+        );
         let headers =
             ok(Command::new("readelf").args(["-lW", &image]).current_dir(&case.dir), "static default headers");
         assert!(!String::from_utf8_lossy(&headers.stdout).contains("INTERP"));

@@ -209,10 +209,10 @@ fn collect_for<const LLD: bool>(
         }
         // Empty inputs contribute LLD flags and file offsets, but cannot keep
         // a LOAD alive. GNU strips them and unused linker-generated tables.
-        if output.size == 0 && !(include_empty && LLD && output.inputs.any()) || unassigned_noload {
-            if LLD || unassigned_noload || !gnu_empty_member(output, own) {
-                continue;
-            }
+        if (output.size == 0 && !(include_empty && LLD && output.inputs.any()) || unassigned_noload)
+            && (LLD || unassigned_noload || !gnu_empty_member(output, own))
+        {
+            continue;
         }
         selected(si, &current);
         for &d in &current {
