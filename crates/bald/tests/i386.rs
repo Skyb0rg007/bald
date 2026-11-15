@@ -64,6 +64,9 @@ impl T {
         let out = Command::new("cc")
             .args(["-m32", "-c", "-ffreestanding", "-fno-asynchronous-unwind-tables", "-fno-stack-protector"])
             .arg(if pic { "-fPIC" } else { "-fno-pic" })
+            // R_386_GOT32, not the GOT32X gas emits by default: GNU ld relaxes
+            // those to direct addresses, leaving the GOT a PIC test looks for empty.
+            .args(pic.then_some("-Wa,-mrelax-relocations=no"))
             .arg("-o")
             .arg(&obj)
             .arg(&src)

@@ -233,6 +233,15 @@ pub fn shared_page_offset(segments: &[Segment], visited: &[usize], addr: u64, pa
         (offset >= segment.offset.checked_add(segment.filesz)?).then_some(offset)
     })
 }
+/// The `--section-start` segments GNU maps the ELF headers below, visited
+/// first: those below the image base, and, when the first segment is placed
+/// (`-Ttext`) above the lowest of them, that lowest one, the image's lowest.
+pub fn low_segments(placed: &[Option<u64>], detached: &[bool], base: u64, lld: bool) -> Vec<bool> {
+    let lowest = (0..placed.len()).filter(|&i| detached[i]).filter_map(|i| placed[i]).min();
+    let below_first = |at: u64| !lld && placed.first().copied().flatten().is_some_and(|first| at < first);
+    let low = |at: u64| at < base || below_first(at) && Some(at) == lowest;
+    (0..placed.len()).map(|i| detached[i] && placed[i].is_some_and(low)).collect()
+}
 pub fn named_low_segment(placed: &[Option<u64>], detached: &[bool], base: u64) -> Option<(u64, usize)> {
     (1..placed.len())
         .filter(|&i| !detached[i])

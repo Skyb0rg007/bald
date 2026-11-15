@@ -251,8 +251,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 && orphan_placement(&outsecs[order[segments[seg_idx].first].index()].name, section_start)
         })
         .collect();
-    let low: Vec<bool> =
-        (0..segments.len()).map(|i| detached[i] && placed[i].is_some_and(|addr| addr < *base)).collect();
+    let low = user_placement::low_segments(&placed, &detached, *base, control.ld_lld);
     if !control.ld_lld && !headerless && magic == Magic::Normal && scriptless {
         let skew = *base & (page - 1);
         *base -= skew;
@@ -794,7 +793,8 @@ pub fn headers_apart(
     {
         return true;
     }
-    if let Some(index) = (detached.iter().zip(&placed)).position(|(&d, at)| d && at.is_some_and(|at| at < base)) {
+    if let Some(index) = user_placement::low_segments(&placed, &detached, base, control.ld_lld).iter().position(|&l| l)
+    {
         return !control.ld_lld && segments[index].flags & PF_X != 0 && placed[index].unwrap() & !(page - 1) >= page;
     }
     let Some((addr, index)) = user_placement::named_low_segment(&placed, &detached, base)
