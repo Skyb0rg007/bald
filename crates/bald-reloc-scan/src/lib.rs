@@ -24,6 +24,7 @@ pub fn target_of(gidx: Option<GlobalId>, target: InputSymbolId) -> GotTarget {
 pub struct ScanResult {
     pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
     pub got: Vec<GotEntry>,
+    pub gnu_relaxed_got: Option<Box<Vec<GlobalId>>>,
     /// Ordinary global addresses queued for layout's typed namespace merge.
     pub deferred_global_addresses: bool,
     pub relaxable_got: bool,
@@ -32,9 +33,7 @@ pub struct ScanResult {
     pub ifunc_targets: Vec<GotTarget>,
     pub canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
     pub imports: Vec<(GlobalId, ImportKind)>,
-    /// Every absolute data relocation in this file's scanned sections.
-    /// Collecting these here lets layout and both emission passes walk this
-    /// short list instead of re-streaming every relocation in the link.
+    /// Allocated absolute sites, so layout/emission avoid re-streaming every relocation.
     pub absolute_sites: Vec<SectionRelocationId>,
     /// This file has authenticated AArch64 data words in `absolute_sites`.
     pub has_auth_data: bool,
@@ -43,8 +42,7 @@ pub struct ScanResult {
     /// GNU i386/AArch64 initial-exec (bit 0) and dynamic TLS models (bit 1).
     pub i386_tls_models: u8,
     /// ppc64: a Power10 call (`R_PPC64_REL24_NOTOC`) goes through the PLT.
-    /// Such a call enters with no TOC pointer in r2, so the loader must not
-    /// bind it to a local entry point (`DT_PPC64_OPT`'s multi-TOC bit).
+    /// No incoming r2: loader binding needs `DT_PPC64_OPT`'s multi-TOC bit, not a local entry.
     pub notoc_plt: bool,
     /// ppc64: a TOC-relative reference (`R_PPC64_TOC16*`) needs the TOC
     /// base, `.got` + 0x8000, so `.got` must exist even with no slots.
@@ -57,7 +55,7 @@ pub struct ScanResult {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: [(); 144] = [(); std::mem::size_of::<ScanResult>()];
+const _: [(); 152] = [(); std::mem::size_of::<ScanResult>()];
 impl ScanResult {
     /// Drop repeats in first-use order, bounding the serial GOT merge.
     /// Explicit callers always receive fully deduplicated large streams.
@@ -78,6 +76,9 @@ impl ScanResult {
             dedup(targets);
         }
         dedup(&mut self.relaxed_imports);
+        if let Some(targets) = &mut self.gnu_relaxed_got {
+            dedup(targets);
+        }
         if let Some(calls) = &mut self.gnu_hidden_calls {
             dedup(calls);
         }
@@ -285,6 +286,7 @@ pub struct ScanCommonInputs<'a> {
     pub resolution: &'a Resolution<'a>,
     pub section_flags: &'a [u64],
     pub global_flags: &'a [u8],
+    pub gnu_got_exports: Option<&'a bald_layout_types::GlobalSet>,
     /// Actual loader-bound exports; IFUNC scan flags can also describe local calls.
     pub preemptible: &'a bald_layout_types::GlobalSet,
     pub shared: bool,

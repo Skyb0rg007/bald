@@ -6153,6 +6153,7 @@ dependencies = [
  "bald-layout-dyn-version-nodes",
  "bald-layout-dynamic-discard",
  "bald-layout-dynamic-inputs",
+ "bald-layout-gnu-got-exports",
  "bald-layout-import-flags",
  "bald-layout-merge-types",
  "bald-layout-placement",

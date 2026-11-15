@@ -20,6 +20,7 @@ pub struct DynamicInputs {
     pub preemptible: GlobalSet,
     pub global_flags: Vec<u8>,
     pub got: GotTable,
+    pub gnu_relaxed_got: Option<Box<Vec<GlobalId>>>,
     pub iplt: IpltTable,
     pub import_flags: ImportFlags,
     pub import_order: Vec<GlobalId>,
@@ -254,6 +255,7 @@ pub fn collect(
             })
             .collect()
     };
+    let mut gnu_relaxed_got: Option<Box<Vec<GlobalId>>> = None;
     let mut narrow_got = false;
     for ((file, mut scan), filtered) in per_file_got.into_iter().enumerate().zip(filtered) {
         narrow_got |= scan.narrow_got;
@@ -275,6 +277,9 @@ pub fn collect(
                 .push((bald_input_types::FileId::from_usize_unchecked(file), authenticated));
         }
         relaxed_imports.extend(scan.relaxed_imports);
+        if let Some(targets) = scan.gnu_relaxed_got {
+            gnu_relaxed_got.get_or_insert_with(Default::default).extend(*targets);
+        }
         if let Some(calls) = scan.gnu_hidden_calls {
             gnu_hidden_calls.get_or_insert_with(Default::default).extend(*calls);
         }
@@ -403,6 +408,7 @@ pub fn collect(
         preemptible,
         global_flags,
         got,
+        gnu_relaxed_got,
         iplt,
         import_flags,
         import_order,

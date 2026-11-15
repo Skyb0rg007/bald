@@ -12,6 +12,7 @@ use bald_reloc_scan::{ScanResult, TlsForm, pic_error, readonly_word_import, tls_
 pub struct Demands {
     pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
     pub got: Vec<GotEntry>,
+    pub gnu_relaxed_got: Option<Box<Vec<GlobalId>>>,
     pub relaxable_got: bool,
     pub narrow_got: bool,
     pub ifunc_targets: Vec<GotTarget>,
@@ -29,7 +30,7 @@ pub struct Demands {
     filter: ImportFilter,
 }
 #[cfg(target_pointer_width = "64")]
-const _: [(); 1176] = [(); std::mem::size_of::<Demands>()];
+const _: [(); 1184] = [(); std::mem::size_of::<Demands>()];
 impl Default for Demands {
     fn default() -> Self {
         Self::new()
@@ -41,6 +42,7 @@ impl Demands {
         Demands {
             gnu_hidden_calls: None,
             got: Vec::new(),
+            gnu_relaxed_got: None,
             relaxable_got: false,
             narrow_got: false,
             ifunc_targets: Vec::new(),
@@ -62,6 +64,9 @@ impl Demands {
     }
     pub fn extend(&mut self, other: Demands) {
         self.got.extend(other.got);
+        if let Some(targets) = other.gnu_relaxed_got {
+            self.gnu_relaxed_got.get_or_insert_with(Default::default).extend(*targets);
+        }
         self.relaxable_got |= other.relaxable_got;
         self.narrow_got |= other.narrow_got;
         self.ifunc_targets.extend(other.ifunc_targets);
@@ -85,6 +90,7 @@ impl Demands {
         ScanResult {
             gnu_hidden_calls: self.gnu_hidden_calls,
             got: self.got,
+            gnu_relaxed_got: self.gnu_relaxed_got,
             deferred_global_addresses: false,
             relaxable_got: self.relaxable_got,
             narrow_got: self.narrow_got,

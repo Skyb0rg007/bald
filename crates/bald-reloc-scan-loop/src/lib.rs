@@ -125,20 +125,17 @@ impl<'a> FileCx<'a> {
         let index = si.checked_sub(self.obj.first_global)?;
         self.globals.get(index).copied()
     }
-
     /// `global` if that global has `flag` set.
     #[inline(always)]
     pub fn with_flag(&self, global: Option<GlobalId>, flag: u8) -> Option<GlobalId> {
         global.filter(|g| self.global_flags[g.index()] & flag != 0)
     }
-
     /// Symbol `si`'s name, for diagnostics.
     #[cold]
     pub fn symbol_name(&self, si: usize) -> String {
         self.obj.sym_display_name(si).into_owned()
     }
 }
-
 /// One relocation. Its symbol is looked up when asked for, not before: the
 /// loop runs once per relocation, and what a target does not ask for (most
 /// relocations need only part of it) must cost nothing.
@@ -157,19 +154,16 @@ pub struct Site<'a> {
     /// sections see `false`).
     pub alloc: bool,
 }
-
 impl Site<'_> {
     #[inline(always)]
     pub fn shared(&self) -> bool {
         self.cx.shared
     }
-
     /// The relocation's type as the object has it.
     #[inline(always)]
     pub fn rtype(&self) -> u32 {
         self.rela.rtype()
     }
-
     /// The symbol's index in the object.
     #[inline(always)]
     pub fn si(&self) -> usize {

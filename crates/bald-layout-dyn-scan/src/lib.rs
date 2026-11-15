@@ -140,7 +140,7 @@ pub fn scan_prepare(
         }
     }
     let (gnu_executable_tls, gnu_weak_executable_tls) =
-        bald_layout_gnu_got_exports::gnu_executable_tls(files, !lld_exports && !shared, pie_loader || !dsos.is_empty());
+        bald_layout_gnu_got_exports::tls_binding(files, !lld_exports && !shared, pie_loader || !dsos.is_empty(), pie);
     let list_only_exports = !shared && !export_dynamic && dynamic_list.is_some();
     let has_ifuncs = files.par_iter().any(|obj| obj.symbol_features.has_ifunc());
     let collect_ifuncs = shared
@@ -622,6 +622,8 @@ pub fn scan_pre(
             bald_tls_ie_bounds::prepare(files, resolution, opts.arch, |id| gflags[id.index()] & GF_INTERPOSABLE == 0)
         })
         .flatten();
+    let gnu_got_exports =
+        bald_layout_gnu_got_exports::objects::candidates(files, resolution, &exports, opts.arch, !pic && !lld);
     let scan_context = ScanContext {
         tls_ie: tls_ie.as_ref().map(|(targets, limit)| (targets, *limit)),
         memtag: opts.prepare.memtag,
@@ -640,6 +642,7 @@ pub fn scan_pre(
                 resolution,
                 section_flags: sec_flags,
                 global_flags: &gflags,
+                gnu_got_exports: gnu_got_exports.as_ref(),
                 preemptible: &preemptible,
                 shared: opts.prepare.shared,
                 pic,

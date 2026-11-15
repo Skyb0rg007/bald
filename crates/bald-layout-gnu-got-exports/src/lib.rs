@@ -1,4 +1,5 @@
 //! Export scans, including GNU backend exports found in live GOT demands.
+pub mod objects;
 pub mod waived;
 use bald_input_origin::archive_member_is_excluded;
 use bald_input_types::{DsoId, FileRef, GlobalId};
@@ -180,7 +181,8 @@ pub fn drop_unneeded_exports(
             explicit_ver,
         );
     }
-    if exports.len() != export_count && files.iter().any(|file| executable_tls_backend(file.e_machine).is_some()) {
+    if exports.len() != export_count && files.iter().any(|file| executable_tls_backend(file.e_machine, false).is_some())
+    {
         localize_dropped_tls(exports, resolution.globals.len(), dynamic_weak, bindings);
     }
 }
@@ -210,21 +212,23 @@ fn localize_dropped_tls(
 }
 
 /// Which executable TLS definitions need symbolic slots: exported definitions,
-/// and separately undefined weak references. GNU s390x keeps the latter local.
-pub fn gnu_executable_tls(files: &[bald_input_types::FileRef], executable: bool, loader: bool) -> (bool, bool) {
+/// and separately undefined weak references. ARM applies this definition rule
+/// only to fixed executables; its undefined weak policy remains independent.
+pub fn tls_binding(files: &[bald_input_types::FileRef], executable: bool, loader: bool, pie: bool) -> (bool, bool) {
     if !executable || !loader {
         return (false, false);
     }
     files
         .iter()
-        .find_map(|file| executable_tls_backend(file.e_machine))
+        .find_map(|file| executable_tls_backend(file.e_machine, pie))
         .map_or((false, false), |undefined_weak| (true, undefined_weak))
 }
 
-fn executable_tls_backend(machine: u16) -> Option<bool> {
+fn executable_tls_backend(machine: u16, pie: bool) -> Option<bool> {
     match machine {
         bald_elf_types::EM_X86_64 | bald_elf_types::EM_386 => Some(true),
         bald_elf_types::EM_S390 => Some(false),
+        bald_elf_types::EM_ARM if !pie => Some(false),
         _ => None,
     }
 }
@@ -260,11 +264,16 @@ mod tests {
     #[test]
     fn exported_executable_tls_requires_the_backends_symbolic_got_binding() {
         for machine in [EM_386, EM_X86_64] {
-            assert_eq!(executable_tls_backend(machine), Some(true));
+            assert_eq!(executable_tls_backend(machine, false), Some(true));
+            assert_eq!(executable_tls_backend(machine, true), Some(true));
         }
-        assert_eq!(executable_tls_backend(EM_S390), Some(false));
-        for machine in [EM_ARM, EM_AARCH64, EM_PPC64] {
-            assert_eq!(executable_tls_backend(machine), None);
+        assert_eq!(executable_tls_backend(EM_S390, false), Some(false));
+        assert_eq!(executable_tls_backend(EM_S390, true), Some(false));
+        assert_eq!(executable_tls_backend(EM_ARM, false), Some(false));
+        assert_eq!(executable_tls_backend(EM_ARM, true), None);
+        for machine in [EM_AARCH64, EM_PPC64] {
+            assert_eq!(executable_tls_backend(machine, false), None);
+            assert_eq!(executable_tls_backend(machine, true), None);
         }
     }
 

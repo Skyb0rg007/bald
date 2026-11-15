@@ -3,10 +3,8 @@ use bald_input_types::GlobalId;
 use bald_layout_dyn_select::DynamicSelection;
 use bald_reloc_scan::GF_UNDEFINED_WEAK;
 use bald_resolve_types::{Definition, Resolution};
-/// GNU executables resolve data-only undefined weak words to zero except on
-/// PowerPC. Direct code references on x86 and ppc32 can force the same
-/// binding for every reference. Reuse scan demands so
-/// neither a second relocation walk nor a dense symbol-table pass is needed.
+/// GNU data-only undefweak words bind to zero except on PowerPC; x86/ppc32 code can force this globally.
+/// Reuse scan demands, avoiding a second relocation or dense-symbol pass.
 pub fn direct_zero(
     imports: &mut Vec<GlobalId>,
     kinds: &bald_layout_dyn_select::ImportFlags,
@@ -33,9 +31,8 @@ pub fn direct_zero(
         }
     });
 }
-/// Only used under -z nodynamic-undefined-weak. A discarded provider must
-/// behave as if it had never defined the name: no loader records or PLT.
-/// Keep already allocated GOT slots; their locally bound value will be zero.
+/// Under -z nodynamic-undefined-weak, discarded providers leave no loader records/PLT.
+/// Existing GOT slots retain their locally bound zero.
 pub fn localize(
     resolution: &Resolution<'_>,
     selection: &mut DynamicSelection,
@@ -52,8 +49,7 @@ pub fn localize(
     imports.retain(|id| flags[id.index()] != GF_UNDEFINED_WEAK);
     selection.participating_naked.retain(|id| flags[id.index()] != GF_UNDEFINED_WEAK);
 }
-/// Publish the final binding once parallel layout readers have joined.
-/// Iterate the existing undefined candidates, not the whole symbol table.
+/// Publish final bindings after parallel readers join, using only existing undefined candidates.
 pub fn settle(resolution: &mut Resolution<'_>, flags: &[u8]) {
     for index in
         resolution.undefined.iter().map(|id| id.index()).chain(resolution.undefined_tail..resolution.globals.len())
@@ -65,9 +61,8 @@ pub fn settle(resolution: &mut Resolution<'_>, flags: &[u8]) {
         }
     }
 }
-/// GNU chooses as-needed libraries before GC. Settle discarded weak or waived
-/// definitions before parallel readers classify relocations, exactly as if
-/// those libraries had never supplied the name.
+/// GNU chooses as-needed libraries before GC. Before parallel relocation reads, settle discarded weak/waived
+/// definitions as though those libraries had never supplied the name.
 pub fn settle_dropped<'link>(
     files: &[bald_input_types::FileRef<'link>],
     dsos: &[bald_dynamic::SharedObject<'link>],

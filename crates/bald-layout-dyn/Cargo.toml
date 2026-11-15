@@ -8,6 +8,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-gnu-got-exports = { path = "../bald-layout-gnu-got-exports" }
 bald-layout-dyn-strings = { path = "../bald-layout-dyn-strings" }
 bald-layout-dynamic-inputs = { path = "../bald-layout-dynamic-inputs" }
 bald-aarch64-memtag = { path = "../bald-aarch64-memtag" }

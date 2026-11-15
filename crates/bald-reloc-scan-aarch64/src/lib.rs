@@ -528,6 +528,14 @@ impl RelocScan for Aarch64<'_> {
                 let target = s.got_target();
                 if !self.relax || self.far_got.is_some_and(|far| far.contains(&target)) || !self.relaxed(s)? {
                     out.got.push(GotEntry::Addr(target));
+                } else if rtype == R_AARCH64_ADR_GOT_PAGE
+                    && let GotTarget::Global(id) = target
+                    && s.cx.common.gnu_got_exports.is_some_and(|exports| exports.contains(&id))
+                {
+                    let pending = out.gnu_relaxed_got.get_or_insert_with(Default::default);
+                    if pending.last() != Some(&id) {
+                        pending.push(id);
+                    }
                 }
                 out.import_if(s.interposable(), ImportKind::Got);
             }

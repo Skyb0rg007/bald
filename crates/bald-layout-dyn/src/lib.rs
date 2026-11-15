@@ -1,6 +1,7 @@
 use bald_got_types::GotTable;
 use bald_layout_dyn_options::DynamicOptions;
 use bald_layout_dyn_plt::configure_reserved_got_plt;
+use bald_layout_gnu_got_exports::objects;
 use bald_layout_import_flags::finalize::finalize_global_flags;
 use bald_reloc::BaseRelativeDynamic;
 mod sections;
@@ -62,12 +63,11 @@ impl DynShape {
         Ok(!bald_reloc::relr_packability_changed(files, &self.abs64_sites, deletions, word)?)
     }
     pub fn duplicate(&self) -> Self {
-        let abs64_sites = self.abs64_sites.clone();
         Self {
             provide_overrides: self.provide_overrides.clone(),
             got: self.got.clone(),
             iplt: self.iplt.clone(),
-            abs64_sites,
+            abs64_sites: self.abs64_sites.clone(),
             auth_data_sites: self.auth_data_sites.clone(),
             global_flags: self.global_flags.clone(),
             dyn_info: self.dyn_info.clone(),
@@ -149,6 +149,7 @@ pub fn build_dynamic_shape(
         mut preemptible,
         mut global_flags,
         mut got,
+        gnu_relaxed_got,
         iplt,
         import_flags,
         mut import_order,
@@ -271,6 +272,7 @@ pub fn build_dynamic_shape(
             relr_provider: relr.provider,
             mark_plt: opts.output.mark_plt && opts.output.arch == bald_elf_types::Arch::X86_64,
         })?;
+        objects::bind(files, access.get(), &mut got, &mut metadata, !opts.output.pie, gnu_relaxed_got.as_deref());
         metadata.ppc64_multi_toc = notoc_plt;
         metadata.gnu_hidden_calls = gnu_hidden_calls;
         if metadata.needed_off.is_empty()

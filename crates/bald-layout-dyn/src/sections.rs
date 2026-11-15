@@ -252,7 +252,6 @@ fn configure_symbol_tables(
     let dynstr = outsecs.get_sec(b".dynstr", SHF_ALLOC, SHT_STRTAB);
     outsecs.secs[dynstr].size = metadata.dynstr.len() as u64;
     outsecs.secs[dynstr].set_generated_alignment(1);
-
     let hash = if hash_style != bald_args_elf::HashStyle::Gnu {
         let hash = outsecs.get_sec(b".hash", SHF_ALLOC, SHT_HASH);
         let section = &mut outsecs.secs[hash];
