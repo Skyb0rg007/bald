@@ -3009,6 +3009,62 @@ fn thread_locals_come_and_go_with_a_template_laid_out_afresh() {
     }
 }
 
+/// A slot a patch makes for one object is that object's: it goes when the
+/// object changes again. Another object patched in between does not read
+/// it, though it holds the address the object wants: it gets its own. (It
+/// read the first object's, which a later patch of that object took the
+/// relocation of, and loaded a null address. The relink fuzz found it in a
+/// RISC-V library; the slots are every machine's.)
+#[test]
+fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let pic = [FLAGS, &["-fPIC"]].concat();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint first(int); int second(int);\n\
+         int main(void) { printf(\"%d %d\\n\", first(1), second(2)); return 0; }\n",
+        FLAGS,
+    );
+    // An export of the library's own: what reads it loads its address
+    // from a slot the loader fills, and at first nothing reads it.
+    let unit = |name: &str, reads: bool, add: i32| {
+        let read = if reads { " + shared_value" } else { "" };
+        format!("extern int shared_value;\nint {name}(int x) {{ return x + {add}{read}; }}\n")
+    };
+    t.obj("value.c", "int shared_value = 500;\n", &pic);
+    t.obj("first.c", &unit("first", false, 10), &pic);
+    t.obj("second.c", &unit("second", false, 20), &pic);
+    let inputs = [t.path("value.o"), t.path("first.o"), t.path("second.o")];
+    let relink = |t: &TestDir| {
+        let mut command = driver(t, "cc");
+        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let out = command.arg(t.path("libuse.so")).args(&inputs).env("BALD_CACHE", t.path("cache")).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t)), "full");
+    let mut program = driver(&t, "cc");
+    program.arg("-o").arg(t.path("program")).arg(&main).arg(t.path("libuse.so"));
+    program.args(["-Wl,-rpath,$ORIGIN", "-Wl,--no-fork"]);
+    output_ok(&mut program, "program");
+    assert_eq!(stdout(&t.path("program"), &[]), "11 22\n");
+    // The first object reads it, then the second too, then the first no more.
+    for (name, reads, add, says) in [
+        ("first", true, 10, "511 22\n"),
+        ("second", true, 20, "511 522\n"),
+        ("first", false, 30, "31 522\n"),
+        ("second", true, 40, "31 542\n"),
+    ] {
+        t.obj(&format!("{name}.c"), &unit(name, reads, add), &pic);
+        let log = relink(&t);
+        assert_eq!(route(&log), "replace", "{log}");
+        assert_eq!(stdout(&t.path("program"), &[]), says, "{log}");
+    }
+}
+
 /// A shared library is re-placed. Its default-visibility exports may be
 /// defined by whatever is loaded before it, so its own references to them
 /// go through slots and procedure linkage entries the loader binds: a
