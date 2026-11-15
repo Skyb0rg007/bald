@@ -73,7 +73,7 @@ fn only_lld_partial_loadaddr_reads_vma_across_expression_phases() {
                     let vma = if placed { 0x500000 } else { 0x600000 };
                     let lma = if placed { 0x800000 } else { 0x900000 };
                     assert_eq!(
-                        env.section_lma(b".data"),
+                        env.section_lma(b".data", None),
                         Some(if !lld && relocatable && default_precedes && placed {
                             0
                         } else if lld && (relocatable || tls) {
@@ -82,8 +82,11 @@ fn only_lld_partial_loadaddr_reads_vma_across_expression_phases() {
                             lma
                         })
                     );
-                    assert_eq!(env.section_lma(b".empty"), Some(if lld && relocatable { 0x400000 } else { 0x700000 }));
-                    assert_eq!(env.section_lma(b".forward"), Some(0));
+                    assert_eq!(
+                        env.section_lma(b".empty", None),
+                        Some(if lld && relocatable { 0x400000 } else { 0x700000 })
+                    );
+                    assert_eq!(env.section_lma(b".forward", None), Some(0));
                 }
             }
         }

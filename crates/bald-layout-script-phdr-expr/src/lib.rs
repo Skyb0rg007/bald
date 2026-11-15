@@ -215,7 +215,13 @@ impl Env for Phase<'_> {
     fn section_vma_processed(&self, name: &[u8]) -> bool {
         self.layout.section_vma_processed(name)
     }
-    fn section_lma(&self, _name: &[u8]) -> Option<u64> {
+    fn section_ref_processed(&self, section: &SectionRef) -> bool {
+        self.layout.section_ref_processed(section)
+    }
+    fn section_lma_effectful(&self, name: &[u8]) -> bool {
+        self.layout.section_lma_effectful(name)
+    }
+    fn section_lma(&self, _name: &[u8], _scope: Option<&SectionRef>) -> Option<u64> {
         if !self.lld() {
             self.unresolved.set(true);
         }

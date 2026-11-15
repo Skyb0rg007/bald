@@ -1,0 +1,21 @@
+[package]
+name = "bald-layout-script-loadaddr"
+include.workspace = true
+license.workspace = true
+license-file.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-script-env = { path = "../bald-script-env" }
+bald-script-expr = { path = "../bald-script-expr" }
+bald-script-relro-types = { path = "../bald-script-relro-types" }
+rustc-hash.workspace = true
+
+[dev-dependencies]
+bald-script-operators = { path = "../bald-script-operators" }
+bald-script-env-methods = { path = "../bald-script-env-methods", features = ["probe"] }
+
+[lints]
+workspace = true

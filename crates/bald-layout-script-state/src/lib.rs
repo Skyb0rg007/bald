@@ -229,6 +229,21 @@ impl LayoutEnv<'_> {
     }
 }
 impl BaseEnv for LayoutEnv<'_> {
+    fn section_ref_processed(&self, section: &SectionRef) -> bool {
+        match section {
+            SectionRef::Output(index) => self.placed.get(*index as usize) == Some(&true),
+            SectionRef::Name(name) => self.section_vma_processed(name),
+            SectionRef::Undefined => false,
+        }
+    }
+    fn section_lma_effectful(&self, name: &[u8]) -> bool {
+        !self.sc.lld
+            && self
+                .sc
+                .output(name)
+                .and_then(|output| output.at.as_ref())
+                .is_some_and(|at| !matches!(at, bald_script_expr::Expr::Num(_)) && self.sc.loadaddr_has_effects(name))
+    }
     fn assignment_name(&self) -> Option<&[u8]> {
         self.assignment
     }
@@ -430,7 +445,18 @@ impl BaseEnv for LayoutEnv<'_> {
     fn section_vma_processed(&self, name: &[u8]) -> bool {
         self.placed_section(name).is_some() || self.empty.listed.contains_key(name)
     }
-    fn section_lma(&self, name: &[u8]) -> Option<u64> {
+    fn section_lma(&self, name: &[u8], scope: Option<&SectionRef>) -> Option<u64> {
+        if !self.sc.lld
+            && let Some(at) = self.sc.output(name).and_then(|output| output.at.as_ref())
+        {
+            return bald_layout_script_loadaddr::evaluate(
+                at,
+                self,
+                scope,
+                &|name| self.sc.output(name).and_then(|output| output.at.as_ref()),
+                &|| self.sc.loadaddr_is_stable(name),
+            );
+        }
         if self.relocatable && self.sc.lld {
             return self.section(name).map(|(address, _)| address);
         }

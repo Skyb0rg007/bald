@@ -50,6 +50,12 @@ impl Trace<'_> {
     }
 }
 impl Env for Trace<'_> {
+    fn section_ref_processed(&self, section: &SectionRef) -> bool {
+        self.read(Query::SectionRefProcessed, None, Some(section), self.env.section_ref_processed(section))
+    }
+    fn section_lma_effectful(&self, name: &[u8]) -> bool {
+        self.read(Query::SectionLmaEffectful, Some(name), None, self.env.section_lma_effectful(name))
+    }
     fn assignment_name(&self) -> Option<&[u8]> {
         self.read(Query::AssignmentName, None, None, self.env.assignment_name())
     }
@@ -101,8 +107,11 @@ impl Env for Trace<'_> {
     fn section_vma_processed(&self, name: &[u8]) -> bool {
         self.read(Query::SectionVmaProcessed, Some(name), None, self.env.section_vma_processed(name))
     }
-    fn section_lma(&self, name: &[u8]) -> Option<u64> {
-        self.read(Query::SectionLma, Some(name), None, self.env.section_lma(name))
+    fn section_lma(&self, name: &[u8], scope: Option<&SectionRef>) -> Option<u64> {
+        if !self.env.lld() && self.section_lma_effectful(name) {
+            self.reusable.set(false);
+        }
+        self.read(Query::SectionLma, Some(name), scope, self.env.section_lma(name, scope))
     }
     fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.read(Query::Region, Some(name), None, self.env.region(name))
@@ -178,7 +187,7 @@ pub fn eval_in_section(
         return bald_script_expr::eval::eval_in_section(expression, env, section);
     };
     let mut key = Key::default();
-    key.bytes(b"script-expression-v14");
+    key.bytes(b"script-expression-v16");
     key.bytes(format!("{expression:?}").as_bytes());
     key.bytes(format!("{section:?}").as_bytes());
     key.word(env.dot());

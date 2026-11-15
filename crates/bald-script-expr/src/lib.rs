@@ -88,7 +88,7 @@ fn eval_segment(e: &Expr, env: &dyn Env) -> Result<u64, bald_error::Diagnostic> 
 }
 impl Expr {
     #[expect(clippy::wildcard_enum_match_arm)]
-    fn children(&self) -> impl Iterator<Item = &Expr> {
+    pub fn children(&self) -> impl Iterator<Item = &Expr> {
         let (a, b, c): (Option<&Expr>, Option<&Expr>, Option<&Expr>) = match self {
             Expr::CommandLine(a)
             | Expr::Neg(a)
@@ -158,11 +158,9 @@ impl Expr {
             _ => self.children().any(Expr::is_place_relative),
         }
     }
-
     pub fn has_absolute(&self) -> bool {
         self.any(&|e| matches!(e, Expr::Absolute(_)))
     }
-
     pub fn reads_value(&self, name: &[u8]) -> bool {
         self.any(&|e| matches!(e, Expr::Sym(n) if n == name))
     }
@@ -181,7 +179,6 @@ impl Expr {
             }
         }
     }
-
     pub fn value_refs<'a>(&'a self, out: &mut Vec<&'a [u8]>) {
         self.guarded_refs(out, &mut Vec::new());
     }
@@ -271,7 +268,6 @@ impl Assign {
                 _ => false,
             }
     }
-
     pub fn is_dot(&self) -> bool {
         self.name == "."
     }
@@ -283,7 +279,6 @@ pub struct ConstEnv {
     pub max_page_size: u64,
     pub common_page_size: u64,
 }
-
 impl BaseEnv for ConstEnv {
     fn lld(&self) -> bool {
         self.lld

@@ -357,6 +357,7 @@ pub type Classes = rustc_hash::FxHashMap<Name, bald_script_class_state::Class<In
 #[derive(Clone, Debug, Default)]
 pub struct Sections {
     outputs: std::sync::OnceLock<rustc_hash::FxHashMap<Name, Vec<usize>>>,
+    at_effects: std::sync::OnceLock<bald_layout_script_loadaddr::effects::Index>,
     pub cli_defined: bald_script_assignments::cli::Definitions,
     pub type_observations: std::sync::OnceLock<Option<Box<rustc_hash::FxHashSet<AssignId>>>>,
     pub assignment_dependencies: std::sync::OnceLock<bool>,
@@ -413,6 +414,7 @@ impl Sections {
     ) -> Self {
         let mut sections = Self {
             outputs: std::sync::OnceLock::new(),
+            at_effects: std::sync::OnceLock::new(),
             cli_defined: Default::default(),
             classes: None,
             type_observations: std::sync::OnceLock::new(),
@@ -454,6 +456,7 @@ impl Sections {
     }
     fn rebuild(&mut self) {
         self.outputs.take();
+        self.at_effects.take();
         self.assignment_dependencies.take();
         let commands = &self.commands;
         self.relro_commands = relro_command_range(commands);
@@ -966,6 +969,23 @@ impl Sections {
             index
         });
         outputs.get(name)?.iter().find_map(|&ci| self.commands[ci].output().filter(|_| !self.dropped(ci)))
+    }
+    /// Conservative across same-name/dropped descriptions; command edits reset it.
+    fn at_effects(&self) -> &bald_layout_script_loadaddr::effects::Index {
+        self.at_effects.get_or_init(|| {
+            bald_layout_script_loadaddr::effects::classify(
+                self.commands
+                    .iter()
+                    .filter_map(Command::output)
+                    .filter_map(|o| o.at.as_ref().map(|at| (o.name.as_bytes(), at))),
+            )
+        })
+    }
+    pub fn loadaddr_has_effects(&self, name: &[u8]) -> bool {
+        self.at_effects().contains(name)
+    }
+    pub fn loadaddr_is_stable(&self, name: &[u8]) -> bool {
+        self.at_effects().stable(name)
     }
 
     pub fn has_keep(&self) -> bool {

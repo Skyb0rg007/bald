@@ -73,9 +73,12 @@ pub trait Env {
     /// Resolve a script name to the section whose relocation base it denotes.
     fn section_identity(&self, name: &[u8]) -> SectionRef;
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)>;
+    fn section_ref_processed(&self, section: &SectionRef) -> bool;
     /// Require existence only for evaluated operands, preserving forward references.
     fn section_exists(&self, name: &[u8]) -> bool;
-    fn section_lma(&self, name: &[u8]) -> Option<u64>;
+    /// GNU explicit AT expressions use the querying expression's relocation scope.
+    fn section_lma(&self, name: &[u8], scope: Option<&SectionRef>) -> Option<u64>;
+    fn section_lma_effectful(&self, name: &[u8]) -> bool;
     fn section_has_at(&self, name: &[u8]) -> bool;
     fn section_vma_processed(&self, name: &[u8]) -> bool;
     fn region(&self, name: &[u8]) -> Option<(u64, u64)>;
@@ -163,12 +166,18 @@ pub trait BaseEnv {
             SectionRef::Undefined => Some((0, 0)),
         }
     }
+    fn section_ref_processed(&self, _section: &SectionRef) -> bool {
+        true
+    }
     /// Require existence only for evaluated operands, preserving forward references.
     fn section_exists(&self, _name: &[u8]) -> bool {
         true
     }
-    fn section_lma(&self, name: &[u8]) -> Option<u64> {
+    fn section_lma(&self, name: &[u8], _scope: Option<&SectionRef>) -> Option<u64> {
         BaseEnv::section(self, name).map(|(addr, _)| addr)
+    }
+    fn section_lma_effectful(&self, _name: &[u8]) -> bool {
+        false
     }
     fn section_has_at(&self, _name: &[u8]) -> bool {
         false
@@ -281,13 +290,19 @@ impl<T: BaseEnv> Env for T {
     fn section_ref(&self, section: &SectionRef) -> Option<(u64, u64)> {
         BaseEnv::section_ref(self, section)
     }
+    fn section_ref_processed(&self, section: &SectionRef) -> bool {
+        BaseEnv::section_ref_processed(self, section)
+    }
     #[inline]
     fn section_exists(&self, name: &[u8]) -> bool {
         BaseEnv::section_exists(self, name)
     }
     #[inline]
-    fn section_lma(&self, name: &[u8]) -> Option<u64> {
-        BaseEnv::section_lma(self, name)
+    fn section_lma(&self, name: &[u8], scope: Option<&SectionRef>) -> Option<u64> {
+        BaseEnv::section_lma(self, name, scope)
+    }
+    fn section_lma_effectful(&self, name: &[u8]) -> bool {
+        BaseEnv::section_lma_effectful(self, name)
     }
     fn section_has_at(&self, name: &[u8]) -> bool {
         BaseEnv::section_has_at(self, name)

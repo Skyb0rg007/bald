@@ -67,6 +67,12 @@ impl Distinct {
 }
 
 impl Env for Distinct {
+    fn section_ref_processed(&self, _: &SectionRef) -> bool {
+        false
+    }
+    fn section_lma_effectful(&self, _: &[u8]) -> bool {
+        true
+    }
     fn assignment_name(&self) -> Option<&[u8]> {
         Some(NAME)
     }
@@ -123,7 +129,7 @@ impl Env for Distinct {
     fn section_vma_processed(&self, _: &[u8]) -> bool {
         false
     }
-    fn section_lma(&self, _: &[u8]) -> Option<u64> {
+    fn section_lma(&self, _: &[u8], _: Option<&SectionRef>) -> Option<u64> {
         Some(9)
     }
     fn region(&self, _: &[u8]) -> Option<(u64, u64)> {

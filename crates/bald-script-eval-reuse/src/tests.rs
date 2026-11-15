@@ -6,6 +6,72 @@ struct Environment {
     relro: Cell<Option<(u64, u64, u64)>>,
     version: Cell<u64>,
 }
+
+#[test]
+fn an_at_that_becomes_effectful_invalidates_before_running_any_hidden_effect() {
+    struct At {
+        page: Cell<u64>,
+        effectful: Cell<bool>,
+        version: Cell<u64>,
+        assertions: RefCell<Vec<Vec<u8>>>,
+    }
+    impl BaseEnv for At {
+        fn dot(&self) -> u64 {
+            0
+        }
+        fn symbol(&self, _: &[u8]) -> Option<u64> {
+            Some(self.version.get())
+        }
+        fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
+            Some((0, 1))
+        }
+        fn headers_size(&self) -> u64 {
+            0
+        }
+        fn max_page_size(&self) -> u64 {
+            4096
+        }
+        fn common_page_size(&self) -> u64 {
+            4096
+        }
+        fn section_lma_effectful(&self, _: &[u8]) -> bool {
+            self.effectful.get()
+        }
+        fn section_lma(&self, _: &[u8], _: Option<&SectionRef>) -> Option<u64> {
+            let value = self.page.get();
+            if self.effectful.get() {
+                self.page.set(8192);
+                self.assertions.borrow_mut().push(b"AT assertion".to_vec());
+            }
+            Some(value)
+        }
+    }
+    let env = At {
+        page: Cell::new(4096),
+        effectful: Cell::new(false),
+        version: Cell::new(1),
+        assertions: RefCell::default(),
+    };
+    let expression = Expr::Bin(
+        bald_script_operators::BinOp::Add,
+        Box::new(Expr::LoadAddr("dep".into())),
+        Box::new(Expr::Sym("version".into())),
+    );
+    let trace = Trace { env: &env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
+    let result = bald_script_expr::eval::eval_in_section(&expression, &trace, None).unwrap();
+    assert_eq!(result.0, 4097);
+    assert!(trace.reusable.get());
+    let record = Record { reads: trace.reads.into_inner(), effects: trace.effects.into_inner(), result };
+    env.effectful.set(true);
+    env.version.set(2);
+    assert!(!validate(&record, &env));
+    assert_eq!(env.page.get(), 4096);
+    assert!(env.assertions.borrow().is_empty());
+    let trace = Trace { env: &env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
+    assert_eq!(bald_script_expr::eval::eval_in_section(&expression, &trace, None).unwrap().0, 4098);
+    assert!(!trace.reusable.get());
+    assert_eq!(*env.assertions.borrow(), [b"AT assertion".to_vec()]);
+}
 impl BaseEnv for Environment {
     fn lld(&self) -> bool {
         self.lld.get()
@@ -32,6 +98,9 @@ impl BaseEnv for Environment {
     fn section(&self, _: &[u8]) -> Option<(u64, u64)> {
         None
     }
+    fn section_lma(&self, _: &[u8], scope: Option<&SectionRef>) -> Option<u64> {
+        Some(self.version.get() + if scope == Some(&SectionRef::Output(1)) { 100 } else { 200 })
+    }
     fn headers_size(&self) -> u64 {
         0
     }
@@ -49,6 +118,28 @@ impl BaseEnv for Environment {
     }
     fn data_segment_page_size(&self) -> u64 {
         self.page.get()
+    }
+}
+#[test]
+fn serialized_loadaddr_queries_preserve_scope_and_reject_changed_context_values() {
+    let env =
+        Environment { lld: Cell::new(false), page: Cell::new(4096), relro: Cell::new(None), version: Cell::new(3) };
+    let expression = Expr::LoadAddr(".text".into());
+    for scope in [None, Some(SectionRef::Output(1)), Some(SectionRef::Output(2))] {
+        let trace =
+            Trace { env: &env, reads: RefCell::default(), effects: RefCell::default(), reusable: Cell::new(true) };
+        let result = bald_script_expr::eval::eval_in_section(&expression, &trace, scope.as_ref()).unwrap();
+        let record = Record { reads: trace.reads.into_inner(), effects: trace.effects.into_inner(), result };
+        let bytes = serde_json::to_vec(&record).unwrap();
+        let record: Record = serde_json::from_slice(&bytes).unwrap();
+        let read = record.reads.iter().find(|read| read.method == Query::SectionLma.id()).unwrap();
+        assert_eq!(read.name.as_deref(), Some(b".text".as_slice()));
+        assert_eq!(read.section, scope);
+        assert!(validate(&record, &env));
+        assert_eq!(record.result, bald_script_expr::eval::eval_in_section(&expression, &env, scope.as_ref()).unwrap());
+        env.version.set(4);
+        assert!(!validate(&record, &env));
+        env.version.set(3);
     }
 }
 #[test]

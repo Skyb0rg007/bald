@@ -9,6 +9,12 @@ pub(super) fn eval(expr: &Expr, env: &LayoutEnv<'_>) -> bald_error::Result<u64> 
 }
 struct Partial<'a>(&'a dyn Env);
 impl Env for Partial<'_> {
+    fn section_ref_processed(&self, section: &SectionRef) -> bool {
+        self.0.section_ref_processed(section)
+    }
+    fn section_lma_effectful(&self, name: &[u8]) -> bool {
+        self.0.section_lma_effectful(name)
+    }
     fn assignment_name(&self) -> Option<&[u8]> {
         self.0.assignment_name()
     }
@@ -72,8 +78,8 @@ impl Env for Partial<'_> {
     fn section_vma_processed(&self, name: &[u8]) -> bool {
         self.0.section_vma_processed(name)
     }
-    fn section_lma(&self, name: &[u8]) -> Option<u64> {
-        self.0.section_lma(name).map(|_| 0)
+    fn section_lma(&self, name: &[u8], scope: Option<&SectionRef>) -> Option<u64> {
+        self.0.section_lma(name, scope).map(|_| 0)
     }
     fn region(&self, name: &[u8]) -> Option<(u64, u64)> {
         self.0.region(name)

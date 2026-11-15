@@ -9,6 +9,7 @@ enum Base {
     ForcedAbsolute(SectionRef),
     ForcedOffset(SectionRef),
     DotSection(SectionRef),
+    FutureDot(SectionRef),
     Offset(SectionRef),
     Section(SectionRef),
     Input(SectionRef),
@@ -29,6 +30,9 @@ pub enum SymbolSection {
     Input(SectionRef),
 }
 type Error = bald_error::Diagnostic;
+fn malformed(diagnostic: Error) -> bald_error::Error {
+    bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic)
+}
 struct Evaluator<'a> {
     env: &'a dyn Env,
     section: Option<&'a SectionRef>,
@@ -39,7 +43,9 @@ struct Evaluator<'a> {
     dot_assignment: bool,
     command_line: bool,
     invalid: bool,
+    conditions: Option<&'a dyn Fn(&Expr) -> Option<bool>>,
 }
+#[expect(clippy::wildcard_enum_match_arm)]
 impl<'a> Evaluator<'a> {
     fn new(env: &'a dyn Env, section: Option<&'a SectionRef>) -> Self {
         Self {
@@ -52,6 +58,7 @@ impl<'a> Evaluator<'a> {
             dot_assignment: false,
             command_line: false,
             invalid: false,
+            conditions: None,
         }
     }
     fn command_line_zero(&self) -> Val {
@@ -72,6 +79,7 @@ impl<'a> Evaluator<'a> {
             | Base::ForcedInput(s)
             | Base::Section(s)
             | Base::DotSection(s)
+            | Base::FutureDot(s)
             | Base::Offset(s)
             | Base::ForcedAbsolute(s)
             | Base::ForcedOffset(s) => v.value.wrapping_add(vma(self.env, s)),
@@ -94,6 +102,7 @@ impl<'a> Evaluator<'a> {
             | Base::ForcedInput(s)
             | Base::Section(s)
             | Base::DotSection(s)
+            | Base::FutureDot(s)
             | Base::Offset(s)
             | Base::ForcedAbsolute(s)
             | Base::ForcedOffset(s)
@@ -106,6 +115,7 @@ impl<'a> Evaluator<'a> {
             | Base::ForcedAbsolute(_)
             | Base::ForcedOffset(_)
             | Base::DotSection(_)
+            | Base::FutureDot(_)
             | Base::Offset(_)
             | Base::Section(_)
             | Base::Input(_)
@@ -130,6 +140,7 @@ impl<'a> Evaluator<'a> {
             };
             let base = match section {
                 Some(section) if offset => Base::Offset(section),
+                Some(section) if self.future_dot(&section, value) => Base::FutureDot(section),
                 Some(section) => Base::DotSection(section),
                 None => Base::Absolute,
             };
@@ -151,12 +162,17 @@ impl<'a> Evaluator<'a> {
                 .section_ref(s)
                 .filter(|(address, _)| value == address.wrapping_sub(1))
                 .map_or(value, |(address, _)| address.wrapping_add(offset_end(self.env, self.section, s))),
-            Base::Input(_) | Base::ForcedInput(_) | Base::Offset(_) | Base::ForcedOffset(_) => value,
+            Base::Input(_) | Base::ForcedInput(_) | Base::Offset(_) | Base::ForcedOffset(_) | Base::FutureDot(_) => {
+                value
+            }
             Base::Number | Base::Absolute => {
                 self.from_dot = false;
                 value
             }
         }
+    }
+    fn future_dot(&self, section: &SectionRef, value: u64) -> bool {
+        value == vma(self.env, section).wrapping_sub(1) && !self.env.section_ref_processed(section)
     }
     fn number(&mut self, value: u64) -> Val {
         if self.lld {
@@ -182,7 +198,6 @@ impl<'a> Evaluator<'a> {
         }
         (l, r)
     }
-    #[expect(clippy::wildcard_enum_match_arm)]
     fn binary_right(&mut self, op: BinOp, l: Val, rhs: &Expr) -> Result<Val, Error> {
         let skip = self.lld
             && match op {
@@ -193,7 +208,6 @@ impl<'a> Evaluator<'a> {
         let r = if skip { self.number(u64::from(op == BinOp::OrOr)) } else { self.eval(rhs)? };
         self.binary(op, l, r)
     }
-    #[expect(clippy::wildcard_enum_match_arm)]
     fn binary(&mut self, op: BinOp, l: Val, r: Val) -> Result<Val, Error> {
         if !self.lld {
             let (l, mut r) = self.unify(l, r);
@@ -210,16 +224,34 @@ impl<'a> Evaluator<'a> {
         let base = match op {
             BinOp::Add | BinOp::And | BinOp::Or | BinOp::Xor => match (l.base, r.base) {
                 (
-                    left @ (Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_)),
-                    Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_),
+                    left @ (Base::Section(_)
+                    | Base::Input(_)
+                    | Base::DotSection(_)
+                    | Base::FutureDot(_)
+                    | Base::Offset(_)),
+                    Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::FutureDot(_) | Base::Offset(_),
                 ) => {
                     if !self.data {
                         return Err("at least one side of the expression must be absolute".into());
                     }
                     left
                 }
-                (section @ (Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_)), _)
-                | (_, section @ (Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_))) => section,
+                (
+                    section @ (Base::Section(_)
+                    | Base::Input(_)
+                    | Base::DotSection(_)
+                    | Base::FutureDot(_)
+                    | Base::Offset(_)),
+                    _,
+                )
+                | (
+                    _,
+                    section @ (Base::Section(_)
+                    | Base::Input(_)
+                    | Base::DotSection(_)
+                    | Base::FutureDot(_)
+                    | Base::Offset(_)),
+                ) => section,
                 (forced @ (Base::ForcedAbsolute(_) | Base::ForcedInput(_) | Base::ForcedOffset(_)), _)
                 | (_, forced @ (Base::ForcedAbsolute(_) | Base::ForcedInput(_) | Base::ForcedOffset(_))) => forced,
                 _ => Base::Absolute,
@@ -230,7 +262,7 @@ impl<'a> Evaluator<'a> {
                 Base::ForcedOffset(s) => Base::Offset(s),
                 base if !matches!(
                     r.base,
-                    Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::Offset(_)
+                    Base::Section(_) | Base::Input(_) | Base::DotSection(_) | Base::FutureDot(_) | Base::Offset(_)
                 ) =>
                 {
                     base
@@ -243,7 +275,6 @@ impl<'a> Evaluator<'a> {
         Ok(Val { value, base })
     }
     #[inline(never)]
-    #[expect(clippy::wildcard_enum_match_arm)]
     fn leaf(&mut self, e: &Expr) -> Result<Val, Error> {
         let env = self.env;
         if let Expr::Addr(name) | Expr::LoadAddr(name) | Expr::SizeOf(name) | Expr::AlignOf(name) = e
@@ -305,6 +336,7 @@ impl<'a> Evaluator<'a> {
                         base: match origin {
                             SymbolOrigin::Ordinary => Base::Section(section),
                             SymbolOrigin::Input => Base::Input(section),
+                            SymbolOrigin::Dot if self.future_dot(&section, value) => Base::FutureDot(section),
                             SymbolOrigin::Dot => Base::DotSection(section),
                             SymbolOrigin::Offset => Base::Offset(section),
                         },
@@ -329,7 +361,7 @@ impl<'a> Evaluator<'a> {
                 }
                 Val {
                     value: env
-                        .section_lma(name)
+                        .section_lma(name, self.section)
                         .ok_or_else(|| format!("LOADADDR({name}): no such output section (yet)"))?,
                     base: Base::Absolute,
                 }
@@ -369,7 +401,6 @@ impl<'a> Evaluator<'a> {
     fn eval(&mut self, e: &Expr) -> Result<Val, Error> {
         self.eval_pending(e, false)
     }
-    #[expect(clippy::wildcard_enum_match_arm)]
     fn eval_pending(&mut self, e: &Expr, discard_alignment: bool) -> Result<Val, Error> {
         let env = self.env;
         if !self.lld
@@ -417,7 +448,10 @@ impl<'a> Evaluator<'a> {
                 l
             }
             Expr::Cond(c, a, b) => {
-                let condition = self.scalar_expr(c)? != 0;
+                let condition = match self.conditions.and_then(|known| known(c)) {
+                    Some(value) => value,
+                    None => self.scalar_expr(c)? != 0,
+                };
                 self.eval_pending(if condition { a } else { b }, discard_alignment)?
             }
             Expr::Align(None, a) if self.command_line => {
@@ -457,7 +491,7 @@ impl<'a> Evaluator<'a> {
                             Base::Offset(s) | Base::ForcedOffset(s) => Base::ForcedOffset(s),
                             Base::Input(s) | Base::ForcedInput(s) => Base::ForcedInput(s),
                             Base::Section(s) | Base::DotSection(s) | Base::ForcedAbsolute(s) => Base::ForcedAbsolute(s),
-                            Base::Number | Base::Absolute => Base::Absolute,
+                            Base::Number | Base::Absolute | Base::FutureDot(_) => Base::Absolute,
                         },
                     }
                 } else {
@@ -524,7 +558,7 @@ fn evaluate_with(
     }
     let value = evaluator.absolute(&v);
     let symbol_section = match (v.base, section) {
-        (Base::DotSection(s), _) => SymbolSection::BodyDot(s),
+        (Base::DotSection(s) | Base::FutureDot(s), _) => SymbolSection::BodyDot(s),
         (Base::Offset(s), _) => SymbolSection::DotIn(s),
         (Base::Section(s), _) => SymbolSection::Section(s),
         (Base::Input(s), _) => SymbolSection::Input(s),
@@ -542,8 +576,24 @@ pub fn eval_in_section(
     env: &dyn Env,
     section: Option<&SectionRef>,
 ) -> bald_error::Result<(u64, SymbolSection)> {
-    evaluate(e, env, section)
-        .map_err(|diagnostic| bald_error::categorize(bald_error::ErrorKind::MalformedInput, diagnostic))
+    evaluate(e, env, section).map_err(malformed)
+}
+/// GNU LOADADDR makes its AT result absolute in the caller's scope;
+/// arithmetic that already produced a plain number receives no VMA.
+pub fn eval_load_query(
+    e: &Expr,
+    env: &dyn Env,
+    scope: Option<&SectionRef>,
+    known: Option<&dyn Fn(&Expr) -> Option<bool>>,
+    truth: bool,
+) -> bald_error::Result<u64> {
+    let mut evaluator = Evaluator::new(env, scope);
+    evaluator.conditions = known;
+    if truth {
+        return evaluator.scalar_expr(e).map(|value| u64::from(value != 0)).map_err(malformed);
+    }
+    let value = evaluator.eval(e).map_err(malformed)?;
+    Ok(evaluator.make_abs(value).value)
 }
 pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
     let mut evaluator = Evaluator::new(env, None);
@@ -553,9 +603,9 @@ pub(crate) fn eval_absolute(e: &Expr, env: &dyn Env) -> Result<u64, Error> {
 pub fn eval_data(e: &Expr, env: &dyn Env) -> bald_error::Result<u64> {
     let mut evaluator = Evaluator::new(env, None);
     evaluator.data = true;
-    let v = evaluator.eval(e).map_err(|d| bald_error::categorize(bald_error::ErrorKind::MalformedInput, d))?;
+    let v = evaluator.eval(e).map_err(malformed)?;
     Ok(evaluator.absolute(&v))
 }
 pub fn eval_dot(e: &Expr, env: &dyn Env, section: Option<&SectionRef>) -> bald_error::Result<(u64, SymbolSection)> {
-    evaluate_with(e, env, section, true).map_err(|d| bald_error::categorize(bald_error::ErrorKind::MalformedInput, d))
+    evaluate_with(e, env, section, true).map_err(malformed)
 }

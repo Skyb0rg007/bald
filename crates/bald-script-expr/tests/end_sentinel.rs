@@ -68,8 +68,11 @@ fn lld_aligned_section_end_sentinel() {
     }
 }
 
-struct RestoredDot;
+struct RestoredDot(bool);
 impl BaseEnv for RestoredDot {
+    fn section_ref_processed(&self, _: &SectionRef) -> bool {
+        self.0
+    }
     fn lld(&self) -> bool {
         true
     }
@@ -102,9 +105,23 @@ impl BaseEnv for RestoredDot {
 #[test]
 fn restored_dot_reads_the_section_end_but_align_uses_the_raw_counter() {
     // LLD retains .tbss as the relocation base after restoring the process dot.
-    assert_eq!(eval_in_section(&Expr::Dot, &RestoredDot, None).unwrap().0, 0x1000c);
+    assert_eq!(eval_in_section(&Expr::Dot, &RestoredDot(true), None).unwrap().0, 0x1000c);
     for (alignment, expected) in [(2, 0x10004), (8, 0x10008)] {
         let expr = Expr::Align(None, Box::new(Expr::Num(alignment)));
-        assert_eq!(eval_in_section(&expr, &RestoredDot, None).unwrap().0, expected);
+        assert_eq!(eval_in_section(&expr, &RestoredDot(true), None).unwrap().0, expected);
     }
+}
+
+#[test]
+fn dot_before_a_future_output_is_an_address_even_one_byte_below_its_previous_vma() {
+    let env = RestoredDot(false);
+    for expression in [
+        Expr::Dot,
+        Expr::Absolute(Box::new(Expr::Dot)),
+        Expr::Bin(BinOp::Add, Box::new(Expr::Dot), Box::new(Expr::Num(0))),
+    ] {
+        assert_eq!(eval_in_section(&expression, &env, None).unwrap().0, 0x10003);
+    }
+    // An actual section-relative -1 retains its end-sentinel semantics.
+    assert_eq!(eval_in_section(&below(1), &env, None).unwrap().0, 0x1000c);
 }

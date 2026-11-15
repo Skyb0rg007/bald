@@ -7062,6 +7062,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-script-loadaddr"
+version = "1.0.0"
+dependencies = [
+ "bald-script-env",
+ "bald-script-env-methods",
+ "bald-script-expr",
+ "bald-script-operators",
+ "bald-script-relro-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-layout-script-merge"
 version = "1.0.0"
 dependencies = [
@@ -7360,6 +7372,7 @@ dependencies = [
  "bald-layout-placement",
  "bald-layout-script-bounds",
  "bald-layout-script-empty",
+ "bald-layout-script-loadaddr",
  "bald-layout-script-phdr-members",
  "bald-layout-script-types",
  "bald-output-section-bits",
@@ -7371,6 +7384,7 @@ dependencies = [
  "bald-script-env",
  "bald-script-expr",
  "bald-script-memory",
+ "bald-script-operators",
  "bald-script-relro-types",
  "bald-script-sections",
  "bald-script-symbol-types",
@@ -16900,6 +16914,7 @@ dependencies = [
  "bald-id",
  "bald-input-origin",
  "bald-layout-default-names",
+ "bald-layout-script-loadaddr",
  "bald-script-aliases",
  "bald-script-assignments",
  "bald-script-class-state",

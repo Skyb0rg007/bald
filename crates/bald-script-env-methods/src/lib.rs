@@ -18,6 +18,7 @@ pub enum Arg {
     None,
     Name,
     Section,
+    NameSection,
 }
 
 /// Read-only members. Ids are persisted in reuse records and never reused.
@@ -54,10 +55,12 @@ pub enum Query {
     SectionHasAt = 27,
     SectionVmaProcessed = 28,
     AssignmentName = 29,
+    SectionRefProcessed = 30,
+    SectionLmaEffectful = 31,
 }
 
 impl Query {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::Dot,
         Self::Symbol,
         Self::SymbolSection,
@@ -88,6 +91,8 @@ impl Query {
         Self::SectionHasAt,
         Self::SectionVmaProcessed,
         Self::AssignmentName,
+        Self::SectionRefProcessed,
+        Self::SectionLmaEffectful,
     ];
 
     pub const fn id(self) -> u8 {
@@ -109,6 +114,8 @@ impl Query {
             Self::Section => "section",
             Self::SectionIdentity => "section_identity",
             Self::SectionRef => "section_ref",
+            Self::SectionRefProcessed => "section_ref_processed",
+            Self::SectionLmaEffectful => "section_lma_effectful",
             Self::SectionExists => "section_exists",
             Self::SectionLma => "section_lma",
             Self::SectionHasAt => "section_has_at",
@@ -148,14 +155,15 @@ impl Query {
             | Self::Lld
             | Self::DotSection
             | Self::DotProvenance => Arg::None,
-            Self::SectionRef => Arg::Section,
+            Self::SectionRef | Self::SectionRefProcessed => Arg::Section,
+            Self::SectionLma => Arg::NameSection,
             Self::Symbol
             | Self::SymbolSection
             | Self::Defined
             | Self::Section
             | Self::SectionIdentity
             | Self::SectionExists
-            | Self::SectionLma
+            | Self::SectionLmaEffectful
             | Self::SectionHasAt
             | Self::SectionVmaProcessed
             | Self::Region
@@ -207,8 +215,10 @@ pub fn observe(env: &dyn Env, query: Query, name: Option<&[u8]>, section: Option
         Query::Section => serde_json::to_value(env.section(name?)),
         Query::SectionIdentity => serde_json::to_value(env.section_identity(name?)),
         Query::SectionRef => serde_json::to_value(env.section_ref(section?)),
+        Query::SectionRefProcessed => serde_json::to_value(env.section_ref_processed(section?)),
+        Query::SectionLmaEffectful => serde_json::to_value(env.section_lma_effectful(name?)),
         Query::SectionExists => serde_json::to_value(env.section_exists(name?)),
-        Query::SectionLma => serde_json::to_value(env.section_lma(name?)),
+        Query::SectionLma => serde_json::to_value(env.section_lma(name?, section)),
         Query::SectionHasAt => serde_json::to_value(env.section_has_at(name?)),
         Query::SectionVmaProcessed => serde_json::to_value(env.section_vma_processed(name?)),
         Query::Region => serde_json::to_value(env.region(name?)),
