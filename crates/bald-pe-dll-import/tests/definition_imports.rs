@@ -17,7 +17,7 @@ fn definitions_use_short_imports_and_the_last_binding_of_each_symbol() {
             .flat_map(|(_, bytes)| {
                 Archive::parse(bytes).unwrap().members.into_iter().filter_map(|(_, member)| match member {
                     Member::Import(bytes) => Some(parse_short_import(bytes).unwrap()),
-                    _ => None,
+                    Member::Coff(_) | Member::Thin(_) | Member::Meta => None,
                 })
             })
             .collect();
@@ -61,7 +61,7 @@ fn identical_bindings_do_not_move_after_a_later_distinct_provider() {
         .flat_map(|(_, _, bytes)| {
             Archive::parse(bytes).unwrap().members.into_iter().filter_map(|(_, member)| match member {
                 Member::Import(bytes) => Some(parse_short_import(bytes).unwrap()),
-                _ => None,
+                Member::Coff(_) | Member::Thin(_) | Member::Meta => None,
             })
         })
         .collect::<Vec<_>>();
@@ -87,7 +87,7 @@ fn a_name_keeps_its_first_target_within_each_dll() {
         .into_iter()
         .filter_map(|(_, member)| match member {
             Member::Import(data) => Some(parse_short_import(data).unwrap()),
-            _ => None,
+            Member::Coff(_) | Member::Thin(_) | Member::Meta => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(imports.len(), 1);

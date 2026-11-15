@@ -144,9 +144,9 @@ fn pending_in(
                     && !visited.borrow().contains(&assignment.id)
                     && {
                         visited.borrow_mut().push(assignment.id);
-                        ((!env.syms.contains_key(name.as_bytes())
+                        (!env.syms.contains_key(name.as_bytes())
                         && env.previous.is_none_or(|old| !old.values.contains_key(name.as_bytes())))
-                        || pending_in(&assignment.expr, env, depth + 1, visited))
+                        || pending_in(&assignment.expr, env, depth + 1, visited)
                     }
             })
         }

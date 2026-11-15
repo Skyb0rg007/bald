@@ -149,7 +149,7 @@ fn implicit_assignments_stay_between_explicit_script_and_defsym_events() {
             .iter()
             .filter_map(|command| match command {
                 Command::Assign(assign) if assign.name.as_bytes() == b"handler" => Some(&assign.expr),
-                _ => None,
+                Command::Assign(_) | Command::Output(_) | Command::Discard(_) | Command::Assert(..) => None,
             })
             .collect();
         assert_eq!(handlers, [&Expr::Sym("default_handler".into()), &Expr::Sym("board_handler".into())]);

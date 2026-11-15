@@ -1,6 +1,7 @@
 //! Replay only initialized-DSO/COMMON names that can cross native weak definitions.
 use super::Provider;
 use bald_input_name::NameHashKeys;
+use bald_input_types::LazySym::{StrongDef, StrongUndef, WeakUndef};
 use bald_input_types::{GsymMeta, LazySym};
 use bald_resolve_extract_types::{ExtractionInput, ExtractionView};
 use bald_resolve_lazy_table::{EntryRef, LazyTable};
@@ -150,14 +151,13 @@ impl History {
                 ExtractionView::Summary { syms, meta, lazy, .. } => {
                     for (index, symbol) in syms.iter().enumerate() {
                         let local = meta.get(index).is_some_and(|m| m.flags & GsymMeta::LOCAL_REFERENCE != 0);
-                        if matches!(symbol, LazySym::Def(_) | LazySym::Common(_)) || local {
-                            let event = match symbol {
-                                LazySym::Def(_) => Some(Event::Weak(local)),
-                                LazySym::Common(_) => None,
-                                _ => Some(Event::Local),
-                            };
-                            weak(symbol.name(), meta.get(index), if lazy { None } else { event });
-                        }
+                        let event = match symbol {
+                            LazySym::Def(_) => Some(Event::Weak(local)),
+                            LazySym::Common(_) => None,
+                            StrongUndef(_) | WeakUndef(_) | StrongDef(_) if local => Some(Event::Local),
+                            StrongUndef(_) | WeakUndef(_) | StrongDef(_) => continue,
+                        };
+                        weak(symbol.name(), meta.get(index), if lazy { None } else { event });
                     }
                 }
                 ExtractionView::Dso(_) => {}
@@ -226,7 +226,7 @@ impl History {
                 LazySym::Def(_) => Event::Weak(local),
                 LazySym::Common(_) => Event::Common(local),
                 _ if local => Event::Local,
-                LazySym::StrongDef(_) | LazySym::StrongUndef(_) | LazySym::WeakUndef(_) => continue,
+                StrongDef(_) | StrongUndef(_) | WeakUndef(_) => continue,
             };
             if let Some(entry) = entry
                 && data.watched.get(entry.key()) != UNWATCHED

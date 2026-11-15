@@ -488,7 +488,9 @@ fn late_real_provider_import_consistency(common: bool) {
                 }
                 let value = match state.resolve(base.as_bytes()).unwrap() {
                     Resolved::Defined { rva, .. } | Resolved::Address(rva) => state.image_base + rva + 12,
-                    other => panic!("{target}: unexpected provider {other:?}"),
+                    other @ Resolved::Absolute(_) | other @ Resolved::Gone => {
+                        panic!("{target}: unexpected provider {other:?}")
+                    }
                 };
                 let Some(Resolved::Defined { rva, .. }) = state.resolve(b"pointer") else { panic!("missing pointer") };
                 assert_eq!(read_at_rva(&t.path(&format!("{prefix}.exe")), rva, width), &value.to_le_bytes()[..width]);

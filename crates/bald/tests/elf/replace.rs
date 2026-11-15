@@ -3686,7 +3686,7 @@ fn a_static_program_is_re_placed_with_its_unwind_records() {
     if !Command::new("g++").arg("--version").output().is_ok_and(|out| out.status.success()) {
         return;
     }
-    let mut t = TestDir::new();
+    let t = TestDir::new();
     let compile = |t: &TestDir, name: &str, text: &str| {
         std::fs::write(t.path(name), text).unwrap();
         let object = t.path(name).with_extension("o");

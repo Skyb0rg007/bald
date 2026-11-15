@@ -426,7 +426,7 @@ fn place(
         if attempt.named_order && changed.iter().any(thread_local) {
             return Err("a link that sorts sections by name places a changed object's thread-local data afresh".into());
         }
-        bald_elf_replace_demand::writable::preflight(&changed, attempt.gc)?;
+        bald_elf_replace_writable::preflight(&changed, attempt.gc)?;
         bald_elf_replace_demand::order::unchanged(
             (loaded, &shelf),
             &parsed,

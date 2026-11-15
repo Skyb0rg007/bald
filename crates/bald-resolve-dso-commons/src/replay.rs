@@ -340,7 +340,7 @@ pub fn bind(
                     Binding::Dynamic { binding, .. } | Binding::Common { provider: Some(binding), .. } => {
                         dsos[binding].defs[name].weak
                     }
-                    _ => false,
+                    Binding::Empty | Binding::Common { .. } | Binding::Weak(_) => false,
                 };
                 if candidate.ir_common
                     && weak_copy

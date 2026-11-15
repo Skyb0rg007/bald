@@ -188,7 +188,7 @@ pub fn lazy_version_definitions<'link>(raw: &[RawInput<'link>], enabled: bool) -
         .iter()
         .filter_map(|unit| match unit {
             RawInput::Object(object) if object.versioned_globals => Some(*object),
-            _ => None,
+            RawInput::Object(_) | RawInput::Lto(_) | RawInput::Member(_) | RawInput::Dso(_) => None,
         })
         .flat_map(|object| {
             (object.first_global..object.symbols.len()).filter_map(move |index| {

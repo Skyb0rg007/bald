@@ -28,6 +28,3 @@ rustc-hash.workspace = true
 
 [lints]
 workspace = true
-
-[dev-dependencies]
-bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }

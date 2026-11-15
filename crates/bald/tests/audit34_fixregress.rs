@@ -129,7 +129,7 @@ fn sh4_object(
     relocs: &[(usize, u32, u32, u32)],
 ) -> Vec<u8> {
     let mut shstr = vec![0u8];
-    let mut name_off = |shstr: &mut Vec<u8>, name: &str| {
+    let name_off = |shstr: &mut Vec<u8>, name: &str| {
         let off = shstr.len() as u32;
         shstr.extend_from_slice(name.as_bytes());
         shstr.push(0);

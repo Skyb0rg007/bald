@@ -548,7 +548,7 @@ fn gnu_lto_shared_output_ir_common_is_not_displaced_by_an_earlier_weak_library_d
         }
         let ir = format!("c_{driver}.o");
         case.run(driver, &["-O1", "-flto", "-fPIC", "-c", "c.c", "-o", &ir]);
-        let mut result = |linker: &str| -> String {
+        let result = |linker: &str| -> String {
             let lib = format!("libout_{driver}_{linker}.so");
             let mut command = Command::new(driver);
             if driver == "clang" {

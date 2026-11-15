@@ -230,7 +230,7 @@ fn settle<'link: 'names, 'names>(
                     rows.iter()
                         .filter_map(|&(_, event)| match event {
                             Event::Common(source @ Source::Ir(..), size) => Some((source, size)),
-                            _ => None,
+                            Event::Weak(..) | Event::Common(..) | Event::Shared(_) => None,
                         })
                         .max_by_key(|&(_, size)| size)
                 });

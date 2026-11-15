@@ -578,6 +578,8 @@ mod member_decisions {
             let forward = match query {
                 Query::SectionHasAt
                 | Query::SectionVmaProcessed
+                | Query::SectionRefProcessed
+                | Query::SectionLmaEffectful
                 | Query::Lld
                 | Query::Symbol
                 | Query::Defined

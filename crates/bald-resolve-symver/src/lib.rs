@@ -532,7 +532,13 @@ pub fn fold_versions<'link>(
                             true,
                         )
                     }
-                    _ => false,
+                    Definition::Common { .. }
+                    | Definition::LinkerDefined
+                    | Definition::Absolute { .. }
+                    | Definition::WeakUndef
+                    | Definition::DeferredUndef
+                    | Definition::Dynamic { .. }
+                    | Definition::DiscardedCommon { .. } => false,
                 };
             defined
                 && match version_script.filter(|_| !excluded).and_then(|script| match script.classify(base) {

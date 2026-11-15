@@ -90,7 +90,8 @@ fn main() {
         _ => None,
     };
     let run = || {
-        cached(black_box(&image), black_box(&scheme), (CacheHandles::new(None).commit().read(), false, false)).unwrap()
+        cached(black_box(&image), black_box(&scheme), (CacheHandles::new(None).commit().read(), false, false), false)
+            .unwrap()
     };
     let result = run();
     let length = result.as_ref().map_or(0, Vec::len);

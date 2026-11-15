@@ -115,7 +115,7 @@ pub fn definitions<'a>(
                 .into_iter()
                 .filter_map(|(_, member)| match member {
                     Member::Import(data) => Some(parse_short_import(data).map(Binding::short)),
-                    _ => None,
+                    Member::Coff(_) | Member::Thin(_) | Member::Meta => None,
                 })
                 .collect::<Result<Vec<_>>>()?
         } else {

@@ -238,7 +238,8 @@ mod tests {
         let have =
             Version { hash: elf_hash(b"GLIBC_2.2.5"), flags: 0, index: 2, name: 11, text: b"GLIBC_2.2.5".to_vec() };
         let libc = Library { name: 1, text: b"libc.so.6".to_vec(), versions: vec![have] };
-        let mut requirements = Requirements { libraries: vec![libc], next: 3, changed: false };
+        let mut requirements =
+            Requirements { libraries: vec![libc], next: 3, changed: false, bare: Default::default() };
         let (libc, libm) = ([(b"libc.so.6".as_slice(), 1)], [(b"libm.so.6".as_slice(), 23)]);
         let mut appended = Vec::new();
         assert_eq!(requirements.require(33, &libc, b"GLIBC_2.2.5", &mut appended), Some(2));

@@ -22,6 +22,7 @@ bald-elf-ctf = { path = "../bald-elf-ctf" }
 bald-elf-replace-imports = { path = "../bald-elf-replace-imports" }
 bald-atomic-write = { path = "../bald-atomic-write" }
 bald-elf-replace-demand = { path = "../bald-elf-replace-demand" }
+bald-elf-replace-writable = { path = "../bald-elf-replace-writable" }
 bald-elf-replace-inputs = { path = "../bald-elf-replace-inputs" }
 bald-args-common = { path = "../bald-args-common" }
 bald-args-elf = { path = "../bald-args-elf" }

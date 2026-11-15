@@ -1,7 +1,6 @@
 //! Reject lost archive demands before decoding old placements or fingerprints.
 pub mod archive;
 pub mod order;
-pub mod writable;
 use bald_elf_replace::Changed;
 use bald_elf_replace_elf::{SYMBOL_SIZE, Symbol, string, symbol_tables};
 use bald_elf_replace_inputs::{Shelf, Tables};

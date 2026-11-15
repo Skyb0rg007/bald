@@ -173,7 +173,9 @@ mod tests {
                 | Query::SymbolProvenance
                 | Query::DotProvenance
                 | Query::SectionHasAt
-                | Query::SectionVmaProcessed => true,
+                | Query::SectionVmaProcessed
+                | Query::SectionRefProcessed
+                | Query::SectionLmaEffectful => true,
             };
             assert!(!forward || probe.forwards(&partial, query), "{query:?}");
         }
