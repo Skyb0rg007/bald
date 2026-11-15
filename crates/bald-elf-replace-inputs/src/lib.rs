@@ -16,8 +16,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::OnceCell;
 /// An object the relink is not changing that defines a name asked about.
 pub struct Held<'a> {
-    /// The key the cache records it under, or for an archive member the
-    /// link did not select, `archive(member)`.
+    /// The cache's key for it, or `archive(member)` for a member the link did not select.
     pub key: String,
     pub selected: bool,
     pub data: &'a [u8],
@@ -27,8 +26,7 @@ pub struct Held<'a> {
 pub struct Seen {
     /// The names the objects the link has use.
     pub used: FxHashSet<Vec<u8>>,
-    /// The object each name's definition is in, an index into the held
-    /// objects: one the link has if any does.
+    /// The held object each name's definition is in: one the link has if any does.
     pub defined: FxHashMap<Vec<u8>, usize>,
     /// An input that could not be read, so `used` may miss a use.
     pub incomplete: Option<String>,
@@ -46,12 +44,10 @@ pub struct Shelf<'l, 'c, 'link> {
     maps: OnceCell<Vec<Mapped<'link>>>,
     /// The inputs the cache keeps no names of.
     pub others: Others<'l, 'c, 'link>,
-    /// The copies of the objects the patch reads in another form than
-    /// their files', kept as long as the inputs.
+    /// The objects the patch reads in another form than their files', kept as long.
     pub copies: bald_elf_replace_object::Copies,
 }
-/// Every object's symbol tables, read once for a patch, and an input that
-/// could not be read.
+/// Every object's symbol tables, read once for a patch, and an unreadable input.
 pub struct Tables<'a> {
     tables: Vec<Table<'a>>,
     incomplete: Option<String>,
@@ -72,9 +68,7 @@ impl Tables<'_> {
     fn named(&self, hash: u64) -> impl Iterator<Item = (usize, Global)> + '_ {
         self.lookup().named(hash)
     }
-    /// References from selected, unchanged objects. A binding-only query needs
-    /// neither definitions nor the globals of unselected archive members.
-    /// Reuse the full index if another proof already needed it.
+    /// Selected, unchanged objects' references; the full index is reused if made.
     pub fn references(&self, names: &FxHashSet<Vec<u8>>, skip: &FxHashSet<usize>) -> Option<FxHashSet<Vec<u8>>> {
         self.reference_strength(names, skip, false)
     }
@@ -109,8 +103,7 @@ impl Tables<'_> {
                 }
             }
         } else {
-            // A longer name cannot match. Include the terminator so a name
-            // exactly as long as the longest query still matches.
+            // A longer name cannot match; the terminator lets the longest query's.
             let limit = names.iter().map(Vec::len).max().unwrap_or(0).saturating_add(1);
             for table in self.tables.iter().filter(|table| {
                 table.member.recorded.is_some() && !skip.contains(&(table.member.data.as_ptr() as usize))
@@ -136,19 +129,16 @@ impl Tables<'_> {
 }
 /// What says whether an input's record is one to read the input for.
 type Keep<'a> = dyn Fn(&str, &bald_input_cache_format::EntryView<'_>) -> bool + Sync + 'a;
-/// An object's symbols: the object, its symbol and string tables, and the
-/// index of its first global.
+/// An object, its symbol and string tables, and the index of its first global.
 struct Table<'a> {
     member: Member<'a>,
     symtab: &'a [u8],
     strtab: &'a [u8],
     first_global: usize,
 }
-/// What one object says: names it uses, names it defines, and whether it
-/// is unreadable.
+/// What one object says: names it uses and defines, and whether it is unreadable.
 type Found = (Vec<Vec<u8>>, Vec<(Vec<u8>, bool)>, bool);
-/// An unchanged object: the path of the input holding it, its member name
-/// if in an archive, its bytes.
+/// An unchanged object: its input's path, its member name in an archive, its bytes.
 struct Member<'a> {
     path: String,
     name: Option<&'a str>,
@@ -168,8 +158,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         let (maps, order) = (OnceCell::new(), FxHashMap::default());
         Self { loaded, changes, state, keys, context, order, maps, others, copies: Default::default() }
     }
-    /// The shelf of a link whose output is `image`, its inputs in the
-    /// command line's `order`: a link takes a name from the first archive.
+    /// The shelf of `image`'s link, its inputs in the command line's `order`.
     pub fn of_image(mut self, image: &[u8], order: &FxHashMap<String, usize>) -> Self {
         self.others.machine = image.get(18..20).map(|field| u16::from_le_bytes([field[0], field[1]]));
         self.order = order.clone();
@@ -186,8 +175,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         let used = |m: &bald_input_types::GsymMeta| m.flags & 1 << 20 == 0 && wanted.contains(&(m.len, m.h, m.c));
         entries.into_par_iter().any(|entry| entry.meta.iter().any(used))
     }
-    /// Those of `names` that an input of the cached link, or an object a
-    /// patch has placed, names at all, the objects with `keys` aside.
+    /// Those of `names` an input or a placed object names, the objects with `keys` aside.
     pub fn named(&self, names: &FxHashSet<Vec<u8>>, keys: &FxHashSet<String>) -> FxHashSet<Vec<u8>> {
         let key = |n: &Vec<u8>| {
             (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n))
@@ -224,8 +212,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             entry.meta.iter().any(|meta| meta.len as usize == name.len() && meta.h == hash && meta.c == confirm)
         })
     }
-    /// [`Self::previously_named`] for any of `keys`, asked of many names:
-    /// the names the objects had are gathered once.
+    /// [`Self::previously_named`] for any of `keys`: the objects' names gathered once.
     pub fn named_before<'k>(&'k self, keys: impl Iterator<Item = &'k str>) -> impl Fn(&[u8]) -> bool + 'k {
         let (mut stated, mut cached) = (FxHashSet::default(), FxHashSet::default());
         for key in keys {
@@ -279,8 +266,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             .into_par_iter()
             .filter_map(|(path, nameless)| {
                 let now = renamed.get(path.as_str()).copied().unwrap_or(&path);
-                // A thin archive holds no object: its members are
-                // inputs of their own. A large link has thousands.
+                // A thin archive's members are inputs of their own (thousands, in a large link).
                 if nameless && bald_elf_replace_others::thin(std::path::Path::new(now)) {
                     return None;
                 }
@@ -289,8 +275,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             })
             .collect()
     }
-    /// Every unchanged object of `maps` the link has or could select, and
-    /// any unreadable input.
+    /// Every unchanged object of `maps` the link has or could select; any unreadable input.
     fn objects(&self, maps: &[Mapped<'link>]) -> (Vec<Member<'_>>, Option<String>) {
         let placed: FxHashSet<&str> = (self.state.iter().flat_map(|s| &s.objects)).map(|o| o.key.as_str()).collect();
         let keys = AllRecordedKeys::new(self.loaded);
@@ -298,8 +283,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             .chain((self.changes.files.iter()).map(|f| (f.cache_path.as_str(), Some(f.data))))
             .enumerate()
             .collect();
-        // Pointer-based exclusion cannot distinguish shared aliases. Check all
-        // occurrences before distributing member collection across workers.
+        // Pointer-based exclusion cannot tell shared aliases apart: all are checked first.
         let mut occurrences = FxHashSet::default();
         if let Some((_, (path, _))) =
             inputs.iter().find(|(_, (_, data))| data.is_some_and(|data| !occurrences.insert(data.as_ptr() as usize)))
@@ -374,8 +358,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         };
         self.tables_of(&self.mapped(&names))
     }
-    /// The tables to ask about `names`: every object's if they are read
-    /// (`tables`), else those of the objects that name one, in `narrowed`.
+    /// The tables to ask about `names`: all if read, else the namers', in `narrowed`.
     pub fn asked<'t, 's: 't>(
         &'s self,
         tables: &'t OnceCell<Tables<'s>>,
@@ -391,8 +374,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
                 if let Some((symtab, strtab, first_global)) = bald_elf_replace_elf::symbol_tables(member.data) {
                     return Ok(Some(Table { member, symtab, strtab, first_global }));
                 }
-                // An object without a symbol table names nothing; one that
-                // is not ELF is not linked. A malformed one may use anything.
+                // No symbol table names nothing; not ELF is not linked; malformed may use anything.
                 match bald_elf_replace_elf::Elf::parse(member.data) {
                     Some(elf) if !elf.sections.iter().any(|s| s.kind == SHT_SYMTAB) => Ok(None),
                     None if !member.data.starts_with(b"\x7fELF") => Ok(None),
@@ -411,8 +393,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
         tables.sort_by_key(|table| place(table).unwrap_or(usize::MAX));
         Tables { tables, incomplete, lookup: OnceCell::new() }
     }
-    /// What the objects other than `skip` (by their bytes' address) say
-    /// about `names`, and those of them that define one.
+    /// What the objects other than `skip` (by address) say of `names`; those that define one.
     pub fn scan<'t>(
         &self,
         tables: &Tables<'t>,
@@ -468,8 +449,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
             held.push(Held { key: key.unwrap_or_else(|| self.key(member)), selected, data: member.data });
             let index = held.len() - 1;
             for (name, strong) in defined {
-                // A selected definition wins over an unselected one, and a
-                // strong one over a weak one before it, as a link chooses.
+                // Selected wins over unselected, strong over an earlier weak: a link's choice.
                 if seen.defined.contains_key(&name) {
                     seen.competing.insert(name.clone());
                 }
@@ -496,8 +476,7 @@ impl Shelf<'_, '_, '_> {
         tables: &std::cell::OnceCell<Tables<'s>>,
         provider_only: bool,
     ) -> Result<(), String> {
-        // Only a selected member that defines one of them can go: the cache's
-        // records, and a patch's of what it placed, say so with no input read.
+        // Only a selected member defining one can go: the records say so, no input read.
         let defines = |m: &bald_input_types::GsymMeta| m.flags & (1 << 20 | 256) != 0 && risky.contains(&m.c);
         let member = |(key, entry): &(&&[u8], &bald_input_cache_format::EntryView<'_>)| {
             key.ends_with(b")") && entry.meta.iter().any(defines)
@@ -514,17 +493,15 @@ impl Shelf<'_, '_, '_> {
         if let Some(input) = &tables.incomplete {
             return Err(format!("an archive selection input is unreadable: {input}"));
         }
-        // A member a name the edit stops demanding selected stays when a full
-        // link would still select it for something else. So must one that
-        // defined such a name and defines it no longer: the name selected it.
+        // A member whose demand goes stays if a full link still selects it; so must one
+        // that defined such a name and defines it no longer: the name selected it.
         let stable = bald_elf_replace_old::stable;
         let recorded = self.loaded.index.iter().filter(member);
         let mut defined: FxHashSet<String> =
             recorded.filter_map(|(key, _)| std::str::from_utf8(key).ok().map(stable)).collect();
         defined
             .extend(self.state.iter().flat_map(|state| &state.objects).filter(named).map(|object| object.key.clone()));
-        // The first of them each member defines, read on every core: a
-        // Rust link's members define millions of names between them.
+        // The first each member defines, on every core: a Rust link's define millions.
         let risked = |table: &Table<'s>| -> Result<Option<&'s [u8]>, String> {
             if table.member.name.is_none() || table.member.recorded.is_none() {
                 return Ok(None);
@@ -543,28 +520,50 @@ impl Shelf<'_, '_, '_> {
         };
         let risked: Vec<_> = tables.tables.par_iter().map(risked).collect();
         let mut selected = None;
+        // GNU ld takes a name from the first archive after what asks for it,
+        // not from the first there is. A member another archive has a copy
+        // of stays this archive's while an object ahead of the archive asks
+        // for a name of it and no copy's archive is ahead of this one:
+        // otherwise who asks first is a full link's to find out.
+        let disputed = |k: usize| {
+            let (globals, at) = (&tables.lookup().globals, |key: &str| self.order.get(&stable(key)).copied());
+            let mine: FxHashSet<u64> =
+                globals[k].iter().filter(|global| global.defined).map(|global| global.hash).collect();
+            let place = at(&tables.tables[k].member.path);
+            let ahead = |key: &str| at(key).is_some_and(|key| place.is_some_and(|place| key < place));
+            let copy = |&(j, other): &(usize, bald_elf_replace_index::Global)| {
+                j != k && other.defined && tables.tables[j].member.name.is_some()
+            };
+            let copies: Vec<usize> =
+                mine.iter().flat_map(|&hash| tables.named(hash)).filter(copy).map(|(j, _)| j).collect();
+            let wants = |hash: u64, strong: bool| strong && mine.contains(&hash);
+            let loose =
+                tables.tables.iter().zip(globals).filter(|(t, _)| t.member.name.is_none() && ahead(&t.member.path));
+            let asked = loose
+                .flat_map(|(_, globals)| globals)
+                .any(|global| wants(global.hash, !global.defined && !global.weak))
+                || changed.iter().filter(|c| !c.key.ends_with(')') && ahead(&c.key)).any(|c| {
+                    let strong = |symbol: &Symbol| {
+                        symbol.shndx == u32::from(SHN_UNDEF) && symbol.binding() == bald_elf_types::STB_GLOBAL
+                    };
+                    (c.object.symbols.iter().enumerate())
+                        .any(|(i, symbol)| wants(name_hash(c.object.symbol_name(i)), strong(symbol)))
+                });
+            let first = copies.iter().all(|&j| place < at(&tables.tables[j].member.path));
+            !self.context.lld() && !copies.is_empty() && !(asked && first)
+        };
         for (k, (table, risked)) in tables.tables.iter().zip(risked).enumerate() {
-            if table.member.name.is_none() || table.member.recorded.is_none() {
+            let goes = table.member.recorded.as_deref().is_some_and(|key| defined.contains(&stable(key)));
+            let name = risked?;
+            if table.member.name.is_none() || table.member.recorded.is_none() || !goes && name.is_none() {
                 continue;
             }
-            if table.member.recorded.as_deref().is_some_and(|key| defined.contains(&stable(key))) {
-                if selected.is_none() {
-                    selected = Some(selection::selected(tables, changed, provider_only)?);
-                }
-                if selected.as_ref().is_some_and(|s| !s.contains(&k)) {
-                    return Err("a name that goes no longer demands its selected archive member".into());
-                }
+            if selected.is_none() {
+                selected = Some(selection::selected(tables, changed, provider_only)?);
             }
-            if let Some(name) = risked? {
-                if selected.is_none() {
-                    selected = Some(selection::selected(tables, changed, provider_only)?);
-                }
-                if selected.as_ref().is_some_and(|s| !s.contains(&k)) {
-                    return Err(format!(
-                        "{} no longer demands its selected archive member",
-                        String::from_utf8_lossy(name)
-                    ));
-                }
+            if selected.as_ref().is_some_and(|s| !s.contains(&k)) || disputed(k) {
+                let name = name.map_or("a name that goes".into(), String::from_utf8_lossy);
+                return Err(format!("{name} no longer demands its selected archive member"));
             }
         }
         Ok(())

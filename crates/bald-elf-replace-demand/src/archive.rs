@@ -151,6 +151,18 @@ pub fn transitions<'s>(
     if !weak.is_empty() && unselected_defines(shelf, changed, &weak)? {
         return Err("a new strong reference to a weak definition needs command-line resolution".into());
     }
+    // So does any definition the image has from an archive: where a member
+    // the link left out defines the name too, in an archive the link
+    // comes to before the one it took (or first, as LLD takes it), a
+    // reference from an object ahead of both has a full link take that
+    // member. (The image kept the copy it had: a program of two archives
+    // with other copies of the same members ran the wrong one.)
+    let strong: FxHashSet<&[u8]> = globals.keys().map(Vec::as_slice).filter(|name| !weak.contains(name)).collect();
+    if !strong.is_empty() && unselected_defines(shelf, changed, &strong)? {
+        return Err(
+            "a new reference to a name an unselected archive member defines too needs command-line resolution".into()
+        );
+    }
     if shelf.others.lazy_defines(&names)? {
         return Err("a new reference has an unloaded provider that needs command-line resolution".into());
     }

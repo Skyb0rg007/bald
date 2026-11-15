@@ -1479,6 +1479,61 @@ fn each_dialects_choice_between_two_archives_survives_an_edit() {
     }
 }
 
+/// GNU ld takes a name from the first archive it comes to after something
+/// asks for it. With a copy of a member in each of two archives, which copy
+/// a link has follows from who asks: an object ahead of both archives has
+/// the first archive's, and with only the second archive's own member
+/// asking, the second's. An edit that starts or stops the object's asking
+/// changes the copy, and is linked in full; LLD takes the first archive's
+/// either way. (A patch kept the copy the image had, for a name the image
+/// already defined: the relink fuzz ran the wrong copy's code.)
+#[test]
+fn the_copy_of_a_member_two_archives_hold_follows_who_asks_for_it() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    for dialect in ["gnu", "lld"] {
+        let mut t = TestDir::new();
+        let main = t.obj(
+            "main.c",
+            "#include <stdio.h>\nint user(int);\nint keeper(int);\n\
+             int main(int argc, char **argv) { printf(\"%d %d\\n\", user(argc), keeper(argc)); return 0; }\n",
+            FLAGS,
+        );
+        let pack = |t: &mut TestDir, archive: &str, members: &[(&str, String)]| {
+            let objects: Vec<_> =
+                members.iter().map(|(name, source)| t.obj(&format!("{name}.c"), source, FLAGS)).collect();
+            let archive = t.path(&format!("lib{archive}.a"));
+            output_ok(Command::new("ar").arg("rcs").arg(&archive).args(objects), "pack");
+            archive
+        };
+        let both = |add: i32| format!("int both(int x) {{ return x + {add}; }}\n");
+        let first = pack(&mut t, "first", &[("first_both", both(1))]);
+        let keeper = "int both(int);\nint keeper(int x) { return both(x) * 2; }\n".to_owned();
+        let second = pack(&mut t, "second", &[("second_both", both(1000)), ("keeper", keeper)]);
+        let user = |asks: bool, add: i32| {
+            let asked = if asks { " + both(x)" } else { "" };
+            format!("int both(int);\nint user(int x) {{ return x + {add}{asked}; }}\n")
+        };
+        let inputs = [main, t.obj("user.c", &user(false, 0), FLAGS), first, second];
+        let link = |t: &TestDir, cold: bool| {
+            let image = t.path(if cold { "fresh" } else { "out" });
+            let mut command = driver(t, "cc");
+            command.args(LINK).arg("-o").arg(&image).args(&inputs);
+            command.env("BALD_PERSONALITY", dialect).env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") });
+            let out = command.output().unwrap();
+            assert_success(&out);
+            (stdout(&image, &[]), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        assert_eq!(route(&link(&t, false).1), "full");
+        for (asks, add) in [(true, 10), (true, 20), (false, 30), (false, 40), (true, 50)] {
+            t.obj("user.c", &user(asks, add), FLAGS);
+            let (patched, log) = link(&t, false);
+            assert_eq!(patched, link(&t, true).0, "{dialect}, asks {asks}: {log}");
+        }
+    }
+}
+
 /// `--shuffle-sections` orders a table's members by the seed, the table's
 /// name and how many they are: an edit that gives another object a section
 /// an earlier input did not have, so that the link meets its output
