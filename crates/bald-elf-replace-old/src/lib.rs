@@ -593,6 +593,9 @@ pub fn changed_objects<'a>(
     let differing: usize = proved.iter().filter(|&(_, &same)| !same).map(|(&(_, size), _)| size).sum();
     let rustc = rustc(loaded);
     sooner(loose(changes) + differing, image.elf.data.len(), rustc)?;
+    // Or more of them: before where each was is found (20 ms of 190).
+    let objects = changes.files.iter().filter(|input| !input.data.starts_with(b"!<arch>\n")).count();
+    fewer(objects + proved.values().filter(|&&same| !same).count(), image.elf.data.len(), loaded)?;
     // A codegen unit rustc stopped making defines nothing now; one it
     // started making is a new object.
     let (added, units_removed) = match &changes.churn {

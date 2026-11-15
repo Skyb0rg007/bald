@@ -54,6 +54,7 @@ pub fn fast_relink_with_routes<'arg>(
         fixed_macho_inputs: None,
         max_files: FAST_RELINK_POLICY.patch_count_limit(),
         rebuilt_limit: None,
+        rebuilt_most: usize::MAX,
     };
     let proved = prove(cache, current_direct_inputs, reads, &|check, data, hash, mtime| {
         let loaded = cache.loaded().ok_or(FastRelinkMiss::CacheUnavailable)?;
@@ -114,6 +115,7 @@ pub fn null_relink<'arg>(
         fixed_macho_inputs: None,
         max_files: FAST_RELINK_POLICY.patch_count_limit(),
         rebuilt_limit: None,
+        rebuilt_most: usize::MAX,
     };
     match prove::<std::convert::Infallible>(cache, current_direct_inputs, reads, &|_, _, _, _| Err(changed)) {
         Ok((plan, _)) => FastVerdict::Null(plan),
@@ -139,7 +141,9 @@ pub fn replace_relink<'arg>(
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
 ) -> ForeignVerdict {
     let limit = FAST_RELINK_POLICY.max_replace_rehash_bytes();
-    let reads = inspect::Reads { limit, rebuilt_limit: rebuilt_limit(cache), ..foreign_reads(cache, None) };
+    let (rebuilt_limit, rebuilt_most) = rebuilt_limit(cache).unzip();
+    let rebuilt_most = rebuilt_most.unwrap_or(usize::MAX);
+    let reads = inspect::Reads { limit, rebuilt_limit, rebuilt_most, ..foreign_reads(cache, None) };
     foreign_relink_within(cache, current_direct_inputs, reads)
 }
 
@@ -165,14 +169,16 @@ pub fn foreign_relink_manifest(
     let loaded = cache.loaded().ok_or(FastRelinkMiss::CacheUnavailable)?;
     // Only the ELF re-placing patch proves a manifest of its own.
     let limit = FAST_RELINK_POLICY.max_replace_rehash_bytes();
-    let reads = inspect::Reads { limit, rebuilt_limit: rebuilt_limit(cache), ..foreign_reads(cache, None) };
+    let (rebuilt_limit, rebuilt_most) = rebuilt_limit(cache).unzip();
+    let rebuilt_most = rebuilt_most.unwrap_or(usize::MAX);
+    let reads = inspect::Reads { limit, rebuilt_limit, rebuilt_most, ..foreign_reads(cache, None) };
     prove_inputs(cache, loaded, manifest, reads, &foreign_input)
 }
 
 /// The objects a re-placing patch lays out sooner than a full link writes
 /// the image. A project whose every edit
 /// rebuilds more is told so before a byte of them is read.
-fn rebuilt_limit(cache: CacheRead<'_>) -> Option<u64> {
+fn rebuilt_limit(cache: CacheRead<'_>) -> Option<(u64, usize)> {
     let loaded = cache.loaded()?;
     let direct = loaded.index.keys().filter(|key| !key.contains(&b'(')).filter_map(|key| std::str::from_utf8(key).ok());
     let rustc = bald_output_retain::driven_by_rustc(direct);
@@ -180,7 +186,8 @@ fn rebuilt_limit(cache: CacheRead<'_>) -> Option<u64> {
     // Or as many as an edit whose patch of this output lost to the link in
     // full, less one: what a patch costs for its size is the project's.
     let learned = bald_elf_replace_spaced::Record::of(cache.cache_path()).learned();
-    Some(learned.map_or(most, |lost| most.min(lost.saturating_sub(1))))
+    let objects = FAST_RELINK_POLICY.replace_sooner_objects(loaded.output().identity().size, rustc);
+    Some((learned.map_or(most, |lost| most.min(lost.saturating_sub(1))), objects))
 }
 
 /// The patch keeps the changed inputs' bytes for the rest of the process,
@@ -198,6 +205,7 @@ fn foreign_reads<'a, 'link: 'a>(
         fixed_macho_inputs,
         max_files: FAST_RELINK_POLICY.max_foreign_patch_files(),
         rebuilt_limit: None,
+        rebuilt_most: usize::MAX,
     }
 }
 

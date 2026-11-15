@@ -34,6 +34,8 @@ pub struct Reads<'proof> {
     /// then, whatever they hold) that a backend places sooner than a full
     /// link does: past it nothing is read or hashed.
     pub rebuilt_limit: Option<u64>,
+    /// The most loose objects that changed that it places sooner.
+    pub rebuilt_most: usize,
 }
 
 enum Inspected<P> {
@@ -171,6 +173,37 @@ pub fn inspect<P: Send>(
         }
         if bytes > most {
             return Err(FastRelinkMiss::InspectionBytePolicy { bytes, limit: most });
+        }
+        // A loose object of the size it was changed too, unless it hashes
+        // as it did. Where they may be too many, or too much, they are
+        // hashed before any archive is: a Rust build rewrites gigabytes of
+        // libraries, which were read whole (30 to 100 ms) to be told what
+        // megabytes of objects say.
+        let told = |c: &&Candidate<'_, '_>| {
+            let check = c.check;
+            let size = c.observed.map_or(check.size, |id| id.size);
+            let hashed = !check.renamed && check.chash != UNKNOWN_CONTENT_HASH;
+            c.kind == CandidateKind::SameSize
+                && hashed
+                && size < bald_input_fingerprint::WIDE as u64
+                && loose(loaded, c)
+        };
+        let resized = candidates.iter().filter(rebuilt).count();
+        let same: Vec<&Candidate<'_, '_>> = candidates.iter().filter(told).collect();
+        let may = bytes.saturating_add(inspection_bytes_of(same.iter().copied())) > most
+            || resized + same.len() > limit.rebuilt_most;
+        if cfg!(target_os = "linux") && may && !same.is_empty() {
+            use rayon::prelude::*;
+            let changed = |c: &&&Candidate<'_, '_>| unchanged(c.check, c.observed).is_none();
+            let changed: Vec<&Candidate<'_, '_>> = same.par_iter().filter(changed).copied().collect();
+            let bytes = bytes.saturating_add(inspection_bytes_of(changed.iter().copied()));
+            if bytes > most {
+                return Err(FastRelinkMiss::InspectionBytePolicy { bytes, limit: most });
+            }
+            if resized + changed.len() > limit.rebuilt_most {
+                let candidates = resized + changed.len();
+                return Err(FastRelinkMiss::InspectionFilePolicy { candidates, limit: limit.rebuilt_most });
+            }
         }
     }
     // A resized input cannot be a timestamp-only repair. If these alone
