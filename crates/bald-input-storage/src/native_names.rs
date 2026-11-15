@@ -61,29 +61,22 @@ impl LinkStorage {
         self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(path.to_owned(), stored);
     }
     /// Note a GNU index's `names`, which with their NULs fill `run` exactly.
-    /// One copy of the run serves them all, made in parallel when large.
-    pub fn note_archive_index(&self, path: &str, names: &[&[u8]], run: &[u8]) {
+    /// `run` is the archive's own bytes, mapped for the whole link, so only
+    /// the names' spans in it are stored.
+    pub fn note_archive_index<'link>(&'link self, path: &str, names: &[&'link [u8]], run: &'link [u8]) {
         use rayon::prelude::*;
-        const CHUNK: usize = 1 << 20;
         let base = run.as_ptr() as usize;
         let Ok(len) = u32::try_from(run.len()) else {
             return self.note_archive_symbols(path, names.to_vec());
         };
         debug_assert_eq!(names.iter().map(|name| name.len() + 1).sum::<usize>(), run.len());
         let stored = self.with_arena(|arena| {
-            let bytes = arena.alloc(run.len());
-            if run.len() >= 4 * CHUNK {
-                (bytes.par_chunks_mut(CHUNK).zip(run.par_chunks(CHUNK)))
-                    .for_each(|(to, from)| to.copy_from_slice(from));
-            } else {
-                bytes.copy_from_slice(run);
-            }
             let spans: Vec<(u32, u32)> = (names.par_iter().with_min_len(4096))
                 .filter(|name| !name.is_empty())
                 .map(|name| ((name.as_ptr() as usize - base) as u32, name.len() as u32))
                 .collect();
             let spans: &[(u32, u32)] = arena.copy_slice(&spans);
-            [bytes.as_ptr() as usize, len as usize, spans.as_ptr() as usize, spans.len()]
+            [base, len as usize, spans.as_ptr() as usize, spans.len()]
         });
         self.parse.archive_symbols.get_or_init(Default::default).lock().unwrap().insert(path.to_owned(), stored);
     }
