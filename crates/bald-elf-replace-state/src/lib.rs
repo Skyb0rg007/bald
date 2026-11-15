@@ -242,6 +242,33 @@ impl<'a> Reader<'a> {
 }
 
 impl State {
+    /// Write the state beside its place by `cache`'s side, for `staged` to
+    /// put there: a patch of a large image writes its 15 MB while it
+    /// writes the output.
+    pub fn stage(&self, cache: &std::path::Path) -> bool {
+        // The last state goes first: the file system writes a file out
+        // before it lets it take another's name, 40 ms of the 15 MB, and
+        // takes a name no file has at once. A patch that stops between
+        // leaves no state, as one that stops before its first is saved.
+        let _ = std::fs::remove_file(bald_input_cache_io::side_file(cache, ".elf-replace"));
+        std::fs::write(bald_input_cache_io::side_file(cache, ".elf-replace.tmp"), self.encode()).is_ok()
+    }
+    /// Put the state `stage` wrote (`written`) in its place; with none
+    /// written, or no putting it there, no state is left, nor the proof
+    /// of hidden calls that went with the last.
+    pub fn staged(cache: &std::path::Path, written: bool) -> bool {
+        let saved = bald_input_cache_io::side_file(cache, ".elf-replace");
+        let temporary = bald_input_cache_io::side_file(cache, ".elf-replace.tmp");
+        if written && std::fs::rename(&temporary, &saved).is_ok() {
+            return true;
+        }
+        let _ = (std::fs::remove_file(&temporary), std::fs::remove_file(&saved));
+        let _ = calls::invalidate(cache);
+        false
+    }
+    pub fn save(&self, cache: &std::path::Path) -> bool {
+        Self::staged(cache, self.stage(cache))
+    }
     /// Recognize an output's state header without accepting its format version.
     pub fn identifies(bytes: &[u8], generation: &[u8; 16], output_size: u64) -> bool {
         bytes.starts_with(&MAGIC[..7])

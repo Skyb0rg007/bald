@@ -51,17 +51,6 @@ fn remember(state: &mut State, verified: Vec<(String, u64)>) {
     unchanged.sort_unstable();
     state.unchanged = unchanged;
 }
-fn save_state(cache: &std::path::Path, state: &State) -> bool {
-    let saved = state_path(cache);
-    let temporary = bald_input_cache_io::side_file(cache, ".elf-replace.tmp");
-    if std::fs::write(&temporary, state.encode()).is_err() || std::fs::rename(&temporary, &saved).is_err() {
-        let _ = std::fs::remove_file(&saved);
-        let _ = bald_elf_replace_state::calls::invalidate(cache);
-        false
-    } else {
-        true
-    }
-}
 fn state_path(cache: &std::path::Path) -> std::path::PathBuf {
     bald_input_cache_io::side_file(cache, ".elf-replace")
 }
@@ -328,7 +317,7 @@ fn place(
         commit(cache, &attempt.changes, &[]);
         if let Some(mut state) = state {
             remember(&mut state, verified);
-            save_state(cache_path, &state);
+            state.save(cache_path);
         } else if !verified.is_empty() {
             let mut ledger = State::default();
             remember(&mut ledger, verified);
@@ -593,7 +582,15 @@ fn place(
     bald_output_io::stage_for_patch(output, &file, transaction, bald_output_io::OutputMode::Executable)
         .map_err(|error| error.to_string())?;
     let mut dirty = Vec::with_capacity(patched.writes.bytes.len());
-    let written = (|| -> std::io::Result<()> {
+    let mut state = std::mem::take(&mut patched.state);
+    state.bounds_unused = bounds_unused;
+    // What each placed object's sections refer to, for the next patch.
+    for (key, names, owner) in settled.into_inner().2 {
+        let placed = state.objects.iter_mut().filter(|object| object.key == key);
+        placed.for_each(|object| (object.used, object.owner) = (names.clone(), owner));
+    }
+    remember(&mut state, verified);
+    let mut write = || -> std::io::Result<()> {
         file.set_len(patched.length)?;
         let mut buffer = Vec::new();
         for &(from, to, length) in &patched.writes.copies {
@@ -622,27 +619,23 @@ fn place(
             dirty.push(field);
         }
         Ok(())
-    })();
+    };
+    let (written, stated) = std::thread::scope(|scope| {
+        let stating = scope.spawn(|| state.stage(cache_path));
+        (write(), stating.join().unwrap_or(false))
+    });
     if written.is_err() || transaction.publish().is_err() {
-        let _ = transaction.discard(output);
+        let _ = (transaction.discard(output), State::staged(cache_path, false));
         return Err("the patched output could not be written".into());
     }
     timer.phase("replace-write");
     commit(cache, &attempt.changes, &dirty);
-    let mut state = patched.state;
-    state.bounds_unused = bounds_unused;
-    // What each placed object's sections refer to, for the next patch.
-    for (key, names, owner) in settled.into_inner().2 {
-        let placed = state.objects.iter_mut().filter(|object| object.key == key);
-        placed.for_each(|object| (object.used, object.owner) = (names.clone(), owner));
-    }
-    remember(&mut state, verified);
     if attempt.stats {
         let of = |area: bald_elf_replace_state::Area| format!("{} of {}", area.used, area.capacity);
         let (code, constants, data, relocated) = (of(state.code), of(state.rodata), of(state.data), of(state.relro));
         eprintln!("bald: patch segments: code {code}, read-only {constants}, data {data}, relocated {relocated} bytes");
     }
-    if save_state(cache_path, &state) && patched.gnu_calls_changed {
+    if State::staged(cache_path, stated) && patched.gnu_calls_changed {
         hidden_call_targets.apply(&patched.gnu_call_deltas);
         hidden_call_targets.save(cache_path, loaded.generation);
     }

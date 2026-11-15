@@ -573,18 +573,36 @@ impl<'a> Image<'a> {
             .collect()
     }
 
-    /// Every record of every `SHT_RELA` section the dynamic loader reads.
+    /// The records of the `SHT_RELA` sections the dynamic loader reads that
+    /// say something of a symbol, of a slot of the global offset table, or
+    /// of anything but a plain address: a position-independent image has a
+    /// million records that only add the load address to a word of data,
+    /// which no patch asks about here (`rela_dyn` reads them all).
     pub fn dynamic_relocations(&self) -> &[Rela] {
         made(&self.relocations, || {
             let dynsym = self.dynsym.map(|i| i as u32);
+            let kinds = self.machine.unwrap_or(Machine::X86_64).kinds();
+            let tables =
+                [b".got".as_slice(), b".got.plt"].map(|name| self.elf.find(name).map(|i| self.elf.sections[i]));
+            let slot = |at: u64| tables.iter().flatten().any(|table| table.addr <= at && at - table.addr < table.size);
+            let told = |rela: &Rela| rela.sym != 0 || rela.kind != kinds.relative || slot(rela.offset);
             let mut indirect = Vec::new();
             let mut records = Vec::new();
             for (i, section) in self.elf.sections.iter().enumerate() {
                 if section.kind != SHT_RELA || section.flags & bald_elf_types::SHF_ALLOC == 0 {
                     continue;
                 }
-                for rela in self.elf.relas(i).unwrap_or_default() {
-                    if rela.kind == self.machine.unwrap_or(Machine::X86_64).kinds().irelative {
+                let table = self.elf.bytes(i).unwrap_or_default();
+                let read = |record: &[u8]| Rela::read(record, 0).filter(told);
+                use rayon::slice::ParallelSlice as _;
+                let size = bald_elf_replace_elf::RELA_SIZE;
+                let relas: Vec<Rela> = if table.len() < size << 16 {
+                    table.chunks_exact(size).filter_map(read).collect()
+                } else {
+                    table.par_chunks_exact(size).filter_map(read).collect()
+                };
+                for rela in relas {
+                    if rela.kind == kinds.irelative {
                         indirect.push(rela.addend as u64);
                     }
                     if Some(section.link) == dynsym {

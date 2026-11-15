@@ -9,6 +9,7 @@ use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Old, Options, Plan, Slot};
 use bald_elf_replace_reloc::{Context, Target};
 use bald_elf_types::{SHF_EXECINSTR, SHN_ABS, SHN_COMMON, SHN_UNDEF, STB_LOCAL, STB_WEAK, STT_GNU_IFUNC, STT_SECTION};
+use rayon::slice::ParallelSliceMut as _;
 use rustc_hash::{FxHashMap, FxHashSet};
 pub fn resolve(
     image: &Image<'_>,
@@ -67,6 +68,13 @@ pub fn resolve(
     };
     let escaped_data = std::cell::OnceCell::new();
     let held = std::cell::OnceCell::new();
+    // Each name's definition among the changed objects, the first that has
+    // one: looked up once for a name, not in every object's names in turn
+    // (a name of a hundred bytes was hashed for each of 42 objects).
+    let mut defined: FxHashMap<Vec<u8>, bald_elf_replace_plan::Pinned> = FxHashMap::default();
+    for (name, pinned) in plan.defined.iter().flatten() {
+        defined.entry(name.clone()).or_insert(*pinned);
+    }
     // Where the jump at a moved function's old address goes.
     let bodies: FxHashMap<u64, u64> =
         if machine.calls_bodies() { plan.thunks.iter().copied().collect() } else { FxHashMap::default() };
@@ -114,7 +122,7 @@ pub fn resolve(
                     targets[0] = Some(Target { absolute: true, ..Target::default() });
                     continue;
                 }
-                let mut target = symbol_target(k, index, objects, plan, image_globals, imports, &|| {
+                let mut target = symbol_target(k, index, objects, plan, image_globals, (&defined, imports), &|| {
                     *escaped_data.get_or_init(|| bounds::escaped(image, objects, plan))
                 })?;
                 target.got = target.got.filter(|slot| !lazy.contains(slot));
@@ -254,7 +262,11 @@ pub fn resolve(
                     };
                     // The image's own slot for the address serves as well.
                     let own = match value {
-                        Slot::Address(address) => held.get_or_init(|| slots_held(image, areas.room)).get(&address),
+                        Slot::Address(address) => {
+                            let held: &Vec<(u64, u64)> = held.get_or_init(|| slots_held(image, areas.room));
+                            let first = held.partition_point(|&(held, _)| held < address);
+                            held.get(first).filter(|&&(held, _)| held == address).map(|(_, slot)| slot)
+                        }
                         Slot::Absolute(_) | Slot::Import(_) | Slot::ThreadImport(_) => None,
                     };
                     target.got = Some(match own {
@@ -328,9 +340,9 @@ fn exported_thread_locals(
 /// another slot for the same symbol. A debug build of Rust loads through
 /// 740,000 of them, and a patch of 42 objects added 32,000 slots for
 /// addresses the table already held: the room for them lasted one patch.
-fn slots_held(image: &Image<'_>, room: u64) -> FxHashMap<u64, u64> {
+fn slots_held(image: &Image<'_>, room: u64) -> Vec<(u64, u64)> {
     let Some(table) = image.elf.find(b".got").map(|i| image.elf.sections[i]) else {
-        return FxHashMap::default();
+        return Vec::new();
     };
     let end = if room == 0 { table.addr + table.size } else { room.min(table.addr + table.size) };
     let within = |at: u64| table.addr <= at && at < end;
@@ -341,14 +353,21 @@ fn slots_held(image: &Image<'_>, room: u64) -> FxHashMap<u64, u64> {
         let packed = bald_elf_replace_relr::relatives(image, relative);
         let addressed = relocated.chain(packed.iter().filter(|rela| within(rela.offset)));
         let addressed = addressed.filter(|rela| rela.kind == relative && rela.sym == 0);
-        return addressed.map(|rela| (rela.addend as u64, rela.offset)).collect();
+        // In the order of the addresses, to look one up in: three quarters
+        // of a million, which a table of them took 14 ms to be made of.
+        let mut held: Vec<(u64, u64)> = addressed.map(|rela| (rela.addend as u64, rela.offset)).collect();
+        held.par_sort_unstable();
+        return held;
     }
     // Where nothing is relocated at load, a slot holds its address already.
     let filled: FxHashSet<u64> = relocated.map(|rela| rela.offset).collect();
     let bytes = table.bytes(image.elf.data).unwrap_or_default();
     let slot = |(i, word): (usize, &[u8; 8])| (u64::from_le_bytes(*word), table.addr + 8 * i as u64);
     let held = bytes.as_chunks::<8>().0.iter().enumerate().map(slot);
-    held.filter(|&(address, at)| address != 0 && within(at) && !filled.contains(&at)).collect()
+    let mut held: Vec<(u64, u64)> =
+        held.filter(|&(address, at)| address != 0 && within(at) && !filled.contains(&at)).collect();
+    held.par_sort_unstable();
+    held
 }
 
 fn slot_for(
@@ -375,7 +394,7 @@ fn symbol_target(
     objects: &[(&Object<'_>, &Old)],
     plan: &Plan,
     image_globals: &FxHashMap<Vec<u8>, Symbol>,
-    imports: &FxHashMap<Vec<u8>, Import>,
+    (defined_first, imports): (&FxHashMap<Vec<u8>, bald_elf_replace_plan::Pinned>, &FxHashMap<Vec<u8>, Import>),
     escaped_data: &dyn Fn() -> bool,
 ) -> Result<Target, String> {
     let object = objects[k].0;
@@ -409,7 +428,7 @@ fn symbol_target(
     // its own definition's address serves only what describes the
     // definition itself.
     if let Some(import) = plan.preemptible.get(name) {
-        let own = plan.defined.iter().find_map(|defined_by| defined_by.get(name)).map(|pinned| pinned.address);
+        let own = defined_first.get(name).map(|pinned| pinned.address);
         return Ok(Target {
             address: own.unwrap_or(import.address),
             got: import.got.or(import.plt_got),
@@ -418,15 +437,13 @@ fn symbol_target(
         });
     }
     // A global: the changed objects' own definitions first, then the image's.
-    for defined_by in &plan.defined {
-        if let Some(pinned) = defined_by.get(name) {
-            return Ok(Target {
-                gnu_hidden: matches!(pinned.visibility, Some(1 | 2))
-                    || image_globals.get(name).is_some_and(|symbol| matches!(symbol.visibility(), 1 | 2)),
-                gnu_localized: image_globals.get(name).is_some_and(|symbol| symbol.binding() == STB_LOCAL),
-                ..defined(pinned.address, pinned.size)
-            });
-        }
+    if let Some(pinned) = defined_first.get(name) {
+        return Ok(Target {
+            gnu_hidden: matches!(pinned.visibility, Some(1 | 2))
+                || image_globals.get(name).is_some_and(|symbol| matches!(symbol.visibility(), 1 | 2)),
+            gnu_localized: image_globals.get(name).is_some_and(|symbol| symbol.binding() == STB_LOCAL),
+            ..defined(pinned.address, pinned.size)
+        });
     }
     if let Some(global) = image_globals.get(name) {
         if bounds::data_bound(name) && escaped_data() {
