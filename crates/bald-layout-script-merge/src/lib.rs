@@ -36,6 +36,7 @@ struct Class<'link> {
     entsize: u64,
     align: u64,
     strings: bool,
+    scripted: bool,
 }
 
 /// Merge the mergeable inputs of every plan: the item of each class's first
@@ -77,7 +78,7 @@ pub fn plan<'link>(
         let mut gone = vec![false; plan.items.len()];
         let mut compact = false;
         for (index, item) in plan.items.iter().enumerate() {
-            let ScriptItem::Input { section, advance, .. } = *item else {
+            let ScriptItem::Input { section, advance, scripted, .. } = *item else {
                 continue;
             };
             let obj = files[section.file().index()];
@@ -100,9 +101,13 @@ pub fn plan<'link>(
             {
                 continue;
             }
-            let key = (shdr.sh_flags & (SHF_MERGE | SHF_STRINGS), entsize, align);
+            let scripted = scripted || !script.lld || plan.subalign.is_none();
+            // The low key bit distinguishes LLD's natural-alignment class;
+            // neither of the ELF merge flags uses it.
+            let flags = shdr.sh_flags & (SHF_MERGE | SHF_STRINGS) | u64::from(!scripted);
+            let key = (flags, entsize, align);
             let class = *classes.entry(key).or_insert_with(|| {
-                found.push(Class { members: Vec::new(), entsize, align, strings });
+                found.push(Class { members: Vec::new(), entsize, align, strings, scripted });
                 found.len() - 1
             });
             found[class].members.push((index, section, data));
@@ -131,6 +136,7 @@ pub fn plan<'link>(
             plan.items[item] = ScriptItem::Merged {
                 block: u32::try_from(blocks.len()).internal_context("internal error: too many merged blocks")?,
                 align: class.align,
+                scripted: class.scripted,
                 size,
             };
             blocks.push(block);
@@ -222,6 +228,7 @@ fn orphan_plans(
                 ScriptItem::Input {
                     section,
                     align,
+                    scripted: false,
                     advance: size,
                     zero: obj.sections[section.section().index()].sh_type == bald_elf_types::SHT_NOBITS,
                 }

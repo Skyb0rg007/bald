@@ -88,11 +88,11 @@ pub fn replay_script_section(
                 rel = add(start, size)?;
                 fill_origin = rel;
             }
-            ScriptItem::Input { section, align, advance, zero } => {
+            ScriptItem::Input { section, align, advance, zero, scripted } => {
                 // Against the address, as ld aligns an input section: the
                 // two differ only where a script put the section at an
                 // address its contents' alignment does not divide.
-                let a = plan.subalign.unwrap_or(align).max(1);
+                let a = plan.subalign.filter(|_| !lld || scripted).unwrap_or(align).max(1);
                 let start = aligned(rel, a)?;
                 pad(rel, start, &fill, fill_origin, &mut out);
                 rel = start;
@@ -183,8 +183,8 @@ pub fn replay_script_section(
                 rel = add(start, made.size)?;
                 fill_origin = rel;
             }
-            ScriptItem::Merged { block, align, size } => {
-                let a = plan.subalign.unwrap_or(align).max(1);
+            ScriptItem::Merged { block, align, size, scripted } => {
+                let a = plan.subalign.filter(|_| !lld || scripted).unwrap_or(align).max(1);
                 let start = aligned(rel, a)?;
                 pad(rel, start, &fill, fill_origin, &mut out);
                 out.merged.push((block, start));
@@ -239,7 +239,7 @@ mod tests {
     fn storage_blocks_cannot_wrap_the_address_or_the_relative_offset() {
         let blocks = [
             ScriptItem::Commons { align: 1, size: 2 },
-            ScriptItem::Merged { block: 0, align: 1, size: 2 },
+            ScriptItem::Merged { block: 0, align: 1, size: 2, scripted: true },
             ScriptItem::Data { id: DataCommandId::from_u32(0), size: 2 },
             ScriptItem::Advance(2),
             ScriptItem::Align(16),

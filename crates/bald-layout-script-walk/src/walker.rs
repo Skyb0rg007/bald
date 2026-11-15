@@ -469,18 +469,13 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
         {
             align = plan.natural_alignment(inputs.linker_made);
         }
-        {
-            if let Some(e) = cmd.and_then(|c| script.commands()[c].output()).and_then(|o| o.subalign.as_ref()) {
-                let subalign = output_alignment(self.subalign(e, self.dot)?, inputs.lld)?;
-                let fixed = cmd.and_then(|c| script.commands()[c].output()).is_some_and(|o| o.addr.is_some());
-                let header = self
-                    .plan(section)
-                    .map_or(1, |p| p.header_alignment(inputs.linker_made, subalign, inputs.lld || fixed));
-                if !inputs.relocatable || inputs.lld {
-                    align = header;
-                }
-                self.outsecs[section].align = header;
+        if let Some(e) = cmd.and_then(|c| script.commands()[c].output()).and_then(|o| o.subalign.as_ref()) {
+            let subalign = output_alignment(self.subalign(e, self.dot)?, inputs.lld)?;
+            let header = self.plan(section).map_or(1, |p| p.header_alignment(inputs.linker_made, subalign, inputs.lld));
+            if !inputs.relocatable || inputs.lld {
+                align = header;
             }
+            self.outsecs[section].align = header;
         }
         let mut declared_align = 1;
         let vma_region;
@@ -574,8 +569,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             if let Some(expression) = &output.align {
                 declared_align = output_alignment(self.eval(expression, self.dot)?, inputs.lld)?;
             }
-            align = align.max(declared_align);
-            self.outsecs[section].align = self.outsecs[section].align.max(declared_align);
+            let header = if !inputs.lld && output.subalign.is_some() { 1 } else { declared_align };
+            align = align.max(header);
+            self.outsecs[section].align = self.outsecs[section].align.max(header);
         }
         // Default LLD INSERT replay retains its input alignment.
         if let Some(Command::Output(output)) = cmd.and_then(|index| script.commands().get(index))

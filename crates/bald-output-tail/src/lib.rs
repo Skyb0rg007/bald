@@ -18,6 +18,7 @@ use bald_output_digest::{DIGEST_CHUNK, DigestPartial, digest_chunk_partial};
 #[derive(Clone, Copy)]
 pub struct TailLayout<'a> {
     pub arch: Arch,
+    pub lld: bool,
     pub dynamic_tables: Option<(OutputSectionId, OutputSectionId)>,
     pub plt_relocations: Option<(OutputSectionId, OutputSectionId)>,
     pub outsecs: &'a [OutputSection],
@@ -670,10 +671,13 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
                 sh_size: osec.size,
                 sh_link,
                 sh_info,
-                // The largest power of two the alignment and the address
-                // agree on, as BFD writes it: a script can put a section at
-                // an address its contents' alignment does not divide.
-                sh_addralign: (osec.align.max(1) | osec.addr).isolate_lowest_one(),
+                // LLD keeps the requested alignment after warning about an
+                // unaligned script address; BFD reduces it to divide the VMA.
+                sh_addralign: if layout.lld {
+                    osec.align.max(1)
+                } else {
+                    (osec.align.max(1) | osec.addr).isolate_lowest_one()
+                },
                 sh_entsize,
             });
         }

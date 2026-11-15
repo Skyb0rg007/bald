@@ -34,6 +34,7 @@ fn metadata_preparation_preserves_lld_regular_hosts_before_note_header_counting(
                     align: 1,
                     advance: 1,
                     zero: false,
+                    scripted: true,
                 },
             ],
         }];

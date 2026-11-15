@@ -66,6 +66,8 @@ pub enum ScriptItem {
         advance: u64,
         /// This input reserves zero-initialized NOBITS storage.
         zero: bool,
+        /// False for same-named orphans, which LLD excludes from SUBALIGN.
+        scripted: bool,
     },
     /// `. = ALIGN(n)`.
     Align(u64),
@@ -88,7 +90,7 @@ pub enum ScriptItem {
     /// Dynamic records owned by a source input, hosted in this script body.
     DynamicRelocations { section: OutputSectionId, size: u64, align: u64 },
     /// The deduplicated contents of the SHF_MERGE inputs of one class (flags, entry size and alignment) in this section, where the first of them stood: ld merges them into that one.
-    Merged { block: u32, align: u64, size: u64 },
+    Merged { block: u32, align: u64, size: u64, scripted: bool },
 }
 /// Where a script walk's replay put the blocks binning laid out ahead of it, which their contents' offsets are rebased onto.
 #[derive(Clone, Debug, Default)]
@@ -268,10 +270,12 @@ impl ScriptSecPlan {
                 ScriptItem::Synthetic { name } => made.iter().find(|input| input.name == *name).map_or(1, |input| {
                     if input.size == 0 { input.align } else { header_align(input.align, Some(subalign), lld) }
                 }),
-                ScriptItem::Input { align, .. }
-                | ScriptItem::Commons { align, .. }
-                | ScriptItem::Merged { align, .. }
-                | ScriptItem::DynamicRelocations { align, .. } => header_align(*align, Some(subalign), lld),
+                ScriptItem::Input { align, scripted, .. } | ScriptItem::Merged { align, scripted, .. } => {
+                    header_align(*align, (!lld || *scripted).then_some(subalign), lld)
+                }
+                ScriptItem::Commons { align, .. } | ScriptItem::DynamicRelocations { align, .. } => {
+                    header_align(*align, Some(subalign), lld)
+                }
                 _ => 1,
             })
             .max()

@@ -28,6 +28,7 @@ fn check(ordinary: bool, present: bool, keep: bool) {
                 align: 1,
                 advance: 0,
                 zero: false,
+                scripted: true,
             }]
         } else {
             vec![]

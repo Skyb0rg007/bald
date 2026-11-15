@@ -644,6 +644,7 @@ pub fn apply_script_order(
                         sec_align = sec_align.max(header_align(c.align, subalign, lld));
                         items.push(ScriptItem::Input {
                             section: c.section,
+                            scripted: true,
                             align: c.align,
                             advance: c.advance,
                             zero: files[c.section.file().index()].sections[c.section.section().index()].sh_type
@@ -734,12 +735,14 @@ pub fn apply_script_order(
         for c in &contribs[orphan_range(osec_i)] {
             plan.items.push(ScriptItem::Input {
                 section: c.section,
+                scripted: false,
                 align: c.align,
                 advance: c.advance,
                 zero: files[c.section.file().index()].sections[c.section.section().index()].sh_type == SHT_NOBITS,
             });
             let osec = &mut outsecs.secs[osec_i];
-            osec.align = osec.align.max(header_align(c.align, plan.subalign, lld));
+            let subalign = if lld { None } else { plan.subalign };
+            osec.align = osec.align.max(header_align(c.align, subalign, lld));
         }
         plan.order_groups.push(ScriptOrderGroup::Unsorted(begin..plan.items.len()));
     }

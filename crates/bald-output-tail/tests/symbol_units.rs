@@ -24,6 +24,7 @@ fn render(arch: Arch, entries: &[(Sym, &[u8])], extended: bool, reused: bool, ta
         TailRequest {
             layout: TailLayout {
                 arch,
+                lld: false,
                 dynamic_tables: None,
                 plt_relocations: None,
                 outsecs: &[],

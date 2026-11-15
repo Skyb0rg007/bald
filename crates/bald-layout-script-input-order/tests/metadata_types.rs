@@ -20,7 +20,7 @@ fn leading_generated_notes_preserve_the_personalitys_regular_host_contract() {
             order_groups: Vec::new(),
             items: vec![
                 ScriptItem::Synthetic { name: b".note.gnu.build-id" },
-                ScriptItem::Merged { block: 0, align: 1, size: 1 },
+                ScriptItem::Merged { block: 0, align: 1, size: 1, scripted: true },
             ],
         }];
         bald_layout_script_input_order::order(&mut plans, &[], &made, &mut sections.secs).unwrap();
