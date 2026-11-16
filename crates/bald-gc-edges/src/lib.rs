@@ -2,13 +2,17 @@ use bald_input_types::{SectionId, SymbolId};
 
 /// One edge in GC's compact relocation graph.
 ///
-/// The representation remains exactly one `u64`: global edges set the high
-/// bit and carry a symbol/dense-target index; local edges carry either a
-/// section ID or `(section ID, merge-fragment offset)`. Callers cannot mix
-/// those fields or accidentally interpret the overflow marker as a symbol.
+/// The representation is exactly one `u32`: global edges set the high bit and
+/// carry a symbol/dense-target index; local edges carry a section ID. A local
+/// reference into a merge section is an ordinary section edge (GC keeps or
+/// drops a merge section whole). Precompute rejects files whose symbol or
+/// section indices would reach the tag bit.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct GcEdge(pub u64);
+pub struct GcEdge(pub u32);
+
+/// Symbol and section indices an edge can carry.
+pub const EDGE_INDEX_LIMIT: usize = 1 << 31;
 
 /// A validated per-file compressed graph. Construction proves that offsets
 /// cover every input section, are monotone, end at the edge-table length, and
@@ -68,16 +72,18 @@ pub enum GcEdgeTarget {
 }
 
 impl GcEdge {
-    const GLOBAL_BIT: u64 = 1 << 63;
+    const GLOBAL_BIT: u32 = 1 << 31;
 
     #[inline]
     pub fn global_symbol(symbol: SymbolId) -> Self {
-        Self(Self::GLOBAL_BIT | u64::from(symbol.get()))
+        debug_assert!((symbol.get() as usize) < EDGE_INDEX_LIMIT);
+        Self(Self::GLOBAL_BIT | symbol.get())
     }
 
     #[inline]
     pub fn global_dense(index: u32) -> Self {
-        Self(Self::GLOBAL_BIT | u64::from(index))
+        debug_assert!((index as usize) < EDGE_INDEX_LIMIT);
+        Self(Self::GLOBAL_BIT | index)
     }
 
     #[inline]
@@ -89,46 +95,23 @@ impl GcEdge {
     pub fn target(self) -> GcEdgeTarget {
         match self.global_index() {
             Some(index) => GcEdgeTarget::Global(index),
-            None => GcEdgeTarget::Local(self.local_section()),
+            None => GcEdgeTarget::Local(SectionId::from_u32(self.0)),
         }
     }
 
     #[inline]
     pub fn local(section: SectionId) -> Self {
-        debug_assert_eq!(section.get() & 0x8000_0000, 0);
-        Self(u64::from(section.get()))
+        debug_assert_eq!(section.get() & Self::GLOBAL_BIT, 0);
+        Self(section.get())
     }
 
     #[inline]
-    pub fn merge(section: SectionId, offset: MergeOffset) -> Self {
-        debug_assert_ne!(section.get(), 0);
-        debug_assert_eq!(section.get() & 0x8000_0000, 0);
-        Self((u64::from(section.get()) << 32) | u64::from(offset.get()))
-    }
-
-    #[inline]
-    fn local_section(self) -> SectionId {
-        debug_assert!(self.global_index().is_none());
-        if self.0 > u64::from(u32::MAX) {
-            SectionId::from_u32((self.0 >> 32) as u32)
-        } else {
-            SectionId::from_u32(self.0 as u32)
-        }
-    }
-
-    #[inline]
-    pub fn merge_parts(self) -> Option<(SectionId, MergeOffset)> {
-        (self.global_index().is_none() && self.0 > u64::from(u32::MAX))
-            .then(|| (SectionId::from_u32((self.0 >> 32) as u32), MergeOffset(self.0 as u32)))
-    }
-
-    #[inline]
-    pub fn word(self) -> u64 {
+    pub fn word(self) -> u32 {
         self.0
     }
 }
 
-const _: [(); 8] = [(); std::mem::size_of::<GcEdge>()];
+const _: [(); 4] = [(); std::mem::size_of::<GcEdge>()];
 
 /// Offset stored in a packed SHF_MERGE edge.
 ///
@@ -154,11 +137,11 @@ impl MergeOffset {
 }
 
 #[inline]
-pub fn gc_edges(words: &[u64]) -> &[GcEdge] {
+pub fn gc_edges(words: &[u32]) -> &[GcEdge] {
     bytemuck::cast_slice(words)
 }
 
 #[inline]
-pub fn edge_words(edges: &[GcEdge]) -> &[u64] {
+pub fn edge_words(edges: &[GcEdge]) -> &[u32] {
     bytemuck::cast_slice(edges)
 }

@@ -347,7 +347,7 @@ impl EdgeFilter {
 
     #[inline]
     fn insert(&mut self, edge: GcEdge) -> bool {
-        let slot = (edge.word().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 59) as usize;
+        let slot = (u64::from(edge.word()).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 59) as usize;
         if self.valid[slot] {
             // SAFETY: validity is set only after this key is initialized.
             if unsafe { *self.keys[slot].assume_init_ref() } == edge {
@@ -492,6 +492,11 @@ pub fn precompute<'link>(
                 return Ok(fp);
             }
             let nsec = obj.sections.len();
+            anyhow::ensure!(
+                nsec < bald_gc_edges::EDGE_INDEX_LIMIT && obj.symbols.len() < bald_gc_edges::EDGE_INDEX_LIMIT,
+                "{}: too many sections or symbols for --gc-sections",
+                obj.name
+            );
             // SAFETY: these counts are bounded by the already-valid section
             // and symbol slices; the extra offset sentinel is much smaller
             // than one section header.
@@ -569,10 +574,10 @@ pub fn precompute<'link>(
                             if !obj.sec_class[target_section.index()].merge() {
                                 continue;
                             }
-                            let Some(offset) = merge_offset(sym, rela.r_addend) else {
+                            if merge_offset(sym, rela.r_addend).is_none() {
                                 continue;
-                            };
-                            edge_writer.push(GcEdge::merge(target_section, offset));
+                            }
+                            edge_writer.push(GcEdge::local(target_section));
                         }
                         // A tool may reorder relocations. Sort that rare
                         // stream once: partitioning an unsorted view can
@@ -670,16 +675,9 @@ pub fn precompute<'link>(
                                     GcEdge::global_symbol(SymbolId::from_usize_unchecked(sym_idx))
                                 } else if let Some(x) = obj.sym_real_section(sym_idx) {
                                     // Local section IDs preserve file-order-independent cache edges.
-                                    if obj.sec_class[x.index()].merge() {
-                                        // Preserve the fragment offset while hot; an invalid
-                                        // S+A keeps only the ordinary container edge.
-                                        match merge_offset(&obj.symbols[sym_idx], rela.r_addend) {
-                                            Some(offset) => GcEdge::merge(x, offset),
-                                            None => GcEdge::local(x),
-                                        }
-                                    } else {
-                                        GcEdge::local(x)
-                                    }
+                                    // A merge section is kept or dropped whole: a
+                                    // reference into one is an ordinary section edge.
+                                    GcEdge::local(x)
                                 } else {
                                     continue;
                                 };

@@ -4,7 +4,7 @@ use bald_binary_read::read_u32_le as rd_u32;
 /// per entry; served back as slices into the cache mmap.
 #[derive(Clone, Copy)]
 pub struct GcPreParts<'link> {
-    pub edges: &'link [u64],
+    pub edges: &'link [u32],
     pub offsets: &'link [u32],
     pub referenced: &'link [u64],
     pub rank: &'link [u32],
@@ -15,13 +15,14 @@ pub struct GcPreParts<'link> {
 
 impl<'link> GcPreParts<'link> {
     /// Blob layout: 24B header (nsec, nedges, nrefw, npinned, nfdew, version —
-    /// all u32) then edges u64*, referenced u64*, offsets u32[nsec+1],
-    /// rank u32[nrefw+1], pinned u32*, fdes u32*, personality symbol indices u32*. The u64 arrays come
-    /// first so an 8-aligned blob keeps them aligned.
+    /// all u32) then referenced u64*, edges u32*, offsets u32[nsec+1],
+    /// rank u32[nrefw+1], pinned u32*, fdes u32*, personality symbol indices u32*. The u64 array comes
+    /// first so an 8-aligned blob keeps it aligned.
     pub fn decode(blob: &'link [u8], want_nsec: usize, want_nrefw: usize) -> Option<Self> {
-        // Revision five also keeps local CIE pointers conditional in GNU mode.
-        // Earlier GC graphs are recomputed; raw input-table records stay usable.
-        if blob.len() < 24 || rd_u32(blob, 20)? != 5 || !(blob.as_ptr() as usize).is_multiple_of(8) {
+        // Revision six stores one-word (u32) edges; revision five also kept
+        // local CIE pointers conditional in GNU mode. Earlier GC graphs are
+        // recomputed; raw input-table records stay usable.
+        if blob.len() < 24 || rd_u32(blob, 20)? != 6 || !(blob.as_ptr() as usize).is_multiple_of(8) {
             return None;
         }
         let nsec = rd_u32(blob, 0)? as usize;
@@ -41,8 +42,8 @@ impl<'link> GcPreParts<'link> {
             off = r.1;
             Some(r)
         };
-        let e = take(nedges.checked_mul(8)?)?;
         let rf = take(nrefw.checked_mul(8)?)?;
+        let e = take(nedges.checked_mul(4)?)?;
         let o = take(nsec.checked_add(1)?.checked_mul(4)?)?;
         let rk = take(nrefw.checked_add(1)?.checked_mul(4)?)?;
         let pn = take(npinned.checked_mul(4)?)?;
@@ -72,8 +73,8 @@ impl<'link> GcPreParts<'link> {
             return None;
         }
         let encoded_len = [
-            self.edges.len().checked_mul(8)?,
             self.referenced.len().checked_mul(8)?,
+            self.edges.len().checked_mul(4)?,
             self.offsets.len().checked_mul(4)?,
             self.rank.len().checked_mul(4)?,
             self.pinned.len().checked_mul(4)?,
@@ -122,7 +123,7 @@ impl GcPreEncodePlan<'_> {
         buf.get_mut(8..12)?.copy_from_slice(&self.referenced_count.to_le_bytes());
         buf.get_mut(12..16)?.copy_from_slice(&self.pinned_count.to_le_bytes());
         buf.get_mut(16..20)?.copy_from_slice(&self.fde_word_count.to_le_bytes());
-        buf.get_mut(20..24)?.copy_from_slice(&5u32.to_le_bytes());
+        buf.get_mut(20..24)?.copy_from_slice(&6u32.to_le_bytes());
         let mut off = 24usize;
         let mut put = |bytes: &[u8], buf: &mut [u8]| -> Option<()> {
             let end = off.checked_add(bytes.len())?;
@@ -130,8 +131,8 @@ impl GcPreEncodePlan<'_> {
             off = end;
             Some(())
         };
-        put(bytemuck::cast_slice(self.parts.edges), buf)?;
         put(bytemuck::cast_slice(self.parts.referenced), buf)?;
+        put(bytemuck::cast_slice(self.parts.edges), buf)?;
         put(bytemuck::cast_slice(self.parts.offsets), buf)?;
         put(bytemuck::cast_slice(self.parts.rank), buf)?;
         put(bytemuck::cast_slice(self.parts.pinned), buf)?;
