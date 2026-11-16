@@ -715,12 +715,11 @@ pub fn tls_layout_in(outsecs: &[OutputSection], arch: Arch, _page: u64, lld: boo
 /// load none. Nothing needs it there: glibc takes a library's or a static
 /// PIE's load bias from its mapping or `_DYNAMIC`, and the kernel finds
 /// AT_PHDR from `e_phoff` in the LOAD that maps it.
-/// A nonempty TLS input or description reserves the TLS program header.
-pub fn has_tls_sections(outsecs: &[OutputSection]) -> bool {
-    has_tls_sections_in(outsecs, false)
-}
+/// A nonempty TLS input (GNU: not a `.tdata : { QUAD(7) }` TLS by name only)
+/// or, in LLD, description reserves the TLS program header.
 pub fn has_tls_sections_in(outsecs: &[OutputSection], lld: bool) -> bool {
-    outsecs.iter().any(|section| section.flags & SHF_TLS != 0 && (section.size != 0 || lld && section.inputs.any()))
+    let tls = |s: &OutputSection| s.size != 0 && (s.inputs.any() || s.is_nobits() || lld) || lld && s.inputs.any();
+    outsecs.iter().any(|section| section.flags & SHF_TLS != 0 && tls(section))
 }
 /// GNU emits its property header only for a mapped section of the ABI name.
 pub fn has_property_header(outsecs: &[OutputSection], order: &[OutputSectionId], present: bool) -> bool {
