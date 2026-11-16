@@ -532,6 +532,7 @@ pub fn changed_objects<'a>(
     remembered: &[(String, u64)],
 ) -> Result<Found<'a>, String> {
     let mut found = Vec::new();
+    let mut pending = Vec::new();
     let imports = image.import_names();
     let known: FxHashMap<&str, u64> =
         (state.iter().flat_map(|s| &s.unchanged)).chain(remembered).map(|(key, hash)| (key.as_str(), *hash)).collect();
@@ -592,10 +593,17 @@ pub fn changed_objects<'a>(
     // a patch places is told so before any of them is found in the image.
     let differing: usize = proved.iter().filter(|&(_, &same)| !same).map(|(&(_, size), _)| size).sum();
     let rustc = rustc(loaded);
-    sooner(loose(changes) + differing, image.elf.data.len(), rustc)?;
+    // So did a member a patch placed that hashes otherwise than it did.
+    let placed = |&&(input, name, member): &&(&ChangedInput, &str, &[u8])| {
+        let key = stable(&format!("{}({name})", input.cache_path));
+        records.get(key.as_str()).is_some_and(|record| record.hash != hash(member))
+    };
+    let placed: Vec<usize> = told.par_iter().filter(placed).map(|&(_, _, member)| member.len()).collect();
+    sooner(loose(changes) + differing + placed.iter().sum::<usize>(), image.elf.data.len(), rustc)?;
     // Or more of them: before where each was is found (20 ms of 190).
     let objects = changes.files.iter().filter(|input| !input.data.starts_with(b"!<arch>\n")).count();
-    fewer(objects + proved.values().filter(|&&same| !same).count(), image.elf.data.len(), loaded)?;
+    let members = proved.values().filter(|&&same| !same).count() + placed.len();
+    fewer(objects + members, image.elf.data.len(), loaded)?;
     // A codegen unit rustc stopped making defines nothing now; one it
     // started making is a new object.
     let (added, units_removed) = match &changes.churn {
@@ -713,6 +721,18 @@ pub fn changed_objects<'a>(
         }
         rebuilt += changes.iter().map(|(_, _, member, _)| member.len()).sum::<usize>();
         sooner(rebuilt)?;
+        pending.push((found.len(), changes));
+    }
+    // Too many, with those that came and went, are told before where each
+    // was is found: that was 45 ms of an edit of 131, to be refused.
+    let members: usize = pending.iter().map(|(_, changes)| changes.len()).sum();
+    fewer(found.len() + members, image.elf.data.len(), loaded)?;
+    // Each archive's go where they went: after what it lost.
+    let mut placed = Vec::with_capacity(found.len() + members);
+    let (mut found, mut taken) = (found.into_iter(), 0);
+    for (before, changes) in pending {
+        placed.extend(found.by_ref().take(before - taken));
+        taken = before;
         for (key, digest, member, origin) in changes {
             let old = match origin {
                 Origin::Placed(key) => {
@@ -721,8 +741,9 @@ pub fn changed_objects<'a>(
                 }
                 Origin::Recorded(key) => from_cache(loaded, image, state, &key, None, member)?,
             };
-            found.push(Input { key, hash: digest, data: member, old });
+            placed.push(Input { key, hash: digest, data: member, old });
         }
     }
-    Ok((found, verified))
+    placed.extend(found);
+    Ok((placed, verified))
 }
