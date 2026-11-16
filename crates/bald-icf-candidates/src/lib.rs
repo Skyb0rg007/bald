@@ -4,7 +4,7 @@ mod indirect;
 
 use bald_elf_abi::Rela;
 use bald_elf_types::{
-    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB, SHT_X86_64_UNWIND,
+    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB, SHT_X86_64_UNWIND,
     STT_GNU_IFUNC, STT_SECTION,
 };
 use bald_icf_relocations::{field, preserved, size_value};
@@ -233,27 +233,40 @@ pub fn collect_candidates<'link>(
                 if s.sh_type != SHT_PROGBITS || (!lld && s.sh_size == 0) {
                     continue;
                 }
-                // Whole-function .text sections, and under `all` also
-                // whole-object read-only data. The name gates matter:
+                // GNU ld: whole-function .text sections, and under `all`
+                // also whole-object read-only data. The name gates matter:
                 // .init/.fini are fragments concatenated positionally,
                 // and crtn.o's .fini epilogue is byte-identical to its
                 // .init one. SHF_MERGE data has its own fragment-level
                 // dedup and stays out. `.data.rel.ro` is writable only
                 // until the loader has relocated it, so it folds as
-                // read-only data under either mode, as in lld.
-                let text = (name == b".text"
-                    || name.starts_with(b".text.")
-                    || name == b".ltext"
-                    || name.starts_with(b".ltext."))
-                    && s.sh_flags & SHF_EXECINSTR != 0;
+                // read-only data under either mode, as in lld. lld's own
+                // rule ignores names but .init/.fini and C identifiers
+                // (enumerated through __start_/__stop_), and folds data
+                // under `safe` too; link-order sections fold with their
+                // owners, never alone.
                 let relro = name == b".data.rel.ro" || name.starts_with(b".data.rel.ro.");
-                let rodata = (relro
-                    || (mode == IcfMode::All
-                        && (name == b".rodata"
-                            || name.starts_with(b".rodata.")
-                            || name == b".lrodata"
-                            || name.starts_with(b".lrodata."))))
-                    && s.sh_flags & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS) == 0;
+                let lld_eligible = lld
+                    && name != b".init"
+                    && name != b".fini"
+                    && !is_c_identifier(name)
+                    && s.sh_flags & SHF_LINK_ORDER == 0;
+                let text = s.sh_flags & SHF_EXECINSTR != 0
+                    && (lld_eligible
+                        || !lld
+                            && (name == b".text"
+                                || name.starts_with(b".text.")
+                                || name == b".ltext"
+                                || name.starts_with(b".ltext.")));
+                let rodata = s.sh_flags & (SHF_EXECINSTR | SHF_MERGE | SHF_TLS) == 0
+                    && (lld_eligible
+                        || !lld
+                            && (relro
+                                || mode == IcfMode::All
+                                    && (name == b".rodata"
+                                        || name.starts_with(b".rodata.")
+                                        || name == b".lrodata"
+                                        || name.starts_with(b".lrodata."))));
                 if (text || rodata)
                     && s.sh_flags & SHF_ALLOC != 0
                     && (s.sh_flags & SHF_WRITE == 0 || relro)
@@ -800,4 +813,10 @@ pub fn build_candidate(
     let mut candidate = Cand { section, lsda, fdes, seed, targets: targets.into_vec() };
     finish(&mut candidate, name);
     Some(candidate)
+}
+
+/// lld keeps a section whose name a C program can spell (`__start_NAME`).
+fn is_c_identifier(name: &[u8]) -> bool {
+    name.first().is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
+        && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_')
 }
