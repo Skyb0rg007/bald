@@ -3199,6 +3199,73 @@ fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
     }
 }
 
+/// The copy kept of a large output rustc drives is made in the file the
+/// output before it was, once cargo's name for that file has gone: it is
+/// the output's bytes in a file of its own, and the next link patches it.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_copy_of_a_large_output_is_kept_in_the_file_the_last_one_was() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    std::fs::create_dir(t.path("rustcABC123")).unwrap();
+    let rustc_main = t.path("rustcABC123/symbols.o");
+    std::fs::rename(main, &rustc_main).unwrap();
+    let lib =
+        |add: i32| format!("int value(int x) {{ return x + {add}; }} const char *greet(void) {{ return \"hi\"; }}");
+    t.obj("lib.c", &lib(2), FLAGS);
+    let inputs = [rustc_main, t.path("lib.o")];
+    // Pages of 64 MiB: the output is some of them, mostly holes.
+    let link = |t: &TestDir, cold: bool| {
+        let image = t.path(if cold { "fresh" } else { "out" });
+        let mut command = driver(t, "cc");
+        command.args(LINK).arg("-Wl,-z,max-page-size=0x4000000").arg("-o").arg(&image).args(&inputs);
+        let out = command.env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") }).output().unwrap();
+        assert_success(&out);
+        (image, String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    let (image, log) = link(&t, false);
+    assert_eq!(route(&log), "full");
+    assert!(std::fs::metadata(&image).unwrap().len() >= 64 << 20);
+    let (kept, uplifted) = (t.path("cache.output"), t.path("uplifted"));
+    let inode = |path: &std::path::Path| std::fs::metadata(path).unwrap().ino();
+    let mut reused = Vec::new();
+    for add in 3..7 {
+        // cargo names the output; the compiler deletes it for the next link,
+        // which this patches the copy for. cargo's name for the output
+        // before goes with every second link here before the copy is made.
+        let last = inode(&image);
+        std::fs::hard_link(&image, &uplifted).unwrap();
+        std::fs::remove_file(&image).unwrap();
+        if add % 2 == 0 {
+            std::fs::remove_file(&uplifted).unwrap();
+        }
+        t.obj("lib.c", &lib(add), FLAGS);
+        let (_, log) = link(&t, false);
+        assert!(matches!(route(&log), "patch" | "replace"), "{log}");
+        let (fresh, _) = link(&t, true);
+        assert_eq!(stdout(&image, &[]), stdout(&fresh, &[]));
+        assert_loads_like(&image, &fresh);
+        assert_eq!(std::fs::read(&kept).unwrap(), std::fs::read(&image).unwrap(), "{log}");
+        assert_ne!(inode(&kept), inode(&image));
+        if add % 2 != 0 {
+            // What cargo names is not written.
+            assert_ne!(inode(&kept), last);
+            assert_ne!(std::fs::read(&uplifted).unwrap(), std::fs::read(&image).unwrap());
+            std::fs::remove_file(&uplifted).unwrap();
+        } else {
+            reused.push(inode(&kept) == last);
+        }
+    }
+    // Each time, where the file system grants a lease; or never.
+    assert!(reused.iter().all(|&again| again) || reused.iter().all(|&again| !again), "{reused:?}");
+    assert!(reused[0] || std::env::var_os("BALD_TEST_SPARE").is_none(), "the old output's file was not used");
+}
+
 /// A function another object's identical one was folded into stays where
 /// it is when its object, unchanged, is laid out again for data that
 /// moved: the bytes are the other's too. It is named there once, and the
