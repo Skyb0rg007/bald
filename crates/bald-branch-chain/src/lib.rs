@@ -171,6 +171,12 @@ pub fn resolved_target(
         {
             target = plt;
         }
+    } else if let Some(global) = sym.checked_sub(file.first_global).and_then(|at| resolution.file_globals[fi].get(at))
+        && matches!(resolution.globals[global.index()].def, bald_resolve_types::Definition::Dynamic { .. })
+    {
+        // An executable's import is reached through its PLT entry; without
+        // one it has no address to branch to.
+        target = layout.dynamic.as_ref()?.plt_addr(layout.outsecs, *global)?;
     }
     Some((target, addend))
 }
