@@ -183,6 +183,8 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
         state.common.output = output;
         state.common.output_explicit = true;
     }
+    // GNU's bare-metal emulation defaults (TARGET2 as REL32, ...) are not LLD's.
+    state.optimization.arm.bare_metal &= !state.common.lld;
     if !state.common.lld
         && !state.common.relocatable
         && state.optimization.arm.bare_metal
