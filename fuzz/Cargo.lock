@@ -96,6 +96,7 @@ name = "bald-arena-core"
 version = "1.0.0"
 dependencies = [
  "bald-arena-counter",
+ "bald-arena-stock",
  "bald-input-name",
  "bald-memory-advice",
  "bald-rayon",
@@ -107,6 +108,14 @@ dependencies = [
 [[package]]
 name = "bald-arena-counter"
 version = "1.0.0"
+
+[[package]]
+name = "bald-arena-stock"
+version = "1.0.0"
+dependencies = [
+ "bald-memory-advice",
+ "libc",
+]
 
 [[package]]
 name = "bald-args"
