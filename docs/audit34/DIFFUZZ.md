@@ -119,3 +119,18 @@ Seen, not counted:
   symbol defined in the executable itself ("copy relocation against
   non-copyable protected symbol"); bald links it with a text relocation.
   Not checked against 2.44.
+
+## Backward-section reference limitation
+
+Exact-script seed 107762 moves `.data2` back from the `0x10000` group to
+`0x2000`. GNU ld 2.44 accepts; LLD 23 rejects with an unsigned-wrap-sized
+"output file too large" diagnostic even after all addresses are made
+numeric. Both bald personalities emit bounded ELF files with complete,
+page-consistent LOAD coverage. A sorted, explicit-PHDR LLD control preserves
+those exact allocated section fields and bytes, confirming this is a
+reference file-offset failure rather than invalid requested allocations.
+`script_backwards_load_pages.rs::fixed_backwards_sections_match_gnu_and_have_complete_load_coverage`
+checks the reduced fixture's fields, bytes, physical extents and effective
+page mappings, and compares bald's GNU result with genuine GNU ld when
+available. It does not require future LLD versions to retain this failure;
+the fuzzer continues to report rc differences without a blanket exemption.

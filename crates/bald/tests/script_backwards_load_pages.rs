@@ -173,3 +173,146 @@ fn a_sparse_backwards_data_page_preserves_the_headers_mapped_in_its_prefix() {
     link(&t, &bald_executable(), &["--no-fork", "--personality=lld"]);
     assert_eq!(Command::new(t.path("out")).status().unwrap().code(), Some(42));
 }
+
+#[derive(Debug, PartialEq, Eq)]
+struct FixedSection {
+    kind: u64,
+    flags: u64,
+    address: u64,
+    size: u64,
+    alignment: u64,
+    bytes: Vec<u8>,
+}
+
+/// Parse ELF fields directly: readelf's section display alone cannot establish
+/// that a LOAD actually supplies each section's bytes and zero-fill memory.
+fn fixed_backwards_sections(image: &Path) -> Vec<FixedSection> {
+    assert!(std::fs::metadata(image).unwrap().len() < 0x10000);
+    let bytes = std::fs::read(image).unwrap();
+    let section_offset = word(&bytes, 40) as usize;
+    let section_count = u16::from_le_bytes(bytes[60..62].try_into().unwrap()) as usize;
+    let names_index = u16::from_le_bytes(bytes[62..64].try_into().unwrap()) as usize;
+    let names_at = section_offset + names_index * 64;
+    let names = &bytes[word(&bytes, names_at + 24) as usize..][..word(&bytes, names_at + 32) as usize];
+    let allocated: Vec<_> = (0..section_count)
+        .map(|index| section_offset + index * 64)
+        .filter(|&at| word(&bytes, at + 8) & 2 != 0 && word(&bytes, at + 32) != 0)
+        .collect();
+    assert_eq!(allocated.len(), 5);
+    let phoff = word(&bytes, 32) as usize;
+    let phnum = u16::from_le_bytes(bytes[56..58].try_into().unwrap()) as usize;
+    let mut load_ranges: Vec<_> = (0..phnum)
+        .filter_map(|index| {
+            let ph = phoff + index * 56;
+            (u32::from_le_bytes(bytes[ph..ph + 4].try_into().unwrap()) == 1).then(|| {
+                (
+                    word(&bytes, ph + 16),
+                    word(&bytes, ph + 24),
+                    word(&bytes, ph + 32),
+                    word(&bytes, ph + 40),
+                    u32::from_le_bytes(bytes[ph + 4..ph + 8].try_into().unwrap()),
+                    word(&bytes, ph + 48),
+                )
+            })
+        })
+        .collect();
+    load_ranges.sort_unstable();
+    assert_eq!(load_ranges, [(0x2000, 0x2000, 0x1ee, 0x353, 6, 0x1000), (0x10000, 0x10000, 0x41a, 0x41a, 7, 0x1000)]);
+    [
+        (".text", 1, 6, 0x10000, 517, 4, 0x90),
+        (".rodata", 1, 2, 0x10240, 262, 64, 0x31),
+        (".data", 1, 3, 0x10350, 202, 16, 0xfd),
+        (".data2", 1, 3, 0x2000, 494, 64, 0x92),
+        (".bss", 8, 3, 0x2200, 339, 256, 0),
+    ]
+    .into_iter()
+    .map(|(name, kind, flags, address, size, alignment, fill)| {
+        let at = *allocated
+            .iter()
+            .find(|&&at| {
+                let start = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+                names[start..].split(|&byte| byte == 0).next().unwrap() == name.as_bytes()
+            })
+            .unwrap_or_else(|| panic!("missing {name}"));
+        let offset = word(&bytes, at + 24);
+        let section = FixedSection {
+            kind: u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as u64,
+            flags: word(&bytes, at + 8),
+            address: word(&bytes, at + 16),
+            size: word(&bytes, at + 32),
+            alignment: word(&bytes, at + 48),
+            bytes: if kind == 8 { Vec::new() } else { bytes[offset as usize..][..size as usize].to_vec() },
+        };
+        assert_eq!(
+            section,
+            FixedSection {
+                kind,
+                flags,
+                address,
+                size,
+                alignment,
+                bytes: if kind == 8 { Vec::new() } else { vec![fill; size as usize] },
+            },
+            "{name}"
+        );
+        assert!(
+            (0..phnum).any(|index| {
+                let ph = phoff + index * 56;
+                let vma = word(&bytes, ph + 16);
+                u32::from_le_bytes(bytes[ph..ph + 4].try_into().unwrap()) == 1
+                    && vma <= address
+                    && address + size <= vma + word(&bytes, ph + 40)
+                    && word(&bytes, ph + 24) == vma
+                    && (kind == 8
+                        || (offset == word(&bytes, ph + 8) + address - vma
+                            && offset + size <= word(&bytes, ph + 8) + word(&bytes, ph + 32)))
+            }),
+            "{name} has no complete physical/memory/file LOAD coverage"
+        );
+        section
+    })
+    .collect()
+}
+
+/// Reduced seed 107762: backwards section order is legal even when LLD 23
+/// reports an unsigned-wrap-sized output. No assertion depends on that bug.
+#[test]
+fn fixed_backwards_sections_match_gnu_and_have_complete_load_coverage() {
+    if !elf_x86_64_host() {
+        eprintln!("skipping: needs x86-64 Linux assembler");
+        return;
+    }
+    let mut t = TestDir::new();
+    t.compile(
+        "fixed.s",
+        ".text\n.p2align 2\n.globl _start\n_start: .fill 517,1,0x90\n\
+         .section .rodata,\"a\",@progbits\n.p2align 6\n.fill 262,1,0x31\n\
+         .data\n.p2align 4\n.fill 202,1,0xfd\n\
+         .section .data2,\"aw\",@progbits\n.p2align 6\n.fill 494,1,0x92\n\
+         .bss\n.p2align 8\n.zero 339\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
+    std::fs::write(
+        t.path("t.ld"),
+        "SECTIONS { .text 0x10000 : { *(.text) }\n\
+         .rodata 0x10240 : { *(.rodata) } .data 0x10350 : ALIGN(8) { *(.data) }\n\
+         .data2 0x2000 : { *(.data2) } .bss 0x2200 : { *(.bss) }\n\
+         /DISCARD/ : { *(.note.GNU-stack) } }\n",
+    )
+    .unwrap();
+    link(&t, &bald_executable(), &["--no-fork", "--personality=gnu", "-z", "max-page-size=4096"]);
+    let gnu_mode = fixed_backwards_sections(&t.path("out"));
+    link(&t, &bald_executable(), &["--no-fork", "--personality=lld", "-z", "max-page-size=4096"]);
+    assert_eq!(fixed_backwards_sections(&t.path("out")), gnu_mode);
+    let gnu = std::env::var_os("BALD_REFERENCE_GNU_LD").unwrap_or_else(|| "ld.bfd".into());
+    let Ok(version) = Command::new(&gnu).arg("--version").output() else {
+        eprintln!("skipping: GNU ld comparison needs BALD_REFERENCE_GNU_LD or ld.bfd");
+        return;
+    };
+    assert!(
+        version.status.success()
+            && String::from_utf8_lossy(&version.stdout).lines().any(|line| line.starts_with("GNU ld "))
+    );
+    link(&t, Path::new(&gnu), &["-z", "max-page-size=4096"]);
+    assert_eq!(fixed_backwards_sections(&t.path("out")), gnu_mode);
+}
