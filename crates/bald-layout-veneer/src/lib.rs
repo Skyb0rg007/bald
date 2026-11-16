@@ -261,7 +261,7 @@ pub fn plan(
     layout: VeneerLayout<'_, '_>,
     (range, wide_range): (i64, i64),
     skip_near: bool,
-    stub_ends: &[(OutputSectionId, u64)],
+    stub_ends: &[(OutputSectionId, u64, u64)],
 ) -> anyhow::Result<Option<Plan>> {
     plan_spaced(files, layout, range, wide_range, range, skip_near, stub_ends)
 }
@@ -272,7 +272,7 @@ fn plan_spaced(
     wide_range: i64,
     spacing: i64,
     skip_near: bool,
-    stub_ends: &[(OutputSectionId, u64)],
+    stub_ends: &[(OutputSectionId, u64, u64)],
 ) -> anyhow::Result<Option<Plan>> {
     if range <= 0 {
         return Err(bald_error::internal("aarch64 branch range must be positive"));
@@ -370,8 +370,11 @@ fn plan_spaced(
             anchors: Vec::new(),
         };
         let section_index = sections.len();
-        let stubs = stub_ends.iter().filter(|&&(o, _)| o == output);
-        let end = (stubs.map(|&(_, end)| end)).fold(layout.inputs_end(files, output), u64::max);
+        let stubs = stub_ends.iter().filter(|&&(o, _, _)| o == output);
+        let end = (stubs.clone().map(|&(_, _, end)| end)).fold(layout.inputs_end(files, output), u64::max);
+        // An island at an input's end goes past the stubs a group opens there.
+        let past_stubs = |end: u64| stubs.clone().find(|&&(_, start, _)| start == end).map_or(end, |&(_, _, to)| to);
+        let past_stubs = &past_stubs;
         let mut boundaries = BoundarySearch::new(layout, output, end, range);
         if layout.outsecs[output].script_index().is_some() {
             boundaries = boundaries.with_ends(layout.placements.iter().zip(files).flat_map(|(placed, file)| {
@@ -379,6 +382,7 @@ fn plan_spaced(
                     (p.out_sec.output_section() == Some(output))
                         .then(|| p.offset.checked_add(file.section_geometry(i).0))
                         .flatten()
+                        .map(past_stubs)
                 })
             }));
         }

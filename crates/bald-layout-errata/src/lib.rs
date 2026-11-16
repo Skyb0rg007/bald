@@ -363,12 +363,13 @@ impl Patches {
     /// layout these patches were applied to, by output section. A thunk
     /// group after the last input section goes past the stubs there, as one
     /// at any other boundary follows the stubs before the next input section.
-    pub fn stub_ends(&self, _files: &[FileRef], placements: &[&mut [Placement]]) -> Vec<(OutputSectionId, u64)> {
+    /// Each end comes with where its group starts, the anchor's end.
+    pub fn stub_ends(&self, _files: &[FileRef], placements: &[&mut [Placement]]) -> Vec<(OutputSectionId, u64, u64)> {
         (self.groups.iter())
             .map(|group| {
                 let (file, section) = (group.anchor.file().index(), group.anchor.section().index());
-                let end = placements[file][section].offset + group.start;
-                (group.output, end + group.bytes)
+                let start = placements[file][section].offset + group.start;
+                (group.output, start, start + group.bytes)
             })
             .collect()
     }
