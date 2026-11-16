@@ -506,9 +506,9 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         noinhibit_exec: args.elf.linking.noinhibit_exec,
         entry: args.common.entry_name(),
         thumb_entry: args.common.thumb_entry,
-        // GNU warns for requested entries and the unreplaced default ENTRY.
+        // GNU warns for requested entries and the unreplaced default ENTRY; LLD for any executable's.
         entry_warning: args.common.entry_explicit
-            || args.elf.linking.ld_lld && args.common.entry_from_script
+            || args.elf.linking.ld_lld && (args.common.entry_from_script || !args.elf.output_kind.is_shared())
             || (!args.elf.output_kind.is_shared()
                 && (args.common.entry_from_script
                     || args.elf.script.script_sections.as_ref().is_none_or(|sc| sc.insert().is_some()))),
