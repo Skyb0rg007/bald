@@ -32,8 +32,12 @@ enum Verdict {
     Drop,
 }
 
+/// bfd's debugging sections, which `objcopy --strip-debug` removes.
 fn is_debug_name(name: &[u8]) -> bool {
-    name.starts_with(b".debug_") || name.starts_with(b".zdebug_") || name == b".gdb_index" || name.starts_with(b".stab")
+    [b".debug".as_slice(), b".zdebug", b".line", b".stab", b".gnu.linkonce.wi.", b".gnu.debuglto_.debug_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+        || name == b".gdb_index"
 }
 
 /// Rebuild an ELF from `data`, keeping each section as `verdict` says and
@@ -545,7 +549,9 @@ pub fn split(data: &[u8], debug_name: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     let crc = crc32(&debug);
     // A relocation section for a dropped section goes with it: left behind
     // (as in a partial link), its `sh_info` would point at nothing.
-    let mut dropped: Vec<bool> = image.shdrs.iter().map(|sh| is_debug_name(&sh.name)).collect();
+    // An input's own .gnu_debuglink would shadow the one this link adds.
+    let mut dropped: Vec<bool> =
+        image.shdrs.iter().map(|sh| is_debug_name(&sh.name) || sh.name.as_slice() == b".gnu_debuglink").collect();
     for i in 0..image.shdrs.len() {
         let sh = &image.shdrs[i];
         if matches!(sh.sh_type, SHT_RELA | SHT_REL)
