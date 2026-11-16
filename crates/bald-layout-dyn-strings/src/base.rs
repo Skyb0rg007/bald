@@ -109,6 +109,45 @@ pub fn gnu_export_overrides(
     }
 }
 
+/// GNU ld keeps a COMMON's size, and its object type, when a definition
+/// without them (`a: .long 42`, no `.type`/`.size`) replaces it: without
+/// them an executable's copy relocation of the export copies nothing.
+pub fn gnu_common_overrides(
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &Resolution<'_>,
+    exports: &[GlobalId],
+    overrides: &mut FxHashMap<GlobalId, (u16, u64)>,
+) {
+    let mut sizes: FxHashMap<GlobalId, u64> = FxHashMap::default();
+    for (index, file) in files.iter().enumerate() {
+        if file.symbol_features.commons() == Some(false) {
+            continue;
+        }
+        let first = file.first_global.min(file.symbols.len());
+        for (symbol, &id) in file.symbols[first..].iter().zip(resolution.file_globals[index].iter()) {
+            if symbol.is_common() {
+                let size = sizes.entry(id).or_default();
+                *size = (*size).max(symbol.st_size);
+            }
+        }
+    }
+    if sizes.is_empty() {
+        return;
+    }
+    for &id in exports {
+        let (Some(&common), Definition::Section(origin)) = (sizes.get(&id), resolution.globals[id.index()].def) else {
+            continue;
+        };
+        let symbol = &files[origin.file.index()].symbols[origin.sym.index()];
+        let untyped = symbol.sym_type() == bald_elf_types::STT_NOTYPE;
+        if symbol.st_size == 0 || untyped {
+            let kind = if untyped { bald_elf_types::STT_OBJECT } else { symbol.sym_type() };
+            let size = if symbol.st_size == 0 { common } else { symbol.st_size };
+            overrides.entry(id).or_insert((u16::from(kind), size));
+        }
+    }
+}
+
 const _: [(); std::mem::size_of::<(u8, u64)>()] = [(); std::mem::size_of::<(u16, u64)>()];
 
 /// Preserve target-specific provider attributes in the existing sparse metadata.

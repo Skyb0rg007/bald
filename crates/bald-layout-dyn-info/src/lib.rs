@@ -104,6 +104,9 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
     if !options.lld && !dsos.is_empty() {
         base::gnu_export_overrides(files, dsos, resolution, &exports, &mut dynsym_undef_overrides);
     }
+    if !options.lld {
+        base::gnu_common_overrides(files, resolution, &exports, &mut dynsym_undef_overrides);
+    }
     let mut imports = bald_layout_dyn_imports::classify(
         files,
         dsos,
