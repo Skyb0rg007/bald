@@ -310,6 +310,7 @@ fn apply_section(
             && !gnu_unresolved
             && !debug_target
             && bald_pe_gnu_reach::checked(opts.machine, reloc.rtype, target_absolute)
+            && reloc.rtype != bald_coff_types::IMAGE_REL_AMD64_ADDR32
         {
             if !target_absolute
                 && opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64
@@ -348,7 +349,24 @@ fn apply_section(
         {
             continue;
         }
-        bald_pe_write_reloc::apply_reloc(file, input, base_relocations)?;
+        if let Err(error) = bald_pe_write_reloc::apply_reloc(file, input, base_relocations) {
+            // The shared writer already checks ADDR32. Preserve GNU's detailed
+            // diagnostic on failure without checking every valid field twice.
+            if opts.gnu && reloc.rtype == bald_coff_types::IMAGE_REL_AMD64_ADDR32 {
+                bald_pe_gnu_reach::check(
+                    file,
+                    object,
+                    job.section,
+                    reloc,
+                    symbol,
+                    (opts.machine, opts.image_base),
+                    site_rva,
+                    target_rva,
+                    target_absolute,
+                )?;
+            }
+            return Err(error);
+        }
     }
     if deferred {
         applied.deferred.push((job.object, job.section));

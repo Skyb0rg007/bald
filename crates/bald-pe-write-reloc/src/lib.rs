@@ -51,6 +51,22 @@ fn write_checked_u32(mut field: Field<'_, 4>, value: i128, name: fmt::Arguments)
     field.write_le(value);
     Ok(())
 }
+/// ADDR32's signed addend can cancel at most 2 GiB. Bound the unsigned
+/// address first so ordinary PE addresses need only word-sized arithmetic.
+#[inline]
+fn write_address32(mut field: Field<'_, 4>, target: u64, base: u64, name: fmt::Arguments) -> Result<()> {
+    let addend = field.read_signed_le();
+    if let Some(address) = target.checked_add(base)
+        && address <= u64::from(u32::MAX) + (1 << 31)
+    {
+        let value = address as i64 + i64::from(addend);
+        if value < (1i64 << 32) {
+            field.write_le(value as u32);
+            return Ok(());
+        }
+    }
+    write_checked_u32(field, i128::from(target) + i128::from(base) + i128::from(addend), name)
+}
 #[derive(Clone, Copy)]
 pub struct RelocInput {
     pub target_absolute: bool,
@@ -107,10 +123,8 @@ fn apply_shared(file: &mut [u8], input: RelocInput, base_relocs: &mut Vec<(u64, 
         }
         SharedForm::Addr32 => {
             let output = output_field::<4>(file, field)?;
-            let value = i128::from(output.read_signed_le()) + i128::from(target_rva) + i128::from(image_base);
-            // LLD applies ADDR32 modulo 2^32, including the image base. GNU overflow diagnostics are checked by bald_pe_gnu_reach.
-            let mut output = output;
-            output.write_le(value as u32);
+            // An address field must preserve the target, including the image base.
+            write_address32(output, target_rva, image_base, format_args!("{machine} ADDR32"))?;
             if !arm64 {
                 base_relocs.push((site_rva, IMAGE_REL_BASED_HIGHLOW));
             }

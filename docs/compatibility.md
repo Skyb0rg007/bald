@@ -2029,6 +2029,9 @@ ones, from COFF objects, import libraries and static archives.
   embed bytes in `.data`, defining `_binary_<original-path>_start`, `_end`
   and absolute `_size` symbols, with byte-wise GNU name mangling. LLD mode
   retains its binary-input refusal.
+  AMD64 and ARM64 ADDR32 fields are range-checked in every personality:
+  the target address plus its addend must fit the field. Unlike LLD,
+  bald refuses to silently discard high address bits.
   As GNU ld (and not ld.lld's MinGW driver or lld-link, which truncate),
   bald as `ld` refuses a field out of reach ("relocation truncated to
   fit"): AMD64 REL32/REL32_1..5 and ADDR32NB to an absolute or undefined
