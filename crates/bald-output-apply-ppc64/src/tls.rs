@@ -63,7 +63,7 @@ pub(crate) fn general_dynamic<A: Abi>(
             }
         }
         TlsForm::LocalExec => {
-            let v = s.tpoff(rela, sym, false)?;
+            let v = s.tpoff(rela, sym)?;
             match rtype {
                 R_PPC64_GOT_TLSGD_PCREL34 => {
                     prefixed::<A>(s, dst, off, PADDI_R3_R13);
@@ -98,7 +98,7 @@ fn gd_call<A: Abi>(
         }
         (_, true) => write32::<A>(dst, insn, NOP),
         (_, false) => {
-            let v = s.tpoff(rela, sym, false)?;
+            let v = s.tpoff(rela, sym)?;
             write32::<A>(dst, insn, NOP);
             write32::<A>(dst, insn + 4, ADDI_R3_R3 | u32::from(lo(v as u64)));
         }
@@ -203,7 +203,7 @@ pub(crate) fn initial_exec<A: Abi>(
         }
         return Ok(());
     }
-    let v = s.tpoff(rela, sym, false)?;
+    let v = s.tpoff(rela, sym)?;
     match rtype {
         R_PPC64_GOT_TPREL16_HA => write32::<A>(dst, insn(off), NOP),
         R_PPC64_GOT_TPREL16_LO_DS | R_PPC64_GOT_TPREL16_DS => {

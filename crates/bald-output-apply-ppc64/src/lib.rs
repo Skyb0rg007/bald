@@ -123,12 +123,12 @@ impl Section<'_, '_> {
     fn interposable(&self, sym: usize) -> bool {
         self.flags(sym) & GF_INTERPOSABLE != 0
     }
-    fn tpoff(&self, rela: &Rela, sym: usize, gnu_le: bool) -> Result<i64> {
+    /// An unbound weak TLS symbol is at TP offset zero, as its GOT slot is:
+    /// `0 - TP` depends on the layout and overflows once TP passes 2 GiB.
+    fn tpoff(&self, rela: &Rela, sym: usize) -> Result<i64> {
         let value = self.value_of(rela, sym)?;
         let id = InputSymbolId::new(self.job.section.file(), SymbolId::from_usize_unchecked(sym));
-        let zero = (self.layout.lld || gnu_le)
-            && value == rela.r_addend
-            && self.layout.weak_tls(self.obj, self.resolution, id);
+        let zero = value == rela.r_addend && self.layout.weak_tls(self.obj, self.resolution, id);
         Ok(if zero { rela.r_addend } else { value.wrapping_sub(self.tp) })
     }
     fn value_of(&self, rela: &Rela, sym: usize) -> Result<i64> {
@@ -384,7 +384,7 @@ fn apply_in<'link, A: Abi>(
                 write64::<A>(dst, off, v);
             }
             R_PPC64_TPREL64 => {
-                let v = s.tpoff(rela, sym, true)?;
+                let v = s.tpoff(rela, sym)?;
                 write64::<A>(dst, off, v);
             }
             R_PPC64_DTPMOD64 => write64::<A>(dst, off, 1),
@@ -481,7 +481,7 @@ fn apply_in<'link, A: Abi>(
                 put34::<A>(&s, dst, off, v.wrapping_sub(p), rtype, sym)?;
             }
             R_PPC64_TPREL34 => {
-                let v = s.tpoff(rela, sym, true)?;
+                let v = s.tpoff(rela, sym)?;
                 put34::<A>(&s, dst, off, v, rtype, sym)?;
             }
             R_PPC64_DTPREL34 => {
@@ -576,7 +576,7 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_TPREL16_HIGHER
                     | R_PPC64_TPREL16_HIGHERA
                     | R_PPC64_TPREL16_HIGHEST
-                    | R_PPC64_TPREL16_HIGHESTA => s.tpoff(rela, sym, true)?,
+                    | R_PPC64_TPREL16_HIGHESTA => s.tpoff(rela, sym)?,
                     R_PPC64_DTPREL16
                     | R_PPC64_DTPREL16_LO
                     | R_PPC64_DTPREL16_HI

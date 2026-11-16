@@ -1301,3 +1301,24 @@ fn weak_hooks_in_toc_words_are_left_to_the_loader() {
         assert!(records.contains(&("R_PPC64_ADDR64".to_string(), hook.to_string())), "{hook}: {records:?}");
     }
 }
+
+/// An initial-exec access to an unbound weak TLS symbol, rewritten to
+/// local-exec in a static link, reads TP offset zero, as its GOT slot would:
+/// bald wrote `0 - TP`, which overflows once the image (and TP) is past
+/// 2 GiB, failing every static glibc link there (`setlocale.o`).
+#[test]
+fn weak_tls_rewrite_uses_offset_zero_above_two_gib() {
+    let Some(p) = setup() else { return };
+    let src = p.write(
+        "weak_tls.s",
+        " .abiversion 2\n .weak wt\n .section .tbss,\"awT\",@nobits\ndummy: .space 8\n .text\n .globl _start\n\
+         _start:\n addis 9,2,wt@got@tprel@ha\n ld 9,wt@got@tprel@l(9)\n add 9,9,wt@tls\n subf 3,13,9\n li 0,1\n sc\n",
+    );
+    let obj = p.object(&src, &[]);
+    for base in ["0x10000000", "0x80000000"] {
+        let exe = p.t.path(&format!("weak_tls_{base}"));
+        let output = p.bald(&["-static", &format!("-Ttext-segment={base}")], &exe, &[&obj]);
+        assert!(output.status.success(), "{base}: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(p.run(&exe).0, Some(0), "{base}: the weak symbol is at TP offset zero");
+    }
+}
