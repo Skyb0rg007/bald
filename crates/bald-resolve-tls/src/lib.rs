@@ -51,8 +51,19 @@ pub fn diagnose_tls_mismatches(
                             .sym_real_section(index)
                             .is_some_and(|section| file.sections[section.index()].sh_flags & SHF_TLS != 0))
             }
-            Definition::Dynamic { sym_type, .. } => {
+            Definition::Dynamic { sym_type, source, .. } => {
                 if lld && sym_type == STT_NOTYPE {
+                    continue;
+                }
+                // GNU keeps an --as-needed library only if something read
+                // before it refers to it; one ahead of every reference is
+                // dropped, so its definition is no provider to mismatch.
+                if !lld
+                    && let Some(dso) = source.dso().map(|id| &dsos[id.index()])
+                    && dso.as_needed
+                    && let Some(bald_resolve_types::StrongReference::File(file)) = global.strong_reference()
+                    && dso.rank < files[file.index()].origin.rank()
+                {
                     continue;
                 }
                 sym_type == STT_TLS
