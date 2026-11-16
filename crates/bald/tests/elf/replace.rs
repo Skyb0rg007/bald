@@ -3355,6 +3355,49 @@ fn a_function_others_were_folded_into_stays_through_two_patches() {
     }
 }
 
+/// A function of a changed object that another object's identical one was
+/// folded into keeps its name where it is: the patch does not lay it out
+/// again, and the name the image has for it is the only one. (Taken out, a
+/// later patch found no such function, and a shared library's caller went
+/// through a stub to nowhere.)
+#[test]
+fn a_changed_objects_function_others_were_folded_into_keeps_its_name() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    t.obj(
+        "main.c",
+        "#include <stdio.h>\nint same_b(void); int same_c(void); int value(int);\n\
+         int main(void) { printf(\"%d %d %d\\n\", same_b(), same_c(), value(1)); return 0; }\n",
+        FLAGS,
+    );
+    let edited = |add: i32| format!("int same_b(void) {{ return 7; }}\nint value(int x) {{ return x + {add}; }}\n");
+    t.obj("b.c", &edited(1), FLAGS);
+    t.obj("c.c", "int same_c(void) { return 7; }\n", FLAGS);
+    let inputs = [t.path("main.o"), t.path("b.o"), t.path("c.o")];
+    let relink = |t: &TestDir| {
+        let mut command = driver(t, "cc");
+        command.args(LINK).arg("-Wl,--icf=all").arg("-o").arg(t.path("out")).args(&inputs);
+        let out = command.env("BALD_CACHE", t.path("cache")).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t)), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "7 7 2\n");
+    for add in [40, 500, 6000] {
+        // A constant of another width: the function is laid out again.
+        t.obj("b.c", &edited(add).replace("x + ", "x * 3 + x / 2 + "), FLAGS);
+        let log = relink(&t);
+        assert_ne!(route(&log), "full", "{log}");
+        assert_eq!(stdout(&t.path("out"), &[]), format!("7 7 {}\n", 3 + add), "{log}");
+        let names = output_ok(Command::new("readelf").arg("-sW").arg(t.path("out")), "readelf");
+        let names = String::from_utf8_lossy(&names.stdout).into_owned();
+        // (A link in full leaves a folded function's own name out.)
+        assert_eq!(names.lines().filter(|line| line.ends_with(" same_b")).count(), 1, "{log}");
+    }
+}
+
 /// A shared library is re-placed. Its default-visibility exports may be
 /// defined by whatever is loaded before it, so its own references to them
 /// go through slots and procedure linkage entries the loader binds: a

@@ -57,9 +57,22 @@ pub fn rewrite(
     let replaced_spans = replaced(objects, false);
     let in_old = |address: u64| replaced_spans.contains(address);
     // What other sections were folded into stays where it is, and is no
-    // range of its object's: an unchanged object laid out again names it
-    // there once more, and the name it had would be a second.
-    let held = bald_elf_replace_spans::Spans::new(objects.iter().flat_map(|(_, old)| old.held.iter().copied()));
+    // range of its object's. An unchanged object laid out again names it
+    // there once more, and the name it had would be a second: that one
+    // goes. (Not the name of a changed object's, which the patch lays out
+    // elsewhere or not at all: its entry there is the only one.)
+    let mut again: rustc_hash::FxHashSet<(&[u8], u64)> = rustc_hash::FxHashSet::default();
+    for (k, (object, old)) in objects.iter().enumerate().filter(|(_, (_, old))| !old.held.is_empty()) {
+        let laid = &plan.objects[k];
+        let held = |at: u64| old.held.iter().any(|&(start, size)| start <= at && at - start < size.max(1));
+        for (i, symbol) in object.symbols.iter().enumerate().filter(|(_, symbol)| symbol.in_section()) {
+            let section = symbol.shndx as usize;
+            let base = laid.address.get(section).copied().flatten().filter(|_| laid.live[section]);
+            if let Some(at) = base.map(|base| base + symbol.value).filter(|&at| held(at)) {
+                again.insert((object.symbol_name(i), at));
+            }
+        }
+    }
     let globals: rustc_hash::FxHashSet<&[u8]> =
         objects.iter().flat_map(|(_, old)| old.globals.keys().map(Vec::as_slice)).collect();
     let locals: rustc_hash::FxHashSet<&[u8]> =
@@ -105,8 +118,8 @@ pub fn rewrite(
                             && old.tls.iter().any(|&(at, size)| at <= address && address < at.saturating_add(size))
                     })
             } else {
-                (in_old(symbol.value) || held.contains(symbol.value)) && {
-                    let name = string(strings, symbol.name).unwrap_or_default();
+                let name = string(strings, symbol.name).unwrap_or_default();
+                (in_old(symbol.value) || again.contains(&(name, symbol.value))) && {
                     if symbol.binding() == STB_LOCAL {
                         // Full links localize hidden globals. Retire their old
                         // entries too, rather than append a second definition.
