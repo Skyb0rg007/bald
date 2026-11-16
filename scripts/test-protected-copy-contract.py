@@ -11,7 +11,7 @@ CASES = [
     ('armv7a-linux-gnueabihf', '.syntax unified\nmovw r0, #:lower16:pv\nmovt r0, #:upper16:pv\n', '.long'),
     ('riscv64-linux-gnu', '.option norelax\nlui a0,%hi(pv)\nlw a0,%lo(pv)(a0)\n', '.quad'),
     ('powerpc-linux-gnu', '.long pv\n', '.long'),
-    ('s390x-linux-gnu', '.quad pv\n', '.quad'),
+    ('s390x-linux-gnu', 'larl %r1,pv\nlg %r2,0(%r1)\n', '.quad'),
     ('sparcv9-linux-gnu', '.quad pv\n', '.quad'),
 ]
 
@@ -28,6 +28,7 @@ class ProtectedCopies(Audit):
         for target, code, word in CASES:
             direct = self.obj('direct', '.text\n.globl _start\n_start:\n' + code, target)
             pointer = self.obj('pointer', '.text\n.globl _start\n_start:.byte 0\n.data\n' + word + ' pv\n', target)
+            readonly = self.obj('readonly', '.text\n.globl _start\n_start:\n' + word + ' pv\n', target)
             for flavor in ['bald', 'ld.lld']:
                 with self.subTest(target=target, flavor=flavor):
                     flags = ['-no-pie'] + (['--personality=gnu'] if flavor == 'bald' else [])
@@ -42,6 +43,12 @@ class ProtectedCopies(Audit):
                     else:
                         self.compare(flavor, [direct, library], flags, success=False)
                     image, _ = self.compare(flavor, [pointer, library], flags)
+                    relocs = self.checked(['readelf', '-rW', image])
+                    self.assertNotIn(b'COPY', relocs)
+                    self.assertIn(b'pv', relocs)
+                    # GNU SPARC's symbolic word route also requires nocopyreloc.
+                    symbolic = ['-z', 'nocopyreloc'] if target == 'sparcv9-linux-gnu' and flavor == 'bald' else []
+                    image, _ = self.compare(flavor, [readonly, library], [*flags, '-z', 'notext', *symbolic])
                     relocs = self.checked(['readelf', '-rW', image])
                     self.assertNotIn(b'COPY', relocs)
                     self.assertIn(b'pv', relocs)

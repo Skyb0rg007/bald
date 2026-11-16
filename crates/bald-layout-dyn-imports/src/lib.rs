@@ -94,8 +94,7 @@ pub fn classify(
         .map(|&global_index| {
             let mut flags = import_flags[&global_index];
             if flags.0 & RefFlags::NOTEXT_DIRECT != 0
-                && (!policy.lld && protected::gnu(policy.arch).copy_with_warning
-                    || protected_dso(dsos, resolution, effective, global_index, policy, &weak_aliases).is_none())
+                && protected_dso(dsos, resolution, effective, global_index, policy, &weak_aliases).is_none()
             {
                 // `ImportKind::NotextDirect`: a copy or canonical PLT entry
                 // but for a protected symbol, whose word stays symbolic.

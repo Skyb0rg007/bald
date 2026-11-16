@@ -462,8 +462,8 @@ too.
   in writable data does, rather than a copy, a canonical PLT entry or a
   link-time zero: in ld.lld mode on every target, as lld does, and in GNU
   mode in a PIE or shared library on targets other than x86-64, as GNU ld
-  does (a GNU-mode position-dependent RISC-V or ARM executable keeps one
-  naming a library's protected symbol symbolic too, as lld does, where its
+  does (a GNU-mode position-dependent RISC-V, ARM or s390x executable
+  keeps one naming a library's protected object symbolic too, as lld does, where its
   other imports take a copy or canonical PLT entry: GNU ld 2.44 copies the
   protected object or gives the protected function a canonical entry,
   splitting it from the library's own). Under `-z text` such a weak-reference word is refused as a text
