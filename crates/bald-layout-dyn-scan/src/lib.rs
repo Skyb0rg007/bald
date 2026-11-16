@@ -310,7 +310,9 @@ pub fn scan_prepare(
                     remember_nonexported(gidx, g, None);
                     return None;
                 }
-                let symver = split_symver(g.name).1;
+                // A definition from a string table without '@' has an unversioned name.
+                let unversioned = matches!(g.def, Definition::Section(o) if !files[o.file.index()].versioned_globals);
+                let symver = if unversioned { None } else { split_symver(g.name).1 };
                 let version = if lld_exports
                     && matches!(g.def, Definition::LinkerDefined)
                     && bald_resolve_types::start_stop_suffix(g.name).is_some()
