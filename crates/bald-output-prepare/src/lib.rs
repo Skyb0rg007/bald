@@ -122,6 +122,10 @@ pub fn open_and_plan(request: OpenPlanRequest<'_, '_>) -> Result<OpenPlan> {
     let nested = if reused {
         let mut nested = nested_ranges(job_layout.outsecs);
         for &(section, start, end) in job_layout.linker_contents {
+            // NOBITS hosts (GNU's copy slots at the start of .bss) have no file bytes.
+            if job_layout.outsecs[section].is_nobits() {
+                continue;
+            }
             let offset = job_layout.outsecs[section].offset;
             let contents = ((offset + start).get(), (offset + end).get());
             let at = nested.partition_point(|&range| range < contents);
