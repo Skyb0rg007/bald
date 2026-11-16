@@ -290,6 +290,16 @@ pub fn apply_site<const BE: bool>(
             }
         }
     }
+    // LLD writes `add xN, xN, #:tprel_hi12:x` as a nop when the high part is zero.
+    if layout.lld && layout.x86_relax && rtype == bald_elf_types::R_AARCH64_TLSLE_ADD_TPREL_HI12 {
+        let word = dst.get(off..off.wrapping_add(4)).ok_or_else(|| err("has out-of-bounds offset"))?;
+        let insn = u32::from_le_bytes(word.try_into().unwrap_or_default());
+        let value = branch_symbol.wrapping_add(branch_addend).wrapping_sub(thread_pointer);
+        if insn & 0x1f == (insn >> 5) & 0x1f && (0..1 << 12).contains(&value) {
+            dst[off..off + 4].copy_from_slice(&bald_aarch64_encoding::NOP.to_le_bytes());
+            return Ok(false);
+        }
+    }
     aarch64::apply_with_mode::<BE>(
         dst,
         aarch64::ApplyInput {
