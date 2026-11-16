@@ -113,7 +113,7 @@ impl Islands {
                     };
             }
             for (position, bytes) in pads.iter().flat_map(|pads| pads.groups()) {
-                scripted &= bytes == 0 || bin.insert_in_script(output, position, bytes);
+                scripted &= bytes == 0 || bin.insert_before_input(output, position, bytes);
             }
             bin.placements.par_iter_mut().for_each(|placements| {
                 for placement in placements.iter_mut() {

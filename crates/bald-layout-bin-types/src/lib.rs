@@ -229,6 +229,27 @@ impl<'link> Bin<'link> {
         true
     }
 
+    /// A landing pad goes right before the input it precedes: stretching the
+    /// previous input across script items (`. += N`) would replay them.
+    pub fn insert_before_input(&mut self, output: OutputSectionId, position: u64, bytes: u64) -> bool {
+        let plan = (self.script_plans.iter_mut()).find(|plan| plan.out_sec == output);
+        let Some(plan) = plan else {
+            return false;
+        };
+        let placements = &self.placements;
+        let next = plan.items.iter().position(|item| {
+            matches!(item, ScriptItem::Input { section, .. }
+                if placements[section.file().index()][section.section().index()].offset >= position)
+        });
+        match next {
+            Some(at) => {
+                plan.items.insert(at, ScriptItem::Advance(bytes));
+                true
+            }
+            None => self.insert_in_script(output, position, bytes),
+        }
+    }
+
     #[expect(clippy::wildcard_enum_match_arm)]
     pub fn insert_in_script(&mut self, output: OutputSectionId, position: u64, bytes: u64) -> bool {
         let plan = (self.script_plans.iter_mut()).find(|plan| plan.out_sec == output);
