@@ -11,8 +11,8 @@ license = "MIT"
 # Internal packages inherit this; supported libraries override it.
 description = "External use not supported. This will break."
 edition = "2024"
-# bald-run-wrapper's shim uses C-variadic functions, stable since Rust 1.99.
-rust-version = "1.99"
+# bald-input-storage implements std::alloc::Allocator, stable since Rust 1.100.
+rust-version = "1.100"
 
 [workspace.dependencies]
 bstr = { version = "1.13.1", default-features = false, features = ["std"] }
