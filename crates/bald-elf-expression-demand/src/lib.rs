@@ -63,6 +63,9 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
         }
     }
     let cursors = std::cell::RefCell::new(FxHashMap::<&[u8], (usize, bool)>::default());
+    // An assignment that reads its own name (`fc = fc + 4`) reads the
+    // definition it replaces: GNU ld extracts the archive member for it.
+    let self_reads = std::cell::RefCell::new(FxHashSet::<Vec<u8>>::default());
     let has_provides = !lld && script.is_some_and(|s| s.symbol_assignments().any(|a| a.provide));
     let assigned: FxHashSet<&[u8]> =
         script.map(|s| s.symbols().into_iter().map(|(name, ..)| name).collect()).unwrap_or_default();
@@ -102,6 +105,9 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
             (default_position, default_anchor)
         };
         let reads = read_expr(&a.expr, position, scan_position);
+        if !lld && !a.provide && reads.iter().any(|read| read.name.as_bytes() == a.name.as_bytes()) {
+            self_reads.borrow_mut().insert(a.name.as_bytes().to_vec());
+        }
         if a.provide {
             plan.provides.push(Provide { position, name: a.name.clone(), reads, unconditional: false });
         } else {
@@ -185,6 +191,9 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
                 .map(|&(position, scan, _)| (position, scan))
                 .unwrap_or((0, 0))
         };
+        if !lld && name == target {
+            self_reads.borrow_mut().insert(name.as_bytes().to_vec());
+        }
         plan.reads.push(Read { guard: None, name: target.as_str().into(), position, scan_position });
     }
     for (name, condition) in &args.elf.dynamic.wrap_script_reads {
@@ -201,7 +210,12 @@ pub fn plan(args: &LinkArgs<'_, '_>, positions: &[u32], end: usize) -> Plan {
     // A script definition satisfies a read without extracting its archive
     // namesake. PROVIDE dependencies still activate through these names.
     let provided: FxHashSet<_> = plan.provides.iter().filter(|p| !p.unconditional).map(|p| p.name.clone()).collect();
-    plan.reads.retain(|read| !assigned.contains(read.name.as_bytes()) || provided.contains(&read.name));
+    let self_reads = self_reads.into_inner();
+    plan.reads.retain(|read| {
+        !assigned.contains(read.name.as_bytes())
+            || provided.contains(&read.name)
+            || self_reads.contains(read.name.as_bytes())
+    });
     plan
 }
 

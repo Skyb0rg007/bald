@@ -747,7 +747,9 @@ pub fn push_defsym(
         let number = (state.defsyms.len(), matches!(&rhs, DefsymRhs::Abs(_)));
         bald_input_script::cli::push(&mut state.cli_script_order, position, text, number);
     }
-    if !lld {
+    // `--defsym=sym=sym` defines nothing new: its read extracts a member.
+    let self_alias = matches!(&rhs, DefsymRhs::Alias(target) if *target == name);
+    if !lld && !self_alias {
         state.extraction_definitions.push((name.as_bytes().to_vec(), position, false, group));
     }
     match (name, rhs) {
