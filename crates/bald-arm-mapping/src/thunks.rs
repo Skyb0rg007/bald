@@ -1,7 +1,7 @@
 //! Function records for linker-created ARM and Thumb branch entries.
 use bald_elf_abi::Sym;
 use bald_elf_arm::branch::{ThunkStyle, ThunkTarget, thunk_len};
-use bald_elf_types::{SHF_EXECINSTR, STT_FUNC, STT_GNU_IFUNC};
+use bald_elf_types::{SHF_EXECINSTR, STT_FUNC, STT_GNU_IFUNC, STT_NOTYPE, STT_OBJECT};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId};
 use bald_layout_types::Layout;
@@ -118,7 +118,7 @@ pub(super) fn target_names<'link>(
         |address: u64| filter[bit(address) >> 6] & (1 << (bit(address) & 63)) != 0 && targets.contains_key(&address);
     // Millions of symbols, few targets: find each match in parallel, then
     // name targets in symbol order, globals before locals, as before.
-    let globals: Vec<(u64, &'link [u8])> = (resolution.globals.par_iter().enumerate())
+    let globals: Vec<(u64, &'link [u8], bool)> = (resolution.globals.par_iter().enumerate())
         .filter_map(|(index, global)| {
             // The few target addresses rule out nearly every global before
             // its (scattered) input symbol is read for its type.
@@ -138,9 +138,17 @@ pub(super) fn target_names<'link>(
                 | Definition::Dynamic { .. }
                 | Definition::DiscardedCommon { .. } => return None,
             };
-            function(kind).then_some((address, global.name))
+            // Both oracles name a veneer after any typed or untyped target,
+            // a function one taking precedence.
+            matches!(kind, STT_NOTYPE | STT_OBJECT | STT_FUNC | STT_GNU_IFUNC).then_some((
+                address,
+                global.name,
+                function(kind),
+            ))
         })
         .collect();
+    let (functions, others): (Vec<_>, Vec<_>) = globals.into_iter().partition(|&(_, _, function)| function);
+    let strip = |(address, name, _): (u64, &'link [u8], bool)| (address, name);
     // Original input locals remain available even under -x or a retain file.
     let locals: Vec<Vec<(u64, &'link [u8])>> = (files.par_iter().enumerate())
         .map(|(file, object)| {
@@ -155,7 +163,9 @@ pub(super) fn target_names<'link>(
                 .collect()
         })
         .collect();
-    for (address, name) in globals.into_iter().chain(locals.into_iter().flatten()) {
+    let named =
+        functions.into_iter().map(strip).chain(locals.into_iter().flatten()).chain(others.into_iter().map(strip));
+    for (address, name) in named {
         if let Some(slot) = targets.get_mut(&address) {
             slot.get_or_insert(name);
         }
