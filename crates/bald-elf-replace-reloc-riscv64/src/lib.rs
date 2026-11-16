@@ -314,10 +314,7 @@ pub fn apply(
         }
         R_RISCV_ADD32 | R_RISCV_SUB32 | R_RISCV_SET32 => {
             defined(target)?;
-            // LLD checks a set word as a signed field; GNU ld truncates.
-            if kind == R_RISCV_SET32 && context.lld && i32::try_from(value).is_err() {
-                return Err("a set word is out of range".into());
-            }
+            // SET/SUB pairs form label differences modulo the word width.
             let (now, value) = (read32(section, at)?, value as u32);
             let out = match kind {
                 R_RISCV_ADD32 => now.wrapping_add(value),

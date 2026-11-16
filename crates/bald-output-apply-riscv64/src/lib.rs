@@ -708,10 +708,7 @@ pub fn apply_section<'link, const BE: bool>(
             }
             R_RISCV_ADD32 | R_RISCV_SUB32 | R_RISCV_SET32 => {
                 let v = sa(rela.sym(), rela.r_addend)?;
-                // LLD 23 checks SET32 as a signed field; GNU ld truncates.
-                if rtype == R_RISCV_SET32 && layout.lld && i32::try_from(v).is_err() {
-                    return Err(err(&format!("is out of range: {v:#x} is not in i32")));
-                }
+                // SET/SUB pairs form label differences modulo the word width.
                 let v = v as u32;
                 let cur = get32::<BE>(&dst[off..]);
                 let out = match rtype {

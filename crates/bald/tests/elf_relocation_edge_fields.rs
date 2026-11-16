@@ -540,10 +540,10 @@ fn riscv64_gnu_nopie_word_naming_library_ifunc_uses_canonical_plt() {
         }
     }
 }
-/// ld.lld checks R_RISCV_SET32 as a signed 32-bit field, as LLD 23 does;
-/// GNU ld writes the low 32 bits (Y33-5).
+/// SET32 writes a word modulo 2^32 in both personalities; LLD 23
+/// incorrectly rejects unsigned values in the upper half (Y33-5).
 #[test]
-fn riscv64_lld_set32_is_range_checked() {
+fn riscv64_set32_preserves_word_bits_in_both_personalities() {
     if !ready() {
         return;
     }
@@ -557,11 +557,10 @@ fn riscv64_lld_set32_is_range_checked() {
          .reloc ., R_RISCV_SET32, a-0x80001234\n.word 0\n.globl a\n.set a, 0x1234\n",
     );
     let image = t.path("image");
-    success(link_as(&t, false, &image, &[&object], &["-static"]));
-    assert_eq!(read_at_va(&image, sym_addr(&image, "word"), 8), [0x33, 0x12, 0, 0x80, 0, 0, 0, 0x80]);
-    let out = link_as(&t, true, &image, &[&object], &["-static"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("out of range: 0x80001233"));
+    for lld in [false, true] {
+        success(link_as(&t, lld, &image, &[&object], &["-static"]));
+        assert_eq!(read_at_va(&image, sym_addr(&image, "word"), 8), [0x33, 0x12, 0, 0x80, 0, 0, 0, 0x80]);
+    }
 }
 /// ld.lld's `-z notext` leaves a PIE's `.text` word naming an undefined
 /// weak symbol to the loader, as a writable one is (Y29-2); GNU ld's x86-64

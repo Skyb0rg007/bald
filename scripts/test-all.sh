@@ -158,6 +158,7 @@ python3 scripts/test-arm-attribute-contract.py target/release/bald || exit 1
 python3 scripts/test-gc-marker-contract.py target/release/bald || exit 1
 python3 scripts/test-protected-copy-contract.py target/release/bald || exit 1
 python3 scripts/test-unwind-address-contract.py target/release/bald || exit 1
+python3 scripts/test-riscv-word-contract.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1

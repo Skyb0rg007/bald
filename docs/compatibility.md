@@ -3078,9 +3078,11 @@ BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
   modes (LLD 23 writes a meaningless value from a stand-in address); GNU
   mode also refuses a pointer word naming such an IFUNC with a non-zero
   addend (glibc would add it to the resolver), and ld.lld mode a ULEB128
-  field naming a symbol the loader binds, as lld. ld.lld mode range-checks
-  R_RISCV_SET32 as a signed 32-bit field, as LLD 23 does (GNU ld writes the
-  low 32 bits). In a PIC output R_RISCV_32
+  field naming a symbol the loader binds, as lld. R_RISCV_SET32 writes the
+  low 32 bits in both modes, including when an intermediate address is in
+  the unsigned upper half: SET32/SUB32 pairs must retain valid label differences.
+  This deliberately omits LLD 23's incorrect signed intermediate check.
+  In a PIC output R_RISCV_32
   refuses an undefined weak reference and HI20 any global symbol (GNU ld),
   and in ld.lld mode either one any symbol the loader may bind (lld).
   GNU mode applies `R_RISCV_TLS_DTPREL32`/`64` in allocated sections too,
