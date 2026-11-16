@@ -3,6 +3,7 @@
 
 Run with the production linker as the first argument. All fifteen tests fail
 on that baseline; checks use real COFF files, image bytes and PDB records.
+A system GNU ld with PE emulations suffices for the GNU comparisons.
 """
 import os
 from pathlib import Path
@@ -121,6 +122,21 @@ class Edges(unittest.TestCase):
         self.link_log = r.stderr
         return Image(out) if success else r
 
+    def gnu_linker(self, *emulations):
+        configured = (os.environ.get('BALD_REFERENCE_PE_GNU_LD') or
+                      os.environ.get('BALD_REFERENCE_PE_GNU'))
+        candidates = ([configured] if configured else
+                      [shutil.which(name) for name in ('x86_64-w64-mingw32-ld', 'ld.bfd', 'ld')])
+        for candidate in candidates:
+            if candidate:
+                result = self.tool([candidate, '-V'], success=False)
+                supported = result.stdout + result.stderr
+                if (result.returncode == 0 and 'GNU ld' in supported
+                        and set(emulations).issubset(supported.split())):
+                    return candidate
+        self.skipTest('requires GNU ld with ' + ', '.join(emulations) +
+                      ' emulations; set BALD_REFERENCE_PE_GNU_LD')
+
     def traditional(self, null=True, external=True, arch='x86_64', code=False, align=3, descriptors=1):
         directive = '.quad' if arch != 'i686' else '.long'
         ordinal = '0x8000000000000001' if arch != 'i686' else '0x80000001'
@@ -230,13 +246,7 @@ class Edges(unittest.TestCase):
                                         self.assertEqual(image.bytes(iat, 2 * width), ordinal)
 
     def test_traditional_pointer_alignment_follows_frontend(self):
-        gnu = (os.environ.get('BALD_REFERENCE_PE_GNU_LD') or
-               os.environ.get('BALD_REFERENCE_PE_GNU') or shutil.which('x86_64-w64-mingw32-ld'))
-        if not gnu:
-            self.skipTest('requires GNU PE emulations; set BALD_REFERENCE_PE_GNU_LD')
-        supported = self.tool([gnu, '-V'], success=False)
-        if 'i386pep' not in supported.stdout or 'i386pe' not in supported.stdout:
-            self.skipTest('requires GNU i386pe and i386pep emulations')
+        gnu = self.gnu_linker('i386pe', 'i386pep')
         for arch in ('x86_64', 'i686'):
             width = 4 if arch == 'i686' else 8
             entry = self.entry(arch)
@@ -271,10 +281,7 @@ class Edges(unittest.TestCase):
                                     self.assertEqual(image.bytes(iat, 2 * width), ordinal)
 
     def test_split_gnu_import_words_remain_adjacent(self):
-        gnu = (os.environ.get('BALD_REFERENCE_PE_GNU_LD') or
-               os.environ.get('BALD_REFERENCE_PE_GNU') or shutil.which('x86_64-w64-mingw32-ld'))
-        if not gnu:
-            self.skipTest('requires GNU PE emulation')
+        gnu = self.gnu_linker('i386pep')
         entry = self.entry()
         ordinal = (0x8000000000000001).to_bytes(8, 'little') + bytes(8)
         for null in (False, True):
