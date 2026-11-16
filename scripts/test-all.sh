@@ -154,6 +154,7 @@ for suite in test-correctness-script-boundaries.py test-correctness-script-noops
 done
 python3 scripts/test-correctness-third-last-options.py target/release/bald || exit 1
 python3 scripts/test-linker-contracts.py target/release/bald || exit 1
+python3 scripts/test-arm-attribute-contract.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-cataloged-options.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-second-cataloged-ten.py target/release/bald || exit 1
 uv run --managed-python --script scripts/test-third-cataloged-ten.py target/release/bald || exit 1

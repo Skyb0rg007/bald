@@ -571,14 +571,14 @@ impl Summary {
     }
 }
 
-/// LLD validates and merges requirements, but emits the first attributes verbatim.
+/// Emit the merged requirements in both dialects. Copying LLD's first-input
+/// bytes can advertise an older architecture than the retained code requires.
 pub fn merge_output(
     files: &[FileRef],
     inputs: &[InputSectionId],
     policy: (bool, bool),
     warn: impl Fn(&str, &anyhow::Error),
 ) -> Result<(Vec<u8>, Summary)> {
-    let (lld, _) = policy;
     let merged = merge_attributes_for(files, inputs, policy, warn)?;
     let big = inputs.first().is_some_and(|s| files[s.file().index()].big_endian);
     let (thumb, float_abi) = thumb_and_float_flags(&merged, big);
@@ -604,12 +604,7 @@ pub fn merge_output(
         m_profile: m_profile && thumb,
         thumb_only: thumb,
     };
-    let bytes = if lld && let Some(first) = inputs.first() {
-        files[first.file().index()].section_bytes(first.section().index())?.to_vec()
-    } else {
-        merged
-    };
-    Ok((bytes, summary))
+    Ok((merged, summary))
 }
 
 #[cfg(test)]
