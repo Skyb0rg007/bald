@@ -350,7 +350,14 @@ pub struct RelocationContext<'a> {
 /// Per global: a tag word (ready bit, kind, merge section-symbol bit and the
 /// candidate or section identity) and a value word. Concurrent fillers write
 /// identical words, so a reader that sees the ready bit reads a valid value.
-pub struct GlobalTargets(Vec<AtomicU64>);
+pub struct GlobalTargets {
+    /// Fresh anonymous pages for large tables: the allocator may hand back
+    /// reused memory and zero all of it on one thread first (Chrome release:
+    /// ~9 ms of serial memset and page faults ahead of ICF), while only the
+    /// entries candidates reference are ever touched.
+    mapped: Option<memmap2::MmapMut>,
+    words: Vec<AtomicU64>,
+}
 
 const READY: u64 = 1 << 63;
 const KIND_SHIFT: u32 = 61;
@@ -370,14 +377,31 @@ const _: () = assert!(
 
 impl GlobalTargets {
     pub fn new(globals: usize) -> Self {
-        // A zeroed vector comes from zeroed pages; only the entries that
-        // candidates reference are ever touched.
-        let mut words = std::mem::ManuallyDrop::new(vec![0u64; globals * 2]);
-        let (pointer, length, capacity) = (words.as_mut_ptr(), words.len(), words.capacity());
-        // SAFETY: AtomicU64 has u64's size, alignment and bit validity (checked
-        // above), so the allocation is a valid Vec<AtomicU64> with the same
-        // layout; `words` is never dropped.
-        Self(unsafe { Vec::from_raw_parts(pointer.cast::<AtomicU64>(), length, capacity) })
+        let len = globals * 2;
+        if len * std::mem::size_of::<AtomicU64>() >= 1 << 20
+            && let Ok(mapped) = memmap2::MmapMut::map_anon(len * std::mem::size_of::<AtomicU64>())
+        {
+            // Huge pages: a handful of faults instead of one per 4 KiB page
+            // taken by every worker at once. Advice only; failure is fine.
+            #[cfg(target_os = "linux")]
+            let _ = mapped.advise(memmap2::Advice::HugePage);
+            return Self { mapped: Some(mapped), words: Vec::new() };
+        }
+        Self { mapped: None, words: (0..len).map(|_| AtomicU64::new(0)).collect() }
+    }
+
+    #[inline]
+    fn words(&self) -> &[AtomicU64] {
+        match &self.mapped {
+            // SAFETY: a page-aligned anonymous mapping of exactly
+            // `len * 8` zeroed bytes, alive as long as `self`. AtomicU64 has
+            // u64's size, alignment and bit validity (checked above), and
+            // all access goes through the atomics.
+            Some(mapped) => unsafe {
+                std::slice::from_raw_parts(mapped.as_ptr().cast::<AtomicU64>(), mapped.len() / 8)
+            },
+            None => &self.words,
+        }
     }
 }
 
@@ -427,7 +451,7 @@ fn resolve_global(context: &RelocationContext<'_>, id: usize) -> (u64, u64) {
 
 #[inline(always)]
 fn global_target(context: &RelocationContext<'_>, id: usize, addend: u64) -> Target {
-    let slots = &context.globals.0[id * 2..id * 2 + 2];
+    let slots = &context.globals.words()[id * 2..id * 2 + 2];
     let mut tag = slots[0].load(Ordering::Acquire);
     let value;
     if tag & READY != 0 {
