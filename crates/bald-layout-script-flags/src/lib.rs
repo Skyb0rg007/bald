@@ -9,7 +9,7 @@ use bald_layout_script_types::{ReplayOut, ScriptSecPlan, ScriptWrite};
 use bald_script_sections::{Command, Place, SecCommand, Sections};
 
 /// Data commands make a section allocated unless its declared type forbids
-/// allocation. NOLOAD removes file contents only from allocated sections.
+/// allocation (in LLD, unless inputs give its flags). NOLOAD removes file contents only from allocated sections.
 pub fn apply(
     section: &mut OutputSection,
     description: &bald_script_sections::OutputSection,
@@ -17,7 +17,9 @@ pub fn apply(
     lld: bool,
 ) {
     section.inputs.set_binary_only(description.raw_contents);
-    if writes_bytes || (description.raw_contents && section.sh_type != SHT_NOBITS) {
+    // LLD takes a section's flags from its inputs: data commands allocate
+    // only an inputless description.
+    if writes_bytes && !(lld && section.inputs.any()) || (description.raw_contents && section.sh_type != SHT_NOBITS) {
         section.flags |= SHF_ALLOC;
         if section.sh_type == SHT_NOBITS && (!lld || !section.inputs.any()) {
             section.sh_type = SHT_PROGBITS;
