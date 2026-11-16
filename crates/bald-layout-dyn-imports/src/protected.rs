@@ -9,7 +9,8 @@ pub enum FunctionAddress {
 }
 #[derive(Clone, Copy)]
 pub struct Backend {
-    /// These GNU backends permit COPY and diagnose its split storage.
+    /// These upstream GNU backends permit COPY and diagnose its split storage.
+    /// Bald rejects protected COPY instead; this records the upstream policy.
     pub copy_with_warning: bool,
     pub function_address: FunctionAddress,
 }

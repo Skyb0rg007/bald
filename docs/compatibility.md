@@ -251,7 +251,10 @@ too.
   `.note.gnu.property` section counts; `-F` is `--filter` for ELF; `-z defs`
   allows weak and (in either order) `--unresolved-symbols=ignore-all`
   undefined references; a
-  copy relocation against a library's protected variable is an error;
+  copy relocation against a library's protected variable is an error on every
+  target, including GNU backends that only warn: split storage violates the
+  library's local binding. LLD mode retains its explicit
+  `--ignore-data-address-equality` waiver;
   `-z mark-plt` (DT_X86_64_PLT/PLTSZ/PLTENT, JUMP_SLOT addends naming the
   PLT entry, GLIBC_2.36 on libc); `-z start-stop-gc`; a shared library's
   own `.interp` gets PT_INTERP.

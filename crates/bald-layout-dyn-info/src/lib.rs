@@ -205,8 +205,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
         resolution,
         &effective_dynamic,
         aliases::AliasPolicy {
-            allow_protected: options.lld && options.ignore_data_address_equality
-                || !options.lld && bald_layout_dyn_imports::protected::gnu(options.arch).copy_with_warning,
+            allow_protected: options.lld && options.ignore_data_address_equality,
             lld: options.lld,
             hash_style: options.hash_style,
             cache_hashes: symbols.cached_hashes,

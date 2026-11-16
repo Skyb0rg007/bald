@@ -328,17 +328,6 @@ pub fn classify(
                 }
             }
             Slot::Copy => {
-                if !policy.lld
-                    && protected::gnu(policy.arch).copy_with_warning
-                    && let Some(diagnostics) = policy.diagnostics
-                    && let Some((_, name)) =
-                        protected_symbol(dsos, resolution, effective, global_index, policy, &weak_aliases)
-                {
-                    diagnostics.warn(format_args!(
-                        "copy reloc against protected `{}` is dangerous",
-                        String::from_utf8_lossy(name)
-                    ));
-                }
                 imports.copies.push(CopyRelocation {
                     global: global_index,
                     duplicate: false,

@@ -189,26 +189,11 @@ fn gnu_shared_type_change_warning_follows_weakness_and_kept_as_needed_libraries(
     );
 }
 
-/// Severity: rejection (ppc64: valid GNU link refused) / wrong-diagnostic
-/// (ARM: missing warning).
-///
-/// Reference: GNU ld 2.44 (2.42 too for ppc64) treats a weak library object
-/// `wv` whose strong alias `pv` at the same address is protected as it
-/// treats `pv` itself, per back end: x86-64, i386 and AArch64 refuse "copy
-/// relocation against non-copyable protected symbol"; ARM, RISC-V, s390x and
-/// SPARC64 copy `pv` with "copy reloc against protected `pv' is dangerous";
-/// ppc64 and ppc32 keep dynamic text relocations (`R_PPC64_ADDR16_HA/_LO`
-/// against `wv`) and no copy. Bald does each of those for a direct reference
-/// to `pv`, but for `wv` it refuses on ppc64 (and m68k, LoongArch), copies
-/// `wv` without the warning on ARM/RISC-V/s390x/SPARC64 and copies it on
-/// ppc32. Repro: ppc64le `lis 3,wv@ha; lwz 3,wv@l(3)` against the library,
-/// `ld -no-pie`: GNU links, bald fails; ARM `movw/movt r0, wv`: GNU warns,
-/// bald silent. Incomplete A34-DSOIN-13 repair (`bf9c68a376`, x86/AArch64
-/// rule applied without the per-arch `protected::gnu` back end policy).
-/// Offending code: `crates/bald-layout-dyn-info/src/aliases.rs`
-/// `build_copy_aliases`.
+/// Protected-data weak aliases use the same storage policy as their strong
+/// definition. Keep safe symbolic relocations on ppc64; reject ARM copies
+/// rather than following GNU ld's warning-only split-storage behavior.
 #[test]
-fn gnu_weak_alias_of_a_protected_library_object_follows_the_back_end() {
+fn gnu_weak_alias_of_a_protected_library_object_preserves_shared_storage() {
     let case = Case::new();
     let library = " .data\n .globl pv\n .protected pv\n .weak wv\n .type pv,%object\n .type wv,%object\n \
                    .size pv,4\n .size wv,4\npv:\nwv: .long 5\n";
@@ -220,7 +205,7 @@ fn gnu_weak_alias_of_a_protected_library_object_follows_the_back_end() {
         "ppc.o",
         " .text\n.globl _start\n_start: lis 3, wv@ha\n lwz 3, wv@l(3)\n",
     );
-    let out = case.run(&["-no-pie", "ppc.o", "libppc.so", "-o", "ppc"]);
+    let out = case.run(&["--personality=gnu", "-no-pie", "ppc.o", "libppc.so", "-o", "ppc"]);
     assert!(
         out.status.success(),
         "GNU ld 2.44 keeps R_PPC64_ADDR16_HA/LO against wv: {}",
@@ -236,9 +221,8 @@ fn gnu_weak_alias_of_a_protected_library_object_follows_the_back_end() {
         "arm.o",
         " .text\n.globl _start\n_start: movw r0, #:lower16:wv\n movt r0, #:upper16:wv\n",
     );
-    let stderr = case.link(&["arm.o", "libarm.so", "-o", "arm"]);
-    assert!(
-        stderr.contains("copy reloc against protected") && stderr.contains("is dangerous"),
-        "GNU ld 2.44 warns as for a direct reference to pv: {stderr}"
-    );
+    let out = case.run(&["--personality=gnu", "arm.o", "libarm.so", "-o", "arm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "a weak alias must not bypass protected COPY rejection");
+    assert!(stderr.contains("protected"), "{stderr}");
 }
