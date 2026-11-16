@@ -651,7 +651,7 @@ pub fn finish<'link>(
             let extras = bald_pe_implib::GnuExtras {
                 objects: &modules,
                 compat: pe_args.compat_implib,
-                leading_underscore: pe_args.leading_underscore == Some(true),
+                leading_underscore: pe_args.leading_underscore.unwrap_or(i386),
             };
             bald_pe_implib::gnu_import_library(opts.machine, &opts.dll_name, &linked.exports, extras)?
         };

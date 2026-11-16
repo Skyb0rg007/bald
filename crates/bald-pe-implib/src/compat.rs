@@ -46,7 +46,7 @@ pub(super) fn members(
         library.push(b'_');
     }
     library.extend(dll.iter().map(|&c| if c.is_ascii_alphanumeric() { c } else { b'_' }));
-    let descriptor = crate::descriptor::descriptor_name(&library, true);
+    let descriptor = crate::descriptor::gnu_descriptor_name(&library, machine);
     for export in exports {
         let table_index = next_named;
         next_named += usize::from(!export.noname);

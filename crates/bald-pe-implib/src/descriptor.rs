@@ -42,7 +42,7 @@ pub(crate) fn members(machine: u16, dll_name: &[u8], gnu: bool) -> Result<Vec<(V
         gnu_library.extend(dll_name.iter().map(|&c| if c.is_ascii_alphanumeric() { c } else { b'_' }));
     }
     let library = if gnu { gnu_library.as_slice() } else { library };
-    let descriptor = descriptor_name(library, gnu);
+    let descriptor = if gnu { gnu_descriptor_name(library, machine) } else { descriptor_name(library, false) };
     let null_descriptor = if gnu { b"_head_bald_null_iname".to_vec() } else { b"__NULL_IMPORT_DESCRIPTOR".to_vec() };
     let null_thunk = if gnu {
         bstr::concat([library, b"_iname".as_slice()])
@@ -221,6 +221,15 @@ pub(crate) fn object(machine: u16, sections: &[Section<'_>], symbols: &[Symbol<'
     out.extend_from_slice(&u32_of(4 + strings.len())?.to_le_bytes());
     out.extend_from_slice(&strings);
     Ok(out)
+}
+
+/// GNU's head symbol: `_head_` plus the DLL's symbol name, i386's leading
+/// underscore going first (`__head_d_dll`, not `_head__d_dll`).
+pub(crate) fn gnu_descriptor_name(library: &[u8], machine: u16) -> Vec<u8> {
+    match library.strip_prefix(b"_").filter(|_| machine == bald_coff_types::IMAGE_FILE_MACHINE_I386) {
+        Some(name) => bstr::concat([b"__head_".as_slice(), name]),
+        None => descriptor_name(library, true),
+    }
 }
 
 pub(crate) fn descriptor_name(library: &[u8], gnu: bool) -> Vec<u8> {
