@@ -13,6 +13,7 @@ mod options;
 use bald_args_elf::LinkArgs;
 use bald_input_cache_state::{note_miss, veto_null};
 use bald_input_load::InputContext;
+use bald_toolchain_proof::{listing, tool};
 use std::path::{Path, PathBuf};
 
 /// Record what the plugins loaded at `plugins` make the output depend on,
@@ -36,7 +37,6 @@ fn recorded<'a>(
     args: &LinkArgs<'_, '_>,
     plugins: impl IntoIterator<Item = &'a str>,
 ) -> Option<()> {
-    use std::os::unix::ffi::OsStrExt;
     let mut plugins = plugins.into_iter();
     let plugin = plugins.next()?;
     // A second plugin or a side output declines.
@@ -74,7 +74,7 @@ fn recorded<'a>(
             discovery(context)?;
         }
     }
-    note_miss(cache, Path::new(std::ffi::OsStr::from_bytes(bald_input_cache_notes::null_only::RAW)));
+    bald_toolchain_proof::null_only(context);
     Some(())
 }
 
@@ -164,39 +164,6 @@ fn runtime(context: &InputContext<'_>, binary: &Path, data: &[u8], wanted: impl 
     Some(())
 }
 
-/// A toolchain file, proved by its size and times alone: the recorded
-/// digest matches no content, so any change to its times means a full link,
-/// and neither this link nor its cache write reads the file. Whether it is
-/// a regular file.
-fn tool(context: &InputContext<'_>, path: &Path) -> bool {
-    let cache = context.cache_recorder();
-    let metadata = std::fs::metadata(context.resolve(path)).ok().filter(std::fs::Metadata::is_file);
-    match (metadata, path.to_str()) {
-        (Some(metadata), Some(name)) => {
-            bald_input_cache_state::note_input_with_size(
-                cache,
-                name,
-                bald_input_note::Bytes::Unproven(&[]),
-                metadata.len(),
-                bald_input_name::note_time(&metadata),
-                bald_input_name::changed_recently(&metadata),
-                Some(bald_input_fingerprint::UNKNOWN_CONTENT_HASH),
-            );
-            exclude(context, name);
-            true
-        }
-        // Not a file, or a name the ledger cannot hold.
-        (Some(_), None) => {
-            veto_null(cache);
-            false
-        }
-        (None, _) => {
-            note_miss(cache, path);
-            false
-        }
-    }
-}
-
 fn replace(text: &[u8], token: &[u8], value: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     let mut rest = text;
@@ -231,40 +198,6 @@ fn discovery(context: &InputContext<'_>) -> Option<()> {
         tool(context, &install.root.join("lib/LLVMgold.so"));
     }
     Some(())
-}
-
-/// A directory's exact entries, proved by enumerating it again.
-fn listing(context: &InputContext<'_>, dir: &Path) -> Option<()> {
-    let cache = context.cache_recorder();
-    let Ok(listing) = bald_input_cache_notes::directory::read(&context.resolve(dir)) else {
-        note_miss(cache, dir);
-        return Some(());
-    };
-    // Zero: the directory changed while it was read.
-    (listing.hash != 0).then_some(())?;
-    bald_input_cache_state::note_input_with_size(
-        cache,
-        dir.to_str()?,
-        bald_input_note::Bytes::Unproven(&[]),
-        bald_input_cache_notes::directory::SIZE,
-        listing.time,
-        false,
-        Some(listing.hash),
-    );
-    exclude(context, dir.to_str()?);
-    Some(())
-}
-
-/// Leave a checked toolchain path out of a null relink's dependency file.
-fn exclude(context: &InputContext<'_>, name: &str) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let raw = [bald_input_cache_notes::null_only::TOOL_RAW, name.as_bytes()].concat();
-        note_miss(context.cache_recorder(), Path::new(std::ffi::OsStr::from_bytes(&raw)));
-    }
-    #[cfg(not(unix))]
-    let _ = (context, name);
 }
 
 #[cfg(test)]

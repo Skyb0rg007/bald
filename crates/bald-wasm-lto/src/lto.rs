@@ -82,10 +82,23 @@ pub struct Lto<'a> {
     pub winning_comdats: HashSet<String>,
     /// The bitcode releases of the link's inputs, for choosing libLTO.
     producers: bald_llvm_lto_adapter::discovery::Producers,
+    toolchain: Option<Toolchain>,
+}
+
+/// Every file discovery consulted to choose libLTO, its LLVM runtime and the
+/// helper, present or not: a relink may reuse LTO's output only while each
+/// is as it was.
+#[derive(Clone, Debug, Default)]
+pub struct Toolchain {
+    pub files: Vec<std::path::PathBuf>,
 }
 impl<'a> Lto<'a> {
     pub fn new() -> Self {
         Self::default()
+    }
+    /// What chose this link's compiler, once one was opened.
+    pub fn toolchain(&self) -> Option<Toolchain> {
+        self.toolchain.clone()
     }
     /// The link's inputs (archives included) beyond the bitcode file that
     /// opens libLTO, which must read their newest bitcode too. Call it
@@ -118,16 +131,35 @@ impl<'a> Lto<'a> {
             );
             let backend =
                 bald_llvm_lto_adapter::adapter::Backend::discover(opts.lto_backend.as_deref(), explicit_override)?;
+            let consulted = std::cell::RefCell::new(Vec::new());
+            let consult = |path: &std::path::Path| consulted.borrow_mut().push(path.to_owned());
+            if !explicit_override {
+                match (&opts.lto_backend, std::env::current_exe()?.parent()) {
+                    (Some(directory), _) => consult(&directory.join("backend.json")),
+                    (None, Some(directory)) => consult(&directory.join("../lib/bald/wasm-lto/backend.json")),
+                    (None, None) => {}
+                }
+            }
             let path = if let Some(backend) = &backend {
+                consult(&backend.library);
+                consult(&backend.helper);
                 backend.library.clone()
             } else if let Some(path) = &opts.lto_library {
+                consult(path);
                 path.clone()
             } else {
                 let library = bald_llvm_lto_adapter::discovery::find_default(
                     &std::env::var_os("PATH").unwrap_or_default(),
                     &["LTO.dll", "libLTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"],
-                    |path| path.is_file(),
-                    |clang| clang.canonicalize().ok(),
+                    |path| {
+                        consult(path);
+                        path.is_file()
+                    },
+                    |clang| {
+                        let resolved = clang.canonicalize().ok();
+                        resolved.iter().for_each(|resolved| consult(resolved));
+                        resolved
+                    },
                     {
                         let mut producers = self.producers;
                         producers.add(bytes);
@@ -146,6 +178,7 @@ impl<'a> Lto<'a> {
             }
             let session = Session::open_with_options(&path, &args)?;
             let runtime = session.runtime();
+            consult(runtime.image());
             let helper = if let Some(backend) = backend {
                 backend.validate(runtime)?;
                 if opts.verbose {
@@ -158,7 +191,11 @@ impl<'a> Lto<'a> {
                     verbose: opts.verbose,
                     ..opts.lto_adapter.clone()
                 }
-                .helper(&path, runtime)?;
+                .discover(&path, runtime, |probed| {
+                    consult(probed);
+                    Ok(())
+                })?;
+                consult(&helper);
                 if opts.verbose {
                     eprintln!("bald-wasm: using LTO helper {}", helper.display());
                 }
@@ -167,6 +204,7 @@ impl<'a> Lto<'a> {
             let metadata_reader = bald_llvm_wasm_metadata::wasm_metadata::Reader::open(&helper, runtime)?;
             let compiler = bald_llvm_lto_bridge::Compiler::open(&helper, runtime)?;
             self.opened = Some(Opened { session, metadata_reader, compiler });
+            self.toolchain = Some(Toolchain { files: consulted.into_inner() });
         }
         Ok(self.opened.as_ref().expect("opened above"))
     }

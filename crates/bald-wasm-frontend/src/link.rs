@@ -177,10 +177,6 @@ fn link_impl<'a>(
         diagnostics.warn(format_args!("archive member '{member}' is neither Wasm object file nor LLVM bitcode"));
     }
     *files = input_files;
-    // Code generation from bitcode is not something a stat sweep proves.
-    if lto.input_count() > 0 || lazy.iter().any(|member| bald_llvm_lto::is_bitcode(member.bytes)) {
-        bald_input_cache_state::veto_null(context.cache_recorder());
-    }
     let Some(bald_wasm_archive_resolve::archive_resolve::Resolved {
         lazy_data,
         stubs,
@@ -196,6 +192,7 @@ fn link_impl<'a>(
         variants,
         wrapped,
         lto_rounds: _,
+        lto_toolchain,
     }) = bald_wasm_archive_resolve::archive_resolve::run(bald_wasm_archive_resolve::archive_resolve::ResolvedInputs {
         archive_pool,
         diagnostics,
@@ -216,6 +213,9 @@ fn link_impl<'a>(
     else {
         return Ok(Linked::new(Vec::new()));
     };
+    if let Some(toolchain) = lto_toolchain {
+        crate::relink::note_toolchain(context, opts, &toolchain);
+    }
     let mut effective_opts;
     let opts = if opts.wrap.is_empty() {
         opts

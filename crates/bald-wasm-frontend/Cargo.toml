@@ -11,6 +11,8 @@ rust-version.workspace = true
 fuzzing = []
 
 [dependencies]
+bald-wasm-lto = { path = "../bald-wasm-lto" }
+bald-toolchain-proof = { path = "../bald-toolchain-proof" }
 bald-lto-cache-dir = { path = "../bald-lto-cache-dir" }
 bald-relink-args = { path = "../bald-relink-args" }
 bald-cache-path-policy = { path = "../bald-cache-path-policy" }

@@ -83,3 +83,49 @@ fn incremental_pe_macho_and_wasm_thinlto_links_keep_a_cache() {
         assert!(!path(&format!("named-{output}.bald-cache.thinlto")).exists(), "{output}: and no other");
     }
 }
+
+#[test]
+fn an_unchanged_wasm_lto_relink_reuses_the_output_and_an_edit_links_in_full() {
+    let Some(helper) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
+        return;
+    };
+    let (bin, lib) = llvm_toolchain();
+    let tmp = tempfile::tempdir().unwrap();
+    let path = |name: &str| tmp.path().join(name);
+    let compile = |name: &str, source: &str| {
+        std::fs::write(path(&format!("{name}.c")), source).unwrap();
+        run(Command::new(bin.join("clang"))
+            .args(["--target=wasm32", "-O2", "-flto=thin", "-c"])
+            .arg(path(&format!("{name}.c")))
+            .arg("-o")
+            .arg(path(&format!("{name}.bc"))));
+    };
+    compile("a", "int a(int x) { return x * 3 + 1; }\n");
+    compile("b", "int a(int);\nint b(int x) { return a(x) + 2; }\n");
+    let link = |extra: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_bald"))
+            .current_dir(tmp.path())
+            .env_remove("BALD_CACHE")
+            .env("BALD_LTO_ADAPTER", &helper)
+            .args(["--wasm", "--no-entry", "--export-all", "--incremental", "--stats", "--lto-library"])
+            .arg(&lib)
+            .args(extra)
+            .args([path("a.bc"), path("b.bc")])
+            .arg("-o")
+            .arg("out.wasm")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        (String::from_utf8_lossy(&output.stderr).contains("null-link"), std::fs::read(path("out.wasm")).unwrap())
+    };
+    let (reused, first) = link(&[]);
+    assert!(!reused);
+    assert!(link(&[]).0, "an unchanged Wasm LTO relink reuses the output");
+    compile("a", "int a(int x) { return x * 5 + 1; }\n");
+    let (reused, edited) = link(&[]);
+    assert!(!reused && edited != first, "an edit links in full");
+    assert!(link(&[]).0);
+    // LLVM options can write files of their own.
+    link(&["-mllvm", "-inline-threshold=100"]);
+    assert!(!link(&["-mllvm", "-inline-threshold=100"]).0);
+}

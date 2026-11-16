@@ -393,6 +393,15 @@ unused and to at most a tenth of the free space or 8 GiB unless
 `--thinlto-cache-policy` says otherwise, so an edit recompiles only the
 modules it reaches. Index-only and emitting links keep none.
 
+An unchanged relink of an LTO link reuses its output, as it does for native
+objects; any changed input links in full (LTO's output is never patched).
+Besides the inputs and command line, the proof covers `PATH`,
+`BALD_LTO_ADAPTER`, and every file discovery consulted, present or absent:
+the packaged backend's manifest, libLTO (or the `clang` whose installation
+supplied it), the LLVM runtime it loads and the helper's candidates, by
+size and times; these are not listed in `--dependency-file`. A link with
+`-mllvm` options, which can write files of their own, keeps linking in full.
+
 Mixed native/bitcode definitions follow strength and original input order,
 including duplicate-definition policies. Wrapping uses per-symbol
 `LinkerRedefined` resolutions, so other IR optimization proceeds normally.

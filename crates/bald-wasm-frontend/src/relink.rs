@@ -193,6 +193,26 @@ pub fn note_side_inputs(context: &InputContext<'_>, opts: &Options) -> anyhow::R
     Ok(())
 }
 
+/// What LTO's output depends on beyond the inputs and the command line,
+/// so that an unchanged relink may reuse it (never patch it). LLVM options
+/// can write files of their own, so a link with any keeps linking in full.
+pub fn note_toolchain(context: &InputContext<'_>, opts: &Options, toolchain: &bald_wasm_lto::lto::Toolchain) {
+    if !context.cache_recorder().is_enabled() {
+        return;
+    }
+    if !opts.llvm_args.is_empty() {
+        bald_input_cache_state::veto_null(context.cache_recorder());
+        return;
+    }
+    // A renamed input is a differently named module to LTO.
+    bald_input_cache_state::veto_rename(context.cache_recorder());
+    bald_toolchain_proof::environment(context, &["PATH", "BALD_LTO_ADAPTER"]);
+    for path in &toolchain.files {
+        bald_toolchain_proof::tool(context, path);
+    }
+    bald_toolchain_proof::null_only(context);
+}
+
 /// After the output is published: store what a later null link proves.
 /// Best effort, like every cache write.
 pub fn finish(context: &InputContext<'_>, cache: CacheCommit<'_>, warned: bool) {
