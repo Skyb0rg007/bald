@@ -148,3 +148,52 @@ fn an_incremental_thinlto_link_keeps_a_cache_beside_its_relink_cache() {
     link("named", &["-Wl,--incremental", "-Wl,--thinlto-cache-dir=own"]);
     assert!(entries("own") >= 2 && !t.path("named.bald-cache.thinlto").exists(), "a named cache is used instead");
 }
+
+#[test]
+fn an_unchanged_gcc_lto_relink_reuses_the_output_and_an_edit_links_in_full() {
+    let wrapper = Command::new("gcc").arg("-print-prog-name=lto-wrapper").output();
+    if !wrapper.is_ok_and(|output| std::path::Path::new(String::from_utf8_lossy(&output.stdout).trim()).is_file()) {
+        eprintln!("skipping: GCC LTO support missing");
+        return;
+    }
+    let t = TestDir::new();
+    std::fs::create_dir(t.path("bin")).unwrap();
+    std::os::unix::fs::symlink(bald_executable(), t.path("bin/ld")).unwrap();
+    let gcc = |name: &str, source: &str| {
+        std::fs::write(t.path(&format!("{name}.c")), source).unwrap();
+        output_ok(
+            Command::new("gcc").current_dir(t.dir.path()).args(["-O2", "-flto", "-c", &format!("{name}.c")]),
+            "compile fixture",
+        );
+    };
+    gcc("a", "int a(int x){return x+1;}\n");
+    gcc("main", "int a(int);int main(int c,char**v){return a(c)+10;}\n");
+    for personality in ["gnu", "lld"] {
+        let link = |extra: &[&str]| {
+            let output = output_ok(
+                Command::new("gcc")
+                    .current_dir(t.dir.path())
+                    .env_remove("BALD_CACHE")
+                    .env("BALD_PERSONALITY", personality)
+                    .args(["-O2", "-flto", "-Bbin", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork"])
+                    .args(extra)
+                    .args(["main.o", "a.o", "-o", "out"]),
+                "link fixture",
+            );
+            (stats(&output), Command::new(t.path("out")).status().unwrap().code().unwrap())
+        };
+        let (first, status) = link(&[]);
+        assert!(!relinked(&first), "{personality}: {first}");
+        assert_eq!(status, 12);
+        let (again, _) = link(&[]);
+        assert!(relinked(&again), "{personality}: an unchanged GCC LTO relink reuses the output: {again}");
+        gcc("a", "int a(int x){return x+2;}\n");
+        let (edited, status) = link(&[]);
+        assert!(!relinked(&edited) && !edited.contains("patch-link"), "{personality}: {edited}");
+        assert_eq!(status, 13);
+        assert!(relinked(&link(&[]).0));
+        // Another option reaches lto-wrapper through COLLECT_GCC_OPTIONS.
+        assert!(!relinked(&link(&["-O1"]).0), "{personality}");
+        gcc("a", "int a(int x){return x+1;}\n");
+    }
+}

@@ -1485,7 +1485,7 @@ too.
   linkers do (0777 less the umask for executables).
 - **`--incremental`** leaves room in the output so more edits can be patched,
   at the cost of a larger file.
-- **LTO.** A link that ran LLVM's gold plugin is reused only when nothing
+- **LTO.** A link that ran an LTO plugin (LLVM's or GCC's) is reused only when nothing
   changed, and is never patched: any changed input, native objects included,
   means a full link, in which ThinLTO recompiles only the modules the edit
   reaches. An `--incremental` link that names no ThinLTO cache keeps one at
@@ -1499,13 +1499,22 @@ too.
   and, when bald found the plugin itself, `PATH`, its directories' listings,
   the `clang` and `cc` on it and each installed LLVM's plugin. A plugin newly
   placed earlier in that compiler's own search, with the compiler unchanged,
-  goes unnoticed. These toolchain files are not listed in `--dependency-file`,
-  and warnings the plugin printed during the full link are not repeated.
-  GCC's plugin, more than one plugin, `--save-temps`, `--time-trace`,
-  `--chroot` and plugin options other than those that only steer code
-  generation (`mcpu=`, `O<n>`, `thinlto`, `jobs=`, the cache options,
-  `lto-partitions=`, `-function-sections`, `-data-sections` and a few others)
-  keep every such link in full.
+  goes unnoticed. For GCC's plugin it covers instead `lto-wrapper`, the
+  driver `COLLECT_GCC` names (`gcc` on `PATH` by default), the `lto1` and
+  `as` that driver finds (asked with the `-B` prefixes of
+  `COLLECT_GCC_OPTIONS`) and `lto1`'s libraries, a `specs` file the driver
+  reads, the listings of the `-B`, `COMPILER_PATH` and `PATH` directories,
+  and `COLLECT_GCC`, `COLLECT_GCC_OPTIONS`, `COLLECT_LTO_WRAPPER`,
+  `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `LIBRARY_PATH` and `GCC_COMPARE_DEBUG`;
+  `-specs=`, `-fplugin=`, `-wrapper` and `@file` in `COLLECT_GCC_OPTIONS`
+  keep the link in full. These toolchain files are not listed in
+  `--dependency-file`, and warnings the plugin or compiler printed during
+  the full link are not repeated. More than one plugin, `--save-temps`,
+  `--time-trace`, `--chroot` and plugin options other than those that only
+  steer code generation (`mcpu=`, `O<n>`, `thinlto`, `jobs=`, the cache
+  options, `lto-partitions=`, `-function-sections`, `-data-sections` and a
+  few others; for GCC's plugin, those its driver passes) keep every such
+  link in full.
 - Options that report what reading the inputs finds (`--reproduce`,
   `--why-extract`, `--print-archive-stats`, `--print-symbol-counts`,
   `--print-symbol-order`, `-y`, `--trace`, `--why-live`, `--cref`,

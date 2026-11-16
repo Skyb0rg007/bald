@@ -2478,6 +2478,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-gcc-lto-discovery",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-file-name",

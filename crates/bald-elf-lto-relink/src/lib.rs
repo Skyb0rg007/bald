@@ -1,11 +1,13 @@
-//! Let an unchanged relink reuse the output of an ELF link that ran LLVM's
-//! gold plugin. The plugin's output cannot be patched, but it is a function
-//! of what the link can see: the bitcode and other inputs (already in the
-//! input ledger), the command line (already hashed), the plugin and the LLVM
-//! runtime it loads, the files its options read and, for a plugin bald found
-//! itself, what discovery looked at. This records the rest and marks the
-//! cache null-only; anything it cannot account for vetoes reuse as before.
+//! Let an unchanged relink reuse the output of an ELF link that ran an LTO
+//! plugin, LLVM's gold plugin or GCC's. The plugin's output cannot be
+//! patched, but it is a function of what the link can see: the IR and other
+//! inputs (already in the input ledger), the command line (already hashed),
+//! the plugin and the compiler it runs, the files its options read and, for
+//! a plugin bald found itself, what discovery looked at. This records the
+//! rest and marks the cache null-only; anything it cannot account for
+//! vetoes reuse as before.
 mod dynamic;
+mod gcc;
 mod options;
 
 use bald_args_elf::LinkArgs;
@@ -37,19 +39,22 @@ fn recorded<'a>(
     use std::os::unix::ffi::OsStrExt;
     let mut plugins = plugins.into_iter();
     let plugin = plugins.next()?;
-    // GCC's plugin runs lto-wrapper and the compiler driver, whose inputs
-    // this cannot see; a second plugin or a side output declines too.
+    // A second plugin or a side output declines.
+    let gcc = Path::new(plugin).file_name()?.to_str()?.contains("lto_plugin");
     if plugins.next().is_some()
         || !args.elf.linking.plugins.is_empty()
-        || Path::new(plugin).file_name()?.to_str()?.contains("lto_plugin")
         || args.elf.diagnostics.save_temps
         || args.common.time_trace.is_some()
         || args.common.chroot.is_some()
     {
         return None;
     }
-    let reads =
-        args.elf.linking.plugin_opts.iter().map(|option| options::classify(option)).collect::<Option<Vec<_>>>()?;
+    let options = &args.elf.linking.plugin_opts;
+    let (reads, wrapper) = if gcc {
+        (Vec::new(), gcc::classify(options)?)
+    } else {
+        (options.iter().map(|option| options::classify(option)).collect::<Option<Vec<_>>>()?, None)
+    };
     let cache = context.cache_recorder();
     // A renamed input is a differently named module to the plugin.
     bald_input_cache_state::veto_rename(cache);
@@ -57,13 +62,17 @@ fn recorded<'a>(
     bald_input_cache_state::mark_cache_stale(cache);
     let data = std::fs::read(plugin).ok()?;
     tool(context, Path::new(plugin));
-    runtime(context, Path::new(plugin), &data)?;
-    for path in reads.into_iter().flatten() {
-        // Profiles are inputs: an unchanged rewrite keeps the output.
-        bald_input_probe::record_file_probe(context, Path::new(path)).ok()?;
-    }
-    if args.elf.linking.plugin.is_none() {
-        discovery(context)?;
+    if gcc {
+        gcc::record(context, Path::new(plugin), wrapper)?;
+    } else {
+        runtime(context, Path::new(plugin), &data, |name| name.windows(4).any(|w| w == b"LLVM"))?;
+        for path in reads.into_iter().flatten() {
+            // Profiles are inputs: an unchanged rewrite keeps the output.
+            bald_input_probe::record_file_probe(context, Path::new(path)).ok()?;
+        }
+        if args.elf.linking.plugin.is_none() {
+            discovery(context)?;
+        }
     }
     note_miss(cache, Path::new(std::ffi::OsStr::from_bytes(bald_input_cache_notes::null_only::RAW)));
     Some(())
@@ -91,17 +100,18 @@ pub fn thinlto_cache(context: &InputContext<'_>, options: &mut Vec<String>, gcc:
     }
 }
 
-/// The LLVM shared library the plugin loads, found as the dynamic loader
-/// finds it: `DT_RPATH`, `LD_LIBRARY_PATH`, `DT_RUNPATH`, then the system
-/// directories. Every system candidate is recorded, since the loader's cache
-/// may choose any of them; a library found nowhere declines.
+/// The shared libraries `binary` (a plugin, or GCC's compiler) loads whose
+/// names `wanted` accepts, found as the dynamic loader finds them:
+/// `DT_RPATH`, `LD_LIBRARY_PATH`, `DT_RUNPATH`, then the system directories.
+/// Every system candidate is recorded, since the loader's cache may choose
+/// any of them; a library found nowhere declines.
 #[cfg(unix)]
-fn runtime(context: &InputContext<'_>, plugin: &Path, data: &[u8]) -> Option<()> {
+fn runtime(context: &InputContext<'_>, binary: &Path, data: &[u8], wanted: impl Fn(&[u8]) -> bool) -> Option<()> {
     use std::os::unix::ffi::OsStrExt;
     let dynamic = dynamic::read(data)?;
     let cache = context.cache_recorder();
     note_miss(cache, Path::new(&bald_input_cache_notes::environment::snapshot(&["LD_LIBRARY_PATH"])));
-    let origin = plugin.parent()?.as_os_str().as_bytes();
+    let origin = binary.parent()?.as_os_str().as_bytes();
     let mut runpath = Vec::new();
     for entry in &dynamic.runpath {
         let entry = replace(&replace(entry, b"${ORIGIN}", origin), b"$ORIGIN", origin);
@@ -124,7 +134,7 @@ fn runtime(context: &InputContext<'_>, plugin: &Path, data: &[u8]) -> Option<()>
         .map(PathBuf::from)
         .chain(["/lib", "/usr/lib"].into_iter().map(|dir| Path::new(dir).join(&multiarch)))
         .collect();
-    for name in dynamic.needed.iter().filter(|name| name.windows(4).any(|w| w == b"LLVM")) {
+    for name in dynamic.needed.iter().filter(|name| wanted(name)) {
         let name = Path::new(std::ffi::OsStr::from_bytes(name));
         let mut found = false;
         for dir in &searched {
