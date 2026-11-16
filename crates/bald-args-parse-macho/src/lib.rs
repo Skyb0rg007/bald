@@ -164,7 +164,11 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
             "dynamic_lookup" => state.macho.undefined = UndefinedTreatment::DynamicLookup,
             "suppress" => state.macho.undefined = UndefinedTreatment::Suppress,
             "warning" => state.macho.undefined = UndefinedTreatment::Warning,
-            other => state.macho.warnings.push(format!("unknown -undefined treatment: {other}; ignored")),
+            other => {
+                // ld64.lld falls back to the default rather than keep an earlier treatment.
+                state.macho.warnings.push(format!("unknown -undefined TREATMENT '{other}', defaulting to 'error'"));
+                state.macho.undefined = UndefinedTreatment::Error;
+            }
         },
         // Dylib versions, recorded in LC_ID_DYLIB. The clang driver passes
         // them on with a -dylib_ prefix.

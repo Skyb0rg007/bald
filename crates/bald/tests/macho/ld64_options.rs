@@ -2279,3 +2279,25 @@ fn a_dylib_before_an_archive_supplies_names_first() {
     let symbols = nm(&second);
     assert!(symbols.contains("T _strlen2"), "{symbols}");
 }
+
+/// ld64.lld resets an unknown `-undefined` treatment to `error`, so an
+/// earlier `dynamic_lookup` no longer lets an undefined call through;
+/// bald kept the earlier treatment and linked.
+#[test]
+fn unknown_undefined_treatment_falls_back_to_error() {
+    let Some((t, stub)) = stub_libsystem() else {
+        return;
+    };
+    let main = t.cc("undefined.c", "extern int foo(void); int main(void) { return foo(); }\n");
+    let output = std::process::Command::new(bald_test_support_base::bald_executable())
+        .env("BALD_CACHE", "0")
+        .args(["-flavor", "darwin", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0"])
+        .args(["-undefined", "dynamic_lookup", "-undefined", "bogus", "-o"])
+        .arg(t.path("bogus.out"))
+        .args([&main, &stub])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{error}");
+    assert!(error.contains("defaulting to 'error'") && error.contains("_foo"), "{error}");
+}
