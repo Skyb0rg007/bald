@@ -361,6 +361,12 @@ impl Arguments {
         // one read decides, by whether it names an lld-link output. The
         // option is looked for among the file's tokens as Windows quoting
         // reads them: rustc writes `"/out:a b.exe"` for a path with a space.
+        // Unquoting never creates a colon, so a file without one names no
+        // `/out:` and needs no Windows-quoting pass (Chrome's 1.9 MB file:
+        // a whole extra tokenization, serial at startup).
+        if self.quoting == Quoting::Undecided && !self.buffers[buffer].contains(':') {
+            self.quoting = Quoting::Posix;
+        }
         if self.quoting == Quoting::Undecided {
             self.quoting = Quoting::Posix;
             let decoded = self.decoded.len();
