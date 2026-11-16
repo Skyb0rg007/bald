@@ -45,6 +45,9 @@ pub fn render(
     if !cref {
         return Vec::new();
     }
+    if lld {
+        return lld_table(files, dsos, demangle);
+    }
     // GNU's kept DSOs also reference other providers; LLD's table is rooted
     // in regular-input uses. DT_NEEDED records are filenames, not symbols.
     if !lld {
@@ -97,6 +100,75 @@ pub fn render(
                 out.extend_from_slice(display);
                 out.resize(out.len() + 50usize.saturating_sub(display.len()), b' ');
                 first = false;
+            } else {
+                out.extend_from_slice(&[b' '; 50]);
+            }
+            out.extend_from_slice(file);
+            let _ = writeln!(out);
+        }
+    }
+    out
+}
+
+/// lld's table: symbols in the order the objects name them, each with its
+/// definer and then every other object naming it; only definitions that
+/// stay global (not hidden or internal), or shared ones.
+fn lld_table(files: &[FileRef], dsos: &[&SharedObject], demangle: bool) -> Vec<u8> {
+    let mut definers: rustc_hash::FxHashMap<&[u8], (usize, bool)> = rustc_hash::FxHashMap::default();
+    let mut local: rustc_hash::FxHashSet<&[u8]> = rustc_hash::FxHashSet::default();
+    for (index, obj) in files.iter().enumerate() {
+        for symbol in &obj.symbols[obj.first_global..] {
+            let name = obj.sym_name(symbol);
+            if matches!(symbol.st_other & 3, 1 | 2) {
+                local.insert(name);
+            }
+            if !symbol.is_undef() {
+                let strong = symbol.binding() != bald_elf_types::STB_WEAK;
+                let definer = definers.entry(name).or_insert((index, strong));
+                if strong && !definer.1 {
+                    *definer = (index, true);
+                }
+            }
+        }
+    }
+    let mut order: Vec<(&[u8], Vec<Vec<u8>>)> = Vec::new();
+    let mut at: rustc_hash::FxHashMap<&[u8], usize> = rustc_hash::FxHashMap::default();
+    for obj in files {
+        for symbol in &obj.symbols[obj.first_global..] {
+            let name = obj.sym_name(symbol);
+            if name.is_empty() || local.contains(name) {
+                continue;
+            }
+            let file = bald_input_file_name::decode(obj.name);
+            let index = match at.get(name) {
+                Some(&index) => index,
+                None => {
+                    let definer = match definers.get(name) {
+                        Some(&(definer, _)) => bald_input_file_name::decode(files[definer].name),
+                        None => match dsos.iter().find(|dso| dso.definition(name).is_some()) {
+                            Some(dso) => bald_input_file_name::decode(&dso.name),
+                            None => continue,
+                        },
+                    };
+                    at.insert(name, order.len());
+                    order.push((name, vec![definer.to_vec()]));
+                    order.len() - 1
+                }
+            };
+            let listed = &mut order[index].1;
+            if !listed.iter().any(|seen| *seen == *file) {
+                listed.push(file.to_vec());
+            }
+        }
+    }
+    let mut out = b"\nCross Reference Table\n\nSymbol                                            File\n".to_vec();
+    for (name, listed) in order {
+        for (row, file) in listed.iter().enumerate() {
+            if row == 0 {
+                let demangled = demangle.then(|| bald_demangle::llvm(name)).flatten();
+                let display = demangled.as_ref().map_or(name, |s| s.as_bytes());
+                out.extend_from_slice(display);
+                out.resize(out.len() + 50usize.saturating_sub(display.len()), b' ');
             } else {
                 out.extend_from_slice(&[b' '; 50]);
             }
