@@ -232,6 +232,24 @@ pub fn apply_reloc_with_weak(
     }
     result
 }
+/// Preserve an unresolved RVA only in explicitly requested inspection output.
+/// The caller must prove that the target was missing under /FORCE:UNRESOLVED;
+/// an ordinary defined absolute zero is not such a target.
+pub fn apply_unresolved_rva(file: &mut [u8], input: RelocInput) -> Result<bool> {
+    if !input.target_absolute
+        || input.target_rva != 0
+        || !matches!(
+            (input.machine, input.rtype),
+            (IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_ADDR32NB) | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR32NB)
+        )
+    {
+        return Ok(false);
+    }
+    let mut field = output_field::<4>(file, input.field)?;
+    field.write_le(field.read_le().wrapping_sub(input.image_base as u32));
+    Ok(true)
+}
+
 /// Add an ARM64 instruction relocation value to an existing imm12 field. `range_limit` removes high encoded bits that would extend beyond the
 /// relocation's byte range after a load/store scale is applied.
 fn apply_arm64_imm12(mut output: Field<'_, 4>, imm: u64, range_limit: u32) {
@@ -389,6 +407,27 @@ fn apply_reloc_i386(file: &mut [u8], input: RelocInput, base_relocs: &mut Vec<(u
     Ok(())
 }
 
+#[inline]
+fn write_absolute_rva32(mut field: Field<'_, 4>, target: u64, base: u64) -> Result<()> {
+    let addend = field.read_signed_le();
+    if let Some(rva) = target.checked_sub(base)
+        && rva <= u64::from(u32::MAX) + (1 << 31)
+        && let Ok(value) = u32::try_from(rva as i64 + i64::from(addend))
+    {
+        field.write_le(value);
+        return Ok(());
+    }
+    let value = i128::from(target) - i128::from(base) + i128::from(addend);
+    let rva = u32::try_from(value).map_err(|e| {
+        int_context_message(
+            e,
+            format!("absolute ADDR32NB relocation value {value:#x} is outside unsigned 32-bit RVA range"),
+        )
+    })?;
+    field.write_le(rva);
+    Ok(())
+}
+
 fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
     if matches!(
         (input.machine, input.rtype),
@@ -397,9 +436,9 @@ fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
     ) {
         return apply_shared(file, input, &mut Vec::new(), SharedForm::Section);
     }
-    // An image-relative field takes the address less the image base,
-    // truncated as lld-link adds it: unwind data naming a personality
-    // routine /FORCE:UNRESOLVED left at zero still links.
+    // PE32+ loader addresses add an unsigned RVA to the full image base.
+    // A wrapped difference would name a different address. PE32 arithmetic
+    // instead wraps in its native 32-bit address domain.
     if matches!(
         (input.machine, input.rtype),
         (IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_DIR32NB)
@@ -407,8 +446,12 @@ fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
             | (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR32NB)
     ) {
         let mut field = output_field::<4>(file, input.field)?;
-        let rva = input.target_rva.wrapping_sub(input.image_base);
-        field.write_le(field.read_le().wrapping_add(rva as u32));
+        if input.machine == IMAGE_FILE_MACHINE_I386 {
+            let rva = input.target_rva.wrapping_sub(input.image_base);
+            field.write_le(field.read_le().wrapping_add(rva as u32));
+        } else {
+            write_absolute_rva32(field, input.target_rva, input.image_base)?;
+        }
         return Ok(());
     }
     if input.machine == IMAGE_FILE_MACHINE_I386 {

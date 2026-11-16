@@ -310,7 +310,10 @@ fn apply_section(
             && !gnu_unresolved
             && !debug_target
             && bald_pe_gnu_reach::checked(opts.machine, reloc.rtype, target_absolute)
-            && reloc.rtype != bald_coff_types::IMAGE_REL_AMD64_ADDR32
+            && !matches!(
+                reloc.rtype,
+                bald_coff_types::IMAGE_REL_AMD64_ADDR32 | bald_coff_types::IMAGE_REL_AMD64_ADDR32NB
+            )
         {
             if !target_absolute
                 && opts.machine == bald_coff_types::IMAGE_FILE_MACHINE_AMD64
@@ -358,9 +361,17 @@ fn apply_section(
                         fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE && fallback.value == 0
                     })
         }) {
-            // The shared writer already checks ADDR32. Preserve GNU's detailed
+            if target.unresolved && bald_pe_write_reloc::apply_unresolved_rva(file, input)? {
+                continue;
+            }
+            // The shared writer checks addresses and RVAs. Preserve GNU's detailed
             // diagnostic on failure without checking every valid field twice.
-            if opts.gnu && reloc.rtype == bald_coff_types::IMAGE_REL_AMD64_ADDR32 {
+            if opts.gnu
+                && matches!(
+                    reloc.rtype,
+                    bald_coff_types::IMAGE_REL_AMD64_ADDR32 | bald_coff_types::IMAGE_REL_AMD64_ADDR32NB
+                )
+            {
                 bald_pe_gnu_reach::check(
                     file,
                     object,

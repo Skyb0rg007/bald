@@ -2065,8 +2065,11 @@ ones, from COFF objects, import libraries and static archives.
   personality, including absolute targets. A plain REL32 call or tail jump
   to an unresolved weak function at zero retains GCC's guarded-call
   convention (`if (f) f();`); address loads and ordinary non-weak absolute targets
-  receive no such exemption. GNU mode additionally applies BFD's overflow
-  arithmetic to ADDR32NB and i386 REL32 (DISP32); x86
+  receive no such exemption. Absolute ADDR32NB fields on AMD64 and ARM64
+  must preserve the target through an unsigned 32-bit RVA, including the
+  signed in-place addend. Native i386 wrapping and explicitly forced missing
+  symbols retain their existing policies. GNU mode additionally applies
+  BFD's i386 REL32 (DISP32) overflow arithmetic; x86
   SECREL to an absolute symbol writes its value and SECTION writes 0.
 - In a PE emulation (`-m i386pep`/`i386pe`, ld.lld's ARM64 `-m arm64pe`,
   which `clang --target=aarch64-w64-mingw32 -fuse-ld=lld` passes, or a
