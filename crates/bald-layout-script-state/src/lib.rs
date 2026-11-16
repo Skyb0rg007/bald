@@ -284,7 +284,9 @@ impl BaseEnv for LayoutEnv<'_> {
     }
     fn defers(&self, name: &[u8]) -> bool {
         // Forward reads defer during convergence; names still missing after settling fail.
-        self.asserts.is_some() && self.sc.symbols().iter().any(|(n, _, _)| *n == name) && !self.undefined_self_read(name)
+        self.asserts.is_some()
+            && self.sc.symbols().iter().any(|(n, _, _)| *n == name)
+            && !self.undefined_self_read(name)
     }
     fn note_assert(&self, msg: &[u8]) -> bool {
         match self.asserts {

@@ -4,8 +4,8 @@ mod indirect;
 
 use bald_elf_abi::Rela;
 use bald_elf_types::{
-    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB, SHT_X86_64_UNWIND,
-    STT_GNU_IFUNC, STT_SECTION,
+    Arch, SHF_ALLOC, SHF_EXECINSTR, SHF_LINK_ORDER, SHF_MERGE, SHF_TLS, SHF_WRITE, SHT_PROGBITS, SHT_SYMTAB,
+    SHT_X86_64_UNWIND, STT_GNU_IFUNC, STT_SECTION,
 };
 use bald_icf_relocations::{field, preserved, size_value};
 use bald_icf_types::{Cand, CandidateId, FdeRef, IcfMode, Target, fde_identity_end, h};

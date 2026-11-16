@@ -41,7 +41,10 @@ fn lld_icf_folds_sections_by_content_not_name() {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let report = String::from_utf8_lossy(&output.stdout);
         for removed in [".mycode", ".rodata.b", ".myro"] {
-            assert!(report.contains(&format!("removing identical section {}:({removed})", object.display())), "{mode}:\n{report}");
+            assert!(
+                report.contains(&format!("removing identical section {}:({removed})", object.display())),
+                "{mode}:\n{report}"
+            );
         }
         assert!(!report.contains("(ident)"), "{mode}: a C-identifier section stays unique:\n{report}");
     }

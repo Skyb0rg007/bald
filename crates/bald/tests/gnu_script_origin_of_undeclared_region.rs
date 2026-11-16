@@ -14,7 +14,10 @@ fn reading_an_undeclared_region_requires_regions() {
     for (script, fails) in [
         ("SECTIONS { . = 0x400000; .text : { *(.text) } } x = ORIGIN(flash);", true),
         ("SECTIONS { . = 0x400000; .text : { *(.text) } } x = LENGTH(flash);", true),
-        ("MEMORY { flash : ORIGIN = 0x400000, LENGTH = 1M }\nSECTIONS { .text : { *(.text) } > flash } x = ORIGIN(flash);", false),
+        (
+            "MEMORY { flash : ORIGIN = 0x400000, LENGTH = 1M }\nSECTIONS { .text : { *(.text) } > flash } x = ORIGIN(flash);",
+            false,
+        ),
     ] {
         let path = t.path("link.t");
         std::fs::write(&path, script).unwrap();

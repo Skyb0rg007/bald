@@ -17,7 +17,8 @@ fn data_commands_do_not_allocate_a_section_of_nonalloc_inputs() {
         &[],
     );
     let script = t.path("t.lds");
-    std::fs::write(&script, "SECTIONS { . = 0x10000; .text : { *(.text) } .nonalloc : { *(.nonalloc) BYTE(0x5a) } }").unwrap();
+    std::fs::write(&script, "SECTIONS { . = 0x10000; .text : { *(.text) } .nonalloc : { *(.nonalloc) BYTE(0x5a) } }")
+        .unwrap();
     let exe = t.link_ok(&["--personality=lld", "-T", script.to_str().unwrap()]);
     let sections = readelf_stdout(&["-SW"], &exe);
     let line = sections.lines().find(|line| line.contains(" .nonalloc ")).unwrap_or_else(|| panic!("{sections}"));

@@ -75,7 +75,8 @@ pub fn collect(
             bald_symbol_order_warnings::warn(diagnostics, (files, dsos, placements), resolution, (name, found, lld));
         }
         for (file, name) in discarded_locals {
-            diagnostics.warn(format_args!("{file}: unable to order discarded symbol: {}", String::from_utf8_lossy(name)));
+            diagnostics
+                .warn(format_args!("{file}: unable to order discarded symbol: {}", String::from_utf8_lossy(name)));
         }
     }
     wanted

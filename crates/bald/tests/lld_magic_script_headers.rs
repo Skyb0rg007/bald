@@ -12,9 +12,17 @@ fn magic_outputs_reserve_no_dropped_header_slots() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile("t.s", ".globl _start\n.text\n_start: ret\n.data\n.quad 1\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    t.compile(
+        "t.s",
+        ".globl _start\n.text\n_start: ret\n.data\n.quad 1\n.section .note.GNU-stack,\"\",@progbits\n",
+        &[],
+    );
     let script = t.path("t.lds");
-    std::fs::write(&script, "SECTIONS {\n  .text 0x100000 : { *(.text) }\n  .data : { *(.data) }\n  hdr = SIZEOF_HEADERS;\n}\n").unwrap();
+    std::fs::write(
+        &script,
+        "SECTIONS {\n  .text 0x100000 : { *(.text) }\n  .data : { *(.data) }\n  hdr = SIZEOF_HEADERS;\n}\n",
+    )
+    .unwrap();
     for (magic, expected) in [("-N", 0xb0u64), ("-n", 0xe8), ("-z", 0x158)] {
         let mut args = vec!["--personality=lld", "-T", script.to_str().unwrap()];
         if magic == "-z" {

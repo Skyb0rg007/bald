@@ -769,11 +769,7 @@ impl Aliases {
                 == files[second.file.index()].sym_real_section(second.sym.index())
             && files[first.file.index()].symbols[first.sym.index()].st_value
                 == files[second.file.index()].symbols[second.sym.index()].st_value;
-        if a.rank == RANK_STRONG
-            && b.rank == RANK_STRONG
-            && !same
-            && !allow_multiple
-        {
+        if a.rank == RANK_STRONG && b.rank == RANK_STRONG && !same && !allow_multiple {
             bald_args_diagnostics::report_duplicate(
                 duplicate_warnings,
                 errors,

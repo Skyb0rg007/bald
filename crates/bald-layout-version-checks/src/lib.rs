@@ -115,7 +115,9 @@ fn lazy_definition(index: &[(u64, &[u8])], name: &[u8], hash: u64) -> LazyDefini
 /// nodes, walking the nodes last first.
 fn asterisks(script: &VersionScript, diagnostics: &bald_args_diagnostics::Diagnostics) {
     let star = |node: &VersionNode, local: bool| {
-        [false, true].iter().any(|&cpp| node.patterns(cpp, local).iter().any(|p| matches!(p, bald_symbol_pattern::Pattern::Any)))
+        [false, true]
+            .iter()
+            .any(|&cpp| node.patterns(cpp, local).iter().any(|p| matches!(p, bald_symbol_pattern::Pattern::Any)))
     };
     let (mut global, mut local) = (false, false);
     for node in script.nodes.iter().rev() {

@@ -38,7 +38,10 @@ fn a_plain_definition_and_a_default_version_share_one_object() {
         assert!(output.status.success(), "{script}: {}", String::from_utf8_lossy(&output.stderr));
         let symbols = readelf_stdout(&["--dyn-syms", "-W"], &library);
         let value = |name: &str| {
-            symbols.lines().find(|line| line.ends_with(&format!(" {name}"))).map(|line| line.split_whitespace().nth(1).unwrap().to_owned())
+            symbols
+                .lines()
+                .find(|line| line.ends_with(&format!(" {name}")))
+                .map(|line| line.split_whitespace().nth(1).unwrap().to_owned())
         };
         for name in exports {
             assert!(value(name).is_some(), "{script}: {name} missing:\n{symbols}");

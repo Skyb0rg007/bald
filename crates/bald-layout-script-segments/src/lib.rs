@@ -614,9 +614,8 @@ pub fn finish(
         inputs.layout.page,
         arch,
     )?;
-    let kept_empty = (!inputs.lld).then(|| {
-        (outsecs.iter().enumerate()).map(|(index, o)| o.size == 0 && !inputs.stripped_output(index, o)).collect::<Vec<_>>()
-    });
+    let kept = |(index, o): (usize, &OutputSection)| o.size == 0 && !inputs.stripped_output(index, o);
+    let kept_empty: Option<Vec<bool>> = (!inputs.lld).then(|| outsecs.iter().enumerate().map(kept).collect());
     let mut laid = layout_retained(
         outsecs,
         inputs.layout.order,

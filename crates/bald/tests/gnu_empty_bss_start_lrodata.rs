@@ -7,7 +7,8 @@ use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host};
 use bald_test_support_base::elf_tools::readelf_stdout;
 
 fn address(sections: &str, name: &str) -> u64 {
-    let line = sections.lines().find(|line| line.contains(&format!(" {name} "))).unwrap_or_else(|| panic!("{sections}"));
+    let line =
+        sections.lines().find(|line| line.contains(&format!(" {name} "))).unwrap_or_else(|| panic!("{sections}"));
     let field = line.split_whitespace().skip_while(|field| *field != name).nth(2).unwrap();
     u64::from_str_radix(field, 16).unwrap()
 }

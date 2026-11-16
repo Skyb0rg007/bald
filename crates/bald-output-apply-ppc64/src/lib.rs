@@ -555,7 +555,8 @@ fn apply_in<'link, A: Abi>(
                     | R_PPC64_TOC16_LO_DS => s.value_of(rela, sym)?.wrapping_sub(s.toc),
                     R_PPC64_REL16 | R_PPC64_REL16_LO | R_PPC64_REL16_HI | R_PPC64_REL16_HA => {
                         // GNU: a non-PIC global entry's TOC setup becomes absolute.
-                        let toc = |at: u32| s.obj.symbols.get(at as usize).is_some_and(|t| s.obj.sym_name(t) == b".TOC.");
+                        let toc =
+                            |at: u32| s.obj.symbols.get(at as usize).is_some_and(|t| s.obj.sym_name(t) == b".TOC.");
                         if !(s.layout.lld || s.layout.pie || s.layout.shared || A::V1)
                             && bald_ppc64_toc_setup::absolute_pair::<A>(dst, *relas, index, toc)
                         {
@@ -701,4 +702,3 @@ fn apply_call<A: Abi>(s: &Section<'_, '_>, dst: &mut [u8], rela: &Rela, sym: usi
         |message| s.err(rela.rtype(), sym, message),
     )
 }
-
