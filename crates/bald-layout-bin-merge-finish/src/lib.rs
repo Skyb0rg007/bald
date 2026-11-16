@@ -149,7 +149,7 @@ pub fn finish_merge_dedup<'link, const SHARDS: usize, const OFFSETS: usize>(
         for (sh, shard) in shards.iter().enumerate() {
             if shard.sizes[name.index()] > 0 {
                 let osec = &mut outsecs.secs[osec_i];
-                let base = align_up(osec.size, osec.align);
+                let base = align_up(osec.size, shard.aligns[name.index()].max(1));
                 shard_base[osec_i][sh] = base;
                 osec.size = base + shard.sizes[name.index()];
             }

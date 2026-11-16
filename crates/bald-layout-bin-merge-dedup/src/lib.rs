@@ -481,6 +481,9 @@ const _: [(); 4] = [(); std::mem::size_of::<FragTableId>()];
 pub struct ShardDedup<'link> {
     /// Deduped bytes per canonical output name.
     pub sizes: Vec<u64>,
+    /// The largest fragment alignment per canonical output name: the
+    /// shard's region needs that much, not the output section's.
+    pub aligns: Vec<u64>,
     /// Unique fragments in monotonically increasing shard-local output
     /// order, split by canonical output name. Kept only for large links.
     pub writes: Option<Vec<Vec<MergeWrite<'link>>>>,
@@ -789,6 +792,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 Vec::new()
             };
             let mut local = vec![0u64; nnames];
+            let mut aligns = vec![1u64; nnames];
             let mut writes = many_merge_frags
                 .then(|| initial_table_capacity.iter().map(|&n| Vec::with_capacity(n)).collect::<Vec<_>>());
             // Tables are created in first-representative order. Aliases have
@@ -802,6 +806,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                 }
                 let ni = sec_ni[si];
                 let align = sec_align[si];
+                aligns[ni.index()] = aligns[ni.index()].max(align);
                 let data = merge_data[si];
                 let local = &mut local[ni.index()];
                 let output = writes.as_mut().map(|w| &mut w[ni.index()]);
@@ -832,7 +837,7 @@ fn dedup_frags<'link, const SHARDS: usize, const OFFSETS: usize>(
                     }
                 }
             }
-            ShardDedup { sizes: local, writes }
+            ShardDedup { sizes: local, aligns, writes }
         })
         .collect();
     drop(table_writers);
