@@ -316,7 +316,8 @@ fn section_table(text: &mut String, objects: &[CoffObject<'_>], prepared: &Prepa
             rows.push((at, placement.off, size.into(), object.section_name_at(section)));
         }
     }
-    rows.sort_by_key(|&(at, off, _, _)| (at, off));
+    // An empty contribution at another's offset closes the run before it.
+    rows.sort_by_key(|&(at, off, size, _)| (at, off, size != 0));
     let mut start = 0;
     while start < rows.len() {
         let (at, first, _, name) = rows[start];
