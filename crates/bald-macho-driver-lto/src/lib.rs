@@ -32,8 +32,14 @@ pub fn run_lto<'link>(
         return Ok(());
     }
     Session::require_support()?;
-    let settings = settings::settings(request.options)?;
+    let mut settings = settings::settings(request.options)?;
     let index_only = settings.adapter.index_only;
+    // An incremental link naming no ThinLTO cache keeps one beside its relink cache.
+    let wants_cache = request.incremental && request.options.lto_cache.is_none() && !settings.adapter.emit_llvm;
+    let chosen_cache = bald_lto_cache_dir::beside(wants_cache && !index_only, input_context.cache_read().cache_path());
+    if chosen_cache.is_some() && settings.adapter.cache_policy.is_none() {
+        settings.adapter.cache_policy = Some(bald_lto_cache_dir::POLICY.to_owned());
+    }
     let mut eager = (index_only || order::interleaved(state)).then(|| {
         state
             .bitcode
@@ -144,7 +150,7 @@ pub fn run_lto<'link>(
         });
         let options = bald_llvm_lto_types::CompileOptions {
             threads: settings.threads.unwrap_or_else(rayon::current_num_threads),
-            cache_dir: request.options.lto_cache.as_deref(),
+            cache_dir: request.options.lto_cache.as_deref().or(chosen_cache.as_deref()),
             backend: &backend,
             tuning: tuning.as_ref(),
         };

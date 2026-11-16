@@ -188,11 +188,20 @@ impl<'ctx, 'link> Lto<'ctx, 'link> {
     pub fn new(
         context: &'ctx InputContext<'link>,
         library: Option<PathBuf>,
-        (cache, tuning): (Option<PathBuf>, bald_llvm_lto_types::Tuning),
+        (cache, mut tuning): (Option<PathBuf>, bald_llvm_lto_types::Tuning),
         backend: &[String],
         worker: Option<PathBuf>,
         (mingw, force_multiple, duplicate_weak): (bool, bool, bool),
     ) -> Self {
+        // A PE link keeps a relink cache only under /INCREMENTAL. One naming
+        // no ThinLTO cache keeps that beside it, as other formats do.
+        let wants =
+            cache.is_none() && !bald_pe_lto_support::index_only(&tuning) && !tuning.emit_llvm && !tuning.emit_asm;
+        let chosen = bald_lto_cache_dir::beside(wants, context.cache_read().cache_path());
+        if chosen.is_some() && tuning.cache_policy.is_none() {
+            tuning.cache_policy = Some(bald_lto_cache_dir::POLICY.to_owned());
+        }
+        let cache = cache.or(chosen);
         Self {
             context,
             library,

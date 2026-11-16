@@ -2478,7 +2478,6 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
- "bald-input-cache-io",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-file-name",
@@ -2488,6 +2487,7 @@ dependencies = [
  "bald-input-note",
  "bald-input-probe",
  "bald-llvm-locate",
+ "bald-lto-cache-dir",
 ]
 
 [[package]]
@@ -8192,6 +8192,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-lto-cache-dir"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "tempfile",
+]
+
+[[package]]
 name = "bald-lto-comdat"
 version = "1.0.0"
 dependencies = [
@@ -8720,6 +8728,7 @@ dependencies = [
  "bald-llvm-lto",
  "bald-llvm-lto-adapter",
  "bald-llvm-lto-types",
+ "bald-lto-cache-dir",
  "bald-macho-core",
  "bald-macho-driver-archive",
  "bald-macho-driver-paths",
@@ -12710,6 +12719,7 @@ dependencies = [
  "bald-llvm-lto-adapter",
  "bald-llvm-lto-bridge",
  "bald-llvm-lto-types",
+ "bald-lto-cache-dir",
  "bald-lto-runtime-symbols",
  "bald-pe-auto-export",
  "bald-pe-comdat",
