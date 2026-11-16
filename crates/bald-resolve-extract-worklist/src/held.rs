@@ -516,7 +516,9 @@ pub fn release<'link, 'table, T: ExtractionInput<'link>, R: Fn(&[u8]) -> Option<
         {
             let symbols = bald_resolve_group_growing::eager::dso_symbols(dso);
             let entries = vec![None; symbols.len()];
-            let visit = order.read(library.library);
+            // A library a group keeps on a later pass reads its references
+            // there, not at its first read.
+            let visit = chosen.visits().map_or_else(|| order.read(library.library), |visits| visits[library.library]);
             chosen.group_passes.allows(visit);
             chosen.group_passes.extracted(lazy, (usize::MAX, visit), &symbols, &[], &entries, rename);
         }
