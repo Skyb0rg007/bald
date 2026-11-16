@@ -381,7 +381,7 @@ pub fn layout_reusing(inputs: BuiltinLayout<'_, '_>, session: Option<&bald_relin
                 && flags & PF_W != 0
                 && !data_placed
                 && placed[seg_idx].is_none()
-                && (headerless || separate == SeparateCode::Off && !has_relro(outsecs, order, now, (false, None, arch)))
+                && (headerless || separate == SeparateCode::Off)
             {
                 data_placed = true;
                 *vaddr =
