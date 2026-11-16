@@ -101,8 +101,8 @@ fn imported(input: ApplyInput<'_, '_>) -> bool {
 #[inline(always)]
 fn apply_offset<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>, kind: Kind) -> Result<()> {
     let ApplyInput { off, symbol, addend, thread_pointer, dynamic_thread_pointer, .. } = input;
-    // GNU executable code consumes DTPOFF32 after LD -> LE relaxation.
-    let dtp = if matches!(kind, Kind::DtpOffset32)
+    // GNU executable code consumes DTPOFF32/64 after LD -> LE relaxation.
+    let dtp = if matches!(kind, Kind::DtpOffset32 | Kind::DtpOffset64)
         && !input.layout.lld
         && !input.layout.shared
         && input.obj.sections[input.job.section.section().index()].sh_flags & bald_elf_types::SHF_EXECINSTR != 0
