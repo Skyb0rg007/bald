@@ -1,4 +1,3 @@
-pub mod symbol_features;
 use anyhow::{Context, Result, bail};
 use bald_elf_abi::{Shdr, Sym};
 use bald_elf_types::{Arch, SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_NULL};
@@ -555,13 +554,15 @@ pub struct ObjectFile<'link> {
     pub sec_class: &'link [SectionClass],
     /// Total size of the `SectionClass::copied` sections.
     pub copied_bytes: u64,
+    /// Each section's `sh_size`, recorded where parsing walked the headers.
+    pub section_sizes: bald_input_facts::section_sizes::SectionSizes<'link>,
     /// The `SHF_MERGE` part of `copied_bytes`, which deduplication shrinks.
     pub merge_bytes: u64,
     /// Some name in the string table may carry a symbol version (`@`); a
     /// conservative superset of the globals, from one scan of the table.
     pub versioned_globals: bool,
     /// IFUNC presence and offsets that may escape a small image's GOT reach.
-    pub symbol_features: symbol_features::SymbolFeatures,
+    pub symbol_features: bald_input_facts::symbol_features::SymbolFeatures,
     /// Some named symbol is defined in an allocated SHF_MERGE section.
     pub has_merge_symbol: bool,
     /// Some section has SHF_LINK_ORDER, including non-allocated metadata.
@@ -846,7 +847,7 @@ pub enum LoadedFile<'link> {
 }
 const _: [(); 2 * std::mem::size_of::<usize>()] = [(); std::mem::size_of::<LoadedFile<'static>>()];
 #[cfg(target_pointer_width = "64")]
-const _: [(); 408] = [(); std::mem::size_of::<ObjectFile<'static>>()];
+const _: [(); 432] = [(); std::mem::size_of::<ObjectFile<'static>>()];
 
 /// An input unit produced by path expansion. Expansion is the pass that has
 /// every input's bytes hot in cache (it just read them), so it also does the

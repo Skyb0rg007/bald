@@ -73,7 +73,7 @@ struct SymbolTables<'link> {
     strtab: &'link [u8],
     shndx_ext: &'link [u32],
     first_global: usize,
-    symbol_features: bald_input_types::symbol_features::SymbolFeatures,
+    symbol_features: bald_input_facts::symbol_features::SymbolFeatures,
     has_merge_symbol: bool,
     has_large_common: bool,
 }
@@ -249,7 +249,7 @@ fn parse_symbol_tables<'link, const LLD: bool>(
     let mut strtab: &'link [u8] = &[];
     let mut shndx_ext: &'link [u32] = &[];
     let mut first_global = 0usize;
-    let mut symbol_features = bald_input_types::symbol_features::SymbolFeatures::default();
+    let mut symbol_features = bald_input_facts::symbol_features::SymbolFeatures::default();
     let mut has_merge_symbol = false;
     let mut has_large_common = false;
     if let Some((_, shdr)) = scan.symtab {
@@ -687,6 +687,7 @@ fn object_parse_impl<'link>(
     let place_hints: &mut [u32] =
         if hinter.is_some() { storage.with_arena(|arena| arena.slice(headers.sections.len(), 0u32)) } else { &mut [] };
     let (mut copied_bytes, mut merge_bytes) = (0u64, 0u64);
+    let sizes = storage.with_arena(|arena| arena.slice(headers.sections.len(), 0u16));
     let gc_names = storage.gc_names_enabled();
     let mut may_have_link_order = false;
     let mut unknown_alloc_type = false;
@@ -781,6 +782,7 @@ fn object_parse_impl<'link>(
             has_deplibs: scan.has_deplibs,
             attributes_section: scan.attributes_section,
             sections: headers.sections,
+            section_sizes: bald_input_facts::section_sizes::SectionSizes::record(headers.sections, sizes),
             shstrtab: headers.shstrtab,
             symbols: symbols.symbols,
             strtab: symbols.strtab,

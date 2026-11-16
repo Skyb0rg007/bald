@@ -1,4 +1,4 @@
-//! Cached symbol-wide facts and backend provenance share one byte per object.
+// Cached symbol-wide facts and backend provenance share one byte per object.
 #[derive(Clone, Copy, Default)]
 pub struct SymbolFeatures(u8);
 impl SymbolFeatures {

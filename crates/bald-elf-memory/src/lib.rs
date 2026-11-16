@@ -359,6 +359,19 @@ pub fn live_file_section_bytes_known(
 
 /// The copied bytes `mask` drops from `obj`, read from its headers.
 fn header_dropped_bytes(obj: &FileRef, mask: &[bool], ahead_on: bool) -> u64 {
+    // Parse recorded the sizes densely: no scattered header reads.
+    if let Some(sizes) = obj.section_sizes.for_headers(obj.sections) {
+        let mut dropped = 0;
+        for (si, &gone) in mask.iter().enumerate() {
+            if gone && obj.sec_class.get(si).is_some_and(|c| c.copied()) {
+                dropped += match sizes.get(si).copied().unwrap_or(u16::MAX) {
+                    u16::MAX => obj.sections[si].sh_size,
+                    size => u64::from(size),
+                };
+            }
+        }
+        return dropped;
+    }
     // Discarded headers are a sparse subset: fetch them ahead.
     let mut dropped = 0;
     for (si, &gone) in mask.iter().enumerate() {
