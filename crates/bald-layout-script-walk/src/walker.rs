@@ -819,7 +819,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             &self.regions,
             (vma_region, lma_region, self.loads.previous.is_some_and(|(_, load)| load.is_some())),
             (at_value, last, self.loads.last_end[region_slot(vma_region)]),
-            (inputs.relocatable, inputs.lld),
+            (inputs.relocatable, inputs.lld, script.insert().is_some()),
             (padding, declared_align),
         );
         if provisional {

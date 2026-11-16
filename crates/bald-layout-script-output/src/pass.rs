@@ -137,7 +137,7 @@ pub fn load_address(
     regions: &[bald_script_symbol_types::snapshots::Region],
     (vma_region, lma_region, previous_load): (Option<usize>, Option<usize>, bool),
     (at_value, last, last_end): (Option<u64>, Option<(u64, u64)>, Option<u64>),
-    (partial, lld): (bool, bool),
+    (partial, lld, insert): (bool, bool, bool),
     (padding, declared_align): (u64, u64),
 ) -> u64 {
     use bald_arithmetic::align_up_pow2 as align_up;
@@ -202,7 +202,7 @@ pub fn load_address(
             // Default-owned NOBITS tails following INSERT keep the inherited
             // delta. Realigning their LMA can split the tail into a LOAD that
             // erases the preceding initialized page when the kernel maps it.
-            if lld || output.is_none() && section.sh_type == bald_elf_types::SHT_NOBITS {
+            if lld || insert && output.is_none() && section.sh_type == bald_elf_types::SHT_NOBITS {
                 inherited
             } else {
                 align_up(inherited, align)
