@@ -154,6 +154,10 @@ pub fn classify_gotpcrel(rtype: u32, sec: &[u8], r_offset: u64, addend: i64, exe
                 GotUse::RelaxAlu32ToImmediate
             }
         }
+        // A 16-bit `movw` (operand-size prefix) has no 32-bit immediate form.
+        (R_X86_64_GOTPCRELX | R_X86_64_GOTPCREL, [.., 0x66, 0x8b, _] | [.., 0x66, 0x40..=0x4f, 0x8b, _]) => {
+            GotUse::Slot
+        }
         (R_X86_64_GOTPCRELX, [before @ .., 0x8b, modrm])
             if modrm & 0xc7 == 0x05 && before.last().is_none_or(|b| !(0x40..=0x4f).contains(b)) =>
         {
