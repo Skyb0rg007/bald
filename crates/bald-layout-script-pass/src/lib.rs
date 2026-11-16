@@ -395,8 +395,11 @@ pub fn assign(
         common_block = pass.replayed.bases.commons;
         merge_bases.clone_from(&pass.replayed.bases.merged);
         let segment_count = pass.segments.len();
+        // LLD makes (and later drops) a PT_PHDR and header LOAD only for
+        // demand-paged output: not under -N/-n.
         let next_dropped_header_load = 2 * u64::from(
             lld && !headerless
+                && segments.paging == bald_layout_placement::Paging::Demand
                 && declared.is_none()
                 && !pass.segments.iter().any(|s| s.offset == 0 && s.filesz >= headers_size),
         );
