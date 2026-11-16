@@ -18,7 +18,7 @@ fn gnu_strtoul_options_share_radix_sign_and_end_rules() {
         for flags in [vec!["--spare-dynamic-tags", value, "a.o"], vec![]] {
             let joined = format!("--spare-dynamic-tags={value}");
             let flags = if flags.is_empty() { vec![joined.as_str(), "a.o"] } else { flags };
-            assert_eq!(parsed("ld", &flags).unwrap().elf.linking.spare_dynamic_tags, expected);
+            assert_eq!(parsed("ld", &flags).unwrap().elf.linking.spare_dynamic_tags, Some(expected));
         }
     }
     for value in ["0220", "+0x90", " 0x90"] {
