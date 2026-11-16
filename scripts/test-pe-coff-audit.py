@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""PE/COFF regressions found after a14481251. Requires clang and LLVM tools.
+"""PE/COFF regressions found after a14481251.
+
+Requires clang, LLVM tools, and an LTO-enabled Bald build (the default).
 
 Every test fails against unmodified 5c997db7f. Run with a linker binary as
 the first argument. Tests inspect real linked images and PDBs on any host.
@@ -82,7 +84,9 @@ class Linking(unittest.TestCase):
 
     def link(self, name, objects, *flags, success=True, binary=BINARY):
         output = self.directory / (name + '.exe')
-        result = self.tool([binary, '/entry:entry', '/subsystem:console', '/safeseh:no',
+        # These fixtures require lld-link semantics regardless of the executable's name.
+        driver = ['-flavor', 'link'] if binary == BINARY else []
+        result = self.tool([binary, *driver, '/entry:entry', '/subsystem:console', '/safeseh:no',
                             '/out:' + str(output), *flags, *objects], success)
         return (Image(output), result) if success else result
 

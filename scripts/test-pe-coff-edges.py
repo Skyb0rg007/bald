@@ -114,7 +114,9 @@ class Edges(unittest.TestCase):
 
     def link(self, name, objects, *flags, binary=BINARY, success=True):
         out = self.root / (name + '.exe')
-        r = self.tool([binary, '/entry:entry', '/subsystem:console', '/safeseh:no',
+        # These fixtures require lld-link semantics regardless of the executable's name.
+        driver = ['-flavor', 'link'] if binary == BINARY else []
+        r = self.tool([binary, *driver, '/entry:entry', '/subsystem:console', '/safeseh:no',
                        '/out:' + str(out), *flags, *objects], success)
         self.link_log = r.stderr
         return Image(out) if success else r
