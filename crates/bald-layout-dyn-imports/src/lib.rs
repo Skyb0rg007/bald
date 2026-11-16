@@ -437,13 +437,9 @@ fn dso_ifunc(
         .is_some_and(|(_, symbol)| symbol.sym_type == STT_GNU_IFUNC && !symbol.protected)
 }
 
-/// A canonical PLT entry gives a function its process-wide address, which
-/// a library binding the function locally (STV_PROTECTED) would not use:
-/// an address taken that way is refused, as by lld ("cannot preempt
-/// symbol") and GNU ld; a RISC-V call alone takes an ordinary entry. On
-/// ARM and RISC-V permit canonical addresses silently. On m68k and SH-4,
-/// which lld lacks, non-PIC code calls through an absolute
-/// address too, which GNU ld accepts with a warning, and so does this.
+/// A protected function binds locally in its library. Address-taking code
+/// must not publish a different PLT address; call-only references can use an
+/// ordinary entry. LLD's explicit address-equality waiver remains available.
 fn canonical_unless_protected<'link>(
     dsos: &[bald_dynamic::SharedObject<'link>],
     resolution: &Resolution<'link>,
@@ -459,28 +455,11 @@ fn canonical_unless_protected<'link>(
     if policy.lld && policy.ignore_function_address_equality {
         return Ok(Slot::Plt { canonical: true });
     }
+    if word_only && flags.0 & RefFlags::TEXT_WORD == 0 {
+        return Ok(if flags.plt_call() { Slot::Plt { canonical: false } } else { Slot::AbsImport });
+    }
     if !takes_address(flags, policy.arch) {
         return Ok(Slot::Plt { canonical: false });
-    }
-    let backend = protected::gnu(policy.arch);
-    let function_address = if !policy.lld && policy.arch.is_aarch64() && word_only && flags.0 & RefFlags::TEXT_WORD == 0
-    {
-        protected::FunctionAddress::Accept
-    } else {
-        backend.function_address
-    };
-    if !policy.lld && function_address == protected::FunctionAddress::Accept {
-        return Ok(Slot::Plt { canonical: true });
-    }
-    if function_address == protected::FunctionAddress::Warn {
-        if let Some(diagnostics) = policy.diagnostics {
-            diagnostics.warn(format_args!(
-                "direct reference to protected function `{}' in `{}' may break pointer equality",
-                String::from_utf8_lossy(name),
-                dso.name
-            ));
-        }
-        return Ok(Slot::Plt { canonical: true });
     }
     recover_direct(
         policy,

@@ -180,16 +180,18 @@ class Z2(unittest.TestCase):
                         for mode in ('gnu', 'ld', 'lld', 'ld.lld'):
                             if arch == 'sparc64' and mode == 'lld':
                                 continue  # LLD 23 has no SPARC dynamic linker support.
+                            symbolic = ['-z', 'nocopyreloc'] if arch == 'sparc64' and mode == 'ld' and not pic else []
                             result = self.link(arch, mode, '-pie' if pic else '-no-pie',
-                                               '-z', 'notext', obj, dso, ok=False)
-                            if not pic and mode in ('gnu', 'ld') and arch == 'sparc64':
-                                continue  # GNU canonical-address policy retained here.
+                                               '-z', 'notext', *symbolic, obj, dso, ok=False)
+                            if not pic and mode == 'gnu' and arch == 'sparc64':
+                                continue  # The upstream GNU canonical-address policy differs here.
                             self.assertEqual(result.returncode, 0, result.stderr)
                             out = self.root / f'out{self.serial}'
                             records = self.read(arch, out, '-r')
-                            if mode in ('gnu', 'ld') and not pic and (arch == 's390x' or arch == 'ppc32' and function):
-                                # Both native GNU and Bald GNU use a COPY for data
-                                # or a canonical callable PLT for a function.
+                            if mode == 'gnu' and not pic and (arch == 's390x' or arch == 'ppc32' and function):
+                                # Upstream GNU permits split protected addresses;
+                                # Bald keeps a symbolic reference instead.
+
                                 self.assertIn('JMP_SLOT' if function else 'COPY', records)
                                 self.assertNotIn(record, records)
                                 self.assertEqual(self.field_word(arch, out, '.rodata'),

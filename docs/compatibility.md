@@ -245,10 +245,12 @@ too.
   library's IFUNC takes a canonical PLT entry, as in GNU ld: glibc would
   call the resolver plus a symbolic record's addend), and holds
   only its addend on the REL targets even when the import also has a PLT
-  entry for calls; m68k and SH-4 non-PIC code, which calls through absolute
-  words, takes a protected function's canonical entry with GNU ld's
-  warning), and a default-visibility IFUNC in a shared
-  library is preemptible and exported as an IFUNC. Also: every note in a
+  entry for calls), and a default-visibility IFUNC in a shared
+  library is preemptible and exported as an IFUNC. Both personalities refuse
+  an implicit canonical PLT address for a protected function, including on GNU
+  backends that warn or silently permit the mismatch. Safe pointers stay
+  symbolic, and calls keep an ordinary entry. LLD mode retains its explicit
+  `--ignore-function-address-equality` waiver. Also: every note in a
   `.note.gnu.property` section counts; `-F` is `--filter` for ELF; `-z defs`
   allows weak and (in either order) `--unresolved-symbols=ignore-all`
   undefined references; a
