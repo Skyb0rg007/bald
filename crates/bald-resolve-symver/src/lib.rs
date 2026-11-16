@@ -760,7 +760,6 @@ impl Aliases {
             && b.rank == RANK_STRONG
             && !same
             && !allow_multiple
-            && !(lld_duplicates && first.file == second.file)
         {
             bald_args_diagnostics::report_duplicate(
                 duplicate_warnings,
