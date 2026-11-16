@@ -10,6 +10,8 @@ pub struct InputManifest<'link> {
     /// The warnings the cached link gave that a relink repeats, in order.
     pub warnings: Vec<&'link str>,
     pub rename: Option<crate::CacheRenamePlan>,
+    /// The cached link ran an LTO plugin: any changed input means a full link.
+    pub null_only: bool,
 }
 /// One decoded input-note record. All strings borrow the process-lifetime
 /// cache mapping or the process-lifetime parsed argument storage.

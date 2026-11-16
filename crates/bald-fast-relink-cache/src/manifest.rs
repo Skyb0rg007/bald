@@ -40,9 +40,14 @@ pub(crate) fn decode<'arg: 'link, 'link>(
 
     let mut misses = Vec::with_capacity(counts.misses);
     let mut warnings = Vec::new();
+    let mut null_only = false;
     for _ in 0..counts.misses {
         let path = cursor.next_path()?.path;
         if bald_input_cache_notes::environment::is_probe(path) {
+            continue;
+        }
+        if bald_input_cache_notes::null_only::is_reserved(path) {
+            null_only |= bald_input_cache_notes::null_only::is_marker(path);
             continue;
         }
         match bald_input_cache_notes::replayed_warning(path) {
@@ -67,7 +72,7 @@ pub(crate) fn decode<'arg: 'link, 'link>(
     for file in &mut files {
         file.disk_path = disk_path(root, file.path);
     }
-    Some(InputManifest { files, misses, warnings, rename })
+    Some(InputManifest { files, misses, warnings, rename, null_only })
 }
 
 fn decode_rename<'arg: 'link, 'link>(

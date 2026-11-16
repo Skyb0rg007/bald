@@ -126,6 +126,12 @@ fn prefilter(
         }
     }
     if !changed.is_empty() {
+        // A link that ran LTO is reused only when nothing changed.
+        for _ in 0..notes.counts.misses {
+            if bald_input_cache_notes::null_only::is_marker(notes.cursor.next_path()?.path) {
+                return None;
+            }
+        }
         let blueprint = bald_relink_lazy_layout::codec::load(compact, proof.generation, proof.args_hash)?;
         if changed.iter().any(|name| !blueprint.records.contains_key(*name)) {
             return None;

@@ -2473,6 +2473,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-lto-relink"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-args-elf",
+ "bald-input-cache-notes",
+ "bald-input-cache-state",
+ "bald-input-file-name",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-input-name",
+ "bald-input-note",
+ "bald-input-probe",
+ "bald-llvm-locate",
+]
+
+[[package]]
 name = "bald-elf-m68k"
 version = "1.0.0"
 dependencies = [
@@ -2663,6 +2680,7 @@ dependencies = [
  "bald-elf-expression-demand",
  "bald-elf-extraction-dependencies",
  "bald-elf-gc-backrefs",
+ "bald-elf-lto-relink",
  "bald-elf-needed",
  "bald-elf-provide-facts",
  "bald-elf-reports",

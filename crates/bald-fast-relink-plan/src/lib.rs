@@ -23,6 +23,7 @@ pub enum FastRelinkMiss {
     CacheUnavailable,
     CommandChanged,
     NullVetoed,
+    NullOnly,
     ManifestMissing,
     OutputChanged,
     ManifestRejected,
@@ -66,6 +67,7 @@ impl FastRelinkMiss {
             | Self::MapNeedsRebuild => Kind::Capability,
             Self::CommandChanged
             | Self::NullVetoed
+            | Self::NullOnly
             | Self::OutputChanged
             | Self::ManifestRejected
             | Self::InputProofFailed
@@ -101,6 +103,7 @@ impl std::fmt::Display for FastRelinkMiss {
             Self::CacheUnavailable => "no compatible cache is available",
             Self::CommandChanged => "the command line changed",
             Self::NullVetoed => "the previous link wrote side outputs or ran LTO, so it cannot be reused",
+            Self::NullOnly => "the previous link ran LTO, so only an unchanged relink can reuse it",
             Self::ManifestMissing => "the cache has no input manifest",
             Self::OutputChanged => "the existing output changed outside the linker",
             Self::ManifestRejected => "the cached input manifest is invalid or incompatible",

@@ -1,0 +1,121 @@
+//! A link that ran LLVM's gold plugin may be reused when nothing changed,
+//! but never patched: a native edit can change what LTO kept or inlined.
+#![cfg(target_os = "linux")]
+use bald_test_support_base::{
+    bald_executable,
+    elf_core::{TestDir, output_ok},
+};
+use std::process::Command;
+
+fn compile(t: &TestDir, name: &str, source: &str, options: &[&str]) {
+    std::fs::write(t.path(&format!("{name}.c")), source).unwrap();
+    output_ok(
+        Command::new("clang")
+            .current_dir(t.dir.path())
+            .args(["-O2", "-c", &format!("{name}.c"), "-o"])
+            .arg(format!("{name}.o"))
+            .args(options),
+        "compile fixture",
+    );
+}
+
+fn stats(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Relinks of the same program take the null path only while nothing changed.
+fn relinked(text: &str) -> bool {
+    text.contains("null-link")
+}
+
+#[test]
+fn an_unchanged_lto_relink_reuses_the_output_and_any_edit_links_in_full() {
+    let t = TestDir::new();
+    let ld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    compile(&t, "a", "int a(int x){return x+1;}\n", &["-flto=thin"]);
+    compile(&t, "main", "int a(int),n(int);int main(int c,char**v){return a(c)+n(c);}\n", &["-flto=thin"]);
+    compile(&t, "n", "int n(int x){return x+10;}\n", &[]);
+    let link = |extra: &[&str]| {
+        let output = output_ok(
+            Command::new("clang")
+                .current_dir(t.dir.path())
+                .env_remove("BALD_CACHE")
+                .arg(format!("--ld-path={}", ld.display()))
+                .args([
+                    "-flto=thin",
+                    "-Wl,--incremental",
+                    "-Wl,--stats",
+                    "-Wl,--no-fork",
+                    "main.o",
+                    "a.o",
+                    "n.o",
+                    "-o",
+                    "out",
+                ])
+                .args(extra),
+            "link fixture",
+        );
+        let status = Command::new(t.path("out")).status().unwrap().code().unwrap();
+        (stats(&output), status)
+    };
+    let (first, status) = link(&[]);
+    assert!(!relinked(&first), "{first}");
+    assert_eq!(status, 13);
+    let (again, status) = link(&[]);
+    assert!(relinked(&again), "an unchanged LTO relink reuses the output: {again}");
+    assert_eq!(status, 13);
+
+    compile(&t, "n", "int n(int x){return x+20;}\n", &[]);
+    let (native, status) = link(&[]);
+    assert!(!relinked(&native) && !native.contains("patch-link"), "a native edit links in full: {native}");
+    assert!(native.contains("only an unchanged relink"), "{native}");
+    assert_eq!(status, 23);
+    assert!(relinked(&link(&[]).0));
+
+    compile(&t, "a", "int a(int x){return x+2;}\n", &["-flto=thin"]);
+    let (bitcode, status) = link(&[]);
+    assert!(!relinked(&bitcode) && !bitcode.contains("patch-link"), "{bitcode}");
+    assert_eq!(status, 24);
+    assert!(relinked(&link(&[]).0));
+
+    // An option this proof does not know keeps every relink in full.
+    let unknown = ["-Wl,-mllvm,-inline-threshold=100"];
+    link(&unknown);
+    let (vetoed, status) = link(&unknown);
+    assert!(!relinked(&vetoed), "{vetoed}");
+    assert_eq!(status, 24);
+}
+
+#[test]
+fn a_replaced_plugin_links_in_full() {
+    let t = TestDir::new();
+    let found = output_ok(Command::new("clang").arg("-print-file-name=LLVMgold.so"), "find LLVMgold");
+    let found = String::from_utf8(found.stdout).unwrap();
+    let plugin = t.path("LLVMgold.so");
+    std::fs::copy(found.trim(), &plugin).unwrap();
+    compile(&t, "a", "int entry(void){return 0;}\n", &["-flto"]);
+    let ld = t.path("ld.bfd");
+    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    let link =
+        || {
+            stats(&output_ok(
+                Command::new(&ld)
+                    .current_dir(t.dir.path())
+                    .env_remove("BALD_CACHE")
+                    .arg("-plugin")
+                    .arg(&plugin)
+                    .args(["--incremental", "--stats", "--no-fork", "-e", "entry", "a.o", "-o", "out"]),
+                "link fixture",
+            ))
+        };
+    link();
+    assert!(relinked(&link()), "an unchanged GNU-mode LTO relink reuses the output");
+    let file = std::fs::File::options().write(true).open(&plugin).unwrap();
+    file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+    // A file changed this recently could change again unseen, whatever its times say.
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!relinked(&link()), "a replaced plugin links in full");
+    let last = link();
+    assert!(relinked(&last), "{last}");
+}

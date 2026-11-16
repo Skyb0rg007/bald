@@ -101,6 +101,9 @@ pub fn churned(cache: CacheRead<'_>, previous: Option<Record>, inputs: &[Input<'
         if bald_input_cache_notes::environment::is_probe(path) {
             continue;
         }
+        if bald_input_cache_notes::null_only::is_marker(path) {
+            return Err("the previous link ran LTO, so only an unchanged relink can reuse it".into());
+        }
         match bald_input_cache_notes::replayed_warning(path) {
             Some(warning) => warnings.push(warning),
             None => misses.push(Cow::Borrowed(path)),
@@ -192,7 +195,7 @@ pub fn churned(cache: CacheRead<'_>, previous: Option<Record>, inputs: &[Input<'
             file.renamed = true;
         }
     }
-    let manifest = InputManifest { files, misses, warnings, rename: Some(rename) };
+    let manifest = InputManifest { files, misses, warnings, rename: Some(rename), null_only: false };
     let (plan, mut files) =
         bald_fast_relink_cache::foreign_relink_manifest(cache, manifest).map_err(|miss| format!("{miss:?}"))?;
     for path in &added {

@@ -27,6 +27,7 @@ rustc-hash.workspace = true
 bald-script-early = { path = "../bald-script-early" }
 bald-script-name = { path = "../bald-script-name" }
 bald-link-lto-plugin = { path = "../bald-link-lto-plugin" }
+bald-elf-lto-relink = { path = "../bald-elf-lto-relink" }
 bald-error = { path = "../bald-error" }
 bald-resolve-extract-demand = { path = "../bald-resolve-extract-demand" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }

@@ -10,7 +10,6 @@ use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind};
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_reports::ExtractionReports;
 use bald_elf_types::Arch;
-use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
 use bald_input_materialize as input_materialize;
 use bald_input_types as input_types;
@@ -387,9 +386,9 @@ pub fn prepare_link_expanded<'link>(
             (lto_objects.start, lto_objects.count),
         );
     }
-    if lto.is_some() {
-        // External plugin output cannot be reproduced by a stat sweep.
-        input_cache::veto_null(input_context.cache_recorder());
+    if let Some(plugins) = &lto {
+        // Plugin output is reused only when nothing it depends on changed.
+        bald_elf_lto_relink::record(input_context, args, plugins.0.iter().map(|host| host.path()));
     }
     timer.phase("lto");
     let trace_inputs = input_context.trace_inputs();

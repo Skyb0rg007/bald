@@ -55,7 +55,12 @@ impl Ledger {
         let Some(notes) = crate::DecodedCacheNotes::decode(data, at) else {
             return;
         };
-        let paths = notes.into_notes().map(|note| PathBuf::from(note.path));
+        // A full link lists its inputs, not the toolchain it checked.
+        let tools = crate::null_only::tools(data, at);
+        let paths = notes
+            .into_notes()
+            .filter(|note| !tools.contains(note.path.as_bytes()))
+            .map(|note| PathBuf::from(note.path));
         if state.positions.is_empty() {
             // A null link or patch already has a completely ordered ledger.
             // Put it before discovery probes; avoid per-path locks, position

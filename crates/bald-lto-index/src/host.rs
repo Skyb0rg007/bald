@@ -11,10 +11,14 @@ enum Kind<'a> {
     #[cfg(unix)]
     Isolated(Box<Remote>),
 }
-pub struct Host<'a>(Kind<'a>);
+/// A loaded plugin and the path it was loaded from.
+pub struct Host<'a>(Kind<'a>, String);
 impl<'a> Host<'a> {
-    pub fn local(plugin: LtoPlugin<'a>) -> Self {
-        Self(Kind::Local(Box::new(plugin)))
+    pub fn local(path: &str, plugin: LtoPlugin<'a>) -> Self {
+        Self(Kind::Local(Box::new(plugin)), path.to_owned())
+    }
+    pub fn path(&self) -> &str {
+        &self.1
     }
     pub fn isolated(
         path: &str,
@@ -26,7 +30,8 @@ impl<'a> Host<'a> {
     ) -> Result<Self> {
         #[cfg(unix)]
         {
-            Ok(Self(Kind::Isolated(Box::new(Remote::load(path, options, output, kind, wrap, session)?))))
+            let remote = Remote::load(path, options, output, kind, wrap, session)?;
+            Ok(Self(Kind::Isolated(Box::new(remote)), path.to_owned()))
         }
         #[cfg(not(unix))]
         {

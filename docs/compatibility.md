@@ -1478,6 +1478,22 @@ too.
   linkers do (0777 less the umask for executables).
 - **`--incremental`** leaves room in the output so more edits can be patched,
   at the cost of a larger file.
+- **LTO.** A link that ran LLVM's gold plugin is reused only when nothing
+  changed, and is never patched: any changed input, native objects included,
+  means a full link (with `--thinlto-cache-dir`, only changed modules
+  recompile). Besides the inputs and command line, the proof covers the
+  plugin, the libLLVM it loads (by size and times, found through its
+  `RUNPATH`, `LD_LIBRARY_PATH` and the system library directories), a
+  `--lto-sample-profile` by content and, when bald found the plugin itself,
+  `PATH`, its directories' listings, the `clang` and `cc` on it and each
+  installed LLVM's plugin. A plugin newly placed earlier in that compiler's own
+  search, with the compiler unchanged, goes unnoticed. These toolchain files
+  are not listed in `--dependency-file`, and warnings the plugin printed
+  during the full link are not repeated. GCC's plugin, more than one plugin,
+  `--save-temps`, `--time-trace`, `--chroot` and plugin options other than
+  those that only steer code generation (`mcpu=`, `O<n>`, `thinlto`,
+  `jobs=`, the cache options, `lto-partitions=`, `-function-sections`,
+  `-data-sections` and a few others) keep every such link in full.
 - Options that report what reading the inputs finds (`--reproduce`,
   `--why-extract`, `--print-archive-stats`, `--print-symbol-counts`,
   `--print-symbol-order`, `-y`, `--trace`, `--why-live`, `--cref`,

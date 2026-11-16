@@ -228,7 +228,7 @@ pub fn load_plugin<'link>(
             wrap,
             Some(session),
         )
-        .map(Host::local)
+        .map(|plugin| Host::local(&plugin_path, plugin))
     };
     let mut plugin = match loaded {
         Ok(plugin) => plugin,

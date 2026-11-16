@@ -272,6 +272,10 @@ fn prove_inputs<P: Send>(
     build: &inspect::Build<'_, P>,
 ) -> Result<(CacheUpdatePlan, Vec<P>), FastRelinkMiss> {
     let output = cache.output_path().ok_or(FastRelinkMiss::CacheDisabled)?;
+    // A changed input of a link that ran LTO is never patched: a native edit
+    // can change what the plugin kept, inlined or internalized.
+    let refuse: &inspect::Build<'_, P> = &|_, _, _, _| Err(FastRelinkMiss::NullOnly);
+    let build = if manifest.null_only { refuse } else { build };
     if reads.requires_patch_entry
         && bald_elf_archive_patch::resize::rejects_before_output(
             loaded,
