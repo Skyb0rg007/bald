@@ -241,7 +241,10 @@ pub fn positions(
                 .find(|(anchor, _)| *anchor == name)
                 .map_or(0, |(_, flags)| flags)
         };
-        let unplaced = Statement { flags: named, sh_type: None, inputs: false };
+        // An assignment or FILL makes ld create a named section before it
+        // places orphans, with no flags yet: no orphan follows it.
+        let created = body.iter().any(|c| matches!(c, SecCommand::Assign(_) | SecCommand::Fill(_)));
+        let unplaced = Statement { flags: if created { 0 } else { named }, sh_type: None, inputs: false };
         let Some(oi) = command_sections.get(command).copied().flatten() else {
             if let Some(made) = outsecs.iter().find(|o| o.name.as_ref() == name && o.backend_metadata.produced()) {
                 return Some(Statement { flags: flags_of(made), sh_type: Some(made.sh_type), inputs: true });
@@ -321,7 +324,7 @@ pub fn positions(
                 list.iter().copied().rev().find(|entry| {
                     let Entry::Command(index) = *entry else { return false; };
                     matches!(&commands[index], Command::Output(os) if matches!(os.name.as_bytes(), b".rodata" | b".sdata" | b".text" | b".interp"))
-                        && statement_of(*entry).is_some_and(|s| !s.inputs && s.sh_type.is_none())
+                        && statement_of(*entry).is_some_and(|s| !s.inputs && s.sh_type.is_none() && s.flags != 0)
                 })
             }).flatten();
             let found = empty_hold.or_else(|| find_by_flags(&list, &statement_of, flags, o.sh_type, true))
