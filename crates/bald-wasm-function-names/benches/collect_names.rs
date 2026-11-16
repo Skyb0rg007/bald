@@ -26,9 +26,9 @@ fn main() {
     let mut functions = Vec::new();
     let mut expected = Vec::new();
     for (oi, object) in objects.iter_mut().enumerate() {
-        for ci in 0..per {
+        for (ci, id) in ids[oi].iter_mut().enumerate() {
             let index = (oi * per + ci) as u32;
-            ids[oi][ci] = Some(index);
+            *id = Some(index);
             functions.push((oi, ci));
             object.symbols.push(Symbol {
                 kind: 0,

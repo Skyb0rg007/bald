@@ -22,7 +22,7 @@ fn a_nobits_orphan_load_address_is_aligned() {
         .unwrap();
     let exe = t.link_ok(&["--personality=gnu", "-static", "-T", script.to_str().unwrap()]);
     let headers = readelf_stdout(&["-lW"], &exe);
-    let load = headers.lines().filter(|line| line.contains("LOAD")).last().unwrap();
+    let load = headers.lines().rfind(|line| line.contains("LOAD")).unwrap();
     let paddr = u64::from_str_radix(load.split_whitespace().nth(3).unwrap().trim_start_matches("0x"), 16).unwrap();
     assert_eq!(paddr % 32, 0, "{headers}");
 }

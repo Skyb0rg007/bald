@@ -60,8 +60,9 @@ pub fn dynamic_globals(
         // GNU definitions may nominate markers without retaining storage;
         // actual references use the old root list directly. LLD does neither.
         let count = dso.defs.len() + if lld { references } else { 0 };
-        for offset in position..position + count {
-            let Some(id) = result.cache[offset] else {
+        for (index, &cached) in result.cache[position..position + count].iter().enumerate() {
+            let offset = position + index;
+            let Some(id) = cached else {
                 continue;
             };
             let global = &resolution.globals[id.index()];

@@ -10,10 +10,7 @@ mod retained;
 /// Whether this selected contribution can participate in ICF candidate analysis.
 pub fn eligible(object: &CoffObject<'_>, si: usize, role: &Option<Comdat<'_>>) -> bool {
     let chars = object.sections[si].characteristics;
-    if role.is_none() || object.is_droppable_section(si) || chars & IMAGE_SCN_MEM_WRITE != 0 {
-        return false;
-    }
-    true
+    !(role.is_none() || object.is_droppable_section(si) || chars & IMAGE_SCN_MEM_WRITE != 0)
 }
 
 /// Code, unwind metadata and vtables fold regardless of address significance in ICF All.

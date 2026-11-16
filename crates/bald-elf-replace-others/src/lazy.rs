@@ -29,10 +29,7 @@ impl Others<'_, '_, '_> {
             }
         }
         // A changed container has not acquired its new membership record yet.
-        if self.changes.files.iter().any(|file| file.data.starts_with(bald_ar::THIN_MAGIC)) {
-            return Ok(true);
-        }
-        Ok(false)
+        Ok(self.changes.files.iter().any(|file| file.data.starts_with(bald_ar::THIN_MAGIC)))
     }
 }
 

@@ -422,17 +422,18 @@ fn in_region(ptr: *mut u8) -> bool {
     let base = BASE.load(Ordering::Relaxed);
     let end = END.load(Ordering::Relaxed);
     let offset = (ptr as usize).wrapping_sub(base);
-    if offset >= end.wrapping_sub(base) {
-        return false;
-    }
+    let inside = offset < end.wrapping_sub(base);
     #[cfg(windows)]
     {
-        let index = offset / CHUNK;
-        OWNED_CHUNKS[index / usize::BITS as usize].load(Ordering::Acquire) & (1 << (index % usize::BITS as usize)) != 0
+        inside && {
+            let index = offset / CHUNK;
+            OWNED_CHUNKS[index / usize::BITS as usize].load(Ordering::Acquire) & (1 << (index % usize::BITS as usize))
+                != 0
+        }
     }
     #[cfg(not(windows))]
     {
-        true
+        inside
     }
 }
 

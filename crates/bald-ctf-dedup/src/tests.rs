@@ -199,8 +199,8 @@ fn deep_duplicate_chains_are_stack_safe_and_have_linear_edge_work() {
     }
     let (result, visits) = partition_with_hasher(&Graph { types }, Limits::default(), RandomState::new()).unwrap();
     assert_eq!(result.classes.len(), depth as usize + 1);
-    for i in 1..=depth as usize {
-        assert_eq!(result.classes[i], [i, i + depth as usize]);
+    for (i, class) in result.classes.iter().enumerate().skip(1) {
+        assert_eq!(class, &[i, i + depth as usize]);
     }
     assert!(visits < depth as usize * 8, "unexpected edge work: {visits}");
 }
