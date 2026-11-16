@@ -68,6 +68,19 @@ impl Record {
         }
     }
 
+    /// Whether this link is one not to try that is not the last of them:
+    /// such a link is made as one no patch is asked of. What a link keeps
+    /// for the patch after it costs a build with few cores a sixth of the
+    /// link (DuckDB's, on eight: 300 ms for 255), in each of up to 64 links
+    /// that no patch follows. The last of them keeps it, for the link that
+    /// is tried next. The link is counted where it would have been tried
+    /// ([`rested`]): one patched in place was never one to count.
+    pub fn rests(&self) -> Option<u32> {
+        let left = self.skip.checked_sub(1).filter(|&left| left != 0)?;
+        RESTING.store(true, std::sync::atomic::Ordering::Relaxed);
+        Some(left)
+    }
+
     /// Whether this link is one not to try: the refusals met, and the
     /// links left after it.
     pub fn skips(&mut self) -> Option<(u32, u32)> {
@@ -173,6 +186,23 @@ fn link() -> std::sync::MutexGuard<'static, Option<(Instant, Duration, bool)>> {
     lock(&LINK)
 }
 
+/// Whether this process's link is one [`Record::rests`] said rests.
+static RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Count this link, which no patch in place served, as one not tried, if
+/// it rests.
+pub fn rested(cache: Option<&Path>) {
+    if RESTING.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        Record::of(cache).skips();
+    }
+}
+
+#[cfg(test)]
+fn rested_at(cache: &Path) {
+    RESTING.store(false, std::sync::atomic::Ordering::Relaxed);
+    Record::at(Some(cache)).skips();
+}
+
 /// A link that may be patched begins: it is measured from here.
 pub fn begin() -> Instant {
     link().get_or_insert_with(|| (Instant::now(), Duration::ZERO, false)).0
@@ -190,6 +220,21 @@ pub fn linked(cache: Option<&Path>) {
 #[cfg(test)]
 mod tests {
     use super::{COSTLY, Record};
+
+    #[test]
+    fn all_but_the_last_link_not_tried_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("out.bald-cache");
+        let of = || Record::at(Some(&cache));
+        assert!(of().rests().is_none());
+        (0..3).for_each(|_| of().refused(COSTLY));
+        // Four are skipped: three rest, and the last keeps what a patch needs.
+        let link = || of().rests().inspect(|_| super::rested_at(&cache));
+        assert_eq!((0..5).map(|_| link()).collect::<Vec<_>>(), [Some(3), Some(2), Some(1), None, None]);
+        // One that rests and is patched in place is not counted.
+        assert_eq!(of().skips(), Some((3, 0)));
+        assert!(of().rests().is_none() && of().skips().is_none());
+    }
 
     #[test]
     fn refusals_in_a_row_space_the_attempts_out() {

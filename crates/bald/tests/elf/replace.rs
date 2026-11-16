@@ -3199,6 +3199,51 @@ fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
     }
 }
 
+/// A build whose patches were refused links some times without a try. All
+/// of those links but the last are made as links no patch is asked of,
+/// which keep nothing for one; the last keeps it, and the next is patched.
+#[test]
+fn links_no_patch_is_tried_for_keep_nothing_for_one_but_the_last() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj("main.c", MAIN, FLAGS);
+    // Each edit adds a function: none is patched where the last was.
+    let lib = |add: i32| {
+        let more: String = (0..add).map(|k| format!("int more{k}(int x) {{ return x * {k}; }}\n")).collect();
+        let sum: String = (0..add).map(|k| format!(" + more{k}(x)")).collect();
+        format!("{more}int value(int x) {{ return x{sum}; }} const char *greet(void) {{ return \"hi\"; }}")
+    };
+    t.obj("lib.c", &lib(2), FLAGS);
+    let inputs = [main, t.path("lib.o")];
+    // As a build's links are: the attempts spaced by how the last went.
+    let relink = |t: &TestDir, cold: bool| {
+        let image = t.path(if cold { "fresh" } else { "out" });
+        let mut command = driver(t, "cc");
+        command.args(LINK).arg("-o").arg(&image).args(&inputs).env_remove("BALD_REPLACE_SPACING");
+        let out = command.env("BALD_CACHE", if cold { "0".into() } else { t.path("cache") }).output().unwrap();
+        assert_success(&out);
+        (image, String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    assert_eq!(route(&relink(&t, false).1), "full");
+    // Five refusals, and three links not to try.
+    let record: Vec<u8> = [5u32, 3, 1, 0, 0].iter().flat_map(|word| word.to_le_bytes()).collect();
+    std::fs::write(t.path("cache.elf-refused"), record).unwrap();
+    let says = ["resting: 2 more links", "resting: 1 more links", "were refused: 0 more links", ""];
+    for (add, said) in (3..).zip(says) {
+        t.obj("lib.c", &lib(add), FLAGS);
+        let (image, log) = relink(&t, false);
+        assert!(log.contains(said), "{add}: {log}");
+        // Each is a link in full, and the one after the last is patched.
+        assert_eq!(route(&log), if add == 6 { "replace" } else { "full" }, "{add}: {log}");
+        assert_eq!(log.contains("incremental re-place"), add >= 5, "{add}: {log}");
+        let (fresh, _) = relink(&t, true);
+        assert_eq!(stdout(&image, &[]), stdout(&fresh, &[]), "{add}: {log}");
+        assert_loads_like(&image, &fresh);
+    }
+}
+
 /// The copy kept of a large output rustc drives is made in the file the
 /// output before it was, once cargo's name for that file has gone: it is
 /// the output's bytes in a file of its own, and the next link patches it.

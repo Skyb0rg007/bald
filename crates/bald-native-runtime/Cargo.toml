@@ -31,6 +31,7 @@ bald-memory-advice = { path = "../bald-memory-advice" }
 bald-elf-estimate = { path = "../bald-elf-estimate" }
 bald-input-arena-seed = { path = "../bald-input-arena-seed" }
 bald-env = { path = "../bald-env" }
+bald-elf-replace-spaced = { path = "../bald-elf-replace-spaced" }
 bald-error = { path = "../bald-error" }
 bald-fast-relink-probe = { path = "../bald-fast-relink-probe" }
 bald-process-lifetime = { path = "../bald-process-lifetime" }

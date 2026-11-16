@@ -187,6 +187,15 @@ fn run(
         bald_env::CacheMode::Default => bald_env::default_cache_path(&parsed.common.output),
         bald_env::CacheMode::Path(path) => Some(path.clone()),
     };
+    // A build whose patches were refused links some times without a try:
+    // all of those but the last as links no patch is asked of.
+    let spaced = || bald_elf_replace_spaced::Record::of(cache_file.as_deref()).rests();
+    if let Some(left) = (parsed.elf.linking.incremental && !parsed.common.relocatable).then(spaced).flatten() {
+        parsed.elf.linking.incremental = false;
+        if parsed.common.stats {
+            eprintln!("bald: incremental link resting: {left} more links before one a patch may follow");
+        }
+    }
     if let Some(waited) = cache_file.as_deref().and_then(bald_teardown_marker::wait)
         && parsed.common.stats
     {

@@ -10366,6 +10366,7 @@ dependencies = [
  "bald-chroot",
  "bald-driver-reports",
  "bald-elf-estimate",
+ "bald-elf-replace-spaced",
  "bald-elf-types",
  "bald-env",
  "bald-error",

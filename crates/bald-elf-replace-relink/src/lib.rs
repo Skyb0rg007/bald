@@ -72,6 +72,9 @@ pub fn prepare(
 ) -> Result<Attempt, Option<String>> {
     let elf = args.elf;
     if !elf.linking.incremental {
+        if matches!(verdict, FastVerdict::Full(_)) {
+            bald_elf_replace_spaced::rested(context.cache_read().cache_path());
+        }
         return Err(None);
     }
     // Read before this link's record replaces it.
