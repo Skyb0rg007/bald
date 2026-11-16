@@ -164,6 +164,26 @@ pub fn evaluate_memory_regions(
         .collect())
 }
 impl LayoutEnv<'_> {
+    /// GNU ld runs an assignment that reads its own name only in its final
+    /// phase, so a value an earlier pass gave it is no definition: only an
+    /// input's, or another statement's, defines the name it reads.
+    fn undefined_self_read(&self, name: &[u8]) -> bool {
+        !self.sc.lld
+            && self.assignment == Some(name)
+            && !self.syms.contains_key(name)
+            && self.objsyms.get(name).and_then(|symbol| symbol.value(self.outsecs)).is_none()
+            && self.self_only(name)
+    }
+    fn self_only(&self, name: &[u8]) -> bool {
+        use bald_script_sections::{Command, SecCommand};
+        let reads = |a: &bald_script_expr::Assign| a.name.as_bytes() != name || a.expr.reads_value(name);
+        !self.sc.cli_defined.contains(false, name)
+            && self.sc.commands().iter().all(|command| match command {
+                Command::Assign(a) => reads(a),
+                Command::Output(o) => o.body.iter().all(|c| !matches!(c, SecCommand::Assign(a) if !reads(a))),
+                Command::Discard(_) | Command::Assert(..) => true,
+            })
+    }
     pub fn capture_type_choice(
         &self,
         choices: &std::cell::RefCell<Option<Box<bald_script_type_choices::Choices>>>,
@@ -264,7 +284,7 @@ impl BaseEnv for LayoutEnv<'_> {
     }
     fn defers(&self, name: &[u8]) -> bool {
         // Forward reads defer during convergence; names still missing after settling fail.
-        self.asserts.is_some() && self.sc.symbols().iter().any(|(n, _, _)| *n == name)
+        self.asserts.is_some() && self.sc.symbols().iter().any(|(n, _, _)| *n == name) && !self.undefined_self_read(name)
     }
     fn note_assert(&self, msg: &[u8]) -> bool {
         match self.asserts {
@@ -288,6 +308,9 @@ impl BaseEnv for LayoutEnv<'_> {
         // A script assignment outranks an object's definition, as in ld.
         if let Some((v, _)) = self.body.get(name) {
             return Some(*v);
+        }
+        if self.undefined_self_read(name) {
+            return None;
         }
         bald_script_symbol_types::offsets::Lookup {
             current: self.syms,
