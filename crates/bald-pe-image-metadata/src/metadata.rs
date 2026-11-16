@@ -17,8 +17,8 @@ use bald_pe_image_layout::symbols::{ImportAddresses, Symbols};
 /// Write the export table. A target resolves as an undefined reference to
 /// it would: to a definition, the image base (RVA 0), or an import's thunk
 /// or `__imp_` slot, as lld-link exports them. An absolute target exports
-/// its value less `image_base`, truncated to 32 bits, as lld-link and GNU
-/// ld write it.
+/// its value less `image_base`, which must fit an unsigned RVA on PE32+.
+/// PE32 keeps native address wrapping; forced unresolved exports are inspection output.
 /// The other target of a duplicate export lld-link ignored must resolve too.
 pub fn write_exports(
     file: &mut [u8],
@@ -56,7 +56,15 @@ pub fn write_exports(
         };
         match resolve_name(request.target.as_slice(), &context, || None) {
             Ok(target) if target.absolute => {
-                let rva = target.rva.wrapping_sub(image_base) & u64::from(u32::MAX);
+                let rva = if prepared.i386 || target.unresolved {
+                    target.rva.wrapping_sub(image_base) & u64::from(u32::MAX)
+                } else {
+                    target.rva.checked_sub(image_base).and_then(|rva| u32::try_from(rva).ok()).map(u64::from)
+                        .with_context(|| format!(
+                            "{which}: absolute address {:#x} cannot be represented as a 32-bit RVA relative to image base {image_base:#x}",
+                            target.rva,
+                        ))?
+                };
                 rvas.insert(request.target.clone(), rva);
             }
             Ok(target) => {

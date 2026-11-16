@@ -152,7 +152,7 @@ pub fn resolve_name(
         }
         if let Some(&value) = context.absolutes.get(name) {
             return Ok(RelocTarget {
-                unresolved: value == u64::MAX && context.unresolved.contains(name),
+                unresolved: matches!(value, 0 | u64::MAX) && context.unresolved.contains(name),
                 absolute: true,
                 rva: value,
                 out: None,

@@ -2296,9 +2296,11 @@ ones, from COFF objects, import libraries and static archives.
   supplies exports its jump thunk (`/EXPORT:myexit=ExitProcess`) or, named
   `__imp_X`, its address slot, and `__ImageBase` exports RVA 0, as lld-link
   and GNU ld export them; an i386 C name finds its stdcall import
-  (`_ExitProcess@4`) as lld-link's does. An absolute target exports its value
-  less the image base, truncated to 32 bits, as lld-link and GNU ld write
-  it. The
+  (`_ExitProcess@4`) as lld-link's does. A PE32+ absolute target exports its
+  value less the image base only when that unsigned 32-bit RVA preserves
+  the address; unrepresentable targets are errors instead of GNU/LLD's
+  truncation. PE32 retains native address wrapping, and explicitly forced
+  missing exports retain their inspection-output policy. The
   import library is laid out
   like `llvm-lib`'s: both linker members, a `//` long-name table for DLL
   names past 15 bytes, and no bare-name index entry for `DATA` imports. A

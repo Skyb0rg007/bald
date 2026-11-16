@@ -58,9 +58,7 @@ pub fn report<'a>(
         }
         warnings.push(message);
         // Keep missing names separate: every u64, including MAX, is a valid absolute.
-        if gnu {
-            symbols.unresolved.insert(name);
-        }
+        symbols.unresolved.insert(name);
         // GNU BFD binds a missing relocation to the source output section.
         symbols.absolutes.insert(name, if gnu { u64::MAX } else { 0 });
     }
@@ -88,6 +86,7 @@ pub fn report<'a>(
                 "undefined symbol `{}` referenced by <root>",
                 bald_pe_names::diagnostic_symbol(name, prepared.i386, gnu && prepared.demangle)
             ));
+            symbols.unresolved.insert(name);
             symbols.absolutes.insert(name, 0);
         }
     }

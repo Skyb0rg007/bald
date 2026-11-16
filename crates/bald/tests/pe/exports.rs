@@ -667,7 +667,7 @@ fn export_points_at(image: &Path, name: &str) -> String {
 /// An export may name an import, as lld-link exports it: the jump thunk
 /// for its bare name, the address slot for its `__imp_` name. One naming
 /// `__ImageBase` exports RVA 0. An absolute target has no RVA and is an
-/// error (lld-link writes its value less the image base). GNU-style links
+/// error when unrepresentable (lld-link truncates its value less the image base). GNU-style links
 /// export a short import library's thunk too, as GNU ld does.
 #[test]
 fn exports_of_imports_and_the_image_base_match_lld() {
@@ -742,25 +742,16 @@ fn exports_of_imports_and_the_image_base_match_lld() {
         .args(["-triple", "x86_64-pc-windows-msvc", "-filetype=obj", "-o"])
         .arg(&absolute_object)
         .arg(&absolute));
-    // An absolute target exports its value less the image base, truncated
-    // to 32 bits, as lld-link (and GNU ld) write it.
-    let mut exported = Vec::new();
-    for (linker, mut command) in [("bald", bald_as_lld_link(t.dir.path())), ("lld", reference_lld(Flavor::LldLink))] {
-        let dll = t.path(&format!("absolute_{linker}.dll"));
-        run(command
-            .args(["/dll", "/noentry", "/nodefaultlib", "/export:absval"])
-            .arg(format!("/out:{}", dll.display()))
-            .args([&object, &absolute_object]));
-        let table = readobj(&["--coff-exports"], &dll);
-        let rva = table
-            .split("Name: absval")
-            .nth(1)
-            .and_then(|rest| rest.lines().find(|line| line.contains("RVA:")))
-            .map(str::to_owned);
-        exported.push(rva);
-    }
-    assert_eq!(exported[0].as_deref().map(str::trim), Some("RVA: 0x80001234"));
-    assert_eq!(exported[0], exported[1]);
+    // An unrepresentable PE32+ export must not wrap to another address.
+    let dll = t.path("absolute_bald.dll");
+    let out = bald_as_lld_link(t.dir.path())
+        .args(["/dll", "/noentry", "/nodefaultlib", "/export:absval"])
+        .arg(format!("/out:{}", dll.display()))
+        .args([&object, &absolute_object])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("32-bit RVA"));
 
     // GNU style: a `.def` export of an import from a short import library.
     let definition = t.path("export_import.def");
