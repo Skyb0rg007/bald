@@ -1,0 +1,97 @@
+//! Prune only branches whose conditions are already provable before layout.
+use bald_script_expr::{Assign, Expr};
+use bald_script_sections::Sections;
+use rustc_hash::FxHashSet;
+
+pub(super) struct Reads<'a> {
+    earlier: FxHashSet<&'a [u8]>,
+    source_order: bool,
+}
+
+impl<'a> Reads<'a> {
+    pub(super) fn new(sections: &'a Sections) -> Option<Self> {
+        if sections.lld || !sections.symbol_assignments().any(|a| a.provide) {
+            return None;
+        }
+        let conditional = std::cell::Cell::new(false);
+        let _ = sections.refs(|expr, _| {
+            if !conditional.get() && expr.any(&|node| matches!(node, Expr::Cond(..))) {
+                conditional.set(true);
+            }
+        });
+        conditional.get().then(|| Self {
+            earlier: FxHashSet::default(),
+            source_order: sections.inserts.is_empty() && !sections.match_source_order,
+        })
+    }
+
+    pub(super) fn observe(&mut self, assignment: &'a Assign) {
+        // Only earlier top-level literal definitions are certain here. Do not
+        // infer facts from PROVIDE, self-reads, section bodies or replayed order.
+        if self.source_order
+            && !assignment.provide
+            && !assignment.is_dot()
+            && !assignment.overlay_boundary
+            && matches!(assignment.expr, Expr::Num(_))
+        {
+            self.earlier.insert(assignment.name.as_bytes());
+        }
+    }
+
+    #[expect(clippy::wildcard_enum_match_arm)]
+    fn condition(&self, expression: &Expr) -> Option<bool> {
+        match expression {
+            Expr::Num(value) => Some(*value != 0),
+            Expr::Defined(name) => self.earlier.contains(name.as_bytes()).then_some(true),
+            Expr::LogicalNot(inner) => self.condition(inner).map(|value| !value),
+            _ => None,
+        }
+    }
+
+    pub(super) fn collect(&self, expression: &'a Expr, out: &mut Vec<&'a [u8]>) {
+        self.walk(expression, out, &mut Vec::new());
+    }
+
+    #[expect(clippy::wildcard_enum_match_arm)]
+    fn walk(&self, expression: &'a Expr, out: &mut Vec<&'a [u8]>, asserted: &mut Vec<&'a [u8]>) {
+        match expression {
+            Expr::Sym(name) if !asserted.contains(&name.as_bytes()) => out.push(name),
+            Expr::Cond(condition, yes, no) => {
+                // The predicate still reads its operands even when its value
+                // is certain; only the unselected branch loses demand.
+                self.walk(condition, out, asserted);
+                let value = self.condition(condition);
+                let (guard, then, other, value) = match condition.as_ref() {
+                    Expr::Defined(name) => (Some(name.as_bytes()), yes, no, value),
+                    Expr::LogicalNot(inner) => match inner.as_ref() {
+                        Expr::Defined(name) => (Some(name.as_bytes()), no, yes, value.map(|v| !v)),
+                        _ => (None, yes, no, value),
+                    },
+                    _ => (None, yes, no, value),
+                };
+                if value != Some(false) {
+                    asserted.extend(guard);
+                    self.walk(then, out, asserted);
+                    if guard.is_some() {
+                        asserted.pop();
+                    }
+                }
+                if value != Some(true) {
+                    self.walk(other, out, asserted);
+                }
+            }
+            _ => {
+                for child in expression.children() {
+                    self.walk(child, out, asserted);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn collect<'a>(expression: &'a Expr, lld: bool, selected: &Option<Reads<'a>>, out: &mut Vec<&'a [u8]>) {
+    match selected {
+        Some(selected) => selected.collect(expression, out),
+        None => expression.extraction_refs(out, lld),
+    }
+}

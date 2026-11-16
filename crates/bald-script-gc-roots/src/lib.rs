@@ -7,6 +7,7 @@ use bald_script_name::Name;
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
+mod conditional;
 
 /// LLD roots values of active script definitions, while GNU follows actual
 /// relocations to section-relative aliases rather than rooting every RHS.
@@ -219,6 +220,7 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
         a: &'a bald_script_expr::Assign,
         reads: &mut ScriptReads<'a>,
         provided: &mut FxHashSet<&'a [u8]>,
+        selected: &Option<conditional::Reads<'a>>,
     ) {
         if a.provide && !a.is_dot() {
             // GNU takes the first PROVIDE of a demanded name. Later
@@ -227,34 +229,42 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
                 return;
             }
             let mut read = Vec::new();
-            a.expr.extraction_refs(&mut read, lld);
+            conditional::collect(&a.expr, lld, selected, &mut read);
             reads.provides.push((a.name.as_bytes(), read));
         } else {
-            a.expr.extraction_refs(&mut reads.always, lld);
+            conditional::collect(&a.expr, lld, selected, &mut reads.always);
         }
     }
     let mut reads = ScriptReads::default();
+    let mut selected = conditional::Reads::new(sections);
     let mut provided = FxHashSet::default();
     // LLD evaluates PHDR AT after script symbols exist; FLAGS is an earlier
     // parser-time expression and must not activate otherwise-unused PROVIDEs.
     for declaration in sections.phdrs() {
         if let Some(expression) = &declaration.at {
-            expression.extraction_refs(&mut reads.always, sections.lld);
+            conditional::collect(expression, sections.lld, &selected, &mut reads.always);
         }
     }
     for command in sections.commands().iter() {
         match command {
-            Command::Assign(a) => assignment(sections.lld, a, &mut reads, &mut provided),
-            Command::Assert(e, _) => e.extraction_refs(&mut reads.always, sections.lld),
+            Command::Assign(a) => {
+                assignment(sections.lld, a, &mut reads, &mut provided, &selected);
+                if let Some(selected) = &mut selected {
+                    selected.observe(a);
+                }
+            }
+            Command::Assert(e, _) => conditional::collect(e, sections.lld, &selected, &mut reads.always),
             Command::Output(os) => {
                 let exprs = [&os.addr, &os.align, &os.subalign, &os.at];
                 for e in exprs.into_iter().flatten() {
-                    e.extraction_refs(&mut reads.always, sections.lld);
+                    conditional::collect(e, sections.lld, &selected, &mut reads.always);
                 }
                 for c in &os.body {
                     match c {
-                        SecCommand::Assign(a) => assignment(sections.lld, a, &mut reads, &mut provided),
-                        SecCommand::Data(d) => d.expr.extraction_refs(&mut reads.always, sections.lld),
+                        SecCommand::Assign(a) => assignment(sections.lld, a, &mut reads, &mut provided, &selected),
+                        SecCommand::Data(d) => {
+                            conditional::collect(&d.expr, sections.lld, &selected, &mut reads.always)
+                        }
                         SecCommand::Input(_) | SecCommand::Fill(_) => {}
                     }
                 }

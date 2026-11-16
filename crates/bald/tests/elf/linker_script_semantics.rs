@@ -8283,3 +8283,55 @@ fn gnu_provide_ordered_retries_follow_expression_activation() {
     );
     assert_eq!(sym(&exe, "p"), 16);
 }
+
+/// Untaken value operands must not turn an unused PROVIDE into a definition
+/// and change a later DEFINED branch (script-exact seed 107783).
+#[test]
+fn gnu_dead_conditional_arms_do_not_activate_provides() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(reference) = system_ld() else { return };
+    let mut t = TestDir::new();
+    t.compile("entry.s", ".text\n.globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let nested = "DEFINED(s2) ? ABSOLUTE(.) : MAX(DEFINED(s1) ? s1 : s2, 1)";
+    for (name, before, expression, after, provided, value) in [
+        ("nested", "s1 = 1;", nested, "", None, 0x101),
+        ("zero-defined", "s1 = 0;", nested, "", None, 0x101),
+        ("not-defined", "s1 = 1;", "!DEFINED(s1) ? s2 : 1", "", None, 0x101),
+        ("true", "", "1 ? 1 : s2", "", None, 0x101),
+        ("false", "", "0 ? s2 : 1", "", None, 0x101),
+        ("taken", "", nested, "", Some(3), 0x100),
+        ("late", "", nested, "s1 = 1;", Some(3), 0x100),
+        ("provided", "PROVIDE(s1 = 1);", nested, "", Some(3), 0x100),
+    ] {
+        let script = format!(
+            "SECTIONS {{ .text 0x1000 : {{ *(.text) }} {before} PROVIDE(s2 = 3); \
+             .bss 0x100 : {{ s3 = {expression}; }} {after} }}"
+        );
+        let exe = link_ok(&t, name, &script, &["--personality=gnu", "--no-fork"]);
+        let path = t.path(&format!("{name}.ld"));
+        let expected = t.path("reference");
+        let output = std::process::Command::new(reference)
+            .arg("-T")
+            .arg(&path)
+            .args(&t.objects)
+            .arg("-o")
+            .arg(&expected)
+            .output()
+            .unwrap();
+        assert_success(&output);
+        for image in [&exe, &expected] {
+            assert_eq!(symbol_value(image, "s2"), provided, "{name}: {}", image.display());
+            assert_eq!(sym(image, "s3"), value, "{name}: {}", image.display());
+        }
+    }
+    let script = format!(
+        "SECTIONS {{ .text 0x1000 : {{ *(.text) }} s1 = 1; PROVIDE(s2 = 3); .bss 0x100 : {{ s3 = {nested}; }} }}"
+    );
+    let eager = link_ok(&t, "lld-eager", &script, &["--personality=lld", "--no-fork"]);
+    assert_eq!((sym(&eager, "s2"), sym(&eager, "s3")), (3, 0x100));
+    t.compile("demand.s", ".data\n.quad s2\n.section .note.GNU-stack,\"\",@progbits\n", &[]);
+    let demanded = link_ok(&t, "object-demand", &script, &["--personality=gnu", "--no-fork"]);
+    assert_eq!((sym(&demanded, "s2"), sym(&demanded, "s3")), (3, 0x100));
+}
