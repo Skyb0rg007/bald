@@ -116,12 +116,18 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         )?,
         s if s == "--compress-debug-sections" || s.starts_with("--compress-debug-sections=") => {
             let value = s.strip_prefix("--compress-debug-sections=").map_or_else(|| next(s), Ok)?;
-            state.elf_layout.compress_debug = match value {
+            // GNU ld compares the mode ignoring case.
+            let lowered = (!state.common.lld).then(|| value.to_ascii_lowercase());
+            state.elf_layout.compress_debug = match lowered.as_deref().unwrap_or(value) {
                 "zlib" => DebugCompress::Zlib,
                 "zlib-gabi" if !state.common.lld => DebugCompress::Zlib,
+                "zlib-gnu" if !state.common.lld => {
+                    diagnostics.warn(format_args!("--compress-debug-sections=zlib-gnu: writing zlib-gabi sections"));
+                    DebugCompress::Zlib
+                }
                 "zstd" => DebugCompress::Zstd,
                 "none" => DebugCompress::None,
-                other => bail!("unsupported --compress-debug-sections mode: {other}"),
+                _ => bail!("unsupported --compress-debug-sections mode: {value}"),
             };
         }
         s if s == "--sort-section" || s.starts_with("--sort-section=") => {
