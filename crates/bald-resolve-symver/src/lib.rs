@@ -242,7 +242,10 @@ pub fn fold_versions<'link>(
                 let earlier = position.is_some_and(|before| order(def).is_some_and(|after| before < after));
                 // GNU keeps a weak default read after a plain definition the
                 // script names in the default's node as its own, hiding the plain one.
-                let weak_later = earlier && rank != RANK_STRONG && matches!(global.def, Definition::Section(_));
+                let weak_later = earlier
+                    && rank != RANK_STRONG
+                    && matches!(global.def, Definition::Section(_))
+                    && definition_tls(global, files) == definition_tls(&globals[canonical.index()], files);
                 (same_symbol(global.def, def) || earlier)
                     && version_script.is_some_and(|script| match script.classify(&name[..at]) {
                         None => true,
