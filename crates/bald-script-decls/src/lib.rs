@@ -223,6 +223,13 @@ impl LazyWarnings {
     pub fn claim_missing_region(&self, name: &[u8]) -> bool {
         self.claim_memory(name, 0)
     }
+    /// Whether an expression read the `ORIGIN`/`LENGTH` of an undeclared
+    /// region: GNU ld then adds the region, as if declared.
+    pub fn read_undeclared_region(&self) -> bool {
+        self.0.get().is_some_and(|state| {
+            state.lock().unwrap_or_else(std::sync::PoisonError::into_inner).memory.iter().any(|(kind, _)| *kind == 0)
+        })
+    }
     pub fn missing_region(&self, name: &[u8]) {
         if self.claim_missing_region(name) {
             self.push(format!("memory region `{}` not declared", String::from_utf8_lossy(name)));

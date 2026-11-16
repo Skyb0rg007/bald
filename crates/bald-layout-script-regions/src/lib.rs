@@ -220,7 +220,7 @@ pub fn needs_region(
         || bald_layout_script_types::output_description(inputs.layout.sections, output)
             .is_some_and(|d| d.body.iter().any(|c| !matches!(c, SecCommand::Input(_))));
     !inputs.relocatable
-        && !regions.is_empty()
+        && (!regions.is_empty() || !inputs.lld && inputs.layout.sections.lazy_warnings.read_undeclared_region())
         && output.flags & SHF_ALLOC != 0
         && !(output.flags & SHF_TLS != 0 && output.sh_type == SHT_NOBITS)
         && kept
