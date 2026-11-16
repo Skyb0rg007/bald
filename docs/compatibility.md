@@ -199,10 +199,11 @@ too.
   personalities through an ordinary GOT slot, including local symbols and
   loader-bound shared-library personalities; the addend adjusts the slot
   displacement, not its stored symbol address. Both personalities support
-  PC16 two-byte PC-relative FDE pointers. GNU mode checks the displacement
-  in the bitfield range [-65536, 65535]; ld.lld mode checks signed 16-bit
-  range, matching each reference. The unwind header follows GNU's decoded
-  pointer or LLD's relocated symbol when an unsigned two-byte field wraps.
+  PC16 two-byte PC-relative FDE pointers. Both modes check the encoding's
+  actual range: [-32768, 32767] for signed fields and [0, 65535] for unsigned
+  fields. GNU's broader bitfield check can corrupt signed pointers; LLD's
+  signed check rejects valid unsigned ones. The unwind header indexes the
+  address decoded from the emitted field, so it agrees with the unwinder.
   ld.lld mode continues to refuse GOTPCREL unwind fields, as LLD does.
   A reference to an input `.eh_frame`'s section symbol (crtbeginT's
   `mov $.eh_frame`) names the first record laid out at or after it.

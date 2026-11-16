@@ -64,22 +64,6 @@ impl<'a, 'link> EhLayout<'a, 'link> {
         }
     }
 
-    #[cold]
-    fn short_pc(&self, obj: &ObjectFile<'_>, frag: &Frag, relas: &Relocations<'_>) -> Result<Option<u64>> {
-        let Some(rela) = relas
-            .iter()
-            .find(|rela| rela.r_offset == u64::from(frag.in_off) + 8 && rela.rtype() == bald_elf_types::R_X86_64_PC16)
-        else {
-            return Ok(None);
-        };
-        let si = rela.sym() as usize;
-        let value = self.values[frag.section.file().index()][si]
-            .get(self.symbol_flags[frag.section.file().index()][si])
-            .ok_or_else(|| missing("undefined symbol in .eh_frame PC16 relocation"))?;
-        let (symbol, addend) = self.section_target(obj, frag.section.file(), si, value, rela.r_addend)?;
-        Ok(Some(symbol.wrapping_add_signed(addend)))
-    }
-
     /// Whether symbol `si` of `obj` is an import: its value is the
     /// canonical PLT entry or copy the relocation scan asked for, or
     /// nothing.
@@ -424,13 +408,8 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                         return Err(literal("internal .eh_frame extension dispatch mismatch"));
                     }
                     let value = absolute.wrapping_sub(p) as i64;
-                    let (minimum, maximum) = if unsigned {
-                        (0, 0x1_0000)
-                    } else if layout.lld || converted {
-                        (-0x8000, 0x8000)
-                    } else {
-                        (-0x1_0000, 0x1_0000)
-                    };
+                    let unsigned = unsigned || rel == 8 && matches!(frag.kind, FragKind::Fde { pc_enc: 0x12, .. });
+                    let (minimum, maximum) = if unsigned { (0, 0x1_0000) } else { (-0x8000, 0x8000) };
                     if !(minimum..maximum).contains(&value) {
                         return Err(relocation_error());
                     }
@@ -504,7 +483,7 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                 .ok_or_else(|| missing("FDE CIE pointer exceeds its 32-bit field"))?;
             write32(out, dst_off + 4, delta);
 
-            let (mut pc, covers_nothing) = bald_eh_frame::decode_pc_begin_in(
+            let (pc, covers_nothing) = bald_eh_frame::decode_pc_begin_in(
                 &out[dst_off + 8..dst_off + bytes.len()],
                 pc_enc,
                 frag_addr + 8,
@@ -512,11 +491,6 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
                 BE,
             )
             .map_err(|e| context_error(e, format!("{}: bad FDE", obj.name)))?;
-            // LLD indexes the relocated symbol, even if an unsigned two-byte
-            // field wraps a negative displacement; GNU indexes decoded bytes.
-            if EXTENDED && pc_enc == 0x12 && layout.lld && layout.arch == Arch::X86_64 {
-                pc = layout.short_pc(obj, frag, &fragment_relas)?.unwrap_or(pc);
-            }
             let mut empty_fde = false;
             // x86 basic-block relaxation removes only a tail jump. Its FDE
             // range is a constant (unlike RISC-V label-difference relocations).
