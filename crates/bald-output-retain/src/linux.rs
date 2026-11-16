@@ -52,6 +52,24 @@ pub(super) fn copy(
         File::options().write(true).open(to)?.set_modified(modified)?;
         return Ok(());
     }
+    // The file the output before this one was, written over: a third of
+    // what a new file costs (`bald_output_spare`). A forked link's parent
+    // has gone, and cargo drops its name for the old output about now.
+    let spare = crate::spare_path(to);
+    let wait = std::time::Duration::from_millis(if bald_input_cache_io::output_digest::forked() { 250 } else { 0 });
+    let again = (len >= bald_output_spare::LEAST).then(|| bald_output_spare::claim(&spare, &source, wait)).flatten();
+    if let Some(file) = again {
+        let filled = bald_output_spare::fill(&source, &file, &extents, len)
+            .and_then(|()| verify(&source, &file, &before, expected))
+            .and_then(|()| file.set_permissions(before.permissions()))
+            .and_then(|()| file.set_modified(modified));
+        drop(file);
+        if filled.is_ok() && std::fs::rename(&spare, to).is_ok() {
+            bald_output_spare::name(from, &spare);
+            return Ok(());
+        }
+    }
+    let _ = std::fs::remove_file(&spare);
     let result = bald_atomic_write::replace_with(to, |destination| {
         // Preserve cheap extent sharing on file systems with reflinks.
         // SAFETY: FICLONE takes two valid file descriptors and no pointers.
@@ -70,6 +88,9 @@ pub(super) fn copy(
         destination.set_permissions(before.permissions())?;
         destination.set_modified(modified)
     });
+    if result.is_ok() && len >= bald_output_spare::LEAST {
+        bald_output_spare::name(from, &spare);
+    }
     if result.as_ref().is_err_and(|error| {
         matches!(error.raw_os_error(), Some(libc::EINVAL | libc::EXDEV | libc::ENOSYS | libc::EOPNOTSUPP))
     }) {

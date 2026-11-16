@@ -11937,6 +11937,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-output-digest",
+ "bald-output-spare",
  "bald-retained-build-id",
  "libc",
  "memmap2",
@@ -11946,6 +11947,14 @@ dependencies = [
 [[package]]
 name = "bald-output-section-bits"
 version = "1.0.0"
+
+[[package]]
+name = "bald-output-spare"
+version = "1.0.0"
+dependencies = [
+ "libc",
+ "tempfile",
+]
 
 [[package]]
 name = "bald-output-stage"

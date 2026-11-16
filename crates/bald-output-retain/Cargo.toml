@@ -26,4 +26,5 @@ bald-output-digest = { path = "../bald-output-digest" }
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
+bald-output-spare = { path = "../bald-output-spare" }
 bald-retained-build-id = { path = "../bald-retained-build-id" }
