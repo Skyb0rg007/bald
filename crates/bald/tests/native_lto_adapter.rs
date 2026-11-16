@@ -31,7 +31,11 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
         let modern_bin = path("modern-bin");
         for directory in [&bare_bin, &modern_bin] {
             std::fs::create_dir(directory).unwrap();
-            std::fs::copy(env!("CARGO_BIN_EXE_bald"), directory.join(executable_name)).unwrap();
+            // These CLI images are immutable; the worker copies below are modified independently.
+            let executable = directory.join(executable_name);
+            if std::fs::hard_link(env!("CARGO_BIN_EXE_bald"), &executable).is_err() {
+                std::fs::copy(env!("CARGO_BIN_EXE_bald"), &executable).unwrap();
+            }
         }
         let installed_worker = modern_bin.join(worker_name);
         std::fs::copy(&worker, &installed_worker).unwrap();
@@ -284,9 +288,11 @@ fn mixed_native_resolution_keeps_winners_and_restores_optimization() {
             assert_eq!(calls(&disassemble(&modern)), calls(&new));
             let skipped = command(&inputs, &modern, true).arg("--verbose").output().unwrap();
             let stderr = String::from_utf8_lossy(&skipped.stderr);
+            // Executable-local discovery resolves symlinked temporary roots through current_exe().
+            let discovered_worker = std::fs::canonicalize(&installed_worker).unwrap();
             assert!(
                 skipped.status.success()
-                    && stderr.contains(&format!("skipping LTO helper {}: ", installed_worker.display())),
+                    && stderr.contains(&format!("skipping LTO helper {}: ", discovered_worker.display())),
                 "{target}: {skipped:?}"
             );
             execute(&modern, 42);
