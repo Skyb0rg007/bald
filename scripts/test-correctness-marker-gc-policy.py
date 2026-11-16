@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""GNU marker GC suppresses the first live relocation to each bound separately."""
+"""Marker GC follows reachability and explicit roots, independently of reference counts."""
 from pathlib import Path
 import sys
 import unittest
@@ -21,7 +21,11 @@ class MarkerGC(Audit):
     def check(self, objects, flags, flavors=('bald', 'ld.lld'), sections=('registry',), whole_merge=False):
         for flavor in flavors:
             with self.subTest(flavor=flavor, flags=flags):
-                reference, image = self.link(flavor, objects, ['--gc-sections', *flags],
+                # LLD follows the intended start-stop-gc reachability rule.
+                # GNU's explicit marker-root extension still uses GNU as its control.
+                explicit_marker = any('__start_' in flag or '__stop_' in flag for flag in flags)
+                control = 'ld.lld' if flavor == 'bald' and 'start-stop-gc' in flags and not explicit_marker else flavor
+                reference, image = self.link(control, objects, ['--gc-sections', *flags],
                                              reference=True, output='reference')
                 expected = self.tool([image]).returncode if reference.returncode == 0 else None
                 if whole_merge and flavor == 'ld.lld' and 'nostart-stop-gc' in flags:
@@ -34,7 +38,8 @@ class MarkerGC(Audit):
                     self.assertEqual(reference.returncode, 0, reference.stderr.decode())
                     expected = self.tool([image]).returncode
                     self.assertNotEqual(expected, 0, 'GNU keeps the live merge section whole')
-                actual, _ = self.compare(flavor, objects, ['--gc-sections', *flags],
+                personality = ['--personality=gnu'] if flavor == 'bald' else []
+                actual, _ = self.compare(flavor, objects, [*personality, '--gc-sections', *flags],
                                          success=reference.returncode == 0)
                 if expected is not None:
                     self.assertEqual(self.tool([actual]).returncode, expected)

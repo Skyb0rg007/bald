@@ -316,6 +316,10 @@ too.
   mapping other non-alphanumeric bytes to `_` (`__start_my_sec` for
   `.my.sec`); only identifier-named sections are kept alive by their markers.
   Linker-synthesized sections (`.got`, `.dynsym`, ...) get no markers.
+  With `-z start-stop-gc`, marker references do not retain the selected
+  sections, regardless of how many references occur. Bald deliberately omits
+  GNU ld's repeated-reference retention of a first fragment; ordinary
+  reachability, retained sections, and explicit roots still apply.
 - `-u` roots a symbol for extraction and GC without requiring a definition;
   `--require-defined` fails if nothing defines it. `--undefined-glob=<pattern>`
   is `-u` over a glob. Explicit requests for identifier-section start/stop

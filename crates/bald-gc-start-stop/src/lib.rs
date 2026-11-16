@@ -7,7 +7,6 @@
 //! reference keeps nothing.
 
 pub mod exports;
-pub mod repeated;
 use bald_args_elf::Unresolved;
 use bald_elf_types::{SHF_ALLOC, SHF_LINK_ORDER};
 use bald_gc_edges::GcEdgeTarget;

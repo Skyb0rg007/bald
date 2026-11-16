@@ -673,10 +673,6 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
             late_roots.extend(&markers.targets[at as usize]);
         }
     }
-    let mut repeated = start_stop
-        .as_ref()
-        .filter(|_| !lld && start_stop_gc)
-        .map(|markers| bald_gc_start_stop::repeated::References::new(markers, files, resolution, &early.pre));
     let GcEarly { storage, pre, live, mut worklist, mut targets, rings, mut fdes, lld: _ } = early;
     let alias_edges = bald_script_gc_roots::edges(script, resolution, files);
     for name in std::iter::once(entry)
@@ -731,9 +727,6 @@ pub fn gc_finish<'link>(early: GcEarly<'link>, inputs: GcInputs<'_, 'link>) -> O
         fde_fixpoint(graph, &live, &fdes, &mut worklist);
     }
     loop {
-        if let Some(repeated) = &mut repeated {
-            worklist.extend(repeated.activate(|s| live.get(s), |s| live.mark(s)));
-        }
         if !lld {
             let roots = bald_gc_state::kept_metadata_targets(&live, files, resolution, discarded);
             worklist.extend(roots.into_iter().filter(|&s| live.mark(s)));
