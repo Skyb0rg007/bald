@@ -68,6 +68,14 @@ pub fn link(
         return Ok(());
     }
     let mut planned_opts = opts.clone();
+    // An incremental link naming no ThinLTO cache keeps one beside its relink cache.
+    let adapter = &planned_opts.lto_adapter;
+    let wants =
+        opts.incremental && opts.lto_cache.is_none() && !(adapter.index_only || adapter.emit_llvm || adapter.emit_asm);
+    if let Some(chosen) = bald_lto_cache_dir::beside(wants, cache.commit().cache_path()) {
+        planned_opts.lto_cache = Some(chosen);
+        planned_opts.lto_adapter.cache_policy.get_or_insert_with(|| bald_lto_cache_dir::POLICY.to_owned());
+    }
     // Every retained transform and planner proves its current inputs. Reports,
     // LTO and an externally replaced image must still run, but none invalidates
     // these independent derived results.

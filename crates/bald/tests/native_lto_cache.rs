@@ -1,4 +1,4 @@
-//! An `--incremental` PE or Mach-O ThinLTO link that names no cache keeps
+//! An `--incremental` PE, Mach-O or WebAssembly ThinLTO link that names no cache keeps
 //! one beside its relink cache; a named cache, or no `--incremental`, keeps
 //! the link as it was.
 use bald_test_support_lto::{helper::native_helper, llvm_toolchain};
@@ -17,17 +17,26 @@ fn entries(dir: &Path) -> usize {
 }
 
 #[test]
-fn incremental_pe_and_macho_thinlto_links_keep_a_cache() {
+fn incremental_pe_macho_and_wasm_thinlto_links_keep_a_cache() {
     let Some(helper) = native_helper(Path::new(env!("CARGO_BIN_EXE_bald"))) else {
         return;
     };
     let (bin, lib) = llvm_toolchain();
     for (target, output, format) in [
-        ("--target=x86_64-pc-windows-msvc", "out.dll", &["-shared", "/nodefaultlib", "/noentry", "--lto-library"][..]),
+        (
+            "--target=x86_64-pc-windows-msvc",
+            "out.dll",
+            &["--no-fork", "-shared", "/nodefaultlib", "/noentry", "--lto-library"][..],
+        ),
         (
             "--target=arm64-apple-macos11",
             "out.dylib",
-            &["-dylib", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-lto_library"][..],
+            &["--no-fork", "-dylib", "-arch", "arm64", "-platform_version", "macos", "11.0", "11.0", "-lto_library"][..],
+        ),
+        (
+            "--target=wasm32",
+            "out.wasm", // `--wasm` comes first, and a WebAssembly link does not fork.
+            &["--wasm", "--no-entry", "--export-all", "--lto-library"][..],
         ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
@@ -51,7 +60,6 @@ fn incremental_pe_and_macho_thinlto_links_keep_a_cache() {
                 .current_dir(tmp.path())
                 .env_remove("BALD_CACHE")
                 .env("BALD_LTO_ADAPTER", &helper)
-                .arg("--no-fork")
                 .args(format)
                 .arg(&lib)
                 .args(&objects)
@@ -65,9 +73,11 @@ fn incremental_pe_and_macho_thinlto_links_keep_a_cache() {
         link(&format!("plain-{output}"), &[]);
         assert!(!path(&format!("plain-{output}.bald-cache.thinlto")).exists(), "only --incremental keeps one");
         std::fs::create_dir(path("named")).unwrap();
-        let named = if output.ends_with("dll") { "/lldltocache:named" } else { "-cache_path_lto" };
-        let extra: &[&str] =
-            if output.ends_with("dll") { &["--incremental", named] } else { &["--incremental", named, "named"] };
+        let extra: &[&str] = match output {
+            "out.dll" => &["--incremental", "/lldltocache:named"],
+            "out.dylib" => &["--incremental", "-cache_path_lto", "named"],
+            _ => &["--incremental", "--thinlto-cache-dir=named"],
+        };
         link(&format!("named-{output}"), extra);
         assert!(entries(&path("named")) >= 2, "{output}: the named cache is used");
         assert!(!path(&format!("named-{output}.bald-cache.thinlto")).exists(), "{output}: and no other");

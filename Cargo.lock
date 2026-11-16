@@ -17924,6 +17924,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-llvm-lto",
+ "bald-lto-cache-dir",
  "bald-output-io",
  "bald-output-stage",
  "bald-relink-args",

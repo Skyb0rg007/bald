@@ -386,6 +386,13 @@ Beyond the options in the [README](README.md#lto), Wasm LTO supports
 leave an existing one intact. Backend compilation must use the LLVM version
 that generated the index.
 
+An `--incremental` link that names no `--thinlto-cache-dir` keeps a ThinLTO
+cache at its relink cache's path plus `.thinlto`
+(`<output>.bald-cache.thinlto`; none with `BALD_CACHE=0`), pruned after a week
+unused and to at most a tenth of the free space or 8 GiB unless
+`--thinlto-cache-policy` says otherwise, so an edit recompiles only the
+modules it reaches. Index-only and emitting links keep none.
+
 Mixed native/bitcode definitions follow strength and original input order,
 including duplicate-definition policies. Wrapping uses per-symbol
 `LinkerRedefined` resolutions, so other IR optimization proceeds normally.
