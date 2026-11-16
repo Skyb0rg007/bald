@@ -255,6 +255,7 @@ pub(super) fn assign(
                 regions: &regions,
                 assigned_regions: &settled.assigned_regions,
                 relro_padding: None,
+                kept_empty: None,
             },
         )?;
         for plan in input.script_plans {

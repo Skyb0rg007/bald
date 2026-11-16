@@ -48,6 +48,10 @@ pub struct SegmentPolicy<'a> {
     /// Where `DATA_SEGMENT_RELRO_END` took `.` (from, to): run as ld.lld,
     /// its `.relro_padding` fills that, a RELRO section of its own.
     pub relro_padding: Option<(u64, u64)>,
+    /// GNU ld: the empty output sections its section table keeps, by
+    /// section index. ld maps them to segments like any other, so one can
+    /// make a LOAD of its own (and count in `SIZEOF_HEADERS`).
+    pub kept_empty: Option<&'a [bool]>,
 }
 
 fn is_tbss(o: &OutputSection) -> bool {
@@ -132,7 +136,12 @@ fn layout_retained(
         .map(|(position, o)| (position, o.index()))
         .filter(|&(_, s)| {
             outsecs[s].flags & SHF_ALLOC != 0
-                && (outsecs[s].size != 0 || policy.script.lld && !lld::absent(&outsecs[s], policy.script, retention))
+                && (outsecs[s].size != 0
+                    || if policy.script.lld {
+                        !lld::absent(&outsecs[s], policy.script, retention)
+                    } else {
+                        policy.kept_empty.is_some_and(|kept| kept.get(s).copied().unwrap_or(false))
+                    })
         })
         .collect();
     let to_end = |o: &OutputSection| o.is_nobits() && o.flags & SHF_TLS == 0;
@@ -269,7 +278,10 @@ fn layout_retained(
         relro.pad(from, to);
     }
     // LLD removes a LOAD only after every kept section has joined it.
-    groups.retain(|group| group.iter().any(|&(_, s)| outsecs[s].size != 0));
+    // GNU ld keeps a LOAD that holds only kept empty sections.
+    groups.retain(|group| {
+        !policy.script.lld && policy.kept_empty.is_some() || group.iter().any(|&(_, s)| outsecs[s].size != 0)
+    });
     let declared = !policy.script.phdrs().is_empty();
     let mut group_physical = Vec::new();
     if declared {
@@ -602,6 +614,9 @@ pub fn finish(
         inputs.layout.page,
         arch,
     )?;
+    let kept_empty = (!inputs.lld).then(|| {
+        (outsecs.iter().enumerate()).map(|(index, o)| o.size == 0 && !inputs.stripped_output(index, o)).collect::<Vec<_>>()
+    });
     let mut laid = layout_retained(
         outsecs,
         inputs.layout.order,
@@ -619,6 +634,7 @@ pub fn finish(
             regions,
             assigned_regions,
             relro_padding: relro.1.map(|(from, to, _)| (from, to)),
+            kept_empty: kept_empty.as_deref(),
         },
         &inputs.empty_retention,
     )?;
