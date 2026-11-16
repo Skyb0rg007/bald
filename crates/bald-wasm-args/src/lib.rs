@@ -188,7 +188,12 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
             inputs.push((Named::Path(path), whole));
             continue;
         }
-        let (key, inline) = arg.split_once('=').map_or((arg, None), |(k, v)| (k, Some(v)));
+        // A joined short option keeps an `=` in its value: `-o=out` names `=out`.
+        let joined_eq = ["-o=", "-e=", "-u=", "-l=", "-L=", "-y="].iter().find(|prefix| arg.starts_with(**prefix));
+        let (key, inline) = match joined_eq {
+            Some(prefix) => (&arg[..2], Some(&arg[prefix.len() - 1..])),
+            None => arg.split_once('=').map_or((arg, None), |(k, v)| (k, Some(v))),
+        };
         let key = option_key(key);
         let (key, inline) = ["-o", "-O", "-e", "-z", "-m", "-L", "-l", "-u", "-y"]
             .into_iter()
@@ -786,6 +791,9 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
     }
     for value in unknown_z {
         diagnostics.warn(format_args!("unknown -z value: {value}"));
+    }
+    if opts.symbolic && !opts.shared() {
+        diagnostics.warn(format_args!("-Bsymbolic is only meaningful when combined with -shared"));
     }
     if opts.reproduce.is_some() {
         opts.command_line = original_args.iter().map(|s| (*s).to_owned()).collect();
