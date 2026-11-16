@@ -234,22 +234,30 @@ pub fn fold_versions<'link>(
     // spelling for dynamic version metadata.
     for (canonical, name, at, mut def, mut value, mut rank) in defaults {
         let plain = lookup_gidx(shards, name_hash_keys, &name[..at]);
+        let mut own_node = false;
         let split = !lld_duplicates
             && plain.is_some_and(|index| {
                 let global = &globals[index.index()];
                 let position = plain_positions.get(&index).copied();
-                (same_symbol(global.def, def)
-                    || position.is_some_and(|before| order(def).is_some_and(|after| before < after)))
+                let earlier = position.is_some_and(|before| order(def).is_some_and(|after| before < after));
+                // GNU keeps a weak default read after a plain definition the
+                // script names in the default's node as its own, hiding the plain one.
+                let weak_later = earlier && rank != RANK_STRONG && matches!(global.def, Definition::Section(_));
+                (same_symbol(global.def, def) || earlier)
                     && version_script.is_some_and(|script| match script.classify(&name[..at]) {
                         None => true,
                         Some(bald_version_script::ExportVersion::Node(node)) => {
-                            script.nodes[node].name() != Some((&name[at + 2..]).into())
+                            own_node = script.nodes[node].name() == Some((&name[at + 2..]).into());
+                            !own_node || weak_later
                         }
                         Some(bald_version_script::ExportVersion::Base) => false,
                     })
             });
         if split && let Some(index) = plain {
             split_plain.insert(index);
+            if own_node {
+                globals[index.index()].visibility = STV_HIDDEN;
+            }
         }
         let prior_default = default_of.get(&name[..at]).copied();
         if !split && prior_default.is_none_or(|(_, prior_rank)| rank > prior_rank) {
