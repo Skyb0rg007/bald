@@ -86,6 +86,7 @@ fn check(lld: bool, prefix: &str, kind: u32, gap: u64, tail_gap: u64) {
             regions: &[],
             assigned_regions: &[],
             relro_padding: None,
+            kept_empty: None,
         },
     )
     .unwrap();
@@ -177,6 +178,7 @@ fn removed_empty_loads_do_not_align_file_placement() {
                 regions: &[],
                 assigned_regions: &[],
                 relro_padding: None,
+                kept_empty: None,
             },
         )
         .unwrap();

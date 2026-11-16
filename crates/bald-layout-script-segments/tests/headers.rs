@@ -63,6 +63,7 @@ fn lld_headers_use_lowest_allocated_vma_instead_of_first_script_output() {
                                 regions: &[],
                                 assigned_regions: &[],
                                 relro_padding: None,
+                                kept_empty: None,
                             },
                         )
                         .unwrap();
@@ -138,6 +139,7 @@ fn lld_removed_header_load_keeps_initial_file_table_reservation() {
                         regions: &[],
                         assigned_regions: &[],
                         relro_padding: None,
+                        kept_empty: None,
                     },
                 )
                 .unwrap();
@@ -185,6 +187,7 @@ fn declared_lld_offsets_follow_sections_and_shared_first_members() {
                 regions: &[],
                 assigned_regions: &[],
                 relro_padding: None,
+                kept_empty: None,
             },
         )
         .unwrap();
@@ -233,6 +236,7 @@ fn later_lld_nobits_offsets_ignore_virtual_alignment_padding() {
                 regions: &[],
                 assigned_regions: &[],
                 relro_padding: None,
+                kept_empty: None,
             },
         )
         .unwrap();
@@ -275,6 +279,7 @@ fn gnu_explicit_load_base_adjusts_initialized_sections_before_file_placement() {
                 regions: &[],
                 assigned_regions: &[],
                 relro_padding: None,
+                kept_empty: None,
             },
         )
         .unwrap();
@@ -334,6 +339,7 @@ fn lld_absent_selectors_do_not_split_loads_but_empty_inputs_and_symbols_do() {
                 regions: &[],
                 assigned_regions: &[],
                 relro_padding: None,
+                kept_empty: None,
             },
         )
         .unwrap();
@@ -372,6 +378,7 @@ fn lld_nobits_to_loaded_keeps_rw_load_and_matches_header_prediction() {
                     regions: &[],
                     assigned_regions: &[],
                     relro_padding: None,
+                    kept_empty: None,
                 },
             )
             .unwrap();
@@ -439,6 +446,7 @@ fn insert_reflow_keeps_headers_for_page_aligned_code_and_low_nobits() {
                         regions: &[],
                         assigned_regions: &[],
                         relro_padding: None,
+                        kept_empty: None,
                     },
                 )
                 .unwrap();

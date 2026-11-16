@@ -53,6 +53,7 @@ fn lld_layout(outputs: &mut [OutputSection], paging: Paging) -> Vec<Segment> {
             regions: &[],
             assigned_regions: &[],
             relro_padding: None,
+            kept_empty: None,
         },
     )
     .unwrap()
