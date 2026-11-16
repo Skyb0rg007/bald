@@ -44,3 +44,23 @@ fn addr32_rejects_lost_address_bits_without_mutating_output() {
         }
     }
 }
+
+#[test]
+fn addr32_rebasing_preserves_the_target_on_both_machines() {
+    for (machine, kind) in
+        [(IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_ADDR32), (IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR32)]
+    {
+        let input = address(machine, kind, 0x400000, 0x2000);
+        let mut field = (-4i32).to_le_bytes();
+        let mut relocs = Vec::new();
+        apply_reloc(&mut field, input, &mut relocs).unwrap();
+        assert_eq!(relocs, [(0x1000, bald_pe_write_plan::IMAGE_REL_BASED_HIGHLOW)]);
+        let moved = u32::from_le_bytes(field) + 0x230000;
+        assert_eq!(u64::from(moved), input.image_base + 0x230000 + input.target_rva - 4);
+        let mut absolute = address(machine, kind, 0x400000, 0x1234);
+        absolute.target_absolute = true;
+        let mut relocs = Vec::new();
+        apply_reloc(&mut [0; 4], absolute, &mut relocs).unwrap();
+        assert!(relocs.is_empty(), "absolute values do not move with the image");
+    }
+}

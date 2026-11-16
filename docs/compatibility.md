@@ -2032,6 +2032,9 @@ ones, from COFF objects, import libraries and static archives.
   AMD64 and ARM64 ADDR32 fields are range-checked in every personality:
   the target address plus its addend must fit the field. Unlike LLD,
   bald refuses to silently discard high address bits.
+  Both targets emit HIGHLOW base relocations for image-defined ADDR32
+  targets, including ARM64 where LLD omits the fixup. Absolute symbols
+  remain absolute, and fixed images omit base relocations as requested.
   As GNU ld (and not ld.lld's MinGW driver or lld-link, which truncate),
   bald as `ld` refuses a field out of reach ("relocation truncated to
   fit"): AMD64 REL32/REL32_1..5 and ADDR32NB to an absolute or undefined

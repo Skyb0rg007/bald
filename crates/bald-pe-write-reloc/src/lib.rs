@@ -125,9 +125,7 @@ fn apply_shared(file: &mut [u8], input: RelocInput, base_relocs: &mut Vec<(u64, 
             let output = output_field::<4>(file, field)?;
             // An address field must preserve the target, including the image base.
             write_address32(output, target_rva, image_base, format_args!("{machine} ADDR32"))?;
-            if !arm64 {
-                base_relocs.push((site_rva, IMAGE_REL_BASED_HIGHLOW));
-            }
+            base_relocs.push((site_rva, IMAGE_REL_BASED_HIGHLOW));
         }
         SharedForm::Addr64 => {
             let mut output = output_field::<8>(file, field)?;
