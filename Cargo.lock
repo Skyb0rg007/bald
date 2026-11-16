@@ -10735,6 +10735,7 @@ dependencies = [
  "bald-output-apply-util",
  "bald-output-debug-relocs",
  "bald-ppc64-calls",
+ "bald-ppc64-toc-setup",
  "bald-reloc",
  "bald-reloc-records",
  "bald-reloc-scan",
@@ -15047,6 +15048,14 @@ dependencies = [
  "bald-input-storage",
  "bald-input-types",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-ppc64-toc-setup"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-ppc64",
+ "bald-reloc-records",
 ]
 
 [[package]]

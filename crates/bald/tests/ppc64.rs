@@ -1322,3 +1322,24 @@ fn weak_tls_rewrite_uses_offset_zero_above_two_gib() {
         assert_eq!(p.run(&exe).0, Some(0), "{base}: the weak symbol is at TP offset zero");
     }
 }
+
+/// GNU ld writes a non-PIC global entry's `addis r2,r12,.TOC.-0b@ha;
+/// addi r2,r2,.TOC.-0b@l` as `lis r2,.TOC.@ha; addi r2,r2,.TOC.@l`, so code
+/// placed more than 2 GiB from the TOC still links. bald kept the
+/// r12-relative form and failed: "R_PPC64_REL16_HA ... out of range".
+#[test]
+fn non_pic_global_entries_set_up_the_toc_absolutely() {
+    let Some(p) = setup() else { return };
+    let src = p.write(
+        "far_toc.c",
+        "#include <stdio.h>\nint near_fn(int x);\n\
+         __attribute__((section(\"fartext\"),noinline)) int far_fn(int x) { return near_fn(x) * 2 + 1; }\n\
+         __attribute__((section(\"fartext\"),noinline)) int far_fn2(int x) { return far_fn(x) + 3; }\n\
+         int near_fn(int x) { return x + 10; }\nint main(void) { printf(\"%d %d\\n\", far_fn(1), far_fn2(2)); return 0; }\n",
+    );
+    let obj = p.object(&src, &["-fno-pic", "-fno-asynchronous-unwind-tables"]);
+    for mode in ["-no-pie", "-static"] {
+        let exe = p.build(&format!("far_toc{mode}"), GCC, &[mode, "-Wl,--section-start=fartext=0x100000000"], &[&obj]);
+        p.expect(&exe, "23 28");
+    }
+}

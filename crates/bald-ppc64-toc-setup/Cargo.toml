@@ -1,0 +1,15 @@
+[package]
+name = "bald-ppc64-toc-setup"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
+bald-reloc-records = { path = "../bald-reloc-records" }
+
+[lints]
+workspace = true

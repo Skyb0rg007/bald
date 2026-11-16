@@ -15,6 +15,7 @@ bald-reloc-records = { path = "../bald-reloc-records" }
 bald-output-apply-routing = { path = "../bald-output-apply-routing" }
 bald-elf-ppc64-abi = { path = "../bald-elf-ppc64-abi" }
 bald-ppc64-calls = { path = "../bald-ppc64-calls" }
+bald-ppc64-toc-setup = { path = "../bald-ppc64-toc-setup" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }
 bald-elf-types = { path = "../bald-elf-types" }
