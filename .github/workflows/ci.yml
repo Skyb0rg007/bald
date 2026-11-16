@@ -576,10 +576,10 @@ jobs:
           Get-Command x86_64-w64-mingw32-clang -ErrorAction Stop
           x86_64-w64-mingw32-clang --version | Select-Object -First 1
       - name: Install GNU/LLVM Rust host
-        run: rustup toolchain install 1.99.0-x86_64-pc-windows-gnullvm --profile minimal
+        run: rustup toolchain install 1.100.0-x86_64-pc-windows-gnullvm --profile minimal
       - name: Real gnullvm standard-library link
         env:
-          RUSTUP_TOOLCHAIN: 1.99.0-x86_64-pc-windows-gnullvm
+          RUSTUP_TOOLCHAIN: 1.100.0-x86_64-pc-windows-gnullvm
         run: |
           rustc --version --verbose
           cargo test --profile ci-test --locked -p bald --test pe_runtime rust_gnullvm_standard_library_program_links_and_runs -- --exact --nocapture

@@ -15,7 +15,7 @@ BALD = os.environ.get("BALD", os.path.join(REPO, "target", "debug", "bald"))
 LLD = os.environ.get(
     "COFF_GRID_LLD",
     os.path.expanduser(
-        "~/.rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/"
+        "~/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/lib/rustlib/"
         "x86_64-unknown-linux-gnu/bin/rust-lld"
     ),
 )

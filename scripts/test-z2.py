@@ -18,7 +18,7 @@ WORK = Path(os.environ.get('RELOC_GRID_WORK', str(Path(tempfile.gettempdir()) / 
 TOOLS = Path(os.environ.get('RELOC_GRID_BINUTILS', str(WORK / 'binutils-2.44')))
 RUSTUP = Path(os.environ.get('RUSTUP_HOME', str(Path.home() / '.rustup')))
 LLD = Path(os.environ.get('RELOC_GRID_LLD',
-    str(RUSTUP / 'toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld')))
+    str(RUSTUP / 'toolchains/1.100.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld')))
 SPARC_SYSROOT = Path(os.environ.get('RELOC_GRID_SYSROOT_SPARC64',
     '/usr/sparc64-linux-gnu' if Path('/usr/sparc64-linux-gnu/lib/libc.so.6').exists()
     else str(WORK / 'sysroots/usr/sparc64-linux-gnu')))

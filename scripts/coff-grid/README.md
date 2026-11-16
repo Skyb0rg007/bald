@@ -7,8 +7,8 @@ families:
 
 | family | references | bald personality (argv[0]) |
 |---|---|---|
-| `link` | LLD 23.1.1 `rust-lld -flavor link` | `lld-link` (personality `link`) |
-| `mingw` | GNU ld (`x86_64-w64-mingw32-ld` / `i686-w64-mingw32-ld`, Ubuntu's 2.41.90 = 2.42 snapshot), LLD 23.1.1 `rust-lld -flavor gnu -m i386pep` (MinGW driver) | `ld -m i386pep\|i386pe` (personality `ld`), `ld.lld -m ...` (personality `lld`) |
+| `link` | LLD 23.1.5 `rust-lld -flavor link` | `lld-link` (personality `link`) |
+| `mingw` | GNU ld (`x86_64-w64-mingw32-ld` / `i686-w64-mingw32-ld`, Ubuntu's 2.41.90 = 2.42 snapshot), LLD 23.1.5 `rust-lld -flavor gnu -m i386pep` (MinGW driver) | `ld -m i386pep\|i386pe` (personality `ld`), `ld.lld -m ...` (personality `lld`) |
 
 bald picks the PE personality from `-m i386pep`/`i386pe`/`arm64pe`
 (`bald-args-pe-gnu::emulation`) and GNU-style versus LLD-style from the
@@ -37,7 +37,7 @@ per rule. `report -v` lists every signature.
 
 Requirements: `llvm-mc`, `llvm-dlltool` and `clang` (LLVM 18 here) for the
 MSVC triples, the MinGW binutils (`x86_64-w64-mingw32-ld`,
-`i686-w64-mingw32-ld`), rust 1.99.0's `rust-lld`, and `wine` with both the
+`i686-w64-mingw32-ld`), rust 1.100.0's `rust-lld`, and `wine` with both the
 64- and 32-bit loaders (`wine64`, `wine32:i386`) and an initialized prefix.
 The grid starts a persistent `wineserver -p` and boots the prefix once
 before the first run, so runs do not race on prefix start-up (and Wine's
@@ -50,7 +50,7 @@ a pipe.
 |---|---|---|
 | `COFF_GRID_WORK` | the session scratchpad's `cgwork` | all outputs: `results/`, per-machine `common/` and `work/` |
 | `BALD` | `<repo>/target/debug/bald` | binary under test; hard-linked into `$COFF_GRID_WORK/bin.<pid>/` (symlinks `lld-link`, `ld`, `ld.lld`) for the run |
-| `COFF_GRID_LLD` | rust 1.99.0's `rust-lld` (LLD 23.1.1) | as `-flavor link` and `-flavor gnu -m ...` |
+| `COFF_GRID_LLD` | rust 1.100.0's `rust-lld` (LLD 23.1.5) | as `-flavor link` and `-flavor gnu -m ...` |
 | `COFF_GRID_GNU_LD_AMD64`, `_I386` | `x86_64-w64-mingw32-ld`, `i686-w64-mingw32-ld` | GNU ld |
 | `COFF_GRID_LLVM_MC`, `_DLLTOOL`, `_CLANG`, `_WINE` | from `PATH` | tools |
 | `COFF_GRID_RULES` | `known-differences.toml` here | rules file |

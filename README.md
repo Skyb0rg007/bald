@@ -29,7 +29,7 @@ See [npm packaging](npm/README.md) for artifact layout, local validation, and th
 workflow that builds packages when a GitHub release is published. npm publication
 requires a separate opt-in and is disabled by default.
 
-Bald is not published on crates.io. Install it with Cargo (Rust 1.99 or
+Bald is not published on crates.io. Install it with Cargo (Rust 1.100 or
 newer) from the repository, or with `--path crates/<package>` from a checkout:
 
 ```

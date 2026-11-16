@@ -118,7 +118,7 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work \
-            -e RUSTUP_TOOLCHAIN=1.99.0 rust:1.99.0-alpine3.22 \
+            -e RUSTUP_TOOLCHAIN=1.100.0 rust:1.100.0-alpine3.22 \
             sh npm/build-musl.sh "$PLATFORM"
       - uses: actions/upload-artifact@v7
         with:

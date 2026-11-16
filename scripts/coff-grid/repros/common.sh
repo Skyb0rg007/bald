@@ -10,7 +10,7 @@ REPO=$(cd "$HERE/../../.." && pwd)
 ARCH=${ARCH:-amd64}
 export BALD_CACHE=0 WINEDEBUG=-all
 BALD=${BALD:-$REPO/target/debug/bald}
-RUST_LLD=${COFF_GRID_LLD:-$HOME/.rustup/toolchains/1.99.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld}
+RUST_LLD=${COFF_GRID_LLD:-$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu/lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld}
 case $ARCH in
   amd64) TRIPLE=x86_64-pc-windows-msvc; EMUL=i386pep; DLLM=i386:x86-64; MACH=x64
          GNU=${COFF_GRID_GNU_LD_AMD64:-x86_64-w64-mingw32-ld}; U=
