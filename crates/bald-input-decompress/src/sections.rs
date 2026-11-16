@@ -26,7 +26,12 @@ pub fn parse<'link>(
     let mut sections = FxHashMap::default();
     for (index, header) in inputs.headers.iter().enumerate() {
         let tail = inputs.names.get(header.sh_name as usize..).unwrap_or_default();
-        let legacy = tail.starts_with(b".zdebug_");
+        // As in bfd, a legacy .zdebug section is compressed only when it
+        // starts with its "ZLIB" header; an empty or raw one stays as it is.
+        let legacy = tail.starts_with(b".zdebug_")
+            && crate::section_data(inputs.data, inputs.headers, index, name)?
+                .get(..4)
+                .is_some_and(|magic| magic == b"ZLIB");
         let compressed = header.sh_flags & SHF_COMPRESSED != 0 || legacy;
         // HdrSym counts records and bytes in each object's string table.
         // Preserve those bases by concatenating records without alignment gaps.
