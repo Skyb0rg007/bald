@@ -209,20 +209,22 @@ pub fn fold_versions<'link>(
     }
     // GNU decides whether to split the lookup key when the default is read,
     // before a later strong plain definition can replace the earlier weak one.
-    let mut plain_positions: FxHashMap<GlobalId, usize> = FxHashMap::default();
+    // It compares symbols, not files: `as` writes `foo@@V` after the plain
+    // names of the same object.
+    let mut plain_positions: FxHashMap<GlobalId, (usize, usize)> = FxHashMap::default();
     if !lld_duplicates && version_script.is_some() && !defaults.is_empty() {
         for &(_, name, at, ..) in &defaults {
             if let Some(id) = lookup_gidx(shards, name_hash_keys, &name[..at])
-                && let Some((file, _)) = order(globals[id.index()].def)
+                && let Some(position) = order(globals[id.index()].def)
             {
-                plain_positions.insert(id, file);
+                plain_positions.insert(id, position);
             }
         }
         for event in positional_history.iter() {
             if let PositionalHistory::WeakDefinition { global, file } = *event
                 && let Some(before) = plain_positions.get_mut(&global)
             {
-                *before = (*before).min(file.index());
+                *before = (*before).min((file.index(), 0));
             }
         }
     }
@@ -237,7 +239,7 @@ pub fn fold_versions<'link>(
                 let global = &globals[index.index()];
                 let position = plain_positions.get(&index).copied();
                 (same_symbol(global.def, def)
-                    || position.is_some_and(|before| order(def).is_some_and(|after| before < after.0)))
+                    || position.is_some_and(|before| order(def).is_some_and(|after| before < after)))
                     && version_script.is_some_and(|script| match script.classify(&name[..at]) {
                         None => true,
                         Some(bald_version_script::ExportVersion::Node(node)) => {
