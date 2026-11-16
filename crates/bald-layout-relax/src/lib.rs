@@ -216,7 +216,8 @@ fn gp_owner(layout: &RelaxLayout<'_, '_>, gp: u64) -> Option<usize> {
     if layout.drift.pinned() {
         return None;
     }
-    let named = |name: &[u8]| layout.outsecs.iter().position(|s| s.name.as_ref() == name);
+    // An empty section (`as` always emits .data) owns no address to anchor gp.
+    let named = |name: &[u8]| layout.outsecs.iter().position(|s| s.name.as_ref() == name && s.size != 0);
     let sdata = named(b".sdata");
     if !layout.pcrel_gp {
         return sdata;
@@ -247,7 +248,14 @@ fn gp_owner(layout: &RelaxLayout<'_, '_>, gp: u64) -> Option<usize> {
             owner = Some(candidate);
         }
     }
-    owner
+    // Without .sdata and .data GNU's anchor is __SDATA_BEGIN__, the end of
+    // file-backed data: the section that starts there (.sbss, .bss) owns gp.
+    owner.or_else(|| {
+        let begin = gp.wrapping_sub(0x800);
+        let starts =
+            |s: &OutputSection| s.flags & SHF_ALLOC != 0 && s.flags & SHF_TLS == 0 && s.size != 0 && s.addr == begin;
+        layout.outsecs.iter().position(starts)
+    })
 }
 impl GpWindow {
     /// Where a gp-relative access may point, and how much of the ±2 KB reach
