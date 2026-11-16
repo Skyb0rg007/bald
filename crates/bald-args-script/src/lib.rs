@@ -703,7 +703,19 @@ pub fn apply_implicit_scripts(
         layout.default_precedes |= elf.script.defsyms_only && !layout.lld;
     }
     elf.script.script_sections = sections.map(std::sync::Arc::new);
+    let synthetic = elf.script.script_sections.is_none();
     bald_args_defsym_order::implicit::finish(elf, ordered);
+    // A layout made only now for the ordered defsyms misses what the
+    // options gave the parsed one: `-T*` segment starts, page sizes, -z.
+    if synthetic && let Some(layout) = elf.script.script_sections.as_mut().map(std::sync::Arc::make_mut) {
+        layout.noinhibit_exec = elf.linking.noinhibit_exec;
+        let compact = elf.linking.ld_lld && elf.layout.magic != bald_args_elf::Magic::Normal;
+        if let Some(size) = if compact { Some(1) } else { elf.linking.z_flags.common_page_size } {
+            layout.set_common_page_size(size);
+        }
+        layout.z = bald_script_relro_types::ZRelro::new(elf.layout.relro && !compact, elf.layout.now);
+        set_address_overrides(layout, &elf.layout.section_start, common.image_base, &elf.layout.control);
+    }
     if let Some(capture) = provides {
         // Replay assigned final IDs; INSERT may now prune inactive duplicates.
         // Keep their opening observations even when their AST nodes disappear.
