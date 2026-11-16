@@ -63,7 +63,28 @@ pub fn imported_ifuncs_last(
     resolution: &Resolution<'_>,
     import_order: &mut [GlobalId],
 ) {
-    import_order.sort_by_key(|id| imported_ifunc(dsos, resolution, *id));
+    // A stable sort on this flag is a stable partition. Each flag is a
+    // library hash lookup: evaluate it once per import, in parallel.
+    if !dsos.iter().any(|dso| dso.has_ifunc_definitions) {
+        return;
+    }
+    use rayon::prelude::*;
+    let deferred: Vec<bool> = import_order.par_iter().map(|&id| imported_ifunc(dsos, resolution, id)).collect();
+    if !deferred.contains(&true) {
+        return;
+    }
+    let mut tail = Vec::new();
+    let mut kept = 0;
+    for (index, &defer) in deferred.iter().enumerate() {
+        let id = import_order[index];
+        if defer {
+            tail.push(id);
+        } else {
+            import_order[kept] = id;
+            kept += 1;
+        }
+    }
+    import_order[kept..].copy_from_slice(&tail);
 }
 
 /// Whether global `id` binds to a shared library's IFUNC definition.

@@ -181,7 +181,7 @@ pub fn collect(
         &per_file_got,
     );
     if let Some(ranks) = &symbol_order {
-        import_order.sort_by_key(|id| ranks[id.index()]);
+        rayon::slice::ParallelSliceMut::par_sort_by_key(&mut import_order[..], |id| ranks[id.index()]); // stable
     } else if scan_options.prepare.shared && (scan_options.arch.is_aarch64() || scan_options.arch.is_riscv()) {
         bald_layout_import_flags::order::gnu_ifuncs_last(files, resolution, &mut import_order);
     }
