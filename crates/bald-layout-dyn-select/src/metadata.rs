@@ -25,8 +25,16 @@ pub(super) fn effective_dynamic(
                 return None;
             }
             let original = original_metadata(global);
-            let (source, sym_type, size) =
-                bald_dso_selection_policy::selected_metadata(dsos, global, retained_dsos, options.lld);
+            // LLD binds a weak reference once: one whose library was dropped
+            // stays undefined rather than bind a later library's definition.
+            let demoted = options.lld
+                && matches!(global.def, Definition::WeakUndef)
+                && resolution.discarded_dynamic_sizes.contains_key(&global_index);
+            let (source, sym_type, size) = if demoted {
+                (DynamicSource::UNRESOLVED, global.unresolved_type(), 0)
+            } else {
+                bald_dso_selection_policy::selected_metadata(dsos, global, retained_dsos, options.lld)
+            };
             let mut selected = EffectiveDynamic { source, sym_type, size };
             if options.lld && selected.source.dso().is_none() {
                 selected.sym_type = bald_layout_dyn_common::undefined::lld_type(
