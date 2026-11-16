@@ -9,6 +9,7 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
+bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }

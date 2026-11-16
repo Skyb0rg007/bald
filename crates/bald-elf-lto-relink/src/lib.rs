@@ -69,6 +69,39 @@ fn recorded<'a>(
     Some(())
 }
 
+/// The pruning LLVM applies to a cache bald chose: a week unused, and at most
+/// a tenth of the free space or 8 GiB. LLVM's own default may take three
+/// quarters of the disk.
+const THINLTO_CACHE_POLICY: &str = "cache-policy=prune_after=168h:cache_size=10%:cache_size_bytes=8g";
+
+/// An `--incremental` link's ThinLTO cache beside its relink cache, unless
+/// the command line names one: an edit then recompiles only the modules it
+/// reaches, not all of them. GCC's plugin, index-only and emitting links
+/// keep their options, and a directory that cannot be made means no cache.
+pub fn thinlto_cache(context: &InputContext<'_>, options: &mut Vec<String>, gcc: bool) {
+    let cache = context.cache_read();
+    if gcc
+        || !bald_input_cache_state::incremental_enabled(cache)
+        || options.iter().any(|option| {
+            option.starts_with("cache-dir=")
+                || option.starts_with("thinlto-index-only")
+                || matches!(option.as_str(), "emit-llvm" | "emit-asm" | "bald-lld-emit-asm" | "bald-lld-emit-llvm")
+        })
+    {
+        return;
+    }
+    let Some(directory) = cache.cache_path().map(|path| bald_input_cache_io::side_file(path, ".thinlto")) else {
+        return;
+    };
+    let (Ok(()), Some(name)) = (std::fs::create_dir_all(&directory), directory.to_str()) else {
+        return;
+    };
+    options.push(format!("cache-dir={name}"));
+    if !options.iter().any(|option| option.starts_with("cache-policy=")) {
+        options.push(THINLTO_CACHE_POLICY.to_owned());
+    }
+}
+
 /// The LLVM shared library the plugin loads, found as the dynamic loader
 /// finds it: `DT_RPATH`, `LD_LIBRARY_PATH`, `DT_RUNPATH`, then the system
 /// directories. Every system candidate is recorded, since the loader's cache

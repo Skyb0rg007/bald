@@ -119,3 +119,32 @@ fn a_replaced_plugin_links_in_full() {
     let last = link();
     assert!(relinked(&last), "{last}");
 }
+
+#[test]
+fn an_incremental_thinlto_link_keeps_a_cache_beside_its_relink_cache() {
+    let t = TestDir::new();
+    let ld = t.path("ld.lld");
+    std::os::unix::fs::symlink(bald_executable(), &ld).unwrap();
+    compile(&t, "a", "int a(int x){return x+1;}\n", &["-flto=thin"]);
+    compile(&t, "main", "int a(int);int main(int c,char**v){return a(c);}\n", &["-flto=thin"]);
+    let link = |out: &str, extra: &[&str]| {
+        output_ok(
+            Command::new("clang")
+                .current_dir(t.dir.path())
+                .env_remove("BALD_CACHE")
+                .arg(format!("--ld-path={}", ld.display()))
+                .args(["-flto=thin", "-Wl,--no-fork", "main.o", "a.o", "-o", out])
+                .args(extra),
+            "link fixture",
+        );
+        assert_eq!(Command::new(t.path(out)).status().unwrap().code(), Some(2));
+    };
+    let entries = |dir: &str| std::fs::read_dir(t.path(dir)).map_or(0, |entries| entries.count());
+    link("auto", &["-Wl,--incremental"]);
+    assert!(entries("auto.bald-cache.thinlto") >= 2, "both modules are cached");
+    link("plain", &[]);
+    assert!(!t.path("plain.bald-cache.thinlto").exists(), "only --incremental keeps one");
+    std::fs::create_dir(t.path("own")).unwrap();
+    link("named", &["-Wl,--incremental", "-Wl,--thinlto-cache-dir=own"]);
+    assert!(entries("own") >= 2 && !t.path("named.bald-cache.thinlto").exists(), "a named cache is used instead");
+}

@@ -2478,6 +2478,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-elf",
+ "bald-input-cache-io",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-file-name",
@@ -7841,6 +7842,7 @@ dependencies = [
  "anyhow",
  "bald-dynamic",
  "bald-dynamic-library",
+ "bald-elf-lto-relink",
  "bald-error",
  "bald-execution",
  "bald-gcc-lto-discovery",
