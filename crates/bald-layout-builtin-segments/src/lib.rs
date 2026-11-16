@@ -38,12 +38,15 @@ pub fn empty_starts_with_cursor(
             continue;
         }
         let statement = default_order(name, 0, 0);
-        if let Some(position) = order.iter().position(|&id| {
+        let ranked = |id: OutputSectionId, below: bool| {
             let section = &outsecs[id];
             section.size != 0
                 && section.flags & bald_elf_types::SHF_ALLOC != 0
-                && default_order(&section.name, section.flags, section.sh_type) >= statement
-        }) {
+                && (default_order(&section.name, section.flags, section.sh_type) < statement) == below
+        };
+        // The successor comes after what the missing one follows, not ahead (2.44's `.lrodata`).
+        let after = order.iter().rposition(|&id| ranked(id, true)).map_or(0, |last| last + 1);
+        if let Some(position) = order[after..].iter().position(|&id| ranked(id, false)).map(|at| at + after) {
             let successor = &outsecs[order[position]];
             if default_order(&successor.name, successor.flags, successor.sh_type) == statement {
                 continue;
