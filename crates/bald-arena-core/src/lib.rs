@@ -362,6 +362,20 @@ impl AlignArena {
         let blocks = self.blocks.get();
         self.blocks.set(blocks.saturating_add(1));
         let block_size = Self::BLOCK << blocks.min(Self::MAX_BLOCK_SHIFT);
+        #[cfg(target_os = "linux")]
+        if need <= bald_arena_stock::SIZE
+            && let Some(addr) = bald_arena_stock::take()
+        {
+            // SAFETY: a fresh, populated, zeroed anonymous block no one else holds.
+            unsafe {
+                let mapping = storage.retain_mapping(Mapping::new(addr as *mut u8, bald_arena_stock::SIZE, 1));
+                let start = mapping.address();
+                self.drops.set(&mapping.drop_heads[0]);
+                self.end.set(start.add(mapping.size));
+                self.cur.set(start.add(need));
+                return std::slice::from_raw_parts_mut(start, len);
+            }
+        }
         let block = Self::map_block(storage, need.max(block_size));
         let start = block.bytes.as_mut_ptr();
         self.drops.set(block.drops);

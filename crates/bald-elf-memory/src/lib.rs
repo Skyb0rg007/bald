@@ -68,6 +68,8 @@ pub fn start_layout_prepopulate(
     if !cfg!(target_os = "linux") || relocatable {
         return Ok(None);
     }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    start_arena_stock(inputs.len(), link_workers);
     // A large existing output supplies a concrete page estimate even when
     // a few archives hide the link's scale from command-line shape heuristics.
     // Section GC does not change that: unprepared pages leave the write's
@@ -211,6 +213,22 @@ fn smt_preparation_workers(workers: usize, foreground: usize, bytes: usize) -> u
         && !bald_pool_topology::linux_hybrid_host()
         && bald_pool_topology::affinity_topology() == Some((32, 16));
     MEMORY_POLICY.smt_prepopulate_workers(workers, foreground, bytes, host, full)
+}
+
+/// A 16-worker link on a full 32-thread SMT host leaves a sibling idle per
+/// core; let helpers there take the arena's page faults off the workers.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn start_arena_stock(inputs: usize, foreground: usize) {
+    if foreground != 16 || inputs < 8192 {
+        return;
+    }
+    let topology = bald_pool_topology::TopologySnapshot::current();
+    let host = (topology.logical_cpus(), topology.logical_per_core(), topology.performance_cores());
+    let full = host == (32, 2, None)
+        && !bald_pool_topology::linux_hybrid_host()
+        && bald_pool_topology::affinity_topology() == Some((32, 16));
+    let (threads, bytes) = MEMORY_POLICY.smt_arena_stock(inputs, foreground, host, full);
+    bald_arena_stock::stock(threads, bytes.div_ceil(bald_arena_stock::SIZE));
 }
 
 fn defer_output_until_inputs(foreground: usize) -> bool {

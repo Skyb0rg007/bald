@@ -334,6 +334,27 @@ impl MemoryPolicy {
         }
     }
 
+    /// Helpers and bytes for the arena's populated stock (see
+    /// `bald_arena_stock`). Chrome release opens 45k inputs, and its 16
+    /// workers spend input opening queued on mmap_lock with SMT siblings
+    /// idle: four helpers stocking 768 MiB (about half its arena) there
+    /// gained 32 ms. Thin archives hide input bytes at this point, so the
+    /// stock scales with the command's inputs. ClickHouse (1.1k inputs)
+    /// opens with its workers busy, and the same stock cost it 3%.
+    pub fn smt_arena_stock(
+        self,
+        inputs: usize,
+        foreground: usize,
+        (cpus, siblings, performance): (usize, usize, Option<usize>),
+        full_affinity: bool,
+    ) -> (usize, usize) {
+        if inputs >= 8192 && foreground == 16 && cpus == 32 && siblings == 2 && performance.is_none() && full_affinity {
+            (4, inputs.saturating_mul(40 << 10).min(1 << 30))
+        } else {
+            (0, 0)
+        }
+    }
+
     #[inline]
     pub fn prepopulate_workers(self, mib: usize, link_workers: usize) -> usize {
         if mib == 1_024 {

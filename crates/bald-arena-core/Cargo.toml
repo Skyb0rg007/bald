@@ -14,6 +14,9 @@ rayon.workspace = true
 bald-memory-advice = { path = "../bald-memory-advice" }
 bald-input-name = { path = "../bald-input-name" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+bald-arena-stock = { path = "../bald-arena-stock" }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_System_Memory"] }
 
