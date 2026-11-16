@@ -3754,6 +3754,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-toolchain-proof"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-notes",
+ "bald-input-cache-state",
+ "bald-input-fingerprint",
+ "bald-input-load",
+ "bald-input-name",
+ "bald-input-note",
+]
+
+[[package]]
 name = "bald-version-collating"
 version = "1.0.0"
 dependencies = [
@@ -4100,6 +4112,7 @@ dependencies = [
  "bald-special-output",
  "bald-subprocess",
  "bald-timing",
+ "bald-toolchain-proof",
  "bald-wasm-archive",
  "bald-wasm-archive-resolve",
  "bald-wasm-args",
@@ -4117,6 +4130,7 @@ dependencies = [
  "bald-wasm-incr-snapshot",
  "bald-wasm-incr-state",
  "bald-wasm-load",
+ "bald-wasm-lto",
  "bald-wasm-memory-layout",
  "bald-wasm-memory-types",
  "bald-wasm-memory-values",
