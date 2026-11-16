@@ -79,7 +79,7 @@ fn compact_lld_pages_override_explicit_sizes_without_changing_gnu() {
             parsed.elf.layout.magic = magic;
             let args = LinkArgs { common: &parsed.common, elf: &parsed.elf };
             assert_eq!(
-                super::max_page_size(&args, Arch::Arm, false),
+                super::max_page_size(&args, Arch::Arm, false, &Default::default()),
                 if lld && magic != Magic::Normal { 1 } else { 65536 }
             );
         }

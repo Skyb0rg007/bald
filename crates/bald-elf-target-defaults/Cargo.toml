@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-args-elf = { path = "../bald-args-elf" }
+bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-loongarch = { path = "../bald-elf-loongarch" }
 bald-dynamic = { path = "../bald-dynamic" }

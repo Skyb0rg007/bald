@@ -419,7 +419,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         && args.elf.script.script_sections.as_ref().is_none_or(|s| s.insert().is_some());
     let bare_image = bare && !relocatable && !args.elf.output_kind.is_shared() && !args.elf.output_kind.is_pie();
     let common = args.elf.linking.z_flags.common_page_size;
-    let page_size = bald_elf_target_defaults::max_page_size(args, arch, bare);
+    let page_size = bald_elf_target_defaults::max_page_size(args, arch, bare, diagnostics);
     if !args.elf.linking.ld_lld
         && args.elf.layout.max_page_size.is_some()
         && let Some(common) = common.filter(|&common| common > page_size)

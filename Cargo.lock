@@ -3696,6 +3696,7 @@ name = "bald-elf-target-defaults"
 version = "1.0.0"
 dependencies = [
  "bald-args",
+ "bald-args-diagnostics",
  "bald-args-elf",
  "bald-dynamic",
  "bald-elf-arm",
