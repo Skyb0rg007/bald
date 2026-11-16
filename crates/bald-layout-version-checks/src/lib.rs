@@ -152,16 +152,17 @@ pub fn check(
     {
         asterisks(script, diagnostics);
     }
+    // Both GNU ld and lld report every missing name, not just the first.
+    let unreported = std::cell::RefCell::new(Vec::new());
     let report_missing = |name: &[u8]| -> anyhow::Result<()> {
-        let error = missing(name);
         if script.lld
             && let Some(diagnostics) = diagnostics.filter(|d| d.recovering_errors())
         {
-            diagnostics.warn(format_args!("{error}"));
-            Ok(())
+            diagnostics.warn(format_args!("{}", missing(name)));
         } else {
-            Err(error)
+            unreported.borrow_mut().push(name.to_vec());
         }
+        Ok(())
     };
     // The checks below ask about each exact global and its versioned
     // spellings: answer those from one parallel scan, which finds them by
@@ -458,6 +459,15 @@ pub fn check(
                 }
             }
         }
+    }
+    let unreported = unreported.into_inner();
+    if let [first, rest @ ..] = unreported.as_slice() {
+        let mut message = missing(first).to_string();
+        for name in rest {
+            message.push('\n');
+            message.push_str(&missing(name).to_string());
+        }
+        return Err(bald_error::invalid_invocation(message));
     }
     Ok(())
 }
