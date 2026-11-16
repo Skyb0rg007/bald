@@ -401,12 +401,18 @@ fn apply_relocations_loop<
                         || (off > 1
                             && src.get(off - 2) == Some(&0x0f)
                             && src.get(off - 1).is_some_and(|b| b & 0xf0 == 0x80))));
-            a = layout.deletions.remap_addend(
-                bald_input_types::InputSectionId::new(job.section.file(), section),
-                obj.symbols[sym_idx].st_value,
-                a,
-                if branch { 4 } else { 0 },
-            );
+            // A non-branch PC-relative addend (a jump table's `.LBB - .LJTI`)
+            // is no offset into the target: trailing-jump deletion moves no
+            // byte inside a kept section, so it stays.
+            let pc_relative = matches!(rtype, bald_elf_types::R_X86_64_PC32 | bald_elf_types::R_X86_64_PC64);
+            if branch || !pc_relative {
+                a = layout.deletions.remap_addend(
+                    bald_input_types::InputSectionId::new(job.section.file(), section),
+                    obj.symbols[sym_idx].st_value,
+                    a,
+                    if branch { 4 } else { 0 },
+                );
+            }
         }
         if value == 0 && !is_merge {
             if symbol_flags[sym_idx] & bald_input_types::symbol_flags::DISCARDED != 0 {
