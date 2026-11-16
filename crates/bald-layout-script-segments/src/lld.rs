@@ -72,7 +72,8 @@ pub fn header_loads_retained(
 }
 
 /// Before the first address walk, a backend host can still have size zero
-/// even though the prepared replay already knows it will contain bytes.
+/// even though the prepared replay already knows it will contain bytes. An
+/// orphan keeps the previous memory region and no load region, as in LLD.
 pub fn header_loads_prepared(
     outputs: &[OutputSection],
     order: &[OutputSectionId],
@@ -105,7 +106,8 @@ pub fn header_loads_prepared(
             | bald_script_sections::Command::Discard(_)
             | bald_script_sections::Command::Assert(..) => None,
         });
-        let regions = description.map(|o| (o.region.as_deref(), o.lma_region.as_deref())).unwrap_or_default();
+        let orphan: (Option<&[u8]>, _) = (previous.and_then(|(region, _)| region), None);
+        let regions = description.map_or(orphan, |o| (o.region.as_deref(), o.lma_region.as_deref()));
         let changed = previous.is_some_and(|p| p != regions)
             || previous.is_some() && description.is_some_and(|o| o.at.is_some() || o.overlay.is_some());
         let relro_end = lld.relro.is_some_and(|now| {
