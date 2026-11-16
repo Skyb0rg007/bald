@@ -111,6 +111,32 @@ fn lazy_definition(index: &[(u64, &[u8])], name: &[u8], hash: u64) -> LazyDefini
     found
 }
 
+/// lld warns, once, about a `*` both global and local, or global in two
+/// nodes, walking the nodes last first.
+fn asterisks(script: &VersionScript, diagnostics: &bald_args_diagnostics::Diagnostics) {
+    let star = |node: &VersionNode, local: bool| {
+        [false, true].iter().any(|&cpp| node.patterns(cpp, local).iter().any(|p| matches!(p, bald_symbol_pattern::Pattern::Any)))
+    };
+    let (mut global, mut local) = (false, false);
+    for node in script.nodes.iter().rev() {
+        for is_local in [false, true] {
+            if !star(node, is_local) {
+                continue;
+            }
+            let message = if is_local && global || !is_local && local {
+                "wildcard pattern '*' is used for both 'local' and 'global' scopes in version script"
+            } else if !is_local && global {
+                "wildcard pattern '*' is used for multiple version definitions in version script"
+            } else {
+                (local, global) = (is_local, !is_local);
+                continue;
+            };
+            diagnostics.warn(format_args!("{message}"));
+            return;
+        }
+    }
+}
+
 pub fn check(
     script: &VersionScript,
     resolution: &Resolution<'_>,
@@ -119,6 +145,11 @@ pub fn check(
     explicitly_versioned: &FxHashMap<bald_input_types::GlobalId, (Vec<u8>, bool)>,
     diagnostics: Option<&bald_args_diagnostics::Diagnostics>,
 ) -> anyhow::Result<()> {
+    if script.lld
+        && let Some(diagnostics) = diagnostics
+    {
+        asterisks(script, diagnostics);
+    }
     let report_missing = |name: &[u8]| -> anyhow::Result<()> {
         let error = missing(name);
         if script.lld

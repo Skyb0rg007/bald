@@ -7713,6 +7713,7 @@ dependencies = [
  "bald-layout-dyn-common",
  "bald-rayon",
  "bald-resolve-types",
+ "bald-symbol-pattern",
  "bald-version-script",
  "bstr",
  "rustc-hash",

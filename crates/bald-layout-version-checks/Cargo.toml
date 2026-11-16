@@ -12,6 +12,7 @@ rayon.workspace = true
 bald-input-types = { path = "../bald-input-types" }
 bstr.workspace = true
 anyhow.workspace = true
+bald-symbol-pattern = { path = "../bald-symbol-pattern" }
 bald-version-script = { path = "../bald-version-script" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
