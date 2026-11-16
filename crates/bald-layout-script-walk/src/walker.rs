@@ -217,6 +217,9 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                     cursor,
                     (self.dot, self.ignored_dot, self.section_resume),
                 );
+                if inputs.ignored_after_removed(output, stripped, cursor.2.is_some()) {
+                    (self.dot, self.ignored_dot, self.section_resume) = cursor;
+                }
                 if inputs.lld {
                     if !bald_layout_script_segments::lld::absent(output, script, &inputs.empty_retention)
                         && (output.inputs.any() || output.inputs.boundary() || !stripped)
