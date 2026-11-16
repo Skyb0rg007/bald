@@ -544,6 +544,7 @@ mod tests {
             fixed_macho_inputs: None,
             max_files: 1024,
             rebuilt_limit: None,
+            rebuilt_most: usize::MAX,
         };
         let (local, _) = read_candidate(&check, Some(observed), reads).unwrap();
         let mapped_reads = Reads { map_medium: true, ..reads };
