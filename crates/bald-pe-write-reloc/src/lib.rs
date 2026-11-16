@@ -67,6 +67,19 @@ fn write_address32(mut field: Field<'_, 4>, target: u64, base: u64, name: fmt::A
     }
     write_checked_u32(field, i128::from(target) + i128::from(base) + i128::from(addend), name)
 }
+#[inline]
+fn write_relative32(mut field: Field<'_, 4>, target: u64, site: u64, extra: u16) -> Result<()> {
+    let addend = field.read_signed_le();
+    if (target | site) <= u64::from(u32::MAX) {
+        let value = target as i64 - site as i64 - 4 - i64::from(extra) + i64::from(addend);
+        if let Ok(value) = i32::try_from(value) {
+            field.write_signed_le(value);
+            return Ok(());
+        }
+    }
+    let value = i128::from(target) - i128::from(site) - 4 - i128::from(extra) + i128::from(addend);
+    write_checked_i32(field, value, format_args!("AMD64 REL32"))
+}
 #[derive(Clone, Copy)]
 pub struct RelocInput {
     pub target_absolute: bool,
@@ -180,13 +193,8 @@ pub fn apply_reloc(file: &mut [u8], input: RelocInput, base_relocs: &mut Vec<(u6
         | IMAGE_REL_AMD64_REL32_3
         | IMAGE_REL_AMD64_REL32_4
         | IMAGE_REL_AMD64_REL32_5 => {
-            let mut output = output_field::<4>(file, field)?;
-            let extra = (rtype - IMAGE_REL_AMD64_REL32) as i64;
-            let value = i128::from(output.read_signed_le()) + i128::from(target_rva)
-                - i128::from(site_rva)
-                - 4
-                - i128::from(extra);
-            output.write_le(value as u32);
+            let output = output_field::<4>(file, field)?;
+            write_relative32(output, target_rva, site_rva, rtype - IMAGE_REL_AMD64_REL32)?;
         }
         other => {
             let Some(form) = SharedForm::of(&input) else {
@@ -196,6 +204,33 @@ pub fn apply_reloc(file: &mut [u8], input: RelocInput, base_relocs: &mut Vec<(u6
         }
     }
     Ok(())
+}
+
+/// Preserve GCC/COFF's guarded call to an unresolved weak function at null.
+/// The binding proof is consulted only after a failed ordinary relocation;
+/// valid fields retain the shared writer's fast path and allocate no state.
+#[inline]
+pub fn apply_reloc_with_weak(
+    file: &mut [u8],
+    input: RelocInput,
+    base_relocs: &mut Vec<(u64, u16)>,
+    undefined_weak: impl FnOnce() -> bool,
+) -> Result<()> {
+    let result = apply_reloc(file, input, base_relocs);
+    if result.is_err()
+        && input.target_absolute
+        && input.target_rva == 0
+        && input.machine == IMAGE_FILE_MACHINE_AMD64
+        && input.rtype == IMAGE_REL_AMD64_REL32
+        && input.field.checked_sub(1).and_then(|at| file.get(at)).is_some_and(|op| matches!(op, 0xe8 | 0xe9))
+        && undefined_weak()
+    {
+        let mut field = output_field::<4>(file, input.field)?;
+        let next = input.image_base.wrapping_add(input.site_rva).wrapping_add(4);
+        field.write_le(field.read_le().wrapping_sub(next as u32));
+        return Ok(());
+    }
+    result
 }
 /// Add an ARM64 instruction relocation value to an existing imm12 field. `range_limit` removes high encoded bits that would extend beyond the
 /// relocation's byte range after a load/store scale is applied.
@@ -403,13 +438,14 @@ fn apply_absolute(file: &mut [u8], input: RelocInput) -> Result<()> {
         let value = i128::from(field.read_signed_le()) + i128::from(input.target_rva as i64);
         write_checked_u32(field, value, format_args!("absolute ADDR32"))?;
     } else if !arm64 && (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&input.rtype) {
-        // As lld-link: the 32-bit difference from the site's address,
-        // truncated (an absolute is rarely within reach of the image).
-        let mut field = output_field::<4>(file, input.field)?;
-        let extra = u64::from(input.rtype - IMAGE_REL_AMD64_REL32);
-        let site = input.image_base.wrapping_add(input.site_rva + 4 + extra);
-        let value = (field.read_le() as u64).wrapping_add(input.target_rva.wrapping_sub(site));
-        field.write_le(value as u32);
+        let field = output_field::<4>(file, input.field)?;
+        let extra = i128::from(input.rtype - IMAGE_REL_AMD64_REL32);
+        let value = i128::from(field.read_signed_le()) + i128::from(input.target_rva)
+            - i128::from(input.image_base)
+            - i128::from(input.site_rva)
+            - 4
+            - extra;
+        write_checked_i32(field, value, format_args!("absolute AMD64 REL32"))?;
     } else if arm64 {
         return apply_absolute_arm64(file, input);
     } else if input.rtype != 0 {

@@ -2035,11 +2035,12 @@ ones, from COFF objects, import libraries and static archives.
   Both targets emit HIGHLOW base relocations for image-defined ADDR32
   targets, including ARM64 where LLD omits the fixup. Absolute symbols
   remain absolute, and fixed images omit base relocations as requested.
-  As GNU ld (and not ld.lld's MinGW driver or lld-link, which truncate),
-  bald as `ld` refuses a field out of reach ("relocation truncated to
-  fit"): AMD64 REL32/REL32_1..5 and ADDR32NB to an absolute or undefined
-  weak symbol (plain REL32 to an undefined weak, GCC's `if (f) f();`,
-  wraps) and i386 REL32 (DISP32), with BFD's overflow arithmetic; x86
+  AMD64 REL32/REL32_1..5 displacements must fit signed 32 bits in every
+  personality, including absolute targets. A plain REL32 call or tail jump
+  to an unresolved weak function at zero retains GCC's guarded-call
+  convention (`if (f) f();`); address loads and ordinary non-weak absolute targets
+  receive no such exemption. GNU mode additionally applies BFD's overflow
+  arithmetic to ADDR32NB and i386 REL32 (DISP32); x86
   SECREL to an absolute symbol writes its value and SECTION writes 0.
 - In a PE emulation (`-m i386pep`/`i386pe`, ld.lld's ARM64 `-m arm64pe`,
   which `clang --target=aarch64-w64-mingw32 -fuse-ld=lld` passes, or a

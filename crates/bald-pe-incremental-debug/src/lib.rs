@@ -15,7 +15,7 @@ use bald_pe_relocation_routing::relocation_window;
 use bald_pe_resolve_target::{RelocTargetContext, resolve_target};
 use bald_pe_write_plan::{self as plan, Def, OutSec, Placement};
 use bald_pe_write_prepare::Prepared;
-use bald_pe_write_reloc::{RelocInput, apply_reloc};
+use bald_pe_write_reloc::{RelocInput, apply_reloc_with_weak};
 use bald_pe_write_types::OutputSectionId;
 use rustc_hash::FxHashSet;
 struct Reloc {
@@ -264,7 +264,7 @@ fn apply(o: &CoffObject<'_>, si: usize, c: &Context) -> Option<Vec<u8>> {
                     .then(|| binding(c, r.symbol.index(), r.rtype))
                     .flatten()
             })?;
-        apply_reloc(
+        apply_reloc_with_weak(
             &mut bytes,
             RelocInput {
                 machine: o.header.machine,
@@ -278,6 +278,14 @@ fn apply(o: &CoffObject<'_>, si: usize, c: &Context) -> Option<Vec<u8>> {
                 image_base: c.image_base,
             },
             &mut bases,
+            || {
+                o.sections[si].characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
+                    && o.weak_fallback_index(r.symbol).and_then(|index| o.symbols.get(index.index())).is_some_and(
+                        |fallback| {
+                            fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE && fallback.value == 0
+                        },
+                    )
+            },
         )
         .ok()?;
     }

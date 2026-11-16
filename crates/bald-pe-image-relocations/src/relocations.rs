@@ -349,7 +349,15 @@ fn apply_section(
         {
             continue;
         }
-        if let Err(error) = bald_pe_write_reloc::apply_reloc(file, input, base_relocations) {
+        if let Err(error) = bald_pe_write_reloc::apply_reloc_with_weak(file, input, base_relocations, || {
+            object.sections[job.section].characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
+                && object
+                    .weak_fallback_index(reloc.symbol)
+                    .and_then(|index| object.symbols.get(index.index()))
+                    .is_some_and(|fallback| {
+                        fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE && fallback.value == 0
+                    })
+        }) {
             // The shared writer already checks ADDR32. Preserve GNU's detailed
             // diagnostic on failure without checking every valid field twice.
             if opts.gnu && reloc.rtype == bald_coff_types::IMAGE_REL_AMD64_ADDR32 {

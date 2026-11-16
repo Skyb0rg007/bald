@@ -790,7 +790,7 @@ fn gnu_refuses_truncated_absolute_relocations() {
         assert!(!out.status.success(), "{object} linked");
         assert!(stderr.contains(&format!("relocation truncated to fit: {name} against symbol `far'")), "{stderr}");
         let out = link(false, &[object, "abs.o"]);
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.status.success(), object != "rel.o", "{}", String::from_utf8_lossy(&out.stderr));
     }
     let out = link(true, &["rel.o", "near.o"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -878,11 +878,12 @@ fn gnu_relocation_reach_follows_bfd() {
             "{inputs:?}: {}",
             stderr(&out)
         );
-        // ld.lld's MinGW driver truncates, as LLD's does.
+        // AMD64 displacements are checked in both modes. The unrelated
+        // ADDR32NB and i386 BFD policy differences remain unchanged.
         #[cfg(unix)]
-        assert_ok(&link("l", false, inputs));
+        assert_eq!(link("l", false, inputs).status.success(), inputs[0] != "rel");
     }
-    assert_ok(&link("w", true, &["weak_rel"]));
+    assert!(!link("w", true, &["weak_rel"]).status.success(), "a weak LEA must still reach null");
     assert_ok(&link("r", true, &["rva_low", "c0"]));
     let data = |image: &str| bald_test_support_pe::pe::pe_section_bytes(&t.path(image), b".data");
     for inputs in [&["secrel", "abs"], &["secrel32", "abs32"]] {

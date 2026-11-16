@@ -33,7 +33,7 @@ use bald_pe_incr_model::Resolved;
 use bald_pe_incr_place::place::Layout;
 use bald_pe_incr_state::state::State;
 use bald_pe_write_plan::NO_RVA;
-use bald_pe_write_reloc::{RelocInput, apply_reloc};
+use bald_pe_write_reloc::{RelocInput, apply_reloc_with_weak};
 
 /// What a re-placed object adds to the image's tables.
 #[derive(Default)]
@@ -253,7 +253,7 @@ fn relocate(
         }
         let section_offset =
             out.and_then(|out| state.outputs.get(out as usize)).map(|o| target.rva.wrapping_sub(o.rva));
-        apply_reloc(
+        apply_reloc_with_weak(
             &mut bytes,
             RelocInput {
                 target_absolute: target.absolute,
@@ -267,6 +267,13 @@ fn relocate(
                 image_base: state.image_base,
             },
             &mut emitted.bases,
+            || {
+                header.characteristics & bald_coff_types::IMAGE_SCN_CNT_CODE != 0
+                    && object
+                        .weak_fallback_index(r.symbol)
+                        .and_then(|index| object.symbols.get(index.index()))
+                        .is_some_and(|fallback| fallback.section_number == IMAGE_SYM_ABSOLUTE && fallback.value == 0)
+            },
         )
         .map_err(|e| format!("{}: {e}", object.name))?;
     }

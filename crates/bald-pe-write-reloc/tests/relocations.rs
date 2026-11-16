@@ -46,9 +46,7 @@ fn addr32nb_preserves_signed_addends_and_checks_the_result() {
 }
 
 #[test]
-fn amd64_relative_fields_wrap_like_lld_and_validate_storage() {
-    // GNU's overflow refusal is a frontend policy; this shared field writer
-    // retains LLD's modulo-32-bit displacement for every REL32_N encoding.
+fn amd64_relative_fields_check_signed_reach_and_validate_storage() {
     for kind in IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5 {
         for (target, site, addend, expected) in [
             (u64::from(u32::MAX), 0, 0i32, 0xffff_fffbu32),
@@ -57,8 +55,16 @@ fn amd64_relative_fields_wrap_like_lld_and_validate_storage() {
             (0x1000, 0x2000, -4, 0xffff_eff8),
         ] {
             let mut field = addend.to_le_bytes();
-            apply_reloc(&mut field, input(IMAGE_FILE_MACHINE_AMD64, kind, target, site), &mut Vec::new()).unwrap();
-            assert_eq!(u32::from_le_bytes(field), expected.wrapping_sub(u32::from(kind - IMAGE_REL_AMD64_REL32)),);
+            let value =
+                target as i128 - site as i128 - 4 - i128::from(kind - IMAGE_REL_AMD64_REL32) + i128::from(addend);
+            let result = apply_reloc(&mut field, input(IMAGE_FILE_MACHINE_AMD64, kind, target, site), &mut Vec::new());
+            if i32::try_from(value).is_ok() {
+                result.unwrap();
+                assert_eq!(u32::from_le_bytes(field), expected.wrapping_sub(u32::from(kind - IMAGE_REL_AMD64_REL32)));
+            } else {
+                assert!(result.unwrap_err().to_string().contains("exceeds signed 32 bits"));
+                assert_eq!(field, addend.to_le_bytes());
+            }
         }
         assert!(apply_reloc(&mut [0; 3], input(IMAGE_FILE_MACHINE_AMD64, kind, 0x1000, 0), &mut Vec::new(),).is_err());
     }
