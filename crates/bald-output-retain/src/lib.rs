@@ -97,13 +97,6 @@ fn stamp(path: &Path) -> Option<[u8; 40]> {
     Some(bytes)
 }
 
-/// Where the output's file is named once more, to be the next copy.
-fn spare_path(kept: &Path) -> PathBuf {
-    let mut path = kept.as_os_str().to_owned();
-    path.push(".spare");
-    PathBuf::from(path)
-}
-
 fn stamp_path(kept: &Path) -> PathBuf {
     let mut path = kept.as_os_str().to_owned();
     path.push(".stamp");
@@ -242,7 +235,8 @@ pub fn recycle(output: &Path, cache: &Path) -> bool {
 /// Drop the kept copy, when the cache it belongs to is no longer good.
 pub fn forget(cache: &Path) {
     let kept = path_beside(cache);
-    let _ = std::fs::remove_file(spare_path(&kept));
+    #[cfg(target_os = "linux")]
+    let _ = std::fs::remove_file(bald_output_spare::beside(&kept));
     #[cfg(target_os = "linux")]
     bald_retained_build_id::forget(&kept);
     let _ = std::fs::remove_file(stamp_path(&kept));

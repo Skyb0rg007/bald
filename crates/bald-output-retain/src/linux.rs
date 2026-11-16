@@ -55,11 +55,17 @@ pub(super) fn copy(
     // The file the output before this one was, written over: a third of
     // what a new file costs (`bald_output_spare`). A forked link's parent
     // has gone, and cargo drops its name for the old output about now.
-    let spare = crate::spare_path(to);
+    let spare = bald_output_spare::beside(to);
     let wait = std::time::Duration::from_millis(if bald_input_cache_io::output_digest::forked() { 250 } else { 0 });
     let again = (len >= bald_output_spare::LEAST).then(|| bald_output_spare::claim(&spare, &source, wait)).flatten();
     if let Some(file) = again {
-        let filled = bald_output_spare::fill(&source, &file, &extents, len)
+        // Only what the patch changed, where the link's record of the
+        // output's digests tells that from what the file has.
+        let id = expected.and_then(|seal| seal.digest()).and_then(|id| Some((id.build_id_at()? as usize, id.bytes())));
+        let same = id.and_then(|(at, id)| bald_build_id_ledger::same(&to.with_extension(""), len as usize, (at, &id)));
+        let piece = bald_build_id_ledger::PIECE;
+        let mended = same.is_some_and(|same| bald_output_spare::mend(&source, &file, len, piece, &same).is_ok());
+        let filled = (if mended { Ok(()) } else { bald_output_spare::fill(&source, &file, &extents, len) })
             .and_then(|()| verify(&source, &file, &before, expected))
             .and_then(|()| file.set_permissions(before.permissions()))
             .and_then(|()| file.set_modified(modified));

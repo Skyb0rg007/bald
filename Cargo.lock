@@ -11929,6 +11929,7 @@ name = "bald-output-retain"
 version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-build-id-ledger",
  "bald-env",
  "bald-input-cache-format",
  "bald-input-cache-io",

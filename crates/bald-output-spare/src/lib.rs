@@ -77,6 +77,50 @@ pub fn claim(spare: &Path, source: &File, wait: Duration) -> Option<File> {
     (file.metadata().ok()?.nlink() == 1).then_some(file)
 }
 
+/// Where the output a copy at `kept` is of is named once more.
+pub fn beside(kept: &Path) -> std::path::PathBuf {
+    let mut path = kept.as_os_str().to_owned();
+    path.push(".spare");
+    path.into()
+}
+
+/// Make `spare` the `len` bytes `source` is, writing only the pieces of
+/// `piece` bytes that `same` does not say are the source's already: the
+/// file was the output before this one, and a patch changes little of it.
+/// (Reading 3 GiB to tell takes a fifth of what writing them does.)
+pub fn mend(
+    source: &File,
+    spare: &File,
+    len: u64,
+    piece: u64,
+    same: &(dyn Fn(usize, &[u8]) -> bool + Sync),
+) -> io::Result<()> {
+    spare.set_len(len)?;
+    let count = len.div_ceil(piece) as usize;
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let (next, threads) = (AtomicUsize::new(0), cores.min(16).min(count).max(1));
+    let check = || -> io::Result<()> {
+        let mut buffer = vec![0u8; piece as usize];
+        loop {
+            let k = next.fetch_add(1, Ordering::Relaxed);
+            if k >= count {
+                return Ok(());
+            }
+            let start = k as u64 * piece;
+            let bytes = &mut buffer[..(len - start).min(piece) as usize];
+            spare.read_exact_at(bytes, start)?;
+            if !same(k, bytes) {
+                source.read_exact_at(bytes, start)?;
+                spare.write_all_at(bytes, start)?;
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads).map(|_| scope.spawn(check)).collect();
+        workers.into_iter().try_for_each(|worker| worker.join().unwrap_or_else(|_| Err(io::Error::other("copy"))))
+    })
+}
+
 /// Make `spare` `len` bytes: `source`'s in `extents` (ascending ranges),
 /// and zeros, which take no room, everywhere else.
 pub fn fill(source: &File, spare: &File, extents: &[(u64, u64)], len: u64) -> io::Result<()> {
@@ -156,5 +200,12 @@ mod tests {
         assert_eq!(std::fs::read(&spare).unwrap(), std::fs::read(&new).unwrap());
         assert_ne!(file.metadata().unwrap().ino(), source.metadata().unwrap().ino());
         assert!(file.metadata().unwrap().blocks() * 512 < len);
+        // Mended, it is the source again whatever it held, by what is said
+        // of each piece: here, that only the second is the source's.
+        file.write_all_at(&[9; 3 << 20], 100).unwrap();
+        let second = std::fs::read(&new).unwrap()[1 << 20..2 << 20].to_vec();
+        file.write_all_at(&second, 1 << 20).unwrap();
+        super::mend(&source, &file, len, 1 << 20, &|k, bytes| k == 1 && bytes == second).unwrap();
+        assert_eq!(std::fs::read(&spare).unwrap(), std::fs::read(&new).unwrap());
     }
 }

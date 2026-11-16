@@ -14,6 +14,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"BALDBID1";
+/// The bytes of a piece [`same`] speaks of.
+pub const PIECE: u64 = DIGEST_CHUNK as u64;
 const PARTIAL: usize = std::mem::size_of::<DigestPartial>();
 
 fn path(cache: &Path) -> PathBuf {
@@ -101,6 +103,24 @@ pub fn update(
     Some(digest_finish(&partials, image.len())[..old_id.len()].to_vec())
 }
 
+/// Whether piece `k` of a file (`DIGEST_CHUNK` bytes, or the file's last)
+/// is what the `len`-byte output with the build ID `id` at `at` has there:
+/// by the record's digests, if they finish to that ID. The pieces the ID
+/// is in are never vouched for: they were digested as zeros.
+pub fn same(
+    cache: &Path,
+    len: usize,
+    (at, id): (usize, &[u8]),
+) -> Option<impl Fn(usize, &[u8]) -> bool + Sync + use<>> {
+    let (recorded, partials) = load(cache)?;
+    let whole = recorded == len && partials.len() == len.div_ceil(DIGEST_CHUNK);
+    let finishes = !id.is_empty() && id.len() <= DIGEST_LEN && digest_finish(&partials, len)[..id.len()] == *id;
+    let named = at / DIGEST_CHUNK..=(at + id.len().saturating_sub(1)) / DIGEST_CHUNK;
+    let same =
+        move |k: usize, piece: &[u8]| !named.contains(&k) && partials.get(k) == Some(&digest_chunk_partial(k, piece));
+    (whole && finishes).then_some(same)
+}
+
 /// Whether a build ID of `len` bytes is this digest's, not a SHA-256.
 pub fn covers(len: usize) -> bool {
     len <= DIGEST_LEN
@@ -129,6 +149,26 @@ mod tests {
 
     fn image(len: usize, seed: usize) -> Vec<u8> {
         (0..len).map(|i| (i.wrapping_mul(31).wrapping_add(seed) ^ (i >> 11)) as u8).collect()
+    }
+
+    #[test]
+    fn a_piece_is_vouched_for_only_by_the_outputs_own_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("out.bald-cache");
+        let at = DIGEST_CHUNK - 7;
+        let mut output = image(3 * DIGEST_CHUNK + 99, 3);
+        output[at..at + DIGEST_LEN].fill(0);
+        let partials = digest_partials(&output, 0, 4);
+        let id = digest_finish(&partials, output.len());
+        save(&cache, output.len(), &partials);
+        let piece = |k: usize| &output[k * DIGEST_CHUNK..output.len().min((k + 1) * DIGEST_CHUNK)];
+        let said = same(&cache, output.len(), (at, &id)).unwrap();
+        // Not the two pieces the ID is in, nor a piece of other bytes.
+        assert_eq!([0, 1, 2, 3].map(|k| said(k, piece(k))), [false, false, true, true]);
+        assert!(!said(2, piece(3)) && !said(3, &piece(3)[1..]) && !said(4, piece(3)));
+        // Another output's record, or another length's, vouches for nothing.
+        assert!(same(&cache, output.len(), (at, &[1; DIGEST_LEN])).is_none());
+        assert!(same(&cache, output.len() + 1, (at, &id)).is_none());
     }
 
     #[test]

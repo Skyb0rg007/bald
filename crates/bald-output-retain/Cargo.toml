@@ -27,4 +27,5 @@ tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bald-output-spare = { path = "../bald-output-spare" }
+bald-build-id-ledger = { path = "../bald-build-id-ledger" }
 bald-retained-build-id = { path = "../bald-retained-build-id" }
