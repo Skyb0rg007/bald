@@ -684,6 +684,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-build-id-ledger"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+ "bald-output-digest",
+ "bald-rayon",
+]
+
+[[package]]
 name = "bald-byte-search"
 version = "1.0.0"
 dependencies = [
@@ -1229,6 +1238,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-spaced"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+]
+
+[[package]]
 name = "bald-elf-s390x"
 version = "1.0.0"
 dependencies = [
@@ -1301,6 +1317,7 @@ version = "1.0.0"
 dependencies = [
  "bald-chroot",
  "bald-elf-archive-patch",
+ "bald-elf-replace-spaced",
  "bald-fast-relink-inspect",
  "bald-fast-relink-plan",
  "bald-input-cache-format",
@@ -1711,6 +1728,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-facts"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-abi",
+ "bald-elf-types",
+]
+
+[[package]]
 name = "bald-input-file-name"
 version = "1.0.0"
 
@@ -1833,6 +1858,7 @@ dependencies = [
  "bald-input-cache-store",
  "bald-input-decompress",
  "bald-input-elf32",
+ "bald-input-facts",
  "bald-input-fingerprint",
  "bald-input-name",
  "bald-input-origin",
@@ -2016,6 +2042,7 @@ dependencies = [
  "bald-elf-abi",
  "bald-elf-types",
  "bald-error",
+ "bald-input-facts",
  "bald-input-name",
  "bald-input-origin",
  "bald-input-relocations",
@@ -2401,6 +2428,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-lto-cache-dir"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-io",
+]
+
+[[package]]
 name = "bald-lto-profile"
 version = "1.0.0"
 dependencies = [
@@ -2673,11 +2707,13 @@ name = "bald-output-retain"
 version = "1.0.0"
 dependencies = [
  "bald-atomic-write",
+ "bald-build-id-ledger",
  "bald-input-cache-format",
  "bald-input-cache-io",
  "bald-input-cache-state",
  "bald-input-load",
  "bald-input-name",
+ "bald-output-spare",
  "bald-retained-build-id",
  "libc",
  "memmap2",
@@ -2686,6 +2722,13 @@ dependencies = [
 [[package]]
 name = "bald-output-section-bits"
 version = "1.0.0"
+
+[[package]]
+name = "bald-output-spare"
+version = "1.0.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "bald-output-stage"
@@ -4047,6 +4090,7 @@ dependencies = [
  "bald-input-name",
  "bald-input-storage",
  "bald-llvm-lto",
+ "bald-lto-cache-dir",
  "bald-output-io",
  "bald-output-stage",
  "bald-relink-args",
