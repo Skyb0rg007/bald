@@ -154,7 +154,7 @@ pub fn plan(
     if i386 || !opts.stdcall.msvc {
         stdcall_names(&mut requests, opts.stdcall);
     }
-    let requests = assign_ordinals(requests, (!opts.stdcall.msvc, opts.stdcall.kill_at))?;
+    let requests = assign_ordinals(requests, !opts.stdcall.msvc)?;
     // An input .edata supplies the table, so no temporary entries are needed.
     let entries = if input_edata {
         Vec::new()
@@ -452,19 +452,12 @@ fn add_all_symbols<const ELIGIBLE_COMDATS: bool>(
     }
 }
 
-/// lld-link (and GNU ld under --kill-at) assigns implicit ordinals in
-/// export-table name order, with source names breaking ties; otherwise GNU
-/// ld numbers by the export's own name, whatever `name == other` lists it as.
-fn assign_ordinals(
-    requests: FxHashMap<BString, ExportRequest>,
-    (gnu, kill_at): (bool, bool),
-) -> Result<Vec<AssignedExport>> {
+/// Both frontends assign implicit ordinals in export-table name order.
+/// Source names break ties when GNU `name == other` repeats a listed name.
+fn assign_ordinals(requests: FxHashMap<BString, ExportRequest>, gnu: bool) -> Result<Vec<AssignedExport>> {
     let mut requests: Vec<_> = requests.into_values().collect();
     // Each name, or each pair of a listed name and a name, is unique.
-    if gnu && !kill_at {
-        requests
-            .sort_unstable_by(|left, right| (&left.name, left.table_name()).cmp(&(&right.name, right.table_name())));
-    } else if requests.iter().any(|request| request.export_as().is_some()) {
+    if requests.iter().any(|request| request.export_as().is_some()) {
         requests
             .sort_unstable_by(|left, right| (left.table_name(), &left.name).cmp(&(right.table_name(), &right.name)));
     } else {

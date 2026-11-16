@@ -663,6 +663,43 @@ fn gnu_style_double_equals_renames_the_export_as_gnu_ld_does() {
     }
 }
 
+/// Implicit ordinals follow the listed names when source-name order differs,
+/// including when --kill-at changes no name.
+#[test]
+fn gnu_style_implicit_ordinals_follow_listed_names() {
+    if !lld_tools() {
+        return;
+    }
+    let t = P::new();
+    for arch in [X64, X86] {
+        if gnu_ld(arch).is_none() {
+            eprintln!("skipping: no GNU ld for {}", arch.tag);
+            continue;
+        }
+        let object = library_object(&t, arch, "");
+        let def = t.path(&format!("implicit_{}.def", arch.tag));
+        fs::write(&def, "LIBRARY t\nEXPORTS\n  foo == zzz\n  bar\n  baz == aaa\n  corge\n").unwrap();
+        for (index, flags) in [&[][..], &["--kill-at"][..]].into_iter().enumerate() {
+            let link = |bald: bool| {
+                let dll = t.path(&format!("implicit_{}_{index}_{bald}.dll", arch.tag));
+                let mut command = if bald {
+                    let mut command = Command::new(bald_test_support_base::bald_executable());
+                    command.args(["--no-fork", "-m", arch.emulation]);
+                    command
+                } else {
+                    gnu_ld(arch).unwrap()
+                };
+                command.args(["--shared", "-e", &c(arch, "bar"), "-o"]).arg(&dll).arg(&object).arg(&def).args(flags);
+                run(&mut command);
+                exports(&dll, arch)
+            };
+            let expected = ["aaa@1 -> baz", "bar@2 -> bar", "corge@3 -> corge", "zzz@4 -> foo"];
+            assert_eq!(link(false), expected, "{} {flags:?}: GNU ld", arch.tag);
+            assert_eq!(link(true), expected, "{} {flags:?}: Bald", arch.tag);
+        }
+    }
+}
+
 /// In a GNU-style `.def` file a fastcall export after another export is the
 /// next export: GNU ld's and ld.lld's lexers read an `@` word as an
 /// ordinal only when it is `@` alone or `@` before a digit.
