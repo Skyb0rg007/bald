@@ -126,6 +126,10 @@ fn rename(wrapped: &FxHashSet<&str>, name: &mut String) {
 }
 
 fn rename_assignment(wrapped: &FxHashSet<&str>, a: &mut bald_script_expr::Assign) {
+    // Renamed once already: `__real_foo` became `foo`, which is not `__wrap_foo`.
+    if a.wrapped_name.is_some() {
+        return;
+    }
     let Ok(name) = std::str::from_utf8(&a.name) else {
         return;
     };

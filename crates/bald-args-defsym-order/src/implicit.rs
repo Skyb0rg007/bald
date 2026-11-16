@@ -529,6 +529,9 @@ pub fn finish(elf: &mut ElfArgs, ordered: Option<OrderedCommands>) {
             &elf.dynamic.wrap,
             &mut elf.dynamic.wrap_script_reads,
         );
+        // The commands were rebuilt from the options' text: under LLD an
+        // assignment to a wrapped name defines its wrapper, as before ordering.
+        bald_script_wrap::rename_assignments(Some(sections), &mut [], &elf.dynamic.wrap);
     }
     bald_script_wrap::rename_references(Some(sections), &mut [], &elf.dynamic.wrap);
     if let order @ (bald_args_elf::SectionOrder::SortByName | bald_args_elf::SectionOrder::SortByAlignment) =
