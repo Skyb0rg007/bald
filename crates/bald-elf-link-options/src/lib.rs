@@ -675,7 +675,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         depaudit: audit_names(&args.elf.dynamic.depaudit, args.elf.linking.ld_lld),
         filter: &args.elf.dynamic.filter,
         auxiliary: &args.elf.dynamic.auxiliary,
-        spare_dynamic_tags: args.elf.linking.spare_dynamic_tags,
+        spare_dynamic_tags: args.elf.linking.spare_dynamic_tags.unwrap_or(if args.elf.linking.ld_lld { 0 } else { 5 }),
         output_basename: if args.elf.linking.ld_lld {
             args.common.output.to_str().unwrap_or("a.out")
         } else {

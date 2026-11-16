@@ -139,7 +139,7 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut 
         }
         s if s.starts_with("--spare-dynamic-tags=") => {
             let value = &s["--spare-dynamic-tags=".len()..];
-            state.elf_link.spare_dynamic_tags = bald_args_spelling::numbers::strtoul(value).0.unwrap_or(0);
+            state.elf_link.spare_dynamic_tags = Some(bald_args_spelling::numbers::strtoul(value).0.unwrap_or(0));
         }
         // Both GNU ld and the pinned LLD 23 reference default to SHA-1.
         "--build-id" => {

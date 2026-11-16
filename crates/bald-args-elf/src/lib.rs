@@ -430,7 +430,7 @@ pub struct LinkingArgs {
     pub no_undefined: bool,
     /// --spare-dynamic-tags=N: extra DT_NULL slots at the end of .dynamic,
     /// which post-link tools use to add tags without moving the section.
-    pub spare_dynamic_tags: u64,
+    pub spare_dynamic_tags: Option<u64>,
     /// --unresolved-symbols=<mode>.
     pub unresolved: Unresolved,
     /// -fini: symbol whose address DT_FINI carries.
