@@ -1,4 +1,4 @@
-//! A wide archive's hash, made of its members' hashes.
+//! An archive's hash, made of its members' hashes.
 //!
 //! A build rewrites archives whose members did not change (cargo, every
 //! library that depends on the one edited), and a relink read each twice:
@@ -6,10 +6,16 @@
 //! which did. Gigabytes, twice, on every relink of a Rust program. The
 //! hash of an archive is that of its members' hashes and of every byte
 //! between them, and the members' are kept for who asks next.
+//!
+//! The members are hashed on several cores, where one took 12 ms for each
+//! of a program's 40 MiB libraries: half of what a small patch takes.
 
-use crate::{PIECE, probe_hash};
+use crate::probe_hash;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// The least archive hashed so: a smaller one's hash is its bytes'.
+pub const LEAST: usize = 4 << 20;
 
 /// A member's offset in its archive, its size and its [`probe_hash`].
 pub type Member = (usize, usize, u64);
@@ -43,7 +49,7 @@ pub(crate) fn hash(bytes: &[u8]) -> Option<u128> {
     let mut hashes = vec![0u64; extents.len()];
     let member = |&(start, size): &(usize, usize)| probe_hash(&bytes[start..start + size]);
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    let threads = cores.min(16).min(extents.len()).min(bytes.len() / PIECE);
+    let threads = cores.min(16).min(extents.len()).min(bytes.len() / LEAST);
     if threads < 2 {
         hashes.iter_mut().zip(&extents).for_each(|(hash, extent)| *hash = member(extent));
     } else {
@@ -107,7 +113,7 @@ fn an_archive_is_told_from_one_that_differs_anywhere() {
     bytes.extend(member("/", 4097, 1));
     bytes.extend(member("small.o/", 300, 2));
     bytes.extend(member("large.o/", crate::WIDE + 9, 3));
-    bytes.extend(member("last.o/", 2 * PIECE, 4));
+    bytes.extend(member("last.o/", 2 * crate::PIECE, 4));
     let hash = probe_hash(&bytes);
     let noted = members(&bytes, hash).unwrap();
     assert_eq!(noted.len(), 4);

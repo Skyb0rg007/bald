@@ -268,7 +268,14 @@ fn inspect_candidate<P>(
 /// The repair of a rebuilt object that is what it was, if it is.
 fn repaired<P>(loaded: &Loaded<'_>, candidate: &Candidate<'_, '_>, stable: bool) -> Option<Inspected<P>> {
     let observed = (stable || cfg!(target_os = "macos")).then_some(candidate.observed).flatten();
-    let time = (candidate.kind == CandidateKind::SameSize).then(|| unchanged(candidate.check, observed))??;
+    // Not an archive, which is read where it is mapped: reading it here
+    // too told nothing, and was half of what a small Rust patch took.
+    let archive = |entry: &bald_input_cache_format::EntryView<'_>| {
+        entry.patch.starts_with(b"BELFA") || entry.patch.starts_with(b"BELFT")
+    };
+    let object = !loaded.index.get(candidate.check.cache_path.as_bytes()).is_some_and(archive);
+    let same = candidate.kind == CandidateKind::SameSize && object;
+    let time = same.then(|| unchanged(candidate.check, observed))??;
     Some(Inspected::Repair(cache_repair(loaded, candidate.check, Some(time))))
 }
 
