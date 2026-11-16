@@ -176,7 +176,7 @@ pub fn load_plugin<'link>(
     if config.save_temps && !gcc {
         options.push("save-temps".to_owned()); // As ld.lld: LLVM's stages beside the output.
     }
-    bald_elf_lto_relink::thinlto_cache(input_context, &mut options, gcc);
+    bald_elf_lto_relink::thinlto_cache(input_context, &mut options, gcc_wrapper.as_mut())?;
     if config.lld && !gcc {
         options.extend([
             "-function-sections".to_owned(),

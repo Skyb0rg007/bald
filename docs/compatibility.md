@@ -1492,7 +1492,16 @@ too.
   the relink cache's path plus `.thinlto` (`<output>.bald-cache.thinlto`; none
   with `BALD_CACHE=0`), pruned after a week unused and to at most a tenth of
   the free space or 8 GiB; `--thinlto-cache-dir` and `--thinlto-cache-policy`
-  (`-plugin-opt=cache-dir=`, `cache-policy=`) take precedence. Besides the
+  (`-plugin-opt=cache-dir=`, `cache-policy=`) take precedence. With GCC 15 or
+  later (both the driver `COLLECT_GCC` names and the `lto-wrapper` that runs
+  it), such a link instead gives GCC's own partition cache,
+  `-flto-incremental`, a directory at the relink cache's path plus `.gcc-lto`
+  (absolute, as GCC's makefile needs) through the options bald's
+  `lto-wrapper` proxy hands on, unless `COLLECT_GCC_OPTIONS` names one; GCC
+  keeps its own entry limit (`-flto-incremental-cache-size`). GCC's plugin
+  deletes the partition objects it is handed unless bald's own environment
+  names the cache, which bald does not change, so the proxy hands it links
+  to them in the cache's `.bald-links` instead. Besides the
   inputs and command line, the reuse proof covers the plugin, the libLLVM it
   loads (by size and times, found through its `RUNPATH`, `LD_LIBRARY_PATH`
   and the system library directories), a `--lto-sample-profile` by content

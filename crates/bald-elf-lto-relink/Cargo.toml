@@ -11,6 +11,7 @@ anyhow.workspace = true
 bald-args-elf = { path = "../bald-args-elf" }
 bald-lto-cache-dir = { path = "../bald-lto-cache-dir" }
 bald-gcc-lto-discovery = { path = "../bald-gcc-lto-discovery" }
+bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
 bald-input-cache-notes = { path = "../bald-input-cache-notes" }
 bald-input-cache-state = { path = "../bald-input-cache-state" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }

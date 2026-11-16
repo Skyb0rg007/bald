@@ -13,7 +13,12 @@ pub const POLICY: &str = "prune_after=168h:cache_size=10%:cache_size_bytes=8g";
 /// an incremental link naming no cache, and not one that only writes an
 /// index or LTO's own output. `None` when the directory cannot be made.
 pub fn beside(wants: bool, relink_cache: Option<&Path>) -> Option<PathBuf> {
-    let directory = bald_input_cache_io::side_file(relink_cache.filter(|_| wants)?, ".thinlto");
+    beside_as(wants, relink_cache, ".thinlto")
+}
+
+/// [`beside`] for another compiler's cache, named by `suffix`.
+pub fn beside_as(wants: bool, relink_cache: Option<&Path>, suffix: &str) -> Option<PathBuf> {
+    let directory = bald_input_cache_io::side_file(relink_cache.filter(|_| wants)?, suffix);
     std::fs::create_dir_all(&directory).ok()?;
     Some(directory)
 }

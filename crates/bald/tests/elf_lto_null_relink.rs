@@ -197,3 +197,54 @@ fn an_unchanged_gcc_lto_relink_reuses_the_output_and_an_edit_links_in_full() {
         gcc("a", "int a(int x){return x+1;}\n");
     }
 }
+
+#[test]
+fn an_incremental_gcc_15_lto_link_keeps_gcc_s_partition_cache() {
+    // The newest GCC driver installed, if it is GCC 15 or later.
+    let Some(gcc) = ["gcc-16", "gcc-15", "gcc"].into_iter().find(|gcc| {
+        Command::new(gcc).arg("-dumpversion").output().is_ok_and(|output| {
+            String::from_utf8_lossy(&output.stdout).split('.').next().and_then(|major| major.trim().parse().ok())
+                >= Some(15)
+        })
+    }) else {
+        eprintln!("skipping: no GCC 15 or later");
+        return;
+    };
+    let t = TestDir::new();
+    std::fs::create_dir(t.path("bin")).unwrap();
+    std::os::unix::fs::symlink(bald_executable(), t.path("bin/ld")).unwrap();
+    let compile = |name: &str, source: &str| {
+        std::fs::write(t.path(&format!("{name}.c")), source).unwrap();
+        output_ok(
+            Command::new(gcc).current_dir(t.dir.path()).args(["-O2", "-flto", "-c", &format!("{name}.c")]),
+            "compile fixture",
+        );
+    };
+    compile("a", "int a(int x){return x+1;}\n");
+    compile("main", "int a(int);int main(int c,char**v){return a(c)+10;}\n");
+    let link = |extra: &[&str]| {
+        output_ok(
+            Command::new(gcc)
+                .current_dir(t.dir.path())
+                .env_remove("BALD_CACHE")
+                .env("BALD_PERSONALITY", "gnu")
+                .args(["-O2", "-flto", "-Bbin", "-Wl,--incremental", "-Wl,--no-fork"])
+                .args(extra)
+                .args(["main.o", "a.o", "-o", "out"]),
+            "link fixture",
+        );
+        Command::new(t.path("out")).status().unwrap().code().unwrap()
+    };
+    assert_eq!(link(&[]), 12);
+    let cache = t.path("out.bald-cache.gcc-lto");
+    let partitions =
+        || std::fs::read_dir(&cache).unwrap().flatten().filter(|entry| entry.file_name() != ".bald-links").count();
+    assert!(partitions() > 0, "GCC's cache holds the partitions");
+    compile("a", "int a(int x){return x+2;}\n");
+    assert_eq!(link(&[]), 13, "an edit links with the cache, which GCC's plugin left intact");
+    assert_eq!(std::fs::read_dir(cache.join(".bald-links")).unwrap().count(), 0, "the plugin deleted its links");
+    std::fs::create_dir(t.path("own")).unwrap();
+    compile("a", "int a(int x){return x+3;}\n");
+    assert_eq!(link(&["-flto-incremental=own"]), 14);
+    assert!(std::fs::read_dir(t.path("own")).unwrap().count() > 0, "a named cache is used instead");
+}

@@ -2479,6 +2479,7 @@ dependencies = [
  "anyhow",
  "bald-args-elf",
  "bald-gcc-lto-discovery",
+ "bald-gcc-lto-route",
  "bald-input-cache-notes",
  "bald-input-cache-state",
  "bald-input-file-name",

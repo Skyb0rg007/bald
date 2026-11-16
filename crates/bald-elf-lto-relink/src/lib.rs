@@ -78,13 +78,20 @@ fn recorded<'a>(
     Some(())
 }
 
-/// An `--incremental` link's ThinLTO cache beside its relink cache, unless
-/// the command line names one (see `bald_lto_cache_dir`). GCC's plugin,
-/// index-only and emitting links keep their options.
-pub fn thinlto_cache(context: &InputContext<'_>, options: &mut Vec<String>, gcc: bool) {
+/// An `--incremental` link's compiler cache beside its relink cache, unless
+/// the command line names one (see `bald_lto_cache_dir`): ThinLTO's for
+/// LLVM's plugin, and for GCC's (`gcc`, its `lto-wrapper` proxy) GCC 15's
+/// `-flto-incremental`. Index-only and emitting links keep their options.
+pub fn thinlto_cache(
+    context: &InputContext<'_>,
+    options: &mut Vec<String>,
+    gcc: Option<&mut bald_gcc_lto_route::GccLtoWrapper>,
+) -> std::io::Result<()> {
     let cache = context.cache_read();
-    let wants = !gcc
-        && bald_input_cache_state::incremental_enabled(cache)
+    if let Some(wrapper) = gcc {
+        return gcc::incremental_cache(cache, wrapper);
+    }
+    let wants = bald_input_cache_state::incremental_enabled(cache)
         && !options.iter().any(|option| {
             option.starts_with("cache-dir=")
                 || option.starts_with("thinlto-index-only")
@@ -92,12 +99,13 @@ pub fn thinlto_cache(context: &InputContext<'_>, options: &mut Vec<String>, gcc:
         });
     let Some(name) = bald_lto_cache_dir::beside(wants, cache.cache_path()).and_then(|d| d.to_str().map(str::to_owned))
     else {
-        return;
+        return Ok(());
     };
     options.push(format!("cache-dir={name}"));
     if !options.iter().any(|option| option.starts_with("cache-policy=")) {
         options.push(format!("cache-policy={}", bald_lto_cache_dir::POLICY));
     }
+    Ok(())
 }
 
 /// The shared libraries `binary` (a plugin, or GCC's compiler) loads whose

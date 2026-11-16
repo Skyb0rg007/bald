@@ -114,6 +114,59 @@ pub fn record(_: &InputContext<'_>, _: &Path, _: Option<&str>) -> Option<()> {
     None
 }
 
+/// GCC 15's cache of compiled partitions, `-flto-incremental`, for an
+/// incremental link whose options name none: added to the options the
+/// `lto-wrapper` proxy hands on, so an edit recompiles only the partitions
+/// it changed. GCC before 15 rejects the option, so both the driver and the
+/// `lto-wrapper` that parses the options must be 15 or newer.
+pub fn incremental_cache(
+    cache: bald_input_cache_state::CacheRead<'_>,
+    wrapper: &mut bald_gcc_lto_route::GccLtoWrapper,
+) -> std::io::Result<()> {
+    let Some(current) = wrapper.collect_gcc_options() else {
+        return Ok(());
+    };
+    if !bald_input_cache_state::incremental_enabled(cache) || current.contains("-flto-incremental") {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    if !(wrapper_major(wrapper.real_wrapper()).is_some_and(|major| major >= 15)
+        && driver_major().is_some_and(|major| major >= 15))
+    {
+        return Ok(());
+    }
+    // lto-wrapper's makefile names cached partitions by this path, so it
+    // must not depend on the directory make runs in.
+    let chosen = bald_lto_cache_dir::beside_as(true, cache.cache_path(), ".gcc-lto")
+        .and_then(|directory| std::path::absolute(directory).ok());
+    match chosen {
+        Some(directory) => wrapper.use_incremental_cache(directory),
+        None => Ok(()),
+    }
+}
+
+/// GCC installs `lto-wrapper` in a directory named for its version.
+fn wrapper_major(wrapper: &Path) -> Option<u32> {
+    leading_major(wrapper.parent()?.file_name()?.to_str()?)
+}
+
+/// The version of the driver `lto-wrapper` runs, as bald's proxy names it.
+fn driver_major() -> Option<u32> {
+    let driver = std::env::var_os("COLLECT_GCC").map_or_else(|| PathBuf::from("gcc"), PathBuf::from);
+    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect())?;
+    let output = std::process::Command::new(resolve(&driver, &path)?)
+        .arg("-dumpversion")
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    leading_major(String::from_utf8_lossy(&output.stdout).trim()).filter(|_| output.status.success())
+}
+
+fn leading_major(text: &str) -> Option<u32> {
+    let digits = text.bytes().take_while(u8::is_ascii_digit).count();
+    text[..digits].parse().ok()
+}
+
 fn is_glibc(name: &[u8]) -> bool {
     [&b"libc.so"[..], b"ld-linux", b"libm.so", b"libdl.so", b"libpthread.so", b"librt.so"]
         .iter()
@@ -179,6 +232,19 @@ mod tests {
         let found = prefixes(&options).unwrap();
         assert_eq!(found, [std::path::PathBuf::from("/opt/my bin"), std::path::PathBuf::from("dir")]);
         assert_eq!(split("'unterminated"), None);
+    }
+
+    #[test]
+    fn versions_read_from_the_wrapper_directory_and_driver() {
+        let wrapper = std::path::Path::new("/usr/libexec/gcc/x86_64-linux-gnu/15/lto-wrapper");
+        assert_eq!(super::wrapper_major(wrapper), Some(15));
+        assert_eq!(
+            super::wrapper_major(std::path::Path::new("/opt/gcc/libexec/gcc/x86_64-pc-linux-gnu/15.2.0/lto-wrapper")),
+            Some(15)
+        );
+        assert_eq!(super::wrapper_major(std::path::Path::new("/opt/lto-wrapper")), None);
+        assert_eq!(super::leading_major("14"), Some(14));
+        assert_eq!(super::leading_major("13.3.0"), Some(13));
     }
 
     #[test]

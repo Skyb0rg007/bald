@@ -75,6 +75,9 @@ pub struct GccLtoWrapper {
     collect_gcc_options: Option<String>,
     glibc_tunables: Option<String>,
     ltrans_route: bool,
+    /// The `-flto-incremental` cache bald chose, whose partition objects
+    /// the proxy hands GCC's plugin as links (see `use_incremental_cache`).
+    incremental_cache: Option<PathBuf>,
 }
 
 impl GccLtoWrapper {
@@ -131,6 +134,7 @@ impl GccLtoWrapper {
                     collect_gcc_options,
                     glibc_tunables: None,
                     ltrans_route: false,
+                    incremental_cache: None,
                 };
                 wrapper.write_script()?;
                 std::fs::set_permissions(&wrapper.proxy, std::fs::Permissions::from_mode(0o700))?;
@@ -147,12 +151,32 @@ impl GccLtoWrapper {
         &self.proxy
     }
 
+    /// The `lto-wrapper` the proxy runs.
+    #[cfg(unix)]
+    pub fn real_wrapper(&self) -> &Path {
+        &self.real_wrapper
+    }
+
     pub fn collect_gcc_options(&self) -> Option<&str> {
         self.collect_gcc_options.as_deref()
     }
 
     pub fn set_collect_gcc_options(&mut self, options: String) -> std::io::Result<()> {
         self.collect_gcc_options = Some(options);
+        self.write_script()
+    }
+
+    /// Give `lto-wrapper` GCC 15's `-flto-incremental` cache at `directory`.
+    /// GCC's plugin deletes each partition object it is handed unless its
+    /// own environment names the cache, and bald leaves its environment as
+    /// it found it, so the proxy hands the plugin links to them in the
+    /// cache's `.bald-links` (the same filesystem, and outliving the proxy
+    /// until bald has read them), which the plugin then deletes.
+    pub fn use_incremental_cache(&mut self, directory: PathBuf) -> std::io::Result<()> {
+        let path = directory.to_str().ok_or_else(|| std::io::Error::other("non-UTF-8 GCC LTO cache path"))?;
+        let current = self.collect_gcc_options.as_deref().unwrap_or("'-flto'");
+        self.collect_gcc_options = Some(format!("{current} '-flto-incremental={}'", path.replace('\'', "'\\''")));
+        self.incremental_cache = Some(directory);
         self.write_script()
     }
 
@@ -220,7 +244,8 @@ impl GccLtoWrapper {
             assign(&mut script, MAKE_ROUTE_ENV, self.directory.join(LTRANS_ROUTE_NAME).as_os_str());
             assign(&mut script, "MAKE", self.bald_executable.as_os_str());
         }
-        script.extend_from_slice(b"exec ");
+        // With bald's GCC cache the output list is rewritten, so no exec.
+        script.extend_from_slice(if self.incremental_cache.is_some() { b"out=$(" } else { b"exec " });
         // The compilers belong on every CPU bald was given, not on the
         // performance cores bald keeps for its own workers.
         #[cfg(target_os = "linux")]
@@ -232,7 +257,21 @@ impl GccLtoWrapper {
             script.push(b' ');
         }
         quoted(&mut script, self.real_wrapper.as_os_str());
-        script.extend_from_slice(b" \"$@\"\n");
+        script.extend_from_slice(b" \"$@\"");
+        if let Some(cache) = &self.incremental_cache {
+            script.extend_from_slice(b") || exit $?\n[ -n \"$out\" ] || exit 0\nmkdir -p ");
+            quoted(&mut script, cache.join(".bald-links").as_os_str());
+            script.extend_from_slice(
+                b" || exit 1\nn=0\nprintf '%s\\n' \"$out\" | while IFS= read -r object; do\n  case $object in\n    ",
+            );
+            quoted(&mut script, cache.as_os_str());
+            script.extend_from_slice(b"/*)\n      n=$((n + 1))\n      link=");
+            quoted(&mut script, cache.join(".bald-links").as_os_str());
+            script.extend_from_slice(
+                b"/$$-$n.o\n      ln -f \"$object\" \"$link\" 2>/dev/null || cp -f \"$object\" \"$link\" || exit 1\n      printf '%s\\n' \"$link\" ;;\n    *) printf '%s\\n' \"$object\" ;;\n  esac\ndone",
+            );
+        }
+        script.push(b'\n');
         std::fs::write(&self.proxy, script)
     }
 
@@ -764,5 +803,37 @@ mod tests {
         assert!(environment.lines().any(|line| line == format!("GLIBC_TUNABLES={tunables}")));
         drop(wrapper);
         assert!(!directory.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cached_partitions_reach_the_plugin_as_links_it_may_delete() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = std::env::temp_dir().join(format!("bald-gcc-cache-test-{}", std::process::id()));
+        let cache = scratch.join("my cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        let cached = cache.join("ltrans0001.ltrans.o");
+        std::fs::write(&cached, b"cached object").unwrap();
+        let real = scratch.join("lto-wrapper");
+        let script = format!("#!/bin/sh\nprintf '%s\\n' '{}' /elsewhere/fresh.o\n", cached.display());
+        std::fs::write(&real, script).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let mut wrapper = GccLtoWrapper::create(&real).unwrap();
+        wrapper.use_incremental_cache(cache.clone()).unwrap();
+        assert!(wrapper.collect_gcc_options().unwrap().ends_with(&format!("'-flto-incremental={}'", cache.display())));
+        let output = std::process::Command::new(wrapper.plugin_path()).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let listed = String::from_utf8(output.stdout).unwrap();
+        let lines: Vec<&str> = listed.lines().collect();
+        assert_eq!(lines.len(), 2, "{listed}");
+        assert!(lines[0].starts_with(cache.join(".bald-links").to_str().unwrap()), "{listed}");
+        assert_eq!(lines[1], "/elsewhere/fresh.o");
+        assert_eq!(std::fs::read(lines[0]).unwrap(), b"cached object");
+        // The plugin deletes what it was handed; the cache keeps its object.
+        drop(wrapper);
+        assert!(std::path::Path::new(lines[0]).is_file(), "bald reads the link after dropping the proxy");
+        std::fs::remove_file(lines[0]).unwrap();
+        assert!(cached.is_file());
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 }
