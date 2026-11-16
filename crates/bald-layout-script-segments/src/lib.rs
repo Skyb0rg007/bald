@@ -386,10 +386,10 @@ fn layout_retained(
         });
         headers_in_first = false;
     }
-    if headers_in_first
-        && headers_off_code
-        && let Some(o) = first.filter(|o| o.flags & SHF_EXECINSTR != 0)
-    {
+    // LLD's PF_R header LOAD ends where a first section breaks from it (RW, --rosegment code).
+    let (lld, code) = (policy.rules.lld, |o: &OutputSection| headers_off_code && o.flags & SHF_EXECINSTR != 0);
+    let breaks = |o: &&OutputSection| lld.map_or(code(o), |lld| lld.breaks(PF_R, o.perm_for(true)));
+    if headers_in_first && let Some(o) = first.filter(breaks) {
         let mut header_lma = header_address.wrapping_sub(headers_size) & !(page - 1);
         let shares_page = (header_lma + headers_size - 1) & !(page - 1) == o.lma.get() & !(page - 1);
         if policy.rules.lld.is_some() || !shares_page || header_lma >= page {
