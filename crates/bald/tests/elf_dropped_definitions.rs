@@ -169,3 +169,32 @@ fn lld_refuses_tls_symbols_without_tls_segment() {
     let absolute = object(&t, "a.s", &format!("{START}.globl z\n.type z,@tls_object\nz = 5\n"));
     success(&link(&t, true, &[&absolute], &[]));
 }
+
+#[test]
+fn absolute_tls_offsets_stay_the_same_in_both_symbol_tables() {
+    let t = TestDir::new();
+    let input = object(
+        &t,
+        "offsets.s",
+        ".section .tdata,\"awT\",@progbits\n.zero 8\n\
+         .globl slot\n.type slot,@tls_object\n.set slot,4\n\
+         .type local_slot,@tls_object\n.set local_slot,5\n",
+    );
+    for personality in ["--personality=gnu", "--personality=lld"] {
+        success(&link(&t, false, &[&input], &["-shared", personality]));
+        for (flag, expected) in [("--dyn-syms", &[("slot", 4)][..]), ("--syms", &[("slot", 4), ("local_slot", 5)])] {
+            let output = Command::new("readelf").args([flag, "-W"]).arg(t.path("image")).output().unwrap();
+            success(&output);
+            let table = String::from_utf8_lossy(&output.stdout);
+            for &(name, value) in expected {
+                let rows: Vec<_> = table.lines().filter(|line| line.split_whitespace().last() == Some(name)).collect();
+                assert!(!rows.is_empty(), "{personality}: missing {name}\n{table}");
+                for row in rows {
+                    let columns: Vec<_> = row.split_whitespace().collect();
+                    assert_eq!(u64::from_str_radix(columns[1], 16).unwrap(), value, "{personality}: {row}");
+                    assert_eq!((columns[3], columns[6]), ("TLS", "ABS"), "{row}");
+                }
+            }
+        }
+    }
+}

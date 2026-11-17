@@ -125,7 +125,7 @@ impl GlobalPrep {
         if self.refuse_tls && !symbol.is_abs() {
             return Err(missing_tls_segment(file));
         }
-        Ok(value.wrapping_sub(if self.lld && symbol.is_abs() { 0 } else { self.tls_vaddr }))
+        Ok(value.wrapping_sub(if symbol.is_abs() { 0 } else { self.tls_vaddr }))
     }
     /// GNU x86-64 executables place the module anchor at the static TLS block end.
     pub fn module_base(&self, shared: bool, tls: Option<&bald_layout_types::TlsInfo>) -> u64 {
@@ -143,7 +143,7 @@ impl GlobalPrep {
         if self.refuse_tls && !symbol.is_abs() {
             (self.refused_local_tls).store(file + 1, std::sync::atomic::Ordering::Relaxed);
         }
-        value.wrapping_sub(if self.lld && symbol.is_abs() { 0 } else { self.tls_vaddr })
+        value.wrapping_sub(if symbol.is_abs() { 0 } else { self.tls_vaddr })
     }
     pub fn check_local_tls<'n>(&self, name: impl Fn(usize) -> &'n str) -> anyhow::Result<()> {
         match self.refused_local_tls.load(std::sync::atomic::Ordering::Relaxed) {

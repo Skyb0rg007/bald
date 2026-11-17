@@ -304,9 +304,8 @@ pub fn write_symbols<'link>(
                 let value = if let Some(resolver) = resolver.filter(|_| pic_ifunc) {
                     resolver
                 } else if sym.sym_type() == STT_TLS && sym.is_abs() {
-                    // LLD preserves absolute TLS values. GNU expresses even
-                    // absolute TLS symbols relative to the output TLS segment.
-                    g.value.resolved_value().wrapping_sub(if layout.lld { 0 } else { layout.tls_vaddr })
+                    // An absolute TLS value is already a module-relative offset.
+                    g.value.resolved_value()
                 } else if sym.sym_type() == STT_TLS {
                     // TLS offsets are ELF-width modular differences, including
                     // unusual STT_TLS definitions outside a TLS input section.
