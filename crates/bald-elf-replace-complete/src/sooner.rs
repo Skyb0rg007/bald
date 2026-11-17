@@ -24,11 +24,11 @@ pub(crate) fn check(image: &Image<'_>, changed: &[Changed<'_>], shelf: &Shelf<'_
         let shape = bald_elf_replace_tls::shape(&c.object);
         c.old.tls_shape.is_some_and(|had| had != shape) || new(c) && has
     };
-    let cache = shelf.context.cache_read().cache_path();
-    if edited().any(reshaped) && bald_elf_replace_spaced::Record::of(cache).template_waits() {
-        return Err(
-            "thread-local data changes each thread's block, which too many objects read to lay out again".into()
-        );
+    if edited().any(reshaped) {
+        if bald_elf_replace_spaced::Record::of(shelf.context.cache_read().cache_path()).template_waits() {
+            return Err("thread-local data changes each thread's block, which was not laid out again last time".into());
+        }
+        crate::template::few(shelf.loaded, shelf.state)?;
     }
     Ok(())
 }

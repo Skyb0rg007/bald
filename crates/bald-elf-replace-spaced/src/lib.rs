@@ -120,12 +120,15 @@ impl Record {
         Some((self.refused, self.skip))
     }
 
-    /// A thread-local template that changed was not laid out again: too
-    /// many objects have such data, or read it. Finding that took the patch
-    /// most of what a link takes (RocksDB's: 175 ms where the link is 95),
-    /// and the program's next such edit would find the same: the next 32
-    /// are told so at once.
-    pub fn template_lost(mut self) {
+    /// A thread-local template that changed is to be laid out again, with
+    /// every object that has such data or reads it. Where that is refused
+    /// in the end, finding so took the patch most of what a link takes
+    /// (DuckDB's: 265 ms before a link of 370, for a read of a shared
+    /// library's variable in one of 23 objects), and the program's next
+    /// such edit would find the same: the next 32 are told so at once,
+    /// unless this one's patch is made.
+    pub fn template_tried(mut self) {
+        TEMPLATE.store(true, std::sync::atomic::Ordering::Relaxed);
         self.template = 32;
         self.write();
     }
@@ -228,9 +231,12 @@ impl Record {
             self.lost = if self.lost == 0 || size == 0 { self.lost.max(size) } else { self.lost.min(size) };
             return self.refused(took.max(COSTLY));
         }
-        if self.refused != 0 || self.lost != 0 && size >= self.lost {
+        // A template this patch laid out again is one to lay out again.
+        let template = TEMPLATE.load(std::sync::atomic::Ordering::Relaxed) && self.template != 0;
+        if self.refused != 0 || self.lost != 0 && size >= self.lost || template {
             (self.refused, self.skip) = (0, 0);
             self.lost = if size >= self.lost { 0 } else { self.lost };
+            self.template = if template { 0 } else { self.template };
             self.write();
         }
     }
@@ -253,6 +259,10 @@ static TRIED: Mutex<Option<bool>> = Mutex::new(None);
 fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     of.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+/// Whether this process's link set out to lay a thread-local template out
+/// again.
+static TEMPLATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The bytes of the objects this process's link found changed.
 static EDIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -302,7 +312,7 @@ mod tests {
         let cache = dir.path().join("out.bald-cache");
         let of = || Record::at(Some(&cache));
         assert!(!of().template_waits());
-        of().template_lost();
+        of().template_tried();
         // What else the record counts keeps it, and a record without it reads.
         of().refused(COSTLY);
         assert_eq!((0..40).filter(|_| of().template_waits()).count(), 32);
@@ -311,6 +321,10 @@ mod tests {
         assert_eq!(bytes.len(), 24);
         std::fs::write(&side, &bytes[..20]).unwrap();
         assert!(!of().template_waits() && of().refused == 1);
+        // A patch that lays the template out again after all forgets it.
+        of().template_tried();
+        of().placed(COSTLY);
+        assert!(!of().template_waits());
     }
 
     #[test]
