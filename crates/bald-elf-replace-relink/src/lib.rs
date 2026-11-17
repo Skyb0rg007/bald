@@ -79,7 +79,11 @@ pub fn prepare(
     }
     // Read before this link's record replaces it.
     let previous = bald_elf_replace_churn::exchange(context.cache_read());
+    let spaced = || bald_elf_replace_spaced::Record::of(context.cache_read().cache_path());
     let FastVerdict::Full(miss) = verdict else {
+        if matches!(verdict, FastVerdict::Patch(_)) && bald_elf_replace_admit::refusal(args).is_some() {
+            spaced().served();
+        }
         return Err(None);
     };
     let began = bald_elf_replace_spaced::begin();
@@ -98,9 +102,10 @@ pub fn prepare(
         return Err(Some(format!("the relink needs a full link ({miss:?})")));
     }
     if let Some(why) = bald_elf_replace_admit::refusal(args) {
+        spaced().unserved();
         return Err(Some(why.into()));
     }
-    let mut spaced = bald_elf_replace_spaced::Record::of(context.cache_read().cache_path());
+    let mut spaced = spaced();
     if let Some((refused, left)) = spaced.skips() {
         return Err(Some(format!("its last {refused} attempts were refused: {left} more links before the next")));
     }

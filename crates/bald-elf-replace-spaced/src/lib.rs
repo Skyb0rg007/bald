@@ -25,6 +25,30 @@ use std::time::{Duration, Instant};
 /// A refusal sooner than this costs a link too little to count.
 const COSTLY: Duration = Duration::from_millis(50);
 
+/// The links not to try after `refused` refusals in a row: none before
+/// the third.
+fn pause(refused: u32) -> u32 {
+    match refused {
+        0..=2 => 0,
+        refused => 4 << (refused - 3).min(4),
+    }
+}
+
+/// `BALD_REPLACE_SPACING=eager`: every refusal counts, however soon it
+/// came. Links of test programs take a few milliseconds, and none of their
+/// refusals would space anything: so a fuzzer has links that are not
+/// tried, that rest, and that keep what the next one patches.
+fn eager() -> bool {
+    std::env::var_os("BALD_REPLACE_SPACING").is_some_and(|value| value == "eager")
+}
+
+/// The refusals in a row from which the links not tried rest: 16 links or
+/// more. The link that starts to rest, and the one that keeps a patch's
+/// records again, cannot use what the link before it kept of its layout:
+/// each took mold 70 to 100 ms more on eight cores, where a resting link
+/// saves 20 to 50. Four or eight links are too few to win that back.
+const RESTED: u32 = 5;
+
 /// The refusals in a row a cache's links have met, and the links still to
 /// pass before the next attempt.
 pub struct Record {
@@ -76,7 +100,8 @@ impl Record {
     /// is tried next. The link is counted where it would have been tried
     /// ([`rested`]): one patched in place was never one to count.
     pub fn rests(&self) -> Option<u32> {
-        let left = self.skip.checked_sub(1).filter(|&left| left != 0)?;
+        let left =
+            self.skip.checked_sub(1).filter(|&left| left != 0 && self.refused >= if eager() { 3 } else { RESTED })?;
         RESTING.store(true, std::sync::atomic::Ordering::Relaxed);
         Some(left)
     }
@@ -89,12 +114,38 @@ impl Record {
         Some((self.refused, self.skip))
     }
 
+    /// A link whose options no re-placing patch takes found no patch in
+    /// place either: it was made in full, with a slot for each function to
+    /// grow in and all a patch needs kept, for nothing. Such links are
+    /// spaced as refused attempts are, whatever they took: what they cost
+    /// is the link's own time (mold's, 272 ms for 254, in each of 46 links
+    /// of which none was patched). One that is among those not to try, the
+    /// last of them, is counted off.
+    pub fn unserved(mut self) {
+        match self.skip.checked_sub(1) {
+            Some(left) => self.skip = left,
+            None => {
+                self.refused = self.refused.saturating_add(1);
+                self.skip = pause(self.refused);
+            }
+        }
+        self.write();
+    }
+
+    /// Such a link was patched in place: the next are tried.
+    pub fn served(mut self) {
+        if (self.refused, self.skip) != (0, 0) {
+            (self.refused, self.skip) = (0, 0);
+            self.write();
+        }
+    }
+
     /// An attempt was refused after `took`.
     pub fn refused(mut self, took: Duration) {
         if let Some(link) = link().as_mut() {
             link.1 = took;
         }
-        if took >= COSTLY {
+        if took >= COSTLY || eager() {
             // One that took twice what the link in full does is as good as
             // three: the next links are not kept waiting to learn it again.
             let twice = self.full != 0 && took >= 4 * COSTLY && took.as_millis() > 2 * u128::from(self.full);
@@ -102,10 +153,7 @@ impl Record {
             // Twice as many each time, to 64: a build no patch serves then
             // pays for one attempt in 65 links, and one whose edits become
             // patchable again waits that long at most to find out.
-            self.skip = match self.refused {
-                0..=2 => 0,
-                refused => 4 << (refused - 3).min(4),
-            };
+            self.skip = pause(self.refused);
             self.write();
         }
     }
@@ -227,12 +275,39 @@ mod tests {
         let cache = dir.path().join("out.bald-cache");
         let of = || Record::at(Some(&cache));
         assert!(of().rests().is_none());
-        (0..3).for_each(|_| of().refused(COSTLY));
-        // Four are skipped: three rest, and the last keeps what a patch needs.
         let link = || of().rests().inspect(|_| super::rested_at(&cache));
-        assert_eq!((0..5).map(|_| link()).collect::<Vec<_>>(), [Some(3), Some(2), Some(1), None, None]);
+        // Of four links not to try, or eight, none rests.
+        for skipped in [4, 8] {
+            (0..if skipped == 4 { 3 } else { 1 }).for_each(|_| of().refused(COSTLY));
+            assert!(of().rests().is_none());
+            assert_eq!((0..9).filter(|_| of().skips().is_some()).count(), skipped);
+        }
+        // Of sixteen, fifteen rest, and the last keeps what a patch needs.
+        of().refused(COSTLY);
+        assert_eq!((0..17).filter_map(|_| link()).collect::<Vec<_>>(), (1..16).rev().collect::<Vec<_>>());
         // One that rests and is patched in place is not counted.
-        assert_eq!(of().skips(), Some((3, 0)));
+        assert_eq!(of().skips(), Some((5, 0)));
+        assert!(of().rests().is_none() && of().skips().is_none());
+    }
+
+    #[test]
+    fn links_no_patch_serves_are_spaced_and_one_that_is_starts_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("out.bald-cache");
+        let of = || Record::at(Some(&cache));
+        // Three in a row, then four and eight that are counted off as they
+        // come, each followed by one more that is not served.
+        (0..3).for_each(|_| of().unserved());
+        for skipped in [4, 8] {
+            assert!(of().rests().is_none());
+            (0..skipped).for_each(|_| of().unserved());
+            assert!(of().skips().is_none());
+            of().unserved();
+        }
+        // Then sixteen, which rest but for the last.
+        assert_eq!(of().rests(), Some(15));
+        // Served: the next are tried.
+        of().served();
         assert!(of().rests().is_none() && of().skips().is_none());
     }
 
