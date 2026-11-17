@@ -31,85 +31,13 @@ def load_scorecard():
     return module
 
 
-def main() -> None:
-    scorecard = load_scorecard()
-    assert scorecard.HEADLINE_THREADS == 4
-    command_parameters = inspect.signature(scorecard.command).parameters
-    runner_parameters = inspect.signature(scorecard.Runner.run).parameters
-    assert "incremental" not in command_parameters
-    assert "incremental" not in runner_parameters
-    assert "args_override" not in runner_parameters
-    assert "out_override" not in runner_parameters
-    assert scorecard.WILD == scorecard.WILD_REPO / "target" / "release" / "wild"
-    assert scorecard.MOLD.name == "mold"
-    assert "pgo" not in str(scorecard.MOLD).lower()
-    with tempfile.TemporaryDirectory() as temporary_text:
-        bench = Path(temporary_text)
-        for name in ["dso-rel/score.expected", "archive-density/main01.expected",
-                     "archive-density/main25.expected", "archive-density/main100.expected"]:
-            path = bench / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("23\n")
-        with mock.patch.object(scorecard, "BENCH", bench):
-            matrix = {workload.name: workload for workload in scorecard.workload_matrix()}
-            custom = matrix["custom-sections"]
-    assert custom.population == "held-out"
-    assert custom.verify == ("exit-sections", 23)
-    assert "--no-gc-sections" in custom.args
-    # Wild defaults to GC, so absence of --gc-sections is not a no-GC contract.
-    nogc = matrix["w6-nogc"]
-    assert nogc.args[-1] == "--no-gc-sections"
-    assert "--no-gc-sections" not in matrix["w8-gc"].args
-    for linker in scorecard.LINKERS:
-        argv = scorecard.command(linker, nogc, Path("/tmp/nogc.out"), 4)
-        assert argv.index("--no-gc-sections") > next(
-            i for i, argument in enumerate(argv) if argument.startswith("@")
-        )
-    with tempfile.TemporaryDirectory() as temporary_text:
-        elf = Path(temporary_text) / "fixture.elf"
-        header = bytearray(64)
-        header[:6] = b"\x7fELF\x02\x01"
-        header[60:62] = (17).to_bytes(2, "little")
-        elf.write_bytes(header)
-        assert scorecard.elf_section_count(elf) == 17
-        header[60:62] = b"\0\0"
-        header[40:48] = (64).to_bytes(8, "little")
-        elf.write_bytes(header + bytes(32) + (65540).to_bytes(8, "little"))
-        assert scorecard.elf_section_count(elf) == 65540
-    assert scorecard.reference_toolchain().count(".") == 2
-    saved = dict(os.environ)
-    try:
-        os.environ.update({
-            "MAKEFLAGS": "--jobserver-auth=3,4",
-            "CARGO_MAKEFLAGS": "--jobserver-auth=5,6",
-            "BALD_CACHE": "1",
-            "BALD_THREADS": "7",
-            "WILD_THREADS": "9",
-            "RELD_ENGINE": "lld",
-            "MIMALLOC_PURGE_DELAY": "0",
-            "LD_PRELOAD": "/does/not/exist.so",
-        })
-        environment = scorecard.bench_env.cold_link_environment()
-        for key in (
-            "MAKEFLAGS", "CARGO_MAKEFLAGS", "BALD_THREADS", "WILD_THREADS",
-            "RELD_ENGINE",
-            "MIMALLOC_PURGE_DELAY", "LD_PRELOAD",
-        ):
-            assert key not in environment
-        assert environment["BALD_CACHE"] == "0"
-        if sys.platform.startswith("linux"):
-            assert scorecard.filesystem_type(Path("/tmp"))
-    finally:
-        os.environ.clear()
-        os.environ.update(saved)
-
+def check_cgroup_accounting(scorecard) -> None:
     try:
         parent = scorecard.parent_cgroup()
         cgroup = parent / f"bscore-test-{os.getpid()}"
         cgroup.mkdir()
     except (OSError, SystemExit) as error:
-        print(f"skipping: delegated cgroup unavailable ({error})")
-        print("bench-scorecard: environment accounting OK")
+        print(f"skipping: real cgroup accounting checks unavailable ({error})")
         return
 
     try:
@@ -195,6 +123,81 @@ def main() -> None:
             kill.write_text("1")
             scorecard.bench_manifest.drain_cgroup(cgroup)
         scorecard.remove_cgroup(cgroup)
+
+
+def main() -> None:
+    scorecard = load_scorecard()
+    assert scorecard.HEADLINE_THREADS == 4
+    command_parameters = inspect.signature(scorecard.command).parameters
+    runner_parameters = inspect.signature(scorecard.Runner.run).parameters
+    assert "incremental" not in command_parameters
+    assert "incremental" not in runner_parameters
+    assert "args_override" not in runner_parameters
+    assert "out_override" not in runner_parameters
+    assert scorecard.WILD == scorecard.WILD_REPO / "target" / "release" / "wild"
+    assert scorecard.MOLD.name == "mold"
+    assert "pgo" not in str(scorecard.MOLD).lower()
+    with tempfile.TemporaryDirectory() as temporary_text:
+        bench = Path(temporary_text)
+        for name in ["dso-rel/score.expected", "archive-density/main01.expected",
+                     "archive-density/main25.expected", "archive-density/main100.expected"]:
+            path = bench / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("23\n")
+        with mock.patch.object(scorecard, "BENCH", bench):
+            matrix = {workload.name: workload for workload in scorecard.workload_matrix()}
+            custom = matrix["custom-sections"]
+    assert custom.population == "held-out"
+    assert custom.verify == ("exit-sections", 23)
+    assert "--no-gc-sections" in custom.args
+    # Wild defaults to GC, so absence of --gc-sections is not a no-GC contract.
+    nogc = matrix["w6-nogc"]
+    assert nogc.args[-1] == "--no-gc-sections"
+    assert "--no-gc-sections" not in matrix["w8-gc"].args
+    for linker in scorecard.LINKERS:
+        argv = scorecard.command(linker, nogc, Path("/tmp/nogc.out"), 4)
+        assert argv.index("--no-gc-sections") > next(
+            i for i, argument in enumerate(argv) if argument.startswith("@")
+        )
+    with tempfile.TemporaryDirectory() as temporary_text:
+        elf = Path(temporary_text) / "fixture.elf"
+        header = bytearray(64)
+        header[:6] = b"\x7fELF\x02\x01"
+        header[60:62] = (17).to_bytes(2, "little")
+        elf.write_bytes(header)
+        assert scorecard.elf_section_count(elf) == 17
+        header[60:62] = b"\0\0"
+        header[40:48] = (64).to_bytes(8, "little")
+        elf.write_bytes(header + bytes(32) + (65540).to_bytes(8, "little"))
+        assert scorecard.elf_section_count(elf) == 65540
+    assert scorecard.reference_toolchain().count(".") == 2
+    saved = dict(os.environ)
+    try:
+        os.environ.update({
+            "MAKEFLAGS": "--jobserver-auth=3,4",
+            "CARGO_MAKEFLAGS": "--jobserver-auth=5,6",
+            "BALD_CACHE": "1",
+            "BALD_THREADS": "7",
+            "WILD_THREADS": "9",
+            "RELD_ENGINE": "lld",
+            "MIMALLOC_PURGE_DELAY": "0",
+            "LD_PRELOAD": "/does/not/exist.so",
+        })
+        environment = scorecard.bench_env.cold_link_environment()
+        for key in (
+            "MAKEFLAGS", "CARGO_MAKEFLAGS", "BALD_THREADS", "WILD_THREADS",
+            "RELD_ENGINE",
+            "MIMALLOC_PURGE_DELAY", "LD_PRELOAD",
+        ):
+            assert key not in environment
+        assert environment["BALD_CACHE"] == "0"
+        if sys.platform.startswith("linux"):
+            assert scorecard.filesystem_type(Path("/tmp"))
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+    check_cgroup_accounting(scorecard)
 
     ratio, low, high = bench_stats.paired_ratio(
         [10.0, 20.0, 40.0], [20.0, 40.0, 80.0], "exact", bootstraps=200
