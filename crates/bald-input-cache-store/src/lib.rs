@@ -414,6 +414,7 @@ fn try_persist(cache: CacheCommit<'_>, pending: PendingCacheData<'_>, foreground
     } = pending;
     bald_input_cache_notes::sort_notes(&mut notes, &dependency_order, |note| &note.path);
     notes.dedup_by(|a, b| a.path == b.path);
+    bald_elf_archive_patch::tell_apart(&notes, &mut records);
     records.extend(bald_elf_archive_patch::archive_records(&notes));
     misses.sort_unstable();
     misses.dedup();

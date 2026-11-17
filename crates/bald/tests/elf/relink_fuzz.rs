@@ -212,6 +212,22 @@ impl Format for Elf {
     }
 
     fn archive(&self, archive: &Path, members: &[PathBuf]) -> Result<(), String> {
+        // `BALD_RELINK_FUZZ_SAME_NAMES`: every member is `m.o`, as objects
+        // of one name from several directories are, told apart only by
+        // their order; a unit that comes or goes renumbers the rest.
+        if std::env::var_os("BALD_RELINK_FUZZ_SAME_NAMES").is_some() {
+            let directory = archive.with_extension("same");
+            let _ = std::fs::remove_dir_all(&directory);
+            let _ = std::fs::remove_file(archive);
+            let mut same = Vec::new();
+            for (at, member) in members.iter().enumerate() {
+                let to = directory.join(at.to_string());
+                std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+                std::fs::copy(member, to.join("m.o")).map_err(|e| e.to_string())?;
+                same.push(to.join("m.o"));
+            }
+            return checked(Command::new("ar").arg("qcs").arg(archive).args(same), 60).map(drop);
+        }
         checked(Command::new("ar").arg("rcs").arg(archive).args(members), 60).map(drop)
     }
 

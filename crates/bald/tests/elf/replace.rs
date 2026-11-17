@@ -3199,6 +3199,70 @@ fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
     }
 }
 
+/// A library of objects from several directories holds members of one
+/// name. Each is told from the others by its place among them, and an edit
+/// of any member is patched: of one that shares its name, of the first of
+/// the name, and of one that does not. (Such an archive was unreadable to
+/// a patch, and no edit of a program with one was patched.)
+#[test]
+fn members_of_one_name_are_told_apart() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\nint first(int); int second(int); int third(int); int other(int);\n\
+         int main(void) { printf(\"%d %d %d %d\\n\", first(1), second(1), third(1), other(1)); return 0; }\n",
+        FLAGS,
+    );
+    let archive = t.path("liblib.a");
+    // Three `util.o`, each from a directory of its own, and one `other.o`.
+    let unit = |t: &mut TestDir, directory: &str, name: &str, add: i32| {
+        std::fs::create_dir_all(t.path(directory)).unwrap();
+        let source = format!("int {name}(int x) {{ volatile int y = x + {add}; return y; }}\n");
+        let object = t.obj("util.c", &source, FLAGS);
+        std::fs::rename(object, t.path(directory).join("util.o")).unwrap();
+    };
+    let pack = |t: &TestDir| {
+        let _ = std::fs::remove_file(&archive);
+        let mut ar = Command::new("ar");
+        // `q` appends: `r` would replace the member of the same name.
+        ar.arg("qcs").arg(&archive).arg(t.path("other.o"));
+        ar.args(["a", "b", "c"].map(|directory| t.path(directory).join("util.o")));
+        output_ok(&mut ar, "pack archive");
+    };
+    t.obj("other.c", "int other(int x) { return x - 1; }\n", FLAGS);
+    for (directory, name, add) in [("a", "first", 10), ("b", "second", 20), ("c", "third", 30)] {
+        unit(&mut t, directory, name, add);
+    }
+    pack(&t);
+    let inputs = [main, archive.clone()];
+    let (image, log) = link(&t, &inputs, false);
+    assert_eq!(route(&log), "full");
+    assert_eq!(stdout(&image, &[]), "11 21 31 0\n");
+    let edits = [
+        ("b", "second", 200, "11 201 31 0\n"),
+        ("a", "first", 100, "101 201 31 0\n"),
+        ("c", "third", 3, "101 201 4 0\n"),
+    ];
+    for (directory, name, add, says) in edits {
+        unit(&mut t, directory, name, add);
+        pack(&t);
+        let (image, log) = link(&t, &inputs, false);
+        assert!(matches!(route(&log), "patch" | "replace"), "{directory}: {log}");
+        assert_eq!(stdout(&image, &[]), says, "{directory}: {log}");
+        assert_runs_like_fresh(&t, &inputs, &log, route(&log));
+    }
+    // And of the member no other is named as.
+    t.obj("other.c", "int other(int x) { volatile int y = x * 9; return y; }\n", FLAGS);
+    pack(&t);
+    let (image, log) = link(&t, &inputs, false);
+    assert!(matches!(route(&log), "patch" | "replace"), "{log}");
+    assert_eq!(stdout(&image, &[]), "101 201 4 9\n", "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, route(&log));
+}
+
 /// A build whose patches were refused links some times without a try. All
 /// of those links but the last are made as links no patch is asked of,
 /// which keep nothing for one; the last keeps it, and the next is patched.

@@ -25,26 +25,90 @@ struct Member<'a> {
     data: &'a [u8],
 }
 
+/// The members of a regular archive, each under a name no other has. A
+/// library of objects from several directories holds members of one name
+/// (`a/util.o` and `b/util.o` are both `util.o`): the second of a name is
+/// `util.o#2` here, the third `util.o#3`, in the archive's order, and what
+/// the cache keeps of each member is kept under that. (Such an archive was
+/// unreadable to every patch: no edit of a program with one was patched.)
+/// None for an archive that names a member as another's told-apart name is.
 fn members(data: &[u8]) -> Option<Vec<Member<'_>>> {
     data.strip_prefix(bald_ar::ARCHIVE_MAGIC)?;
     let mut result = Vec::new();
     let mut long = &[][..];
-    let mut names = FxHashSet::default();
+    let mut names: rustc_hash::FxHashMap<&str, u32> = rustc_hash::FxHashMap::default();
     let mut at = 8;
     while at < data.len() {
         let member = bald_ar::Header::at(data, at).ok()?.regular_member(data, &mut long)?;
         if let Some(name) = member.name {
             let name = std::str::from_utf8(name).ok()?;
             if !name.starts_with("__.SYMDEF") {
-                if name.is_empty() || !names.insert(name) {
+                if name.is_empty() {
                     return None;
                 }
+                let count = names.entry(name).or_insert(0);
+                *count += 1;
+                let name = if *count == 1 { name } else { told_apart(name, *count) };
                 result.push(Member { name, offset: member.offset, data: member.data });
             }
         }
         at = member.next;
     }
-    Some(result)
+    let mut unique = FxHashSet::default();
+    result.iter().all(|member| unique.insert(member.name)).then_some(result)
+}
+
+/// The name of the `count`th member called `name`.
+fn told_apart(name: &str, count: u32) -> &'static str {
+    kept(format!("{name}#{count}"))
+}
+
+/// `text` for as long as the process lives: the names and paths of members
+/// told apart are few, and each is kept once.
+fn kept(text: String) -> &'static str {
+    static KEPT: std::sync::Mutex<Option<FxHashSet<&'static str>>> = std::sync::Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let kept = kept.get_or_insert_with(FxHashSet::default);
+    match kept.get(text.as_str()) {
+        Some(&text) => text,
+        None => {
+            let text: &'static str = text.leak();
+            kept.insert(text);
+            text
+        }
+    }
+}
+
+/// Give each record of a member whose name another member of its archive
+/// has the path its told-apart name makes (`members`): the records of two
+/// such members had one path, of which the cache keeps one record, and no
+/// archive of the link could then be proved.
+pub fn tell_apart<'a>(notes: &[Note<'a>], records: &mut [Record<'a>]) {
+    let mut paths: rustc_hash::FxHashMap<&str, u32> = rustc_hash::FxHashMap::default();
+    records.iter().for_each(|record| *paths.entry(record.path).or_insert(0) += 1);
+    if paths.values().all(|&count| count == 1) {
+        return;
+    }
+    let archives: Vec<&Note<'a>> = notes.iter().filter(|note| note.data.starts_with(bald_ar::ARCHIVE_MAGIC)).collect();
+    let mut listed: rustc_hash::FxHashMap<usize, Option<Vec<Member<'a>>>> = rustc_hash::FxHashMap::default();
+    for record in records.iter_mut().filter(|record| paths[record.path] != 1) {
+        let at = record.data.as_ptr() as usize;
+        let within = |note: &&Note<'a>| {
+            let start = note.data.as_ptr() as usize;
+            start <= at && at < start + note.data.len()
+        };
+        let Some(archive) = archives.iter().position(|note| within(note)) else {
+            continue;
+        };
+        let members = listed.entry(archive).or_insert_with(|| members(archives[archive].data));
+        let member = members.iter().flatten().find(|member| member.data.as_ptr() as usize == at);
+        // The first of a name keeps the path it had.
+        if let (Some(member), Some((library, _))) = (member, record.path.rsplit_once('('))
+            && !record.path.ends_with(&format!("({})", member.name))
+        {
+            record.path = kept(format!("{library}({})", member.name));
+        }
+    }
 }
 
 /// A regular archive's members, metadata included: (name, bytes).
