@@ -817,12 +817,9 @@ fn gnu_calls_to_undefined_weak_functions_link() {
     assert_eq!(output(&t, "m.exe"), "-1\r\n");
 }
 
-/// Only GNU ld (bald as `ld`, not as ld.lld's MinGW driver) refuses a field
-/// out of reach, with BFD's arithmetic: AMD64 ADDR32NB is a bitfield whose
-/// target alone must be within 2**32, an undefined weak symbol exempts
-/// plain REL32 only, and i386 REL32 (DISP32) overflows when like-signed
-/// parts flip the sum's sign. x86 SECREL to an absolute symbol is its value
-/// and SECTION 0, as GNU ld 2.44 writes them.
+/// GNU mode retains detailed AMD64 overflow diagnostics. Both modes use
+/// modular i386 displacements. x86 SECREL to an absolute symbol holds its
+/// value and SECTION holds 0.
 #[test]
 fn gnu_relocation_reach_follows_bfd() {
     if !has("llvm-mc") {
@@ -869,7 +866,6 @@ fn gnu_relocation_reach_follows_bfd() {
         (&["rel", "abs"][..], "IMAGE_REL_AMD64_REL32 against symbol `abs_sym' defined in *ABS*"),
         (&["weak_rva"], "IMAGE_REL_AMD64_ADDR32NB against undefined symbol `wu'"),
         (&["rva_max", "abs"], "IMAGE_REL_AMD64_ADDR32NB against symbol `abs_sym'"),
-        (&["disp", "far"], "DISP32 against symbol `far'"),
     ] {
         let out = link("g", true, inputs);
         assert!(!out.status.success(), "{inputs:?} linked");
@@ -881,8 +877,11 @@ fn gnu_relocation_reach_follows_bfd() {
         // Both AMD64 displacements and absolute RVAs must preserve their
         // target in both modes. i386 retains its native displacement policy.
         #[cfg(unix)]
-        assert_eq!(link("l", false, inputs).status.success(), inputs[0] == "disp");
+        assert!(!link("l", false, inputs).status.success());
     }
+    assert_ok(&link("disp-gnu", true, &["disp", "far"]));
+    #[cfg(unix)]
+    assert_ok(&link("disp-lld", false, &["disp", "far"]));
     assert!(!link("w", true, &["weak_rel"]).status.success(), "a weak LEA must still reach null");
     for gnu in [false, true] {
         assert!(!link("r", gnu, &["rva_low", "c0"]).status.success(), "a negative RVA must not wrap");

@@ -4,7 +4,7 @@
 use anyhow::{Result, bail};
 use bald_coff_types::{
     IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32, IMAGE_REL_AMD64_ADDR32NB,
-    IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5, IMAGE_REL_I386_REL32,
+    IMAGE_REL_AMD64_REL32, IMAGE_REL_AMD64_REL32_5,
 };
 
 /// A relocation GNU ld may refuse as "truncated to fit".
@@ -25,14 +25,13 @@ pub struct Field {
 
 /// Whether GNU ld checks `rtype`'s reach on `machine` for a target that is
 /// (or is not) absolute: AMD64's RVA fields and relative displacements,
-/// and every i386 displacement.
+/// whose final values need checking in the AMD64 writer.
 #[inline]
 pub fn checked(machine: u16, rtype: u16, absolute: bool) -> bool {
     (machine == IMAGE_FILE_MACHINE_AMD64 && rtype == IMAGE_REL_AMD64_ADDR32)
         || (machine == IMAGE_FILE_MACHINE_AMD64
             && ((absolute && rtype == IMAGE_REL_AMD64_ADDR32NB)
                 || (IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&rtype)))
-        || (machine == IMAGE_FILE_MACHINE_I386 && rtype == IMAGE_REL_I386_REL32)
 }
 
 /// Apply an ordinary AMD64 REL32 field after checking its complete displacement.
@@ -61,9 +60,8 @@ pub fn apply_relative(file: &mut [u8], relocation: bald_coff_types::Reloc, (targ
 /// `_bfd_relocate_contents` checks A (the target less the place) and then
 /// A + B (B the field's addend). AMD64's ADDR32NB is a bitfield: A in
 /// [-2**32, 2**32), and like-signed A and B keep the sum there; its REL32
-/// forms require only A + B to fit signed 32 bits. i386 addresses are 32 bits,
-/// so only like-signed A and B whose sum flips sign overflow DISP32. GNU
-/// lets a plain REL32 to an undefined weak symbol (`if (f) f();`) wrap.
+/// forms require only A + B to fit signed 32 bits. GNU lets a plain REL32
+/// to an undefined weak symbol (`if (f) f();`) wrap.
 pub fn truncated(field: Field) -> Option<String> {
     if !checked(field.machine, field.rtype, field.absolute) {
         return None;
@@ -79,11 +77,6 @@ pub fn truncated(field: Field) -> Option<String> {
     }
     let target = i128::from(field.target) - if field.absolute { i128::from(field.image_base) } else { 0 };
     let b = i128::from(field.addend);
-    if field.machine == IMAGE_FILE_MACHINE_I386 {
-        let a = (target - i128::from(field.site_rva) - 4).rem_euclid(1 << 32);
-        let a = i32::from_le_bytes(u32::try_from(a).ok()?.to_le_bytes());
-        return a.checked_add(field.addend).is_none().then(|| "DISP32".to_owned());
-    }
     if field.rtype == IMAGE_REL_AMD64_ADDR32NB {
         let span = -(1i128 << 32)..1i128 << 32;
         let fits = span.contains(&target) && ((target < 0) != (b < 0) || span.contains(&(target + b)));
@@ -212,7 +205,7 @@ pub fn section_target(
 
 #[cfg(test)]
 mod tests {
-    use super::{Field, apply_relative, truncated};
+    use super::{Field, apply_relative, checked, truncated};
     use bald_coff_types::{
         IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_I386, IMAGE_REL_AMD64_ADDR32NB, IMAGE_REL_AMD64_REL32,
         IMAGE_REL_I386_REL32,
@@ -309,7 +302,9 @@ mod tests {
     }
 
     #[test]
-    fn i386_disp32_overflows_on_a_sign_flip() {
+    fn i386_disp32_uses_native_modular_arithmetic() {
+        assert!(!checked(IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_REL32, false));
+        assert!(!checked(IMAGE_FILE_MACHINE_I386, IMAGE_REL_I386_REL32, true));
         let disp = |target: u64, absolute: bool, addend: i32| {
             truncated(Field {
                 machine: IMAGE_FILE_MACHINE_I386,
@@ -322,14 +317,8 @@ mod tests {
                 image_base: 0x40_0000,
             })
         };
-        // The field's own label less 2**31 (the grid's CG-5).
-        assert!(disp(0x2000, false, i32::MIN).is_some());
-        assert!(disp(0x2000, false, 0x7fff_fff0).is_none());
-        // Far absolute targets wrap in the 32-bit address space ...
-        assert!(disp(0x8050_0000, true, 0).is_none());
-        assert!(disp(0x8050_0000, true, 0x7ff0_0000).is_none());
-        // ... unless a like-signed addend flips the sum's sign.
-        assert!(disp(0x8050_0000, true, i32::MIN).is_some());
+        assert!(disp(0x2000, false, i32::MIN).is_none());
+        assert!(disp(0x8040_1005, true, -1).is_none());
     }
 }
 

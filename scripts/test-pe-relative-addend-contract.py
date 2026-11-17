@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AMD64 REL32 checks the complete displacement, after applying its addend."""
+"""PE relative relocations preserve the final displacement."""
 from pathlib import Path
 import struct
 import sys
@@ -22,6 +22,48 @@ def sections(path):
 
 
 class RelativeAddends(Audit):
+    def test_pe32_rel32_wraps_in_the_native_address_domain(self):
+        use = self.obj('call', '.text\n.globl _entry\n_entry:call _target-1\nret\n',
+                       'i686-windows-msvc')
+        target = self.obj('target', '.globl _target\n.set _target,0x80401005\n',
+                          'i686-windows-msvc')
+        for flavor in ['bald', 'ld.lld', 'lld-link']:
+            flags = (['/entry:entry', '/subsystem:console', '/safeseh:no', '/base:0x400000']
+                     if flavor == 'lld-link' else ['-m', 'i386pe', '-e', '_entry', '--image-base=0x400000'])
+            if flavor == 'bald':
+                flags += ['--personality=gnu']
+            result, image = self.link(flavor, [use, target], flags)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            data, table = sections(image)
+            _, rva, _, raw = table[b'.text']
+            self.assertEqual(data[raw], 0xe8)
+            delta = struct.unpack_from('<i', data, raw + 1)[0]
+            self.assertEqual((0x400000 + rva + 5 + delta) & 0xffffffff, 0x80401004)
+
+    def test_narrow_gnu_pc_relative_checks_the_sum(self):
+        use = self.obj('short', '.text\n.globl entry\nentry:.byte 0xeb\n.long target-100\n'
+                       '.space 92,0x90\nret\n.space 102,0x90\n', 'x86_64-windows-msvc')
+        target = self.obj('end', '.text\n.globl target\ntarget:ret\n', 'x86_64-windows-msvc')
+        original = use.read_bytes()
+        # Clang emits a standard AMD64 address relocation. Replace it with
+        # GNU COFF PC8, keeping the low byte of its in-place addend.
+        self.assertEqual(original[20:28], b'.text\0\0\0')
+        raw, reloc = struct.unpack_from('<II', original, 40)
+        self.assertEqual(struct.unpack_from('<i', original, raw + 1)[0], -100)
+        for addend, success in [(-100, True), (0, False), (-99, True)]:
+            data = bytearray(original)
+            struct.pack_into('<H', data, reloc + 8, 0x12)
+            data[raw + 1:raw + 5] = bytes([addend & 255, 0x90, 0x90, 0x90])
+            use.write_bytes(data)
+            flags = ['--personality=gnu', '-m', 'i386pep', '-e', 'entry']
+            result, image = self.link('bald', [use, target], flags)
+            self.assertEqual(result.returncode == 0, success, result.stderr.decode())
+            if success:
+                data, table = sections(image)
+                self.assertEqual(data[table[b'.text'][3] + 1], 195 + addend)
+            else:
+                self.assertIn(b'truncated to fit 8 bits', result.stderr)
+
     def test_far_symbol_plus_addend_reaches_the_nearby_object(self):
         for flavor in ['bald', 'ld.lld', 'lld-link']:
             flags = (['/entry:entry', '/subsystem:console', '/opt:noref'] if flavor == 'lld-link'

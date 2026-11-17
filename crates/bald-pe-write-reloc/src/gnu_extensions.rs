@@ -9,8 +9,7 @@ pub fn apply(file: &mut [u8], input: RelocInput, bases: &mut Vec<(u64, u16)>, fi
     {
         return Ok(false);
     }
-    // i386 already uses 0x14 for its ordinary REL32, including BFD's
-    // 32-bit address wrap and sign-flip overflow rule. Keep that writer.
+    // i386 uses 0x14 for ordinary REL32, which wraps in the 32-bit address space.
     if input.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386 && input.rtype == 0x14 {
         return Ok(false);
     }
@@ -34,7 +33,7 @@ pub fn apply(file: &mut [u8], input: RelocInput, bases: &mut Vec<(u64, u16)>, fi
     let delta = if pc { target - i128::from(input.image_base) - i128::from(input.site_rva) - 4 } else { target };
     let value = delta + addend;
     let limit = 1i128 << if pc { bits - 1 } else { bits };
-    if !(-limit..limit).contains(&value) || pc && !(-limit..limit).contains(&delta) {
+    if !(-limit..limit).contains(&value) {
         bail!("GNU COFF relocation {:#x} truncated to fit {} bits", input.rtype, bits);
     }
     field.copy_from_slice(&(value as u64).to_le_bytes()[..width]);
