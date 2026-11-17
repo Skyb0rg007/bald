@@ -127,7 +127,7 @@ fn qemu_arm() -> Option<&'static str> {
 /// ARM state and the program dies with SIGBUS under qemu-arm; GNU ld's
 /// output exits 42. Same root cause for `.word th+3` (bald `th+4`),
 /// `.word th+1-.` (REL32) and `movw/movt #:lower16:th+1` (ARM and Thumb).
-/// LLD 23 behaves like bald here, so only the GNU personality is checked.
+/// LLD 23 retains the incorrect state bit. Both Bald personalities use the ABI formula.
 /// Pre-existing (not a regression); found probing the A34-TLSLAYOUT-07
 /// repair's Thumb neighbours.
 /// Offending function: crates/bald-output-apply-arm/src/lib.rs `apply`
@@ -148,12 +148,9 @@ fn gnu_arm_thumb_function_with_an_odd_addend_is_s_plus_a_or_t() {
     )
     .unwrap();
     ok("llvm-mc", &["-filetype=obj", "-triple", "armv7a-linux-gnueabihf", "w.s", "-o", "w.o"], &dir);
-    link(&dir, "ld", &["-static", "-o", "w", "w.o"]);
-    let out = run(qemu, &["./w"], &dir);
-    assert_eq!(
-        out.status.code(),
-        Some(42),
-        "`.word th+1` must be (S + A) | T = th|1 (GNU ld 2.44); bald's program did not return 42: {:?}",
-        out.status
-    );
+    for driver in ["ld", "ld.lld"] {
+        link(&dir, driver, &["-static", "-o", "w", "w.o"]);
+        let out = run(qemu, &["./w"], &dir);
+        assert_eq!(out.status.code(), Some(42), "{driver}: odd addend lost the Thumb state bit");
+    }
 }

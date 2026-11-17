@@ -1,4 +1,4 @@
-//! GNU ARM code pointers keep the Thumb tag outside addend arithmetic.
+//! ARM code pointers keep the Thumb tag outside addend arithmetic.
 use bald_elf_arm::encode::write;
 use bald_elf_arm::{
     R_ARM_MOVT_ABS, R_ARM_MOVT_PREL, R_ARM_MOVW_ABS_NC, R_ARM_MOVW_PREL_NC, R_ARM_PREL31, R_ARM_REL32,
@@ -32,7 +32,9 @@ fn check<const BE: bool>(rtype: u32, symbol: i64, addend: i64, lld: bool) {
         lld,
     };
     apply::<BE>(&mut dst, input, &|msg| anyhow::anyhow!("{msg}")).unwrap();
-    let value = if lld { symbol + addend } else { ((symbol & !1) + addend) | 1 };
+    let address = (symbol & !1) + addend;
+    let wide_top = matches!(rtype, R_ARM_MOVT_ABS | R_ARM_MOVT_PREL | R_ARM_THM_MOVT_ABS | R_ARM_THM_MOVT_PREL);
+    let value = if wide_top { address } else { address | 1 };
     let relative = matches!(
         rtype,
         R_ARM_REL32
@@ -43,11 +45,7 @@ fn check<const BE: bool>(rtype: u32, symbol: i64, addend: i64, lld: bool) {
             | R_ARM_THM_MOVT_PREL
     );
     let value = if relative { value - 0x1000 } else { value };
-    let value = if matches!(rtype, R_ARM_MOVT_ABS | R_ARM_MOVT_PREL | R_ARM_THM_MOVT_ABS | R_ARM_THM_MOVT_PREL) {
-        value >> 16
-    } else {
-        value
-    };
+    let value = if wide_top { value >> 16 } else { value };
     let field = field(rtype).unwrap();
     assert_eq!(
         load::<BE>(&dst, field),
@@ -56,7 +54,7 @@ fn check<const BE: bool>(rtype: u32, symbol: i64, addend: i64, lld: bool) {
     );
 }
 #[test]
-fn thumb_odd_addends_and_halfword_carries_preserve_personality_and_byte_order() {
+fn thumb_odd_addends_and_halfword_carries_preserve_state_in_both_personalities() {
     for kind in [
         R_ARM_ABS32,
         R_ARM_REL32,
@@ -82,7 +80,7 @@ fn thumb_odd_addends_and_halfword_carries_preserve_personality_and_byte_order() 
 }
 
 #[test]
-fn gnu_applies_the_thumb_state_bit_after_odd_addends() {
+fn thumb_state_bit_is_applied_after_odd_addends() {
     for rtype in
         [R_ARM_ABS32, R_ARM_REL32, R_ARM_MOVW_ABS_NC, R_ARM_MOVT_ABS, R_ARM_THM_MOVW_ABS_NC, R_ARM_THM_MOVT_ABS]
     {
@@ -112,11 +110,11 @@ fn gnu_applies_the_thumb_state_bit_after_odd_addends() {
             };
             let mut bytes = [0; 4];
             apply::<false>(&mut bytes, input, &|message| anyhow::anyhow!("{message}")).unwrap();
-            let expected = if lld { 0x2_0000 } else { 0x1_ffff };
+            let expected = 0x1_ffff;
             let decoded = rel_addend::<false>(rtype, &bytes, 0);
             let expected = match rtype {
                 R_ARM_MOVT_ABS | R_ARM_THM_MOVT_ABS => expected >> 16,
-                R_ARM_MOVW_ABS_NC | R_ARM_THM_MOVW_ABS_NC => -i64::from(!lld),
+                R_ARM_MOVW_ABS_NC | R_ARM_THM_MOVW_ABS_NC => -1,
                 _ => expected,
             };
             assert_eq!(decoded, expected, "rtype={rtype}, lld={lld}");

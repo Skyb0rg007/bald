@@ -444,7 +444,8 @@ too.
   mismatches non-TLS definition in b.o section .data"); lld (18.1.3 and
   23.1.1) accepts it.
   This holds on every ELF target. An untyped definition in a TLS section
-  counts as TLS.
+  counts as TLS. An absolute TLS symbol already holds its module-relative
+  offset, which both symbol tables preserve.
   Both personalities also reject merging TLS and non-TLS input sections
   into one output section, including under linker scripts and `-r`.
   GNU ld's permissive merge can alias an ordinary variable with unrelated
@@ -2086,9 +2087,10 @@ ones, from COFF objects, import libraries and static archives.
   truncated relative fields for inspection output only. Absolute ADDR32NB fields on AMD64 and ARM64
   must preserve the target through an unsigned 32-bit RVA, including the
   signed in-place addend. Native i386 wrapping and explicitly forced missing
-  symbols retain their existing policies. GNU mode additionally applies
-  BFD's i386 REL32 (DISP32) overflow arithmetic; x86
-  SECREL to an absolute symbol writes its value and SECTION writes 0.
+  symbols retain their existing policies. i386 REL32 wraps modulo 2^32
+  in both drivers. GNU COFF narrow PC-relative relocations check the final
+  displacement after applying the addend. On x86, SECREL to an absolute
+  symbol writes its value and SECTION writes 0.
 - In a PE emulation (`-m i386pep`/`i386pe`, ld.lld's ARM64 `-m arm64pe`,
   which `clang --target=aarch64-w64-mingw32 -fuse-ld=lld` passes, or a
   `*-mingw32-ld` program name; ld.lld's `thumb2pe`, `arm64ecpe` and
@@ -3220,7 +3222,9 @@ including for `-r` and `--emit-relocs`.
   `NONE`, and beyond mold's set `THM_ALU_ABS_G0_NC`–`G3_NC` (Thumb-1
   execute-only code building an address a byte at a time, as lld and GNU ld
   link it) and the data halfword and byte `ABS16`/`ABS8` (range-checked
-  signed or unsigned, as GNU ld checks them). Others are refused by name (as
+  signed or unsigned, as GNU ld checks them). Both personalities apply
+  the Thumb state bit after address and addend arithmetic, as AAELF32
+  specifies. Others are refused by name (as
   readelf names them), as are absolute MOVW/MOVT, address bytes and narrow
   data words against movable symbols in PIC output and `TLS_LE32` in shared
   libraries. Absolute MOVW/MOVT against a global the loader may bind (an
