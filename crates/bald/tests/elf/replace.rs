@@ -3428,25 +3428,39 @@ fn a_shared_library_is_re_placed_with_its_exports_interposable() {
     let inputs = [t.path("lib.o")];
     let relink = |t: &TestDir, image: &str| {
         let mut command = driver(t, "cc");
-        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        command.args(["-shared", "-Wl,-soname,libuse.so", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
         let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
         let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
         assert_success(&out);
         String::from_utf8_lossy(&out.stderr).into_owned()
     };
     assert_eq!(route(&relink(&t, "libuse.so")), "full");
+    // Child exit can precede the kernel's final mapped-file release. Keep
+    // all compiler, loader, and readelf readers off the inode being patched.
+    let snapshot = |t: &TestDir| {
+        let dir = tempfile::tempdir_in(t.dir.path()).unwrap();
+        std::fs::copy(t.path("libuse.so"), dir.path().join("libuse.so")).unwrap();
+        dir
+    };
+    let initial = snapshot(&t);
     let mut program = driver(&t, "cc");
-    // In one process: the part of a link that goes on after it returns
-    // has its inputs open, and a library some process has open is linked
-    // in full, not patched (one run in three, with the suite's load).
-    program.arg("-o").arg(t.path("program")).arg(&main).arg(t.path("libuse.so"));
-    program.args(["-Wl,-rpath,$ORIGIN", "-Wl,--no-fork"]);
+    program.arg("-o").arg(t.path("program")).arg(&main).arg(initial.path().join("libuse.so"));
+    program.arg("-Wl,--no-fork");
     output_ok(&mut program, "program");
     // Alone, and with a library loaded first that defines `api`.
     let runs = |t: &TestDir| {
-        let alone = stdout(&t.path("program"), &[]);
-        let preloaded = Command::new(t.path("program")).env("LD_PRELOAD", t.path("libfirst.so")).output().unwrap();
-        format!("{alone}{}", String::from_utf8_lossy(&preloaded.stdout))
+        let image = snapshot(t);
+        let run = |preload: bool| {
+            let mut command = Command::new(t.path("program"));
+            command.env("LD_LIBRARY_PATH", image.path());
+            if preload {
+                command.env("LD_PRELOAD", t.path("libfirst.so"));
+            }
+            let out = command.output().unwrap();
+            assert_success(&out);
+            String::from_utf8(out.stdout).unwrap()
+        };
+        format!("{}{}", run(false), run(true))
     };
     assert_eq!(runs(&t), "14 30 -1\n1001 2004 -1\n");
     for (add, more, length, says) in [
@@ -3467,7 +3481,8 @@ fn a_shared_library_is_re_placed_with_its_exports_interposable() {
         assert_eq!(route(&log), "replace", "{log}");
         assert_eq!(runs(&t), says, "{log}");
         relink(&t, "fresh.so");
-        assert_loads_like(&t.path("libuse.so"), &t.path("fresh.so"));
+        let observed = snapshot(&t);
+        assert_loads_like(&observed.path().join("libuse.so"), &t.path("fresh.so"));
     }
     // Its thread-locals are found by module and offset: a full link's.
     t.obj("lib.c", &lib(50, "__thread int each = 1; int added(int x) { return each + x; }", 9), &pic);
