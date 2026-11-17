@@ -1367,7 +1367,7 @@ fn concurrent_identical_links_stay_correct() {
     let exe = t.link_ok(&args);
     let reference = std::fs::read(&exe).unwrap();
 
-    for _round in 0..3 {
+    for round in 0..3 {
         let children: Vec<_> = (0..4)
             .map(|_| {
                 Command::new(env!("CARGO_BIN_EXE_bald"))
@@ -1375,14 +1375,23 @@ fn concurrent_identical_links_stay_correct() {
                     .arg(&exe)
                     .args(args)
                     .args(&t.objects)
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
                     .spawn()
                     .unwrap()
             })
             .collect();
-        for mut c in children {
-            assert!(c.wait().unwrap().success());
+        // Reap every racer before checking the results, retaining the evidence
+        // of any failed child instead of losing it through /dev/null.
+        let results: Vec<_> = children.into_iter().map(|child| child.wait_with_output().unwrap()).collect();
+        for (child, result) in results.iter().enumerate() {
+            assert!(
+                result.status.success(),
+                "round {round}, child {child}: {}\nstdout:\n{}\nstderr:\n{}",
+                result.status,
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
         }
         assert_eq!(std::fs::read(&exe).unwrap(), reference, "racers corrupted the output");
     }
@@ -1392,11 +1401,12 @@ fn concurrent_identical_links_stay_correct() {
 }
 
 #[test]
-fn lto_relink_never_takes_the_null_path() {
+fn unchanged_full_lto_reuses_output_and_changed_ir_links_in_full() {
     if !x86_64_host() {
         return;
     }
-    // A stat sweep cannot vouch for the plugin's compilation.
+    // The toolchain proof permits unchanged LTO output reuse. A changed IR
+    // input still requires compilation and a full link, never a native patch.
     if !glibc_static_available() || !clang_llvmgold_available() {
         eprintln!("skipping: glibc static or LLVMgold not installed");
         return;
@@ -1417,8 +1427,21 @@ fn lto_relink_never_takes_the_null_path() {
     let second = link();
     let err = String::from_utf8_lossy(&second.stderr);
     assert!(err.contains("bald:"), "bald did not link:\n{err}");
-    assert!(!err.contains("null-link"), "LTO relink null-linked:\n{err}");
+    assert!(err.contains("null-link"), "unchanged full LTO should reuse its output:\n{err}");
     assert_eq!(run(&exe).status.code(), Some(42));
+
+    std::fs::write(&src, "static int inner(int x) { return x * 7; }\nint main(void) { return inner(7); }\n").unwrap();
+    output_ok(Command::new("clang").args(["-O2", "-flto", "-c"]).arg(&src).arg("-o").arg(&obj), "clang -flto edit");
+    let changed = link();
+    let err = String::from_utf8_lossy(&changed.stderr);
+    assert!(err.contains("bald:"), "bald did not link:\n{err}");
+    assert!(!err.contains("null-link") && !err.contains("patch-link"), "changed IR requires a full link:\n{err}");
+    assert_eq!(run(&exe).status.code(), Some(49));
+
+    let unchanged = link();
+    let err = String::from_utf8_lossy(&unchanged.stderr);
+    assert!(err.contains("null-link"), "unchanged edited full LTO should reuse its output:\n{err}");
+    assert_eq!(run(&exe).status.code(), Some(49));
 }
 
 /// Build `value` (from `base`) and `main.s` for AArch64, link incrementally,
