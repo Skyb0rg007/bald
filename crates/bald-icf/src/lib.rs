@@ -153,8 +153,14 @@ pub fn compute(
             |candidates| refine_classes(files, &fde_indexes, candidates, arch, &target_context),
         );
     }
-    // Millions of candidate records own small vectors; free them in parallel.
-    rayon::spawn(move || candidates.into_par_iter().for_each(drop));
+    // Millions of candidate records own small vectors. Freeing them, even in
+    // the background, competed with the fold collection and layout's start;
+    // the link storage keeps them instead, and a one-shot link exits first.
+    match files.first() {
+        // SAFETY: candidate destructors free owned vectors and read no borrow.
+        Some(file) => drop(unsafe { file.storage.retain_borrowed(candidates) }),
+        None => drop(candidates),
+    }
     // LLD retains the first member's identity, including ARM unwind ownership.
     // The finish phase raises that member's alignment to the class maximum.
     if policy.binding.lld {
