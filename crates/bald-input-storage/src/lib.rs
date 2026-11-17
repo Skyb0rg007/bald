@@ -476,17 +476,16 @@ impl<'link> LinkArena<'_, 'link> {
     }
 }
 
-/// Allocator backed by the link-owned thread-local arena, for collections
-/// that live to the end of the link (resolve's interning shards, COMDAT
-/// dedup). The glibc heap serves such tables from plain 4K-faulting pages —
-/// tens of MB of table costs >10k page faults per link, most of resolve's
-/// kernel time — while arena blocks are MADV_HUGEPAGE and fault ~500x less
-/// often. Individual deallocation is a no-op; LinkStorage reclaims the arena
-/// in bulk, so a growing `Vec<T, ArenaAlloc>` keeps every outgrown buffer:
-/// reserve its final capacity up front.
+/// allocator-api2 Allocator backed by the link-owned thread-local arena, for
+/// hash tables that live to the end of the link (resolve's interning
+/// shards, COMDAT dedup). Individual deallocation is a no-op; LinkStorage
+/// reclaims the arena in bulk.
 ///
-/// It implements std's `Allocator` for std collections and allocator-api2's
-/// for hashbrown, which still takes only the latter on stable.
+/// Page backing is not a reason to move other collections here. Both this
+/// arena and the global allocator follow bald_memory_advice: with huge pages
+/// preferred, the global allocator's magazines are advised too, and wide
+/// pools keep arena blocks under 16 MiB on small pages. A mid-size x86-64
+/// link (LLVM driver, 4 threads) faulted 4 KiB pages in both.
 #[derive(Clone)]
 pub struct ArenaAlloc {
     storage: LinkStorage,
@@ -496,42 +495,26 @@ impl ArenaAlloc {
     pub fn new(storage: &LinkStorage) -> Self {
         Self { storage: storage.clone() }
     }
+}
 
-    fn allocate(&self, layout: std::alloc::Layout) -> Option<std::ptr::NonNull<[u8]>> {
+unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
+    fn allocate(
+        &self,
+        layout: std::alloc::Layout,
+    ) -> Result<std::ptr::NonNull<[u8]>, allocator_api2::alloc::AllocError> {
         // The arena hands out 8-aligned memory; hashbrown's group scans
         // want 16. Over-allocate and round the pointer up — the slack is
         // retained with the rest of the arena.
         let align = layout.align();
         if align > 16 {
-            return None;
+            return Err(allocator_api2::alloc::AllocError);
         }
         let extra = align.saturating_sub(8);
         let raw = ALIGN_ARENA.with(|a| a.alloc(&self.storage, checked_arena_add(layout.size(), extra)));
         let p = (raw.as_mut_ptr() as usize + align - 1) & !(align - 1);
         // SAFETY: p is non-null (arena pointers are), aligned, and
         // p + size stays within the raw allocation (see `extra`).
-        unsafe {
-            Some(std::ptr::NonNull::new_unchecked(std::ptr::slice_from_raw_parts_mut(p as *mut u8, layout.size())))
-        }
-    }
-}
-
-// SAFETY: blocks stay valid until LinkStorage, which every clone shares,
-// reclaims the arena; clones therefore serve one another's blocks.
-unsafe impl std::alloc::Allocator for ArenaAlloc {
-    fn allocate(&self, layout: std::alloc::Layout) -> Result<std::ptr::NonNull<[u8]>, std::alloc::AllocError> {
-        ArenaAlloc::allocate(self, layout).ok_or(std::alloc::AllocError)
-    }
-    unsafe fn deallocate(&self, _ptr: std::ptr::NonNull<u8>, _layout: std::alloc::Layout) {}
-}
-
-// SAFETY: as for the std implementation above.
-unsafe impl allocator_api2::alloc::Allocator for ArenaAlloc {
-    fn allocate(
-        &self,
-        layout: std::alloc::Layout,
-    ) -> Result<std::ptr::NonNull<[u8]>, allocator_api2::alloc::AllocError> {
-        ArenaAlloc::allocate(self, layout).ok_or(allocator_api2::alloc::AllocError)
+        unsafe { Ok(std::ptr::NonNull::new_unchecked(std::ptr::slice_from_raw_parts_mut(p as *mut u8, layout.size()))) }
     }
     unsafe fn deallocate(&self, _ptr: std::ptr::NonNull<u8>, _layout: std::alloc::Layout) {}
 }

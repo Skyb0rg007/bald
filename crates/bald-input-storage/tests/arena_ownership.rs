@@ -141,20 +141,3 @@ fn scoped_borrowed_metadata_can_read_its_owner_during_destruction() {
     }
     assert_eq!(drops.load(Ordering::SeqCst), 2);
 }
-
-#[test]
-fn std_collections_allocate_from_the_link_arena() {
-    use bald_input_storage::ArenaAlloc;
-    let storage = LinkStorage::new();
-    let mut values: Vec<u128, ArenaAlloc> = Vec::with_capacity_in(4, ArenaAlloc::new(&storage));
-    for value in 0..64u128 {
-        values.push(value << 64 | value);
-    }
-    assert_eq!(values.as_ptr() as usize % 16, 0);
-    assert!(values.iter().enumerate().all(|(i, &v)| v == (i as u128) << 64 | i as u128));
-    let boxed = Box::new_in([7u64; 9], ArenaAlloc::new(&storage));
-    assert_eq!(*boxed, [7; 9]);
-    // The arena serves at most 16-byte alignment and reports the rest.
-    let wide = std::alloc::Layout::from_size_align(1, 32).unwrap();
-    assert!(std::alloc::Allocator::allocate(&ArenaAlloc::new(&storage), wide).is_err());
-}
