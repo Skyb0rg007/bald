@@ -59,6 +59,28 @@ public:
     complete(std::move(bytes));
   }
 };
+// LLVM uses CachedFileStream::ObjectPathName for CodeView S_OBJNAME as well
+// as for its cache commit. Keep the physical cache owner intact, but expose
+// the same empty logical object name as ObjectStream to COFF code generation.
+class CoffCacheStream : public CachedFileStream {
+  std::unique_ptr<CachedFileStream> cached;
+public:
+  CoffCacheStream(std::unique_ptr<CachedFileStream> stream)
+      : CachedFileStream(std::move(stream->OS)), cached(std::move(stream)) {}
+#if LLVM_VERSION_MAJOR >= 21
+  Error commit() override {
+    if (Error error = CachedFileStream::commit()) return error;
+    OS.reset();
+    return cached->commit();
+  }
+#endif
+  ~CoffCacheStream() override {
+    // Close the generated stream before its original owner commits the file
+    // and calls AddBuffer. That owner retains the real ObjectPathName.
+    OS.reset();
+    cached.reset();
+  }
+};
 // Forward LLVM's sequential linked-object list writes to the Rust-owned file.
 // LLVM requires this concrete stream type but only uses sequential writes.
 // A negative descriptor disables native file ownership; Rust owns all I/O.
@@ -74,6 +96,8 @@ public:
       : raw_fd_ostream(-1, false, true), write(std::move(write)) {}
 };
 static Error run(const wire::Request &request, Inputs &inputs, void *context, Emit emit, EmitObject emitObject) {
+  const bool coff = !inputs.files.empty()
+      && Triple(inputs.files.front()->getTargetTriple()).isOSBinFormatCOFF();
   lto::Config config;
   config.Options = codegen::InitTargetOptionsFromCodeGenFlags(Triple());
   config.CPU = codegen::getCPUStr();
@@ -247,7 +271,27 @@ static Error run(const wire::Request &request, Inputs &inputs, void *context, Em
         }
     });
     if (!c) return c.takeError();
-    cache = std::move(*c);
+    if (coff) {
+      auto wrapped = [original = std::move(*c)](unsigned task, StringRef key, const Twine &name)
+          mutable -> Expected<AddStreamFn> {
+        auto stream = original(task, key, name);
+        if (!stream) return stream.takeError();
+        if (!*stream) return AddStreamFn(); // A hit keeps LLVM's buffer path.
+        return [create = std::move(*stream)](unsigned task, const Twine &name)
+            -> Expected<std::unique_ptr<CachedFileStream>> {
+          auto result = create(task, name);
+          if (!result) return result.takeError();
+          return std::make_unique<CoffCacheStream>(std::move(*result));
+        };
+      };
+#if LLVM_VERSION_MAJOR >= 20
+      cache = FileCache(std::move(wrapped), cachePath);
+#else
+      cache = std::move(wrapped);
+#endif
+    } else {
+      cache = std::move(*c);
+    }
   }
   if (auto e = generator.run(add, cache)) return e;
   // All LLVM workers have joined. Keep Rust object copies on the caller's

@@ -1,7 +1,8 @@
 use super::{link_log, pdbutil};
 use bald_test_support_lto::{cache_snapshot, helper::helper_for_library};
 use bald_test_support_pe::pe::{
-    P, assert_runs_42, pe_command, pe_section_bytes, read_u32, readobj, run, run_err, tools,
+    P, assert_runs_42, pdb_streams_without_invocation, pe_command, pe_section_bytes, read_u32, readobj, run, run_err,
+    tools,
 };
 use std::{
     fs,
@@ -394,6 +395,47 @@ fn thinlto_cache_reuses_objects_across_parallel_and_edited_links() {
         run(&mut c);
         assert_eq!(fs::read(t.path("app.exe")).unwrap(), edited);
         assert_eq!(fs::read(t.path("app.pdb")).unwrap(), pdb);
+        // Cache location and cache absence cannot alter CodeView object names,
+        // the PE's GUID, or any PDB bytes. The checks above only compare cache
+        // misses and hits with the same cache location.
+        let mut fresh = command(&t, &library, "x64");
+        fresh.args([&root, &changing, &stable]).arg("--threads=4").env("BALD_CACHE", "0");
+        let other_cache = t.path("other-thin-cache");
+        for cache_dir in [None, Some(&other_cache)] {
+            if let Some(cache_dir) = cache_dir {
+                fresh.arg("--lto-cache-dir").arg(cache_dir);
+            }
+            run(&mut fresh);
+            for (kind, expected) in [("exe", &edited), ("pdb", &pdb)] {
+                let actual = fs::read(t.path(&format!("app.{kind}"))).unwrap();
+                if kind == "pdb" {
+                    // The linker module faithfully records the changed cache
+                    // arguments. Every other PDB stream must remain identical.
+                    assert_ne!(*expected, actual, "different invocation must retain its PDB command line");
+                    assert_eq!(
+                        pdb_streams_without_invocation(expected),
+                        pdb_streams_without_invocation(&actual),
+                        "mixed={mixed} cache={cache_dir:?}"
+                    );
+                } else {
+                    assert_eq!(*expected, actual, "mixed={mixed} cache={cache_dir:?}: {kind}");
+                }
+            }
+        }
+        assert_eq!(cache_snapshot(&other_cache).len(), if mixed { 2 } else { 3 });
+        // Identical arguments keep linker provenance identical too. This pair
+        // compares complete EXE and PDB bytes with and without a real cache.
+        let automatic_cache = t.path("app.exe.bald-cache.thinlto");
+        assert!(!automatic_cache.exists());
+        let mut automatic = command(&t, &library, "x64");
+        automatic.args([&root, &changing, &stable]).arg("--threads=4").env_remove("BALD_CACHE");
+        run(&mut automatic);
+        assert_eq!(cache_snapshot(&automatic_cache).len(), if mixed { 2 } else { 3 });
+        let automatic_image = fs::read(t.path("app.exe")).unwrap();
+        let automatic_pdb = fs::read(t.path("app.pdb")).unwrap();
+        run(automatic.env("BALD_CACHE", "0"));
+        assert_eq!(automatic_image, fs::read(t.path("app.exe")).unwrap(), "same-argv cached/fresh EXE");
+        assert_eq!(automatic_pdb, fs::read(t.path("app.pdb")).unwrap(), "same-argv cached/fresh PDB");
         assert_runs_42(&t.path("app.exe"));
         let invalid = t.path("cache-is-a-file");
         fs::write(&invalid, b"keep me").unwrap();
