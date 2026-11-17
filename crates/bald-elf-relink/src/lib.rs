@@ -188,6 +188,12 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
         cached_null_relink(cache, &args.common.inputs, FastRelinkMiss::InputProofFailed)
     } else if args.elf.diagnostics.debug_names {
         cached_null_relink(cache, &args.common.inputs, FastRelinkMiss::PatchProofFailed)
+    } else if bald_elf_replace_relink::active(cache) {
+        // After a re-placing patch no edit is patched in place (`cached`):
+        // the proof of one is not made to be thrown away. It was 20 to 30 ms
+        // of a 45 ms patch of an optimized RocksDB, every member of whose
+        // rebuilt library was fingerprinted for it.
+        cached_null_relink(cache, &args.common.inputs, FastRelinkMiss::PatchProofFailed)
     } else {
         cached_fast_relink_with_routes(
             cache,

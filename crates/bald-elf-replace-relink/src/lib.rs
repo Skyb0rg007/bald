@@ -105,8 +105,7 @@ pub fn prepare(
         spaced().unserved();
         return Err(Some(why.into()));
     }
-    let mut spaced = spaced();
-    if let Some((refused, left)) = spaced.skips() {
+    if let Some((refused, left)) = spaced().skips() {
         return Err(Some(format!("its last {refused} attempts were refused: {left} more links before the next")));
     }
     let shared = elf.output_kind == OutputKind::Shared;
@@ -194,7 +193,7 @@ pub fn prepare(
     match bald_fast_relink_probe::cached_replace_relink(context.cache_read(), &args.common.inputs) {
         ForeignVerdict::Changed(changes) => Ok(attempt(changes)),
         ForeignVerdict::Full(miss) => {
-            spaced.refused(began.elapsed());
+            spaced().refused(began.elapsed());
             Err(Some(format!("its changed inputs: {miss:?}")))
         }
         ForeignVerdict::Null(_) => Err(None),
@@ -216,8 +215,9 @@ pub fn run(
     transaction: &bald_output_io::OutputTransaction,
     timer: &mut bald_timing::Timer,
 ) -> Result<(), String> {
-    let spaced = bald_elf_replace_spaced::Record::of(cache.read().cache_path());
     let placed = place(attempt, context, cache, output, transaction, timer);
+    // Read now: the attempt may have noted something beside it.
+    let spaced = bald_elf_replace_spaced::Record::of(context.cache_read().cache_path());
     match &placed {
         Ok(()) => spaced.placed(attempt.began.elapsed()),
         Err(_) => spaced.refused(attempt.began.elapsed()),

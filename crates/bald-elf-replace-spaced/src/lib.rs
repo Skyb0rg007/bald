@@ -61,6 +61,10 @@ pub struct Record {
     /// (0 if none has), and the links not tried for being as large.
     lost: u32,
     stopped: u32,
+    /// The links still not to lay a thread-local template out again in:
+    /// the last time one was to be, more objects read it than a patch
+    /// lays out sooner than a link.
+    template: u32,
 }
 
 impl Record {
@@ -75,18 +79,20 @@ impl Record {
     fn at(cache: Option<&Path>) -> Self {
         let path = cache.map(|cache| bald_input_cache_io::side_file(cache, ".elf-refused"));
         // (A record of 12 bytes is one from before edits' sizes were kept.)
-        let bytes =
-            path.as_deref().and_then(|path| std::fs::read(path).ok()).filter(|bytes| [12, 20].contains(&bytes.len()));
+        let bytes = path
+            .as_deref()
+            .and_then(|path| std::fs::read(path).ok())
+            .filter(|bytes| [12, 20, 24].contains(&bytes.len()));
         let word = |at: usize| {
             bytes.as_deref().and_then(|bytes| bytes.get(at..at + 4)?.try_into().ok()).map(u32::from_le_bytes)
         };
-        let [refused, skip, full, lost, stopped] = [0, 4, 8, 12, 16].map(|at| word(at).unwrap_or(0));
-        Self { path, refused, skip, full, lost, stopped }
+        let [refused, skip, full, lost, stopped, template] = [0, 4, 8, 12, 16, 20].map(|at| word(at).unwrap_or(0));
+        Self { path, refused, skip, full, lost, stopped, template }
     }
 
     fn write(&self) {
         if let Some(path) = &self.path {
-            let words = [self.refused, self.skip, self.full, self.lost, self.stopped];
+            let words = [self.refused, self.skip, self.full, self.lost, self.stopped, self.template];
             let bytes = words.map(u32::to_le_bytes).concat();
             let _ = std::fs::write(path, bytes);
         }
@@ -112,6 +118,27 @@ impl Record {
         self.skip = self.skip.checked_sub(1)?;
         self.write();
         Some((self.refused, self.skip))
+    }
+
+    /// A thread-local template that changed was not laid out again: too
+    /// many objects have such data, or read it. Finding that took the patch
+    /// most of what a link takes (RocksDB's: 175 ms where the link is 95),
+    /// and the program's next such edit would find the same: the next 32
+    /// are told so at once.
+    pub fn template_lost(mut self) {
+        self.template = 32;
+        self.write();
+    }
+
+    /// Whether this link's changed template is one not to lay out again,
+    /// counting it.
+    pub fn template_waits(mut self) -> bool {
+        let Some(left) = self.template.checked_sub(1) else {
+            return false;
+        };
+        self.template = left;
+        self.write();
+        true
     }
 
     /// A link whose options no re-placing patch takes found no patch in
@@ -268,6 +295,23 @@ pub fn linked(cache: Option<&Path>) {
 #[cfg(test)]
 mod tests {
     use super::{COSTLY, Record};
+
+    #[test]
+    fn a_template_not_laid_out_again_is_told_so_at_once_for_a_while() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("out.bald-cache");
+        let of = || Record::at(Some(&cache));
+        assert!(!of().template_waits());
+        of().template_lost();
+        // What else the record counts keeps it, and a record without it reads.
+        of().refused(COSTLY);
+        assert_eq!((0..40).filter(|_| of().template_waits()).count(), 32);
+        let side = bald_input_cache_io::side_file(&cache, ".elf-refused");
+        let bytes = std::fs::read(&side).unwrap();
+        assert_eq!(bytes.len(), 24);
+        std::fs::write(&side, &bytes[..20]).unwrap();
+        assert!(!of().template_waits() && of().refused == 1);
+    }
 
     #[test]
     fn all_but_the_last_link_not_tried_rest() {

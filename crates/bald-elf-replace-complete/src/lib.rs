@@ -16,6 +16,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 pub mod loads;
 pub mod moves;
+mod sooner;
 pub mod template;
 mod weak;
 pub const MOST_OBJECTS: usize = 2048;
@@ -151,6 +152,7 @@ pub fn complete<'a>(
     tables: &std::cell::OnceCell<Tables<'a>>,
     unexports: bool,
 ) -> Result<Completed<'a>, String> {
+    sooner::check(image, &changed, shelf)?;
     // The unchanged objects' symbols, read once, when first needed.
     bald_elf_replace_demand::archive::transitions(shelf, image, &changed, tables)?;
     let mut unused = FxHashSet::default();

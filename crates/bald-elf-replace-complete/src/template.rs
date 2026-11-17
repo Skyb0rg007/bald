@@ -47,7 +47,9 @@ pub fn objects<'a>(
     // waiting: the cache's records say how many have such data before any
     // input is read.
     let having = loaded.index.keys().filter(|key| std::str::from_utf8(key).is_ok_and(has)).count();
+    let lost = || bald_elf_replace_spaced::Record::of(shelf.context.cache_read().cache_path()).template_lost();
     if having > MOST {
+        lost();
         return Err(format!(
             "{having} objects have thread-local data, more than {MOST}, which a full link places sooner"
         ));
@@ -67,6 +69,7 @@ pub fn objects<'a>(
     }
     let users = tables.users(&names).ok_or("an input that may read thread-local data is unreadable")?;
     if changed.len() + users.len() > 2 * MOST {
+        lost();
         return Err(format!("more than {} objects read thread-local data, which a full link places sooner", 2 * MOST));
     }
     for (recorded, data) in users {

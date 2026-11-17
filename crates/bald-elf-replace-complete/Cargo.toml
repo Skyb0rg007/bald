@@ -7,6 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-replace-spaced = { path = "../bald-elf-replace-spaced" }
+bald-elf-replace-tls = { path = "../bald-elf-replace-tls" }
 bald-performance-policy = { path = "../bald-performance-policy" }
 bald-elf-replace-demand = { path = "../bald-elf-replace-demand" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
