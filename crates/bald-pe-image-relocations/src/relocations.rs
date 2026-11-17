@@ -25,10 +25,12 @@ struct SectionJob {
     file_end: usize,
     rva: u64,
 }
+#[expect(clippy::too_many_arguments, reason = "runtime-owned fields retain their reserved pseudo-relocation proof")]
 pub fn apply(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
     opts: RelocationOptions<'_>,
+    pseudo_relocs: &crate::pseudo_reloc::Table<'_>,
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
@@ -36,7 +38,7 @@ pub fn apply(
 ) -> Result<Applied> {
     // Small images retain section parallelism: discovery is cheap, even for one object.
     if file.len() < 8 * 1024 * 1024 {
-        return apply_by_section(file, objects, opts, prepared, symbols, imports, section_numbers);
+        return apply_by_section(file, objects, opts, pseudo_relocs, prepared, symbols, imports, section_numbers);
     }
     let stage_debug = bald_pe_image_layout::layout::debug_tail(prepared, objects).is_some();
     let output = SharedMut::new(file);
@@ -50,6 +52,7 @@ pub fn apply(
                     output,
                     objects,
                     opts,
+                    pseudo_relocs,
                     prepared,
                     symbols,
                     imports,
@@ -101,6 +104,7 @@ fn apply_section(
     output: SharedMut<'_, u8>,
     objects: &[CoffObject<'_>],
     opts: RelocationOptions<'_>,
+    pseudo_relocs: &crate::pseudo_reloc::Table<'_>,
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
@@ -361,7 +365,23 @@ fn apply_section(
                         fallback.section_number == bald_coff_types::IMAGE_SYM_ABSOLUTE && fallback.value == 0
                     })
         }) {
-            if target.unresolved && bald_pe_write_reloc::apply_unresolved_rva(file, input)? {
+            if target.unresolved
+                && (bald_pe_write_reloc::apply_unresolved_rva(file, input)?
+                    || bald_pe_write_reloc::apply_unresolved_relative(file, input)?)
+            {
+                continue;
+            }
+            // MinGW's runtime owns these exact fields and adjusts their low
+            // word after loading. Keep this exception off the successful path
+            // and preserve GNU ld's checked-overflow policy.
+            if !opts.gnu
+                && pseudo_relocs.apply_narrow_address(
+                    file,
+                    input,
+                    (job.object, job.section, reloc_index),
+                    base_relocations,
+                )?
+            {
                 continue;
             }
             // The shared writer checks addresses and RVAs. Preserve GNU's detailed
@@ -392,10 +412,12 @@ fn apply_section(
     }
     Ok(())
 }
+#[expect(clippy::too_many_arguments, reason = "section dispatch carries the reserved runtime ownership proof")]
 fn apply_by_section(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
     opts: RelocationOptions<'_>,
+    pseudo_relocs: &crate::pseudo_reloc::Table<'_>,
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
@@ -418,6 +440,7 @@ fn apply_by_section(
                 output,
                 objects,
                 opts,
+                pseudo_relocs,
                 prepared,
                 symbols,
                 imports,
@@ -472,6 +495,7 @@ pub fn finish_deferred(
     file: &mut [u8],
     objects: &[CoffObject<'_>],
     opts: RelocationOptions<'_>,
+    pseudo_relocs: &crate::pseudo_reloc::Table<'_>,
     prepared: &Prepared<'_>,
     symbols: &Symbols<'_>,
     imports: &ImportAddresses,
@@ -492,6 +516,7 @@ pub fn finish_deferred(
                     output,
                     objects,
                     opts,
+                    pseudo_relocs,
                     prepared,
                     symbols,
                     imports,

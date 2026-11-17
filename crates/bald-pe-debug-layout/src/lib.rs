@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use bald_coff::CoffObject;
 use bald_error::implementation::integer_context as int_context;
 use bald_pe_image_layout::{layout, symbols};
-use bald_pe_image_relocations::relocations;
+use bald_pe_image_relocations::{pseudo_reloc, relocations};
 use bald_pe_incr_refs::RelocationOptions;
 use bald_pe_write_plan::{NO_RVA, aligned_size};
 use bald_pe_write_prepare::Prepared;
@@ -12,6 +12,7 @@ use bald_pe_write_prepare::Prepared;
 pub struct Contexts<'a, 'link> {
     pub objects: &'a [CoffObject<'link>],
     pub options: RelocationOptions<'a>,
+    pub pseudo_relocs: &'a pseudo_reloc::Table<'a>,
     pub imports: &'a symbols::ImportAddresses,
     pub layout: &'a layout::ImageLayout,
 }
@@ -40,6 +41,7 @@ pub fn finish(
         file,
         context.objects,
         context.options,
+        context.pseudo_relocs,
         prepared,
         symbols,
         context.imports,

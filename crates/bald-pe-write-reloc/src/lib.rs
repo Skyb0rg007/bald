@@ -250,6 +250,24 @@ pub fn apply_unresolved_rva(file: &mut [u8], input: RelocInput) -> Result<bool> 
     Ok(true)
 }
 
+/// Preserve LLD's truncated relative field only in forced inspection output.
+/// The caller must prove /FORCE:UNRESOLVED left this target missing; a defined
+/// absolute zero remains subject to the ordinary signed displacement check.
+pub fn apply_unresolved_relative(file: &mut [u8], input: RelocInput) -> Result<bool> {
+    if !input.target_absolute
+        || input.target_rva != 0
+        || input.machine != IMAGE_FILE_MACHINE_AMD64
+        || !(IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32_5).contains(&input.rtype)
+    {
+        return Ok(false);
+    }
+    let extra = u64::from(input.rtype - IMAGE_REL_AMD64_REL32);
+    let next = input.image_base.wrapping_add(input.site_rva).wrapping_add(4 + extra);
+    let mut field = output_field::<4>(file, input.field)?;
+    field.write_le(field.read_le().wrapping_sub(next as u32));
+    Ok(true)
+}
+
 /// Add an ARM64 instruction relocation value to an existing imm12 field. `range_limit` removes high encoded bits that would extend beyond the
 /// relocation's byte range after a load/store scale is applied.
 fn apply_arm64_imm12(mut output: Field<'_, 4>, imm: u64, range_limit: u32) {

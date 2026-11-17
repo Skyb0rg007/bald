@@ -1241,6 +1241,18 @@ fn force_turns_unresolved_and_duplicate_symbols_into_warnings() {
         let code = |image: &Path| pe_section_bytes(image, b".text");
         assert_eq!(code(&image), code(&lld));
     }
+    // /FORCE permits missing inspection targets, not defined absolute zeros.
+    let zero = t.path("defined-zero.s");
+    fs::write(&zero, ".globl missing\n.set missing,0\n.globl missing_data\n.set missing_data,0\n").unwrap();
+    let zero_object = t.path("defined-zero.obj");
+    run(Command::new("clang").args(["--target=x86_64-pc-windows-msvc", "-c"]).arg(&zero).arg("-o").arg(&zero_object));
+    for force in ["/force:unresolved", "/force"] {
+        let (_, output) = link("defined-zero.exe", &[force], &[&undefined, &zero_object]);
+        assert!(!output.status.success());
+        let error = stderr(&output);
+        assert!(error.contains("absolute AMD64 REL32") && error.contains("exceeds signed 32 bits"), "{error}");
+        assert!(!error.contains("undefined symbol"), "{error}");
+    }
     // Unwind data naming a missing personality routine takes it at zero,
     // less the image base, as lld-link writes it.
     let eh = t.cc(

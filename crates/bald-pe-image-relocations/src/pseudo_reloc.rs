@@ -12,9 +12,8 @@ use bald_pe_write_prepare::Prepared;
 use bald_pe_write_types::OutputSectionId;
 use rustc_hash::{FxHashMap, FxHashSet};
 struct Entry<'a> {
-    input: (usize, usize, u64),
+    input: (usize, usize, usize),
     import: &'a [u8],
-    out: OutputSectionId,
     offset: u64,
     bits: u32,
 }
@@ -96,7 +95,7 @@ pub fn reserve<'a>(
             {
                 continue;
             }
-            for reloc in object.relocs(si) {
+            for (ri, reloc) in object.relocs(si).enumerate() {
                 let symbol = object
                     .symbols
                     .get(reloc.symbol.index())
@@ -171,10 +170,9 @@ pub fn reserve<'a>(
                     });
                 }
                 table.entries.push(Entry {
-                    input: (oi, si, u64::from(reloc.virtual_address)),
+                    input: (oi, si, ri),
                     import,
-                    out: placement.out,
-                    offset: placement.off + u64::from(reloc.virtual_address),
+                    offset: u64::from(reloc.virtual_address),
                     bits,
                 });
             }
@@ -200,6 +198,34 @@ pub fn reserve<'a>(
     Ok(table)
 }
 impl Table<'_> {
+    /// Only the reserved runtime table can authorize a narrow address's wrap.
+    /// Its input ordinals are sorted by the original object/section/relocation
+    /// walk, even when a COFF relocation table is not sorted by address.
+    pub(super) fn apply_narrow_address(
+        &self,
+        file: &mut [u8],
+        input: bald_pe_write_reloc::RelocInput,
+        site: (usize, usize, usize),
+        base_relocations: &mut Vec<(u64, u16)>,
+    ) -> Result<bool> {
+        if input.target_absolute
+            || !matches!(
+                (input.machine, input.rtype),
+                (bald_coff_types::IMAGE_FILE_MACHINE_AMD64, IMAGE_REL_AMD64_ADDR32)
+                    | (bald_coff_types::IMAGE_FILE_MACHINE_ARM64, IMAGE_REL_ARM64_ADDR32)
+            )
+            || self.entries.binary_search_by_key(&site, |entry| entry.input).is_err()
+        {
+            return Ok(false);
+        }
+        let end = input.field.checked_add(4).context("pseudo-relocation field range overflows")?;
+        let field = file.get_mut(input.field..end).context("pseudo-relocation field extends past image")?;
+        let addend = u32::from_le_bytes((&*field).try_into().unwrap());
+        let value = addend.wrapping_add(input.target_rva as u32).wrapping_add(input.image_base as u32);
+        field.copy_from_slice(&value.to_le_bytes());
+        base_relocations.push((input.site_rva, bald_pe_write_plan::IMAGE_REL_BASED_HIGHLOW));
+        Ok(true)
+    }
     pub fn writable_loader_sections(&self, prepared: &mut Prepared<'_>) {
         if let Some(loader) = &self.loader {
             loader.writable_sections(prepared);
@@ -270,7 +296,7 @@ impl Table<'_> {
                     format!("auto-import `{name}` has no IAT slot")
                 })?;
             let placement = prepared.placements[entry.input.0][entry.input.1];
-            let site = prepared.outsecs[placement.out.index()].rva + placement.off + entry.input.2;
+            let site = prepared.outsecs[placement.out.index()].rva + placement.off + entry.offset;
             for (dst, value) in
                 bytes.as_chunks_mut::<4>().0.iter_mut().zip([u32::try_from(iat)?, u32::try_from(site)?, entry.bits])
             {

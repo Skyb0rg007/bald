@@ -34,3 +34,7 @@ bald-pe-gnu-reach = { path = "../bald-pe-gnu-reach" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+bald-pe-directory-merge = { path = "../bald-pe-directory-merge" }
+bald-pe-import = { path = "../bald-pe-import" }

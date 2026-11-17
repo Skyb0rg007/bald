@@ -58,10 +58,12 @@ impl<'a> Recorder<'a> {
             "pseudo-relocation source count changed"
         );
         for (site, entry) in self.rows.values_mut().flatten().zip(entries) {
+            let placement = prepared.placements[entry.input.0][entry.input.1];
             site.rva = u32::try_from(
-                prepared.outsecs[entry.out.index()]
+                prepared.outsecs[placement.out.index()]
                     .rva
-                    .checked_add(entry.offset)
+                    .checked_add(placement.off)
+                    .and_then(|rva| rva.checked_add(entry.offset))
                     .context("pseudo-relocation source RVA overflows")?,
             )?;
         }

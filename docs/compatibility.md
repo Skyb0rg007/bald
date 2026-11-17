@@ -2067,7 +2067,8 @@ ones, from COFF objects, import libraries and static archives.
   personality, including absolute targets. A plain REL32 call or tail jump
   to an unresolved weak function at zero retains GCC's guarded-call
   convention (`if (f) f();`); address loads and ordinary non-weak absolute targets
-  receive no such exemption. Absolute ADDR32NB fields on AMD64 and ARM64
+  receive no such exemption. Explicitly forced missing targets retain LLD's
+  truncated relative fields for inspection output only. Absolute ADDR32NB fields on AMD64 and ARM64
   must preserve the target through an unsigned 32-bit RVA, including the
   signed in-place addend. Native i386 wrapping and explicitly forced missing
   symbols retain their existing policies. GNU mode additionally applies

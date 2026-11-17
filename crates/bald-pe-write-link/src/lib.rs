@@ -311,6 +311,7 @@ fn link_output<'a>(
         &mut file,
         objects,
         relocation_options,
+        &pseudo_relocs,
         &prepared,
         &symbols,
         &import_addresses,
@@ -350,6 +351,7 @@ fn link_output<'a>(
         bald_pe_debug_layout::Contexts {
             objects,
             options: relocation_options,
+            pseudo_relocs: &pseudo_relocs,
             imports: &import_addresses,
             layout: &image_layout,
         },
