@@ -40,7 +40,10 @@ fn recorded<'a>(
     let mut plugins = plugins.into_iter();
     let plugin = plugins.next()?;
     // A second plugin or a side output declines.
-    let gcc = Path::new(plugin).file_name()?.to_str()?.contains("lto_plugin");
+    // Only these compilers have a dependency contract this proof models.
+    // An arbitrary ABI-compatible plugin can read other files or environment
+    // variables, write side outputs, or require cleanup on every invocation.
+    let gcc = plugin_kind(Path::new(plugin))?;
     if plugins.next().is_some()
         || !args.elf.linking.plugins.is_empty()
         || args.elf.diagnostics.save_temps
@@ -76,6 +79,22 @@ fn recorded<'a>(
     }
     bald_toolchain_proof::null_only(context);
     Some(())
+}
+
+/// The supported compiler by its installed name, including versioned shared
+/// objects and symlink aliases. Unknown plugins cannot use a compiler's proof.
+fn plugin_kind(path: &Path) -> Option<bool> {
+    let named = |path: &Path| {
+        let name = path.file_name()?.to_str()?;
+        if name.starts_with("LLVMgold.") {
+            Some(false)
+        } else if name == "liblto_plugin.so" || name.starts_with("liblto_plugin.so.") {
+            Some(true)
+        } else {
+            None
+        }
+    };
+    named(path).or_else(|| named(&path.canonicalize().ok()?))
 }
 
 /// An `--incremental` link's compiler cache beside its relink cache, unless
@@ -202,6 +221,18 @@ fn discovery(context: &InputContext<'_>) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_known_compilers_get_a_toolchain_proof() {
+        use std::path::Path;
+        assert_eq!(super::plugin_kind(Path::new("/not-installed/LLVMgold.so")), Some(false));
+        assert_eq!(super::plugin_kind(Path::new("/not-installed/LLVMgold.so.19")), Some(false));
+        assert_eq!(super::plugin_kind(Path::new("/not-installed/liblto_plugin.so")), Some(true));
+        assert_eq!(super::plugin_kind(Path::new("/not-installed/liblto_plugin.so.0.0.0")), Some(true));
+        for name in ["session.so", "custom_lto_plugin.so", "libLLVM-custom.so"] {
+            assert_eq!(super::plugin_kind(&Path::new("/not-installed").join(name)), None, "{name}");
+        }
+    }
+
     #[test]
     fn the_marker_is_stored_as_recorded() {
         let raw = std::path::Path::new(std::str::from_utf8(bald_input_cache_notes::null_only::RAW).unwrap());

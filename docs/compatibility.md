@@ -1488,7 +1488,7 @@ too.
   linkers do (0777 less the umask for executables).
 - **`--incremental`** leaves room in the output so more edits can be patched,
   at the cost of a larger file.
-- **LTO.** A link that ran an LTO plugin (LLVM's or GCC's) is reused only when nothing
+- **LTO.** A link that ran LLVMgold or GCC's `liblto_plugin` is reused only when nothing
   changed, and is never patched: any changed input, native objects included,
   means a full link, in which ThinLTO recompiles only the modules the edit
   reaches. An `--incremental` link that names no ThinLTO cache keeps one at
@@ -1526,7 +1526,8 @@ too.
   steer code generation (`mcpu=`, `O<n>`, `thinlto`, `jobs=`, the cache
   options, `lto-partitions=`, `-function-sections`, `-data-sections` and a
   few others; for GCC's plugin, those its driver passes) keep every such
-  link in full.
+  link in full. Other custom plugins always link in full: their file,
+  environment and side-output dependencies are outside this proof.
 - Options that report what reading the inputs finds (`--reproduce`,
   `--why-extract`, `--print-archive-stats`, `--print-symbol-counts`,
   `--print-symbol-order`, `-y`, `--trace`, `--why-live`, `--cref`,

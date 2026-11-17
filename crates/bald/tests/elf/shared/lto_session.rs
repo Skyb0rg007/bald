@@ -63,9 +63,11 @@ fn lto_plugin_claim_and_codegen_share_one_isolated_session() {
     assert_eq!(run(&exe).status.code(), Some(42));
     if Command::new("clang").arg("--version").output().is_ok_and(|output| output.status.success()) {
         // Real symbol tables bypass opaque reconstruction and exercise batching.
+        // Even an unchanged custom plugin runs again: its environment, side
+        // outputs and cleanup are outside the known compiler cache contract.
         let first_ir = compile_with(&t, "clang", &["-O1", "-flto"], "first-ir.c", "void _start(void) {}");
         let second_ir = compile_with(&t, "clang", &["-O1", "-flto"], "second-ir.c", "int unused(void) { return 0; }");
-        for fail_second in [false, true] {
+        for fail_second in [false, false, true] {
             std::fs::copy(&native, &generated).unwrap();
             let mut command = Command::new(bald_executable());
             command
@@ -80,7 +82,13 @@ fn lto_plugin_claim_and_codegen_share_one_isolated_session() {
             }
             let output = command.output().unwrap();
             if fail_second {
-                assert!(!output.status.success());
+                assert!(
+                    !output.status.success(),
+                    "custom plugin ignored changed environment: {}\nstdout:\n{}\nstderr:\n{}",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
             } else {
                 assert_success(&output);
                 assert_eq!(run(&exe).status.code(), Some(42));
