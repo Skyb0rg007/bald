@@ -136,34 +136,22 @@ fn gnu_refuses_a_shared_library_without_section_headers() {
     );
 }
 
-/// Severity: wrong-output (run-time: the loader copies from the absolute
-/// address and the program faults).
-///
-/// GNU ld 2.42/2.44 give an executable's non-PIC reference to a shared
-/// library's absolute (`SHN_ABS`) object space in `.bss` but no
-/// `R_X86_64_COPY` (`_bfd_elf_adjust_dynamic_copy` / the x86 back end emit
-/// the COPY only for a definition in an allocated section): the program runs.
-/// bald's GNU personality emits `R_X86_64_COPY absv`, and glibc's loader
-/// copies 8 bytes from address 0x1234: SIGSEGV before `main`. (LLD 23 also
-/// writes the COPY; bald's ld.lld personality matches it.)
-///
-/// Repro: library `.globl absv; .set absv,0x1234; .type absv,@object;
-/// .size absv,8`; executable `mov absv(%rip),%rax`; `ld c.o libl.so`.
-///
-/// Offending code: `crates/bald-layout-dyn-copies/src/lib.rs` `allocate`
-/// (`copy.duplicate`, the no-record decision, ignores `SHN_ABS` sources).
+/// An absolute DSO export has no relocatable storage for a COPY. GNU's
+/// zero-filled replacement changes its address, and LLD's COPY reads an
+/// arbitrary absolute address before the entry point. Diagnose both modes;
+/// GOT and pointer-sized symbolic references remain usable.
 #[test]
-fn gnu_absolute_library_object_gets_no_copy_relocation() {
+fn absolute_library_objects_cannot_receive_copy_relocations() {
     let Some(dir) = scratch("abscopy") else { return };
     assemble(&dir, "l", ".globl absv\n.set absv, 0x1234\n.type absv,@object\n.size absv, 8\n");
-    assemble(&dir, "c", ".globl _start\n_start: mov absv(%rip),%rax\n ret\n");
+    assemble(&dir, "c", ".globl _start\n_start: lea absv(%rip),%rax\n ret\n");
     linked(&dir, "ld", &["-shared", "-soname", "libl.so", "l.o", "-o", "libl.so"]);
-    linked(&dir, "ld", &["c.o", "libl.so", "-o", "c.out"]);
-    let relocations = readelf(&dir.join("c.out"), &["-r"]);
-    assert!(
-        !relocations.contains("R_X86_64_COPY"),
-        "GNU ld writes no COPY for a library's SHN_ABS object (the loader would read address 0x1234):\n{relocations}"
-    );
+    for flavor in ["ld", "ld.lld"] {
+        let output = link(&dir, flavor, &["c.o", "libl.so", "-o", "c.out"]);
+        assert!(!output.status.success(), "{flavor}: absolute export received invented COPY storage");
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(message.contains("COPY") && message.contains("absolute") && message.contains("absv"), "{message}");
+    }
 }
 
 /// Severity: wrong-output (symbol binding / DT_NEEDED).

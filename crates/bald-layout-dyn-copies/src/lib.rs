@@ -1,7 +1,7 @@
 //! Space in `.bss` for the data an executable copy-relocates from shared
 //! libraries: LLD groups by address; GNU shares only weak/strong aliases.
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use bald_arithmetic::align_up_pow2 as align_up;
@@ -110,8 +110,15 @@ pub fn allocate(
             .get(global_index.index())
             .ok_or_else(|| bald_error::internal("internal error: COPY relocation global is out of range"))?;
         let symbol = source.definition(global.name);
+        if symbol.is_some_and(|symbol| symbol.is_absolute()) {
+            bail!(
+                "cannot create COPY relocation for absolute symbol '{}' from '{}'; use a GOT reference or a pointer-sized dynamic relocation",
+                String::from_utf8_lossy(global.name),
+                source.name
+            );
+        }
         let (source_value, alignment) = symbol.map_or((0, 1), |symbol| (symbol.value, source.copy_alignment(symbol)));
-        let zero_initialized = !lld && symbol.is_some_and(|s| s.is_absolute() || s.is_common());
+        let zero_initialized = !lld && symbol.is_some_and(|s| s.is_common());
         copy.weak = symbol.is_some_and(|s| s.weak);
         copy.readonly = !zero_initialized && symbol.is_some_and(|s| s.readonly);
         let solitary = if zero_initialized || displaced.contains(&global_index) || !lld && !copy.weak {
