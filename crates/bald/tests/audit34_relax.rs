@@ -4,6 +4,7 @@
 
 use bald_test_support_base::bald_executable;
 use bald_test_support_base::elf_tools::{read_at_va, readelf_stdout};
+use bald_test_support_lld::{Flavor, reference_lld};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -63,64 +64,68 @@ fn symbol(image: &Path, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{name} not in {}", image.display()))
 }
 
-/// SUBALIGN lowers each input's placement alignment, but ALIGN relocations
-/// still trim padding to align `g`'s absolute address. GNU ld 2.44 and LLD 23
-/// place `g` at 0x10010 in both modes; relaxing the preceding section moves
-/// `f` earlier and leaves more padding between it and `g`.
+/// GNU ld 2.44 and LLD 23 retain a separate input section's ALIGN padding
+/// under SUBALIGN, even when that leaves `g` misaligned. Within one input,
+/// or without SUBALIGN, ALIGN relocations still align `g`'s absolute address.
 #[test]
 fn a34_relax_01_align_padding_under_subalign() {
     let dir = scratch("subalign");
-    assemble(
-        &dir,
-        "riscv64",
-        "+c,+relax",
-        "rv",
-        ".section .text.a,\"ax\",@progbits\n.globl _start\n_start:\n call f\n ret\n\
-         .section .text.b,\"ax\",@progbits\nf:\n nop\n .p2align 4\n.globl g\ng: ret\n",
-    );
-    assemble(
-        &dir,
-        "loongarch64",
-        "+relax",
-        "la",
-        ".section .text.a,\"ax\",@progbits\n.globl _start\n_start:\n la.local $a0, g\n ret\n\
-         .section .text.b,\"ax\",@progbits\nf:\n nop\n .p2align 4\n.globl g\ng: ret\n",
-    );
-    std::fs::write(dir.join("rv.ld"), "SECTIONS { . = 0x10000; .text : SUBALIGN(2) { *(.text.a) *(.text.b) } }\n")
-        .unwrap();
-    std::fs::write(dir.join("la.ld"), "SECTIONS { . = 0x10000; .text : SUBALIGN(4) { *(.text.a) *(.text.b) } }\n")
-        .unwrap();
-    let mut failures = Vec::new();
-    for arch in ["rv", "la"] {
-        for personality in ["ld", "ld.lld"] {
-            for no_relax in [false, true] {
-                let out = format!("{arch}-{personality}-{no_relax}");
-                let mut args =
-                    vec!["-T".to_owned(), format!("{arch}.ld"), format!("{arch}.o"), "-o".to_owned(), out.clone()];
-                if no_relax {
-                    args.push("--no-relax".to_owned());
-                }
-                let result = link(&dir, personality, &args.iter().map(String::as_str).collect::<Vec<_>>());
-                if !result.status.success() {
-                    failures.push(format!("{out}: {}", String::from_utf8_lossy(&result.stderr).trim()));
-                    continue;
-                }
-                let g = symbol(&dir.join(&out), "g");
-                let f = symbol(&dir.join(&out), "f");
-                let expected_f = match (arch, no_relax) {
-                    ("rv", false) => 0x10006,
-                    ("rv", true) => 0x1000a,
-                    ("la", false) => 0x10008,
-                    ("la", true) => 0x1000c,
-                    _ => unreachable!(),
-                };
-                if (f, g) != (expected_f, 0x10010) {
-                    failures.push(format!("{out}: (f, g) = ({f:#x}, {g:#x}), expected ({expected_f:#x}, 0x10010)"));
+    for (arch, triple, attrs, call, low) in [
+        ("rv", "riscv64", "+c,+relax", " call f\n ret\n", 2),
+        ("la", "loongarch64", "+relax", " la.local $a0, g\n ret\n", 4),
+    ] {
+        for split in [false, true] {
+            let name = format!("{arch}-{split}");
+            let second = if split { ".section .text.b,\"ax\",@progbits\n" } else { "" };
+            let object = assemble(
+                &dir,
+                triple,
+                attrs,
+                &name,
+                &format!(
+                    ".section .text.a,\"ax\",@progbits\n.globl _start\n_start:\n{call}\
+                     {second}f:\n nop\n .p2align 4\n.globl g\ng: ret\n"
+                ),
+            );
+            let raw_span = symbol(&object, "g") - symbol(&object, "f");
+            for subalign in [None, Some(low), Some(16)] {
+                let script = dir.join(format!("{name}-{subalign:?}.ld"));
+                let policy = subalign.map_or_else(String::new, |value| format!("SUBALIGN({value})"));
+                std::fs::write(
+                    &script,
+                    format!("SECTIONS {{ . = 0x10000; .text : {policy} {{ *(.text.a) *(.text.b) }} }}\n"),
+                )
+                .unwrap();
+                for no_relax in [false, true] {
+                    let case = format!("{name}-{subalign:?}-{no_relax}");
+                    let mut args = vec!["-T".to_owned(), script.display().to_string(), object.display().to_string()];
+                    if no_relax {
+                        args.push("--no-relax".to_owned());
+                    }
+                    let reference = dir.join(format!("{case}-reference"));
+                    let result = reference_lld(Flavor::LdLld).args(&args).arg("-o").arg(&reference).output().unwrap();
+                    assert!(result.status.success(), "{case}: {}", String::from_utf8_lossy(&result.stderr));
+                    let expected = (symbol(&reference, "f"), symbol(&reference, "g"));
+                    if split && subalign.is_some() {
+                        assert_eq!(expected.1 - expected.0, raw_span, "{case}: retain input padding");
+                    } else {
+                        assert_eq!(expected.1 % 16, 0, "{case}: align absolute address");
+                    }
+                    for personality in ["ld", "ld.lld"] {
+                        let output = dir.join(format!("{case}-{personality}"));
+                        let mut args = args.clone();
+                        args.extend(["-o".to_owned(), output.display().to_string()]);
+                        linked(&dir, personality, &args.iter().map(String::as_str).collect::<Vec<_>>());
+                        assert_eq!(
+                            (symbol(&output, "f"), symbol(&output, "g")),
+                            expected,
+                            "{case} as {personality}: match reference LLD"
+                        );
+                    }
                 }
             }
         }
     }
-    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 fn disassemble(image: &Path) -> String {

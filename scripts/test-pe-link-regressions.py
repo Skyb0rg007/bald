@@ -242,13 +242,32 @@ class Linking(unittest.TestCase):
             self.assertEqual(image.data[start:reloc[1]], bytes(reloc[1] - start))
 
     def test_exact_absolute_export_precedes_cpp_mangling(self):
-        obj = self.cc('exports', '.text\n.globl entry\nentry:ret\n.globl "?foo@@YAHXZ"\n'
+        def export_rva(image):
+            directory = u32(image.data, image.optional + 112)
+            table = image.at_rva(directory)
+            eat = image.at_rva(u32(image.data, table + 28))
+            return u32(image.data, eat)
+
+        for base, absolute in [(0x10000000, 0x1000002a), (0, 0xffffffff)]:
+            with self.subTest(base=base, absolute=absolute):
+                obj = self.cc('exports', '.text\n.globl entry\nentry:ret\n.globl "?foo@@YAHXZ"\n'
+                              f'"?foo@@YAHXZ":ret\n.globl foo\n.set foo,{absolute}\n')
+                flags = ['/export:foo', f'/base:{base:#x}']
+                image = self.link('exports', [obj], *flags)
+                self.run_tool([reference_lld('lld-link'), '/entry:entry', '/subsystem:console',
+                               '/nodefaultlib', '/out:reference.exe', *flags, obj])
+                reference = Image(self.directory / 'reference.exe')
+                # The exact absolute wins over the C++ name, including the
+                # largest representable export RVA. PE32+ must not wrap it.
+                self.assertEqual(export_rva(reference), absolute - base)
+                self.assertEqual(export_rva(image), export_rva(reference))
+
+        obj = self.cc('underflow', '.text\n.globl entry\nentry:ret\n.globl "?foo@@YAHXZ"\n'
                       '"?foo@@YAHXZ":ret\n.globl foo\n.set foo,42\n')
-        image = self.link('exports', [obj], '/export:foo')
-        directory = u32(image.data, image.optional + 112)
-        table = image.at_rva(directory)
-        eat = image.at_rva(u32(image.data, table + 28))
-        self.assertEqual(u32(image.data, eat), (42 - image.base) & 0xffffffff)
+        result = self.link('underflow', [obj], '/export:foo', success=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('foo', result.stderr)
+        self.assertIn('32-bit RVA', result.stderr)
 
 
 if __name__ == '__main__':
