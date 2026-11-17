@@ -144,8 +144,12 @@ impl RelocScan for Sparc64 {
                     && s.cx.common.no_copy_reloc
                     && !s.cx.common.lld
                     && let Some(global) = s.dso()
-                    && bald_reloc_scan::nocopy_object_word(s.cx.common, global) =>
+                    && (bald_reloc_scan::nocopy_object_word(s.cx.common, global)
+                        || bald_reloc_scan::dynamic_function(s.cx.common.resolution, global)) =>
             {
+                // An explicit no-copy word may stay loader-bound even for a
+                // function. This preserves a protected provider's address;
+                // instruction fields and IFUNC canonicalization stay unchanged.
                 out.loader_word(s, global);
             }
             R_SPARC_64 | R_SPARC_UA64 => out.absolute_word_or_canonical(s),

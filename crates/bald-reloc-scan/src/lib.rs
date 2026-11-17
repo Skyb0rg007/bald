@@ -776,6 +776,13 @@ pub fn dynamic_pc32(resolution: &Resolution, global: GlobalId) -> bool {
     matches!(resolution.globals[global.index()].def, Definition::Dynamic { sym_type: STT_FUNC | STT_GNU_IFUNC, .. })
 }
 
+/// A normal imported function, independently of mutable IFUNC scan flags.
+/// Resolver definitions retain their canonical-address policy.
+#[inline]
+pub fn dynamic_function(resolution: &Resolution, global: GlobalId) -> bool {
+    matches!(resolution.globals[global.index()].def, Definition::Dynamic { sym_type: STT_FUNC, .. })
+}
+
 #[cold]
 #[inline(never)]
 pub fn local_exec_error(name: fn(u32) -> String, obj: &ObjectFile, rtype: u32, si: usize) -> anyhow::Error {

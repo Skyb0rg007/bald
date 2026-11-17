@@ -200,6 +200,63 @@ class Z2(unittest.TestCase):
                                 self.assertIn(record, records)
                                 self.assertNotIn('COPY', records)
 
+    def test_sparc_nocopy_function_words(self):
+        arch = 'sparc64'
+        dso = self.dso(arch, protected=True, function=True)
+        for pic in (False, True):
+            for unaligned in (False, True):
+                with self.subTest(pic=pic, unaligned=unaligned):
+                    record = 'R_SPARC_UA64' if unaligned else 'R_SPARC_64'
+                    obj = self.obj(arch, self.start(arch) +
+                                   '.section .rodata,"a"\n.balign 8\n' +
+                                   ('.byte 0\n' if unaligned else '') +
+                                   '.globl w\nw:\n.reloc ., ' + record + ', v+7\n.xword 0\n')
+                    flags = ['-pie' if pic else '-no-pie', '-z', 'nocopyreloc']
+                    out = self.link(arch, 'ld', *flags, '-z', 'notext', obj, dso)
+                    records = self.read(arch, out, '-r')
+                    place = self.symbol_value(arch, out, 'w')
+                    self.assertRegex(records, rf'(?m)^{place:016x}\s+.*{record}\s+.*\bv \+ 7$')
+                    self.assertNotIn('JMP_SLOT', records)
+                    self.assertNotIn('COPY', records)
+                    self.assertEqual(self.symbol_value(arch, out, 'v'), 0)
+                    self.assertIn('(TEXTREL)', self.read(arch, out, '-d'))
+                    self.assertNotEqual(self.link(arch, 'ld', *flags, '-z', 'text',
+                                                 obj, dso, ok=False).returncode, 0)
+        # An instruction taking the protected address still needs a canonical
+        # PLT address; allowing loader-filled words must not waive that refusal.
+        direct = self.obj(arch, self.start(arch) +
+                          'sethi %hi(v), %g1\n.section .rodata,"a"\n.xword v\n')
+        refused = self.link(arch, 'ld', '-no-pie', '-z', 'nocopyreloc', '-z', 'notext',
+                            direct, dso, ok=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn('cannot preempt symbol `v', refused.stderr)
+
+        # Ordinary functions retain GNU's canonical address, even though an
+        # otherwise identical protected word is left for the loader above.
+        plain_dso = self.dso(arch, function=True)
+        for unaligned in (False, True):
+            for mode in ('gnu', 'ld'):
+                with self.subTest(unprotected=True, unaligned=unaligned, mode=mode):
+                    record = 'R_SPARC_UA64' if unaligned else 'R_SPARC_64'
+                    obj = self.obj(arch, self.start(arch) +
+                                   '.section .rodata,"a"\n.balign 8\n' +
+                                   ('.byte 0\n' if unaligned else '') +
+                                   '.globl w\nw:\n.reloc ., ' + record + ', v+7\n.xword 0\n')
+                    out = self.link(arch, mode, '-no-pie', '-z', 'nocopyreloc',
+                                    '-z', 'notext', obj, plain_dso)
+                    records = self.read(arch, out, '-r')
+                    self.assertRegex(records, r'R_SPARC_JMP_SLOT.*\bv \+ 0')
+                    self.assertNotRegex(records, r'R_SPARC_(?:UA)?64.*\bv\b')
+                    canonical = self.symbol_value(arch, out, 'v')
+                    self.assertNotEqual(canonical, 0)
+                    self.assertNotIn('(TEXTREL)', self.read(arch, out, '-d'))
+                    dump = self.root / 'plain-function-word'
+                    self.tool([self.cross(arch, 'objcopy'), '--dump-section',
+                               '.rodata=' + str(dump), out])
+                    field = dump.read_bytes()[int(unaligned):]
+                    self.assertEqual(len(field), 8)
+                    self.assertEqual(int.from_bytes(field, 'big'), canonical + 7)
+
     def test_s390x_nopie_pc64(self):
         arch = 's390x'
         for function in (False, True, None):
@@ -319,18 +376,21 @@ class Z2(unittest.TestCase):
                        'ldx [%o0],%o0\nsub %o0,8,%o0\ncall %o0\nnop\nmov 188,%g1\nta 0x6d\n'
                        '.data\n.balign 8\nw:.xword v+8\n')
         sysroot = SPARC_SYSROOT
-        for mode in ('gnu', 'ld', 'ld.lld'):
-            with self.subTest(mode=mode):
-                out = self.link('sparc64', mode, '-no-pie', '--dynamic-linker', interpreter,
-                                '-rpath', self.root, obj, dso, libc,
-                                loader)
-                records = self.read('sparc64', out, '-r')
-                self.assertIn('R_SPARC_JMP_SLOT', records)
-                self.assertNotRegex(records, r'R_SPARC_64.*v \+ 8')
-                qemu = shutil.which('qemu-sparc64-static') or shutil.which('qemu-sparc64')
-                if qemu:
-                    result = self.tool([qemu, '-L', sysroot, out], ok=False)
-                    self.assertEqual(result.returncode, 42, result.stderr)
+        for nocopy in (False, True):
+            for mode in ('gnu', 'ld', 'ld.lld'):
+                with self.subTest(mode=mode, nocopy=nocopy):
+                    out = self.link('sparc64', mode, '-no-pie',
+                                    *(['-z', 'nocopyreloc'] if nocopy else []),
+                                    '--dynamic-linker', interpreter,
+                                    '-rpath', self.root, obj, dso, libc,
+                                    loader)
+                    records = self.read('sparc64', out, '-r')
+                    self.assertIn('R_SPARC_JMP_SLOT', records)
+                    self.assertNotRegex(records, r'R_SPARC_64.*v \+ 8')
+                    qemu = shutil.which('qemu-sparc64-static') or shutil.which('qemu-sparc64')
+                    if qemu:
+                        result = self.tool([qemu, '-L', sysroot, out], ok=False)
+                        self.assertEqual(result.returncode, 42, result.stderr)
 
     def test_sparc_instruction_fields_keep_opcodes_when_loader_bound(self):
         libc, loader, interpreter = self.sparc_runtime()
