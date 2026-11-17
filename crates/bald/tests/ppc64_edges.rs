@@ -264,3 +264,62 @@ fn absolute_personality_pointer_to_an_import_uses_indirect_encoding() {
         assert!(frames.contains("Augmentation data:     9c"), "lld={lld}: {frames}");
     }
 }
+
+/// A non-PIC ELFv2 global entry may become lis/addi only when the complete
+/// TOC address is reachable. High-address kernels must retain addis r2,r12.
+/// Decode the resulting instructions and compare GNU ld at both HA limits.
+#[test]
+fn non_pic_toc_setup_preserves_full_width_addresses() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    let object = clang_object(
+        &t.path("full_toc.s"),
+        ".abiversion 2\n.text\n.p2align 4\n.globl _start\n.type _start,@function\n_start:\n\
+         0: addis 2,12,.TOC.-0b@ha\naddi 2,2,.TOC.-0b@l\n.localentry _start,.-_start\nblr\n\
+         .section .toc,\"aw\"\n.quad 1\n",
+        LE,
+    );
+    for (code, explicit_toc, absolute) in [
+        (0x1000_0000u64, None, true),
+        (0x1_0000_0000, None, false),
+        (0xc000_0000_0000_0000, None, false),
+        (0x7ffe_0000, Some(0x7fff_7fff), true),
+        (0x7ffe_0000, Some(0x7fff_8000), false),
+        (0xffff_ffff_7fff_0000, Some(0xffff_ffff_7fff_8000), true),
+        (0xffff_ffff_7fff_0000, Some(0xffff_ffff_7fff_7fff), false),
+        (0x1_0000_0000, Some(0x1001_8000), true),
+    ] {
+        let script = t.path("full_toc.ld");
+        let assignment = explicit_toc.map_or_else(String::new, |toc| format!(".TOC. = {toc:#x};\n"));
+        std::fs::write(
+            &script,
+            format!(
+                "ENTRY(_start)\nSECTIONS {{ . = {code:#x}; .text : {{ *(.text) }}\n\
+                 . = ALIGN(0x10000); .got : ALIGN(256) {{ __toc_start = .; *(.got .toc) }}\n\
+                 {assignment} }}\n"
+            ),
+        )
+        .unwrap();
+        let image = success(link(&t, false, &[&object], &["-T", script.to_str().unwrap()]));
+        let start = sym_addr(&image, "_start");
+        let toc = sym_addr(&image, ".TOC.");
+        assert_eq!(toc, explicit_toc.unwrap_or_else(|| sym_addr(&image, "__toc_start") + 0x8000));
+        let words = words_le(&image, start, 2);
+        assert_eq!(words[0] & 0xffff_0000, if absolute { 0x3c40_0000 } else { 0x3c4c_0000 });
+        assert_eq!(words[1] & 0xffff_0000, 0x3842_0000);
+        let displacement = (i64::from(words[0] as i16) << 16) + i64::from(words[1] as i16);
+        let base: u64 = if absolute { 0 } else { start };
+        assert_eq!(base.wrapping_add(displacement as u64), toc, "{code:#x}: {words:x?}");
+        let reference = Path::new("/usr/bin/powerpc64le-linux-gnu-ld");
+        if reference.exists() {
+            let expected = t.path("full_toc.ref");
+            let output =
+                Command::new(reference).arg("-T").arg(&script).arg(&object).arg("-o").arg(&expected).output().unwrap();
+            assert!(output.status.success(), "GNU ld: {}", String::from_utf8_lossy(&output.stderr));
+            assert_eq!(words, words_le(&expected, sym_addr(&expected, "_start"), 2));
+            assert_eq!(toc, sym_addr(&expected, ".TOC."));
+        }
+    }
+}
