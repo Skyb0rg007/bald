@@ -906,7 +906,7 @@ impl PassInputs<'_> {
             current
         }
     }
-    /// GNU ld ignores a stripped empty section after a removed one: it
+    /// GNU ld ignores a stripped, symbol-free section after a removed one: it
     /// neither resumes nor moves the counter the removed one set.
     pub fn ignored_after_removed(&self, output: &OutputSection, stripped: bool, resuming: bool) -> bool {
         !self.lld
@@ -914,7 +914,7 @@ impl PassInputs<'_> {
             && resuming
             && output.size == 0
             && bald_layout_script_types::output_description(self.layout.sections, output)
-                .is_some_and(|description| description.addr.is_none())
+                .is_some_and(|description| description.addr.is_none() && !self.body_symbols(description))
     }
     pub fn retained_empty_output(&self, output: &OutputSection) -> bool {
         output.size == 0
