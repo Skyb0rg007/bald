@@ -305,14 +305,12 @@ fn a34_ifuncrun_02_i386_lld_shared_defsym_alias_keeps_exported_ifunc_callable() 
         let exe = format!("main-{tag}");
         let interpreter = format!("--dynamic-linker={}", loader.display());
         case.link("ld.lld", &[&interpreter, "-o", &exe, "m.o", &lib, "-rpath", &rpath]);
-        let mut run = if let Some(emulator) = &emulator {
-            let mut command = Command::new(emulator);
-            command.arg(case.path(&exe));
-            command
+        let run = if let Some(emulator) = &emulator {
+            Command::new(emulator).arg(case.path(&exe)).output()
         } else {
-            Command::new(case.path(&exe))
+            bald_test_support_base::i386::run(&case.path(&exe))
         };
-        let status = run.output().unwrap().status.code().unwrap_or(-1);
+        let status = run.unwrap().status.code().unwrap_or(-1);
         if status != 42 {
             failures.push(format!("{tag}: exits {status} (-1: signal), want 42"));
         }

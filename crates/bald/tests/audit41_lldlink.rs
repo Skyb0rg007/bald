@@ -262,13 +262,22 @@ fn lld_link_lto_pdb_modules_are_the_lto_objects_lld_names() {
             .unwrap();
         assert!(output.status.success(), "{who}: {}", String::from_utf8_lossy(&output.stderr));
         let modules = run(Command::new("llvm-pdbutil").args(["dump", "--modules"]).arg(dir.join("out.pdb")));
-        let prefix = format!("{}/", dir.display());
-        let base = format!("{}/", t.path("").display().to_string().trim_end_matches('/'));
+        // Linkers may record the lexical TMPDIR path or resolve its symlinks.
+        // Remove only these exact build roots, leaving every module name intact.
+        let base = t.path("");
+        let roots = [dir.clone(), dir.canonicalize().unwrap(), base.clone(), base.canonicalize().unwrap()];
+        let prefixes: Vec<_> =
+            roots.iter().map(|root| format!("{}/", root.display().to_string().trim_end_matches('/'))).collect();
         let lines: Vec<String> = modules
             .lines()
             .map(str::trim)
             .filter_map(|line| line.strip_prefix("Mod ").and_then(|rest| rest.split_once('|')))
-            .map(|(_, name)| name.trim().replace(&prefix, "").replace(&base, ""))
+            .map(|(_, name)| {
+                let name = name.trim();
+                let (quote, path) = name.strip_prefix('`').map_or(("", name), |path| ("`", path));
+                let relative = prefixes.iter().find_map(|prefix| path.strip_prefix(prefix.as_str())).unwrap_or(path);
+                format!("{quote}{relative}")
+            })
             .collect();
         names.push(lines);
     }

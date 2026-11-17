@@ -13,8 +13,21 @@ use std::process::Command;
 
 const GNU_PE_LD: &str = "/opt/bald-test/binutils-2.44-x86_64-w64-mingw32/bin/x86_64-w64-mingw32-ld";
 fn mingw_gcc_lib() -> PathBuf {
-    std::env::var_os("BALD_MINGW_GCC_LIB")
-        .map_or_else(|| PathBuf::from("/usr/lib/gcc/x86_64-w64-mingw32/13-win32"), PathBuf::from)
+    if let Some(directory) = std::env::var_os("BALD_MINGW_GCC_LIB") {
+        return PathBuf::from(directory);
+    }
+    if let Ok(output) = Command::new("x86_64-w64-mingw32-gcc").arg("-print-file-name=liblto_plugin.so").output()
+        && output.status.success()
+        && let Ok(path) = String::from_utf8(output.stdout)
+    {
+        let plugin = PathBuf::from(path.trim());
+        if plugin.is_file()
+            && let Some(directory) = plugin.parent()
+        {
+            return directory.to_path_buf();
+        }
+    }
+    PathBuf::from("/usr/lib/gcc/x86_64-w64-mingw32/13-win32")
 }
 fn gnu_pe_ld() -> PathBuf {
     std::env::var_os("BALD_REFERENCE_GNU_PE_LD").map_or_else(|| PathBuf::from(GNU_PE_LD), PathBuf::from)

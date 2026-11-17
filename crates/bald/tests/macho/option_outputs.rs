@@ -148,10 +148,13 @@ fn redirected_reexports_are_tracked_and_do_not_change_install_names() {
             .arg(t.path("dependencies")),
     );
     let dependencies = std::fs::read(t.path("dependencies")).unwrap();
+    // Existing inputs are recorded by filesystem identity, even when TMPDIR
+    // names that directory through a symlink. Keep the native path bytes.
+    let dependency = replacement.canonicalize().unwrap();
     assert!(
         dependencies
-            .windows(replacement.as_os_str().as_encoded_bytes().len())
-            .any(|window| window == replacement.as_os_str().as_encoded_bytes())
+            .windows(dependency.as_os_str().as_encoded_bytes().len())
+            .any(|window| window == dependency.as_os_str().as_encoded_bytes())
     );
     let libraries = success(Command::new("llvm-objdump").args(["--macho", "--dylibs-used"]).arg(t.path("out")));
     assert!(libraries.contains("/example/libumbrella.dylib") && !libraries.contains("replacement.tbd"), "{libraries}");
@@ -286,9 +289,13 @@ fn dependency_info_preserves_native_bytes_for_inputs_and_output() {
         let bytes = std::fs::read(&ledger).unwrap();
         let records: Vec<_> = bytes.split(|byte| *byte == 0).filter(|record| !record.is_empty()).collect();
         for path in [&raw, &replacement] {
+            // Bald records existing inputs' canonical filesystem identities;
+            // LLD records its input buffer names as supplied. Both retain the
+            // native bytes, distinguishing 0xff from the UTF-8 replacement char.
+            let input = if linker == ld64() { path.clone() } else { path.canonicalize().unwrap() };
             let mut expected = vec![0x10];
-            expected.extend_from_slice(path.as_os_str().as_encoded_bytes());
-            assert!(records.contains(&expected.as_slice()), "missing native input {path:?}");
+            expected.extend_from_slice(input.as_os_str().as_encoded_bytes());
+            assert!(records.contains(&expected.as_slice()), "missing native input {input:?}");
         }
         let mut expected = vec![0x40];
         expected.extend_from_slice(out.as_os_str().as_encoded_bytes());

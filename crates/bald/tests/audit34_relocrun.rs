@@ -294,13 +294,13 @@ fn gnu_i386_data_pointer_to_a_library_function_equals_its_pc_relative_address() 
     let exe = dir.join("a.out");
     let out = link(&dir, "ld", &["-m", "elf_i386", "-dynamic-linker", &loader], &[&main, &so], &exe);
     assert_linked(&out, "ld (i386 executable)");
-    let mut command = if let Some(emulator) = std::env::var_os("BALD_TEST_I386_EMULATOR") {
-        let mut command = Command::new(emulator);
-        command.arg(&exe);
-        command
+    let run = if let Some(emulator) = std::env::var_os("BALD_TEST_I386_EMULATOR") {
+        Command::new(emulator).arg(&exe).env("LD_LIBRARY_PATH", &dir).output()
     } else {
-        Command::new(&exe)
-    };
-    let run = command.env("LD_LIBRARY_PATH", &dir).output().unwrap();
+        bald_test_support_base::i386::output(&exe, |command| {
+            command.env("LD_LIBRARY_PATH", &dir);
+        })
+    }
+    .unwrap();
     assert_eq!(run.status.code(), Some(42), "the data word and the PC-relative address of f must agree");
 }

@@ -169,16 +169,17 @@ fn lld_i386_shared_notext_indntpoff_of_own_thread_local_gets_relative_text_reloc
         assert_eq!(records.matches("R_386_RELATIVE").count(), 2, "{name}: {records}");
         assert_eq!(records.matches("R_386_TLS_TPOFF").count(), 2, "{name}: {records}");
         let executable = sub.join("main");
-        let mut execute = if let Some(runner) =
+        let status = if let Some(runner) =
             std::env::var_os("BALD_A34_I386_RUNNER").or_else(|| std::env::var_os("BALD_TEST_I386_EMULATOR"))
         {
-            let mut command = Command::new(runner);
-            command.arg(&executable);
-            command
+            Command::new(runner).arg(&executable).status()
         } else {
-            Command::new(&executable)
-        };
-        let status = execute.status().unwrap();
+            bald_test_support_base::i386::output(&executable, |command| {
+                command.stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::inherit());
+            })
+            .map(|output| output.status)
+        }
+        .unwrap();
         if status.code() != Some(0) {
             let relocs = Command::new("readelf").args(["-rW"]).arg(sub.join("libt.so")).output();
             let relocs = relocs.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();

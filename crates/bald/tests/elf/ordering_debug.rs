@@ -100,7 +100,13 @@ _start:
     let src = t.path("cg.s");
     std::fs::write(&src, source).expect("write");
     let obj = t.path("cg.o");
-    let out = Command::new("cc").args(["-c", "-o"]).arg(&obj).arg(&src).output().expect("cc");
+    // `.cg_profile` is LLVM assembler metadata, so prefer clang's integrated
+    // assembler. Keep cc as a fallback on hosts without clang.
+    let assemble = |compiler: &str| Command::new(compiler).args(["-c", "-o"]).arg(&obj).arg(&src).output();
+    let out = match assemble("clang") {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => assemble("cc").expect("cc"),
+        result => result.expect("clang"),
+    };
     if !out.status.success() {
         eprintln!("note: this assembler has no .cg_profile directive, skipping");
         return;

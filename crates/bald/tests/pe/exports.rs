@@ -2255,7 +2255,7 @@ fn gnu_auto_exports_include_absolute_definitions() {
         }
         let source = t.path("absolute-auto.s");
         let object = t.path("absolute-auto.o");
-        fs::write(&source,format!(".globl {prefix}absolute_value\n.set {prefix}absolute_value,0x1234\n.globl {prefix}hidden_absolute\n.set {prefix}hidden_absolute,0x5678\n.text\n.globl {prefix}entry\n{prefix}entry: ret\n")).unwrap();
+        fs::write(&source,format!(".globl {prefix}absolute_value\n.set {prefix}absolute_value,0x10001234\n.globl {prefix}hidden_absolute\n.set {prefix}hidden_absolute,0x10005678\n.text\n.globl {prefix}entry\n{prefix}entry: ret\n")).unwrap();
         run(Command::new("clang").arg(format!("--target={target}")).arg("-c").arg(&source).arg("-o").arg(&object));
         let mut exports = Vec::new();
         for (label, linker) in [("bald", bald_executable()), ("gnu", PathBuf::from(reference))] {
@@ -2284,6 +2284,11 @@ fn gnu_auto_exports_include_absolute_definitions() {
             run(&mut command);
             let dump = readobj(&["--coff-exports"], &dll);
             assert!(dump.contains("Name: absolute_value"), "{label}: {dump}");
+            let rva = dump
+                .split("Name: absolute_value")
+                .nth(1)
+                .and_then(|rest| rest.lines().find_map(|line| line.trim().strip_prefix("RVA: ")));
+            assert_eq!(rva.map(hex), Some(0x1234), "{label}: {dump}");
             assert!(!dump.contains("Name: hidden_absolute"), "{dump}");
             let normalized: Vec<_> = dump
                 .lines()
@@ -2300,5 +2305,69 @@ fn gnu_auto_exports_include_absolute_definitions() {
             );
         }
         assert_eq!(exports[0], exports[1]);
+    }
+}
+
+/// PE32+ export safety applies to GNU-style exports too; PE32 retains wrapping.
+#[test]
+fn gnu_absolute_exports_preserve_the_target_address_contract() {
+    if !tools() {
+        eprintln!("skipping: tools unavailable");
+        return;
+    }
+    let t = P::new();
+    let definition = t.path("absolute-contract.def");
+    fs::write(&definition, "EXPORTS\nabsolute_value DATA\n").unwrap();
+    let object = t.cc_target("x86_64-w64-windows-gnu", "absolute-contract.c", "void entry(void) {}\n");
+    for (label, value) in [("underflow", 0x1234u64), ("overflow", 0x110000000)] {
+        let out = Command::new(bald_executable())
+            .args(["-m", "i386pep", "--dll", "--image-base=0x10000000", "-e", "entry"])
+            .arg(format!("--defsym=absolute_value={value:#x}"))
+            .arg(&definition)
+            .arg(&object)
+            .arg("-o")
+            .arg(t.path(&format!("absolute-{label}.dll")))
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{label}: {out:?}");
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains("absolute_value") && error.contains("32-bit RVA"), "{label}: {error}");
+    }
+    let object = t.cc_target("i686-w64-windows-gnu", "absolute-contract-i386.c", "void entry(void) {}\n");
+    let mut tables = Vec::new();
+    for (label, linker) in [("bald", bald_executable()), ("gnu", PathBuf::from("i686-w64-mingw32-ld"))] {
+        if label == "gnu" && !has("i686-w64-mingw32-ld") {
+            continue;
+        }
+        let image = t.path(&format!("absolute-wrap-{label}.dll"));
+        run(Command::new(linker)
+            .args([
+                "-m",
+                "i386pe",
+                "--dll",
+                "--image-base=0x10000000",
+                "-e",
+                "entry",
+                "--defsym=_absolute_value=0x1234",
+            ])
+            .arg(&definition)
+            .arg(&object)
+            .arg("-o")
+            .arg(&image));
+        let dump = readobj(&["--coff-exports"], &image);
+        let rva = dump
+            .split("Name: absolute_value")
+            .nth(1)
+            .and_then(|rest| rest.lines().find_map(|line| line.trim().strip_prefix("RVA: ")));
+        assert_eq!(rva.map(hex), Some(0xf0001234), "{label}: {dump}");
+        tables.push(
+            dump.lines()
+                .filter(|line| line.contains("Name: ") || line.contains("RVA: "))
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
+        );
+    }
+    if tables.len() == 2 {
+        assert_eq!(tables[0], tables[1]);
     }
 }
