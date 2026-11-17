@@ -53,11 +53,19 @@ pub fn resolve(
         .collect();
     // The names the image exports protected, and whether a symbol is one
     // of them or would be: defined protected by its object, or seen so.
-    let guarded: FxHashSet<&[u8]> = (image.dynsym.into_iter())
+    let mut guarded: FxHashSet<&[u8]> = (image.dynsym.into_iter())
         .flat_map(|table| image.elf.symbols(table).unwrap_or_default().into_iter().map(move |symbol| (table, symbol)))
         .filter(|(_, symbol)| symbol.shndx != u32::from(SHN_UNDEF) && symbol.visibility() == 3)
         .filter_map(|(table, symbol)| image.elf.symbol_name(table, symbol))
         .collect();
+    // And those the edit adds: another changed object than the one that
+    // defines such a name sees no more of it than that it is not its own.
+    for (object, _) in objects {
+        let defines =
+            |symbol: &Symbol| symbol.binding() != STB_LOCAL && symbol.in_section() && symbol.visibility() == 3;
+        let added = (0..object.symbols.len()).filter(|&index| defines(&object.symbols[index]));
+        guarded.extend(added.map(|index| object.symbol_name(index)));
+    }
     let protected = |name: &[u8], symbol: Symbol| symbol.visibility() == 3 || guarded.contains(name);
     let (image_globals, imports) = (&image_globals, &imports);
     let context = Context {

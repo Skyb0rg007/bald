@@ -79,32 +79,32 @@ fn kept(text: String) -> &'static str {
     }
 }
 
-/// Give each record of a member whose name another member of its archive
-/// has the path its told-apart name makes (`members`): the records of two
-/// such members had one path, of which the cache keeps one record, and no
-/// archive of the link could then be proved.
+/// Give each record of a member whose name an earlier member of its
+/// archive has the path its told-apart name makes (`members`): the records
+/// of two such members had one path, of which the cache keeps one record,
+/// and no archive of the link could then be proved. One the link took
+/// alone is told apart too: its name alone is the first such member's,
+/// which a patch then read in its place (a function of the member kept a
+/// thread-local's old offset).
 pub fn tell_apart<'a>(notes: &[Note<'a>], records: &mut [Record<'a>]) {
-    let mut paths: rustc_hash::FxHashMap<&str, u32> = rustc_hash::FxHashMap::default();
-    records.iter().for_each(|record| *paths.entry(record.path).or_insert(0) += 1);
-    if paths.values().all(|&count| count == 1) {
-        return;
-    }
     let archives: Vec<&Note<'a>> = notes.iter().filter(|note| note.data.starts_with(bald_ar::ARCHIVE_MAGIC)).collect();
     let mut listed: rustc_hash::FxHashMap<usize, Option<Vec<Member<'a>>>> = rustc_hash::FxHashMap::default();
-    for record in records.iter_mut().filter(|record| paths[record.path] != 1) {
+    for record in records.iter_mut().filter(|record| record.path.ends_with(')')) {
         let at = record.data.as_ptr() as usize;
         let within = |note: &&Note<'a>| {
             let start = note.data.as_ptr() as usize;
             start <= at && at < start + note.data.len()
         };
-        let Some(archive) = archives.iter().position(|note| within(note)) else {
+        let Some(archive) = archives.iter().position(within) else {
             continue;
         };
         let members = listed.entry(archive).or_insert_with(|| members(archives[archive].data));
-        let member = members.iter().flatten().find(|member| member.data.as_ptr() as usize == at);
+        // (An archive's members are in the order of their bytes.)
+        let members = members.as_deref().unwrap_or_default();
+        let member = members.binary_search_by_key(&at, |member| member.data.as_ptr() as usize).ok();
         // The first of a name keeps the path it had.
-        if let (Some(member), Some((library, _))) = (member, record.path.rsplit_once('('))
-            && !record.path.ends_with(&format!("({})", member.name))
+        if let (Some(member), Some((library, name))) = (member.map(|k| &members[k]), record.path.rsplit_once('('))
+            && name.strip_suffix(')') != Some(member.name)
         {
             record.path = kept(format!("{library}({})", member.name));
         }

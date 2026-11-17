@@ -3199,6 +3199,48 @@ fn a_slot_a_patch_made_for_one_object_is_not_read_by_another() {
     }
 }
 
+/// A link that takes one member of a name, and not the first of that name,
+/// reads that member in a patch: one that lays the thread-local template
+/// out again gives the member's function the data's new offset. (It read
+/// the first of the name, which the link does not have, and the function
+/// kept the old offset: the program read another element.)
+#[test]
+fn a_member_taken_alone_of_its_name_is_the_one_a_patch_reads() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let main = |t: &mut TestDir, count: usize| {
+        let values = (1..=count).map(|value| value.to_string()).collect::<Vec<_>>().join(", ");
+        let source = format!(
+            "#include <stdio.h>\n__thread int block[{count}] = {{ {values} }};\nint reads(void);\n\
+             int main(void) {{ printf(\"%d %d\\n\", reads(), block[{count} - 1]); return 0; }}\n"
+        );
+        t.obj("main.c", &source, FLAGS)
+    };
+    let archive = t.path("liblib.a");
+    for (directory, source) in [
+        ("a", "int unused(int x) { return x + 1; }\n"),
+        ("b", "extern __thread int block[];\nint reads(void) { return block[0]; }\n"),
+    ] {
+        std::fs::create_dir_all(t.path(directory)).unwrap();
+        let object = t.obj("util.c", source, FLAGS);
+        std::fs::rename(object, t.path(directory).join("util.o")).unwrap();
+    }
+    let mut ar = Command::new("ar");
+    ar.arg("qcs").arg(&archive).args(["a", "b"].map(|directory| t.path(directory).join("util.o")));
+    output_ok(&mut ar, "pack archive");
+    let inputs = [main(&mut t, 2), archive];
+    let (image, log) = link(&t, &inputs, false);
+    assert_eq!(route(&log), "full");
+    assert_eq!(stdout(&image, &[]), "1 2\n");
+    main(&mut t, 23);
+    let (image, log) = link(&t, &inputs, false);
+    assert_eq!(route(&log), "replace", "{log}");
+    assert_eq!(stdout(&image, &[]), "1 23\n", "{log}");
+    assert_runs_like_fresh(&t, &inputs, &log, route(&log));
+}
+
 /// A library of objects from several directories holds members of one
 /// name. Each is told from the others by its place among them, and an edit
 /// of any member is patched: of one that shares its name, of the first of
@@ -4701,4 +4743,42 @@ fn the_address_of_a_protected_export_takes_a_full_link() {
         relink(&t, "fresh.so");
         assert_loads_like(&t.path("libuse.so"), &t.path("fresh.so"));
     }
+}
+
+/// So does the address of one the edit adds, taken by another object than
+/// the one that defines it: that object sees a name that is not its own,
+/// and the image does not export it yet.
+#[test]
+fn the_address_of_a_protected_export_an_edit_adds_takes_a_full_link() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let pic = [FLAGS, &["-fPIC"]].concat();
+    let def = |added: bool| {
+        let more = "__attribute__((visibility(\"protected\"))) int added(int x) { return x * 3; }\n";
+        format!("int kept(int x) {{ return x + 1; }}\n{}", if added { more } else { "" })
+    };
+    let user = |added: bool| {
+        let table = "int added(int);\nint (*const table[2])(int) = { added, added };\n";
+        format!("int kept(int);\n{}int api(int x) {{ return kept(x) * 2; }}\n", if added { table } else { "" })
+    };
+    let mut t = TestDir::new();
+    t.obj("def.c", &def(false), &pic);
+    t.obj("user.c", &user(false), &pic);
+    let inputs = [t.path("def.o"), t.path("user.o")];
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "libuse.so")), "full");
+    t.obj("def.c", &def(true), &pic);
+    t.obj("user.c", &user(true), &pic);
+    let log = relink(&t, "libuse.so");
+    assert!(log.contains("give the address of added, a protected export"), "{log}");
+    relink(&t, "fresh.so");
+    assert_loads_like(&t.path("libuse.so"), &t.path("fresh.so"));
 }
