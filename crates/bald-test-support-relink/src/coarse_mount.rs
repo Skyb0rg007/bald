@@ -34,6 +34,8 @@ impl CoarseMount {
         let (source, mountpoint) = (dirs.path().join("source"), dirs.path().join("mount"));
         std::fs::create_dir(&source).ok()?;
         std::fs::create_dir(&mountpoint).ok()?;
+        // /proc reports the kernel path, resolving a symlinked TMPDIR.
+        let mountpoint = mountpoint.canonicalize().ok()?;
         // The uv the repository's uv.toml requires.
         let child = Command::new("uvx")
             .args(["uv@0.12.8", "run", "--quiet", "--managed-python", "--script"])
@@ -60,9 +62,22 @@ impl CoarseMount {
     }
 
     fn mounted(&self) -> bool {
-        std::fs::read_to_string("/proc/self/mounts").is_ok_and(|mounts| {
-            let target = self.mountpoint.to_string_lossy();
-            mounts.lines().any(|line| line.split(' ').nth(1) == Some(&*target))
+        // The proc mount table escapes these four bytes, and may otherwise
+        // contain native non-UTF8 path bytes. Compare its exact representation.
+        let mut target = Vec::new();
+        for &byte in self.mountpoint.as_os_str().as_encoded_bytes() {
+            match byte {
+                b' ' => target.extend_from_slice(b"\\040"),
+                b'\t' => target.extend_from_slice(b"\\011"),
+                b'\n' => target.extend_from_slice(b"\\012"),
+                b'\\' => target.extend_from_slice(b"\\134"),
+                _ => target.push(byte),
+            }
+        }
+        std::fs::read("/proc/self/mounts").is_ok_and(|mounts| {
+            mounts
+                .split(|&byte| byte == b'\n')
+                .any(|line| line.split(|&byte| byte == b' ').nth(1) == Some(target.as_slice()))
         })
     }
 
