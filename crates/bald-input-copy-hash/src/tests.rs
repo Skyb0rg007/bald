@@ -230,3 +230,80 @@ fn settled_copies_may_publish_a_digest_without_hashing_uncopied_bodies() {
     assert!(!copied.is_none());
     assert_eq!(copied.unwrap_or_else(|| 0), probe_hash(&bytes));
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn copied_archive_digests_keep_the_member_composition_without_another_body_pass() {
+    if !std::is_x86_feature_detected!("avx512f") {
+        return;
+    }
+    for size in [(1 << 20) + 64, (4 << 20) + 64, (6 << 20) + 80] {
+        for inline_name in [false, true] {
+            let object = object(size);
+            let header = |name: &str, len| format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{len:<10}`\n", 0, 0, 0, "100644");
+            let mut archive = b"!<arch>\n".to_vec();
+            archive.extend_from_slice(header("/", 16).as_bytes());
+            archive.extend_from_slice(&1u32.to_be_bytes());
+            archive.extend_from_slice(&84u32.to_be_bytes());
+            archive.extend_from_slice(b"payload\0");
+            let name = if inline_name { b"member.o\0\0\0\0\0\0\0\0".as_slice() } else { b"" };
+            archive.extend_from_slice(
+                header(if inline_name { "#1/16" } else { "member.o/" }, object.len() + name.len()).as_bytes(),
+            );
+            archive.extend_from_slice(name);
+            archive.extend_from_slice(&object);
+            if !archive.len().is_multiple_of(2) {
+                archive.push(b'\n');
+            }
+            let digest = Digest::new(&archive, archive.len() as u64, true, None, true);
+            let plan = digest.plan().expect("archive still uses the fused copy");
+            let plans = Plans::new(std::iter::once(plan.clone()));
+            let mut output = vec![0; plan.body.len()];
+            assert!(plans.copy(plan.source(), &mut output));
+            assert_eq!(output, plan.source());
+            assert_eq!(plans.copied_bytes(), size);
+            let hash = digest.unwrap_or_else(|| panic!("copied digest must be available"));
+            if archive.len() >= bald_input_fingerprint::archive::LEAST {
+                let members = bald_input_fingerprint::archive::members(&archive, hash).unwrap();
+                let member_len = object.len() + name.len();
+                assert!(members.iter().any(|&(at, len, of)| {
+                    at == 144 && len == member_len && of == probe_hash(&archive[at..at + len])
+                }));
+            }
+            assert_eq!(hash, probe_hash(&archive));
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn recursive_archive_members_cannot_use_a_raw_fused_digest() {
+    let object = object((4 << 20) + 64);
+    let header = |name: &str, len| format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{len:<10}`\n", 0, 0, 0, "100644");
+    let mut name = b"!<arch>\n".to_vec();
+    name.extend_from_slice(header("nested.o/", object.len()).as_bytes());
+    assert_eq!(name.len(), 68);
+    let mut archive = b"!<arch>\n".to_vec();
+    archive.extend_from_slice(header("#1/68", name.len() + object.len()).as_bytes());
+    archive.extend_from_slice(&name);
+    archive.extend_from_slice(&object);
+    assert!(super::shape::body(&archive).is_some());
+    let optional = Digest::new(&archive, archive.len() as u64, false, None, true);
+    assert!(optional.plan().is_none());
+    let required = Digest::new(&archive, archive.len() as u64, true, None, true);
+    assert!(required.plan().is_none());
+    assert_eq!(required.unwrap_or_else(|| panic!("required digest")), probe_hash(&archive));
+}
+
+#[test]
+fn exact_wide_inputs_keep_the_piece_composite_hash_contract() {
+    let overhead = object(0).len();
+    let bytes = object(bald_input_fingerprint::WIDE - overhead);
+    assert_eq!(bytes.len(), bald_input_fingerprint::WIDE);
+    let optional = Digest::new(&bytes, bytes.len() as u64, false, None, true);
+    assert!(optional.plan().is_none());
+    assert_eq!(optional.unwrap_or_else(|| 17), 17);
+    let required = Digest::new(&bytes, bytes.len() as u64, true, None, true);
+    assert!(required.plan().is_none());
+    assert_eq!(required.unwrap_or_else(|| panic!("required digest")), probe_hash(&bytes));
+}

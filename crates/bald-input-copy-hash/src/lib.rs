@@ -70,6 +70,8 @@ impl<'a> Digest<'a> {
 pub struct Plan<'a> {
     data: &'a [u8],
     body: Range<usize>,
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+    member: Option<Box<bald_input_archive_copy_proof::Proof>>,
     before: Vec<u8>,
     after: Vec<u8>,
     digest: OnceLock<u64>,
@@ -92,6 +94,11 @@ impl<'a> Plan<'a> {
         if !supported {
             return None;
         }
+        // Whole-file fusion has one XXH3 state; wide raw inputs use piece hashes.
+        // An archive's fused member remains smaller than the enclosing input.
+        if data.len() >= bald_input_fingerprint::WIDE && !data.starts_with(bald_ar::ARCHIVE_MAGIC) {
+            return None;
+        }
         let body = copy_body(data)?;
         // Settled medium inputs may retain their digest; avoid hashing their
         // unchanged bodies merely because a full replan copies them again.
@@ -99,6 +106,11 @@ impl<'a> Plan<'a> {
             return None;
         }
         let plan = Self {
+            #[cfg(any(
+                all(target_os = "linux", target_arch = "x86_64"),
+                all(target_os = "macos", target_arch = "aarch64")
+            ))]
+            member: None,
             before: data[..body.start].to_vec(),
             after: data[body.end..].to_vec(),
             data,
@@ -109,8 +121,29 @@ impl<'a> Plan<'a> {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             output: OnceLock::new(),
         };
-        // Confirm the captured metadata describes the same eligible body.
-        (plan.metadata_intact() && copy_body(data) == Some(plan.body.clone()) && plan.metadata_intact()).then_some(plan)
+        // Capture archive composition only after the metadata snapshot, so
+        // both checks bracket every header and small member used by the proof.
+        if !plan.metadata_intact() {
+            return None;
+        }
+        #[cfg(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "macos", target_arch = "aarch64")
+        ))]
+        let plan = Self {
+            member: if data.len() >= bald_input_fingerprint::archive::LEAST && data.starts_with(bald_ar::ARCHIVE_MAGIC)
+            {
+                Some(Box::new(bald_input_archive_copy_proof::Proof::capture(
+                    data,
+                    &plan.body,
+                    if cfg!(target_os = "linux") { 64 } else { 0 },
+                )?))
+            } else {
+                None
+            },
+            ..plan
+        };
+        (copy_body(data) == Some(plan.body.clone()) && plan.metadata_intact()).then_some(plan)
     }
     fn source(&self) -> &[u8] {
         &self.data[self.body.clone()]
@@ -127,6 +160,26 @@ impl<'a> Plan<'a> {
             }
         }
     }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn surrounding(&self) -> (&[u8], &[u8]) {
+        let range = self.member.as_ref().map_or(0..self.data.len(), |proof| proof.range());
+        (&self.before[range.start..], &self.after[..range.end - self.body.end])
+    }
+    #[cfg(any(all(target_os = "linux", target_arch = "x86_64"), all(target_os = "macos", target_arch = "aarch64")))]
+    fn record(&self, wide: u128, live_metadata: bool) {
+        if live_metadata && !self.metadata_intact() {
+            return;
+        }
+        let hash = self.member.as_ref().map_or_else(
+            || {
+                let hash = wide as u64 ^ (wide >> 64) as u64;
+                if hash == 0 { 1 } else { hash }
+            },
+            |proof| proof.finish(self.data, wide),
+        );
+        let _ = self.digest.set(hash);
+    }
+
     fn copy(&self, source: &[u8], output: &mut [u8]) -> bool {
         if self.disabled.load(Ordering::Relaxed)
             || self.digest.get().is_some()
@@ -144,19 +197,14 @@ impl<'a> Plan<'a> {
             // SAFETY: construction checked CPU/OS support and disjoint ELF
             // metadata; this exact source range leaves a 64-byte input suffix.
             // The routine peels the destination to aligned, bounded NT stores.
-            let wide = unsafe { avx512::copy_hash(self.data, self.body.start, output) };
-            if self.metadata_intact() {
-                let hash = wide as u64 ^ (wide >> 64) as u64;
-                let _ = self.digest.set(if hash == 0 { 1 } else { hash });
-            }
+            let range = self.member.as_ref().map_or(0..self.data.len(), |proof| proof.range());
+            let wide = unsafe { avx512::copy_hash(&self.data[range.clone()], self.body.start - range.start, output) };
+            self.record(wide, true);
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            let wide = darwin::copy_hash(&self.before, source, output, &self.after);
-            if self.metadata_intact() {
-                let hash = wide as u64 ^ (wide >> 64) as u64;
-                let _ = self.digest.set(if hash == 0 { 1 } else { hash });
-            }
+            let (before, after) = self.surrounding();
+            self.record(darwin::copy_hash(before, source, output, after), true);
         }
         #[cfg(not(any(
             all(target_os = "linux", target_arch = "x86_64"),
@@ -278,9 +326,8 @@ impl<'a> Plans<'a> {
             let Some(body) = image.get(start..end) else {
                 continue;
             };
-            let wide = darwin::hash(&plan.before, body, &plan.after);
-            let hash = wide as u64 ^ (wide >> 64) as u64;
-            let _ = plan.digest.set(if hash == 0 { 1 } else { hash });
+            let (before, after) = plan.surrounding();
+            plan.record(darwin::hash(before, body, after), false);
         }
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let _ = (image, base);

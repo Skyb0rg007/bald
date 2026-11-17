@@ -85,11 +85,16 @@ pub(crate) fn hash(bytes: &[u8]) -> Option<u128> {
     whole.write(&bytes[at..]);
     let whole = whole.finish_128();
     let members = extents.iter().zip(&hashes).map(|(&(start, size), &hash)| (start, size, hash)).collect();
+    note(bytes, crate::fold_hash(whole), members);
+    Some(whole)
+}
+
+/// Remember proved members for this exact view; no input bytes are read.
+pub fn note(bytes: &[u8], hash: u64, members: Arc<[Member]>) {
     let key = (bytes.as_ptr() as usize, bytes.len());
     let mut noted = NOTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     noted.retain(|(at, ..)| *at != key);
-    noted.push((key, crate::fold_hash(whole), members));
-    Some(whole)
+    noted.push((key, hash, members));
 }
 
 /// The members of the archive `bytes`, which [`probe_hash`] gave `hash`,

@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-archive-copy-proof = { path = "../bald-input-archive-copy-proof" }
 bald-input-fingerprint = { path = "../bald-input-fingerprint" }
 bald-elf64-view = { path = "../bald-elf64-view" }
 bald-elf-types = { path = "../bald-elf-types" }

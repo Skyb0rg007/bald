@@ -1501,6 +1501,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-archive-copy-proof"
+version = "1.0.0"
+dependencies = [
+ "bald-ar",
+ "bald-input-fingerprint",
+ "twox-hash",
+]
+
+[[package]]
 name = "bald-input-be64"
 version = "1.0.0"
 dependencies = [
@@ -1694,6 +1703,7 @@ dependencies = [
  "bald-ar",
  "bald-elf-types",
  "bald-elf64-view",
+ "bald-input-archive-copy-proof",
  "bald-input-fingerprint",
  "bald-macho-copy-shape",
  "twox-hash",
