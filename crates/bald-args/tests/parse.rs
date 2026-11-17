@@ -499,7 +499,8 @@ fn formerly_silent_output_options_are_explicit() {
     assert_eq!(ok(&["--sort-section=name", "o.o"]).elf.layout.section_order, bald_args_elf::SectionOrder::SortByName);
     assert!(p(&["--sort-section=size", "o.o"]).is_err());
     assert_eq!(ok(&["--rpath-link=/tmp", "o.o"]).elf.dynamic.rpath_link, ["/tmp"]);
-    assert!(p(&["--compress-debug-sections=zlib-gnu", "o.o"]).is_err());
+    assert_eq!(ok(&["--compress-debug-sections=zlib-gnu", "o.o"]).elf.layout.compress_debug, DebugCompress::Zlib);
+    assert!(p(&["--compress-debug-sections=unknown-codec", "o.o"]).is_err());
     let restored =
         ok(&["--as-needed", "--push-state", "--no-as-needed", "--whole-archive", "inner.a", "--pop-state", "outer.so"]);
     assert!(!restored.common.inputs[0].as_needed);
@@ -1341,5 +1342,42 @@ fn lld_does_not_request_gnu_memory_sealing() {
             panic!("unexpected information request")
         };
         assert_eq!(args.elf.linking.z_flags.memory_seal, None);
+    }
+}
+
+// GNU accepts its legacy spelling with an explicit conversion warning; LLD
+// keeps its stricter spelling contract instead of silently choosing a codec.
+#[test]
+fn legacy_gnu_debug_compression_reports_the_emitted_format() {
+    for value in ["zlib-gnu", "ZLIB-GNU"] {
+        for separate in [false, true] {
+            let joined = format!("--compress-debug-sections={value}");
+            let argv =
+                if separate { vec!["--compress-debug-sections", value, "o.o"] } else { vec![joined.as_str(), "o.o"] };
+            let diagnostics = bald_args_diagnostics::Diagnostics::default();
+            diagnostics.retain_warnings();
+            let ControlFlow::Continue(args) = bald_args::parse_with_diagnostics_and_program(
+                &diagnostics,
+                argv.iter().copied(),
+                Some(std::ffi::OsStr::new("ld")),
+            )
+            .unwrap() else {
+                panic!("unexpected information request")
+            };
+            assert_eq!(args.elf.layout.compress_debug, DebugCompress::Zlib);
+            assert_eq!(args.common.inputs.len(), 1);
+            assert_eq!(
+                diagnostics.take_retained_warnings(),
+                ["--compress-debug-sections=zlib-gnu: writing zlib-gabi sections"]
+            );
+            let error = bald_args::parse_with_diagnostics_and_program(
+                &Default::default(),
+                argv.iter().copied(),
+                Some(std::ffi::OsStr::new("ld.lld")),
+            )
+            .err()
+            .unwrap();
+            assert!(error.to_string().contains("unsupported --compress-debug-sections mode"));
+        }
     }
 }

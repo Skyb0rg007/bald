@@ -82,9 +82,23 @@ fn builds_versioned_and_explicit_outputs_with_quoted_sdk_paths() {
     // An installed tool carries its sources: none are read from the checkout.
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     assert!(!flags.lines().any(|flag| flag.ends_with(".cpp") && Path::new(flag).starts_with(&checkout)), "{flags}");
-    let include = format!("-I{}", sdk.config.parent().unwrap().parent().unwrap().join("include").display());
+    // The mock derives its SDK from current_exe, whose spelling may differ
+    // from a symlinked TMPDIR or use Windows verbatim prefixes. Compare the
+    // reported native paths as complete compiler arguments.
+    let directory = |kind| success(Command::new(&sdk.config).arg(kind).output().unwrap()).trim().to_owned();
+    let include = format!("-I{}", directory("--includedir"));
     assert!(flags.lines().any(|flag| flag == include), "{flags}");
     assert!(flags.lines().any(|flag| flag == "-std=c++17"));
+    if !cfg!(windows) {
+        let library = directory("--libdir");
+        let search = format!("-L{library}");
+        assert!(flags.lines().any(|flag| flag == search), "{flags}");
+        let arguments: Vec<_> = flags.lines().collect();
+        assert!(
+            arguments.windows(4).any(|args| args == ["-Xlinker", "-rpath", "-Xlinker", library.as_str()]),
+            "{flags}"
+        );
+    }
 
     // The verifier runs outside this process, so even Windows can replace it.
     std::fs::write(&library, b"previous helper").unwrap();

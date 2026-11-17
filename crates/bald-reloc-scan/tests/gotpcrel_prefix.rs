@@ -6,7 +6,9 @@ const TYPES: [u32; 8] =
 
 fn compare(bytes: &[u8], offset: u64, addend: i64, executable: bool) {
     for kind in TYPES {
-        let expected = if added_mov32_form(kind, bytes, offset, addend, executable) {
+        let expected = if retained_mov16_form(kind, bytes, offset) {
+            GotUse::Slot
+        } else if added_mov32_form(kind, bytes, offset, addend, executable) {
             GotUse::RelaxMov32ToLea
         } else {
             previous_classifier(kind, bytes, offset, addend, executable)
@@ -16,6 +18,22 @@ fn compare(bytes: &[u8], offset: u64, addend: i64, executable: bool) {
             "kind={kind} bytes={bytes:x?} offset={offset} addend={addend} executable={executable}"
         );
     }
+}
+
+// b85e446716 deliberately retains operand-size-prefixed legacy loads:
+// their 16-bit immediate encoding cannot hold the relaxed 32-bit address.
+fn retained_mov16_form(kind: u32, bytes: &[u8], offset: u64) -> bool {
+    if !matches!(kind, R_X86_64_GOTPCREL | R_X86_64_GOTPCRELX) {
+        return false;
+    }
+    let Ok(off) = usize::try_from(offset) else { return false };
+    let Some(prefix) = bytes.get(..off) else { return false };
+    if prefix.len() < 3 || prefix[prefix.len() - 2] != 0x8b {
+        return false;
+    }
+    let before = &prefix[..prefix.len() - 2];
+    before.last() == Some(&0x66)
+        || before.len() >= 2 && before[before.len() - 2] == 0x66 && (0x40..=0x4f).contains(before.last().unwrap())
 }
 
 // A34-X86_64-01 deliberately adds these 32-bit loads to the frozen oracle.
@@ -57,9 +75,17 @@ fn every_rex_payload_and_modrm_preserves_classification() {
 
 #[test]
 fn boundaries_addends_and_trailing_bytes_preserve_classification() {
-    for instruction in
-        [&[0x48, 0x8b, 5][..], &[0x44, 0x8b, 5], &[0xd5, 8, 0x8b, 5], &[0xd5, 4, 0x8b, 5], &[0xff, 0x15], &[0xff, 0x25]]
-    {
+    for instruction in [
+        &[0x48, 0x8b, 5][..],
+        &[0x44, 0x8b, 5],
+        &[0xd5, 8, 0x8b, 5],
+        &[0xd5, 4, 0x8b, 5],
+        &[0xff, 0x15],
+        &[0xff, 0x25],
+        &[0x66, 0x8b, 5],
+        &[0x66, 0x44, 0x8b, 5],
+        &[0x66, 0x48, 0x8b, 5],
+    ] {
         for padding in 0..=5 {
             let mut bytes = vec![0xcc; padding];
             bytes.extend_from_slice(instruction);
@@ -127,5 +153,20 @@ fn previous_classifier(rtype: u32, sec: &[u8], r_offset: u64, addend: i64, execu
         R_X86_64_GOTPCREL if executable && indirect_call() => GotUse::RelaxCallToDirect,
         R_X86_64_GOTPCREL if executable && rex_mov() => GotUse::RelaxMovToLea,
         _ => GotUse::Slot,
+    }
+}
+
+#[test]
+fn operand_size_prefixed_legacy_loads_keep_the_got_slot() {
+    for rex in std::iter::once(None).chain((0x40..=0x4f).map(Some)) {
+        let mut bytes = vec![0x66];
+        bytes.extend(rex);
+        bytes.extend([0x8b, 0x05, 0, 0, 0, 0]);
+        let offset = bytes.len() as u64 - 4;
+        for kind in [R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX] {
+            for executable in [false, true] {
+                assert!(classify_gotpcrel(kind, &bytes, offset, -4, executable) == GotUse::Slot);
+            }
+        }
     }
 }
