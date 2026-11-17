@@ -35,7 +35,7 @@ pub fn checked(machine: u16, rtype: u16, absolute: bool) -> bool {
         || (machine == IMAGE_FILE_MACHINE_I386 && rtype == IMAGE_REL_I386_REL32)
 }
 
-/// Apply an ordinary AMD64 REL32 field with BFD's two signed-reach checks.
+/// Apply an ordinary AMD64 REL32 field after checking its complete displacement.
 /// The caller has selected GNU diagnostics and a nonabsolute AMD64 target.
 /// Larger address domains and failing fields retain the full diagnostic path.
 #[inline]
@@ -50,7 +50,7 @@ pub fn apply_relative(file: &mut [u8], relocation: bald_coff_types::Reloc, (targ
     };
     let a = target as i64 - site as i64 - 4 - i64::from(relocation.rtype - IMAGE_REL_AMD64_REL32);
     let value = a + i64::from(i32::from_le_bytes(*field));
-    if i32::try_from(a).is_err() || i32::try_from(value).is_err() {
+    if i32::try_from(value).is_err() {
         return false;
     }
     *field = (value as u32).to_le_bytes();
@@ -61,7 +61,7 @@ pub fn apply_relative(file: &mut [u8], relocation: bald_coff_types::Reloc, (targ
 /// `_bfd_relocate_contents` checks A (the target less the place) and then
 /// A + B (B the field's addend). AMD64's ADDR32NB is a bitfield: A in
 /// [-2**32, 2**32), and like-signed A and B keep the sum there; its REL32
-/// forms are signed: A and A + B fit 32 bits. i386 addresses are 32 bits,
+/// forms require only A + B to fit signed 32 bits. i386 addresses are 32 bits,
 /// so only like-signed A and B whose sum flips sign overflow DISP32. GNU
 /// lets a plain REL32 to an undefined weak symbol (`if (f) f();`) wrap.
 pub fn truncated(field: Field) -> Option<String> {
@@ -94,7 +94,7 @@ pub fn truncated(field: Field) -> Option<String> {
     }
     let extra = field.rtype - IMAGE_REL_AMD64_REL32;
     let a = target - i128::from(field.site_rva) - 4 - i128::from(extra);
-    if i32::try_from(a).is_ok() && i32::try_from(a + b).is_ok() {
+    if i32::try_from(a + b).is_ok() {
         return None;
     }
     Some(match extra {
@@ -221,7 +221,7 @@ mod tests {
     const BASE: u64 = 0x1_4000_0000;
 
     #[test]
-    fn ordinary_rel32_writer_matches_bfd_at_both_signed_boundaries() {
+    fn ordinary_rel32_writer_checks_the_final_signed_displacement() {
         for kind in IMAGE_REL_AMD64_REL32..=IMAGE_REL_AMD64_REL32 + 5 {
             for (target, site) in
                 [(0x1000, 0x2000), (0x8000_1004, 0x1000), (0x8000_1005, 0x1000), (0x1000, 0x8000_1000)]
@@ -248,10 +248,11 @@ mod tests {
                         },
                         (target, site),
                     );
-                    assert_eq!(applied, truncated(field).is_none());
+                    let expected =
+                        target as i64 - site as i64 - 4 - i64::from(kind - IMAGE_REL_AMD64_REL32) + i64::from(addend);
+                    assert_eq!(applied, i32::try_from(expected).is_ok());
+                    assert_eq!(truncated(field).is_none(), i32::try_from(expected).is_ok());
                     if applied {
-                        let expected = target as i64 - site as i64 - 4 - i64::from(kind - IMAGE_REL_AMD64_REL32)
-                            + i64::from(addend);
                         assert_eq!(i32::from_le_bytes(bytes) as i64, expected);
                     } else {
                         assert_eq!(bytes, before);
@@ -296,12 +297,12 @@ mod tests {
     }
 
     #[test]
-    fn amd64_rel32_checks_the_target_and_the_sum() {
+    fn amd64_rel32_checks_the_sum_without_rejecting_a_representable_addend() {
         let rel = IMAGE_REL_AMD64_REL32;
         assert!(amd64(rel, 0xc000_100b, 0, false).is_none());
         assert!(amd64(rel, 0xc000_100a, 0, false).is_some());
-        // A out of reach is refused even when the addend brings it back.
-        assert!(amd64(rel, 0xc000_1000, 0x2000_0000, false).is_some());
+        // A may be out of reach when the addend brings the final value back.
+        assert!(amd64(rel, 0xc000_1000, 0x2000_0000, false).is_none());
         // Only plain REL32 to an undefined weak symbol wraps.
         assert!(amd64(rel, 0, 0, true).is_none());
         assert_eq!(amd64(rel + 1, 0, 0, true).as_deref(), Some("IMAGE_REL_AMD64_REL32_1"));
