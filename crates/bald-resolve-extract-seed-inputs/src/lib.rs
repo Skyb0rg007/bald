@@ -447,19 +447,21 @@ pub fn collect_dso_definitions<'link, 'table>(
             hits
         };
         const CHUNK: usize = 1024;
-        let hits: Vec<_> =
-            if bald_performance_policy::extraction::PRODUCTION.parallel_dso_seeds(symbols, rayon::current_num_threads()) {
-                (0..symbols.div_ceil(CHUNK))
-                    .into_par_iter()
-                    .flat_map_iter(|chunk| probe(chunk * CHUNK..symbols.min((chunk + 1) * CHUNK)))
-                    .collect()
-            } else {
-                probe(0..symbols)
-            };
+        let hits: Vec<_> = if bald_performance_policy::extraction::PRODUCTION
+            .parallel_dso_seeds(symbols, rayon::current_num_threads())
+        {
+            (0..symbols.div_ceil(CHUNK))
+                .into_par_iter()
+                .flat_map_iter(|chunk| probe(chunk * CHUNK..symbols.min((chunk + 1) * CHUNK)))
+                .collect()
+        } else {
+            probe(0..symbols)
+        };
         for (target, key, index) in hits {
             record(target, key, dso.defs.record(index).copied());
         }
-    } else if bald_performance_policy::extraction::PRODUCTION.parallel_dso_seeds(dso.defs.len(), rayon::current_num_threads())
+    } else if bald_performance_policy::extraction::PRODUCTION
+        .parallel_dso_seeds(dso.defs.len(), rayon::current_num_threads())
     {
         // Parallel probes preserve key order; states are applied in order.
         let names: Vec<_> = dso.defs.keys().copied().collect();

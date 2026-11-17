@@ -8,19 +8,9 @@ fn recorded(extra: &str, merge: Option<&str>, target: &str, machine: u16) -> boo
     let input = t.path().join("input.s");
     let object = t.path().join("input.obj");
     let name = if machine == 0x14c { "_entry" } else { "entry" };
-    let code = if machine == 0xaa64 {
-        ".long 0x52800540,0xd65f03c0"
-    } else {
-        ".byte 0xb8,42,0,0,0,0xc3"
-    };
-    let directive = merge.map_or(String::new(), |m| {
-        format!(".section .drectve,\"yn\"\n.ascii \" /merge:{m}\"\n")
-    });
-    std::fs::write(
-        &input,
-        format!(".text\n.p2align 2\n.globl {name}\n{name}: {code}\n{extra}\n{directive}"),
-    )
-    .unwrap();
+    let code = if machine == 0xaa64 { ".long 0x52800540,0xd65f03c0" } else { ".byte 0xb8,42,0,0,0,0xc3" };
+    let directive = merge.map_or(String::new(), |m| format!(".section .drectve,\"yn\"\n.ascii \" /merge:{m}\"\n"));
+    std::fs::write(&input, format!(".text\n.p2align 2\n.globl {name}\n{name}: {code}\n{extra}\n{directive}")).unwrap();
     let result = Command::new("llvm-mc")
         .args(["-triple", target, "-filetype=obj"])
         .arg(&input)
@@ -28,38 +18,23 @@ fn recorded(extra: &str, merge: Option<&str>, target: &str, machine: u16) -> boo
         .arg(&object)
         .output()
         .unwrap();
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
     let data = std::fs::read(&object).unwrap();
     let objects = [CoffObject::parse("input.obj", &data).unwrap()];
     let options = PeOptions {
         entry: name.into(),
         machine,
-        image_base: if machine == 0x14c {
-            0x400000
-        } else {
-            0x140000000
-        },
+        image_base: if machine == 0x14c { 0x400000 } else { 0x140000000 },
         incremental: true,
         incremental_record: true,
         incremental_generation: [7; 16],
         incremental_inputs: Some(["input.obj".to_owned()].into_iter().collect()),
-        stdcall: StdcallExports {
-            msvc: true,
-            ..StdcallExports::default()
-        },
+        stdcall: StdcallExports { msvc: true, ..StdcallExports::default() },
         ..PeOptions::default()
     };
     let mut timer = bald_timing::Timer::new(false, false, std::time::Instant::now(), None, None);
-    let output =
-        bald_pe_write_link::link_with_pdb_timed(&objects, &[], &options, &mut timer, None).unwrap();
-    assert_eq!(
-        output.incremental.is_some(),
-        output.incremental_state.is_some()
-    );
+    let output = bald_pe_write_link::link_with_pdb_timed(&objects, &[], &options, &mut timer, None).unwrap();
+    assert_eq!(output.incremental.is_some(), output.incremental_state.is_some());
     output.incremental_state.is_some()
 }
 
@@ -71,18 +46,8 @@ fn ordinary_merge_aliases_and_proved_callbacks_keep_incremental_records() {
         ("i686-pc-windows-msvc", 0x14c, ".long", "_entry"),
     ] {
         assert!(recorded("", None, target, machine));
-        assert!(recorded(
-            ".section .rdata,\"dr\"\n.long 7",
-            Some(".rdata=.text"),
-            target,
-            machine
-        ));
-        assert!(recorded(
-            ".data\n.long 7\n.bss\n.space 32",
-            Some(".data=.rdata"),
-            target,
-            machine
-        ));
+        assert!(recorded(".section .rdata,\"dr\"\n.long 7", Some(".rdata=.text"), target, machine));
+        assert!(recorded(".data\n.long 7\n.bss\n.space 32", Some(".data=.rdata"), target, machine));
         let callback = format!(
             ".section .rdata,\"dr\"\n.long 1\n.section .xdata,\"dr\"\n.long 0\n.section .CRT$XCU,\"dr\"\n{pointer} {name}"
         );
@@ -109,9 +74,6 @@ fn input_owned_loader_data_and_untracked_crt_merges_remain_guarded() {
             ".quad entry"
         };
         let source = format!(".section .rdata,\"dr\"\n.long 1\n.section {section},\"dr\"\n{body}");
-        assert!(
-            !recorded(&source, Some(merge), target, 0x8664),
-            "unguarded merge: {section} {merge}"
-        );
+        assert!(!recorded(&source, Some(merge), target, 0x8664), "unguarded merge: {section} {merge}");
     }
 }

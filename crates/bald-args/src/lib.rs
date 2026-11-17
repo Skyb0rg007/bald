@@ -58,9 +58,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     // ELF links behave as LLD unless the caller asks for GNU ld; other
     // formats and GNU-style PE keep their own drivers' behaviour.
     let lld = match driver {
-        bald_driver_options::Driver::Native
-        | bald_driver_options::Driver::Gnu
-        | bald_driver_options::Driver::Elf => requested.unwrap_or(true),
+        bald_driver_options::Driver::Native | bald_driver_options::Driver::Gnu | bald_driver_options::Driver::Elf => {
+            requested.unwrap_or(true)
+        }
         bald_driver_options::Driver::Mingw => true,
         bald_driver_options::Driver::GnuPe | bald_driver_options::Driver::Macho | bald_driver_options::Driver::Coff => {
             false

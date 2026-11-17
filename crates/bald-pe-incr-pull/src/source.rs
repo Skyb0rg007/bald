@@ -97,7 +97,8 @@ fn generated_lto_name(name: &str) -> bool {
     let name = name.strip_prefix('<').and_then(|name| name.strip_suffix('>')).unwrap_or(name);
     name.rsplit_once(".lto.").is_some_and(|(_, suffix)| {
         suffix == "obj"
-            || suffix.strip_suffix(".obj")
+            || suffix
+                .strip_suffix(".obj")
                 .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
     })
 }
@@ -205,13 +206,17 @@ mod tests {
     }
     #[test]
     fn generated_lto_owners_cover_gnu_and_lld_naming() {
-        for name in ["<lto:0>", "<out.exe.lto.obj>", "<out.exe.lto.12.obj>",
-            "/build/out.exe.lto.obj", "C:\\build\\out.exe.lto.12.obj"] {
+        for name in [
+            "<lto:0>",
+            "<out.exe.lto.obj>",
+            "<out.exe.lto.12.obj>",
+            "/build/out.exe.lto.obj",
+            "C:\\build\\out.exe.lto.12.obj",
+        ] {
             assert!(generated_lto_name(name), "{name}");
         }
         for name in ["input.obj", "input.lto.bc", "out.exe.lto..obj", "out.exe.lto.x.obj", "lib.a(input.obj)"] {
             assert!(!generated_lto_name(name), "{name}");
         }
     }
-
 }

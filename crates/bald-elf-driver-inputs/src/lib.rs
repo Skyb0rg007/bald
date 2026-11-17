@@ -180,7 +180,9 @@ pub fn check_shlib_undefined<'link>(
             || (!lld
                 && !ir_definitions.is_empty()
                 && resolution.lookup(name).is_none_or(|g| g.strong_reference().is_none())
-                && original_definitions.get_or_init(|| ir_definitions.iter().map(Vec::as_slice).collect()).contains(name))
+                && original_definitions
+                    .get_or_init(|| ir_definitions.iter().map(Vec::as_slice).collect())
+                    .contains(name))
             || (lld
                 && !weak_ir.is_empty()
                 && resolution.lookup(name).is_none_or(|g| g.strong_reference().is_none())
