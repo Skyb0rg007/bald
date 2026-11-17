@@ -218,14 +218,14 @@ fn write_weak_symbol(out: &mut Vec<u8>, name: &[u8], non_weak: bool) {
     out.push(0);
 }
 
-/// A symbol to export: name and its address relative to the image base.
+/// A symbol to export: an image offset, raw absolute value or re-export ordinal.
 pub struct Export<'a> {
     pub name: &'a [u8],
     pub addr: u64,
     pub weak: bool,
     /// A thread-local variable's descriptor, which dyld binds differently.
     pub thread_local: bool,
-    /// An `N_ABS` symbol, whose `addr` is its value less the image base.
+    /// An `N_ABS` symbol, whose `addr` is its raw value and is never slid.
     pub absolute: bool,
     /// Re-export import name, empty when unchanged. `addr` is the source
     /// dylib's ordinal; a nonempty name implements a renamed `-alias`.

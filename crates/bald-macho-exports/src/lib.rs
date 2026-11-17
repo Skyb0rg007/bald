@@ -100,8 +100,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                 if symbol.is_stab() || !symbol.is_ext() || (symbol.is_private_ext() && !symbol.is_weak_def()) {
                     return None;
                 }
-                // LLD exports absolutes less the image base. Apple's ld64
-                // uses the raw value; this frontend follows LLD.
+                // Dyld consumes KIND_ABSOLUTE values without adding the base.
                 if symbol.is_absolute() {
                     let name = object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
                     if !globals.contains_key(&name) {
@@ -109,7 +108,7 @@ fn collect_exports<'a>(input: &ExportInputs<'a, '_>) -> Vec<Export<'a>> {
                     }
                     return Some(Export {
                         name: object.sym_name(symbol),
-                        addr: symbol.n_value.wrapping_sub(base),
+                        addr: symbol.n_value,
                         weak: false,
                         thread_local: false,
                         absolute: true,
