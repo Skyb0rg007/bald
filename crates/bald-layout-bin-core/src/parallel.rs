@@ -137,6 +137,9 @@ pub(super) fn bin<'link>(
                     idx
                 };
                 let osec = &mut outsecs.secs[idx];
+                if (osec.flags ^ c.first_flags) & bald_elf_types::SHF_TLS != 0 && osec.inputs.any() {
+                    return Err(bald_elf_section_contracts::tls_mismatch(&osec.name));
+                }
                 osec.inputs.add_ordinary();
                 osec.flags |= c.wx;
                 if osec.sh_type == SHT_NOBITS && c.sh_type != SHT_NOBITS {

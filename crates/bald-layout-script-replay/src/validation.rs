@@ -89,7 +89,7 @@ pub fn backend(
         if let bald_layout_script_types::ScriptItem::Synthetic { name } = item
             && let Some(input) = made.iter().find(|m| m.name == *name && m.size != 0)
         {
-            if lld && host.inputs.any() && (host.flags ^ input.flags) & bald_elf_types::SHF_TLS != 0 {
+            if host.inputs.any() && (host.flags ^ input.flags) & bald_elf_types::SHF_TLS != 0 {
                 anyhow::bail!(
                     "incompatible section flags for {}: <internal>:({})",
                     String::from_utf8_lossy(&host.name),

@@ -293,6 +293,9 @@ fn bin_impl<'link, const COMMON: bool, const ROUTING: bool>(
                 }
             };
             let osec = &mut outsecs.secs[idx];
+            if (osec.flags ^ shdr.sh_flags) & bald_elf_types::SHF_TLS != 0 && osec.inputs.any() {
+                return Err(bald_elf_section_contracts::tls_mismatch(&osec.name));
+            }
             bald_layout_bin_types::flags::add(
                 osec,
                 shdr.sh_flags,

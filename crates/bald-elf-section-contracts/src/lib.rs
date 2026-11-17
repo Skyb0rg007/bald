@@ -15,8 +15,18 @@ pub fn discard_build_id(object: &ObjectFile<'_>, index: usize, gnu_partial: bool
         && object.section_name(&object.sections[index]) == b".note.gnu.build-id"
 }
 
-/// LLD refuses incompatible TLS flags/types instead of silently merging them.
-/// GNU's permissive merging remains independent of this validation.
+/// A TLS mismatch makes ordinary variables alias template or unrelated storage.
+/// Call from the existing flag folds, before their OR erases the mismatch.
+#[cold]
+#[inline(never)]
+pub fn tls_mismatch(name: &[u8]) -> anyhow::Error {
+    anyhow::anyhow!(
+        "incompatible section flags for {}: TLS and non-TLS inputs cannot share storage",
+        String::from_utf8_lossy(name)
+    )
+}
+
+/// LLD's section-type contracts. Both frontends check TLS flags during packing.
 pub fn validate_lld(
     files: &[FileRef<'_>],
     discarded: &[Option<Vec<bool>>],

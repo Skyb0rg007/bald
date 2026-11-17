@@ -578,11 +578,8 @@ fn hint_agrees(
         && !is_eh_frame_section(name)
 }
 
-/// The cheap half of classify: pack a file's placed sections into chunks
-/// from its pre-pass, consulting the CURRENT discard mask (which by now
-/// may include gc-sections' additions — a superset of what the pre-pass
-/// saw, so re-dropping here is exactly classify-after-gc). No name is
-/// decoded: chunk keys compare by output_name's interned pointers.
+/// Pack precomputed classes with current discard masks; GC only adds drops.
+/// Chunk keys use interned output names without decoding them again.
 #[expect(
     clippy::too_many_arguments,
     reason = "the per-file worker intentionally receives eight independent narrow inputs"
@@ -922,6 +919,9 @@ fn pack_section<'link>(
         }
     };
     let c = &mut chunks.as_mut_slice()[ci];
+    if (c.first_flags ^ shdr.sh_flags) & SHF_TLS != 0 {
+        return Err(bald_elf_section_contracts::tls_mismatch(c.name));
+    }
     c.wx |= shdr.sh_flags & (SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR | SHF_TLS);
     if obj.e_machine == bald_elf_types::EM_X86_64 {
         c.wx |= shdr.sh_flags & 0x1000_0000;

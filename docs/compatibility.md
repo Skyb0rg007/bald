@@ -445,6 +445,10 @@ too.
   23.1.1) accepts it.
   This holds on every ELF target. An untyped definition in a TLS section
   counts as TLS.
+  Both personalities also reject merging TLS and non-TLS input sections
+  into one output section, including under linker scripts and `-r`.
+  GNU ld's permissive merge can alias an ordinary variable with unrelated
+  storage; Bald checks the flags while packing the actual contributors.
 - Text relocations: GNU-style links default to `-z notext`, as GNU ld and
   mold do. LLD-style links default to `-z text`, except on SH-4, which
   permits text relocations in either personality (see its section). Under
@@ -647,6 +651,11 @@ too.
   the copied address (an array and its first element share one), and the
   COPY record names that object, whichever name the executable referenced,
   as GNU ld sizes its copy. lld sizes it by the referenced name.
+  A shared library's absolute (`SHN_ABS`) symbol has no relocatable storage
+  for a COPY: both personalities diagnose that demand. GOT references and
+  pointer-sized symbolic dynamic relocations preserve the absolute address.
+  Bald neither copies bytes from an arbitrary absolute address, as LLD
+  does, nor substitutes GNU ld's zero-filled object at a different address.
 - An executable's pointer in writable data to a shared library's object is
   a symbolic dynamic relocation, not a copy relocation, as in lld and GNU
   ld: a protected or size-less object can be pointed at, and the pointer is
@@ -1799,6 +1808,9 @@ its address.
   `-arch_errors_fatal` makes it an error, as in ld64.
 - Symbol tables keep local functions and data, omit assembler temporaries,
   and include the synthesized image-header symbol.
+  Absolute exports and their aliases carry the raw `N_ABS` value in dyld's
+  export trie, independent of the image base, as Apple's ld does. Bald
+  omits LLD's base subtraction, which changes the value dyld resolves.
 - `-r` objects follow ld64 -r: an `LC_DYSYMTAB` (locals, then defined and
   undefined externals, each sorted by name); a weak definition stays
   weak_def_can_be_hidden when every copy was, so final images keep it
@@ -2065,7 +2077,9 @@ ones, from COFF objects, import libraries and static archives.
   targets, including ARM64 where LLD omits the fixup. Absolute symbols
   remain absolute, and fixed images omit base relocations as requested.
   AMD64 REL32/REL32_1..5 displacements must fit signed 32 bits in every
-  personality, including absolute targets. A plain REL32 call or tail jump
+  personality, including absolute targets. Only the final displacement is
+  checked: an in-place addend may bring a distant symbol into range, even
+  when GNU ld rejects the intermediate distance. A plain REL32 call or tail jump
   to an unresolved weak function at zero retains GCC's guarded-call
   convention (`if (f) f();`); address loads and ordinary non-weak absolute targets
   receive no such exemption. Explicitly forced missing targets retain LLD's
