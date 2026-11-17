@@ -376,16 +376,57 @@ fn arm_notext_text_words_stay_symbolic() {
         assert_eq!(symbolic.len(), 4, "lld={lld} {output}: {symbolic:?}");
         assert!(records(&image, "COPY").is_empty(), "lld={lld} {output}");
     }
-    // GNU ld's ARM backend copies protected data with a warning and uses
-    // canonical PLT entries for both function pointers, even under -z text.
-    for text in ["notext", "text"] {
-        let out = link_as(&t, false, &image, &[&object, &library], &["-no-pie", "-z", text]);
-        assert!(out.status.success(), "{out:?}");
-        assert!(String::from_utf8_lossy(&out.stderr).contains("protected"));
-        assert!(records(&image, "R_ARM_ABS32").is_empty());
-        assert_eq!(records(&image, "R_ARM_COPY").len(), 2);
-        assert_eq!(records(&image, "R_ARM_JUMP_SLOT").len(), 2);
+    // BFD copies protected pd and canonicalizes protected pf here. Bald
+    // preserves their library identity under -z notext; ordinary d/f retain
+    // their copy/canonical entry, independently of the protected policy.
+    let out = link_as(&t, false, &image, &[&object, &library], &["-no-pie", "-z", "notext"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let symbolic = records(&image, "R_ARM_ABS32");
+    let mut names: Vec<&str> = symbolic.iter().map(|line| line.split_whitespace().nth(4).unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["pd", "pf"], "{symbolic:?}");
+    for (record, symbol) in [("R_ARM_COPY", "d"), ("R_ARM_JUMP_SLOT", "f")] {
+        let rows = records(&image, record);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].split_whitespace().nth(4), Some(symbol), "{rows:?}");
     }
+    let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
+    for name in ["pd", "pf"] {
+        assert!(
+            symbols.lines().any(|line| {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                fields.len() >= 8
+                    && fields[7] == name
+                    && fields[6] == "UND"
+                    && u64::from_str_radix(fields[1], 16) == Ok(0)
+            }),
+            "protected {name} must retain its library address:\n{symbols}"
+        );
+    }
+    let words = read_at_va(&image, sym_addr(&image, "_start") + 4, 16);
+    assert_eq!(&words[..4], &[0; 4], "symbolic pd holds only its zero addend");
+    assert_eq!(&words[4..8], &(sym_addr(&image, "d") as u32).to_le_bytes());
+    assert_eq!(&words[8..12], &[0; 4], "symbolic pf holds only its zero addend");
+    assert!(readelf_stdout(&["-dW"], &image).contains("TEXTREL"));
+    let out = link_as(&t, false, &image, &[&object, &library], &["-no-pie", "-z", "text"]);
+    assert!(!out.status.success(), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("copy relocation against non-copyable protected symbol `pd'")
+            || stderr.contains("cannot preempt symbol `pf'"),
+        "{out:?}"
+    );
+    // Removing protected imports preserves the original strict-text control.
+    let ordinary = arm_object(&t, "ordinary.s", ".text\n.globl _start\n_start: bx lr\n.long d\n.long f\n");
+    success(link_as(&t, false, &image, &[&ordinary, &library], &["-no-pie", "-z", "text"]));
+    assert!(records(&image, "R_ARM_ABS32").is_empty());
+    for (record, symbol) in [("R_ARM_COPY", "d"), ("R_ARM_JUMP_SLOT", "f")] {
+        let rows = records(&image, record);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].split_whitespace().nth(4), Some(symbol), "{rows:?}");
+    }
+    assert!(!readelf_stdout(&["-dW"], &image).contains("TEXTREL"));
 }
 
 /// R_ARM_TLS_LDO32 against another module's thread-local is refused, as by

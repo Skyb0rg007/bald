@@ -3,7 +3,7 @@ use std::process::{Command, Output};
 
 use crate::elf_core::{TestDir, output_ok};
 use crate::elf_libc::bald_as_ld;
-use crate::elf_tools::available;
+use crate::elf_tools::{available, readelf_stdout};
 use bald_test_support_base::cross::sysroot_path;
 
 /// `<prefix>g++`, when it and the emulator (if one is named) are installed.
@@ -286,11 +286,11 @@ pub fn gc_keeps_definitions_dsos_reference(prefix: &str, qemu: &str, sysroot: &s
     assert_eq!(String::from_utf8_lossy(&out.stdout), "r=42\n", "{prefix}: {}", String::from_utf8_lossy(&out.stderr));
 }
 
-/// Writable protected-function pointers follow each frontend's binding policy.
-/// GNU AArch64, ARM, RISC-V and s390x permit distinct non-PIC canonical
-/// addresses; AArch64 and RISC-V warn, while LLD keeps their pointers equal. Read-only
-/// storage has additional target-specific constraints. The sources are C and
-/// C++ alike: targets without a cross g++ use gcc.
+/// Protected functions retain their library address in both personalities.
+/// GNU ld 2.44 instead publishes canonical non-PIE entries on several targets,
+/// which glibc warns can break pointer equality. Bald deliberately keeps safe
+/// pointers symbolic and rejects code or read-only words requiring that entry.
+/// The sources are C and C++ alike: targets without a cross g++ use gcc.
 pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sysroot: &str) {
     let gxx = format!("{prefix}g++");
     let cc = if available(&gxx) { gxx } else { format!("{prefix}gcc") };
@@ -298,10 +298,24 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
         eprintln!("skipping: {cc} or {qemu} not available");
         return;
     }
-    let absolute_calls = prefix.starts_with("m68k") || prefix.starts_with("sh4");
-    let gnu_canonical = prefix.starts_with("aarch64") || prefix.starts_with("riscv");
-    let gnu_entry_differs = ["aarch64", "arm-", "riscv", "s390x"].iter().any(|target| prefix.starts_with(target));
-    let accepts_canonical = ["arm-", "riscv", "s390x", "sparc64"].iter().any(|target| prefix.starts_with(target));
+    let call_through_pointer = prefix.starts_with("sparc64") || prefix.starts_with("m68k") || prefix.starts_with("sh4");
+    let pointer_relocation = if prefix.starts_with("aarch64") {
+        "R_AARCH64_ABS64"
+    } else if prefix.starts_with("arm-") {
+        "R_ARM_ABS32"
+    } else if prefix.starts_with("riscv64") {
+        "R_RISCV_64"
+    } else if prefix.starts_with("s390x") {
+        "R_390_64"
+    } else if prefix.starts_with("sparc64") {
+        "R_SPARC_64"
+    } else if prefix.starts_with("m68k") {
+        "R_68K_32"
+    } else if prefix.starts_with("sh4") {
+        "R_SH_DIR32"
+    } else {
+        "R_X86_64_64"
+    };
     let t = TestDir::new();
     let bdir = bald_as_ld(&t);
     let dir = t.dir.path();
@@ -323,74 +337,90 @@ pub fn protected_function_pointer_in_writable_data(prefix: &str, qemu: &str, sys
         &["-O2", "-fPIC", "-shared"],
         &[],
     );
+    // These backends' non-PIC direct calls also request a canonical address
+    // (SPARC WDISP30, m68k/SH-4 absolute words). Call the writable pointer in
+    // this safe fixture; the code-address fixture below still must fail.
+    let call = if call_through_pointer { "((int (*)(void))ptr)()" } else { "pfun()" };
     let main = format!(
         "#include <stdio.h>\n{C}int pfun(void); int ext(void); void *lib_addr(void);\n{END}\
          void *ptr = (void *)pfun;\n\
          void *const rext = (void *)ext;\n\
-         int main(){{ printf(\"%d %d %d\\n\", ptr == lib_addr(), pfun(),\n\
+         int main(){{ printf(\"%d %d %d\\n\", ptr == lib_addr(), {call},\n\
          ((int (*)(void))rext)()); return 0; }}\n"
     );
     let libs = lib_args(dir, "plib");
     let libs = libs.each_ref().map(String::as_str);
     for flags in [["-O2", "-no-pie", "-fno-pie"], ["-O2", "-pie", "-fPIE"]] {
-        for lld in [false, true] {
-            if lld && !gnu_canonical {
-                continue;
-            }
+        for personality in ["-Wl,--personality=gnu", "-Wl,--personality=lld"] {
             let mut options = flags.to_vec();
-            options.push(if lld { "-Wl,--personality=lld" } else { "-Wl,--personality=gnu" });
+            options.push(personality);
             let exe = cross_build(&t, &cc, &bdir, ("pmain.c", &main), "pmain.out", &options, &libs);
+            let symbols = readelf_stdout(&["--dyn-syms", "-W"], &exe);
+            assert!(
+                symbols.lines().any(|line| {
+                    let fields: Vec<&str> = line.split_whitespace().collect();
+                    fields.len() >= 8
+                        && fields[7] == "pfun"
+                        && fields[6] == "UND"
+                        && u64::from_str_radix(fields[1], 16) == Ok(0)
+                }),
+                "{prefix} {options:?}: protected function must have no canonical address:\n{symbols}"
+            );
+            let relocations = readelf_stdout(&["-rW"], &exe);
+            assert!(
+                relocations.lines().any(|line| {
+                    let fields: Vec<&str> = line.split_whitespace().collect();
+                    fields.get(2) == Some(&pointer_relocation) && fields.get(4) == Some(&"pfun")
+                }),
+                "{prefix} {options:?}: writable pointer must remain symbolic:\n{relocations}"
+            );
             let out = run_emulated(qemu, sysroot, &exe, dir);
             assert!(out.status.success(), "{prefix} {options:?}: {out:?}");
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let expected = if gnu_entry_differs && !lld && flags[1] == "-no-pie" {
-                if gnu_canonical {
-                    assert!(
-                        String::from_utf8_lossy(&out.stderr).contains("direct reference to protected function `pfun'"),
-                        "{prefix}: {out:?}"
-                    );
-                }
-                "0 42 7\n"
-            } else if absolute_calls && flags[1] == "-no-pie" {
-                // These GNU backends' absolute call words require a canonical entry.
-                stdout.strip_suffix(" 42 7\n").map_or("", |_| &stdout)
-            } else {
-                "1 42 7\n"
-            };
-            assert_eq!(stdout, expected, "{prefix} {options:?}: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "1 42 7\n", "{prefix} {options:?}: {out:?}");
+            assert!(out.stderr.is_empty(), "{prefix} {options:?}: {out:?}");
         }
     }
-    // Require read-only storage: some GNU target defaults permit DT_TEXTREL.
-    let src = t.path("ro.c");
+    let ro = t.path("ro.c");
     std::fs::write(
-        &src,
-        format!(
-            "{C}int pfun(void);\n{END}\
-             void *const rp = (void *)pfun;\nint main(){{ return rp == 0; }}\n"
-        ),
+        &ro,
+        format!("{C}int pfun(void);\n{END}void *const rp = (void *)pfun;\nint main(){{ return rp == 0; }}\n"),
     )
     .unwrap();
-    let refused = Command::new(&cc)
-        .arg(format!("-B{}", bdir.display()))
-        .args(["-O0", "-no-pie", "-fno-pie", "-Wl,-z,text", "-o"])
-        .arg(t.path("ro.out"))
-        .arg(&src)
-        .args(libs)
-        .output()
-        .unwrap();
-    // GNU ld, the reference where lld has no port, takes it with a warning
-    // on m68k and SH-4, whose non-PIC calls are absolute words too.
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    if absolute_calls {
-        assert!(
-            refused.status.success() && stderr.contains("direct reference to protected function `pfun'"),
-            "{prefix}: {refused:?}"
-        );
-    } else if accepts_canonical {
-        // These GNU backends permit a canonical protected function address.
-        assert!(refused.status.success(), "{prefix}: {refused:?}");
+    // GCC's s390x C function address uses an explicit @PLT relocation,
+    // which deliberately retains an ordinary entry. A plain PC-relative
+    // reference instead exercises the forbidden implicit canonical address.
+    let s390x = prefix.starts_with("s390x");
+    let code = t.path(if s390x { "address.s" } else { "address.c" });
+    let address = if s390x {
+        ".text\n.globl main\n.type main,@function\nmain:\n\
+         larl %r2,pfun\nbr %r14\n.section .note.GNU-stack,\"\",@progbits\n"
+            .to_owned()
     } else {
-        assert!(!refused.status.success() && stderr.contains("cannot preempt symbol `pfun'"), "{prefix}: {refused:?}");
+        format!(
+            "{C}int pfun(void); void *lib_addr(void);\n{END}\
+             void *addr(void){{ return (void *)pfun; }}\n\
+             int main(){{ return addr() == lib_addr(); }}\n"
+        )
+    };
+    std::fs::write(&code, address).unwrap();
+    for personality in ["-Wl,--personality=gnu", "-Wl,--personality=lld"] {
+        for source in [&ro, &code] {
+            let refused = Command::new(&cc)
+                .arg(format!("-B{}", bdir.display()))
+                .args(["-O0", "-no-pie", "-fno-pie", "-Wl,-z,text", personality, "-o"])
+                .arg(t.path("refused.out"))
+                .arg(source)
+                .args(libs)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&refused.stderr);
+            assert!(
+                !refused.status.success()
+                    && (stderr.contains("cannot preempt symbol `pfun'")
+                        || stderr.contains("copy relocation against non-copyable protected symbol `pfun'")),
+                "{prefix} {personality} {source:?}: {refused:?}"
+            );
+        }
     }
 }
 

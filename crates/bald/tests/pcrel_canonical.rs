@@ -202,7 +202,7 @@ fn sh4_pie_relative_function_words_keep_loader_addends() {
 }
 
 #[test]
-fn protected_relative_addresses_keep_target_policy() {
+fn protected_relative_addresses_preserve_library_identity() {
     for &target in TARGETS {
         let Some(t) = Fixture::new(target) else {
             continue;
@@ -218,9 +218,20 @@ fn protected_relative_addresses_keep_target_policy() {
             };
             let out = t.link("exe", &object, &library, flags);
             if matches!(target, "i386" | "armv7") && mode == "--no-pie" {
-                // GNU ld reaches these protected functions through their PLT entries
-                // without a canonical address, so nothing is preempted.
+                // These GNU relocations use an ordinary PLT entry, so they do
+                // not publish a competing address for the protected function.
                 assert!(out.status.success(), "{target} {mode}: {out:?}");
+                assert!(out.stderr.is_empty(), "{target} {mode}: {out:?}");
+                assert_eq!(t.published_address("exe"), 0, "{target} {mode}");
+                let relocation = if target == "i386" { "R_386_JUMP_SLOT" } else { "R_ARM_JUMP_SLOT" };
+                let relocations = readelf_stdout(&["-rW"], &t.path("exe"));
+                assert!(
+                    relocations.lines().any(|row| {
+                        let fields: Vec<_> = row.split_whitespace().collect();
+                        fields.get(2) == Some(&relocation) && fields.get(4) == Some(&"func")
+                    }),
+                    "{target} {mode}: {relocations}"
+                );
                 continue;
             }
             if target == "armv7" && mode == "-pie" {
@@ -228,21 +239,30 @@ fn protected_relative_addresses_keep_target_policy() {
                 assert!(String::from_utf8_lossy(&out.stderr).contains("R_ARM_REL32"));
                 continue;
             }
-            if matches!(target, "s390x" | "powerpc" | "sparc64") {
-                assert!(out.status.success(), "{target} {mode}: {out:?}");
-                continue;
-            }
             if target.starts_with("sh4") && mode == "-pie" {
+                // The loader fills this relative word with the library's own
+                // address. The PIC PLT cannot serve as a canonical address.
                 assert!(out.status.success(), "{target} {mode}: {out:?}");
+                assert!(out.stderr.is_empty(), "{target} {mode}: {out:?}");
                 assert_eq!(t.published_address("exe"), 0);
+                let relocations = readelf_stdout(&["-rW"], &t.path("exe"));
+                assert!(
+                    relocations.lines().any(|row| {
+                        let fields: Vec<_> = row.split_whitespace().collect();
+                        fields.get(2) == Some(&"R_SH_REL32") && fields.get(4) == Some(&"func")
+                    }),
+                    "{target} {mode}: {relocations}"
+                );
+                let dynamic = readelf_stdout(&["-dW"], &t.path("exe"));
+                assert!(dynamic.contains("TEXTREL"), "{target} {mode}: {dynamic}");
+                let refused = t.link("refused", &object, &library, &[mode, "--no-dynamic-linker", "-z", "text"]);
+                assert!(!refused.status.success(), "{target} {mode}: {refused:?}");
+                assert!(String::from_utf8_lossy(&refused.stderr).contains("R_SH_REL32"), "{refused:?}");
                 continue;
             }
-            if matches!(target, "m68k" | "sh4" | "sh4eb") {
-                // These targets follow GNU ld's existing warning policy.
-                assert!(out.status.success(), "{target} {mode}: {out:?}");
-                assert!(String::from_utf8_lossy(&out.stderr).contains("may break pointer equality"));
-                continue;
-            }
+            // GNU ld accepts or warns on some of these backends. Bald's
+            // protected-function contract deliberately refuses an implicit
+            // canonical PLT address, which would differ from the DSO's.
             assert!(!out.status.success(), "{target} {mode}: {out:?}");
             let stderr = String::from_utf8_lossy(&out.stderr);
             assert!(

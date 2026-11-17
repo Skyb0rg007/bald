@@ -652,23 +652,55 @@ fn aarch64_riscv64_notext_text_words_stay_symbolic() {
             assert_eq!(symbolic.len(), 3, "{target} lld={lld}: {symbolic:?}");
             assert!(records(&image, "COPY").is_empty(), "{target} lld={lld}");
         }
-        // A position-dependent executable: lld's records again, GNU ld's
-        // copies of both data symbols in RISC-V, warning for protected pd.
-        // GNU ld's AArch64 refuses the protected pd (Y33-3).
+        // LLD keeps both strong pointers symbolic. GNU mode deliberately
+        // differs from BFD: protected pd stays loader-bound, while ordinary d
+        // still takes a copy. The unresolved weak word remains link-time zero.
         let flags = ["-no-pie", "-z", "notext"];
         success(link_as(&t, true, &image, &[&object, &library], &flags));
         assert_eq!(records(&image, record).len(), 2, "{target}");
         let out = link_as(&t, false, &image, &[&object, &library], &flags);
         assert_eq!(out.status.success(), target.starts_with("riscv64"), "{target}");
         if out.status.success() {
+            assert!(out.stderr.is_empty(), "{out:?}");
             let symbolic = records(&image, record);
-            assert!(symbolic.is_empty(), "{symbolic:?}");
-            assert_eq!(records(&image, "R_RISCV_COPY").len(), 2);
-            assert!(String::from_utf8_lossy(&out.stderr).contains("protected"));
-            // BFD also permits protected COPY under -z text, with a warning.
+            assert_eq!(symbolic.len(), 1, "{symbolic:?}");
+            assert_eq!(symbolic[0].split_whitespace().nth(4), Some("pd"), "{symbolic:?}");
+            let copies = records(&image, "R_RISCV_COPY");
+            assert_eq!(copies.len(), 1, "{copies:?}");
+            assert_eq!(copies[0].split_whitespace().nth(4), Some("d"), "{copies:?}");
+            let symbols = readelf_stdout(&["--dyn-syms", "-W"], &image);
+            assert!(
+                symbols.lines().any(|line| {
+                    let fields: Vec<&str> = line.split_whitespace().collect();
+                    fields.len() >= 8
+                        && fields[7] == "pd"
+                        && fields[6] == "UND"
+                        && u64::from_str_radix(fields[1], 16) == Ok(0)
+                }),
+                "protected data must retain its library storage:\n{symbols}"
+            );
+            let words = read_at_va(&image, sym_addr(&image, "_start"), 24);
+            assert_eq!(&words[..8], &[0; 8], "symbolic pd holds only its zero addend");
+            assert_eq!(&words[8..16], &sym_addr(&image, "d").to_le_bytes());
+            assert_eq!(&words[16..], &[0; 8], "undefined weak w remains zero");
+            assert!(readelf_stdout(&["-dW"], &image).contains("TEXTREL"));
+            // Without text relocations, copying protected pd is rejected;
+            // BFD instead accepts it with a warning and splits its storage.
             let out = link_as(&t, false, &image, &[&object, &library], &["-no-pie", "-z", "text"]);
-            assert!(out.status.success(), "{out:?}");
-            assert!(String::from_utf8_lossy(&out.stderr).contains("protected"));
+            assert!(!out.status.success(), "{out:?}");
+            assert!(
+                String::from_utf8_lossy(&out.stderr)
+                    .contains("copy relocation against non-copyable protected symbol `pd'"),
+                "{out:?}"
+            );
+            // Ordinary data still takes its original copy under -z text.
+            let ordinary = cross_object(&t, target, "ordinary.s", &format!(".text\n.globl _start\n_start: {word} d\n"));
+            success(link_as(&t, false, &image, &[&ordinary, &library], &["-no-pie", "-z", "text"]));
+            assert!(records(&image, record).is_empty());
+            let copies = records(&image, "R_RISCV_COPY");
+            assert_eq!(copies.len(), 1, "{copies:?}");
+            assert_eq!(copies[0].split_whitespace().nth(4), Some("d"), "{copies:?}");
+            assert!(!readelf_stdout(&["-dW"], &image).contains("TEXTREL"));
         }
     }
 }
