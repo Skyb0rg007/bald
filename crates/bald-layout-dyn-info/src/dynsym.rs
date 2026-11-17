@@ -144,22 +144,22 @@ fn build_large(
         let (prefix, exports) = order.split_at(export_start);
         prefix
             .par_iter()
-            .map(|&global| split_symver(resolution.globals[global.index()].name).0)
+            .map(|&global| split_symver(resolution.globals[global.index()].name()).0)
             .chain(exports.par_iter().map(|&global| {
-                let name = resolution.globals[global.index()].name;
+                let name = resolution.globals[global.index()].name();
                 debug_assert!(!name.contains(&b'@'));
                 name
             }))
             .collect()
     } else {
-        order.par_iter().map(|&global| split_symver(resolution.globals[global.index()].name).0).collect()
+        order.par_iter().map(|&global| split_symver(resolution.globals[global.index()].name()).0).collect()
     };
     crate::base::validate_dynstr_growth(
         symbols.dynstr.len(),
         names
             .iter()
             .map(|name| name.len())
-            .chain(participating.iter().map(|global| split_symver(resolution.globals[global.index()].name).0.len())),
+            .chain(participating.iter().map(|global| split_symver(resolution.globals[global.index()].name()).0.len())),
         "dynamic symbol",
     )?;
     let mut offsets = Vec::with_capacity(names.len());
@@ -209,7 +209,7 @@ fn build_small(
 ) -> Result<()> {
     crate::base::validate_dynstr_growth(
         symbols.dynstr.len(),
-        order.iter().chain(participating).map(|global| split_symver(resolution.globals[global.index()].name).0.len()),
+        order.iter().chain(participating).map(|global| split_symver(resolution.globals[global.index()].name()).0.len()),
         "dynamic symbol",
     )?;
     symbols.dynsyms.reserve(order.len());
@@ -220,7 +220,7 @@ fn build_small(
         symbols.map.insert(global, DynamicSymbolId::from_u32(index));
         symbols.dynsyms.push(global);
         symbols.name_offsets.push(DynStringOffset::from_usize_unchecked(symbols.dynstr.len()));
-        let base = split_symver(resolution.globals[global.index()].name).0;
+        let base = split_symver(resolution.globals[global.index()].name()).0;
         symbols.dynstr.extend_from_slice(base);
         symbols.dynstr.push(0);
     }
@@ -240,7 +240,7 @@ fn insert_participating(
     let mut name_offsets = Vec::with_capacity(participating.len());
     let mut hashes = Vec::with_capacity(participating.len());
     for &global in participating {
-        let name = split_symver(resolution.globals[global.index()].name).0;
+        let name = split_symver(resolution.globals[global.index()].name()).0;
         name_offsets.push(DynStringOffset::from_usize_unchecked(symbols.dynstr.len()));
         if cached_hashes {
             hashes.push(dynamic_symbol_hashes(name, hash_style).into());

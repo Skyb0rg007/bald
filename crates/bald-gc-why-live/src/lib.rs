@@ -126,7 +126,7 @@ pub fn why_live(
         .globals
         .iter()
         .filter_map(|global| {
-            if global.strong_ref != Some(bald_resolve_types::StrongReference::Forced) {
+            if global.strong_ref() != Some(bald_resolve_types::StrongReference::Forced) {
                 return None;
             }
             let Definition::Section(origin) = global.def else { return None };
@@ -154,7 +154,7 @@ pub fn why_live(
     let mut out = Vec::new();
     let globals = resolution.globals.iter().filter_map(|global| {
         let Definition::Section(origin) = global.def else { return None };
-        Some((global.name, origin))
+        Some((global.name(), origin))
     });
     let locals = files.iter().enumerate().flat_map(|(fi, object)| {
         object.symbols[..object.first_global].iter().enumerate().filter_map(move |(si, symbol)| {

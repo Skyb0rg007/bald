@@ -16,7 +16,7 @@ pub fn lld_type(
     if let Definition::Dynamic { sym_type, .. } = symbol.def {
         return sym_type;
     }
-    if let Some(definition) = dsos.iter().find_map(|dso| dso.definition(symbol.name)) {
+    if let Some(definition) = dsos.iter().find_map(|dso| dso.definition(symbol.name())) {
         return definition.import_type();
     }
     let original = symbol.unresolved_type();
@@ -26,7 +26,7 @@ pub fn lld_type(
         .filter_map(|(index, dso)| {
             dso.refs
                 .iter()
-                .find(|reference| reference.kind != DsoRefKind::Needed && reference.name == symbol.name)
+                .find(|reference| reference.kind != DsoRefKind::Needed && reference.name == symbol.name())
                 .map(|reference| (dso_positions.get(index).copied().unwrap_or(index), reference.sym_type))
         })
         .min_by_key(|&(position, _)| position);

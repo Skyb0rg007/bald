@@ -18,8 +18,8 @@ pub fn exported_spelling(files: &[FileRef], resolution: &Resolution, gidx: Globa
             .checked_sub(files[r.file.index()].first_global)
             .and_then(|index| resolution.file_globals[r.file.index()].get(index))
         && matches!(resolution.globals[canonical.index()].def, Definition::Section(other) if other == r)
-        && resolution.globals[canonical.index()].name.split(|&b| b == b'@').next()
-            == resolution.globals[gidx.index()].name.split(|&b| b == b'@').next()
+        && resolution.globals[canonical.index()].name().split(|&b| b == b'@').next()
+            == resolution.globals[gidx.index()].name().split(|&b| b == b'@').next()
     {
         return canonical;
     }
@@ -47,7 +47,7 @@ pub fn lookup_export(
             return None;
         }
         let global = &resolution.globals[id.index()];
-        let matches = match super::split_symver(global.name).1 {
+        let matches = match super::split_symver(global.name()).1 {
             Some((bound, true)) => bound == version,
             None => matches!(script.classify(base), Some(bald_version_script::ExportVersion::Node(node))
                 if script.nodes[node].name().is_some_and(|bound| bound == version)),
@@ -90,8 +90,8 @@ pub fn finish(
                 let global = &resolution.globals[id.index()];
                 matches!(global.def, Definition::LinkerDefined)
                     && global.strong_reference().is_none()
-                    && provides.contains(global.name)
-                    && versioned_only(dsos, global.name)
+                    && provides.contains(global.name())
+                    && versioned_only(dsos, global.name())
             })
             .collect();
         if !local.is_empty() {
@@ -119,7 +119,7 @@ pub fn finish(
             if versions.contains_key(&id) {
                 continue;
             }
-            let name = resolution.globals[id.index()].name;
+            let name = resolution.globals[id.index()].name();
             if let Some(version) = dsos.iter().find_map(|dso| dso.definition(name)).and_then(|sym| sym.version) {
                 versions.insert(id, (version.to_vec(), true));
             }

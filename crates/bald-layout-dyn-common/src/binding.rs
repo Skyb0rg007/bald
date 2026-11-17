@@ -148,7 +148,7 @@ impl<'a> BindingPolicy<'a> {
             let is_data = sym_type.is_some_and(|kind| matches!(kind, STT_OBJECT | STT_TLS))
                 || matches!(global.def, Definition::Common { .. } | Definition::DiscardedCommon { .. });
             return (self.dynamic_data && is_data)
-                || self.dynamic_list.is_some_and(|list| list.matches(global.name, is_data));
+                || self.dynamic_list.is_some_and(|list| list.matches(global.name(), is_data));
         }
         let arm_ifunc = !self.lld
             && sym_type == Some(STT_GNU_IFUNC)
@@ -178,11 +178,11 @@ impl<'a> BindingPolicy<'a> {
                 return true;
             }
             if sym_type == Some(STT_GNU_IFUNC) {
-                return self.dynamic_list.is_some_and(|list| list.matches(global.name, false))
+                return self.dynamic_list.is_some_and(|list| list.matches(global.name(), false))
                     || (self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic);
             }
             // These GNU backends exempt only explicitly listed TLS, and --dynamic-list-data covers OBJECT rather than TLS here.
-            return self.dynamic_list.is_some_and(|list| list.matches(global.name, false))
+            return self.dynamic_list.is_some_and(|list| list.matches(global.name(), false))
                 || (self.bsymbolic == Bsymbolic::Off && !self.dynamic_list_symbolic)
                 || symbol.is_some_and(|symbol| symbol.st_info >> 4 == STB_GNU_UNIQUE);
         }
@@ -203,7 +203,8 @@ impl<'a> BindingPolicy<'a> {
         }
         let is_data = sym_type.is_some_and(|sym_type| matches!(sym_type, STT_OBJECT | STT_TLS))
             || matches!(global.def, Definition::Common { .. } | Definition::DiscardedCommon { .. });
-        if (self.dynamic_data && is_data) || self.dynamic_list.is_some_and(|list| list.matches(global.name, is_data)) {
+        if (self.dynamic_data && is_data) || self.dynamic_list.is_some_and(|list| list.matches(global.name(), is_data))
+        {
             return true;
         }
         // A --defsym alias of a weak body binds as GLOBAL.
@@ -237,16 +238,16 @@ impl<'a> BindingPolicy<'a> {
                     object.origin.archive_name_len(),
                     self.exclude_libs,
                     self.lld,
-                ) || self.excluded_lto_symbols.contains(global.name))
+                ) || self.excluded_lto_symbols.contains(global.name()))
             {
                 return false;
             }
         }
         self.lld
             && matches!(global.def, Definition::LinkerDefined)
-            && bald_resolve_types::start_stop_suffix(global.name).is_some()
+            && bald_resolve_types::start_stop_suffix(global.name()).is_some()
             || !self
                 .version_script
-                .is_some_and(|script| script.classify_global(&resolution.globals, id, global.name, false).is_none())
+                .is_some_and(|script| script.classify_global(&resolution.globals, id, global.name(), false).is_none())
     }
 }

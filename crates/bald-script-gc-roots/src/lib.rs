@@ -108,7 +108,7 @@ impl BaseEnv for AliasEnv<'_, '_> {
             Definition::Section(symbol)
                 if self.files[symbol.file.index()].sym_real_section(symbol.sym.index()).is_some() =>
             {
-                Some(global.name.into())
+                Some(global.name().into())
             }
             Definition::LinkerDefined => match self.alias(name)?.1 {
                 SymbolSection::Section(owner)

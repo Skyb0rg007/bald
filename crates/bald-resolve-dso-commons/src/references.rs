@@ -117,7 +117,7 @@ pub fn after_gc(
         let Some(provider) = source.dso() else {
             continue;
         };
-        if !dsos[provider.index()].definition(symbol.name).is_some_and(|definition| definition.weak) {
+        if !dsos[provider.index()].definition(symbol.name()).is_some_and(|definition| definition.weak) {
             continue;
         }
         let candidates = candidates.get_or_insert_with(|| {

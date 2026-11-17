@@ -67,7 +67,7 @@ pub fn allocate(
             let global = &resolution.globals[copy.global.index()];
             if let Some(metadata) = dynamic_metadata(copy.global, resolution, effective)
                 && let Some(dso) = metadata.source.dso()
-                && let Some(symbol) = dsos[dso.index()].defs.get(global.name)
+                && let Some(symbol) = dsos[dso.index()].defs.get(global.name())
                 && !symbol.weak
             {
                 strong.entry((dso, symbol.value)).or_insert(index);
@@ -81,7 +81,7 @@ pub fn allocate(
             let global = copies[index].global;
             if let Some(metadata) = dynamic_metadata(global, resolution, effective)
                 && let Some(dso) = metadata.source.dso()
-                && let Some(symbol) = dsos[dso.index()].defs.get(resolution.globals[global.index()].name)
+                && let Some(symbol) = dsos[dso.index()].defs.get(resolution.globals[global.index()].name())
             {
                 strong.entry((dso, symbol.value)).or_insert(index);
             }
@@ -109,11 +109,11 @@ pub fn allocate(
             .globals
             .get(global_index.index())
             .ok_or_else(|| bald_error::internal("internal error: COPY relocation global is out of range"))?;
-        let symbol = source.definition(global.name);
+        let symbol = source.definition(global.name());
         if symbol.is_some_and(|symbol| symbol.is_absolute()) {
             bail!(
                 "cannot create COPY relocation for absolute symbol '{}' from '{}'; use a GOT reference or a pointer-sized dynamic relocation",
-                String::from_utf8_lossy(global.name),
+                String::from_utf8_lossy(global.name()),
                 source.name
             );
         }

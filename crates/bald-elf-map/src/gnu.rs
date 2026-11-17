@@ -60,7 +60,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             // maps retain the Thumb function-pointer bit. Data is unchanged.
             address &= !1;
         }
-        symbols[output.index()].push((address, global.name));
+        symbols[output.index()].push((address, global.name()));
     }
     for list in &mut symbols {
         list.sort_unstable();
@@ -132,7 +132,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
                 out,
                 "                {:#0width$x}                {}",
                 global.value.resolved_value(),
-                String::from_utf8_lossy(&symbol_name(global.name, demangle, false))
+                String::from_utf8_lossy(&symbol_name(global.name(), demangle, false))
             );
         }
     }

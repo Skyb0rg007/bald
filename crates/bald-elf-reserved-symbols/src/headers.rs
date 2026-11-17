@@ -52,7 +52,7 @@ impl Policy {
     }
 
     pub fn missing(self, global: &Global<'_>, live: bool, diagnose: bool) -> Result<bool> {
-        if self.lld || self.address.is_some() || !self.auto(global.name) {
+        if self.lld || self.address.is_some() || !self.auto(global.name()) {
             return Ok(false);
         }
         if diagnose && global.strong_reference().is_some() && live {

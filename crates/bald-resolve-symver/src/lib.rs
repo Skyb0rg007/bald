@@ -89,8 +89,8 @@ pub fn fold_versions<'link>(
             {
                 return None;
             }
-            let at = bald_byte_search::find(b'@', global.name)?;
-            Some((GlobalId::from_usize_unchecked(index), global.name, at, global.def, global.value, global.rank))
+            let at = bald_byte_search::find(b'@', global.name())?;
+            Some((GlobalId::from_usize_unchecked(index), global.name(), at, global.def, global.value, global.rank))
         })
         .partition(|&(_, name, at, ..)| name.get(at + 1) == Some(&b'@'));
     if lld_duplicates && !lazy_definitions.is_empty() {
@@ -99,14 +99,14 @@ pub fn fold_versions<'link>(
             let Some(at) = name.windows(2).position(|p| p == b"@@") else { continue };
             let Some(id) = lookup_gidx(shards, name_hash_keys, &name[..at]) else { continue };
             let global = &globals[id.index()];
-            if matches!(global.def, Definition::Section(_)) && !global.name.contains(&b'@') {
+            if matches!(global.def, Definition::Section(_)) && !global.name().contains(&b'@') {
                 names.insert(id, (name, at));
             }
         }
         for (id, (name, at)) in names {
             let name = storage.retain(name.to_vec()).as_slice();
             let global = &mut globals[id.index()];
-            global.name = name;
+            global.set_name(name);
             defaults.push((id, name, at, global.def, global.value, global.rank));
         }
     }
@@ -523,7 +523,7 @@ pub fn fold_versions<'link>(
         // A foo that is only foo@@V's other spelling is not plain foo.
         if global.rank == RANK_UNDEF && !explicit_names.contains(base)
             || aliases.targets.contains_key(&index)
-            || global.name != base
+            || global.name() != base
         {
             continue;
         }
@@ -638,7 +638,7 @@ fn fold_undefined_versions<'link>(
         if globals[source].rank != RANK_UNDEF && !matches!(globals[source].def, Definition::Dynamic { .. }) {
             continue;
         }
-        let name = globals[source].name;
+        let name = globals[source].name();
         let Some(at) = bald_byte_search::find(b'@', name) else {
             continue;
         };
@@ -690,18 +690,18 @@ fn fold_undefined_versions<'link>(
             .unwrap_or(false);
         if default || explicit_names.contains(base) || lld_duplicates && assigned {
             let source = GlobalId::from_usize_unchecked(source);
-            if let Some(reference) = globals[source.index()].strong_ref {
+            if let Some(reference) = globals[source.index()].strong_ref() {
                 if !lld_duplicates && let StrongReference::File(file) = reference {
                     // Keep the original versioned demand before a later
                     // regular winner redirects its relocations to plain.
                     positional_history.push(PositionalHistory::Demand { global: source, file });
                 }
-                globals[target.index()].strong_ref = Some(reference);
+                globals[target.index()].set_strong_ref(Some(reference));
                 if let Definition::Dynamic { weak, .. } = &mut globals[target.index()].def {
                     *weak = false;
                 }
             }
-            globals[source.index()].strong_ref = None;
+            globals[source.index()].set_strong_ref(None);
             aliases.insert(source, target, globals, files);
             globals[source.index()].version_alias = true;
             intern_alias(shards, name_hash_keys, name, target);
@@ -775,7 +775,7 @@ impl Aliases {
                 errors,
                 format!(
                     "duplicate symbol: {} defined in both {} and {}",
-                    String::from_utf8_lossy(a.name),
+                    String::from_utf8_lossy(a.name()),
                     files[first.file.index()].name,
                     files[second.file.index()].name,
                 ),
@@ -785,9 +785,9 @@ impl Aliases {
         let variant_cc = a.variant_cc || b.variant_cc;
         let other_wins = b.rank > a.rank
             || (!(lld_duplicates
-                && a.name.windows(2).any(|w| w == b"@@")
-                && b.name.contains(&b'@')
-                && !b.name.windows(2).any(|w| w == b"@@"))
+                && a.name().windows(2).any(|w| w == b"@@")
+                && b.name().contains(&b'@')
+                && !b.name().windows(2).any(|w| w == b"@@"))
                 && b.rank == a.rank
                 && (second.file.index(), second.sym.index()) < (first.file.index(), first.sym.index()));
         // Capture both original addressing models before replacing a body:

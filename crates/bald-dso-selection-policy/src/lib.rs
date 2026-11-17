@@ -46,7 +46,7 @@ pub fn selected_metadata(
         }
     }
     if let Some((dso, symbol)) =
-        retained.iter().find_map(|&index| dsos[index.index()].definition(global.name).map(|symbol| (index, *symbol)))
+        retained.iter().find_map(|&index| dsos[index.index()].definition(global.name()).map(|symbol| (index, *symbol)))
     {
         return (DynamicSource::provider(dso), symbol.import_type(), symbol.size);
     }
@@ -55,7 +55,7 @@ pub fn selected_metadata(
         .filter(|_| !lld)
         .find_map(|&index| {
             dsos[index.index()].refs.iter().find_map(|reference| {
-                (reference.kind != DsoRefKind::Needed && reference.name == global.name)
+                (reference.kind != DsoRefKind::Needed && reference.name == global.name())
                     .then_some(reference.sym_type)
                     .filter(|ty| *ty != STT_NOTYPE)
             })
@@ -132,7 +132,7 @@ pub fn regular_demand(
             o.symbols[o.first_global..].iter().enumerate().any(|(si, s)| {
                 s.is_undef()
                     && s.binding() != bald_elf_types::STB_WEAK
-                    && resolution.globals[resolution.file_globals[fi][si].index()].name == global.name
+                    && resolution.globals[resolution.file_globals[fi][si].index()].name() == global.name()
             })
         })
 }
@@ -171,7 +171,7 @@ pub fn collect_nonpositional_common<'link>(
             if let Definition::Dynamic { source, .. } = global.def
                 && let Some(provider) = source.dso()
             {
-                state.common_providers.insert(global.name, provider);
+                state.common_providers.insert(global.name(), provider);
             }
         }
     }

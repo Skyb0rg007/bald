@@ -352,7 +352,7 @@ pub fn collect(
         let mut seen: rustc_hash::FxHashSet<_> = naked_dynamic_imports.iter().copied().collect();
         naked_dynamic_imports.extend(resolution.strong_dynamic_references.iter().copied().filter(|id| {
             let global = &resolution.globals[id.index()];
-            global.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
+            global.strong_ref() == Some(bald_resolve_types::StrongReference::Forced)
                 && matches!(global.def, Definition::Dynamic { source, .. } if source.dso().is_some())
                 && !import_flags.contains_key(id)
                 && seen.insert(*id)

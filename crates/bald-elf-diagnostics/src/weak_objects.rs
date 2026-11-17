@@ -15,7 +15,7 @@ pub fn candidates(resolution: &Resolution<'_>, elf: &ElfArgs) -> Vec<GlobalId> {
         .filter(|id| {
             let global = &resolution.globals[id.index()];
             global.strong_reference().is_none()
-                && !elf.linking.ignore_unresolved.iter().any(|name| name.as_bytes() == global.name)
+                && !elf.linking.ignore_unresolved.iter().any(|name| name.as_bytes() == global.name())
                 && matches!(global.def, Definition::WeakUndef | Definition::Dynamic { weak: true, .. })
         })
         .collect()
@@ -30,7 +30,7 @@ pub fn check(
     candidates: &[GlobalId],
 ) -> anyhow::Result<()> {
     for &id in candidates {
-        let name = resolution.globals[id.index()].name;
+        let name = resolution.globals[id.index()].name();
         if kept.iter().any(|dso| dso.defs.contains_key(name))
             || !kept.iter().any(|dso| {
                 dso.refs.iter().any(|reference| reference.name == name && reference.kind == DsoRefKind::Strong)
@@ -75,16 +75,16 @@ pub fn check_imports(
             | Definition::DiscardedCommon { .. } => continue,
         };
         if source.dso().and_then(|id| dsos.get(id.index())).is_some_and(|provider| !provider.as_needed)
-            || kept.iter().any(|dso| dso.definition(global.name).is_some())
-            || elf.linking.ignore_unresolved.iter().any(|name| name.as_bytes() == global.name)
-            || !required && !strong_ir.iter().any(|name| name.as_bytes() == global.name)
+            || kept.iter().any(|dso| dso.definition(global.name()).is_some())
+            || elf.linking.ignore_unresolved.iter().any(|name| name.as_bytes() == global.name())
+            || !required && !strong_ir.iter().any(|name| name.as_bytes() == global.name())
             || !live_reference(files, resolution, layout, id)
         {
             continue;
         }
         let error = format!(
             "undefined reference to `{}` (no retained provider for its live reference)",
-            String::from_utf8_lossy(global.name)
+            String::from_utf8_lossy(global.name())
         );
         match elf.linking.undef_action {
             UndefAction::Fail => return Err(bald_error::implementation::message(error)),

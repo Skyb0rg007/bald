@@ -365,7 +365,7 @@ fn plan_for<'link, const LLD: bool>(
     let mut input_bindings = Vec::new();
     if !LLD
         && resolution.globals.iter().any(|global| {
-            global.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
+            global.strong_ref() == Some(bald_resolve_types::StrongReference::Forced)
                 && matches!(
                     global.def,
                     Definition::WeakUndef
@@ -405,7 +405,7 @@ fn plan_for<'link, const LLD: bool>(
                     || matches!(
                         resolution.globals[index].def,
                         Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
-                    ) && (resolution.globals[index].name != obj.sym_name(symbol)
+                    ) && (resolution.globals[index].name() != obj.sym_name(symbol)
                         || resolution.globals[index].lost_copy != bald_resolve_types::LostCopy::None)
                 {
                     object_references[index] = true;
@@ -428,7 +428,7 @@ fn plan_for<'link, const LLD: bool>(
         if !LLD
             && g.lost_copy == bald_resolve_types::LostCopy::Strong
             && !matches!(g.def, Definition::Section(_) | Definition::Absolute { .. })
-            && g.strong_ref.is_none()
+            && g.strong_ref().is_none()
             || retained.get(index) == Some(&false)
             || omitted[index]
                 && !(g.lost_copy != bald_resolve_types::LostCopy::None
@@ -448,7 +448,7 @@ fn plan_for<'link, const LLD: bool>(
                 .get(index)
                 .filter(|&&binding| {
                     binding != 0
-                        && g.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
+                        && g.strong_ref() == Some(bald_resolve_types::StrongReference::Forced)
                         && g.lost_copy == bald_resolve_types::LostCopy::None
                 })
                 .copied()
@@ -547,7 +547,7 @@ fn plan_for<'link, const LLD: bool>(
             }
             Definition::Dynamic { source, weak, sym_type, .. } => {
                 let bind = if source == bald_resolve_types::DynamicSource::UNRESOLVED
-                    && g.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
+                    && g.strong_ref() == Some(bald_resolve_types::StrongReference::Forced)
                 {
                     unresolved_binding()
                 } else if g.lost_copy == bald_resolve_types::LostCopy::Unique {
@@ -562,7 +562,7 @@ fn plan_for<'link, const LLD: bool>(
             // Script assignment: preserve typed phase offsets and frontend metadata.
             Definition::LinkerDefined
                 if let Some(symbols) = script_symbols
-                    && let Some(&value) = symbols.values.get(g.name) =>
+                    && let Some(&value) = symbols.values.get(g.name()) =>
             {
                 let (record, localized) = bald_output_rel_metadata::script::symbol(
                     bald_output_rel_metadata::script::Inputs {
@@ -584,7 +584,7 @@ fn plan_for<'link, const LLD: bool>(
                 if let Some(section) = bin.common_sec
                     && !resolution.linker_aliases.is_empty()
                     && let Some(offset) =
-                        resolution.aliased_common(g.name).and_then(|target| common_offsets.get(&target)) =>
+                        resolution.aliased_common(g.name()).and_then(|target| common_offsets.get(&target)) =>
             {
                 let shndx = SecIdx::Real(shndx_of[section.index()]);
                 let info = (STB_GLOBAL << 4) | STT_OBJECT;
@@ -617,7 +617,7 @@ fn plan_for<'link, const LLD: bool>(
         sym_sec.push(shndx);
         let st_other = st_other | if g.variant_cc { 0x80 } else { 0 };
         syms.push(Sym {
-            st_name: push_name(&mut strtab, g.name)?,
+            st_name: push_name(&mut strtab, g.name())?,
             st_info,
             st_other,
             st_shndx: 0, // resolved below

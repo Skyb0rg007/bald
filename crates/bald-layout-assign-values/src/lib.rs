@@ -154,7 +154,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 Definition::Section(r) => self.files[r.file.index()].symbols[r.sym.index()].sym_type(),
                 Definition::Absolute { .. } | Definition::WeakUndef | Definition::DeferredUndef => STT_NOTYPE,
             };
-            let mut copy = Global { ..*global };
+            let mut copy = *global;
             self.resolve_general(index.index(), &mut copy)?;
             let dynamic = self.layout.synthetic.dyn_info.as_ref();
             if !self.lld
@@ -364,7 +364,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
         self.layout
     }
     fn unused_discarded_copy(&self, index: usize, global: &Global<'_>) -> bool {
-        let ordinary = matches!(global.strong_ref, None | Some(StrongReference::File(_)));
+        let ordinary = matches!(global.strong_ref(), None | Some(StrongReference::File(_)));
         (self.gc_sections || !self.lld && global.lost_copy == LostCopy::Strong)
             && (ordinary || self.gc_sections && self.lld)
             && self.relocation_needed.get(index).copied() != Some(true)
@@ -490,7 +490,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .context("unwind symbol has no output section")?
                 } else {
                     section_sym_value(object, reference, placed, outsecs, merge, self.deletions).with_context(|| {
-                        format!("resolving symbol {} in {}", String::from_utf8_lossy(global.name), object.name)
+                        format!("resolving symbol {} in {}", String::from_utf8_lossy(global.name()), object.name)
                     })?
                 };
                 let ifunc_target = GotTarget::global(GlobalId::from_usize_unchecked(global_index));
@@ -514,7 +514,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         (SHN_ABS, 0)
                     } else {
                         let Some((_, placement)) = placed else {
-                            return Err(missing_section(global.name));
+                            return Err(missing_section(global.name()));
                         };
                         if placement.out_sec == DROPPED {
                             return Ok(None);
@@ -554,7 +554,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 )
                             }),
                         },
-                        name: global.name,
+                        name: global.name(),
                         origin: Some(reference),
                     })
                 }
@@ -580,7 +580,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     }),
                     st_size: size,
                 },
-                name: global.name,
+                name: global.name(),
                 origin: None,
             }),
             Definition::Absolute { value, size, sym_type, .. } => {
@@ -594,7 +594,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_value: value,
                         st_size: size,
                     },
-                    name: global.name,
+                    name: global.name(),
                     origin: None,
                 })
             }
@@ -615,7 +615,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
-                if global.name == b"_DYNAMIC" && self.prep.arch.is_aarch64() && self.layout.synthetic.dyn_info.is_some()
+                if global.name() == b"_DYNAMIC"
+                    && self.prep.arch.is_aarch64()
+                    && self.layout.synthetic.dyn_info.is_some()
                 {
                     global.def = Definition::LinkerDefined;
                     return self.resolve_general(global_index, global);
@@ -625,7 +627,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 // root has neither that input provenance nor a lost copy.
                 if (!self.lld
                     && !self.shared
-                    && global.strong_ref.is_none()
+                    && global.strong_ref().is_none()
                     && self
                         .layout
                         .synthetic
@@ -634,8 +636,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .is_none_or(|info| info.layout.dt_flags_1 & bald_elf_types::DF_1_PIE == 0)
                     && !self.prep.emit_relocs)
                     || (!self.lld
-                        && global.strong_ref.is_some()
-                        && (global.strong_ref != Some(StrongReference::Forced)
+                        && global.strong_ref().is_some()
+                        && (global.strong_ref() != Some(StrongReference::Forced)
                             || self.layout.synthetic.dyn_info.is_none()
                                 && (global.tls != 0 || global.lost_copy != LostCopy::None))
                         && !self.prep.emit_relocs
@@ -644,12 +646,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 {
                     return Ok(None);
                 }
-                let binding = if self.lld || self.prep.emit_relocs || global.strong_ref == Some(StrongReference::Forced)
-                {
-                    global.unresolved_binding()
-                } else {
-                    STB_WEAK
-                };
+                let binding =
+                    if self.lld || self.prep.emit_relocs || global.strong_ref() == Some(StrongReference::Forced) {
+                        global.unresolved_binding()
+                    } else {
+                        STB_WEAK
+                    };
                 let symbol_type =
                     if global.lost_copy == LostCopy::None { STT_NOTYPE } else { global.unresolved_type() };
                 self.prep.emit_symtab.then_some(GlobalOut {
@@ -661,7 +663,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_value: 0,
                         st_size: 0,
                     },
-                    name: global.name,
+                    name: global.name(),
                     origin: None,
                 })
             }
@@ -679,7 +681,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         st_value: 0,
                         st_size: 0,
                     },
-                    name: global.name,
+                    name: global.name(),
                     origin: None,
                 })
             }
@@ -694,7 +696,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let mut listed = true;
                 if let Some(dynamic) = &self.layout.synthetic.dyn_info {
                     let global_id = GlobalId::from_usize_unchecked(global_index);
-                    listed = (!self.lld && global.strong_ref == Some(StrongReference::Forced))
+                    listed = (!self.lld && global.strong_ref() == Some(StrongReference::Forced))
                         || dynamic.metadata.dynsym_map.get(global_id).is_some()
                         || self.relocation_needed.get(global_index).copied() == Some(true);
                     if let Some(address) = dynamic.plt_addr(outsecs, global_id) {
@@ -756,13 +758,13 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             st_value,
                             st_size,
                         },
-                        name: global.name,
+                        name: global.name(),
                         origin: None,
                     }
                 })
             }
             Definition::LinkerDefined => {
-                if global.name == b"_GLOBAL_OFFSET_TABLE_"
+                if global.name() == b"_GLOBAL_OFFSET_TABLE_"
                     && self.layout.synthetic.got_sec.is_none()
                     && self.layout.synthetic.dyn_info.is_none()
                     && !self.symbols.by_name.contains_key(b".got.plt".as_slice())
@@ -770,7 +772,8 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
-                if global.name == b"_PROCEDURE_LINKAGE_TABLE_" && !self.symbols.by_name.contains_key(b".plt".as_slice())
+                if global.name() == b"_PROCEDURE_LINKAGE_TABLE_"
+                    && !self.symbols.by_name.contains_key(b".plt".as_slice())
                 {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
@@ -779,22 +782,22 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                     global.value = SymbolValue::ZERO;
                     return Ok(None);
                 }
-                let ehdr = self.headers.auto(global.name);
-                if let (Some(StrongReference::File(file)), false) = (global.strong_ref, self.shared)
-                    && self.symbols.unplaced_start_stop(global.name)
+                let ehdr = self.headers.auto(global.name());
+                if let (Some(StrongReference::File(file)), false) = (global.strong_ref(), self.shared)
+                    && self.symbols.unplaced_start_stop(global.name())
                 {
                     anyhow::bail!(
                         "undefined symbol: {}\n>>> referenced by {}",
-                        String::from_utf8_lossy(global.name),
+                        String::from_utf8_lossy(global.name()),
                         self.files[file.index()].name
                     );
                 }
-                let toc = global.name == b".TOC."
+                let toc = global.name() == b".TOC."
                     && self.files.first().is_some_and(|file| file.e_machine == bald_elf_types::EM_PPC64);
-                let explicit = self.symbols.script_syms.contains_key(global.name);
+                let explicit = self.symbols.script_syms.contains_key(global.name());
                 let script_hidden = !self.lld && global.visibility() == 2 && explicit;
-                let anchor = bald_layout_symbol_range::anchor_metadata(global.name, self.lld, explicit);
-                let value = self.linker_value(global.name)?;
+                let anchor = bald_layout_symbol_range::anchor_metadata(global.name(), self.lld, explicit);
+                let value = self.linker_value(global.name())?;
                 let value = value
                     | u64::from(
                         self.script_thumb
@@ -808,9 +811,9 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 let original = self.rejected.get(&GlobalId::from_usize_unchecked(global_index));
                 let header = ehdr
                     || !explicit
-                        && bald_layout_symbol_range::header_anchor(global.name, self.lld, &self.symbols.by_name)
+                        && bald_layout_symbol_range::header_anchor(global.name(), self.lld, &self.symbols.by_name)
                         && value == self.headers.address.unwrap_or(self.layout.image.base);
-                let (shndx, index) = if header || (!self.lld && global.name == b"_TLS_MODULE_BASE_") {
+                let (shndx, index) = if header || (!self.lld && global.name() == b"_TLS_MODULE_BASE_") {
                     self.layout
                         .sections
                         .order
@@ -818,26 +821,26 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .find(|s| outsecs[**s].flags & if header { SHF_ALLOC } else { SHF_TLS } != 0)
                         .map(|s| symbol_section(self.prep.sec_shndx.get(s.index()).copied().unwrap_or(0)))
                         .unwrap_or((SHN_ABS, 0))
-                } else if global.name == b"__GNU_EH_FRAME_HDR" && !explicit {
+                } else if global.name() == b"__GNU_EH_FRAME_HDR" && !explicit {
                     self.layout
                         .synthetic
                         .eh_hdr_sec
                         .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
                         .map_or((SHN_ABS, 0), symbol_section)
-                } else if self.lld && global.name == b"__global_pointer$" && !explicit {
+                } else if self.lld && global.name() == b"__global_pointer$" && !explicit {
                     self.symbols
                         .by_name
                         .get(b".sdata".as_slice())
                         .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
                         .filter(|&index| index != 0)
                         .map_or((1, 0), symbol_section)
-                } else if self.lld && global.name == b"__bss_start" && !explicit {
+                } else if self.lld && global.name() == b"__bss_start" && !explicit {
                     self.symbols
                         .by_name
                         .get(self.prep.bss_section(&self.symbols.by_name))
                         .and_then(|section| self.prep.sec_shndx.get(section.index()).copied())
                         .filter(|&index| index != 0)
-                        .or_else(|| self.prep.empty_bound_section(global.name, value))
+                        .or_else(|| self.prep.empty_bound_section(global.name(), value))
                         .map_or((SHN_ABS, 0), symbol_section)
                 } else if toc && !explicit {
                     outsecs
@@ -847,19 +850,20 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         .unwrap_or((SHN_ABS, 0))
                 } else if stub.is_some() {
                     self.section_of_value(value).map_or((SHN_ABS, 0), symbol_section)
-                } else if let Some(suffix) = bald_layout_symbol_range::bound_suffix(global.name).filter(|_| !explicit) {
+                } else if let Some(suffix) = bald_layout_symbol_range::bound_suffix(global.name()).filter(|_| !explicit)
+                {
                     self.symbols
                         .by_name
                         .get(start_stop_section_name(self.start_stop_renamed, suffix))
                         .and_then(|id| self.prep.sec_shndx.get(id.index()).copied())
                         .map_or((SHN_ABS, 0), symbol_section)
                 } else {
-                    self.script_symbol_shndx(global.name, value)
+                    self.script_symbol_shndx(global.name(), value)
                 };
                 let value = if self.prep.arch.is_32bit() { u64::from(value as u32) } else { value };
                 global.value = SymbolValue::resolved(value);
                 let gnu_local = !(self.lld || explicit || original.is_some())
-                    && bald_elf_reserved_symbols::local_symbol(global.name);
+                    && bald_elf_reserved_symbols::local_symbol(global.name());
                 let emit = shndx != SHN_UNDEF
                     || original.is_some_and(|o| {
                         (!o.hidden && o.original.is_some() && self.shared)
@@ -875,7 +879,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                             st_name: index,
                             st_info: (original.map_or(
                                 if script_hidden
-                                    || global.name == b"_TLS_MODULE_BASE_"
+                                    || global.name() == b"_TLS_MODULE_BASE_"
                                     || toc
                                     || ehdr
                                     || gnu_local
@@ -897,12 +901,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                     kind
                                 } else if let Some((kind, _)) = anchor {
                                     kind
-                                } else if global.name == b"_TLS_MODULE_BASE_" {
+                                } else if global.name() == b"_TLS_MODULE_BASE_" {
                                     STT_TLS
                                 } else if self.alias_targets.is_empty() {
                                     STT_NOTYPE
                                 } else {
-                                    self.alias_type(global.name)
+                                    self.alias_type(global.name())
                                 },
                             st_other: if let Some((_, visibility)) = anchor {
                                 visibility
@@ -914,14 +918,14 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                                 global.visibility()
                             },
                             st_shndx: shndx,
-                            st_value: value.wrapping_sub(if global.name == b"_TLS_MODULE_BASE_" {
+                            st_value: value.wrapping_sub(if global.name() == b"_TLS_MODULE_BASE_" {
                                 self.prep.tls_vaddr
                             } else {
                                 0
                             }),
                             st_size: metadata.map_or(0, |&(_, size)| size),
                         },
-                        name: global.name,
+                        name: global.name(),
                         origin: None,
                     }
                 })
@@ -968,7 +972,7 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                         },
                         st_size: self.deletions.remap_size(section, symbol.st_value, symbol.st_size),
                     },
-                    name: global.name,
+                    name: global.name(),
                 }));
             }
         }

@@ -73,7 +73,7 @@ pub fn dynamic_globals(
                 resolution.start_stop_defined.iter().copied().filter(|&id| !resolution.is_defsym_alias(id)).collect()
             });
             if markers.contains(&id) {
-                candidates.push((offset, global.name));
+                candidates.push((offset, global.name()));
             }
         }
         position += dso.defs.len() + references;
@@ -122,7 +122,7 @@ fn defined_markers<'a>(resolution: &Resolution<'a>, include_renamed: bool) -> (V
         if !matches!(global.def, Definition::LinkerDefined) || resolution.is_defsym_alias(gi) {
             continue;
         }
-        let Some(suffix) = bald_resolve_types::start_stop_suffix(global.name) else {
+        let Some(suffix) = bald_resolve_types::start_stop_suffix(global.name()) else {
             continue;
         };
         let name = resolution.start_stop_section(suffix);
@@ -206,7 +206,7 @@ fn restore_markers(
                 // Undo the synthesized marker visibility; explicit input
                 // declarations still constrain an undefined dynamic reference.
                 global.visibility = visibility[&gi];
-                let weak = global.strong_ref.is_none();
+                let weak = global.strong_ref().is_none();
                 if global.visibility == 0 && (allow_dynamic || weak) {
                     global.def = Definition::Dynamic {
                         source: DynamicSource::UNRESOLVED,
@@ -234,7 +234,7 @@ pub fn unbracket_script(
     unresolved: Unresolved,
 ) {
     let (mut markers, names) = defined_markers(resolution, true);
-    markers.retain(|(id, _)| resolution.globals[id.index()].strong_ref.is_none());
+    markers.retain(|(id, _)| resolution.globals[id.index()].strong_ref().is_none());
     if markers.is_empty() {
         return;
     }
@@ -313,7 +313,7 @@ impl<'a> StartStop<'a> {
                 {
                     continue;
                 }
-                let Some(suffix) = bald_resolve_types::start_stop_target(resolution.globals[global.index()].name)
+                let Some(suffix) = bald_resolve_types::start_stop_target(resolution.globals[global.index()].name())
                 else {
                     continue;
                 };
@@ -362,7 +362,7 @@ impl<'a> StartStop<'a> {
             let global = &resolution.globals[id.index()];
             if matches!(global.visibility(), 0 | 3)
                 && script.is_none_or(|script| {
-                    script.classify_global(&resolution.globals, id.index(), global.name, true).is_some()
+                    script.classify_global(&resolution.globals, id.index(), global.name(), true).is_some()
                 })
             {
                 rooted[name as usize] = true;
@@ -569,7 +569,7 @@ pub fn unbind_unprovided_markers(resolution: &mut Resolution<'_>, dsos: &[bald_d
     for &id in &resolution.start_stop_defined {
         let global = &mut resolution.globals[id.index()];
         if matches!(global.def, Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED)
-            && !dsos.iter().any(|dso| dso.defs.contains_key(global.name))
+            && !dsos.iter().any(|dso| dso.defs.contains_key(global.name()))
         {
             global.def = Definition::WeakUndef;
             global.rank = bald_resolve_types::RANK_UNDEF;

@@ -39,7 +39,7 @@ fn capture_provides<'a, 'link: 'a>(
         .iter()
         .take(if versioned { globals.len() } else { 0 })
         .filter(|g| g.rank != RANK_UNDEF)
-        .map(|g| g.name)
+        .map(|g| g.name())
         .chain(inputs.just_symbols.0.iter().map(|symbol| symbol.name.as_slice()))
         .filter_map(|name| name.windows(2).position(|w| w == b"@@").map(|at| &name[..at]))
         .filter(|name| provided_names.contains(name))
@@ -139,17 +139,17 @@ fn intern_default_provide_demand<'link>(
     }
     let mut demanded = Vec::new();
     for global in globals.iter().filter(|global| global.rank == RANK_UNDEF) {
-        let Some(at) = global.name.iter().position(|&byte| byte == b'@') else {
+        let Some(at) = global.name().iter().position(|&byte| byte == b'@') else {
             continue;
         };
-        let base = &global.name[..at];
+        let base = &global.name()[..at];
         if !queried.contains(base) {
             continue;
         }
         let default = providers
             .clone()
             .find_map(|dso| {
-                let versioned = dso.definition(global.name)?;
+                let versioned = dso.definition(global.name())?;
                 Some(
                     dso.definition(base)
                         .is_some_and(|plain| plain.version == versioned.version && plain.value == versioned.value),
@@ -157,14 +157,14 @@ fn intern_default_provide_demand<'link>(
             })
             .unwrap_or(false);
         if default {
-            demanded.push((base, global.strong_ref));
+            demanded.push((base, global.strong_ref()));
         }
     }
     inputs.storage.with_arena(|arena| {
         for (name, reference) in demanded {
             let id = intern_extra(shards, globals, keys, arena.aligned_copy(name));
             if reference.is_some() {
-                globals[id.index()].strong_ref = reference;
+                globals[id.index()].set_strong_ref(reference);
             }
         }
     });
@@ -392,8 +392,8 @@ pub fn inject<'link>(
                 let index =
                     existing.unwrap_or_else(|| intern_extra(shards, globals, name_hash_keys, arena.aligned_copy(name)));
                 let global = &mut globals[index.index()];
-                if !matches!(global.strong_ref, Some(bald_resolve_types::StrongReference::File(_))) {
-                    global.strong_ref = Some(bald_resolve_types::StrongReference::Expression);
+                if !matches!(global.strong_ref(), Some(bald_resolve_types::StrongReference::File(_))) {
+                    global.set_strong_ref(Some(bald_resolve_types::StrongReference::Expression));
                 }
                 if let Definition::Dynamic { weak, .. } = &mut global.def {
                     *weak = false;
@@ -439,7 +439,7 @@ pub fn inject<'link>(
                     )
                 })
             {
-                decisions.insert(globals[index.index()].name, false);
+                decisions.insert(globals[index.index()].name(), false);
             }
         }
     }
@@ -456,7 +456,7 @@ pub fn inject<'link>(
                 && let Some(index) = lookup_gidx(shards, name_hash_keys, name)
             {
                 decisions
-                    .insert(globals[index.index()].name, provides.as_ref().is_some_and(|names| names.contains(name)));
+                    .insert(globals[index.index()].name(), provides.as_ref().is_some_and(|names| names.contains(name)));
             }
         }
     }
@@ -474,7 +474,7 @@ pub fn inject<'link>(
                     let g = &globals[index.index()];
                     matches!(g.def, Definition::LinkerDefined)
                         && !matches!(
-                            g.strong_ref,
+                            g.strong_ref(),
                             Some(
                                 bald_resolve_types::StrongReference::File(_)
                                     | bald_resolve_types::StrongReference::Forced
@@ -485,7 +485,7 @@ pub fn inject<'link>(
             .collect();
         let mut remember = |name: &[u8]| {
             if let Some(index) = lookup_gidx(shards, name_hash_keys, name) {
-                decisions.insert(globals[index.index()].name, true);
+                decisions.insert(globals[index.index()].name(), true);
             }
         };
         for dso in inputs.dsos.iter().chain(inputs.needed).filter(|_| !queried.is_empty()) {

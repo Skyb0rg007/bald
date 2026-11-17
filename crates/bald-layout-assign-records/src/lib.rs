@@ -72,7 +72,7 @@ pub fn script_symbol_records(
             continue;
         };
         let resolver = (symbol.sym_type == STT_GNU_IFUNC)
-            .then(|| context.script_ifunc_resolver(resolution.globals[symbol.global.index()].name))
+            .then(|| context.script_ifunc_resolver(resolution.globals[symbol.global.index()].name()))
             .flatten();
         if let Some(value) = resolver {
             record.st_value = value;

@@ -100,7 +100,7 @@ pub fn hide_excluded(
                 let global = &mut resolution.globals[id.index()];
                 // Wrapping redirects a definition's file mapping to the
                 // wrapper. Archive exclusion still belongs to its own name.
-                if lld && global.name != file.global_name(file.first_global + local) {
+                if lld && global.name() != file.global_name(file.first_global + local) {
                     continue;
                 }
                 // A script assignment has replaced this archive definition.
@@ -158,8 +158,8 @@ pub fn hide_excluded(
                     .copied()
                     .filter(|&other| other != id
                             && matches!(resolution.globals[other.index()].def, Definition::Section(selected) if selected == def)
-                            && resolution.globals[other.index()].name.split(|&b| b == b'@').next()
-                                == resolution.globals[id.index()].name.split(|&b| b == b'@').next()),
+                            && resolution.globals[other.index()].name().split(|&b| b == b'@').next()
+                                == resolution.globals[id.index()].name().split(|&b| b == b'@').next()),
                 Definition::Section(_)
                 | Definition::Common { .. }
                 | Definition::LinkerDefined
@@ -225,10 +225,11 @@ pub fn collect(
     for (&id, owner) in &owners {
         let global = &resolution.globals[id.index()];
         let file = files[owner.file.index()];
-        let exported = (roots.keep_exported || roots.dynamic_list.is_some_and(|list| list.matches(global.name, true)))
+        let exported = (roots.keep_exported
+            || roots.dynamic_list.is_some_and(|list| list.matches(global.name(), true)))
             && matches!(global.visibility(), 0 | 3)
             && roots.version_script.is_none_or(|script| {
-                script.classify_global(&resolution.globals, id.index(), global.name, true).is_some()
+                script.classify_global(&resolution.globals, id.index(), global.name(), true).is_some()
             });
         let kept = roots.script.is_some_and(|script| {
             let source = file.origin.source(file.name);

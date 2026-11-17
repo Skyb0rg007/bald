@@ -30,13 +30,14 @@ pub fn grow(
         }
     }
     for (index, global) in resolution.globals.iter_mut().enumerate() {
+        let name = global.name();
         let Definition::Common { size, .. } = &mut global.def else {
             continue;
         };
         let events = interrupted.get_mut(&GlobalId::from_usize_unchecked(index));
         if let Some(events) = events {
             for (index, dso) in dsos.iter().enumerate() {
-                if let Some(symbol) = dso.definition(global.name) {
+                if let Some(symbol) = dso.definition(name) {
                     events.push((
                         super::replay::position(dso_positions.get(index).copied().unwrap_or(index), arrivals),
                         0,
@@ -46,7 +47,7 @@ pub fn grow(
             }
         } else {
             for dso in dsos {
-                if let Some(symbol) = dso.definition(global.name) {
+                if let Some(symbol) = dso.definition(name) {
                     *size = (*size).max(symbol.size);
                 }
             }

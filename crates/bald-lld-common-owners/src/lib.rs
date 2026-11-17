@@ -103,7 +103,7 @@ pub fn owners(
     }
     for (&id, rows) in &mut events {
         for (index, dso) in dsos.iter().enumerate() {
-            if let Some(symbol) = dso.definition(resolution.globals[id.index()].name) {
+            if let Some(symbol) = dso.definition(resolution.globals[id.index()].name()) {
                 rows.push((dso_positions[index], Event::Shared(symbol.size)));
             }
         }

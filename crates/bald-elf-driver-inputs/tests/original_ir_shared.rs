@@ -55,7 +55,7 @@ fn original_ir_definitions_only_answer_unversioned_shared_uses() {
                     for gc in [false, true] {
                         for name in ["", "cb", "cb@V1", "other"] {
                             if let Some(id) = current {
-                                r.globals[id.index()].strong_ref = strong.then_some(StrongReference::Forced);
+                                r.globals[id.index()].set_strong_ref(strong.then_some(StrongReference::Forced));
                             }
                             let names = if name.is_empty() { vec![] } else { vec![name.as_bytes().to_vec()] };
                             let answer = bald_elf_driver_inputs::check_shlib_undefined(

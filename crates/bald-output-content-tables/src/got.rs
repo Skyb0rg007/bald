@@ -105,7 +105,7 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
                 let Some(value) = global.value() else {
                     bail!(
                         "undefined symbol {} (reference survived TLS relaxation)",
-                        String::from_utf8_lossy(global.name)
+                        String::from_utf8_lossy(global.name())
                     );
                 };
                 value

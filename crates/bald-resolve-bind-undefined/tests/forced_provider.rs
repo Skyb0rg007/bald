@@ -36,7 +36,7 @@ fn explicit_undefined_strengthens_a_weak_dso_import_but_lld_globs_do_not() {
     for lld in [false, true] {
         for explicit in [false, true] {
             let mut globals = [Global::undefined(b"f")];
-            globals[0].strong_ref = Some(StrongReference::Forced);
+            globals[0].set_strong_ref(Some(StrongReference::Forced));
             let symbols = SymbolPolicy { ld_lld: lld, ..SymbolPolicy::default() };
             classify::<true>(
                 &mut globals,

@@ -81,7 +81,7 @@ pub fn retained_globals(
     };
     let mut keep = bald_output_rel_metadata::needed_globals(files, resolution, bin, deletions)?;
     for (index, global) in resolution.globals.iter().enumerate() {
-        keep[index] |= names.contains(global.name);
+        keep[index] |= names.contains(global.name());
     }
     for (file, object) in files.iter().enumerate() {
         for group in &groups[file] {

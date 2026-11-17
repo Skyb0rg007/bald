@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-global-name = { path = "../bald-global-name" }
 rayon.workspace = true
 rustc-hash.workspace = true
 hashbrown.workspace = true

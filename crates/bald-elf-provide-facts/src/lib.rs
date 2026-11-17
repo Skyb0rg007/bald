@@ -170,11 +170,7 @@ pub fn record(
         guard.symbol_refs(&mut names);
         queries.extend(names);
     }
-    let renames = bald_resolve_types::wrap_rename::build_wrap_rename_mode(
-        storage,
-        &args.elf.dynamic.wrap,
-        args.elf.linking.ld_lld,
-    );
+    let renames = bald_wrap_rename::build_wrap_rename_mode(storage, &args.elf.dynamic.wrap, args.elf.linking.ld_lld);
     let mut first: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     let mut definitions: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
     for (file, &at) in prepared.files.iter().zip(&prepared.file_indices).filter(|(_, at)| **at < boundary) {

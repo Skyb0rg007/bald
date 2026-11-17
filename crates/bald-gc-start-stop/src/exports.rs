@@ -39,7 +39,7 @@ fn export_root(
     let obj = &files[r.file.index()];
     if let Some((list, lld)) = list {
         let is_data = obj.symbols.get(r.sym.index())?.sym_type() == STT_OBJECT;
-        if !list.matches(g.name, lld && is_data) {
+        if !list.matches(g.name(), lld && is_data) {
             return None;
         }
     }
@@ -71,7 +71,7 @@ pub fn exported_section_roots(
             let obj = &files[r.file.index()];
             obj.symbols.get(r.sym.index())?;
             if version_script
-                .is_some_and(|script| script.classify_global(&resolution.globals, index, g.name, true).is_none())
+                .is_some_and(|script| script.classify_global(&resolution.globals, index, g.name(), true).is_none())
             {
                 return None;
             }

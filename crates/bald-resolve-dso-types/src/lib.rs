@@ -221,9 +221,9 @@ fn apply(
         for (index, global) in resolution.globals.iter().enumerate() {
             if let Definition::Section(origin) = global.def
                 && files[origin.file.index()].versioned_globals
-                && let Some(at) = global.name.windows(2).position(|pair| pair == b"@@")
+                && let Some(at) = global.name().windows(2).position(|pair| pair == b"@@")
             {
-                let mut name = global.name.to_vec();
+                let mut name = global.name().to_vec();
                 name.remove(at);
                 default_names.insert(name, GlobalId::from_usize_unchecked(index));
             }

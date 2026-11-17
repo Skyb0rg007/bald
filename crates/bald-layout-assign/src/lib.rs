@@ -118,7 +118,7 @@ pub fn assign_addresses<'link>(
     if !options.sections.lld && options.sections.arch.is_arm() {
         for symbol in &resolution.script_symbols {
             if symbol.thumb {
-                let name = resolution.globals[symbol.global.index()].name;
+                let name = resolution.globals[symbol.global.index()].name();
                 if let Some(value) = symbols.script_syms.get_mut(name) {
                     *value |= 1;
                 }
@@ -321,7 +321,7 @@ pub fn assign_addresses<'link>(
     let missing_header = headers.address.is_none()
         && header_index.is_some_and(|id| {
             let g = &resolution.globals[id.index()];
-            headers.auto(g.name) && matches!(g.def, Definition::LinkerDefined | Definition::WeakUndef)
+            headers.auto(g.name()) && matches!(g.def, Definition::LinkerDefined | Definition::WeakUndef)
         });
     let all_relocation_needed = missing_header
         || options.emit_relocs
@@ -411,7 +411,7 @@ pub fn assign_addresses<'link>(
         } else {
             true
         };
-        if versions && (from_versioned || lazy_versions && global.name.contains(&b'@')) {
+        if versions && (from_versioned || lazy_versions && global.name().contains(&b'@')) {
             record.name = symtab_record_unless(record.symbol, record.name, false, true, || {
                 matches!(global.def, Definition::Absolute { .. } | Definition::LinkerDefined)
                     || defsym_aliases.binary_search(&GlobalId::from_usize_unchecked(index)).is_ok()
@@ -540,22 +540,22 @@ pub fn assign_addresses<'link>(
     if options.no_cross_refs {
         let mut owners = resolution.cross_ref_sections.take().unwrap_or_default();
         for (index, global) in resolution.globals.iter().enumerate() {
-            if !matches!(global.def, Definition::LinkerDefined) || symbols.script_syms.contains_key(global.name) {
+            if !matches!(global.def, Definition::LinkerDefined) || symbols.script_syms.contains_key(global.name()) {
                 continue;
             }
-            let name = match global.name {
+            let name = match global.name() {
                 b"__init_array_start" | b"__init_array_end" => Some(b".init_array".as_slice()),
                 b"__fini_array_start" | b"__fini_array_end" => Some(b".fini_array".as_slice()),
                 b"__preinit_array_start" | b"__preinit_array_end" => Some(b".preinit_array".as_slice()),
                 b"_DYNAMIC" => Some(b".dynamic".as_slice()),
                 _ => global
-                    .name
+                    .name()
                     .strip_prefix(b"__start_")
-                    .or_else(|| global.name.strip_prefix(b"__stop_"))
+                    .or_else(|| global.name().strip_prefix(b"__stop_"))
                     .map(|suffix| resolution.start_stop_section(suffix)),
             };
             if options.sections.lld
-                && matches!(global.name, b"__ehdr_start" | b"__executable_start" | b"_TLS_MODULE_BASE_")
+                && matches!(global.name(), b"__ehdr_start" | b"__executable_start" | b"_TLS_MODULE_BASE_")
             {
                 owners.symbols.insert(
                     bald_input_types::GlobalId::from_usize_unchecked(index),
@@ -563,7 +563,7 @@ pub fn assign_addresses<'link>(
                 );
                 continue;
             }
-            let section = match global.name {
+            let section = match global.name() {
                 b"__GNU_EH_FRAME_HDR" => layout.synthetic.eh_hdr_sec,
                 b"_end" | b"end" => prep.crossref_bounds[0],
                 b"_edata" | b"edata" => prep.crossref_bounds[1],
@@ -656,7 +656,7 @@ pub fn assign_addresses<'link>(
         .start_stop_defined
         .iter()
         .filter_map(|&id| {
-            (!options.sections.lld && !resolution.is_defsym_alias(id)).then_some(resolution.globals[id.index()].name)
+            (!options.sections.lld && !resolution.is_defsym_alias(id)).then_some(resolution.globals[id.index()].name())
         })
         .collect();
     let preserve_bound =

@@ -153,7 +153,7 @@ pub fn check_shlib_undefined<'link>(
             .iter()
             .filter_map(|id| {
                 let global = &resolution.globals[id.index()];
-                matches!(global.def, resolve::Definition::WeakUndef).then_some(global.name)
+                matches!(global.def, resolve::Definition::WeakUndef).then_some(global.name())
             })
             .collect()
     } else {

@@ -36,13 +36,13 @@ fn weak_binding_and_independent_wrapper_demands_survive_interning() {
                     let original = intern_extra(&mut shards, &mut globals, keys, b"foo");
                     let wrapper = intern_extra(&mut shards, &mut globals, keys, b"__wrap_foo");
                     globals[original.index()].rank = rank;
-                    globals[original.index()].strong_ref = original_demand;
+                    globals[original.index()].set_strong_ref(original_demand);
                     globals[original.index()].def = if section {
                         Definition::Section(InputSymbolId::new(file, SymbolId::from_u32(1)))
                     } else {
                         Definition::Absolute { value: 1, size: 0, sym_type: 0, version_name: false }
                     };
-                    globals[wrapper.index()].strong_ref = direct;
+                    globals[wrapper.index()].set_strong_ref(direct);
                     super::intern(&storage, keys, &mut shards, &mut globals, &["foo".to_owned()], &[]);
                     assert_eq!(lookup_gidx(&shards, keys, b"__wrap_foo"), Some(wrapper));
                     let transferred = if rank == RANK_WEAK {
@@ -52,7 +52,7 @@ fn weak_binding_and_independent_wrapper_demands_survive_interning() {
                     } else {
                         original_demand
                     };
-                    assert_eq!(globals[wrapper.index()].strong_ref, direct.or(transferred));
+                    assert_eq!(globals[wrapper.index()].strong_ref(), direct.or(transferred));
                 }
             }
         }

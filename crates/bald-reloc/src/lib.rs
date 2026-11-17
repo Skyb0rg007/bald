@@ -103,10 +103,10 @@ pub fn build_global_flags(
             }
             Definition::WeakUndef
                 if loader_weak != 0
-                    && !(glob.lost_copy == bald_resolve_types::LostCopy::Strong && glob.strong_ref.is_none())
+                    && !(glob.lost_copy == bald_resolve_types::LostCopy::Strong && glob.strong_ref().is_none())
                     && !(local_weak_tls && !preempt && glob.tls & bald_resolve_types::TLS_REFERENCE != 0)
                     && glob.visibility() == 0
-                    && (loader_strong_undefs || glob.strong_ref.is_none()) =>
+                    && (loader_strong_undefs || glob.strong_ref().is_none()) =>
             {
                 f |= loader_weak
             }

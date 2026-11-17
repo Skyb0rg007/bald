@@ -22,7 +22,7 @@ pub fn bind(resolution: &mut Resolution<'_>, dsos: &[SharedObject<'_>], files: &
         if !matches!(global.def, Definition::Common { .. }) {
             continue;
         }
-        let Some(symbol) = provider.definition(global.name) else {
+        let Some(symbol) = provider.definition(global.name()) else {
             continue;
         };
         if global.visibility() != 0 || symbol.size == 0 || !provider.displaces_common(symbol) {

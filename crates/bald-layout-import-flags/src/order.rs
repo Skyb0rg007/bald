@@ -96,7 +96,7 @@ fn imported_ifunc(dsos: &[bald_dynamic::SharedObject], resolution: &Resolution<'
     // Import types normalize IFUNC to FUNC; the chosen provider keeps it.
     (source.dso().and_then(|dso| dsos.get(dso.index())))
         .filter(|dso| dso.has_ifunc_definitions)
-        .and_then(|dso| dso.definition(global.name))
+        .and_then(|dso| dso.definition(global.name()))
         .is_some_and(|symbol| symbol.sym_type == bald_elf_types::STT_GNU_IFUNC)
 }
 

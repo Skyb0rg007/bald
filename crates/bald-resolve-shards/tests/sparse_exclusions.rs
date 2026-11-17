@@ -114,7 +114,7 @@ fn excluded_only_definition_retains_strong_discarded_demand() {
             },
         );
         let global =
-            mid.shard_out.iter().flat_map(|shard| &shard.globals).find(|global| global.name == b"foo").unwrap();
+            mid.shard_out.iter().flat_map(|shard| &shard.globals).find(|global| global.name() == b"foo").unwrap();
         assert!(global.lost_copy == bald_resolve_types::LostCopy::Strong);
         assert!(global.strong_reference().is_some());
         assert!(matches!(global.def, Definition::WeakUndef));

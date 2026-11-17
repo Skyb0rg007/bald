@@ -139,7 +139,7 @@ fn extra_symbols<'a>(
                 | Definition::DiscardedCommon { .. } => return None,
             };
             let value = global.value.resolved_value();
-            Some(ExtraSymbol { output: address_output(layout, value)?, value, size, align, file, name: global.name })
+            Some(ExtraSymbol { output: address_output(layout, value)?, value, size, align, file, name: global.name() })
         })
         .collect()
 }

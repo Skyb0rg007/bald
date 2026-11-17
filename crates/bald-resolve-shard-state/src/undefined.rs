@@ -18,9 +18,9 @@ pub struct UndefinedTypes {
 impl UndefinedTypes {
     #[inline(always)]
     pub fn observe(&mut self, lld: bool, index: usize, global: &mut Global<'_>, declaration: Declaration) {
-        let had_strong = global.strong_ref.is_some();
+        let had_strong = global.strong_ref().is_some();
         if !declaration.weak && !had_strong {
-            global.strong_ref = Some(StrongReference::File(declaration.file));
+            global.set_strong_ref(Some(StrongReference::File(declaration.file)));
         }
         if !lld {
             // GNU keeps the first non-NOTYPE, independent of binding strength.

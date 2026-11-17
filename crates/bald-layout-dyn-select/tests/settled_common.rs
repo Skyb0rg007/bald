@@ -56,7 +56,7 @@ fn settled_ir_common_keeps_its_strong_provider_without_retaining_an_earlier_weak
         size: 1,
         weak: false,
     };
-    symbol.strong_ref = Some(StrongReference::Expression);
+    symbol.set_strong_ref(Some(StrongReference::Expression));
     resolution.positional_history.push(PositionalHistory::CommonDefinition { global: id, copy_alignment: 0 });
     let strong_image = shared_image();
     let mut weak_image = strong_image.clone();
@@ -154,7 +154,7 @@ fn original_ir_common_provider_survives_undefined_codegen_and_both_selection_ord
             size: 1,
             weak: false,
         };
-        resolution.globals[id.index()].strong_ref = Some(StrongReference::Expression);
+        resolution.globals[id.index()].set_strong_ref(Some(StrongReference::Expression));
         bald_resolve_dso_commons::bind(
             &mut resolution,
             &dsos,

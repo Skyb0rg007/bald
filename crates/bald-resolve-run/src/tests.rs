@@ -30,8 +30,8 @@ fn merged_snapshot(workers: usize) -> Vec<String> {
             .map(|(shard, globals)| {
                 let mut map = Shard::with_capacity_in(globals.len(), ArenaAlloc::new(&storage));
                 for (local, global) in globals.iter().enumerate() {
-                    let hash = name_confirm(keys, global.name);
-                    map.insert_unique(hash, ShardEntry::new(hash, global.name.len() as u32, local as u32), |entry| {
+                    let hash = name_confirm(keys, global.name());
+                    map.insert_unique(hash, ShardEntry::new(hash, global.name().len() as u32, local as u32), |entry| {
                         entry.table_hash()
                     });
                 }
@@ -67,7 +67,7 @@ fn merged_snapshot(workers: usize) -> Vec<String> {
         assert!(merged.file_globals[2].is_empty());
         for (index, name) in names.iter().enumerate() {
             let global = merged.file_globals[0][index];
-            assert_eq!(merged.globals[global.index()].name, name.as_bytes());
+            assert_eq!(merged.globals[global.index()].name(), name.as_bytes());
             assert_eq!(lookup_gidx(&merged.shards, keys, name.as_bytes()), Some(global));
             assert_eq!(merged.file_globals[1][names.len() - 1 - index], global);
         }
@@ -80,8 +80,9 @@ fn merged_snapshot(workers: usize) -> Vec<String> {
             indices.sort_unstable();
             snapshot.push(format!("shard {shard}: {indices:?}"));
         }
-        snapshot
-            .extend(merged.globals.iter().map(|global| format!("{:?} {} {:?}", global.name, global.rank, global.def)));
+        snapshot.extend(
+            merged.globals.iter().map(|global| format!("{:?} {} {:?}", global.name(), global.rank, global.def)),
+        );
         snapshot.push(format!("{:?}", merged.undefined));
         snapshot.push(format!("{:?}", merged.tls_candidates));
         snapshot.push(format!("{:?}", merged.positional_history));
@@ -101,7 +102,7 @@ fn shared_real_alias_mentions_cannot_inherit_literal_option_force() {
     let mut shards: Vec<_> = (0..NSHARDS).map(|_| Shard::new_in(ArenaAlloc::new(&storage))).collect();
     let mut globals = Vec::new();
     let foo = bald_resolve_types::intern_extra(&mut shards, &mut globals, keys, b"foo");
-    globals[foo.index()].strong_ref = Some(bald_resolve_types::StrongReference::Forced);
+    globals[foo.index()].set_strong_ref(Some(bald_resolve_types::StrongReference::Forced));
     bald_resolve_wrap_metadata::transfer(
         &[],
         [(b"__real_foo".as_slice(), false)].into_iter(),
@@ -111,5 +112,5 @@ fn shared_real_alias_mentions_cannot_inherit_literal_option_force() {
         keys,
         &mut globals,
     );
-    assert!(globals[foo.index()].strong_ref.is_none());
+    assert!(globals[foo.index()].strong_ref().is_none());
 }

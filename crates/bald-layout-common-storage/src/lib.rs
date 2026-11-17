@@ -236,7 +236,7 @@ fn materialize_owned<'link>(
                 & !(align - 1);
             let name_offset =
                 u32::try_from(strtab.len()).map_err(|e| int_context(e, "COMMON symbol names exceed ELF limits"))?;
-            strtab.extend_from_slice(global.name);
+            strtab.extend_from_slice(global.name());
             strtab.push(0);
             let symbol_index = u32::try_from(symbols.len()).map_err(|e| int_context(e, "too many COMMON symbols"))?;
             symbols.push(Sym {
@@ -476,7 +476,7 @@ pub fn allocate_ordered(
     }
     let mut chunks = Vec::new();
     for (ci, &(global, size, align)) in commons.iter().enumerate() {
-        let rank = ranks.get(resolution.globals[global.index()].name).copied().unwrap_or(usize::MAX);
+        let rank = ranks.get(resolution.globals[global.index()].name()).copied().unwrap_or(usize::MAX);
         chunks.push((rank, 0, ci as u64, None, Some(global), size, align));
     }
     for (fi, table) in placements.iter().enumerate() {

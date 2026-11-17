@@ -10,7 +10,7 @@ fn weak_untyped_history_is_independent_at_word_and_growth_boundaries() {
             history.observe(true, index, &mut global, Declaration { file: FileId::from_u32(file), symbol_type, weak });
             assert_eq!(global.undef_type, STT_NOTYPE);
         }
-        assert_eq!(global.strong_ref, Some(StrongReference::File(FileId::from_u32(2))));
+        assert_eq!(global.strong_ref(), Some(StrongReference::File(FileId::from_u32(2))));
         let mut adjacent = Global::undefined(b"other");
         history.observe(
             true,

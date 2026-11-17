@@ -69,7 +69,7 @@ pub(super) fn build_copy_aliases<'link>(
             continue;
         };
         let source = &dsos[dso.index()];
-        let Some(original) = source.definition(global.name) else {
+        let Some(original) = source.definition(global.name()) else {
             continue;
         };
         if !policy.lld && (original.is_absolute() || original.is_common()) {
@@ -82,13 +82,13 @@ pub(super) fn build_copy_aliases<'link>(
                     .retained_dsos
                     .iter()
                     .rev()
-                    .filter_map(|d| dsos[d.index()].defs.get(global.name))
+                    .filter_map(|d| dsos[d.index()].defs.get(global.name()))
                     .find(|s| s.version.is_some())
                     .is_none_or(|s| s.protected))
         {
             anyhow::bail!(
                 "copy relocation against non-copyable protected symbol `{}' in {}",
-                String::from_utf8_lossy(global.name),
+                String::from_utf8_lossy(global.name()),
                 source.name
             );
         }
@@ -96,10 +96,10 @@ pub(super) fn build_copy_aliases<'link>(
         let address = by_dso.entry(dso).or_default().entry(original.value).or_default();
         address.strong |= !original.weak;
         address.weak |= original.weak;
-        address.copied_names.push((split_symver(global.name).0, original.version, original));
+        address.copied_names.push((split_symver(global.name()).0, original.version, original));
         if !address.led && !policy.displaced.contains(&copy.global) {
             address.led = true;
-            sources.push((copy_index, dso, global.name, original.value));
+            sources.push((copy_index, dso, global.name(), original.value));
         }
     }
     let mut offset = 0;

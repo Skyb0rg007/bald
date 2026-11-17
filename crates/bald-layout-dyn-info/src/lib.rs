@@ -155,7 +155,7 @@ pub fn build_dyn_info(request: DynInfoRequest<'_>) -> Result<DynamicMetadata> {
                         | bald_resolve_types::Definition::Absolute { .. }
                         | bald_resolve_types::Definition::LinkerDefined
                 )
-                .then_some(global.name)
+                .then_some(global.name())
             }),
         );
     }

@@ -34,7 +34,7 @@ pub fn capture(
             if kind != ImportKind::Direct {
                 return None;
             }
-            let name = resolution.globals[global.index()].name;
+            let name = resolution.globals[global.index()].name();
             let base = &name[..name.iter().position(|&byte| byte == b'@').unwrap_or(name.len())];
             dsos.iter()
                 .filter_map(|dso| dso.definition(name).or_else(|| dso.definition(base)))

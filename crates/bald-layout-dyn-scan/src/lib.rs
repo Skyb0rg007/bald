@@ -136,7 +136,7 @@ pub fn scan_prepare(
         script.map(|sc| sc.symbols().iter().map(|(name, ..)| *name).collect()).unwrap_or_default();
     for (&id, original) in resolution.rejected_symbols.iter() {
         if original.original.is_none() {
-            script_defined.remove(resolution.globals[id.index()].name);
+            script_defined.remove(resolution.globals[id.index()].name());
         }
     }
     let (gnu_executable_tls, gnu_weak_executable_tls) =
@@ -187,14 +187,14 @@ pub fn scan_prepare(
                 && matches!(global.def, Definition::Section(origin) if {
                     let obj = &files[origin.file.index()];
                     archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs, true)
-                        || has_excluded_lto && excluded_lto_symbols.contains(global.name)
+                        || has_excluded_lto && excluded_lto_symbols.contains(global.name())
                 });
             if !excluded
                 && !global.version_alias
                 && !unversioned_input
                 && (shared || lld_exports)
                 && !matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
-                && let Some((version, default)) = parsed.unwrap_or_else(|| split_symver(global.name).1)
+                && let Some((version, default)) = parsed.unwrap_or_else(|| split_symver(global.name()).1)
             {
                 nonexported_versions
                     .lock()
@@ -209,7 +209,7 @@ pub fn scan_prepare(
             if list_only_exports
                 && !dynamic_list.is_some_and(|list| {
                     list.matches(
-                        g.name,
+                        g.name(),
                         matches!(g.def, Definition::Common { .. } | Definition::DiscardedCommon { .. }) || {
                             g.def
                                 .section()
@@ -228,9 +228,9 @@ pub fn scan_prepare(
                         return false;
                     }
                     if (archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs, lld_exports)
-                        || (has_excluded_lto && excluded_lto_symbols.contains(g.name)))
+                        || (has_excluded_lto && excluded_lto_symbols.contains(g.name())))
                         && !(lld_exports
-                            && resolution.lookup_idx(g.name).is_some_and(|id| resolution.is_defsym_alias(id)))
+                            && resolution.lookup_idx(g.name()).is_some_and(|id| resolution.is_defsym_alias(id)))
                     {
                         return false;
                     }
@@ -238,13 +238,13 @@ pub fn scan_prepare(
                 }
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => visible,
                 Definition::LinkerDefined
-                    if bald_resolve_types::start_stop_suffix(g.name).is_some()
-                        || ((bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
-                            || !lld_exports && bald_elf_reserved_symbols::gnu_export_bound(g.name))
-                            || !lld_exports && !shared && g.name == b"__executable_start")
-                        || g.name == b"__global_pointer$"
-                        || script_defined.contains(g.name)
-                        || (resolution.linker_aliases.iter()).any(|&(alias, _)| alias == g.name) =>
+                    if bald_resolve_types::start_stop_suffix(g.name()).is_some()
+                        || ((bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name())
+                            || !lld_exports && bald_elf_reserved_symbols::gnu_export_bound(g.name()))
+                            || !lld_exports && !shared && g.name() == b"__executable_start")
+                        || g.name() == b"__global_pointer$"
+                        || script_defined.contains(g.name())
+                        || (resolution.linker_aliases.iter()).any(|&(alias, _)| alias == g.name()) =>
                 {
                     visible
                         || !lld_exports
@@ -267,7 +267,7 @@ pub fn scan_prepare(
                     remember_nonexported(gidx, g, None);
                     return None;
                 }
-                if g.name.contains(&b'@') {
+                if g.name().contains(&b'@') {
                     has_symver.store(true, Ordering::Relaxed);
                 }
                 Some(GlobalId::from_usize_unchecked(gidx))
@@ -282,19 +282,19 @@ pub fn scan_prepare(
                     let defaults: FxHashSet<_> = exports
                         .iter()
                         .filter_map(|&id| {
-                            let (base, version) = split_symver(resolution.globals[id.index()].name);
+                            let (base, version) = split_symver(resolution.globals[id.index()].name());
                             version.is_some_and(|(_, default)| default).then_some(base)
                         })
                         .collect();
                     exports.retain(|&id| {
-                        let (base, version) = split_symver(resolution.globals[id.index()].name);
+                        let (base, version) = split_symver(resolution.globals[id.index()].name());
                         !version.is_some_and(|(_, default)| !default && defaults.contains(base))
                     });
                 }
                 let versions: Vec<_> = exports
                     .par_iter()
                     .filter_map(|&gidx| {
-                        split_symver(resolution.globals[gidx.index()].name)
+                        split_symver(resolution.globals[gidx.index()].name())
                             .1
                             .map(|(version, default)| (gidx, version.to_vec(), default))
                     })
@@ -312,23 +312,23 @@ pub fn scan_prepare(
                 }
                 // A definition from a string table without '@' has an unversioned name.
                 let unversioned = matches!(g.def, Definition::Section(o) if !files[o.file.index()].versioned_globals);
-                let symver = if unversioned { None } else { split_symver(g.name).1 };
+                let symver = if unversioned { None } else { split_symver(g.name()).1 };
                 let version = if lld_exports
                     && matches!(g.def, Definition::LinkerDefined)
-                    && bald_resolve_types::start_stop_suffix(g.name).is_some()
+                    && bald_resolve_types::start_stop_suffix(g.name()).is_some()
                 {
                     Some(bald_version_script::ExportVersion::Base)
                 } else if matches!(g.def, Definition::Absolute { version_name: true, .. }) {
                     vs.nodes
                         .iter()
-                        .position(|node| node.name().is_some_and(|name| name == g.name))
+                        .position(|node| node.name().is_some_and(|name| name == g.name()))
                         .map(bald_version_script::ExportVersion::Node)
                 } else if !lld_exports && symver.is_some() && shared && export_dynamic {
                     Some(bald_version_script::ExportVersion::Base)
                 } else if !lld_exports && symver.is_some() && !shared {
-                    vs.classify_full(g.name)
+                    vs.classify_full(g.name())
                 } else {
-                    vs.classify_global(&resolution.globals, gidx, g.name, false)
+                    vs.classify_global(&resolution.globals, gidx, g.name(), false)
                 };
                 let Some(version) = version else {
                     remember_nonexported(gidx, g, Some(symver));
@@ -377,7 +377,7 @@ pub fn scan_prepare(
                 bald_error::ErrorKind::MalformedInput,
                 format!(
                     "{file}: version node not found for symbol {} (no version script node defines its version)",
-                    String::from_utf8_lossy(g.name)
+                    String::from_utf8_lossy(g.name())
                 ),
             )
             .into_anyhow());
@@ -433,20 +433,20 @@ pub fn scan_prepare(
                             obj.origin.archive_name_len(),
                             exclude_libs,
                             lld_exports,
-                        ) && !(has_excluded_lto && excluded_lto_symbols.contains(g.name)))
+                        ) && !(has_excluded_lto && excluded_lto_symbols.contains(g.name())))
                         && visible
                 }
                 Definition::Common { .. } | Definition::DiscardedCommon { .. } => visible,
                 Definition::LinkerDefined => {
                     !lld_exports && resolution.start_stop_defined.contains(&gidx) && !resolution.is_defsym_alias(gidx)
                         || visible
-                            && (g.name == b"__global_pointer$"
-                                || script_defined.contains(g.name)
+                            && (g.name() == b"__global_pointer$"
+                                || script_defined.contains(g.name())
                                 || resolution.is_defsym_alias(gidx)
                                 || resolution.start_stop_defined.contains(&gidx)
-                                || ((bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name)
-                                    || !lld_exports && bald_elf_reserved_symbols::gnu_export_bound(g.name))
-                                    || !lld_exports && !shared && g.name == b"__executable_start"))
+                                || ((bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&g.name())
+                                    || !lld_exports && bald_elf_reserved_symbols::gnu_export_bound(g.name()))
+                                    || !lld_exports && !shared && g.name() == b"__executable_start"))
                 }
                 Definition::Absolute { .. } => visible,
                 Definition::WeakUndef => {
@@ -458,19 +458,19 @@ pub fn scan_prepare(
                 return;
             }
             if let Some(script) = version_script.filter(|_| {
-                !(!lld_exports && export_dynamic && split_symver(g.name).1.is_some())
+                !(!lld_exports && export_dynamic && split_symver(g.name()).1.is_some())
                     && !(lld_exports
                         && matches!(g.def, Definition::LinkerDefined)
-                        && bald_resolve_types::start_stop_suffix(g.name).is_some())
+                        && bald_resolve_types::start_stop_suffix(g.name()).is_some())
             }) {
-                let Some(version) = script.classify_global(&resolution.globals, gidx.index(), g.name, false) else {
+                let Some(version) = script.classify_global(&resolution.globals, gidx.index(), g.name(), false) else {
                     return;
                 };
                 if let bald_version_script::ExportVersion::Node(node) = version {
                     export_node.insert(resolution.globals.len(), gidx.index(), node);
                 }
             }
-            if let Some((version, default)) = split_symver(g.name).1 {
+            if let Some((version, default)) = split_symver(g.name()).1 {
                 explicit_ver.insert(gidx, (version.to_vec(), default));
             }
             exports.push(gidx);

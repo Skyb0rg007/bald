@@ -145,7 +145,7 @@ fn write_dynamic_impl<'link, const INPUT_ONLY: bool>(
                 .dynsym_map
                 .get(global)
                 .with_internal_context(|| {
-                    let name = String::from_utf8_lossy(resolution.globals[global.index()].name);
+                    let name = String::from_utf8_lossy(resolution.globals[global.index()].name());
                     format!("internal error: a dynamic relocation names `{name}`, not in .dynsym")
                 })?
                 .get()
@@ -211,7 +211,7 @@ fn write_imports_and_ifuncs(
                 || layout.got.get(&GotEntry::AuthAddr(GotTarget::global(global_index))).is_some() => {}
             None => bail!(
                 "internal error: no GOT slot for import {}",
-                String::from_utf8_lossy(resolution.globals[global_index.index()].name)
+                String::from_utf8_lossy(resolution.globals[global_index.index()].name())
             ),
         }
     }

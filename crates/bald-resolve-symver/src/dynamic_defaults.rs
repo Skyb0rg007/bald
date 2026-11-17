@@ -49,28 +49,29 @@ impl Pending {
             }
             let dso = &dsos[dso.index()];
             let (Some(plain), Some(versioned)) =
-                (dso.definition(globals[target.index()].name), dso.definition(globals[source.index()].name))
+                (dso.definition(globals[target.index()].name()), dso.definition(globals[source.index()].name()))
             else {
                 continue;
             };
             if plain.version.is_none() || !std::ptr::eq(*plain, *versioned) {
                 continue;
             }
-            if let Some(reference) = globals[source.index()].strong_ref {
-                let first = globals[target.index()].strong_ref;
-                globals[target.index()].strong_ref = match (first, reference) {
+            if let Some(reference) = globals[source.index()].strong_ref() {
+                let first = globals[target.index()].strong_ref();
+                let merged = match (first, reference) {
                     (Some(StrongReference::File(a)), StrongReference::File(b)) => Some(StrongReference::File(a.min(b))),
                     (_, StrongReference::File(_)) | (None, _) => Some(reference),
                     (present, _) => present,
                 };
+                globals[target.index()].set_strong_ref(merged);
                 if let Definition::Dynamic { weak, .. } = &mut globals[target.index()].def {
                     *weak = false;
                 }
             }
-            globals[source.index()].strong_ref = None;
+            globals[source.index()].set_strong_ref(None);
             aliases.insert(source, target, globals, files);
             globals[source.index()].version_alias = true;
-            intern_alias(shards, name_hash_keys, globals[source.index()].name, target);
+            intern_alias(shards, name_hash_keys, globals[source.index()].name(), target);
         }
         if aliases.targets.is_empty() {
             return;

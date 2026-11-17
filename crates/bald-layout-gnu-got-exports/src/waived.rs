@@ -28,9 +28,11 @@ pub fn mark(
     {
         let global = &resolution.globals[id.index()];
         if matches!(global.def, Definition::WeakUndef)
-            && global.strong_ref.is_some()
+            && global.strong_ref().is_some()
             && global.visibility() == 0
-            && (export || list.is_some_and(|list| list.matches(global.name, false)) || referenced.contains(global.name))
+            && (export
+                || list.is_some_and(|list| list.matches(global.name(), false))
+                || referenced.contains(global.name()))
         {
             flags[id.index()] = GF_DYNAMIC | GF_INTERPOSABLE;
         }

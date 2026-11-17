@@ -1,0 +1,15 @@
+[package]
+name = "bald-wrap-rename"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-resolve-types = { path = "../bald-resolve-types" }
+bald-input-storage = { path = "../bald-input-storage" }
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

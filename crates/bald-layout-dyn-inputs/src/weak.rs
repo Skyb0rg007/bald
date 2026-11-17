@@ -123,7 +123,7 @@ pub fn settle_dropped<'link>(
             let global = &mut resolution.globals[id.index()];
             let weak = matches!(global.def, Definition::Dynamic { weak: true, .. });
             if (!weak || options.lld || options.unresolved.shared || dynamic_weak == Some(true))
-                && global.name.contains(&b'@')
+                && global.name().contains(&b'@')
             {
                 continue; // A missing version still requires an undefined-version diagnostic.
             }

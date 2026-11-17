@@ -5,7 +5,7 @@ pub fn files<'a>(files: &[FileRef<'a>], resolution: &Resolution<'a>) -> rustc_ha
     for (index, o) in files.iter().enumerate() {
         for (si, s) in o.symbols[o.first_global..].iter().enumerate() {
             if s.is_undef() && s.binding() != bald_elf_types::STB_WEAK {
-                let name = resolution.globals[resolution.file_globals[index][si].index()].name;
+                let name = resolution.globals[resolution.file_globals[index][si].index()].name();
                 if resolution.lookup(name).is_some_and(|g| g.strong_reference() == Some(StrongReference::Forced)) {
                     map.entry(name).or_insert(index);
                 }
@@ -30,10 +30,10 @@ pub fn script_demands<'a, 'link>(
         let global = &resolution.globals[id.index()];
         let file = match global.strong_reference() {
             Some(StrongReference::File(file)) => file.index(),
-            Some(StrongReference::Forced) => *forced.as_ref()?.get(global.name)?,
+            Some(StrongReference::Forced) => *forced.as_ref()?.get(global.name())?,
             _ => return None,
         };
-        Some((positions.get(file).copied().unwrap_or(0), global.name))
+        Some((positions.get(file).copied().unwrap_or(0), global.name()))
     })
 }
 
@@ -61,7 +61,7 @@ pub fn script_definitions<'a, 'link>(
         let bald_resolve_types::Definition::Section(definition) = definition else {
             return None;
         };
-        Some((positions.get(definition.file.index()).copied().unwrap_or(0), resolution.globals[id.index()].name))
+        Some((positions.get(definition.file.index()).copied().unwrap_or(0), resolution.globals[id.index()].name()))
     })
 }
 
@@ -105,7 +105,7 @@ fn script_commons<'link>(
                 if common.contains(&id) && objects[file].symbols[objects[file].first_global + local].is_common() {
                     events.push((
                         positions.get(file).copied().unwrap_or(0),
-                        bald_layout_dyn_demand::RegularEvent::CommonDefinition(resolution.globals[id.index()].name),
+                        bald_layout_dyn_demand::RegularEvent::CommonDefinition(resolution.globals[id.index()].name()),
                     ));
                 }
             }

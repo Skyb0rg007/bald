@@ -387,7 +387,7 @@ pub fn sort_commons(
         wanted.iter().enumerate().rev().map(|(index, name)| (name.as_slice(), index)).collect();
     commons.sort_by_key(|&(id, _, _)| {
         (
-            rank.get(resolution.globals[id.index()].name).copied().unwrap_or(usize::MAX),
+            rank.get(resolution.globals[id.index()].name()).copied().unwrap_or(usize::MAX),
             order.get(&id).copied().unwrap_or(usize::MAX),
         )
     });

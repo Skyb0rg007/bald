@@ -118,13 +118,13 @@ pub fn classify(
             // defined it.
             let unbound_weak = matches!(global.def, Definition::Dynamic { weak: true, .. })
                 && effective.get(&global_index).is_some_and(|metadata| metadata.source.dso().is_none());
-            if (unbound_weak || matches!(global.def, Definition::WeakUndef)) && global.name.contains(&b'@') {
-                bail!("undefined symbol: {} (no needed library provides it)", String::from_utf8_lossy(global.name));
+            if (unbound_weak || matches!(global.def, Definition::WeakUndef)) && global.name().contains(&b'@') {
+                bail!("undefined symbol: {} (no needed library provides it)", String::from_utf8_lossy(global.name()));
             }
             if !policy.lld
                 && !policy.shared
                 && matches!(global.def, Definition::WeakUndef)
-                && global.strong_ref.is_some()
+                && global.strong_ref().is_some()
             {
                 return Ok(Outcome::Import {
                     got: flags.got(),
@@ -132,7 +132,7 @@ pub fn classify(
                 });
             }
             if matches!(global.def, Definition::WeakUndef)
-                && (global.strong_ref.is_none() || policy.lld || !matches!(policy.arch, Arch::X86 | Arch::X86_64))
+                && (global.strong_ref().is_none() || policy.lld || !matches!(policy.arch, Arch::X86 | Arch::X86_64))
                 || (unbound_weak && !policy.shared)
             {
                 // An executable calling a weak name the loader may still
@@ -201,7 +201,7 @@ pub fn classify(
                 refuse_protected_text_word(dsos, resolution, effective, global_index, policy, &weak_aliases)?;
             }
             let slot = if policy.shared {
-                classify_shared(global.name, symbol_type, is_import, flags)?
+                classify_shared(global.name(), symbol_type, is_import, flags)?
             } else if policy.pie && policy.arch.is_sh4() && !flags.direct() {
                 // An SH-4 PIE's PLT reaches its slots through r12, which only
                 // PIC callers set up, so no address may lead into it: an
@@ -216,7 +216,7 @@ pub fn classify(
                 }
             } else if flags.direct() || flags.plt_call() || flags.abs_ref() {
                 let slot = classify_executable(
-                    ImportCandidate { name: global.name, symbol_type, size, flags, is_import },
+                    ImportCandidate { name: global.name(), symbol_type, size, flags, is_import },
                     policy,
                 )?;
                 match slot {
@@ -226,7 +226,7 @@ pub fn classify(
                     Slot::Plt { .. } if policy.pie && policy.arch == Arch::X86 && flags.direct() => {
                         bail!(
                             "symbol '{}' cannot be preempted; recompile with -fPIE",
-                            String::from_utf8_lossy(global.name)
+                            String::from_utf8_lossy(global.name())
                         )
                     }
                     Slot::Copy
@@ -239,7 +239,10 @@ pub fn classify(
                         recover_direct(
                             policy,
                             flags,
-                            format!("cannot preempt protected data symbol `{}`", String::from_utf8_lossy(global.name)),
+                            format!(
+                                "cannot preempt protected data symbol `{}`",
+                                String::from_utf8_lossy(global.name())
+                            ),
                         )?
                     }
                     Slot::Plt { canonical: true } => canonical_unless_protected(
@@ -295,7 +298,7 @@ pub fn classify(
         {
             diagnostics.warn(format_args!(
                 "type and size of dynamic symbol `{}' are not defined",
-                String::from_utf8_lossy(resolution.globals[global_index.index()].name)
+                String::from_utf8_lossy(resolution.globals[global_index.index()].name())
             ));
         }
         let (got, slot) = match outcome {
@@ -373,7 +376,7 @@ fn dso_def<'d, 'link>(
     effective: &FxHashMap<GlobalId, EffectiveDynamic>,
     global_index: GlobalId,
 ) -> Option<(&'d bald_dynamic::SharedObject<'link>, &'link bald_dso_definitions::DsoSym<'link>)> {
-    let name = resolution.globals[global_index.index()].name;
+    let name = resolution.globals[global_index.index()].name();
     let source = dynamic_metadata(global_index, resolution, effective)?.source;
     let dso = &dsos[source.dso()?.index()];
     Some((dso, *dso.definition(name)?))
@@ -404,9 +407,9 @@ fn protected_symbol<'d, 'link>(
     let global = &resolution.globals[global_index.index()];
     let provider = dynamic_metadata(global_index, resolution, effective)?.source.dso()?;
     let dso = &dsos[provider.index()];
-    let symbol = *dso.definition(global.name)?;
+    let symbol = *dso.definition(global.name())?;
     let (name, symbol) = if symbol.protected {
-        (global.name, symbol)
+        (global.name(), symbol)
     } else if !policy.lld && !policy.shared && symbol.weak && symbol.sym_type == STT_OBJECT {
         weak_aliases.find(dsos, provider.index(), symbol)?
     } else {
@@ -448,7 +451,7 @@ fn canonical_unless_protected<'link>(
     policy: ImportPolicy<'_>,
     weak_aliases: &bald_dso_aliases::StrongAliases<'link>,
 ) -> Result<Slot> {
-    let name = resolution.globals[global_index.index()].name;
+    let name = resolution.globals[global_index.index()].name();
     let Some(dso) = protected_dso(dsos, resolution, effective, global_index, policy, weak_aliases) else {
         return Ok(Slot::Plt { canonical: true });
     };

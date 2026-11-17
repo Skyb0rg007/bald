@@ -382,7 +382,7 @@ pub fn record_attributes(
         } else if gnu_nopie
             && let Definition::Dynamic { source, sym_type: bald_elf_types::STT_OBJECT, .. } = global.def
             && source.dso().is_some_and(|provider| {
-                dsos.get(provider.index()).and_then(|dso| dso.definition(global.name)).is_some_and(|symbol| {
+                dsos.get(provider.index()).and_then(|dso| dso.definition(global.name())).is_some_and(|symbol| {
                     symbol.protected
                         || symbol.weak
                             && aliases.find(dsos, provider.index(), symbol).is_some_and(|(_, strong)| strong.protected)

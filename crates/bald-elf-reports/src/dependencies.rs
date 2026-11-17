@@ -118,7 +118,7 @@ pub fn print_dependencies(inputs: DependencyInputs<'_, '_>) -> Result<()> {
                     section_name(file_index, section),
                     describe(&provider),
                     kind(symbol_entry.binding()),
-                    symbol(resolution.globals[global.index()].name),
+                    symbol(resolution.globals[global.index()].name()),
                 )?;
             }
         }

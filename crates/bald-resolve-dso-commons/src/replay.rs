@@ -52,14 +52,14 @@ pub fn bind(
     let mut by_global = FxHashMap::default();
     for (index, global) in resolution.globals.iter().enumerate() {
         if !matches!(global.def, Definition::Common { .. })
-            && !(global.rank <= RANK_COMMON && original.contains_key(global.name))
+            && !(global.rank <= RANK_COMMON && original.contains_key(global.name()))
         {
             continue;
         }
         let events: Vec<_> = dsos
             .iter()
             .enumerate()
-            .filter(|(_, dso)| dso.defs.contains_key(global.name))
+            .filter(|(_, dso)| dso.defs.contains_key(global.name()))
             .map(|(provider, _)| {
                 (position(dso_positions.get(provider).copied().unwrap_or(0), arrivals), 0, Event::Provider(provider))
             })
@@ -160,7 +160,7 @@ pub fn bind(
             .collect();
     for mut candidate in candidates {
         candidate.events.sort_by_key(|&(at, within, _)| (at, within));
-        let name = resolution.globals[candidate.global.index()].name;
+        let name = resolution.globals[candidate.global.index()].name();
         let preferred = original.get(name).copied();
         let (mut preferred_weak, mut preferred_dso) = (None, None);
         let mut state = Binding::Empty;

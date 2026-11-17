@@ -242,7 +242,7 @@ fn exported_sections(
         let global = &resolution.globals[id.index()];
         if !matches!(global.visibility(), 0 | 3)
             || options.version_script.is_some_and(|script| {
-                script.classify_global(&resolution.globals, id.index(), global.name, false).is_none()
+                script.classify_global(&resolution.globals, id.index(), global.name(), false).is_none()
             })
         {
             return None;
@@ -265,7 +265,7 @@ fn exported_sections(
     if let Some(list) = options.dynamic_list {
         exported.extend(resolution.globals.iter().enumerate().filter_map(|(id, global)| {
             let (section, sym_type) = section_of(bald_input_types::GlobalId::from_usize_unchecked(id))?;
-            list.matches(global.name, sym_type == bald_elf_types::STT_OBJECT).then_some(section)
+            list.matches(global.name(), sym_type == bald_elf_types::STT_OBJECT).then_some(section)
         }));
     }
     exported

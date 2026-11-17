@@ -43,7 +43,7 @@ pub fn needed(dsos: &[SharedObject], dependencies: &[SharedObject], state: &Reso
                 && state
                     .start_stop_defined
                     .iter()
-                    .any(|id| dso.definition(state.globals[id.index()].name).is_some_and(|sym| sym.version.is_some()))
+                    .any(|id| dso.definition(state.globals[id.index()].name()).is_some_and(|sym| sym.version.is_some()))
         })
 }
 
@@ -82,8 +82,8 @@ pub fn reset(state: &mut Resolution<'_>) {
     while state.globals.len() > previous.base_globals {
         let id = state.globals.len() as u32 - 1;
         let global = state.globals.pop().expect("appended node global");
-        let confirm = name_confirm(state.name_hash_keys, global.name);
-        let shard = &mut state.shards[shard_of_hash(name_hash(global.name))];
+        let confirm = name_confirm(state.name_hash_keys, global.name());
+        let shard = &mut state.shards[shard_of_hash(name_hash(global.name()))];
         if let Ok(entry) = shard.find_entry(confirm, |entry| entry.global_index() == id) {
             entry.remove();
         }

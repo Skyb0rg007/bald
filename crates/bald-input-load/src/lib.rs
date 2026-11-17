@@ -241,8 +241,8 @@ impl<'a> InputContext<'a> {
         self
     }
     pub fn with_wrap(mut self, wrap: &[String]) -> Self {
-        self.wrap = (!self.lld && !wrap.is_empty())
-            .then(|| Box::new(bald_resolve_types::wrap_rename::build_wrap_rename(self.storage, wrap)));
+        self.wrap =
+            (!self.lld && !wrap.is_empty()).then(|| Box::new(bald_wrap_rename::build_wrap_rename(self.storage, wrap)));
         self
     }
     pub fn wraps_shared_references(&self) -> bool {

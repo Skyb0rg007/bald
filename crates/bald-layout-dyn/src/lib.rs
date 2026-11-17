@@ -41,7 +41,7 @@ impl DynShape {
         if let bald_resolve_types::ProvideActivation::Overrides(names) = &mut resolution.active_script_provides {
             for decision in &self.provide_overrides {
                 let global = &mut resolution.globals[decision.global.index()];
-                names.insert(global.name, decision.active);
+                names.insert(global.name(), decision.active);
                 if decision.conditional {
                     use bald_resolve_types::{Definition, RANK_STRONG, RANK_UNDEF};
                     if decision.active && matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef) {

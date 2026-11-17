@@ -45,7 +45,7 @@ pub(super) fn symbols<'link>(
                 base + i as u64 * plt.entry_size,
                 plt.entry_size,
                 b"00008000.got2.plt_pic32.",
-                resolution.globals[id.index()].name,
+                resolution.globals[id.index()].name(),
             );
         }
     }
@@ -54,7 +54,7 @@ pub(super) fn symbols<'link>(
         let count = layout.synthetic.iplt.keys.len() as u64;
         for (i, key) in layout.synthetic.iplt.keys.iter().enumerate() {
             let name = match *key {
-                GotTarget::Global(id) => resolution.globals[id.index()].name,
+                GotTarget::Global(id) => resolution.globals[id.index()].name(),
                 GotTarget::Local(file, sym) => files[file.index()].sym_name(&files[file.index()].symbols[sym.index()]),
             };
             let prefix = if layout.target.lld { b"__plt_".as_slice() } else { b"00000000.plt_call." };
@@ -143,7 +143,7 @@ fn local_entry_names<'link>(
                 && let Some(value) = global.value()
                 && let Some(name) = targets.get_mut(&value.wrapping_add(offset))
             {
-                name.get_or_insert(global.name);
+                name.get_or_insert(global.name());
             }
         }
     }

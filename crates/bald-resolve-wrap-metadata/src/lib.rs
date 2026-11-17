@@ -22,7 +22,8 @@ pub fn apply<'link>(
             let symbol = &file.symbols[file.first_global + offset];
             let id = intern_extra(shards, globals, keys, file.sym_name(symbol));
             if symbol.binding() != 2 && globals[id.index()].rank == RANK_UNDEF {
-                globals[id.index()].strong_ref = Some(StrongReference::File(FileId::from_usize_unchecked(file_index)));
+                globals[id.index()]
+                    .set_strong_ref(Some(StrongReference::File(FileId::from_usize_unchecked(file_index))));
             }
             *original_bindings.entry(file.sym_name(symbol)).or_insert(false) |= symbol.binding() != 2;
         }
@@ -37,7 +38,7 @@ pub fn apply<'link>(
             if original_name.starts_with(b"__real_") && symbol.binding() != 2 {
                 let global = &mut globals[target.index()];
                 if global.rank == RANK_UNDEF {
-                    global.strong_ref = Some(StrongReference::File(FileId::from_usize_unchecked(file_index)));
+                    global.set_strong_ref(Some(StrongReference::File(FileId::from_usize_unchecked(file_index))));
                 }
             }
             let Some(original) = lookup_gidx(shards, keys, original_name) else {
@@ -48,13 +49,13 @@ pub fn apply<'link>(
                 globals[original.index()].visibility =
                     merge_visibility(globals[original.index()].visibility, visibility);
             }
-            if globals[target.index()].name.strip_prefix(b"__wrap_") != Some(original_name) {
+            if globals[target.index()].name().strip_prefix(b"__wrap_") != Some(original_name) {
                 continue;
             }
             let original = &globals[original.index()];
             let strong = if original.rank == RANK_UNDEF {
                 original_bindings.get(original_name).copied().unwrap_or(false)
-                    || matches!(original.strong_ref, Some(StrongReference::Forced))
+                    || matches!(original.strong_ref(), Some(StrongReference::Forced))
             } else {
                 original.rank > RANK_WEAK
             };
@@ -69,11 +70,11 @@ pub fn apply<'link>(
         let global = &mut globals[target.index()];
         if global.rank != RANK_UNDEF
             || direct.contains(&target)
-            || matches!(global.strong_ref, Some(StrongReference::Forced))
+            || matches!(global.strong_ref(), Some(StrongReference::Forced))
         {
             continue;
         }
-        global.strong_ref = strong.then(|| StrongReference::File(FileId::from_usize_unchecked(file)));
+        global.set_strong_ref(strong.then(|| StrongReference::File(FileId::from_usize_unchecked(file))));
     }
 }
 
@@ -109,7 +110,7 @@ impl Undefined {
                         found.wrapped.push(offset);
                     }
                     let target = targets[offset];
-                    if globals[target.index()].name != name {
+                    if globals[target.index()].name() != name {
                         found.renamed.push(offset);
                     } else if symbol.binding() != 2 && name.starts_with(b"__wrap_") {
                         found.direct.push(target);
@@ -166,12 +167,12 @@ pub fn transfer<'a>(
                 globals[id.index()].def,
                 Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }
             )
-            && !matches!(globals[id.index()].strong_ref, Some(StrongReference::Forced | StrongReference::Expression))
+            && !matches!(globals[id.index()].strong_ref(), Some(StrongReference::Forced | StrongReference::Expression))
         {
             // All original-name uses were redirected to the wrapper. Without
             // a real alias or option root this is a redundant spelling, not
             // a weak import: leave it out of classification and output tables.
-            globals[id.index()].strong_ref = None;
+            globals[id.index()].set_strong_ref(None);
             globals[id.index()].def = Definition::WeakUndef;
             globals[id.index()].version_alias = true;
         }
@@ -181,10 +182,10 @@ pub fn transfer<'a>(
             let global = &mut globals[id.index()];
             // Only a literal real-alias option strengthens an actual regular
             // alias reference. DSO mentions and redirected ordinary uses do not.
-            if flags == 3 && reference.is_none() && matches!(global.strong_ref, Some(StrongReference::Forced)) {
-                reference = global.strong_ref;
+            if flags == 3 && reference.is_none() && matches!(global.strong_ref(), Some(StrongReference::Forced)) {
+                reference = global.strong_ref();
             }
-            global.strong_ref = reference;
+            global.set_strong_ref(reference);
             if matches!(global.def, Definition::Section(_)) && matches!(global.rank, RANK_WEAK | RANK_STRONG) {
                 global.rank = if reference.is_some() { RANK_STRONG } else { RANK_WEAK };
             }

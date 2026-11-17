@@ -53,9 +53,9 @@ pub fn warn_common(
         };
         for run in commons.chunk_by(|a, b| a == b) {
             let global = &resolution.globals[run[0].index()];
-            let name = diagnostics.symbol(global.name);
+            let name = diagnostics.symbol(global.name());
             let dynamic = (!lld)
-                .then(|| dsos.iter().find_map(|dso| dso.definition(global.name).map(|sym| (*sym, dso))))
+                .then(|| dsos.iter().find_map(|dso| dso.definition(global.name()).map(|sym| (*sym, dso))))
                 .flatten();
             if matches!(global.def, Definition::Section(_) | Definition::Dynamic { .. })
                 || dynamic.is_some()
@@ -77,7 +77,7 @@ pub fn warn_common(
                     continue;
                 }
                 let global = &resolution.globals[id.index()];
-                let name = diagnostics.symbol(global.name);
+                let name = diagnostics.symbol(global.name());
                 let definition = if let Definition::Section(def) = global.def {
                     let owner = files[def.file.index()];
                     let selected = &owner.symbols[def.sym.index()];
@@ -93,7 +93,7 @@ pub fn warn_common(
                     Some((selected.st_size, alignment, owner.name))
                 } else {
                     dsos.iter().find_map(|dso| {
-                        dso.definition(global.name)
+                        dso.definition(global.name())
                             .map(|selected| (selected.size, dso.copy_alignment(selected), dso.name.as_str()))
                     })
                 };

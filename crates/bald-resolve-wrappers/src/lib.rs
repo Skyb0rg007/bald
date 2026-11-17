@@ -34,7 +34,8 @@ pub fn intern<'link>(
             let reference = if global.rank == RANK_WEAK && !preserved { None } else { reference };
             let name = arena.aligned_copy(format!("__wrap_{name}").as_bytes());
             let wrapper = intern_extra(shards, globals, keys, name);
-            globals[wrapper.index()].strong_ref = globals[wrapper.index()].strong_ref.or(reference);
+            let merged = globals[wrapper.index()].strong_ref().or(reference);
+            globals[wrapper.index()].set_strong_ref(merged);
         }
     });
 }

@@ -66,20 +66,20 @@ pub fn append(
                 continue;
             }
             if archive_member_is_excluded(obj.name, obj.origin.archive_name_len(), exclude_libs, false)
-                || excluded_lto_symbols.contains(g.name)
+                || excluded_lto_symbols.contains(g.name())
             {
                 continue;
             }
         }
         if let Some(script) = version_script {
-            let Some(version) = script.classify_global(&resolution.globals, id.index(), g.name, false) else {
+            let Some(version) = script.classify_global(&resolution.globals, id.index(), g.name(), false) else {
                 continue;
             };
             if let bald_version_script::ExportVersion::Node(node) = version {
                 export_node.insert(resolution.globals.len(), id.index(), node);
             }
         }
-        if let Some((version, default)) = split_symver(g.name).1 {
+        if let Some((version, default)) = split_symver(g.name()).1 {
             explicit_ver.insert(id, (version.to_vec(), default));
         }
         seen.insert(id);

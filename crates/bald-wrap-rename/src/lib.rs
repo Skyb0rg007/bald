@@ -1,4 +1,4 @@
-use crate::WrapRenames;
+use bald_resolve_types::WrapRenames;
 use rustc_hash::FxHashMap;
 
 /// Build the undefined-reference renames implied by --wrap. Both archive
@@ -27,7 +27,5 @@ pub fn build_wrap_rename_mode<'link>(
             rename.entry(real).or_insert(orig);
         }
     }
-    let (lengths, max_len) =
-        rename.keys().fold((0u64, 0usize), |(bits, max), name| (bits | (1 << (name.len() % 64)), max.max(name.len())));
-    WrapRenames { names: rename, lengths, max_len }
+    WrapRenames::new(rename)
 }

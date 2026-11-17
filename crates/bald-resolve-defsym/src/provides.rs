@@ -54,9 +54,9 @@ pub fn retained(
             .then_some(fact.name.as_slice())
     }));
     work.extend(edges.keys().copied().filter(|name| {
-        resolution
-            .lookup(name)
-            .is_some_and(|global| matches!(global.strong_ref, Some(StrongReference::File(_) | StrongReference::Forced)))
+        resolution.lookup(name).is_some_and(|global| {
+            matches!(global.strong_ref(), Some(StrongReference::File(_) | StrongReference::Forced))
+        })
     }));
     for dso in retained.iter().map(|id| &dsos[id.index()]).chain(dependencies) {
         work.extend(dso.refs.iter().filter_map(|reference| {

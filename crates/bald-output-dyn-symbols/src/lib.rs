@@ -382,7 +382,7 @@ pub fn write_symbols<'link>(
                     // Deferred aliases keep their target's type, as in .symtab.
                     | if let Some(&(kind, _)) = script_metadata.as_deref().and_then(|metadata| metadata.get(&gidx)) {
                         kind
-                    } else if let Some(target) = resolution.aliased_layout_target(g.name)
+                    } else if let Some(target) = resolution.aliased_layout_target(g.name())
                     {
                         match resolution.globals[target.index()].def {
                             Definition::Dynamic { sym_type, .. } => sym_type,
@@ -403,7 +403,7 @@ pub fn write_symbols<'link>(
                 // Only synthesized markers take their section from their
                 // spelling. Explicit aliases and script assignments can
                 // use a marker-shaped name for an entirely different value.
-                match bald_resolve_types::start_stop_suffix(g.name)
+                match bald_resolve_types::start_stop_suffix(g.name())
                     .filter(|_| resolution.start_stop_defined.contains(&gidx) && !resolution.is_defsym_alias(gidx))
                 {
                     Some(suffix) => {
@@ -424,7 +424,7 @@ pub fn write_symbols<'link>(
                         section_of_value(script_resolver.unwrap_or_else(|| g.value.resolved_value())).unwrap_or(SHN_ABS)
                     }
                     None if layout.lld
-                        && g.name == b"__global_pointer$"
+                        && g.name() == b"__global_pointer$"
                         && resolution.script_symbol(gidx).is_none() =>
                     {
                         layout
@@ -434,7 +434,7 @@ pub fn write_symbols<'link>(
                             .map_or(1, |index| sec_shndx[index])
                     }
                     None if !layout.lld
-                        && g.name == b"__executable_start"
+                        && g.name() == b"__executable_start"
                         && resolution.script_symbol(gidx).is_none()
                         && !resolution.is_defsym_alias(gidx) =>
                     {
@@ -486,7 +486,7 @@ pub fn write_symbols<'link>(
                         .filter(|&index| index != 0)
                         .or_else(|| {
                             section_of_value(bald_layout_symbol_range::lookup_address(
-                                bald_layout_symbol_range::array_lookup_name(g.name, layout.outsecs),
+                                bald_layout_symbol_range::array_lookup_name(g.name(), layout.outsecs),
                                 g.value.resolved_value(),
                                 image_end,
                                 layout.arch.word_size(),

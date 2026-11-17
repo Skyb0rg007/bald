@@ -21,7 +21,7 @@ pub fn bind<'link>(
         return Ok(());
     };
     let global = &resolution.globals[index.index()];
-    if global.rank != RANK_UNDEF || global.strong_ref.is_none() || !matches!(global.def, Definition::WeakUndef) {
+    if global.rank != RANK_UNDEF || global.strong_ref().is_none() || !matches!(global.def, Definition::WeakUndef) {
         return Ok(());
     }
     let script = script.filter(|s| bald_layout_script_flags::may_discard_relocations(s));

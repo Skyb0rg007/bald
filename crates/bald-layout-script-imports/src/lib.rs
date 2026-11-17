@@ -152,7 +152,7 @@ pub fn provided(
             continue;
         };
         waiting.entry(a.name.as_bytes()).or_default().push(index);
-        if matches!(g.strong_ref, Some(bald_resolve_types::StrongReference::Forced)) {
+        if matches!(g.strong_ref(), Some(bald_resolve_types::StrongReference::Forced)) {
             queue.push(std::cmp::Reverse((0, index)));
             continue;
         }
@@ -167,7 +167,7 @@ pub fn provided(
             queue.push(std::cmp::Reverse((1, index)));
         }
         use bald_resolve_types::StrongReference;
-        match g.strong_ref {
+        match g.strong_ref() {
             Some(StrongReference::Forced) => queue.push(std::cmp::Reverse((0, index))),
             Some(StrongReference::File(_)) => {
                 let pass = usize::from(!references.get(&a.id).is_none_or(|r| r.0));

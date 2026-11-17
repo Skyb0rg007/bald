@@ -31,7 +31,7 @@ pub fn check(
         if !collected {
             return true;
         }
-        if implicit_data.is_some_and(|list| list.matches(g.name, true) && !list.matches(g.name, false))
+        if implicit_data.is_some_and(|list| list.matches(g.name(), true) && !list.matches(g.name(), false))
             || matches!(static_decision.get_or_init(&mut static_output), Ok(true))
         {
             removed += usize::from(before_libraries);
@@ -40,7 +40,7 @@ pub fn check(
         error.get_or_insert_with(|| {
             bald_error::internal(format!(
                 "exported symbol {} is defined in {}({}), which --gc-sections collected",
-                String::from_utf8_lossy(g.name),
+                String::from_utf8_lossy(g.name()),
                 obj.name,
                 String::from_utf8_lossy(obj.section_name(&obj.sections[section.index()]))
             ))

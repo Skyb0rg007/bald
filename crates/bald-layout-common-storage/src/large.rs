@@ -78,7 +78,7 @@ pub fn materialize<'a>(
                 st_value: size,
                 st_size: extent,
             });
-            strtab.extend_from_slice(global.name);
+            strtab.extend_from_slice(global.name());
             strtab.push(0);
             global.def =
                 Definition::Section(InputSymbolId::new(file, SymbolId::from_usize_unchecked(symbols.len() - 1)));

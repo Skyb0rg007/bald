@@ -233,7 +233,7 @@ pub fn check(
             return true;
         }
         let target = &resolution.globals[canonical.index()];
-        target.name != name && target.name.contains(&b'@') && matches!(target.def, Definition::Section(_))
+        target.name() != name && target.name().contains(&b'@') && matches!(target.def, Definition::Section(_))
     };
     let plain = |name: &[u8]| {
         resolution.lookup_idx(name).is_some_and(|id| defined(resolution.globals[id.index()].def) && !explicit(id, name))
@@ -302,8 +302,8 @@ pub fn check(
         let found: Vec<(&[u8], Option<usize>)> = (resolution.globals.par_iter().enumerate())
             .filter(|(_, g)| defined(g.def))
             .filter_map(|(index, global)| {
-                let at = global.name.iter().position(|&b| b == b'@');
-                let base = at.map_or(global.name, |at| &global.name[..at]);
+                let at = global.name().iter().position(|&b| b == b'@');
+                let base = at.map_or(global.name(), |at| &global.name()[..at]);
                 // Undefined-version checks use the same frontend identity as
                 // export selection, including explicit .symver definitions.
                 let demangled = if script.lld { bald_demangle::llvm(base) } else { bald_demangle::gnu(base) };
@@ -311,15 +311,16 @@ pub fn check(
                 // A sentinel keeps the collected row the same size as an
                 // ordinary assignment and avoids classifying explicit aliases.
                 let node = if script.lld
-                    && (at.is_some() || explicit(bald_input_types::GlobalId::from_usize_unchecked(index), global.name))
+                    && (at.is_some()
+                        || explicit(bald_input_types::GlobalId::from_usize_unchecked(index), global.name()))
                 {
                     Some(usize::MAX)
                 } else if let Some(at) = at {
-                    let version = &global.name[at..];
+                    let version = &global.name()[at..];
                     let start = version.iter().position(|&b| b != b'@').unwrap_or(version.len());
                     versions.get(&version[start..]).copied()
                 } else {
-                    match script.classify_global(&resolution.globals, index, global.name, true) {
+                    match script.classify_global(&resolution.globals, index, global.name(), true) {
                         Some(ExportVersion::Node(node)) => Some(node),
                         Some(ExportVersion::Base) if script.nodes[0].name.is_none() => Some(0),
                         _ => None,

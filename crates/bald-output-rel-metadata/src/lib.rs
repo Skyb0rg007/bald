@@ -391,13 +391,13 @@ pub fn constructor_symbol(
     indices: &[u32],
     visibility: u8,
 ) -> Option<(u8, u8, SymbolSection, u64, u64)> {
-    let name = bald_resolve_types::start_stop_target(global.name)?;
+    let name = bald_resolve_types::start_stop_target(global.name())?;
     let (index, section) = bin.outsecs.secs.iter().enumerate().find(|(_, section)| section.name.as_ref() == name)?;
     let visibility = match (global.visibility(), visibility) {
         (0, visibility) | (visibility, 0) => visibility,
         (reference, visibility) => reference.min(visibility),
     };
-    let value = if global.name.starts_with(b"__stop_") { section.size } else { 0 };
+    let value = if global.name().starts_with(b"__stop_") { section.size } else { 0 };
     Some((bald_elf_types::STB_GLOBAL << 4, visibility, SymbolSection::Real(indices[index]), value, 0))
 }
 

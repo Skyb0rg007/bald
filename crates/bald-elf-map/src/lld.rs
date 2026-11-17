@@ -141,7 +141,7 @@ pub fn render(files: &[FileRef], resolution: &Resolution, layout: MapLayout<'_, 
             let Some(global) = resolution.lookup(assign.name.as_bytes()) else { continue };
             prefix(&mut out, width, global.value.resolved_value(), global.value.resolved_value(), 0, 1);
             out.extend_from_slice(b"                ");
-            out.extend_from_slice(&symbol_name(global.name, demangle, true));
+            out.extend_from_slice(&symbol_name(global.name(), demangle, true));
             out.push(b'\n');
         }
     }
@@ -206,7 +206,7 @@ fn symbols<'a>(
                 global.value.resolved_value()
             },
             size: symbol_size(layout, id, symbol.st_value, symbol.st_size),
-            name: global.name,
+            name: global.name(),
         });
     }
     rows

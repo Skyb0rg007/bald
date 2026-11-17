@@ -88,7 +88,7 @@ impl DefaultBounds {
     /// Evaluate earlier aliases first, preserving their observations of an
     /// explicit definition, then install the default's final bound value.
     pub fn restore(self, globals: &mut [Global<'_>], aliases: &mut LinkerAliases<'_>) {
-        aliases.retain(|(name, _)| !self.0.iter().any(|id| globals[id.index()].name == *name));
+        aliases.retain(|(name, _)| !self.0.iter().any(|id| globals[id.index()].name() == *name));
         for id in self.0 {
             globals[id.index()].def = Definition::LinkerDefined;
             globals[id.index()].rank = RANK_STRONG;
@@ -279,7 +279,7 @@ pub fn bind_just_symbol(
         return (gnu && absolute && !same).then(|| {
             format!(
                 "duplicate symbol: {} defined in both {} and a --just-symbols file",
-                String::from_utf8_lossy(global.name),
+                String::from_utf8_lossy(global.name()),
                 file.name
             )
         });
@@ -305,8 +305,8 @@ pub fn force_names<'link>(
         let name = arena.aligned_copy(name.as_bytes());
         let index = intern_extra(shards, globals, keys, name);
         let global = &mut globals[index.index()];
-        if global.strong_ref.is_none() || global.rank == RANK_UNDEF {
-            global.strong_ref = Some(bald_resolve_types::StrongReference::Forced);
+        if global.strong_ref().is_none() || global.rank == RANK_UNDEF {
+            global.set_strong_ref(Some(bald_resolve_types::StrongReference::Forced));
         }
     }
 }
@@ -362,7 +362,7 @@ pub fn check_undefined_alias_target(
     if !lld || !weak_input {
         return Err(bald_error::implementation::message(format!(
             "--defsym target `{}` is undefined",
-            String::from_utf8_lossy(global.name)
+            String::from_utf8_lossy(global.name())
         )));
     }
     Ok(())

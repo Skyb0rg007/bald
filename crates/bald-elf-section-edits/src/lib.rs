@@ -99,7 +99,7 @@ pub fn discard_common(
                     return Err(bald_error::invalid_invocation(format!(
                         "{}: `{}` referenced in section `{}`: defined in discarded section `COMMON'",
                         file.name,
-                        diagnostics.symbol(global.name),
+                        diagnostics.symbol(global.name()),
                         String::from_utf8_lossy(file.section_name(section)),
                     )));
                 }
@@ -315,7 +315,7 @@ pub fn check_script_discarded_references(
                     let target = owner.sym_real_section(r.sym.index()).unwrap();
                     let text = format!(
                         "`{}' referenced in section `{}' of {}: defined in discarded section `{}' of {}",
-                        diagnostics.symbol(global.name),
+                        diagnostics.symbol(global.name()),
                         String::from_utf8_lossy(name),
                         file.name,
                         String::from_utf8_lossy(owner.section_name(&owner.sections[target.index()])),

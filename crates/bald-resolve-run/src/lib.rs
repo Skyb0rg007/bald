@@ -216,7 +216,7 @@ fn diagnose_undefined<'link>(
             if let Some(&file) = referenced.get(&index) {
                 errors.push(format!(
                     "undefined symbol: {}\n>>> referenced by {}",
-                    diagnostics.symbol(global.name),
+                    diagnostics.symbol(global.name()),
                     inputs.files[file].name
                 ));
             }
@@ -227,7 +227,7 @@ fn diagnose_undefined<'link>(
         // from an object is still one, as in ld and lld.
         let reference = match (reference, referenced.get(&index)) {
             (StrongReference::Forced, _)
-                if inputs.require_defined.iter().any(|name| name.as_bytes() == global.name) =>
+                if inputs.require_defined.iter().any(|name| name.as_bytes() == global.name()) =>
             {
                 reference
             }
@@ -246,7 +246,7 @@ fn diagnose_undefined<'link>(
             let text = format!(
                 "{} symbol `{}` isn't defined",
                 visibility_name(visibility),
-                String::from_utf8_lossy(global.name)
+                String::from_utf8_lossy(global.name())
             );
             if inputs.ld_lld && inputs.undef_action == UndefAction::ReportOnly {
                 warnings.push(text);
@@ -264,19 +264,19 @@ fn diagnose_undefined<'link>(
         // unprovided `name@VERSION` against, and GNU ld's `required symbol not defined`
         // is an error, whatever the policy; only a Forced reference left here is one.
         let unwaivable = matches!(reference, StrongReference::Forced)
-            || (inputs.shared && bald_byte_search::find(b'@', global.name).is_some());
+            || (inputs.shared && bald_byte_search::find(b'@', global.name()).is_some());
         let ignored = match inputs.unresolved {
             Unresolved::IgnoreAll => true,
             Unresolved::IgnoreInObjectFiles => {
                 matches!(reference, StrongReference::File(_))
             }
             Unresolved::Default | Unresolved::ReportAll | Unresolved::IgnoreInSharedLibs => false,
-        } || inputs.ignore_unresolved.iter().any(|name| name.as_bytes() == global.name);
+        } || inputs.ignore_unresolved.iter().any(|name| name.as_bytes() == global.name());
         if ignored && !unwaivable {
             continue;
         }
         let text =
-            format!("undefined symbol: {}\n>>> referenced by {}", diagnostics.symbol(global.name), referenced_by);
+            format!("undefined symbol: {}\n>>> referenced by {}", diagnostics.symbol(global.name()), referenced_by);
         match inputs.undef_action {
             _ if unwaivable => errors.push(text),
             UndefAction::Fail => errors.push(text),
@@ -675,7 +675,8 @@ pub fn diagnose_live_undefined<'link>(
             if inputs.relocatable && resolution.start_stop_defined.contains(&GlobalId::from_usize_unchecked(index)) {
                 return None;
             }
-            if global.lost_copy == bald_resolve_types::LostCopy::Weak && (inputs.ld_lld || global.strong_ref.is_none())
+            if global.lost_copy == bald_resolve_types::LostCopy::Weak
+                && (inputs.ld_lld || global.strong_ref().is_none())
             {
                 return None;
             }
@@ -685,17 +686,17 @@ pub fn diagnose_live_undefined<'link>(
                 Definition::Dynamic { source, .. } if source == DynamicSource::UNRESOLVED);
             // A required import, or one kept as its refusal is only a warning, is reported.
             let reported_import = import
-                && ((warn && global.strong_ref.is_some())
-                    || (matches!(global.strong_ref, Some(StrongReference::Forced))
-                        && (inputs.require_defined.iter()).any(|n| n.as_bytes() == global.name)));
+                && ((warn && global.strong_ref().is_some())
+                    || (matches!(global.strong_ref(), Some(StrongReference::Forced))
+                        && (inputs.require_defined.iter()).any(|n| n.as_bytes() == global.name())));
             if global.rank != RANK_UNDEF || !(matches!(global.def, Definition::WeakUndef) || reported_import) {
                 return None;
             }
             // GNU non-PIE executables may resolve an unprovided weak version to zero.
             // Other output personalities require a version provider.
-            let reference = match global.strong_ref {
+            let reference = match global.strong_ref() {
                 Some(reference) => Some(reference),
-                None if bald_byte_search::find(b'@', global.name).is_some()
+                None if bald_byte_search::find(b'@', global.name()).is_some()
                     && (inputs.ld_lld || inputs.pic || inputs.shared) =>
                 {
                     None

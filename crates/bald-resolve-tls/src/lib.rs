@@ -93,7 +93,7 @@ pub fn diagnose_tls_mismatches(
         return;
     }
     if !lld && !plugin_definitions.is_empty() {
-        let queried: FxHashMap<&[u8], u32> = pending.keys().map(|&id| (globals[id as usize].name, id)).collect();
+        let queried: FxHashMap<&[u8], u32> = pending.keys().map(|&id| (globals[id as usize].name(), id)).collect();
         for name in plugin_definitions {
             if let Some(&id) = queried.get(name.as_slice()) {
                 pending.get_mut(&id).unwrap().plugin_defined = true;
@@ -154,7 +154,7 @@ pub fn diagnose_tls_mismatches(
                 dsos.iter().find(|dso| {
                     dso.refs.iter().any(|reference| {
                         reference.kind != DsoRefKind::Needed
-                            && reference.name == global.name
+                            && reference.name == global.name()
                             && (!lld || reference.sym_type != STT_NOTYPE)
                             && (reference.sym_type == STT_TLS) != mismatch.definition_is_tls
                     })
@@ -190,7 +190,7 @@ pub fn diagnose_tls_mismatches(
                 format!("{} section COMMON", file_name(mismatch.common))
             }
         };
-        let name = diagnostics.symbol(global.name);
+        let name = diagnostics.symbol(global.name());
         let reference = dynamic_reference
             .map_or_else(|| file_name(mismatch.reference.map(|(index, _)| index)), |dso| dso.name.as_str());
         let kind = if mismatch.reference.is_some_and(|(_, defined)| defined) { "definition" } else { "reference" };

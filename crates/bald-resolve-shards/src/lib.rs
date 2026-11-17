@@ -11,12 +11,12 @@ use bald_resolve_shard_state::undefined::{Declaration, UndefinedTypes};
 use bald_resolve_shard_state::{
     LOCAL_MASK, SHARD_SHIFT, ShardGlobalId, ShardOut, ShardedGlobalId, UnrebasedPositionalHistory,
 };
-use bald_resolve_types::wrap_rename::build_wrap_rename_mode;
 use bald_resolve_types::{
     Definition, FileOccurrences, Global, NSHARDS, Occ, OccName, RANK_COMMON, RANK_STRONG, RANK_UNDEF, RANK_WEAK, Shard,
     ShardEntry, StrongReference, TLS_PLAIN_REFERENCE, TLS_REFERENCE, UniqueState, WrappedOccurrence, merge_visibility,
     name_confirm, name_hash, shard_of_hash,
 };
+use bald_wrap_rename::build_wrap_rename_mode;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU8, Ordering};
 pub struct Phase1<'link> {
@@ -210,7 +210,7 @@ fn shard_offsets(counts: &[u32; NSHARDS]) -> [u32; NSHARDS + 1] {
 fn record_displaced(history: &mut Vec<UnrebasedPositionalHistory>, g: &Global<'_>, global: ShardGlobalId) {
     match g.rank {
         RANK_UNDEF => {
-            if let Some(StrongReference::File(file)) = g.strong_ref {
+            if let Some(StrongReference::File(file)) = g.strong_ref() {
                 history.push(UnrebasedPositionalHistory::Demand { global, file });
             }
         }
@@ -539,7 +539,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                 if sym.is_undef() {
                     // Visibility and variant conventions were merged above.
                     // Another plain NOTYPE reference cannot refine this state.
-                    if sym.sym_type() == STT_NOTYPE && g.strong_ref.is_some() && g.tls & TLS_PLAIN_REFERENCE != 0 {
+                    if sym.sym_type() == STT_NOTYPE && g.strong_ref().is_some() && g.tls & TLS_PLAIN_REFERENCE != 0 {
                         continue;
                     }
                     if sym.sym_type() == STT_TLS {
@@ -565,7 +565,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                 // not exist for resolution purposes; the winning group's
                 // copy (identical by the ODR) defines the symbol instead.
                 if excluded && sym.binding() == STB_WEAK {
-                    if lld_duplicates || g.strong_ref.is_none() {
+                    if lld_duplicates || g.strong_ref().is_none() {
                         g.lost_copy = bald_resolve_types::LostCopy::Weak;
                     }
                     continue;
@@ -586,8 +586,8 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     }
                     if sym.binding() == STB_WEAK {
                         g.lost_copy = bald_resolve_types::LostCopy::Weak;
-                    } else if (lld_duplicates || excluded) && g.strong_ref.is_none() {
-                        g.strong_ref = Some(StrongReference::File(FileId::from_usize_unchecked(file_idx)));
+                    } else if (lld_duplicates || excluded) && g.strong_ref().is_none() {
+                        g.set_strong_ref(Some(StrongReference::File(FileId::from_usize_unchecked(file_idx))));
                         g.set_unresolved_type(sym.sym_type());
                     }
                     if lld_duplicates && sym.binding() == bald_elf_types::STB_GNU_UNIQUE {
@@ -658,7 +658,7 @@ fn resolve_mid_exclusions<'link, const EXCLUDE: bool>(
                     && !(allow_multiple_def && unique_collision && (rank > g.rank || (unique && g.rank == RANK_COMMON)))
                 {
                     if allow_multiple_def
-                        || (lld_duplicates && real_bindings.get(g.name) == Some(&false))
+                        || (lld_duplicates && real_bindings.get(g.name()) == Some(&false))
                         || (!lld_duplicates
                             && (just_section(obj, sym_idx)
                                 || matches!(g.def, Definition::Section(previous) if just_section(files[previous.file.index()], previous.sym.index()))))

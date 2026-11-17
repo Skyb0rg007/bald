@@ -1,5 +1,5 @@
 use bald_input_storage::LinkStorage;
-use bald_resolve_types::wrap_rename::build_wrap_rename;
+use bald_wrap_rename::build_wrap_rename;
 use std::collections::HashMap;
 
 #[test]
@@ -58,7 +58,7 @@ fn lld_real_alias_uses_option_order() {
     {
         let storage = LinkStorage::new();
         let names = wraps.map(str::to_owned);
-        let renames = bald_resolve_types::wrap_rename::build_wrap_rename_mode(&storage, &names, true);
+        let renames = bald_wrap_rename::build_wrap_rename_mode(&storage, &names, true);
         assert_eq!(renames.get(b"__real_x").copied(), Some(expected));
     }
 }

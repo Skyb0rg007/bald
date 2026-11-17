@@ -21,7 +21,7 @@ use bald_resolve_extract_worklist::{
     initial_choice, keeps_seed, queue_file_seeds, read_definitions, seed_command_line,
 };
 use bald_resolve_lazy_table::{LazyTable, build_lazy_table_query_for_driver};
-use bald_resolve_types::wrap_rename::build_wrap_rename;
+use bald_wrap_rename::build_wrap_rename;
 use std::{
     cell::Cell,
     sync::atomic::{AtomicBool, Ordering},

@@ -80,14 +80,14 @@ pub fn select_needed<'link>(
                         return None;
                     }
                     let global = resolution.lookup(&fact.name)?;
-                    Some((fact.boundary, RegularEvent::ScriptDefinition(global.name)))
+                    Some((fact.boundary, RegularEvent::ScriptDefinition(global.name())))
                 }),
         );
     }
     schedule.events.sort_unstable_by_key(|&(at, event)| (at, !matches!(event, RegularEvent::ScriptDefinition(_))));
     walk_occurrences((files, dsos), resolution, (options.order, options.lld), &identities, &mut state, &mut schedule);
     finish_regular_events(dsos, resolution, &mut state, &mut schedule);
-    state.forgive_dso_demands(naked_dynamic_imports.iter().map(|id| resolution.globals[id.index()].name));
+    state.forgive_dso_demands(naked_dynamic_imports.iter().map(|id| resolution.globals[id.index()].name()));
     check_unresolved(dsos, options.unresolved, &state)?;
     check_required(dsos, resolution, options.require_defined, &state.used_dsos)?;
     Ok(crate::NeededSelection {
@@ -126,13 +126,13 @@ fn collect_initial_demands<'link>(
                     Some(StrongReference::Forced) => {
                         let map = forced_files
                             .get_or_insert_with(|| bald_dso_selection_policy::forced::files(files, resolution));
-                        let Some(&file) = map.get(global.name) else {
+                        let Some(&file) = map.get(global.name()) else {
                             continue;
                         };
                         order.file_positions.get(file).copied().unwrap_or(0)
                     }
                     Some(StrongReference::Expression) | None => {
-                        let demand = state.unresolved.entry(global.name).or_default();
+                        let demand = state.unresolved.entry(global.name()).or_default();
                         demand.regular = true;
                         demand.regular_diagnostic = true;
                         continue;
@@ -141,9 +141,9 @@ fn collect_initial_demands<'link>(
                 let flags = import_flags[&global_index];
                 let diagnostic =
                     flags.direct() || flags.got() || flags.tls() || flags.plt_call() || flags.abs_ref() || flags.size();
-                schedule.events.push((position, RegularEvent::Demand(global.name, diagnostic)));
+                schedule.events.push((position, RegularEvent::Demand(global.name(), diagnostic)));
             } else if lld || bald_dso_selection_policy::regular_demand(global, files, resolution) {
-                state.unresolved.entry(global.name).or_default().regular = true;
+                state.unresolved.entry(global.name()).or_default().regular = true;
             }
         }
     }
@@ -166,24 +166,25 @@ fn collect_initial_demands<'link>(
             let file = match global.strong_reference() {
                 Some(StrongReference::File(file)) => file.index(),
                 Some(StrongReference::Expression) => {
-                    state.unresolved.entry(global.name).or_default().regular = true;
+                    state.unresolved.entry(global.name()).or_default().regular = true;
                     continue;
                 }
                 Some(StrongReference::Forced) => {
                     let map =
                         forced_files.get_or_insert_with(|| bald_dso_selection_policy::forced::files(files, resolution));
-                    let Some(&file) = map.get(global.name) else {
+                    let Some(&file) = map.get(global.name()) else {
                         continue;
                     };
                     file
                 }
                 None => continue,
             };
-            schedule
-                .events
-                .push((order.file_positions.get(file).copied().unwrap_or(0), RegularEvent::Demand(global.name, false)));
+            schedule.events.push((
+                order.file_positions.get(file).copied().unwrap_or(0),
+                RegularEvent::Demand(global.name(), false),
+            ));
         } else if lld || bald_dso_selection_policy::regular_demand(global, files, resolution) {
-            state.unresolved.entry(global.name).or_default().regular = true;
+            state.unresolved.entry(global.name()).or_default().regular = true;
         }
     }
 }
@@ -194,7 +195,7 @@ fn collect_common_provider<'link>(global: &bald_resolve_types::Global<'link>, st
     {
         // Codegen may emit only undefined uses of a displaced IR COMMON.
         // Preserve its settled provider even without any native COMMON input.
-        state.common_providers.insert(global.name, provider);
+        state.common_providers.insert(global.name(), provider);
     }
 }
 fn collect_history_events<'link>(
@@ -226,12 +227,12 @@ fn collect_history_events<'link>(
     if resolution.has_common || !historical_globals.is_empty() {
         let mut filter = NameFilter::new(historical_globals.len() + prior_common_globals.len());
         for &index in &historical_globals {
-            filter.insert(resolution.globals[index.index()].name);
+            filter.insert(resolution.globals[index.index()].name());
         }
         if resolution.has_common {
             for global in &resolution.globals {
                 if matches!(global.def, Definition::Common { .. }) {
-                    filter.insert(global.name);
+                    filter.insert(global.name());
                 }
             }
         }
@@ -270,7 +271,7 @@ fn collect_history_events<'link>(
     for (at, global) in
         bald_dso_selection_policy::local_positions(files, resolution, order.file_positions, &relevant_globals)
     {
-        schedule.events.push((at, RegularEvent::Definition(resolution.globals[global.index()].name)));
+        schedule.events.push((at, RegularEvent::Definition(resolution.globals[global.index()].name())));
     }
     for &(global_index, file) in &after_reference {
         if !relevant_globals.contains(&global_index) {
@@ -279,7 +280,7 @@ fn collect_history_events<'link>(
         historical_globals.insert(global_index);
         schedule.events.push((
             order.file_positions.get(file.index()).copied().unwrap_or(0),
-            RegularEvent::Demand(resolution.globals[global_index.index()].name, false),
+            RegularEvent::Demand(resolution.globals[global_index.index()].name(), false),
         ));
     }
     for &history in &resolution.positional_history {
@@ -288,7 +289,7 @@ fn collect_history_events<'link>(
         {
             schedule.events.push((
                 order.file_positions.get(file.index()).copied().unwrap_or(0),
-                RegularEvent::WeakDefinition(resolution.globals[global.index()].name),
+                RegularEvent::WeakDefinition(resolution.globals[global.index()].name()),
             ));
         }
     }
@@ -297,9 +298,9 @@ fn collect_history_events<'link>(
             (
                 at,
                 if local {
-                    RegularEvent::Definition(resolution.globals[global.index()].name)
+                    RegularEvent::Definition(resolution.globals[global.index()].name())
                 } else {
-                    RegularEvent::CommonDefinition(resolution.globals[global.index()].name)
+                    RegularEvent::CommonDefinition(resolution.globals[global.index()].name())
                 },
             )
         },
@@ -318,7 +319,7 @@ fn collect_history_events<'link>(
             schedule.scheduled_definitions.insert(global_index);
             schedule.events.push((
                 order.file_positions.get(definition.file.index()).copied().unwrap_or(0),
-                RegularEvent::Definition(global.name),
+                RegularEvent::Definition(global.name()),
             ));
         }
     }
@@ -345,7 +346,7 @@ fn mark_referenced_dso_definitions(
         let defined: Vec<GlobalId> = after_reference
             .par_iter()
             .filter_map(|&(global_index, _)| {
-                let name = resolution.globals[global_index.index()].name;
+                let name = resolution.globals[global_index.index()].name();
                 dsos.iter().any(|dso| dso.defs.contains_key(name)).then_some(global_index)
             })
             .collect();
@@ -355,7 +356,7 @@ fn mark_referenced_dso_definitions(
         let mut filter = NameFilter::new(after_reference.len());
         for &(global_index, _) in after_reference {
             referenced[global_index.index()] = true;
-            filter.insert(resolution.globals[global_index.index()].name);
+            filter.insert(resolution.globals[global_index.index()].name());
         }
         let defined: Vec<GlobalId> = dsos
             .par_iter()
@@ -534,9 +535,9 @@ fn apply_definitions_before<'link>(
         let Reverse((_, global_index)) = std::collections::binary_heap::PeekMut::pop(first);
         let global = &resolution.globals[global_index.index()];
         let event = if matches!(global.def, Definition::Common { .. }) {
-            RegularEvent::CommonDefinition(global.name)
+            RegularEvent::CommonDefinition(global.name())
         } else {
-            RegularEvent::Definition(global.name)
+            RegularEvent::Definition(global.name())
         };
         apply_regular_event(event, dsos, state);
     }
@@ -610,7 +611,7 @@ fn regular_definition_available<'link>(
             }
             let position = order.file_positions.get(definition.file.index()).copied().unwrap_or(0);
             if InputBoundary::At(position) < dso_position {
-                state.available_regular_defs.insert(global.name);
+                state.available_regular_defs.insert(global.name());
                 true
             } else {
                 if schedule.scheduled_definitions.insert(global_index) {

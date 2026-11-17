@@ -46,14 +46,14 @@ pub fn check_excluded_references(
         for &id in &resolution.undefined {
             let global = &resolution.globals[id.index()];
             if matches!(global.def, Definition::WeakUndef)
-                && global.strong_ref.is_some()
-                && !dsos.iter().any(|library| !library.indirect && library.definition(global.name).is_some())
-                && kept.iter().any(|library| library.definition(global.name).is_some())
+                && global.strong_ref().is_some()
+                && !dsos.iter().any(|library| !library.indirect && library.definition(global.name()).is_some())
+                && kept.iter().any(|library| library.definition(global.name()).is_some())
                 && (!opts.gc_sections || live_reference(files, placements, resolution, id)?)
             {
                 anyhow::bail!(
                     "undefined reference to symbol `{}`: DSO missing from command line",
-                    String::from_utf8_lossy(global.name)
+                    String::from_utf8_lossy(global.name())
                 );
             }
         }
@@ -100,12 +100,12 @@ pub fn check_excluded_references(
                     version_local(opts, files, resolution, gidx).then_some("local")
                 }
                 && !excluded(&&file)
-                && !opts.excluded_lto_symbols.contains(g.name)
+                && !opts.excluded_lto_symbols.contains(g.name())
                 && !defined_by_library(reference.name)
             {
                 anyhow::bail!(
                     "{kind} symbol `{}' in {} is referenced by DSO",
-                    String::from_utf8_lossy(g.name),
+                    String::from_utf8_lossy(g.name()),
                     file.name
                 );
             }
@@ -116,7 +116,7 @@ pub fn check_excluded_references(
                 // After LTO the defining file is the plugin's own object:
                 // the names recorded at claim time carry the exclusion.
                 Definition::Section(r) => Some(&files[r.file.index()])
-                    .filter(|obj| excluded(obj) || opts.excluded_lto_symbols.contains(g.name)),
+                    .filter(|obj| excluded(obj) || opts.excluded_lto_symbols.contains(g.name())),
                 // A COMMON is hidden if any excluded member declares it.
                 Definition::Common { .. } => files.iter().enumerate().find_map(|(i, obj)| {
                     (excluded(&obj)
@@ -135,7 +135,7 @@ pub fn check_excluded_references(
             if let Some(obj) = definer {
                 anyhow::bail!(
                     "non-exported symbol '{}' in '{}' is referenced by DSO '{}'",
-                    String::from_utf8_lossy(g.name),
+                    String::from_utf8_lossy(g.name()),
                     obj.name,
                     dso.name
                 );
@@ -180,7 +180,7 @@ fn version_local(
     resolution: &Resolution,
     id: bald_input_types::GlobalId,
 ) -> bool {
-    let name = resolution.globals[id.index()].name;
+    let name = resolution.globals[id.index()].name();
     opts.version_script.is_some_and(|script| script.classify(name).is_none())
         && !bald_layout_dyn_common::default_version_alias(files, resolution, id)
             .is_some_and(|alias| resolution.globals[alias.index()].visibility() == 0)

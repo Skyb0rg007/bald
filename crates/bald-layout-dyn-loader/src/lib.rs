@@ -26,9 +26,9 @@ pub fn loader_scope(
     let participating_naked = if shared {
         naked_dynamic_imports.iter().copied().filter(|id| {
             let global = &resolution.globals[id.index()];
-            global.strong_ref != Some(bald_resolve_types::StrongReference::Forced)
+            global.strong_ref() != Some(bald_resolve_types::StrongReference::Forced)
                 || !matches!(global.def, bald_resolve_types::Definition::Dynamic { source, .. } if source.dso().is_some())
-                || defined_by(dsos, &retained_dsos, global.name)
+                || defined_by(dsos, &retained_dsos, global.name())
         }).collect()
     } else if naked_dynamic_imports.is_empty() {
         Vec::new()
@@ -38,7 +38,7 @@ pub fn loader_scope(
             .iter()
             .copied()
             .filter(|&global_index| {
-                let name = resolution.globals[global_index.index()].name;
+                let name = resolution.globals[global_index.index()].name();
                 loaded_dsos.iter().any(|loaded| {
                     let dso = &dsos[loaded.index()];
                     dso.defs.contains_key(name)
@@ -159,7 +159,7 @@ pub fn retain_referenced_roots(
 ) {
     let forced: FxHashSet<_> = imports.iter().copied().filter(|id| {
         let global = &resolution.globals[id.index()];
-        global.strong_ref == Some(bald_resolve_types::StrongReference::Forced)
+        global.strong_ref() == Some(bald_resolve_types::StrongReference::Forced)
             && !matches!(global.def, bald_resolve_types::Definition::Dynamic { source, .. } if source.dso().is_some())
     }).collect();
     if forced.is_empty() {
@@ -180,6 +180,6 @@ pub fn retain_referenced_roots(
         .map(|reference| reference.name)
         .collect();
     imports.retain(|id| {
-        !forced.contains(id) || regular.contains(id) || references.contains(resolution.globals[id.index()].name)
+        !forced.contains(id) || regular.contains(id) || references.contains(resolution.globals[id.index()].name())
     });
 }

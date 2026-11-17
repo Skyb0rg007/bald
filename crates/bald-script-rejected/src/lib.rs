@@ -159,9 +159,9 @@ pub fn restore_late(resolution: &mut Resolution<'_>, dsos: &[bald_dynamic::Share
         }
         // The script override prevented the ordinary DSO classification.
         if global.visibility() == 0 && matches!(global.def, Definition::WeakUndef | Definition::DeferredUndef) {
-            let weak = global.strong_ref.is_none();
+            let weak = global.strong_ref().is_none();
             if let Some((source, symbol)) =
-                dsos.iter().enumerate().find_map(|(i, d)| d.definition(global.name).map(|s| (i, s)))
+                dsos.iter().enumerate().find_map(|(i, d)| d.definition(global.name()).map(|s| (i, s)))
             {
                 global.def = Definition::Dynamic {
                     source: DynamicSource::provider(DsoId::from_usize_unchecked(source)),
@@ -178,7 +178,7 @@ pub fn restore_late(resolution: &mut Resolution<'_>, dsos: &[bald_dynamic::Share
                 };
             }
             if matches!(global.def, Definition::Dynamic { .. })
-                && matches!(global.strong_ref, Some(StrongReference::File(_)))
+                && matches!(global.strong_ref(), Some(StrongReference::File(_)))
             {
                 resolution.strong_dynamic_references.push(id);
             }

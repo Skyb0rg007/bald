@@ -2755,6 +2755,7 @@ dependencies = [
  "bald-script-linker-made",
  "bald-script-sections",
  "bald-script-wrap",
+ "bald-wrap-rename",
  "rustc-hash",
 ]
 
@@ -4011,6 +4012,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-global-name"
+version = "1.0.0"
+
+[[package]]
 name = "bald-gnu-default-order"
 version = "1.0.0"
 dependencies = [
@@ -4796,6 +4801,7 @@ dependencies = [
  "bald-script-text",
  "bald-script-types",
  "bald-special-output",
+ "bald-wrap-rename",
  "libc",
  "memmap2",
  "rustc-hash",
@@ -7905,6 +7911,7 @@ dependencies = [
  "bald-resolve-extract-worklist",
  "bald-resolve-types",
  "bald-script-name",
+ "bald-wrap-rename",
  "rustc-hash",
  "tempfile",
 ]
@@ -15875,6 +15882,7 @@ dependencies = [
  "bald-resolve-script-opening",
  "bald-resolve-types",
  "bald-script-name",
+ "bald-wrap-rename",
  "rustc-hash",
 ]
 
@@ -16391,6 +16399,7 @@ dependencies = [
  "bald-rayon",
  "bald-resolve-shard-state",
  "bald-resolve-types",
+ "bald-wrap-rename",
  "rustc-hash",
  "tempfile",
 ]
@@ -16430,6 +16439,7 @@ name = "bald-resolve-types"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-global-name",
  "bald-input-name",
  "bald-input-storage",
  "bald-input-types",
@@ -18919,6 +18929,15 @@ dependencies = [
  "bald-wasm-parse",
  "bald-wasm-resolution",
  "hashbrown 0.15.5",
+]
+
+[[package]]
+name = "bald-wrap-rename"
+version = "1.0.0"
+dependencies = [
+ "bald-input-storage",
+ "bald-resolve-types",
+ "rustc-hash",
 ]
 
 [[package]]

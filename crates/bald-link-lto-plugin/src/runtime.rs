@@ -342,7 +342,7 @@ pub fn retain_shared(
         bald_lto_rescan::groups::restore_reads(keys, raw, &libraries, &live, &selection.load_at, &mut scan);
     }
     if !roots.wrap.is_empty() {
-        let renames = bald_resolve_types::wrap_rename::build_wrap_rename(storage, roots.wrap);
+        let renames = bald_wrap_rename::build_wrap_rename(storage, roots.wrap);
         bald_resolve_extract_demand::DemandScan::with_renames(&mut scan, keys, &renames);
     }
     bald_lto_rescan::omit_root_ir_references(keys, raw, roots, &libraries, &live, &mut scan);

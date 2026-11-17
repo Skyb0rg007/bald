@@ -192,7 +192,7 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
                     Definition::Section(origin) => origin,
                     Definition::LinkerDefined => {
                         return script_syms
-                            .get(resolution.globals[gidx.index()].name)
+                            .get(resolution.globals[gidx.index()].name())
                             .copied()
                             .context("script IFUNC without an evaluated resolver");
                     }

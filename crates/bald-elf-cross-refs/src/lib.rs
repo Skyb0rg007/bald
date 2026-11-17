@@ -163,14 +163,14 @@ pub fn target_section<'a>(
                 });
             }
         }
-        if let Some(&(_, target)) = resolution.linker_aliases.iter().find(|(name, _)| *name == symbol.name) {
+        if let Some(&(_, target)) = resolution.linker_aliases.iter().find(|(name, _)| *name == symbol.name()) {
             global = resolution.lookup_idx(target)?;
             continue;
         }
         if !matches!(symbol.def, Definition::LinkerDefined) || bounds == BoundPolicy::Deferred {
             return None;
         }
-        return bald_layout_script_bounds::bound(symbol.name, outsecs, base)
+        return bald_layout_script_bounds::bound(symbol.name(), outsecs, base)
             .and_then(|bound| bound.section(outsecs))
             .map(TargetSection::Output);
     }

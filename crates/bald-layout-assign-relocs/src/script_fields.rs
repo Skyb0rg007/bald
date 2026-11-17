@@ -74,7 +74,7 @@ pub fn validate(
                 if !matches!(definition.def, Definition::LinkerDefined) {
                     continue;
                 }
-                let absolute = matches!(owners.get(definition.name), Some(SymbolSection::Absolute));
+                let absolute = matches!(owners.get(definition.name()), Some(SymbolSection::Absolute));
                 let preemptible = lld
                     && layout
                         .synthetic

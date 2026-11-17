@@ -94,7 +94,7 @@ pub fn gnu_export_overrides(
         if let Some(prior) = dsos
             .iter()
             .filter(|dso| dso.rank != 0 && dso.rank < file.origin.rank())
-            .find_map(|dso| dso.defs.get(global.name))
+            .find_map(|dso| dso.defs.get(global.name()))
         {
             let functions = [bald_elf_types::STT_FUNC, bald_elf_types::STT_GNU_IFUNC];
             let kind = if symbol.binding() == bald_elf_types::STB_WEAK
@@ -162,7 +162,7 @@ pub fn ppc64_local_entries(
     for &id in globals {
         let Some(metadata) = dynamic_metadata(id, resolution, effective) else { continue };
         let Some(provider) = metadata.source.dso().and_then(|dso| dsos.get(dso.index())) else { continue };
-        let Some(symbol) = provider.definition(resolution.globals[id.index()].name) else { continue };
+        let Some(symbol) = provider.definition(resolution.globals[id.index()].name()) else { continue };
         let other = symbol.other & 0xe0;
         if other != 0 {
             let entry = overrides.entry(id).or_insert((u16::from(metadata.sym_type), metadata.size));

@@ -150,14 +150,17 @@ impl DynamicSource {
 }
 
 const _: [(); 4] = [(); std::mem::size_of::<DynamicSource>()];
+#[derive(Clone, Copy)]
 pub struct Global<'link> {
-    pub name: &'link [u8],
+    name_start: bald_global_name::NamePtr<'link>,
+    name_len: u32,
+    /// Origin of a non-weak undefined reference, if one was seen, as
+    /// `strong_ref()` encodes it: 0 none, 1 forced, 2 expression, else file + 3.
+    strong: u32,
     pub def: Definition,
     /// Absolute address, filled in after layout.
     pub value: SymbolValue,
     pub rank: u8,
-    /// Origin of a non-weak undefined reference, if one was seen.
-    pub strong_ref: Option<StrongReference>,
     /// Low nibble: ELF type. Bits 4–6: archive visibility; bit 7: settled IR COMMON provider.
     pub undef_type: u8,
     /// Merged ELF visibility; non-default undefined symbols cannot bind dynamically.
@@ -224,7 +227,7 @@ pub const fn tls_mismatch(tls: u8, definition_is_tls: bool) -> bool {
 }
 
 // Definition-history and TLS state must not enlarge this hot table.
-const _: [(); 64] = [(); std::mem::size_of::<Global<'static>>()];
+const _: [(); 56] = [(); std::mem::size_of::<Global<'static>>()];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StrongReference {
@@ -264,13 +267,43 @@ impl<'link> Global<'link> {
     }
 
     #[inline]
+    pub fn name(&self) -> &'link [u8] {
+        // SAFETY: the pair was produced together by `NamePtr::new`.
+        unsafe { self.name_start.get(self.name_len) }
+    }
+    #[inline]
+    pub fn set_name(&mut self, name: &'link [u8]) {
+        (self.name_start, self.name_len) = bald_global_name::NamePtr::new(name);
+    }
+    #[inline]
+    pub fn strong_ref(&self) -> Option<StrongReference> {
+        match self.strong {
+            0 => None,
+            1 => Some(StrongReference::Forced),
+            2 => Some(StrongReference::Expression),
+            file => Some(StrongReference::File(FileId::from_u32(file - 3))),
+        }
+    }
+    #[inline]
+    pub fn set_strong_ref(&mut self, reference: Option<StrongReference>) {
+        self.strong = match reference {
+            None => 0,
+            Some(StrongReference::Forced) => 1,
+            Some(StrongReference::Expression) => 2,
+            Some(StrongReference::File(file)) => file.get().checked_add(3).expect("input file index overflow"),
+        };
+    }
+
+    #[inline]
     pub fn undefined(name: &'link [u8]) -> Self {
+        let (name_start, name_len) = bald_global_name::NamePtr::new(name);
         Self {
-            name,
+            name_start,
+            name_len,
+            strong: 0,
             def: Definition::WeakUndef,
             value: SymbolValue::ZERO,
             rank: RANK_UNDEF,
-            strong_ref: None,
             undef_type: STT_NOTYPE,
             visibility: 0,
             tls: 0,
@@ -299,19 +332,19 @@ impl<'link> Global<'link> {
     /// A genuinely weak unresolved target, excluding waived strong references.
     #[inline]
     pub fn is_unbound_weak(&self) -> bool {
-        self.strong_ref.is_none() && self.is_undefined_weak()
+        self.strong_ref().is_none() && self.is_undefined_weak()
     }
 
     /// Earliest strong input or forced reference, for positional DSO selection.
     pub fn strong_reference(&self) -> Option<StrongReference> {
-        self.strong_ref
+        self.strong_ref()
     }
 
     /// Binding preserved for a definition lost during COMDAT selection.
     pub fn unresolved_binding(&self) -> u8 {
         if self.lost_copy == LostCopy::Unique {
             bald_elf_types::STB_GNU_UNIQUE
-        } else if self.strong_ref.is_some() {
+        } else if self.strong_ref().is_some() {
             bald_elf_types::STB_GLOBAL
         } else {
             bald_elf_types::STB_WEAK
@@ -766,6 +799,13 @@ pub struct WrapRenames<'link> {
 }
 
 impl<'link> WrapRenames<'link> {
+    /// The renames `names` maps, with the length summary lookups filter by.
+    pub fn new(names: FxHashMap<&'link [u8], &'link [u8]>) -> Self {
+        let (lengths, max_len) = names
+            .keys()
+            .fold((0u64, 0usize), |(bits, max), name| (bits | (1 << (name.len() % 64)), max.max(name.len())));
+        Self { names, lengths, max_len }
+    }
     pub fn iter(&self) -> impl Iterator<Item = (&&'link [u8], &&'link [u8])> {
         self.names.iter()
     }
@@ -787,8 +827,6 @@ impl<'link> WrapRenames<'link> {
         self.names.is_empty()
     }
 }
-
-pub mod wrap_rename;
 
 /// ld.lld's --wrap also sends a file's references through its own defined
 /// `foo` to `__wrap_foo` (GNU ld renames only undefined references, as

@@ -143,7 +143,7 @@ pub fn key(l: RelocationLayout<'_, '_>, r: &Resolution<'_>, scope: &Scope) -> [u
         k.word(l.global_flags[i] as u64);
         k.optional(l.got.global_addr_offset(id, l.got_addr_off_global));
         let g = &r.globals[i];
-        k.bytes(g.name);
+        k.bytes(g.name());
         k.hashed(&g.def);
         k.optional(g.value());
     }

@@ -180,13 +180,13 @@ fn ppc_imports<'link, const LLD: bool, const SMALL: bool>(
     let lld = LLD;
     let prefix = |index| if SMALL { 18 } else { ppc_prefix_len(index, lld) };
     let bytes = if LLD || SMALL {
-        imports.iter().map(|id| resolution.globals[id.index()].name.len()).sum::<usize>()
+        imports.iter().map(|id| resolution.globals[id.index()].name().len()).sum::<usize>()
             + imports.len() * (if LLD { 6 } else { 18 } + usize::from(notoc) * 6)
     } else {
         imports
             .iter()
             .enumerate()
-            .map(|(index, id)| prefix(index) + resolution.globals[id.index()].name.len() + usize::from(notoc) * 6)
+            .map(|(index, id)| prefix(index) + resolution.globals[id.index()].name().len() + usize::from(notoc) * 6)
             .sum()
     };
     let mut remaining = storage.with_arena(|arena| arena.slice_zeroed::<u8>(bytes));
@@ -196,7 +196,7 @@ fn ppc_imports<'link, const LLD: bool, const SMALL: bool>(
             .iter()
             .enumerate()
             .flat_map(|(index, global)| {
-                let spelling = resolution.globals[global.index()].name;
+                let spelling = resolution.globals[global.index()].name();
                 let (ordinary, full) = ppc_name_with_prefix(&mut remaining, index, lld, spelling, true, prefix(index));
                 let address = base + index as u64 * entry_size;
                 [
@@ -210,7 +210,7 @@ fn ppc_imports<'link, const LLD: bool, const SMALL: bool>(
             .iter()
             .enumerate()
             .map(|(index, global)| {
-                let spelling = resolution.globals[global.index()].name;
+                let spelling = resolution.globals[global.index()].name();
                 let (ordinary, _) = ppc_name_with_prefix(&mut remaining, index, lld, spelling, false, prefix(index));
                 (Sym { st_value: base + index as u64 * entry_size, ..template }, ordinary)
             })

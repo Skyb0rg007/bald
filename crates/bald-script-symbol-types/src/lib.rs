@@ -154,7 +154,7 @@ fn script_symbols_observed(
     if !resolution.linker_aliases.is_empty() && !symbols.is_empty() {
         let scripted: rustc_hash::FxHashSet<_> = script.symbols().into_iter().map(|(name, ..)| name).collect();
         let mut inherited: FxHashMap<_, _> =
-            symbols.iter().map(|symbol| (resolution.globals[symbol.global.index()].name, *symbol)).collect();
+            symbols.iter().map(|symbol| (resolution.globals[symbol.global.index()].name(), *symbol)).collect();
         for &(alias, target) in &resolution.linker_aliases {
             if scripted.contains(alias) {
                 continue;

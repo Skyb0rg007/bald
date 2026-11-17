@@ -209,7 +209,7 @@ pub fn default_version_alias(
     let symbol = &file.symbols[def.sym.index()];
     file.symbols[file.first_global..].iter().find_map(|candidate| {
         let name = file.sym_name(candidate);
-        let version = name.strip_prefix(global.name)?.strip_prefix(b"@@")?;
+        let version = name.strip_prefix(global.name())?.strip_prefix(b"@@")?;
         if version.is_empty()
             || candidate.is_undef()
             || candidate.st_shndx != symbol.st_shndx
