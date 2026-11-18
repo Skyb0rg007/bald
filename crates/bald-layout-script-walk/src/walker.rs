@@ -894,8 +894,8 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             overlay_group,
             (address, lma, size),
             !bald_layout_script_output::cursor_tbss(outsec, inputs.lld),
-        );
-        Ok(())
+        )
+        .map_err(|error| bald_error::invalid_invocation(format!("{}: {error}", String::from_utf8_lossy(&outsec.name))))
     }
     fn eval_address(&mut self, expression: &Expr, dot: u64) -> Result<u64> {
         let saved = provide::address(

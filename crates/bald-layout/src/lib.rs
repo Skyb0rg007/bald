@@ -253,8 +253,7 @@ fn compute_retry<'link>(
             .secs
             .iter()
             .filter(|section| section.flags & SHF_ALLOC != 0)
-            .map(|section| section.size)
-            .sum::<u64>()
+            .fold(0u64, |total, section| total.saturating_add(section.size))
             .saturating_mul(2)
             >= retry.aarch64_branch_range.unsigned_abs();
     let errata = errata::selected((retry.arch, plan.build_inputs.dsos, resolution), retry.errata, retry.cortex_a8);
@@ -779,7 +778,10 @@ fn prepare_base<'link>(
         && options.scan.arch == Arch::X86_64
         && (files.iter().any(|file| file.symbol_features.has_large_offset())
             || bin.outsecs.secs.iter().any(|s| s.size >= large)
-            || (bin.outsecs.secs.iter()).filter(|s| s.flags & SHF_ALLOC != 0).map(|s| s.size).sum::<u64>() >= 7 << 28)
+            || (bin.outsecs.secs.iter())
+                .filter(|s| s.flags & SHF_ALLOC != 0)
+                .fold(0u64, |total, s| total.saturating_add(s.size))
+                >= 7 << 28)
     {
         let mut copy = bin.duplicate(storage);
         copy.merge_writes = bin.merge_writes.clone();

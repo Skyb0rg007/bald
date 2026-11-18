@@ -351,5 +351,12 @@ pub fn partial_lma(
         .and_then(|index| inputs.layout.sections.commands().get(index))
         .and_then(bald_script_sections::Command::output)
         .and_then(|output| output.overlay);
-    crate::advance_cursor(overlay, dot, group, (output.addr, output.addr, output.size), !crate::is_tbss(output));
+    // An ET_REL output serializes addresses as zero, so a script address
+    // that wraps only leaves the counter where it was.
+    let advances = !crate::is_tbss(output);
+    if crate::advance_cursor(overlay, dot, group, (output.addr, output.addr, output.size), advances).is_err()
+        && advances
+    {
+        *dot = output.addr.wrapping_add(output.size);
+    }
 }

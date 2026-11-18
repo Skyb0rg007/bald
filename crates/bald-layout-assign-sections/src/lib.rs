@@ -976,7 +976,8 @@ pub fn prepare<'link>(
                 file_data_end,
                 relro_addr,
                 relro_offset,
-                relro_size,
+                // Headerless output plans no PT_GNU_RELRO, so it emits none.
+                relro_size: if relro_phdr { relro_size } else { 0 },
                 stack_exec,
                 filler: opts.control.filler,
                 incremental: opts.incremental,

@@ -303,6 +303,8 @@ pub fn place_absorbed(
         synthetic.offset = file + offset;
     }
 }
+/// Moves the location counter past a placed section. A section whose end
+/// wraps around the address space fails the link, as in ld.
 #[inline]
 pub fn advance_cursor(
     overlay: &mut bald_script_symbol_types::snapshots::Overlay,
@@ -310,7 +312,10 @@ pub fn advance_cursor(
     group: Option<u32>,
     (address, lma, size): (u64, u64, u64),
     advances: bool,
-) {
+) -> anyhow::Result<()> {
+    let wraps =
+        |what: &str, at: u64| anyhow::anyhow!("{what} {at:#x} plus size {size:#x} wraps around the address space");
+    let end = address.checked_add(size).ok_or_else(|| wraps("address", address))?;
     match group {
         Some(group) => {
             if overlay.group != Some(group) {
@@ -319,8 +324,8 @@ pub fn advance_cursor(
                 overlay.end = address;
             }
             overlay.interrupted = false;
-            overlay.lma = lma + size;
-            overlay.end = overlay.end.max(address + size);
+            overlay.lma = lma.checked_add(size).ok_or_else(|| wraps("load address", lma))?;
+            overlay.end = overlay.end.max(end);
             if advances {
                 *dot = overlay.end;
             }
@@ -328,10 +333,11 @@ pub fn advance_cursor(
         None => {
             overlay.interrupted = overlay.group.is_some();
             if advances {
-                *dot = address + size;
+                *dot = end;
             }
         }
     }
+    Ok(())
 }
 
 pub fn is_tbss(section: &OutputSection) -> bool {

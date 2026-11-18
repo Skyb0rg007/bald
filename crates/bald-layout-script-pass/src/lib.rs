@@ -476,7 +476,16 @@ pub fn assign(
             if phdrs.is_some() {
                 bald_layout_script_phdr_members::apply_note_types(sc, outsecs, order, anchors)?;
             }
-            let relro = live_relro.map(|bounds| (bounds.start, bounds.region_end - bounds.start));
+            let relro = live_relro
+                .map(|bounds| {
+                    let size = bounds.region_end.checked_sub(bounds.start).ok_or_else(|| {
+                        bald_error::invalid_invocation(
+                            "DATA_SEGMENT_RELRO_END: the RELRO region wraps around the address space",
+                        )
+                    })?;
+                    Ok::<_, anyhow::Error>((bounds.start, size))
+                })
+                .transpose()?;
             let mut pass = pass;
             if let Some(headers) = &mut phdrs {
                 apply_at_padding(sc, outsecs, order, anchors, headers, &mut pass.file_offset)?;

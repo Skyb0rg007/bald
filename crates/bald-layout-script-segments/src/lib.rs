@@ -508,10 +508,17 @@ fn layout_retained(
                     })?);
                     lma_end = u128::from(o.lma.get()) + if is_tbss(o) { 0 } else { u128::from(o.size) };
                 }
-                segment.offset + o.lma.get().wrapping_sub(segment.paddr)
+                segment.offset.checked_add(o.lma.get().wrapping_sub(segment.paddr))
             } else {
-                segment.offset + (o.addr - segment.vaddr)
-            };
+                o.addr.checked_sub(segment.vaddr).and_then(|delta| segment.offset.checked_add(delta))
+            }
+            .filter(|start| start.checked_add(o.size).is_some())
+            .ok_or_else(|| {
+                bald_error::invalid_invocation(format!(
+                    "section `{}' can't be allocated in its segment",
+                    String::from_utf8_lossy(&o.name)
+                ))
+            })?;
             if o.is_nobits() {
                 let held = declared && !is_tbss(o) && last_loaded.is_some_and(|last| at < last);
                 o.offset = FileOffset::new(if held { section_offset } else { offset });
