@@ -294,7 +294,7 @@ fn parse_archive_impl<'link, const UNIQUE_NAMES: bool, const LTO_IDENTIFIERS: bo
                         }) =>
                 {
                     bald_input_cache_state::note_miss(context.cache_recorder(), &member_path);
-                    &[]
+                    bald_input_storage::MISSING_THIN_MEMBER.as_slice()
                 }
                 Err(error) => return Err(error.context(format!("{archive_name}: thin archive member"))),
             };

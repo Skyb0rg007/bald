@@ -588,6 +588,9 @@ fn object_parse_impl<'link>(
     data: &'link [u8],
     options: ParseOptions<'link>,
 ) -> Result<ObjectParse<'link>> {
+    if bald_input_storage::is_missing_thin_member(data) {
+        anyhow::bail!("error opening thin archive member: No such file or directory");
+    }
     let name_hash_keys = storage.name_hash().keys();
     let headers = parse_headers(storage, name, data)?;
     let Some((headers, mut scan)) = scan_sections(storage, name, headers, options)? else {

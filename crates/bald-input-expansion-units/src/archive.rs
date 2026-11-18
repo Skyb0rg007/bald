@@ -39,7 +39,7 @@ pub fn expand<'link>(
                     && member.data.get(16..18).is_some_and(|kind| {
                         if member.data[5] == bald_elf_types::ELFDATA2MSB { kind == [0, 1] } else { kind == [1, 0] }
                     })
-                || thin && member.data.is_empty()
+                || thin && bald_input_storage::is_missing_thin_member(member.data)
         };
         reports.record(path, position, members.iter().filter(loadable).map(|member| member.name));
     }
@@ -106,7 +106,7 @@ pub fn expand<'link>(
             }
         }
         let foreign = nonrel || (!member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data));
-        let missing = thin && member.data.is_empty() && index.is_some();
+        let missing = thin && bald_input_storage::is_missing_thin_member(member.data) && index.is_some();
         if foreign && !missing && input_context.lld() && !(rlib && member.name.ends_with("(lib.rmeta)")) {
             let inner = member.name.get(path.len() + 1..member.name.len() - 1).unwrap_or(member.name);
             input_context.warn(format_args!("{path}: archive member '{inner}' is neither ET_REL nor LLVM bitcode"));
