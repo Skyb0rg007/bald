@@ -2915,6 +2915,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-copies"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-replace-object",
+ "bald-elf-types",
+ "rustc-hash",
+]
+
+[[package]]
 name = "bald-elf-replace-ctf"
 version = "1.0.0"
 dependencies = [
@@ -3254,6 +3264,7 @@ dependencies = [
 name = "bald-elf-replace-plan"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-replace-copies",
  "bald-elf-replace-eh",
  "bald-elf-replace-elf",
  "bald-elf-replace-image",

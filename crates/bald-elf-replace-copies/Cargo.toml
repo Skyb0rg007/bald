@@ -1,0 +1,16 @@
+[package]
+name = "bald-elf-replace-copies"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
+bald-elf-replace-object = { path = "../bald-elf-replace-object" }
+bald-elf-types = { path = "../bald-elf-types" }
+rustc-hash = { workspace = true }
+
+[lints]
+workspace = true

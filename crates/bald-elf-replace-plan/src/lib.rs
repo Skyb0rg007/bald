@@ -241,7 +241,7 @@ pub fn plan(
             ));
         }
     }
-    let names = names_of(objects);
+    let names = bald_elf_replace_copies::names_of(objects.iter().map(|(object, _)| *object));
     // Multiple providers require a full link: the image does not record the winner.
     let mut image_globals = FxHashMap::default();
     for (name, symbol) in image.globals(&names) {
@@ -510,20 +510,6 @@ fn template(
     Ok(())
 }
 /// Every global name the objects define or use.
-fn names_of<'a>(objects: &[(&Object<'a>, &Old)]) -> FxHashSet<&'a [u8]> {
-    let mut names = FxHashSet::default();
-    for (object, _) in objects {
-        for (i, symbol) in object.symbols.iter().enumerate() {
-            if symbol.binding() != bald_elf_types::STB_LOCAL {
-                names.insert(object.symbol_name(i));
-            }
-        }
-        for group in &object.groups {
-            names.insert(group.signature);
-        }
-    }
-    names
-}
 /// A provided global: its section, value, whether it is a function and
 /// whether weak, and its size.
 type Provided = (usize, u64, (bool, bool, u8), u64);
@@ -576,10 +562,17 @@ fn definitions_of<'o>(
             }
             continue;
         }
-        // Another changed object's copy, or an earlier one's, wins.
+        // Another changed object's copy, or an earlier one's, wins; input
+        // order, which a patch does not know, picks between weak ones.
+        let weak_owner = elsewhere(name) && pinned.get(name).is_some_and(|pinned| pinned.weak);
         if elsewhere(name) || !claimed.insert(name) {
-            if symbol.binding() != STB_WEAK {
-                return Err(format!("{} is defined by two changed objects", String::from_utf8_lossy(name)));
+            if symbol.binding() != STB_WEAK || weak_owner {
+                let why = if weak_owner {
+                    "has weak definitions in two changed objects"
+                } else {
+                    "is defined by two changed objects"
+                };
+                return Err(format!("{} {why}", String::from_utf8_lossy(name)));
             }
             continue;
         }
@@ -605,19 +598,7 @@ fn definitions_of<'o>(
                 }
                 // Input order selects weak copies; COMDAT copies share one definition.
                 let grouped = (object.groups.iter()).any(|group| group.comdat && group.members.contains(&section));
-                // So are identical copies, as rustc gives each codegen unit.
-                let identical = || {
-                    let mine = object.elf.bytes(section).and_then(|bytes| {
-                        let at = usize::try_from(symbol.value).ok()?;
-                        bytes.get(at..at.checked_add(usize::try_from(symbol.size).ok()?)?)
-                    });
-                    let theirs = (output.offset_of(other.value))
-                        .and_then(|at| bald_elf_replace_elf::span(output.data, at, other.size));
-                    symbol.size == other.size
-                        && mine.is_some()
-                        && mine == theirs
-                        && object.relocations_of(section).is_empty()
-                };
+                let identical = || bald_elf_replace_copies::identical(object, section, symbol, other, output);
                 // A definition the image holds as a local does not show its strength.
                 if matches!(other.binding(), STB_WEAK | bald_elf_types::STB_LOCAL) && !grouped && !identical() {
                     return Err(format!(
