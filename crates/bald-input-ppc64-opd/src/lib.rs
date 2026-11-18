@@ -175,15 +175,18 @@ pub fn prepare_for(out: &mut [u8], mut len: usize, name: &str, code_aliases: boo
         })
         .with_context(|| format!("{name}: bad symbol-table string-table link"))?;
     let names = headers[shstrndx.min(headers.len() - 1)].sh_offset as usize;
-    // GNU infers ELFv1 from .opd; LLD keeps ABI-zero .opd as ordinary data.
-    let descriptors = !lld || ehdr.e_flags & EF_PPC64_ABI != 0;
-    if descriptors
-        && ehdr.e_flags & EF_PPC64_ABI == 0
+    // GNU infers ELFv1 from .opd. LLD keeps an ABI-zero object's .opd as
+    // ordinary data and links it as ELFv2, so every call lands in a
+    // descriptor; LLD mode marks the object ELFv1, which it then refuses
+    // as LLD refuses declared ELFv1. A relocatable output stays as LLD has it.
+    if ehdr.e_flags & EF_PPC64_ABI == 0
+        && (!lld || code_aliases)
         && headers.iter().any(|h| h.sh_size != 0 && c_str(out, names + h.sh_name as usize) == b".opd")
     {
         ehdr.e_flags |= 1;
         out[..size_of::<Ehdr>()].copy_from_slice(bytemuck::bytes_of(&ehdr));
     }
+    let descriptors = !lld;
     let opds: Vec<usize> = (1..headers.len())
         .filter(|&i| {
             let h = &headers[i];
@@ -781,6 +784,8 @@ mod tests {
                 let len = prepare_for(&mut out, len, "t", code_aliases, lld).unwrap();
                 out.truncate(len);
                 let ehdr: Ehdr = read(&out, 0).unwrap();
+                // A final LLD-mode link marks it ELFv1, to be refused.
+                let flags = if lld && abi == 0 && code_aliases { 1 } else { flags };
                 assert_eq!({ ehdr.e_flags }, flags);
                 let sections = headers(&out);
                 assert_eq!(sections.len(), count);
