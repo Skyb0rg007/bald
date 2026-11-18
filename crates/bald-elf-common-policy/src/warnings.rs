@@ -97,11 +97,9 @@ pub fn warn_common(
                     // object's common without size or alignment warnings.
                     dsos.iter().find_map(|dso| dso.definition(global.name()).map(|selected| (dso, selected))).and_then(
                         |(dso, selected)| {
-                            let dynamic_common = selected.size > 0
-                                && dso.enlarges_common(selected)
-                                && !dso.displaces_common(selected);
-                            (!dynamic_common)
-                                .then(|| (selected.size, dso.copy_alignment(selected), dso.name.as_str()))
+                            let dynamic_common =
+                                selected.size > 0 && dso.enlarges_common(selected) && !dso.displaces_common(selected);
+                            (!dynamic_common).then(|| (selected.size, dso.copy_alignment(selected), dso.name.as_str()))
                         },
                     )
                 };
@@ -130,7 +128,8 @@ pub fn warn_common(
             message.starts_with(kind) && (message.contains("is smaller than") || message.contains("changed from"))
         });
         if let Some(kind) = kind {
-            diagnostics.warn(format_args!("NOTE: {kind} discrepancies can cause real problems.  Investigation is advised."));
+            diagnostics
+                .warn(format_args!("NOTE: {kind} discrepancies can cause real problems.  Investigation is advised."));
         }
     }
 }

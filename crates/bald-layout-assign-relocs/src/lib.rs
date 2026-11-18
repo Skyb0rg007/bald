@@ -327,7 +327,12 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                         let toc = |at: u32| obj.symbols.get(at as usize).is_some_and(|t| obj.sym_name(t) == b".TOC.");
                         let bytes = obj.section_bytes(shndx)?;
                         let rewritten = if obj.big_endian {
-                            bald_ppc64_toc_setup::rewritten::<bald_elf_ppc64::V2Be>(bytes, *relas, relocation_index, toc)
+                            bald_ppc64_toc_setup::rewritten::<bald_elf_ppc64::V2Be>(
+                                bytes,
+                                *relas,
+                                relocation_index,
+                                toc,
+                            )
                         } else {
                             bald_ppc64_toc_setup::rewritten::<bald_elf_ppc64::V2>(bytes, *relas, relocation_index, toc)
                         };

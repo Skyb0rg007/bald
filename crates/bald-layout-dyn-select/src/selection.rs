@@ -667,15 +667,14 @@ fn check_unresolved(dsos: &[SharedObject], policy: UnresolvedPolicy, state: &Dem
     if missing.is_empty() {
         return Ok(());
     }
+    // GNU ld reports each missing symbol, not just the first.
     missing.sort_unstable();
-    let name = String::from_utf8_lossy(missing[0]);
-    let message = format!("undefined reference to `{name}'");
+    let messages = missing.iter().map(|name| format!("undefined reference to `{}'", String::from_utf8_lossy(name)));
     match policy.undef_action {
-        bald_args_elf::UndefAction::Fail => bail!("{message}"),
-        bald_args_elf::UndefAction::Warn => eprintln!("bald: warning: {message}"),
-        bald_args_elf::UndefAction::ReportOnly => {
-            eprintln!("bald: error: {message} (--noinhibit-exec: writing the output anyway)")
-        }
+        bald_args_elf::UndefAction::Fail => bail!("{}", messages.collect::<Vec<_>>().join("\n")),
+        bald_args_elf::UndefAction::Warn => messages.for_each(|message| eprintln!("bald: warning: {message}")),
+        bald_args_elf::UndefAction::ReportOnly => messages
+            .for_each(|message| eprintln!("bald: error: {message} (--noinhibit-exec: writing the output anyway)")),
     }
     Ok(())
 }
