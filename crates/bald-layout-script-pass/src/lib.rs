@@ -144,10 +144,10 @@ fn linker_bounds(
     arch: bald_elf_types::Arch,
     order: &[OutputSectionId],
 ) -> Vec<(Vec<u8>, ObjSym)> {
-    let assigned = sc.symbols();
+    let assigned: FxHashSet<&[u8]> = sc.symbols().into_iter().map(|(name, ..)| name).collect();
     sc.symbol_refs()
         .into_iter()
-        .filter(|name| !objsyms.contains_key(*name) && !assigned.iter().any(|(n, ..)| n == name))
+        .filter(|name| !objsyms.contains_key(*name) && !assigned.contains(name))
         .filter_map(|name| {
             let bound = bald_layout_script_bounds::for_script(name, outsecs, base, sc, arch, order)?;
             Some((name.to_vec(), ObjSym::Bound(bound)))
