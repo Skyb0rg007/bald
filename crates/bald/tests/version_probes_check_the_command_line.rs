@@ -17,7 +17,7 @@ fn status(personality: &str, args: &[&str], emulation: Option<&str>) -> bool {
 #[test]
 fn version_and_help_respect_invalid_options() {
     let gnu = "--personality=gnu";
-    for args in [&["-m", "bogus", "--version"][..], &["--version", "-m", "bogus"], &["-mbogus", "-V"]] {
+    for args in [&["-m", "bogus", "--version"][..], &["--version", "-m", "bogus"], &["-m", "bogus", "-V"]] {
         assert!(!status(gnu, args, None), "{args:?}");
     }
     assert!(!status(gnu, &["--version"], Some("bogus")));

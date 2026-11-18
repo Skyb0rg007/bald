@@ -182,11 +182,11 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
 fn gnu_emulation_prescan(argv: &[&str]) -> Result<()> {
     let mut chosen = std::env::var("LDEMULATION").ok();
     let mut args = argv.iter();
+    // Only the separate spelling: bald's own grammar takes ld64 and PE
+    // options that also begin with -m (-map, -major-os-version=...).
     while let Some(&arg) = args.next() {
-        match arg.strip_prefix("-m") {
-            Some("") => chosen = args.next().map(|name| (*name).to_owned()),
-            Some(name) if !name.starts_with("llvm") && !arg.starts_with("--") => chosen = Some(name.to_owned()),
-            _ => {}
+        if arg == "-m" {
+            chosen = args.next().map(|name| (*name).to_owned());
         }
     }
     match chosen {
