@@ -5,7 +5,7 @@ use bald_got_types::tls::Addend;
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{InputSymbolId, SymbolId};
 use bald_output_apply_util::{check_i32, write32_at_off, write64_at_off};
-use bald_output_apply_x86_64_errors::{internal_reloc_err, reloc_err};
+use bald_output_apply_x86_64_errors::reloc_err;
 use bald_reloc::got_target;
 use bald_reloc_scan::{GdForm, LdForm, tlsdesc_relaxable, tlsgd_form, tlsld_form};
 #[inline(always)]
@@ -181,7 +181,7 @@ fn apply_general_dynamic<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<
         return Ok(false);
     }
     let Some(form) = tlsgd_form(src, rela.r_offset) else {
-        return Err(internal_reloc_err(obj, rtype, sym_idx, "internal error: unrelaxable TLSGD at apply time"));
+        return Err(reloc_err(obj, rtype, sym_idx, "is not in a TLS code sequence that can be relaxed"));
     };
     match (form, imported(input) || initial_exec) {
         (GdForm::Small, true) => {
@@ -272,7 +272,7 @@ fn apply_local_dynamic<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_
             dst[off + 12..off + 19].copy_from_slice(&NOPL);
         }
         None => {
-            return Err(internal_reloc_err(obj, rtype, sym_idx, "internal error: unrelaxable TLSLD at apply time"));
+            return Err(reloc_err(obj, rtype, sym_idx, "is not in a TLS code sequence that can be relaxed"));
         }
     }
     Ok(true)
@@ -287,7 +287,7 @@ fn apply_descriptor<const INSPECT: bool>(dst: &mut [u8], input: ApplyInput<'_, '
     }
     let apx = rtype == bald_elf_types::R_X86_64_CODE_4_GOTPC32_TLSDESC;
     if !tlsdesc_relaxable(src, rela.r_offset, apx) {
-        return Err(internal_reloc_err(obj, rtype, sym_idx, "internal error: unrelaxable TLSDESC at apply time"));
+        return Err(reloc_err(obj, rtype, sym_idx, "is not in a TLS code sequence that can be relaxed"));
     }
     if imported(input) || initial_exec {
         dst[off - 2] = 0x8b;
