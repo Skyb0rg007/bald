@@ -22,7 +22,8 @@ pub fn configure_dynamic_table(
     spare_dynamic_tags: u64,
 ) -> (OutputSectionId, u64) {
     let (dt_flags, legacy) = (flags.0, flags.1 && !metadata.lld);
-    let legacy_mask = if legacy { bald_elf_types::DF_BIND_NOW | bald_elf_types::DF_SYMBOLIC } else { 0 };
+    // Under --disable-new-dtags GNU writes DT_FLAGS only for DF_STATIC_TLS.
+    let legacy = legacy && dt_flags & bald_elf_types::DF_STATIC_TLS == 0;
     let dyn_count = metadata.needed_off.len() as u64
         + 4
         + u64::from(!shared && !rodynamic)
@@ -43,7 +44,7 @@ pub fn configure_dynamic_table(
         + if versions.1.is_some() { 2 } else { 0 }
         + if versions.2.is_some() { 2 } else { 0 }
         + u64::from(dt_flags_1 != 0)
-        + u64::from(dt_flags & !legacy_mask != 0)
+        + u64::from(!legacy && dt_flags != 0)
         + u64::from(legacy && dt_flags & bald_elf_types::DF_BIND_NOW != 0)
         + u64::from(!metadata.lld && dt_flags & bald_elf_types::DF_SYMBOLIC != 0)
         + u64::from(dt_flags & DF_TEXTREL != 0)

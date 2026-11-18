@@ -302,18 +302,18 @@ pub fn write(
     if layout.dt_flags & DF_TEXTREL != 0 {
         push(&mut entries, DT_TEXTREL, 0);
     }
-    let mut flags = layout.dt_flags;
+    let flags = layout.dt_flags;
     if !layout.names.lld && flags & bald_elf_types::DF_SYMBOLIC != 0 {
         push(&mut entries, bald_elf_types::DT_SYMBOLIC, 0);
-        if layout.names.legacy_rpath {
-            flags &= !bald_elf_types::DF_SYMBOLIC;
+    }
+    // GNU ld under --disable-new-dtags writes DT_FLAGS only for
+    // DF_STATIC_TLS, and then whole; otherwise DT_BIND_NOW stands alone.
+    let legacy = !layout.names.lld && layout.names.legacy_rpath;
+    if legacy && flags & bald_elf_types::DF_STATIC_TLS == 0 {
+        if flags & bald_elf_types::DF_BIND_NOW != 0 {
+            push(&mut entries, bald_elf_types::DT_BIND_NOW, 0);
         }
-    }
-    if !layout.names.lld && layout.names.legacy_rpath && flags & bald_elf_types::DF_BIND_NOW != 0 {
-        push(&mut entries, bald_elf_types::DT_BIND_NOW, 0);
-        flags &= !bald_elf_types::DF_BIND_NOW;
-    }
-    if flags != 0 {
+    } else if flags != 0 {
         push(&mut entries, DT_FLAGS, flags);
     }
     if layout.gnu_flags_1 != 0 {
