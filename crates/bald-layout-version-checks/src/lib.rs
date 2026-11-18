@@ -11,11 +11,17 @@ use rustc_hash::{FxHashMap, FxHashSet};
 fn defined(definition: Definition) -> bool {
     !matches!(definition, Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. })
 }
-fn missing(name: &[u8]) -> anyhow::Error {
-    bald_error::invalid_invocation(format!(
-        "version script assigns version to undefined symbol `{}` (--no-undefined-version)",
-        String::from_utf8_lossy(name)
-    ))
+/// `--no-undefined-version`'s report: lld names the version (`global` for
+/// an anonymous node, `local` for a `local:` name); GNU ld 2.44 prints
+/// "%s: undefined version: %s".
+fn missing(name: &[u8], version: Option<&BStr>, lld: bool) -> String {
+    let name = String::from_utf8_lossy(name);
+    if lld {
+        let version = version.map_or("global".into(), |version| version.to_str_lossy());
+        format!("version script assignment of '{version}' to symbol '{name}' failed: symbol not defined")
+    } else {
+        format!("{name}: undefined version: {}", version.map_or("".into(), |version| version.to_str_lossy()))
+    }
 }
 
 fn anonymous_warning(diagnostics: Option<&bald_args_diagnostics::Diagnostics>, name: &[u8]) {
@@ -154,13 +160,13 @@ pub fn check(
     }
     // Both GNU ld and lld report every missing name, not just the first.
     let unreported = std::cell::RefCell::new(Vec::new());
-    let report_missing = |name: &[u8]| -> anyhow::Result<()> {
+    let report_missing = |name: &[u8], version: Option<&BStr>| -> anyhow::Result<()> {
         if script.lld
             && let Some(diagnostics) = diagnostics.filter(|d| d.recovering_errors())
         {
-            diagnostics.warn(format_args!("{}", missing(name)));
+            diagnostics.warn(format_args!("{}", missing(name, version, true)));
         } else {
-            unreported.borrow_mut().push(name.to_vec());
+            unreported.borrow_mut().push(missing(name, version, script.lld));
         }
         Ok(())
     };
@@ -277,7 +283,7 @@ pub fn check(
             && !versioned(b"@")
             && !versioned(b"@@")
         {
-            report_missing(name)?;
+            report_missing(name, version)?;
         }
     }
     // Exact C++ checks index definitions once, rather than rescanning all
@@ -418,7 +424,7 @@ pub fn check(
                     }
                     continue;
                 }
-                report_missing(name)?;
+                report_missing(name, node.name())?;
             }
         }
         if script.lld {
@@ -447,7 +453,7 @@ pub fn check(
                     ));
                 }
                 if strict && !has(name) && !versioned_local(script, node, name, &has) {
-                    report_missing(name)?;
+                    report_missing(name, Some(b"local".as_bstr()))?;
                 }
             }
         }
@@ -456,19 +462,14 @@ pub fn check(
                 if let Some(name) = pattern.exact_name()
                     && !all_cpp.contains(name)
                 {
-                    report_missing(name)?;
+                    report_missing(name, node.name())?;
                 }
             }
         }
     }
     let unreported = unreported.into_inner();
-    if let [first, rest @ ..] = unreported.as_slice() {
-        let mut message = missing(first).to_string();
-        for name in rest {
-            message.push('\n');
-            message.push_str(&missing(name).to_string());
-        }
-        return Err(bald_error::invalid_invocation(message));
+    if !unreported.is_empty() {
+        return Err(bald_error::invalid_invocation(unreported.join("\n")));
     }
     Ok(())
 }

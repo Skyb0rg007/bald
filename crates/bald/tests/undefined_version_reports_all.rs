@@ -17,6 +17,13 @@ fn every_missing_version_script_name_is_reported() {
         let (_, output) = t.link(&[personality, "-shared", &script, "--no-undefined-version"]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success());
-        assert!(stderr.contains("`n1`") && stderr.contains("`n2`"), "{personality}: {stderr}");
+        // Each in its reference linker's words.
+        let reported = |name: &str| {
+            stderr.contains(&format!("{name}: undefined version: V1"))
+                || stderr.contains(&format!("version script assignment of 'V1' to symbol '{name}' failed"))
+        };
+        assert!(reported("n1") && reported("n2"), "{personality}: {stderr}");
+        let gnu = personality.ends_with("gnu");
+        assert_eq!(stderr.contains("undefined version: V1"), gnu, "{personality}: {stderr}");
     }
 }
