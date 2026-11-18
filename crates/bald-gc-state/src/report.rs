@@ -1,13 +1,15 @@
 //! Report the sections newly removed by a GC sweep.
 use anyhow::Result;
 use bald_input_types::FileRef;
+/// Each file's section liveness, where the sweep recorded it.
+type Liveness<'a> = &'a [Option<Vec<bool>>];
 /// GNU ld (`elf_gc_sweep`) names only collected sections with a nonzero
 /// size; LLD names every one. `commons` lists the files of collected
 /// common symbols, in file order: LLD names one `COMMON` per symbol ahead of
 /// every section, GNU one per file after that file's sections.
 pub fn collected_sections(
     files: &[FileRef<'_>],
-    (before, after): (&[Option<Vec<bool>>], &[Option<Vec<bool>>]),
+    (before, after): (Liveness<'_>, Liveness<'_>),
     commons: &[usize],
     gnu: bool,
     writer: &mut dyn std::io::Write,
