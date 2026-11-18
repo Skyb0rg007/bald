@@ -19,17 +19,37 @@ pub fn absolute_pair<A: Abi>(
     index: usize,
     is_toc: impl Fn(u32) -> bool,
 ) -> bool {
-    let Some(rela) = relas.get(index) else {
+    let Some((first, high)) = matching_pair::<A>(dst, relas, index, is_toc) else {
         return false;
     };
+    if high {
+        let one = read32::<A>(dst, first);
+        write32::<A>(dst, first, LIS_R2 | (one & 0xffff));
+    }
+    true
+}
+
+/// Whether `relas[index]` is one of the pair [`absolute_pair`] rewrites in
+/// `section` (the input's bytes). GNU's `--emit-relocs` then records
+/// `R_PPC64_ADDR16_HA`/`_LO` against `.TOC.` with no addend in its place.
+pub fn rewritten<A: Abi>(section: &[u8], relas: Relocations<'_>, index: usize, is_toc: impl Fn(u32) -> bool) -> bool {
+    matching_pair::<A>(section, relas, index, is_toc).is_some()
+}
+
+/// The pair's first instruction offset, and whether `index` is its `HA`.
+fn matching_pair<A: Abi>(
+    bytes: &[u8],
+    relas: Relocations<'_>,
+    index: usize,
+    is_toc: impl Fn(u32) -> bool,
+) -> Option<(usize, bool)> {
+    let rela = relas.get(index)?;
     let high = match rela.rtype() {
         R_PPC64_REL16_HA => index,
         R_PPC64_REL16_LO if index > 0 => index - 1,
-        _ => return false,
+        _ => return None,
     };
-    let (Some(ha), Some(lo)) = (relas.get(high), relas.get(high + 1)) else {
-        return false;
-    };
+    let (ha, lo) = (relas.get(high)?, relas.get(high + 1)?);
     if ha.rtype() != R_PPC64_REL16_HA
         || lo.rtype() != R_PPC64_REL16_LO
         || ha.sym() != lo.sym()
@@ -37,18 +57,13 @@ pub fn absolute_pair<A: Abi>(
         || (ha.r_addend, lo.r_addend) != (0, 4)
         || !is_toc(ha.sym())
     {
-        return false;
+        return None;
     }
     let first = insn(ha.r_offset as usize);
-    if dst.len() < first + 8 {
-        return false;
+    if bytes.len() < first + 8 {
+        return None;
     }
-    let (one, two) = (read32::<A>(dst, first), read32::<A>(dst, first + 4));
-    if !matches!(one & 0xffff_0000, ADDIS_R2_R12 | LIS_R2) || two & 0xffff_0000 != ADDI_R2_R2 {
-        return false;
-    }
-    if index == high {
-        write32::<A>(dst, first, LIS_R2 | (one & 0xffff));
-    }
-    true
+    let (one, two) = (read32::<A>(bytes, first), read32::<A>(bytes, first + 4));
+    (matches!(one & 0xffff_0000, ADDIS_R2_R12 | LIS_R2) && two & 0xffff_0000 == ADDI_R2_R2)
+        .then_some((first, index == high))
 }

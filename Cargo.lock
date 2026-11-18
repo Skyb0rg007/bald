@@ -5510,6 +5510,7 @@ dependencies = [
  "bald-layout-script-types",
  "bald-layout-types",
  "bald-output-eh-reloc",
+ "bald-ppc64-toc-setup",
  "bald-rayon",
  "bald-reloc",
  "bald-reloc-records",

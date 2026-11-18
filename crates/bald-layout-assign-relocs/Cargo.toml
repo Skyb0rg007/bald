@@ -10,6 +10,7 @@ edition.workspace = true
 bald-elf-i386 = { path = "../bald-elf-i386" }
 bald-reloc-records = { path = "../bald-reloc-records" }
 bald-reloc-scan-ppc64 = { path = "../bald-reloc-scan-ppc64" }
+bald-ppc64-toc-setup = { path = "../bald-ppc64-toc-setup" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-elf-reloc-names = { path = "../bald-elf-reloc-names" }
 bald-got-types = { path = "../bald-got-types" }

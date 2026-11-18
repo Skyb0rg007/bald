@@ -315,6 +315,31 @@ pub fn build<'link>(inputs: EmitRelocInputs<'_, 'link>) -> Result<EmitRelocOutpu
                     }
                     let mut addend = rela.r_addend;
                     let mut relaxed_ifunc = None;
+                    // GNU's non-PIC ELFv2 global entry takes `.TOC.` itself
+                    // (`lis r2,.TOC.@ha`), and its records say so.
+                    if obj.e_machine == bald_elf_types::EM_PPC64
+                        && !lld
+                        && !pic
+                        && !shared
+                        && obj.e_flags & 3 != 1
+                        && matches!(rtype, bald_elf_ppc64::R_PPC64_REL16_HA | bald_elf_ppc64::R_PPC64_REL16_LO)
+                    {
+                        let toc = |at: u32| obj.symbols.get(at as usize).is_some_and(|t| obj.sym_name(t) == b".TOC.");
+                        let bytes = obj.section_bytes(shndx)?;
+                        let rewritten = if obj.big_endian {
+                            bald_ppc64_toc_setup::rewritten::<bald_elf_ppc64::V2Be>(bytes, *relas, relocation_index, toc)
+                        } else {
+                            bald_ppc64_toc_setup::rewritten::<bald_elf_ppc64::V2>(bytes, *relas, relocation_index, toc)
+                        };
+                        if rewritten {
+                            rtype = if rtype == bald_elf_ppc64::R_PPC64_REL16_HA {
+                                bald_elf_ppc64::R_PPC64_ADDR16_HA
+                            } else {
+                                bald_elf_ppc64::R_PPC64_ADDR16_LO
+                            };
+                            addend = 0;
+                        }
+                    }
                     if obj.e_machine == bald_elf_types::EM_386
                         && !lld
                         && !unallocated
