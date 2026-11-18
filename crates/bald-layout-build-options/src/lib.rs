@@ -129,6 +129,7 @@ pub fn bin_finish_options<'opts>(opts: &'opts Options<'opts>) -> bald_layout_bin
         gc_sections: opts.sections.gc_sections,
         force_common: opts.script.force_common,
         orphan_handling: opts.script.orphan_handling,
+        script_tails: !opts.dynamic.lld_exports || opts.target.tail_merge_strings,
         sort_common: opts.script.sort_common,
         package_metadata: opts.image.package_metadata,
         memtag: opts.image.memtag,

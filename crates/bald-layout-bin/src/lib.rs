@@ -43,6 +43,8 @@ pub struct BinFinishOptions<'a> {
     pub gc_sections: bool,
     pub force_common: bool,
     pub orphan_handling: bald_args_elf::OrphanHandling,
+    /// Script-placed strings that end others are stored as their tails.
+    pub script_tails: bool,
     pub sort_common: bald_args_elf::SortCommon,
     pub package_metadata: Option<&'a str>,
     pub memtag: bald_args_elf_formats::Memtag,
@@ -685,6 +687,7 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
         script_merge::Policy {
             script: opts.script.filter(|_| !relocatable && (core_options.mode.merge_sections() || ordered_orphans)),
             ordered_orphans,
+            tails: opts.script_tails,
         },
     )?;
     let own = hosted::own_contents(&outsecs, &script_plans);

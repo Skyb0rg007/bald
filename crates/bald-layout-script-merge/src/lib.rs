@@ -48,6 +48,8 @@ pub struct Policy<'a> {
     pub script: Option<&'a bald_script_sections::Sections>,
     /// GNU default outputs whose mixed inputs were kept in source order.
     pub ordered_orphans: bool,
+    /// Store a string that ends another as that one's tail (GNU ld; lld at -O2).
+    pub tails: bool,
 }
 pub fn plan<'link>(
     storage: &'link LinkStorage,
@@ -58,7 +60,7 @@ pub fn plan<'link>(
     first_map: usize,
     policy: Policy<'_>,
 ) -> Result<Vec<PendingBlock<'link>>> {
-    let Policy { script, ordered_orphans } = policy;
+    let Policy { script, ordered_orphans, tails } = policy;
     let mut blocks = Vec::new();
     let Some(script) = script else {
         return Ok(blocks);
@@ -121,7 +123,7 @@ pub fn plan<'link>(
                 gone[other] = true;
                 compact = true;
             }
-            let (block, size) = merge(storage, plan.out_sec, &class)?;
+            let (block, size) = merge(storage, plan.out_sec, &class, tails)?;
             for &(_, section, _) in &class.members {
                 let placement = placements
                     .get_mut(section.file().index())
@@ -260,6 +262,7 @@ fn merge<'link>(
     storage: &'link LinkStorage,
     out_sec: OutputSectionId,
     class: &Class<'link>,
+    tails: bool,
 ) -> Result<(PendingBlock<'link>, u64)> {
     let Class { ref members, entsize, align, strings, .. } = *class;
     // ld pads the block as the inputs were padded, if every one was.
@@ -269,7 +272,7 @@ fn merge<'link>(
     let firsts: Vec<usize> = found.entries.iter().map(|d| d.first).collect();
     let mut entries: Vec<Entry<'link>> =
         found.entries.into_iter().map(|d| Entry { bytes: d.bytes, align: d.align, offset: 0, tail_of: None }).collect();
-    if strings {
+    if strings && tails {
         merge_tails(&mut entries, entsize);
     }
     let mut size = 0;

@@ -34,6 +34,8 @@ pub struct TargetOptions {
     pub ppc64_power10_stubs: bool,
     pub relax_gp: bool,
     pub branch_to_branch: bool,
+    /// `-O2`: ld.lld tail-merges strings (GNU ld always does under a script).
+    pub tail_merge_strings: bool,
     pub optimize_bb_jumps: bool,
     /// AArch64 Cortex-A53 errata to work around.
     pub errata: bald_aarch64_errata_types::Errata,

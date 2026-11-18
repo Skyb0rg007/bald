@@ -453,6 +453,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         relax: args.elf.optimization.relax,
         relax_gp: args.elf.optimization.relax_gp,
         branch_to_branch: args.elf.optimization.branch_to_branch,
+        tail_merge_strings: args.elf.optimization.tail_merge_strings,
         optimize_bb_jumps: args.elf.optimization.optimize_bb_jumps,
         errata: bald_aarch64_errata_types::Errata {
             ppc_got: arch == Arch::Ppc32

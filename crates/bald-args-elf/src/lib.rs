@@ -654,14 +654,14 @@ pub struct OptimizationArgs {
     pub remap_inputs: Vec<(Vec<u8>, PathBuf, usize)>,
     /// Bare `--unique` gives each orphan input section its own output section.
     pub unique_orphans: bool,
-    /// riscv64 linker relaxation (`--no-relax` turns it off), and its
-    /// gp-relative half on its own (`--no-relax-gp`). Both on by default, as
-    /// in GNU ld. ld splits the gp form out because an access rewritten to
-    /// read from `gp` is only correct if the program really does load that
-    /// register. Neither means anything on a target that does not relax.
+    /// riscv64 linker relaxation (`--no-relax`) and its gp-relative half
+    /// (`--no-relax-gp`), both on by default as in GNU ld, which splits the gp
+    /// form out as an access rewritten to read `gp` is only correct if the
+    /// program loads that register. Neither means anything without relaxation.
     pub relax: bool,
     pub relax_gp: bool,
     pub branch_to_branch: bool,
+    pub tail_merge_strings: bool,
     pub optimize_bb_jumps: bool,
     /// `--fix-cortex-a53-843419` and `--fix-cortex-a53-835769`: move the
     /// instructions those AArch64 errata need out of line.

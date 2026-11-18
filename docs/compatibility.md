@@ -1111,8 +1111,12 @@ too.
   merged as ld merges them: per output section and class (flags, entry
   size, alignment), in input order, into one block where the script put the
   first input of the class, with duplicates kept once and a string ending
-  another kept as its tail. Orphans and code sections merge
-  too.
+  another kept as its tail (run as ld.lld, only at `-O2`, as in lld).
+  Orphans and code sections merge too.
+- Without a script, string inputs are deduplicated but never stored as
+  another string's tail, though GNU ld always does that and lld does at
+  `-O2`. A deliberate difference: on a 62 MB debug C++ link it saved 0.6%
+  of `.debug_str` and nearly doubled lld's link time.
 - Inputs load in ld's order: a `-T` script ahead of some inputs loads the
   files its specs name literally (`crt0.o(.text)`) before them, which
   orders wildcard matches and merging by that load order.

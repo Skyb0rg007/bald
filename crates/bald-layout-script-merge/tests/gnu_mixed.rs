@@ -109,7 +109,7 @@ vector_table: .space 16
         &mut plans,
         &mut placements,
         0,
-        Policy { script: Some(&script), ordered_orphans: true },
+        Policy { script: Some(&script), ordered_orphans: true, tails: true },
     )
     .unwrap();
     assert_eq!(plans.len(), 1);

@@ -396,6 +396,7 @@ pub fn build_elf_args(
             relax,
             relax_gp,
             branch_to_branch: branch_to_branch.unwrap_or(opt_level.is_some_and(|level| level >= 2)),
+            tail_merge_strings: opt_level.is_some_and(|level| level >= 2),
             optimize_bb_jumps,
             fix_cortex_a53_843419,
             fix_cortex_a53_843419_adr,
