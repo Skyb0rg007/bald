@@ -251,7 +251,7 @@ fn undefined_visibility_controls_binding_and_propagates_to_definitions() {
         assert!(!out.status.success(), "{visibility} UND unexpectedly linked");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            stderr.contains(&format!("{visibility} symbol `missing_{visibility}` isn't defined")),
+            stderr.contains(&format!("{visibility} symbol `missing_{visibility}' isn't defined")),
             "wrong {visibility} diagnostic:\n{stderr}"
         );
     }
