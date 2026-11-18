@@ -54,6 +54,28 @@ impl Shape {
     }
 }
 
+/// The first symbol the table hashes and, for each of the `count` symbols
+/// from there on, its hash: what the table keeps of one is every bit but
+/// the lowest, which its bucket tells, where the table has more than one.
+pub fn stored(table: &[u8], count: usize) -> Option<(usize, Vec<u32>)> {
+    let shape = Shape::read(table).filter(|shape| shape.buckets > 1)?;
+    let (first, buckets) = (shape.first as usize, 16 + shape.filter_words as usize * 8);
+    let chains = buckets + shape.buckets as usize * 4;
+    let mut hashes = vec![0; count.checked_sub(first)?];
+    let mut found = 0;
+    for bucket in 0..shape.buckets {
+        let mut at = u32_at(table, buckets + bucket as usize * 4)? as usize;
+        while at != 0 {
+            let chain = u32_at(table, chains + at.checked_sub(first)? * 4)?;
+            let hash = [chain & !1, chain | 1].into_iter().find(|hash| hash % shape.buckets == bucket)?;
+            *hashes.get_mut(at - first)? = hash;
+            found += 1;
+            at = if chain & 1 == 0 { at + 1 } else { 0 };
+        }
+    }
+    (found == hashes.len()).then_some((first, hashes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +137,17 @@ mod tests {
         let (table, symbols, strings) = tables(&names);
         assert_eq!(bald_elf_replace_elf::hashed(&table, &symbols, &strings, names[5].as_bytes()), None);
         assert_eq!(bald_elf_replace_elf::hashed(&table, &symbols, &strings, names[4].as_bytes()), Some(Some(7)));
+    }
+
+    #[test]
+    fn the_table_tells_each_names_hash() {
+        let mut hashes: Vec<u32> = (0..40).map(|i| of(format!("name{i}").as_bytes())).collect();
+        hashes.sort_by_key(|hash| hash % 7);
+        let table = Shape { buckets: 7, first: 3, filter_words: 2, shift: 6 }.build(&hashes);
+        assert_eq!(stored(&table, 43), Some((3, hashes.clone())));
+        // Not of another count of symbols, nor with one bucket, whose
+        // chain does not tell a hash's lowest bit.
+        assert_eq!(stored(&table, 44), None);
+        assert_eq!(stored(&Shape { buckets: 1, first: 3, filter_words: 2, shift: 6 }.build(&hashes), 43), None);
     }
 }

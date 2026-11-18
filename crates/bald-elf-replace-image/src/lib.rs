@@ -408,6 +408,15 @@ impl<'a> Image<'a> {
             .collect()
     }
 
+    /// Where `.dynsym` has the definition called `name`, by the table the
+    /// loader finds one by; `Some(None)` if it has none. None if the image
+    /// has no such table, or the name twice: the entries are read in turn.
+    pub fn exported(&self, name: &[u8]) -> Option<Option<usize>> {
+        let table = self.dynsym?;
+        let (symbols, names) = (self.elf.bytes(table)?, self.elf.bytes(self.elf.sections[table].link as usize)?);
+        bald_elf_replace_elf::hashed(self.elf.bytes(self.elf.find(b".gnu.hash")?)?, symbols, names, name)
+    }
+
     /// The imports among `names`, with their GOT slots.
     pub fn imports(&self, names: &FxHashSet<&[u8]>) -> FxHashMap<Vec<u8>, Import> {
         self.bound(names, false)

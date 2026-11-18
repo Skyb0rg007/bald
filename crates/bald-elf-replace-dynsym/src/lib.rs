@@ -70,6 +70,25 @@ struct Entry {
     hash: u32,
 }
 
+/// The first entry of `.dynsym` that the image's `.gnu.hash` hashes, each
+/// hashed entry's hash as the table keeps it, and the entries that are
+/// names the changed objects defined (`Exports::retired`), by their place:
+/// if the table tells all of that.
+type Told<'a> = (usize, Vec<u32>, FxHashMap<usize, &'a [u8]>);
+fn told<'a>(image: &Image<'_>, exports: &Exports<'a>, count: usize) -> Option<Told<'a>> {
+    let (first, hashes) = hash::stored(image.elf.bytes(image.elf.find(NAMES[2])?)?, count)?;
+    let mut retired = FxHashMap::default();
+    for &name in &exports.retired {
+        if let Some(at) = image.exported(name)? {
+            retired.insert(at, name);
+        }
+    }
+    // (An added name the image has twice is told by reading them all.)
+    let defined = exports.defined.iter().filter(|(name, _)| exports.added.is_some_and(|added| added.contains(name)));
+    defined.map(|(name, _)| image.exported(name)).collect::<Option<Vec<_>>>()?;
+    Some((first, hashes, retired))
+}
+
 /// Where the patch exports the names the image does, the entries whose
 /// definitions changed: each with what it is now. Most patches are of
 /// those, and what tells one is the changed objects' few names, each found
@@ -132,7 +151,12 @@ pub fn rewrite(
         }
         return Ok(None);
     }
-    let mut entries: Vec<Entry> = Vec::new();
+    // What the image's own table tells of its exports without their names
+    // read: each one's hash, and which of them the changed objects defined.
+    // Reading and hashing the 92,000 names of a shared library to add one
+    // took 20 ms of a 90 ms patch.
+    let told = told(image, exports, symbols.len());
+    let mut entries: Vec<Entry> = Vec::with_capacity(symbols.len() + exports.defined.len());
     let mut present: FxHashSet<&[u8]> = FxHashSet::default();
     let mut removed = Vec::new();
     let mut resized = Vec::new();
@@ -153,8 +177,22 @@ pub fn rewrite(
             continue;
         }
         hashed.get_or_insert(i);
-        let name = string(names, symbol.name).ok_or("an exported name is malformed")?;
-        present.insert(name);
+        let known = told.as_ref().and_then(|(first, hashes, retired)| {
+            Some((*hashes.get(i.checked_sub(*first)?)?, retired.get(&i).copied()))
+        });
+        let (stored, name) = match known {
+            // (Its name is read only if a changed object defined it.)
+            Some((stored, Some(name))) => (stored, name),
+            Some((stored, None)) => {
+                entries.push(Entry { numbered: None, old: Some(i), symbol: *symbol, hash: stored });
+                continue;
+            }
+            None => {
+                let name = string(names, symbol.name).ok_or("an exported name is malformed")?;
+                present.insert(name);
+                (hash::of(name), name)
+            }
+        };
         let had = *symbol;
         let mut symbol = had;
         if exports.retired.contains(name) {
@@ -173,12 +211,14 @@ pub fn rewrite(
                 None => {}
             }
         }
-        entries.push(Entry { numbered: None, old: Some(i), symbol, hash: hash::of(name) });
+        entries.push(Entry { numbered: None, old: Some(i), symbol, hash: stored });
     }
     let kept = entries.len();
     let mut appended = Vec::new();
     for (name, symbol) in exports.defined {
-        if exports.added.is_some_and(|added| added.contains(name)) && present.insert(name) {
+        // (Where the names were not read, the image's table tells one it has.)
+        let had = || told.as_ref().is_some_and(|_| image.exported(name) != Some(None));
+        if exports.added.is_some_and(|added| added.contains(name)) && !had() && present.insert(name) {
             let at = u32::try_from(names.len() + appended.len()).map_err(|_| ".dynstr is too large")?;
             appended.extend_from_slice(name);
             appended.push(0);
