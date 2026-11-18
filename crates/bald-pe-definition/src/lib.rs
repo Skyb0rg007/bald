@@ -598,7 +598,8 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
         result.exports.extend(export_specs(source, &previous, gnu)?);
         if is_keyword(&tokens[0], "SECTIONS") || is_keyword(&tokens[0], "SEGMENTS") {
             if !gnu {
-                bail!("{source}:{line_number}: unknown directive: {:?}", tokens[0]);
+                let name = tokens[0].word().map_or_else(Default::default, |(text, _)| text.to_string());
+                bail!("{source}:{line_number}: unknown directive: {name}");
             }
             block_mode = Block::Sections;
             if tokens.len() > 1 {
