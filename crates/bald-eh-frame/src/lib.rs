@@ -116,11 +116,15 @@ pub fn collect_with_policy<'link>(
             })
             .collect(),
     );
+    // LLD's `.eh_frame_hdr` reserves a row for every FDE and its writer drops
+    // repeated addresses, so it needs no layout proof of distinct addresses:
+    // only GNU tables track their FDE coordinates while parsing.
+    let track = policy.header && !policy.lld;
     let parsed: Vec<Result<Parsed<'link>>> = sections
         .par_iter()
         .map(|&section| {
             let obj = &files[section.file().index()];
-            let parsed = if policy.header {
+            let parsed = if track {
                 parse_section::<true>(files, resolution, placements, section, obj, policy)
             } else {
                 parse_section::<false>(files, resolution, placements, section, obj, policy)
@@ -156,7 +160,7 @@ pub fn collect_with_policy<'link>(
         .filter(|(_, (_, _, found, _))| found.unsorted)
         .map(|(&section, _)| section)
         .collect();
-    let mut header = policy.header.then(Box::<bald_eh_frame_policy::HeaderPlanBuilder>::default);
+    let mut header = track.then(Box::<bald_eh_frame_policy::HeaderPlanBuilder>::default);
     let mut input = Found::default();
     let parsed: Vec<_> = parsed
         .into_iter()
@@ -202,8 +206,11 @@ pub fn collect_with_policy<'link>(
     eh.input = bald_eh_frame_policy::input(usize::from(input.cfi), policy.lld);
     if input.opaque {
         eh.table = bald_eh_frame_policy::Table::Omit;
-    } else if policy.header {
+    } else if track {
         bald_eh_frame_plan::plan(diagnostics, &mut eh, *header.unwrap())?;
+    } else if policy.header {
+        eh.count_estimated = true;
+        eh.table = bald_eh_frame_policy::Table::Unique;
     }
     if input.relative {
         bald_eh_frame_convert::prepare(files, &mut eh)?;
