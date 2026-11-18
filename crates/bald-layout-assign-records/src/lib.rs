@@ -503,7 +503,7 @@ pub fn metadata_locals(
         (
             b"_PROCEDURE_LINKAGE_TABLE_".as_slice(),
             (!context.lld()
-                && layout.synthetic.dyn_info.as_ref().is_some_and(|info| info.metadata.arch.is_loongarch()))
+                && layout.synthetic.dyn_info.as_ref().is_some_and(|info| info.metadata.arch.gnu_plt_symbol()))
             .then(|| layout.synthetic.dyn_info.as_ref().and_then(|info| info.layout.plt.entries().map(|p| p.code)))
             .flatten(),
             layout

@@ -210,6 +210,11 @@ impl Arch {
     pub const fn is_riscv(self) -> bool {
         matches!(self, Arch::Riscv64 | Arch::Riscv32 | Arch::Riscv64Be | Arch::Riscv32Be)
     }
+    /// GNU ld back ends with `elf_backend_want_plt_sym` set on Linux
+    /// targets, which define `_PROCEDURE_LINKAGE_TABLE_` at `.plt`.
+    pub const fn gnu_plt_symbol(self) -> bool {
+        self.is_loongarch() || self.is_riscv() || matches!(self, Arch::Sparc64)
+    }
     /// aarch64 in either byte order.
     pub const fn is_aarch64(self) -> bool {
         matches!(self, Arch::Aarch64 | Arch::Aarch64Be)

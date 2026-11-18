@@ -937,16 +937,24 @@ fn dynamic_link_against_shared_library() {
     assert!(rtext.contains("R_RISCV_64") && rtext.contains("foo_data"), "no symbolic GOT reloc:\n{rtext}");
 
     // PLT0 begins with `auipc t2, …` and ends with `jr t3`.
+    // GNU mode labels .plt with an OBJECT `_PROCEDURE_LINKAGE_TABLE_`, as
+    // GNU ld does, so llvm-objdump dumps PLT0 as bytes: `auipc t2, 0x2` is
+    // 97 23 00 00 and `jr t3` is 67 00 0e 00.
     let plt = objdump(&exe, ".plt");
-    assert!(plt.contains("auipc\tt2") && plt.contains("jr\tt3"), "malformed PLT0:\n{plt}");
+    let data = objdump(&exe, "_PROCEDURE_LINKAGE_TABLE_");
+    assert!(
+        plt.contains("auipc\tt2") && plt.contains("jr\tt3")
+            || data.contains("97 23 00 00") && data.contains("67 00 0e 00"),
+        "malformed PLT0:\n{plt}{data}"
+    );
 
     // run() calls foo through its PLT entry — relaxation turns the auipc+jalr
     // into a single `jal` to the stub, so accept either form. The symbolizer
     // names the target `<.plt+0x10>` or, in newer llvm-objdump, `<foo@plt>`.
     let run = objdump(&exe, "run");
     assert!(
-        run.lines()
-            .any(|l| (l.contains("jal\t") || l.contains("jalr")) && (l.contains("<.plt") || l.contains("@plt>"))),
+        run.lines().any(|l| (l.contains("jal\t") || l.contains("jalr"))
+            && (l.contains("<.plt") || l.contains("@plt>") || l.contains("<_PROCEDURE_LINKAGE_TABLE_"))),
         "run does not call foo@plt:\n{run}"
     );
 

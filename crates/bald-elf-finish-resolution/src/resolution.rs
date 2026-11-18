@@ -153,7 +153,9 @@ pub fn run<'link>(
     }
     if !resolve.symbols.ld_lld
         && !resolve.relocatable
-        && files.first().is_some_and(|f| f.e_machine == bald_elf_types::EM_LOONGARCH)
+        && files.first().is_some_and(|f| {
+            bald_elf_types::Arch::from_machine(f.e_machine).is_some_and(bald_elf_types::Arch::gnu_plt_symbol)
+        })
         && !script_symbols.iter().any(|(name, _, _)| *name == b"_PROCEDURE_LINKAGE_TABLE_")
     {
         script_symbols.push((b"_PROCEDURE_LINKAGE_TABLE_", false, true));
