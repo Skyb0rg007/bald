@@ -14,6 +14,8 @@ pub struct Options {
     pub symbol_tables: bool,
     pub section_headers: bool,
     pub handling: OrphanHandling,
+    /// `-r`: no backend inputs or `.comment`; lld adds `.note.GNU-stack`.
+    pub relocatable: bool,
 }
 fn named(sc: &Sections, name: &[u8]) -> bool {
     sc.commands()
@@ -63,14 +65,14 @@ pub fn report(
         .map(|(_, o)| o.name.as_ref())
         .collect();
     if opts.lld {
-        names.push(b".comment");
+        names.push(if opts.relocatable { b".note.GNU-stack".as_slice() } else { b".comment" });
         if opts.section_headers {
             names.push(b".shstrtab");
             if opts.symbol_tables {
                 names.extend([b".symtab".as_slice(), b".strtab"]);
             }
         }
-    } else {
+    } else if !opts.relocatable {
         // Empty backend inputs depend on the target and output kind.
         let x86 = matches!(opts.arch, Arch::X86 | Arch::X86_64);
         let ppc64 = opts.arch.is_ppc64();
@@ -128,6 +130,28 @@ pub fn report(
         )));
     }
     Ok(())
+}
+
+/// `report` for a `-r` link's script: the sections inputs fed are those
+/// some placement names.
+pub fn report_relocatable(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    sc: &Sections,
+    outsecs: &[OutputSection],
+    placements: &[&mut [bald_layout_placement::Placement]],
+    (arch, lld, symbol_tables, handling): (Arch, bool, bool, OrphanHandling),
+) -> anyhow::Result<()> {
+    if matches!(handling, OrphanHandling::Place | OrphanHandling::Discard) {
+        return Ok(());
+    }
+    let opts = Options { arch, lld, pic: false, symbol_tables, section_headers: true, handling, relocatable: true };
+    let mut fed: Vec<bool> = outsecs.iter().map(|o| o.inputs.merged()).collect();
+    for placement in placements.iter().flat_map(|file| file.iter()) {
+        if let Some(slot) = placement.out_sec.output_section().and_then(|s| fed.get_mut(s.index())) {
+            *slot = true;
+        }
+    }
+    report(diagnostics, sc, outsecs, &fed, opts)
 }
 
 /// GNU's implicit script also owns a fixed vocabulary of input sections.

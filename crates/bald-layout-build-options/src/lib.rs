@@ -177,6 +177,7 @@ fn assign_options<'opts>(opts: &Options<'opts>) -> bald_layout_assign::AssignOpt
                 handling: opts.script.orphan_handling,
                 symbol_tables: !opts.sections.strip_all || opts.sections.emit_relocs,
                 section_headers: !opts.image.no_section_headers,
+                relocatable: false,
             },
             magic: opts.image.magic,
             rosegment: opts.image.rosegment,

@@ -29,6 +29,7 @@ bald-script-page-types = { path = "../bald-script-page-types" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-output-rel-metadata = { path = "../bald-output-rel-metadata" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
+bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
 bald-relink-reuse = { path = "../bald-relink-reuse" }
 bald-elf-replan = { path = "../bald-elf-replan" }

@@ -9,6 +9,7 @@ use bald_elf_post::post_process_debug;
 use bald_error::implementation::integer_context as int_context;
 use bald_layout_common_storage::requires_all_storage;
 use bald_layout_dyn_common::binding::BindingPolicy;
+use bald_layout_orphan_diagnostics::report_relocatable as report_orphans;
 use bald_output as output;
 use bald_output_policy::memory::PRODUCTION;
 use bald_process_lifetime::{LinkLifetime, ProcessLifetime};
@@ -490,6 +491,8 @@ pub fn finish_link_expanded<'link>(
         let alignment_padding = bald_elf_partial_align::prepare(&files, &mut bin, arch, args.elf.linking.ld_lld)?;
         let script = args.elf.script.script_sections.as_deref();
         let script_reuse = bald_relink_reuse::Session::open_derived(input_context.cache_read(), "elf-partial-script");
+        let policy = (arch, args.elf.linking.ld_lld, !args.common.strip_all, args.elf.linking.orphan_handling);
+        script.map(|sc| report_orphans(diagnostics, sc, &bin.outsecs.secs, &bin.placements, policy)).transpose()?;
         let script_symbols = match script {
             Some(sc) => Some(bald_layout_script_relocatable::assign_reusing(
                 sc,

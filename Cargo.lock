@@ -2113,6 +2113,7 @@ dependencies = [
  "bald-layout-dyn-common",
  "bald-layout-merge-types",
  "bald-layout-options",
+ "bald-layout-orphan-diagnostics",
  "bald-layout-script-output",
  "bald-layout-script-relocatable",
  "bald-layout-script-state",
