@@ -283,6 +283,7 @@ dependencies = [
  "bald-error",
  "bald-input-script",
  "bald-layout-control",
+ "bald-llvm-glob",
  "bald-native-argv",
  "bald-script",
  "bald-script-expr",
