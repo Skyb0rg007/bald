@@ -94,12 +94,14 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             | R_ARM_THM_JUMP24
     );
     let mut s = symbol;
+    let mut via_plt = false; // A call sent to a PLT entry lands in its state: its low bit's.
     if (branch || rtype == bald_elf_arm::R_ARM_PREL31)
         && let Some(dynamic) = shared_dyn
         && let Some(global) = global
         && let Some(address) = dynamic.preemptible_plt(layout.outsecs, global)
     {
         s = address as i64;
+        via_plt = true;
     }
     let plt_entry = branch
         && s & 1 == 0
@@ -146,6 +148,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         job.section.file().index(),
         sym_idx,
     )
+    .filter(|_| !via_plt)
     .map(|caller| caller && branch::place_state::<BE>(dst, off, rtype));
     let place_state = if layout.lld
         && rtype == bald_elf_arm::R_ARM_THM_CALL
