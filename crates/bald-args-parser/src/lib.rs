@@ -48,7 +48,9 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             continue;
         }
         if arg.is_empty() {
-            if syntax {
+            // ld.lld skips an empty argument (`-Wl,` leaves one); GNU ld
+            // looks for a file of that name.
+            if syntax || state.common.lld {
                 continue;
             }
             empty_input = true;
