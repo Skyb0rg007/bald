@@ -242,20 +242,27 @@ pub fn check_shlib_undefined<'link>(
             }
         }
     }
-    report_shlib_undefined(diagnostics, open, warn)
+    report_shlib_undefined(diagnostics, open, warn, lld)
 }
 
 fn report_shlib_undefined(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     open: Vec<(std::borrow::Cow<'_, [u8]>, &str)>,
     warn: bool,
+    lld: bool,
 ) -> Result<()> {
     if open.is_empty() {
         return Ok(());
     }
     let mut missing: Vec<String> = open
         .iter()
-        .map(|(name, from)| format!("{from}: undefined reference to `{}'", diagnostics.symbol(name)))
+        .map(|(name, from)| match lld {
+            true => format!(
+                "undefined reference: {}\n>>> referenced by {from} (disallowed by --no-allow-shlib-undefined)",
+                diagnostics.symbol(name)
+            ),
+            false => format!("{from}: undefined reference to `{}'", diagnostics.symbol(name)),
+        })
         .collect();
     missing.sort();
     missing.dedup();
