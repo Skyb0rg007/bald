@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-input-groups = { path = "../bald-input-groups" }
 bald-input-facts = { path = "../bald-input-facts" }
 bald-input-policy = { path = "../bald-input-policy" }
 bald-input-origin = { path = "../bald-input-origin" }

@@ -22,8 +22,8 @@ use bald_input_policy::names_merge_bytes;
 use bald_input_scan::is_bitcode;
 use bald_input_storage::LinkStorage;
 use bald_input_types::{
-    COMDAT_BYTES_UNKNOWN, COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile,
-    SectionId, SectionNameLength, aligned_slice,
+    COMDAT_OFFSETS_ZERO, ComdatGroup, ComdatGroupId, GsymMeta, NAME_SHARDS, ObjectFile, SectionId, SectionNameLength,
+    aligned_slice,
 };
 use bald_performance_policy::input::PRODUCTION;
 use bald_section_class::SectionClass;
@@ -479,6 +479,9 @@ fn parse_comdat_tables<'link>(
         let count = (shdr.sh_size / 4) as usize;
         let content = aligned_slice::<u32>(storage, headers.data, shdr.sh_offset, count, "section group")
             .map_err(|e| context_error(e, format!("{name}: bad section group")))?;
+        if storage.lld_input_validation() {
+            bald_input_groups::check(name, gsec.index(), (shdr.sh_entsize, shdr.sh_size), content.first().copied())?;
+        }
         let Some((&flags, members)) = content.split_first() else {
             continue;
         };
@@ -551,44 +554,6 @@ fn parse_comdat_tables<'link>(
         offsets: storage.with_arena(|arena| &*unsafe { arena.boxed_borrowed(offsets) }),
         signatures: &sig_out[..n.min(sig_out.len())],
     })
-}
-/// Copy group-member bytes for post-dedup live-size estimates without rereading losing headers.
-/// Repeated members make the file estimate unknown, since a mask counts each section once.
-fn comdat_group_bytes<'link>(
-    storage: &'link LinkStorage,
-    sections: &[Shdr],
-    classes: &[SectionClass],
-    groups: &[ComdatGroup<'_>],
-) -> &'link [u32] {
-    if groups.is_empty() {
-        return &[];
-    }
-    let bytes = storage.with_arena(|arena| arena.slice(groups.len(), COMDAT_BYTES_UNKNOWN));
-    let mut seen = vec![0u64; sections.len().div_ceil(64)];
-    for (slot, group) in bytes.iter_mut().zip(groups) {
-        let mut total = 0u64;
-        for member in group.members {
-            let index = member.index();
-            // Parse validated member indices against the section table.
-            let (word, bit) = (index / 64, 1u64 << (index % 64));
-            if seen[word] & bit != 0 {
-                bytes.fill(COMDAT_BYTES_UNKNOWN);
-                return bytes;
-            }
-            seen[word] |= bit;
-            if classes[index].copied() {
-                total = total.saturating_add(sections[index].sh_size);
-            }
-        }
-        match u32::try_from(total) {
-            Ok(total) if total != COMDAT_BYTES_UNKNOWN => *slot = total,
-            _ => {
-                bytes.fill(COMDAT_BYTES_UNKNOWN);
-                return bytes;
-            }
-        }
-    }
-    bytes
 }
 fn section_name_lengths<'link>(
     storage: &'link LinkStorage,
@@ -743,7 +708,7 @@ fn object_parse_impl<'link>(
             copied_bytes.saturating_add(SectionClass::mark_stabstr(sec_class, headers.sections, headers.shstrtab));
     }
     let sec_class: &'link [SectionClass] = sec_class;
-    let comdat_bytes = comdat_group_bytes(storage, headers.sections, sec_class, comdats.groups);
+    let comdat_bytes = bald_input_groups::comdat_group_bytes(storage, headers.sections, sec_class, comdats.groups);
     let cache_record = if let Some(key) = options.cache_key
         && symbols.symbols.len() > symbols.first_global
     {

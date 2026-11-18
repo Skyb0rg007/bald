@@ -4746,6 +4746,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-groups"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-section-class",
+]
+
+[[package]]
 name = "bald-input-io"
 version = "1.0.0"
 dependencies = [
@@ -4895,6 +4908,7 @@ dependencies = [
  "bald-input-elf32",
  "bald-input-facts",
  "bald-input-fingerprint",
+ "bald-input-groups",
  "bald-input-name",
  "bald-input-origin",
  "bald-input-policy",

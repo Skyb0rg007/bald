@@ -1,0 +1,20 @@
+[package]
+name = "bald-input-groups"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf-abi = { path = "../bald-elf-abi" }
+bald-elf-types = { path = "../bald-elf-types" }
+bald-error = { path = "../bald-error" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-section-class = { path = "../bald-section-class" }
+
+[lints]
+workspace = true
