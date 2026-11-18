@@ -121,6 +121,39 @@ pub fn harmless(
     Ok(())
 }
 
+/// Whether one of `users`, unchanged objects that name `name` (each by the
+/// key the cache records it under, and its bytes), refers to it in a
+/// section the image has: a relocation there names it. An object that
+/// defines a name refers to it too where its own code reads it (a C++
+/// class's table of virtual functions, which every object that uses the
+/// class defines and no object leaves undefined), and a shared library
+/// binds such a reference as it does one to an import. Only the first few
+/// are read; one a patch laid out again does not record its sections.
+pub fn refers(shelf: &Shelf<'_, '_, '_>, users: &[(String, &[u8])], name: &[u8]) -> bool {
+    let refers = |(path, data): &(String, &[u8])| -> Option<bool> {
+        let stable = bald_elf_replace_old::stable(path);
+        let record = shelf.state.and_then(|state| state.objects.iter().find(|object| object.key == stable));
+        let present = match record {
+            Some(record) => Some(record.present.as_ref()?),
+            None => None,
+        };
+        let entry = shelf.loaded.index.get(path.as_bytes())?;
+        let blob = bald_input_cache_fingerprint::decode_patch_blob(entry.patch)?;
+        let kept = |section: usize| match present {
+            Some(present) => present.iter().any(|&(index, _)| index as usize == section),
+            None => blob.jobs.keys().any(|job| job.index() == section),
+        };
+        let elf = Elf::parse(data)?;
+        let table = elf.sections.iter().position(|section| section.kind == SHT_SYMTAB)?;
+        let named = |symbol: &Symbol| symbol.binding() != STB_LOCAL && elf.symbol_name(table, *symbol) == Some(name);
+        let index = elf.symbols(table)?.iter().position(named)? as u32;
+        let tables = (0..elf.sections.len()).filter(|&i| matches!(elf.sections[i].kind, SHT_RELA | SHT_CREL));
+        let mut placed = tables.filter(|&i| kept(elf.sections[i].info as usize));
+        Some(placed.any(|i| elf.relas(i).unwrap_or_default().iter().any(|rela| rela.sym == index)))
+    };
+    users.iter().take(4 * MOST).any(|user| refers(user) == Some(true))
+}
+
 /// The symbols the relocation records of `sections` name.
 fn relocations(elf: &Elf<'_>, sections: &[usize]) -> Vec<u32> {
     let tables = (0..elf.sections.len()).filter(|&i| matches!(elf.sections[i].kind, SHT_RELA | SHT_CREL));

@@ -162,7 +162,15 @@ pub fn prove<'s>(
         let tables = shelf.asked(tables, &narrowed, &asked);
         let used = tables.references(&asked, &skip).ok_or("cannot prove existing import references")?;
         let uses = |name: &Vec<u8>| used.contains(name) || spelled(name).is_some_and(|spelled| used.contains(spelled));
-        let lost = possibly_lost.into_iter().filter(|name| !uses(name));
+        // One that no object leaves undefined may be referred to by the
+        // objects that define it, as a full link found.
+        let defined = |name: &Vec<u8>| {
+            let users = tables.users(&std::iter::once(name.clone()).collect()).unwrap_or_default();
+            let unchanged: Vec<_> =
+                users.into_iter().filter(|(_, data)| !skip.contains(&(data.as_ptr() as usize))).collect();
+            bald_elf_replace_drops::refers(shelf, &unchanged, name)
+        };
+        let lost = possibly_lost.into_iter().filter(|name| !uses(name) && !defined(name));
         let (taken, kept): (Vec<_>, Vec<_>) = lost.partition(|name| removable.contains(name));
         if let Some(name) = kept.first() {
             return Err(format!("{} loses its last import reference", String::from_utf8_lossy(name)));

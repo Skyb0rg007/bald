@@ -4745,6 +4745,44 @@ fn the_address_of_a_protected_export_takes_a_full_link() {
     }
 }
 
+/// A shared library binds a reference to its own export as it does one to
+/// an import, and the last reference to go takes the binding with it. An
+/// object that defines the name refers to it too where its code reads it:
+/// every object that uses a C++ class defines its table of virtual
+/// functions, and none leaves it undefined. An edit of one of them that
+/// does not read the name leaves the others' references, and is re-placed.
+/// (Only objects that left the name undefined were counted: such an edit
+/// was refused, for a binding nothing was seen to use.)
+#[test]
+fn an_object_that_defines_a_name_refers_to_it_too() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let pic = [FLAGS, &["-fPIC"]].concat();
+    let mut t = TestDir::new();
+    let table = "__attribute__((weak)) int table[2] = { 40, 2 };\n";
+    let quiet = |body: &str| format!("{table}int quiet(int x) {{ return {body}; }}\n");
+    t.obj("quiet.c", &quiet("x + 1"), &pic);
+    t.obj("reads.c", &format!("{table}int reads(int i) {{ return table[i]; }}\n"), &pic);
+    let inputs = [t.path("quiet.o"), t.path("reads.o")];
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "libuse.so")), "full");
+    for body in ["x * 5 + (x > 3 ? x * x : 7)", "x - 9"] {
+        t.obj("quiet.c", &quiet(body), &pic);
+        let log = relink(&t, "libuse.so");
+        assert_eq!(route(&log), "replace", "{log}");
+        relink(&t, "fresh.so");
+        assert_loads_like(&t.path("libuse.so"), &t.path("fresh.so"));
+    }
+}
+
 /// A shared library's code reaches a thread-local through slots the loader
 /// fills: a pair for a variable another module may define, the library's
 /// own module for one it alone names, an offset from the thread pointer
