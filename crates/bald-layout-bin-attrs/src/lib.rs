@@ -425,14 +425,15 @@ fn priv_spec_rank(version: [u64; 3]) -> Option<usize> {
     KNOWN.iter().position(|known| *known == version)
 }
 /// Merges one object's deprecated privileged-spec version tags (8, 10 and
-/// 12). GNU ld (which only warns about a mismatch) keeps the newest known
-/// version tuple and takes the input's when the output's is unknown or
-/// absent; lld zeroes, and therefore omits, each tag the inputs disagree on.
+/// 12). GNU ld keeps the newest known version tuple and takes the input's
+/// when the output's is unknown or absent; lld zeroes, and therefore omits,
+/// each tag the inputs disagree on. Returns whether GNU ld warns that the
+/// abandoned 1.9.1 met another version.
 fn merge_priv_spec(
     attributes: &mut BTreeMap<u64, RiscvAttributeValue>,
     file: &BTreeMap<u64, RiscvAttributeValue>,
     lld: bool,
-) -> Result<()> {
+) -> Result<bool> {
     const TAGS: [u64; 3] = [8, 10, 12];
     if lld {
         for tag in TAGS {
@@ -444,30 +445,33 @@ fn merge_priv_spec(
                 }
             }
         }
-        return Ok(());
+        return Ok(false);
     }
     let read = |attrs: &BTreeMap<u64, RiscvAttributeValue>, tag| {
         attrs.get(&tag).map_or(Ok(0), |value| attr_integer(value, tag))
     };
     let input = [read(file, 8)?, read(file, 10)?, read(file, 12)?];
     let output = [read(attributes, 8)?, read(attributes, 10)?, read(attributes, 12)?];
-    let take = match (priv_spec_rank(output), priv_spec_rank(input)) {
+    let (output_rank, input_rank) = (priv_spec_rank(output), priv_spec_rank(input));
+    let take = match (output_rank, input_rank) {
         (None, _) => true,
         (Some(out), Some(input)) => input > out,
         (Some(_), None) => false,
     };
+    let abandoned =
+        matches!((output_rank, input_rank), (Some(out), Some(input)) if out != input && out.min(input) == 0);
     if take {
         for (tag, value) in TAGS.into_iter().zip(input) {
             attributes.insert(tag, RiscvAttributeValue::Integer(value));
         }
     }
-    Ok(())
+    Ok(abandoned)
 }
 pub fn merge_riscv_attributes(
     files: &[FileRef],
     inputs: &[InputSectionId],
     lld: bool,
-    warn: impl Fn(&str, &anyhow::Error),
+    (warn, gnu_warn): (impl Fn(&str, &anyhow::Error), impl Fn(&str)),
 ) -> Result<Vec<u8>> {
     let mut attributes = BTreeMap::new();
     let mut arch_cache = None;
@@ -486,8 +490,11 @@ pub fn merge_riscv_attributes(
         if let Some(tag) = parsed.unknown {
             warn(obj.name, &msg(format!("invalid tag {tag:#x}")));
         }
-        merge_priv_spec(&mut attributes, &parsed.file, lld)
-            .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?;
+        if merge_priv_spec(&mut attributes, &parsed.file, lld)
+            .with_context(|| format!("{}: cannot merge .riscv.attributes", obj.name))?
+        {
+            gnu_warn("privileged spec version 1.9.1 can not be linked with other spec versions");
+        }
         for (tag, value) in parsed.file {
             if matches!(tag, 8 | 10 | 12) {
                 continue;

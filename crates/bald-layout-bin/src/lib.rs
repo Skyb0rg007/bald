@@ -545,11 +545,13 @@ pub fn bin_finish<'link>(inputs: BinInputs<'_, 'link>, core: BinCore<'link>) -> 
             };
             (merged, b".gnu.attributes".as_slice())
         } else {
-            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld, |name, error| {
+            let invalid = |name: &str, error: &anyhow::Error| {
                 if opts.lld {
                     diagnostics.warn(format_args!("{name}: invalid .riscv.attributes: {error}"));
                 }
-            })?;
+            };
+            let gnu = |message: &str| diagnostics.warn(format_args!("{message}"));
+            let merged = merge_riscv_attributes(files, &riscv_attribute_inputs, opts.lld, (invalid, gnu))?;
             (merged, b".riscv.attributes".as_slice())
         };
         let sh_type = if name == b".gnu.attributes" { 0x6fff_fff5 } else { SHT_RISCV_ATTRIBUTES };
