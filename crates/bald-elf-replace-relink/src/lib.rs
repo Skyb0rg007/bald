@@ -333,7 +333,7 @@ fn place(
         drop((tables, parsed));
         drop(shelf);
         drop(map);
-        return quiet.apply((&file, output, transaction), (cache, &attempt.changes), timer);
+        return quiet.apply(state.unwrap_or_default(), (&file, output, transaction), (cache, &attempt.changes), timer);
     }
     bald_elf_replace_old::tried(&inputs, (image.len(), loaded, cache_path), attempt.coded.0, state.as_ref())?;
     let mut changed = Vec::with_capacity(inputs.len());

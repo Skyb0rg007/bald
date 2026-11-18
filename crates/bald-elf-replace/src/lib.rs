@@ -349,10 +349,15 @@ pub fn patch(
     let headers = headers::rewrite(image, &mut state, first, &tables, symbols, &mut writes)?;
     state.imports.retain(|name| !options_unimported.contains(name));
     state.imports.extend(imports.iter().map(|import| import.name.clone()));
-    for ((k, changed), debug) in changed.iter().enumerate().zip(debug) {
-        state.objects.retain(|object| object.key != changed.key);
-        state.objects.push(apply::record(changed, &plan, k, debug, machine.stub_size()));
-    }
+    // Each record on a core of its own: one is of all an object's bytes
+    // (its signature), and an edit of mold changes 42 objects.
+    use rayon::iter::{IndexedParallelIterator as _, IntoParallelRefIterator as _, ParallelIterator as _};
+    let records = (changed.par_iter().zip(debug).enumerate())
+        .map(|(k, (changed, debug))| apply::record(changed, &plan, k, debug, machine.stub_size()));
+    let records: Vec<_> = records.collect();
+    let placed: rustc_hash::FxHashSet<&str> = changed.iter().map(|changed| changed.key.as_str()).collect();
+    state.objects.retain(|object| !placed.contains(object.key.as_str()));
+    state.objects.extend(records);
     let length = state.end().max(data.len() as u64);
     state.output_size = length;
     let unexported = exported.map(|e| e.removed).unwrap_or_default();

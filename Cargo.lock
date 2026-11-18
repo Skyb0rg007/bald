@@ -2875,8 +2875,10 @@ dependencies = [
  "bald-input-cache-state",
  "bald-output-io",
  "bald-output-patch",
+ "bald-rayon",
  "bald-timing",
  "memmap2",
+ "rustc-hash",
 ]
 
 [[package]]

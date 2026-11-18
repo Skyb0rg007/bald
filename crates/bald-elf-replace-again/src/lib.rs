@@ -14,6 +14,8 @@ use bald_elf_replace_old::Input;
 use bald_elf_replace_state::State;
 use bald_fast_relink_plan::ForeignChanges;
 use bald_input_cache_state::CacheCommit;
+use rayon::prelude::*;
+use rustc_hash::FxHashMap;
 
 /// The writes of such a patch, and the state after it.
 pub struct Plan<'a> {
@@ -21,7 +23,8 @@ pub struct Plan<'a> {
     writes: Vec<(usize, &'a [u8])>,
     /// The sections they are in: what of the file changes.
     dirty: Vec<std::ops::Range<usize>>,
-    state: State,
+    /// The objects' new hashes, by their places in the state.
+    hashes: Vec<(usize, u64)>,
     /// The image's length and build ID before the patch, and where the ID is.
     identity: Option<(usize, Vec<u8>, std::ops::Range<usize>)>,
 }
@@ -35,13 +38,18 @@ pub fn plan<'a>(image: &Image<'_>, state: Option<&State>, inputs: &[Input<'a>], 
     let state = state.filter(|state| !folded && !inputs.is_empty() && !state.shared_ownership)?;
     let (mut writes, mut dirty) = (Vec::new(), Vec::new());
     let mut hashes = Vec::new();
-    for input in inputs {
-        let at = state.objects.iter().position(|object| object.key == input.key)?;
+    // (A signature is of all an object's bytes: each on a core of its own.)
+    let records: FxHashMap<&str, usize> =
+        state.objects.iter().enumerate().map(|(at, object)| (object.key.as_str(), at)).collect();
+    let quiet = |input: &Input<'a>| {
+        let at = *records.get(input.key.as_str())?;
         let record = &state.objects[at];
         let signature = bald_elf_replace_quiet::signature(input.data).filter(|now| now.hash == record.quiet)?;
-        if record.present.is_some() {
-            return None;
-        }
+        record.present.is_none().then_some((at, signature))
+    };
+    let signatures: Option<Vec<_>> = inputs.par_iter().map(quiet).collect();
+    for (input, (at, signature)) in inputs.iter().zip(signatures?) {
+        let record = &state.objects[at];
         let elf = bald_elf_replace_elf::Elf::parse(input.data)?;
         for (index, windows) in signature.sections {
             let placed = |&&(section, _): &&(u32, u64)| section as usize == index;
@@ -64,10 +72,6 @@ pub fn plan<'a>(image: &Image<'_>, state: Option<&State>, inputs: &[Input<'a>], 
         }
         hashes.push((at, input.hash));
     }
-    let mut state = state.clone();
-    for (at, hash) in hashes {
-        state.objects[at].hash = hash;
-    }
     let identity = image.elf.find(b".note.gnu.build-id").and_then(|index| {
         let note = usize::try_from(image.elf.sections[index].offset).ok()?;
         let (name, len) = (
@@ -77,15 +81,17 @@ pub fn plan<'a>(image: &Image<'_>, state: Option<&State>, inputs: &[Input<'a>], 
         let at = note + 12 + name.div_ceil(4) as usize * 4;
         Some((image.elf.data.len(), image.elf.data.get(at..at + len as usize)?.to_vec(), at..at + len as usize))
     });
-    Some(Plan { writes, dirty, state, identity })
+    Some(Plan { writes, dirty, hashes, identity })
 }
 
 impl Plan<'_> {
     /// Write the patch to the output `file` at `output` and commit it, as
-    /// a re-placing patch is: the output's mapping is the caller's to have
-    /// dropped. An error leaves the link to run in full.
+    /// a re-placing patch is, with `state` (the one the plan was made of)
+    /// as it then is: the output's mapping is the caller's to have dropped.
+    /// An error leaves the link to run in full.
     pub fn apply(
         self,
+        mut state: State,
         (file, output, transaction): (&std::fs::File, &std::path::Path, &bald_output_io::OutputTransaction),
         (cache, changes): (CacheCommit<'_>, &ForeignChanges),
         timer: &mut bald_timing::Timer,
@@ -114,8 +120,14 @@ impl Plan<'_> {
             dirty.push(field.clone());
             Ok(())
         };
-        let written = write();
-        let stated = self.state.stage(cache_path);
+        for &(at, hash) in &self.hashes {
+            state.objects[at].hash = hash;
+        }
+        // (A large program's state is 15 MB: written while the output is.)
+        let (written, stated) = std::thread::scope(|scope| {
+            let staging = scope.spawn(|| state.stage(cache_path));
+            (write(), staging.join().unwrap_or(false))
+        });
         if written.is_err() || transaction.publish().is_err() {
             let _ = (transaction.discard(output), State::staged(cache_path, false));
             return Err("the patched output could not be written".into());

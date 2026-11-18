@@ -20,6 +20,8 @@ bald-output-io = { path = "../bald-output-io" }
 bald-output-patch = { path = "../bald-output-patch" }
 bald-timing = { path = "../bald-timing" }
 memmap2.workspace = true
+rayon.workspace = true
+rustc-hash.workspace = true
 
 [lints]
 workspace = true
