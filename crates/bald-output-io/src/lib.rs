@@ -772,7 +772,8 @@ fn open_staged(
     transaction.staging.clear_leftovers(path, &working);
     let existing = std::fs::symlink_metadata(path).ok();
     if existing.as_ref().is_some_and(std::fs::Metadata::is_dir) {
-        bail!("cannot replace output file {}: it is a directory", path.display());
+        let text = format!("cannot open output file {}: Is a directory", path.display());
+        return Err(bald_error::message(bald_error::ErrorKind::Environment, text).into_anyhow());
     }
     let change = bald_output_stage::cleanup::WorkingFileGuard::new()?;
     if let Some(metadata) = &existing
