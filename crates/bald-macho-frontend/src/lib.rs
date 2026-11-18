@@ -18,6 +18,23 @@ impl NativeBackend for Backend {
             input_context, diagnostics, output_transaction, args, timer, execution, cache_commit, ..
         } = request;
         let undefined = string_roots(&args.elf.dynamic.undefined)?;
+        // ld64.lld looks for each search directory under every -syslibroot
+        // (or as given, with none), and warns about one it cannot find.
+        let roots: Vec<&std::path::Path> = if args.macho.syslibroot.is_empty() {
+            vec![std::path::Path::new("")]
+        } else {
+            args.macho.syslibroot.iter().map(std::path::PathBuf::as_path).collect()
+        };
+        let lists = [("-L", &args.common.lib_dirs), ("-F", &args.macho.framework_dirs)];
+        for (option, dir) in lists.into_iter().flat_map(|(option, dirs)| dirs.iter().map(move |dir| (option, dir))) {
+            let relative = dir.strip_prefix("/").unwrap_or(dir);
+            if !roots
+                .iter()
+                .any(|root| if root.as_os_str().is_empty() { dir.is_dir() } else { root.join(relative).is_dir() })
+            {
+                diagnostics.warn(format_args!("directory not found for option {option}{}", dir.display()));
+            }
+        }
         let request = bald_macho_driver::LinkRequest {
             inputs: &args.common.inputs,
             lib_dirs: &args.common.lib_dirs,
