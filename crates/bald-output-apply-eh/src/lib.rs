@@ -101,7 +101,12 @@ impl<'a, 'link> EhLayout<'a, 'link> {
         if placement.out_sec == MERGE_SEC {
             let map = &self.merge[placement.merge_map().index()];
             let offset = symbol.st_value.wrapping_add_signed(addend);
-            return Ok((map.map_addr(self.outsecs, offset)?, 0));
+            let address = map.map_addr(self.outsecs, offset).map_err(|_| {
+                let name = String::from_utf8_lossy(obj.section_name(&obj.sections[section.index()]));
+                let text = format!("{}:({name}): offset {offset:#x} is outside the section", obj.name);
+                bald_error::message(bald_error::ErrorKind::MalformedInput, text).into_anyhow()
+            })?;
+            return Ok((address, 0));
         }
         Ok((value, self.deletions.remap_addend(InputSectionId::new(file, section), symbol.st_value, addend, 0)))
     }
