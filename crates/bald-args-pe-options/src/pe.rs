@@ -76,7 +76,8 @@ pub fn handle(
         "pdb" => {
             state.pe.pdb = Some(value.ok_or_else(|| msg(format!("{arg} requires a value")))?.into());
         }
-        "mapinfo" if required()?.eq_ignore_ascii_case("exports") => state.pe.map_exports = true,
+        // lld-link takes any value and acts only on `exports`.
+        "mapinfo" => state.pe.map_exports |= required()?.eq_ignore_ascii_case("exports"),
         "lldmap" | "map" => {
             let path = value.map_or_else(std::path::PathBuf::new, Into::into);
             if key.eq_ignore_ascii_case("map") {

@@ -55,6 +55,12 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
             }
             empty_input = true;
         }
+        // lld-link's help switches, in any case and with either prefix.
+        if driver == Driver::Coff
+            && matches!(arg.to_ascii_lowercase().as_str(), "/?" | "-?" | "/help" | "-help" | "--help")
+        {
+            return Ok(ControlFlow::Break(PrintRequest::Help));
+        }
         // Relative files and nested absolute paths cannot be options. Avoid
         // PE option dispatch and lowercasing for ordinary absolute inputs.
         if !arg.starts_with(['-', '/']) || slash::is_nested_absolute_path(arg) {
