@@ -9,6 +9,8 @@ description.workspace = true
 [dependencies]
 bald-input-probe-digests = { path = "../bald-input-probe-digests" }
 bald-elf-archive-patch = { path = "../bald-elf-archive-patch" }
+rustc-hash.workspace = true
+bald-rustc-unit-name = { path = "../bald-rustc-unit-name" }
 bald-fast-relink-plan = { path = "../bald-fast-relink-plan" }
 bald-input-cache-format = { path = "../bald-input-cache-format" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }

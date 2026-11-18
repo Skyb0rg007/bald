@@ -122,18 +122,46 @@ fn loose(loaded: &Loaded<'_>, candidate: &Candidate<'_, '_>) -> bool {
     loaded.index.get(candidate.check.cache_path.as_bytes()).is_some_and(|entry| !archive(entry))
 }
 
-/// The bytes of an archive's members whose size is not the one the link
-/// recorded for them. A member it did not record, or one of the same size,
-/// counts for nothing: this is the least an edit rebuilt.
-fn resized(loaded: &Loaded<'_>, candidate: &Candidate<'_, '_>) -> u64 {
+/// The members of an archive whose size is not the one the link recorded
+/// for them: their bytes, and how many they are. A member it did not
+/// record, or one of the same size, counts for nothing: this is the least
+/// an edit rebuilt.
+///
+/// `rustc` names a codegen unit's object after the session that built it,
+/// so every member of a library it rebuilds has another name than the link
+/// recorded: such a member is told by its name in every build. (None was
+/// told, and an edit of ruff that rebuilt 13 MiB of a library, or 193 of
+/// its objects, had the library hashed to learn it: 15 to 40 ms before
+/// each such link of 115.)
+fn resized(loaded: &Loaded<'_>, candidate: &Candidate<'_, '_>) -> (u64, usize) {
     let mapped = bald_input_patch_bytes::InputBytes::map(&candidate.check.disk_path, candidate.observed, u64::MAX);
     let Some((bytes, _)) = mapped else {
-        return 0;
+        return (0, 0);
     };
-    let was = |name: &str| loaded.index.get(format!("{}({name})", candidate.check.cache_path).as_bytes());
+    let archive = candidate.check.cache_path;
     let members = bald_elf_archive_patch::regular_members(&bytes).unwrap_or_default();
-    let resized = members.iter().filter(|(name, data)| was(name).is_some_and(|entry| entry.size != data.len() as u64));
-    resized.map(|(_, data)| data.len() as u64).fold(0, u64::saturating_add)
+    let unit = bald_rustc_unit_name::unit_name;
+    // The recorded members by their unit names, if any member has one of
+    // its own; a unit two members share tells neither.
+    let units = std::cell::OnceCell::new();
+    let recorded = || {
+        let mut units: rustc_hash::FxHashMap<String, Option<u64>> = rustc_hash::FxHashMap::default();
+        for (key, entry) in loaded.index.iter() {
+            let member = std::str::from_utf8(key).ok().and_then(|key| key.strip_prefix(archive));
+            if let Some(member) = member.and_then(|member| member.strip_prefix('(')?.strip_suffix(')')) {
+                units.entry(unit(member).into_owned()).and_modify(|size| *size = None).or_insert(Some(entry.size));
+            }
+        }
+        units
+    };
+    let was = |name: &str| match loaded.index.get(format!("{archive}({name})").as_bytes()) {
+        Some(entry) => Some(entry.size),
+        None => {
+            Some(unit(name)).filter(|unit| unit != name).and_then(|unit| *units.get_or_init(recorded).get(&*unit)?)
+        }
+    };
+    let resized = members.iter().filter(|(name, data)| was(name).is_some_and(|size| size != data.len() as u64));
+    resized.fold((0, 0), |(bytes, count), (_, data)| (bytes + data.len() as u64, count + 1))
 }
 
 fn inspection_bytes(candidates: &[Candidate<'_, '_>]) -> u64 {
@@ -166,13 +194,18 @@ pub fn inspect<P: Send>(
         // which its headers say: a build that archives its objects is told
         // so before the archive is read (120 ms of DuckDB's every link).
         let archived = |c: &&Candidate<'_, '_>| c.kind == CandidateKind::SizeChanged && !loose(loaded, c);
+        let mut members = 0;
         for candidate in candidates.iter().filter(archived) {
-            if bytes <= most {
-                bytes = bytes.saturating_add(resized(loaded, candidate));
+            if bytes <= most && members <= limit.rebuilt_most {
+                let (more, count) = resized(loaded, candidate);
+                (bytes, members) = (bytes.saturating_add(more), members + count);
             }
         }
         if bytes > most {
             return Err(FastRelinkMiss::InspectionBytePolicy { bytes, limit: most });
+        }
+        if members > limit.rebuilt_most {
+            return Err(FastRelinkMiss::InspectionFilePolicy { candidates: members, limit: limit.rebuilt_most });
         }
         // A loose object of the size it was changed too, unless it hashes
         // as it did. Where they may be too many, or too much, they are

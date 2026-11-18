@@ -3886,6 +3886,8 @@ dependencies = [
  "bald-input-probe-digests",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-rustc-unit-name",
+ "rustc-hash",
  "tempfile",
 ]
 
