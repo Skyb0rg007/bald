@@ -1878,7 +1878,8 @@ its address.
   symbols: alias chains export the new name with the original import name
   and source ordinal, preserving weak definitions and export-list filters.
   Object references to these aliases bind to the original dylib name.
-  An undefined `-alias` base is an error (ld64.lld only warns).
+  An undefined `-alias` base is warned about ("undefined base symbol"), as
+  in ld64.lld.
   Such images relink in full.
 - `-warn_duplicate_libraries` reports repeated archives and dylib install
   names; `-warn_unused_dylibs` reports explicit dylibs supplying no live
