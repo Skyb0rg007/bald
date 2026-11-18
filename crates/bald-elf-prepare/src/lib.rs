@@ -6,7 +6,7 @@ mod positions;
 mod registers;
 
 use anyhow::{Result, bail};
-use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind};
+use bald_args_elf::{LinkArgs, OutputKind as ElfOutputKind, Unresolved};
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_reports::ExtractionReports;
 use bald_elf_types::Arch;
@@ -41,13 +41,8 @@ pub fn prepare_link_expanded<'link>(
     let linking = &args.elf.linking;
     let skip_backward = args.elf.output_kind.is_relocatable()
         || args.elf.linking.undef_action != bald_args_elf::UndefAction::Fail
-        || matches!(
-            linking.unresolved,
-            bald_args_elf::Unresolved::IgnoreAll | bald_args_elf::Unresolved::IgnoreInObjectFiles
-        )
-        || (args.elf.output_kind.is_shared()
-            && !linking.no_undefined
-            && linking.unresolved == bald_args_elf::Unresolved::Default);
+        || matches!(linking.unresolved, Unresolved::IgnoreAll | Unresolved::IgnoreInObjectFiles)
+        || (args.elf.output_kind.is_shared() && !linking.no_undefined && linking.unresolved == Unresolved::Default);
     // Output --no-undefined does not require definitions of a linked DSO's own references.
     let skip_backward_from_dsos = !args.elf.output_kind.is_relocatable() && !args.elf.checks_shlib_undefined();
     let keep_commons = !linking.fortran_common.unwrap_or(!linking.ld_lld);
