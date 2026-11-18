@@ -92,6 +92,10 @@ pub fn handle_z_with_warning(kw: &str, z: &mut ZOptions, lld: bool, mut ignored:
         }
     };
     match kw {
+        // lld reads these keys' values even when no `=` gives one.
+        "max-page-size" | "common-page-size" | "stack-size" if lld => {
+            return Err(msg(format!("invalid {kw}: ")));
+        }
         "memory-seal" | "nomemory-seal" if !lld => z.flags.memory_seal = Some(kw == "memory-seal"),
         // The last of these and `-z nognustack` wins, as in ld.lld.
         "execstack" | "noexecstack" => {
