@@ -52,6 +52,7 @@ pub fn ensure(
     image.resize(end as usize);
     image.write(at as usize, &old)?;
     out.file_off = at;
+    out.raw = size;
     image.write(header.at + 16, &(size as u32).to_le_bytes())?;
     image.write(header.at + 20, &(at as u32).to_le_bytes())?;
     let gnu = image.read(headers.optional + 2, 2).is_some_and(|version| version.as_ref() == [2, 44]);
