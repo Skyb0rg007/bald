@@ -21,7 +21,7 @@ use bald_elf_types::{PF_R, PF_W, PF_X, SHF_ALLOC, SHF_EXECINSTR, SHF_TLS, SHF_WR
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 use bald_layout_placement::{Paging, Segment, SegmentRules};
 use bald_layout_script_groups::{backwards_pages, original_lmas};
-use bald_layout_script_output::congruent;
+use bald_layout_script_output::{congruent, is_tbss};
 use bald_layout_script_phdr::load_groups_at;
 use bald_script_sections::Sections;
 
@@ -52,10 +52,6 @@ pub struct SegmentPolicy<'a> {
     /// section index. ld maps them to segments like any other, so one can
     /// make a LOAD of its own (and count in `SIZEOF_HEADERS`).
     pub kept_empty: Option<&'a [bool]>,
-}
-
-fn is_tbss(o: &OutputSection) -> bool {
-    o.flags & SHF_TLS != 0 && o.is_nobits()
 }
 
 /// The segments of a script's image: the LOADs, the file offset past the
@@ -496,29 +492,22 @@ fn layout_retained(
                 // NOBITS does not consume its AT> region, but does consume
                 // space within a declared LOAD before subsequent bytes. TLS NOBITS
                 // shares that cursor but consumes no LOAD memory.
-                {
-                    if !policy.script.lld && u128::from(o.lma.get()) < lma_end {
-                        address_diagnostics.push((
-                            false,
-                            format!("section {}: lma adjusted to {lma_end:#x}", String::from_utf8_lossy(&o.name)),
-                        ));
-                    }
-                    o.lma = Lma::new(u64::try_from(u128::from(o.lma.get()).max(lma_end)).map_err(|_| {
+                if !policy.script.lld && u128::from(o.lma.get()) < lma_end {
+                    let name = String::from_utf8_lossy(&o.name);
+                    address_diagnostics.push((false, format!("section {name}: lma adjusted to {lma_end:#x}")));
+                }
+                let lma = u64::try_from(u128::from(o.lma.get()).max(lma_end));
+                o.lma =
+                    Lma::new(lma.map_err(|_| {
                         bald_error::invalid_invocation("section load address exceeds the address space")
                     })?);
-                    lma_end = u128::from(o.lma.get()) + if is_tbss(o) { 0 } else { u128::from(o.size) };
-                }
+                lma_end = u128::from(o.lma.get()) + if is_tbss(o) { 0 } else { u128::from(o.size) };
                 segment.offset.checked_add(o.lma.get().wrapping_sub(segment.paddr))
             } else {
                 o.addr.checked_sub(segment.vaddr).and_then(|delta| segment.offset.checked_add(delta))
             }
             .filter(|start| start.checked_add(o.size).is_some())
-            .ok_or_else(|| {
-                bald_error::invalid_invocation(format!(
-                    "section `{}' can't be allocated in its segment",
-                    String::from_utf8_lossy(&o.name)
-                ))
-            })?;
+            .ok_or_else(|| unallocatable(&o.name))?;
             if o.is_nobits() {
                 let held = declared && !is_tbss(o) && last_loaded.is_some_and(|last| at < last);
                 o.offset = FileOffset::new(if held { section_offset } else { offset });
@@ -649,4 +638,7 @@ pub fn finish(
             bald_layout_script_output::pass::relro_bounds(outsecs, relro, (inputs.gnu_relro_adjusted(), inputs.lld))?;
     }
     Ok(laid)
+}
+fn unallocatable(name: &[u8]) -> anyhow::Error {
+    bald_error::invalid_invocation(format!("section `{}' can't be allocated in its segment", name.escape_ascii()))
 }

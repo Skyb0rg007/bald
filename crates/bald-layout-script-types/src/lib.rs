@@ -350,6 +350,10 @@ pub struct OutSecs {
     pub by_command: FxHashMap<usize, OutputSectionId>,
 }
 impl OutSecs {
+    /// The allocated sections' total size, saturating rather than wrapping.
+    pub fn alloc_size(&self) -> u64 {
+        self.secs.iter().filter(|s| s.flags & SHF_ALLOC != 0).map(|s| s.size).fold(0, u64::saturating_add)
+    }
     /// Retain distinct descriptions and the primary name binding for expressions.
     pub fn get_script_sec(&mut self, name: &[u8], flags: u64, sh_type: u32, command: usize) -> OutputSectionId {
         if let Some(&index) = self.by_command.get(&command) {
