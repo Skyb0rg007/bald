@@ -637,7 +637,8 @@ pub fn write_tail(request: TailRequest<'_, '_>, tail: &mut [u8]) -> Result<Optio
                     (dynsym_shndx, 0, 1)
                 }
                 SHT_HASH => (dynsym_shndx, 0, layout.arch.sysv_hash_word()),
-                SHT_GNU_HASH => (dynsym_shndx, 0, 0),
+                // bfd: `arch_size == 64 ? 0 : 4`; lld writes 0.
+                SHT_GNU_HASH => (dynsym_shndx, 0, if layout.lld || word == 8 { 0 } else { 4 }),
                 SHT_DYNAMIC => (dynstr_shndx, 0, word * 2),
                 SHT_GNU_VERSYM => (dynsym_shndx, 0, 2),
                 // sh_info = number of Verneed entries.
