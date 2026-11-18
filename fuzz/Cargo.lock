@@ -149,6 +149,7 @@ dependencies = [
  "bald-chroot",
  "bald-driver-options",
  "bald-error",
+ "bald-llvm-glob",
  "bald-native-argv",
  "bald-script-expr",
  "bald-script-inserts",
