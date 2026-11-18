@@ -350,6 +350,12 @@ pub fn build_requirements<'link>(
                 verneeds.push(VerNeed { soname_off, auxes });
             }
         }
+        // GNU ld prepends each new file and each new version to its list
+        // (`_bfd_elf_link_find_version_dependencies`): the latest first.
+        if !inputs.lld {
+            verneeds.iter_mut().for_each(|need| need.auxes.reverse());
+            verneeds.sort_by_key(|need| std::cmp::Reverse(need.auxes.last().map(|aux| aux.index)));
+        }
     } else {
         versym.clear();
     }
