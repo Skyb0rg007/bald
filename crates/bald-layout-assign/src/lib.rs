@@ -623,7 +623,11 @@ pub fn assign_addresses<'link>(
             files,
             resolution,
             (options.version_script, options.dynamic_list),
-            (options.sections.lld, layout.synthetic.dyn_info.is_some()),
+            (
+                options.sections.lld,
+                layout.synthetic.dyn_info.is_some(),
+                layout.synthetic.dyn_info.as_ref().is_some_and(|info| info.metadata.gnu_hidden_calls.is_some()),
+            ),
             storage.name_classes_current(),
         );
         bald_layout_assign_records::localize_call_records(

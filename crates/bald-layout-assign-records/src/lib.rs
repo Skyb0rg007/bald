@@ -194,7 +194,7 @@ pub fn localize_script_records(
     files: &[bald_input_types::FileRef<'_>],
     resolution: &bald_resolve_types::Resolution<'_>,
     script: &bald_version_script::VersionScript,
-    cached_classes_current: bool,
+    (cached_classes_current, hidden_local): (bool, bool),
 ) {
     use rayon::prelude::*;
     let globals = &resolution.globals;
@@ -227,6 +227,11 @@ pub fn localize_script_records(
         None => script.classify_global(globals, index, name, false),
     };
     let localize = |index: usize, symbol: &mut Sym, name: &[u8]| {
+        // Compaction already makes every hidden or internal record local
+        // when `hidden_local` holds, so classifying its name is wasted.
+        if hidden_local && matches!(symbol.st_other & 3, 1 | 2) {
+            return;
+        }
         if !symbol.is_undef()
             && !resolution
                 .inherited_version_nodes
@@ -560,13 +565,16 @@ pub fn localize_export_records(
     files: &[bald_input_types::FileRef<'_>],
     resolution: &Resolution<'_>,
     (script, list): (Option<&bald_version_script::VersionScript>, Option<&bald_version_script::DynamicList>),
-    (lld, dynamic): (bool, bool),
+    (lld, dynamic, hidden_calls): (bool, bool, bool),
     cached_classes_current: bool,
 ) {
     if (lld || dynamic)
         && let Some(script) = script
     {
-        localize_script_records(records, files, resolution, script, cached_classes_current);
+        // LLD symbol tables make hidden/internal records local by visibility
+        // alone; only GNU hidden-call nomination reads their binding first.
+        let hidden_local = lld && !hidden_calls;
+        localize_script_records(records, files, resolution, script, (cached_classes_current, hidden_local));
     }
     if !lld
         && dynamic
