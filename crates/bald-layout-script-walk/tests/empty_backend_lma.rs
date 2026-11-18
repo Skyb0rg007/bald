@@ -79,6 +79,7 @@ fn empty_backend_history_preserves_the_dot_but_updates_the_prior_load_position()
                     reserved_loads: 0,
                     reuse: None,
                     layout: ScriptLayoutInputs {
+                        by_command: &[],
                         early_defined: None,
                         sections: &script,
                         order: &order,

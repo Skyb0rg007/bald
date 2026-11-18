@@ -584,6 +584,8 @@ pub struct ScriptLayoutInputs<'a> {
     pub early_defined: Option<&'a Vec<bald_script_early::Defined>>,
     pub sections: &'a Sections,
     pub order: &'a [OutputSectionId],
+    /// `bald_layout_script_types::by_command` of the outputs at the walk's start.
+    pub by_command: &'a [(usize, OutputSectionId)],
     pub script_dots: &'a [ScriptDot],
     pub object_symbols: &'a FxHashMap<Vec<u8>, ObjSym>,
     // Unused PROVIDEs are not evaluated, allowing PROVIDE(a = missing).
@@ -821,7 +823,7 @@ impl PassInputs<'_> {
             self.linker_made,
             (self.relocatable, self.lld),
             self.layout.sections,
-            (replay.synthetic_padding, self.layout.order),
+            (replay.synthetic_padding, self.layout.order, self.layout.by_command),
         );
     }
     pub fn empty_backend_orphan(&self, output: &OutputSection) -> bool {

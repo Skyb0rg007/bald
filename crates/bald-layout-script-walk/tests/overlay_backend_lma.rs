@@ -79,6 +79,7 @@ fn empty_backend_after_overlay_keeps_aligned_history_for_overlapping_data() {
                 reserved_loads: 0,
                 reuse: None,
                 layout: ScriptLayoutInputs {
+                    by_command: &[],
                     early_defined: None,
                     sections: &script,
                     order: &order,

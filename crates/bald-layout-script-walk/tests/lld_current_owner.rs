@@ -60,6 +60,7 @@ fn lld_restores_nonalloc_dot_without_restoring_the_current_output_owner() {
                     empty_retention: Default::default(),
                     reuse: None,
                     layout: ScriptLayoutInputs {
+                        by_command: &[],
                         early_defined: None,
                         sections: &script,
                         order: &order,

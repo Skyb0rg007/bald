@@ -37,6 +37,7 @@ fn replay_dot(previous: (&[u8], u64), next: (&[u8], u64), rosegment: bool, relro
         empty_retention: Default::default(),
         reuse: None,
         layout: ScriptLayoutInputs {
+            by_command: &[],
             early_defined: None,
             sections: &script,
             order: &[first, second],

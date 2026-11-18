@@ -31,6 +31,7 @@ fn validate(outputs: usize, order: &[u32], plans: &[u32]) -> anyhow::Result<()> 
             empty_retention: Default::default(),
             reuse: None,
             layout: ScriptLayoutInputs {
+                by_command: &[],
                 early_defined: None,
                 sections: &Default::default(),
                 order: &order,

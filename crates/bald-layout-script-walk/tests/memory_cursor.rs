@@ -82,6 +82,7 @@ fn memory_cursor_retains_the_final_raw_walk_including_empty_orphan_resets() {
                     empty_retention: Default::default(),
                     reuse: None,
                     layout: ScriptLayoutInputs {
+                        by_command: &[],
                         early_defined: None,
                         sections: &script,
                         order: &order,

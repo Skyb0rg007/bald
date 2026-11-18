@@ -54,6 +54,7 @@ fn fixed_vma_keeps_frontend_memory_eligibility_and_explicit_region_controls() {
                             empty_retention: Default::default(),
                             reuse: None,
                             layout: ScriptLayoutInputs {
+                                by_command: &[],
                                 early_defined: None,
                                 sections: &sections,
                                 order: &[OutputSectionId::from_u32(0)],

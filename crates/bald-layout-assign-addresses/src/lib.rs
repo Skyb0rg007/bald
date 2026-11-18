@@ -246,15 +246,12 @@ pub fn assign_addresses(
         }
         match script {
             Some(sc) => {
-                bald_layout_default_queries::finish_empty(
-                    outsecs,
-                    order,
-                    (arch, page, control.script_separate_code(arch)),
-                    magic,
-                );
+                let separate = control.script_separate_code(arch);
+                bald_layout_default_queries::finish_empty(outsecs, order, (arch, page, separate), magic);
                 let settled = script::symbols(
                     arch,
                     ScriptLayoutInputs {
+                        by_command: &[],
                         sections: sc,
                         early_defined,
                         order,
@@ -263,7 +260,7 @@ pub fn assign_addresses(
                         provided_symbols: &bald_layout_script_imports::provided(sc, resolution, early_defined),
                         base,
                         page,
-                        segments: SegmentRules::gnu(control.script_separate_code(arch)),
+                        segments: SegmentRules::gnu(separate),
                         headerless,
                         load_headers: false,
                         always_made: &[],

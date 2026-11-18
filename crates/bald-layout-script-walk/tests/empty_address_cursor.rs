@@ -59,6 +59,7 @@ fn empty_backend_orphans_preserve_removed_address_sizing_and_live_cursors() {
                         empty_retention: Default::default(),
                         reuse: None,
                         layout: ScriptLayoutInputs {
+                            by_command: &[],
                             sections: &script,
                             early_defined: None,
                             order: &order,

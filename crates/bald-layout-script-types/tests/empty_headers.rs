@@ -1,6 +1,6 @@
 use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR, SHF_WRITE, SHT_PROGBITS};
 use bald_layout_merge_types::OutputSectionId;
-use bald_layout_script_types::{OutSecs, ScriptSecPlan, lld_empty_header};
+use bald_layout_script_types::{OutSecs, ScriptSecPlan, by_command, lld_empty_header};
 use bald_output_section_bits::BackendMetadata;
 
 fn plan(section: OutputSectionId) -> ScriptSecPlan {
@@ -34,10 +34,12 @@ fn repeated_class_keeps_its_header_and_is_a_real_predecessor() {
     out.secs[class].align = 8;
     out.secs[class].backend_metadata = BackendMetadata::metadata(8, false);
     let tail = out.get_script_sec(b".tail", SHF_ALLOC | SHF_WRITE, SHT_PROGBITS, 2);
-    lld_empty_header(&plan(class), &mut out.secs, &[], &script, &[]);
+    let by = by_command(&out.secs);
+    lld_empty_header(&plan(class), &mut out.secs, &[], &script, (&[], &by));
     assert_eq!(out.secs[class].flags, SHF_ALLOC | SHF_EXECINSTR);
     assert_eq!(out.secs[class].align, 8);
-    lld_empty_header(&plan(tail), &mut out.secs, &[], &script, &[]);
+    let by = by_command(&out.secs);
+    lld_empty_header(&plan(tail), &mut out.secs, &[], &script, (&[], &by));
     assert_eq!(out.secs[tail].flags, SHF_ALLOC);
 }
 
@@ -58,9 +60,11 @@ fn data_only_info_does_not_replace_the_last_real_host() {
     let info = out.get_script_sec(b".info", SHF_WRITE, SHT_PROGBITS, 1);
     out.secs[info].size = 1;
     let tail = out.get_script_sec(b".tail", SHF_WRITE, SHT_PROGBITS, 2);
-    lld_empty_header(&plan(info), &mut out.secs, &[], &script, &[]);
+    let by = by_command(&out.secs);
+    lld_empty_header(&plan(info), &mut out.secs, &[], &script, (&[], &by));
     assert!(!out.secs[info].backend_metadata.produced());
-    lld_empty_header(&plan(tail), &mut out.secs, &[], &script, &[]);
+    let by = by_command(&out.secs);
+    lld_empty_header(&plan(tail), &mut out.secs, &[], &script, (&[], &by));
     assert_eq!(out.secs[tail].flags, SHF_ALLOC);
 }
 
@@ -82,7 +86,7 @@ fn insert_uses_real_predecessor_including_builtin_outputs() {
     out.secs[data].inputs.add_ordinary();
     let heap = out.get_script_sec(b".heap", SHF_ALLOC, SHT_PROGBITS, 0);
     for (order, flags) in [([ro, data, heap], SHF_ALLOC | SHF_WRITE), ([ro, heap, data], SHF_ALLOC)] {
-        lld_empty_header(&plan(heap), &mut out.secs, &[], &script, &order);
+        lld_empty_header(&plan(heap), &mut out.secs, &[], &script, (&order, &[]));
         assert_eq!(out.secs[heap].flags, flags);
         assert_eq!(out.secs[heap].sh_type, bald_elf_types::SHT_NOBITS);
     }

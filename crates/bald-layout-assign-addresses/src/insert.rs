@@ -52,7 +52,6 @@ fn split_addresses(
         }
     }
 }
-
 pub(super) fn assign(
     input: AddressInputs<'_, '_, '_>,
     outputs: &mut [OutputSection],
@@ -196,6 +195,7 @@ pub(super) fn assign(
         let settled = bald_layout_script_pass::symbols(
             input.arch,
             ScriptLayoutInputs {
+                by_command: &[],
                 sections: script,
                 early_defined: input.early_defined,
                 order: input.order,

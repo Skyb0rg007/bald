@@ -21,6 +21,7 @@ fn gnu_provide_hidden_runs_with_other_selected_providers() {
             empty_retention: Default::default(),
             reuse: None,
             layout: ScriptLayoutInputs {
+                by_command: &[],
                 sections: &script,
                 early_defined: None,
                 order: &[],

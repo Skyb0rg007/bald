@@ -63,6 +63,7 @@ fn lld_partial_orphans_do_not_replace_the_script_location_counter() {
                 empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {
+                    by_command: &[],
                     early_defined: None,
                     sections: &script,
                     order: &order,

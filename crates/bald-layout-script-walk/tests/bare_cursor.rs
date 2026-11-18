@@ -48,6 +48,7 @@ fn duplicate_bodies_observe_the_sizing_cursor_and_keep_the_actual_owner() {
                 empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {
+                    by_command: &[],
                     early_defined: None,
                     sections: &script,
                     order: &order,

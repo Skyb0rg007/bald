@@ -55,6 +55,7 @@ fn partial_overlay_load_addresses_follow_each_frontend_phase() {
                 empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {
+                    by_command: &[],
                     early_defined: None,
                     sections: &sections,
                     order: &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1)],

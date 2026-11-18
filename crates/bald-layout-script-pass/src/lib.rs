@@ -333,6 +333,7 @@ pub fn assign(
             default_relro = bald_layout_builtin_reuse::positional_snapshot(diagnostics, outsecs, order, options)?.relro;
             default_headers = headers_size;
         }
+        let by_command = bald_layout_script_types::by_command(outsecs);
         let (mut pass, queries) = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
@@ -344,6 +345,7 @@ pub fn assign(
                     sections: sc,
                     early_defined,
                     order,
+                    by_command: &by_command,
                     script_dots,
                     object_symbols: objsyms_view,
                     provided_symbols: provided,
@@ -669,6 +671,7 @@ pub fn symbols(
             }
             refresh_common_symbols(objects.to_mut(), previous.as_ref().and_then(|pass| pass.replayed.bases.commons));
         }
+        let by_command = bald_layout_script_types::by_command(outsecs);
         let (mut pass, queries) = bald_layout_script_walk::one_pass(
             outsecs,
             placements,
@@ -676,7 +679,7 @@ pub fn symbols(
                 reserved_loads: 0,
                 empty_retention: Default::default(),
                 reuse,
-                layout: ScriptLayoutInputs { object_symbols: &objects, ..inputs },
+                layout: ScriptLayoutInputs { object_symbols: &objects, by_command: &by_command, ..inputs },
                 plans,
                 anchors: &[],
                 dots: &dots,

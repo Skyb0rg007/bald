@@ -49,6 +49,7 @@ fn preplacement_dot_values_are_offsets_and_later_reads_follow_the_owner() {
                 empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {
+                    by_command: &[],
                     early_defined: None,
                     sections: &script,
                     order: &[OutputSectionId::from_u32(0)],

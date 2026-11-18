@@ -37,6 +37,7 @@ fn empty_body_aliases_keep_the_measured_base_until_the_next_owner_arrives() {
                 empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {
+                    by_command: &[],
                     early_defined: None,
                     sections: &script,
                     order: &[text, data, tail],

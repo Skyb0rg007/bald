@@ -42,6 +42,7 @@ fn walk(script: &str, lld: bool, facts: &[(&[u8], u64, u64, u64)]) -> Vec<Output
             empty_retention: Default::default(),
             reuse: None,
             layout: ScriptLayoutInputs {
+                by_command: &[],
                 early_defined: None,
                 sections: &sections,
                 order: &order,

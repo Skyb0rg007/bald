@@ -891,13 +891,22 @@ pub fn partial_noload_array(plan: &mut ScriptSecPlan, output: &mut OutputSection
         plan.zero_contents = true;
     }
 }
+/// The script descriptions' sections ordered by command index (ties by
+/// section), for finding a description's nearest predecessor.
+pub fn by_command(outsecs: &[OutputSection]) -> Vec<(usize, OutputSectionId)> {
+    let mut sections: Vec<_> = (outsecs.iter().enumerate())
+        .filter_map(|(id, section)| Some((section.script_index()?, OutputSectionId::from_usize_unchecked(id))))
+        .collect();
+    sections.sort_unstable();
+    sections
+}
 #[cold]
 pub fn lld_empty_header(
     plan: &ScriptSecPlan,
     outsecs: &mut [OutputSection],
     made: &[LinkerMade],
     script: &bald_script_sections::Sections,
-    order: &[OutputSectionId],
+    (order, by_command): (&[OutputSectionId], &[(usize, OutputSectionId)]),
 ) {
     let output = &outsecs[plan.out_sec];
     if output.inputs.any()
@@ -922,6 +931,10 @@ pub fn lld_empty_header(
         // no script command index. Their predecessor is in the final order.
         let end = order.iter().position(|&id| id == plan.out_sec).unwrap_or(0);
         order[..end].iter().rev().map(|&id| &outsecs[id]).find(eligible)
+    } else if !by_command.is_empty() {
+        // The nearest earlier description first: usually the first one is it.
+        let end = by_command.partition_point(|&(index, _)| index < command);
+        by_command[..end].iter().rev().map(|&(_, id)| &outsecs[id]).find(eligible)
     } else {
         outsecs
             .iter()
@@ -950,11 +963,11 @@ pub fn update_output(
     made: &[LinkerMade],
     (relocatable, lld): (bool, bool),
     script: &bald_script_sections::Sections,
-    (synthetic_padding, order): (u64, &[OutputSectionId]),
+    (synthetic_padding, order, by_command): (u64, &[OutputSectionId], &[(usize, OutputSectionId)]),
 ) {
     update_output_size(plan, &mut outsecs[plan.out_sec], size, made, relocatable, script, synthetic_padding);
     if lld {
-        lld_empty_header(plan, outsecs, made, script, order);
+        lld_empty_header(plan, outsecs, made, script, (order, by_command));
     }
 }
 

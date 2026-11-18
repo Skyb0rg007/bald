@@ -70,6 +70,7 @@ fn absent_backend_keeps_previous_owner_but_real_empty_and_retained_outputs_own_d
                 empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {
+                    by_command: &[],
                     early_defined: None,
                     sections: &script,
                     order: &order,

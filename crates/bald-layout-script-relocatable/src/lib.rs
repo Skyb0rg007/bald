@@ -136,6 +136,7 @@ pub fn assign_reusing(
                     sections: sc,
                     early_defined,
                     order: &order,
+                    by_command: &[],
                     script_dots: bin.script_aux.dots(),
                     object_symbols: &object_symbols,
                     provided_symbols: provided,

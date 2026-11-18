@@ -129,6 +129,7 @@ fn declared_loads_use_first_member_lma_independently_of_phdr_at() {
                 empty_retention: Default::default(),
                 reuse: None,
                 layout: ScriptLayoutInputs {
+                    by_command: &[],
                     early_defined: None,
                     sections: &sections,
                     order: &[OutputSectionId::from_u32(0), OutputSectionId::from_u32(1), OutputSectionId::from_u32(2)],
