@@ -47,6 +47,8 @@ pub fn report<'a>(
         return Ok(());
     }
     let scan = (force, lld_link, mingw);
+    // Like lld-link, report every missing name, not just the first.
+    let mut errors = Vec::new();
     for (name, object) in unresolved(objects, prepared, symbols, (imports, library_imports), scan) {
         let message = format!(
             "undefined symbol `{}` referenced by {}",
@@ -54,13 +56,17 @@ pub fn report<'a>(
             objects[object].name
         );
         if !force {
-            bail!("{message}");
+            errors.push(message);
+            continue;
         }
         warnings.push(message);
         // Keep missing names separate: every u64, including MAX, is a valid absolute.
         symbols.unresolved.insert(name);
         // GNU BFD binds a missing relocation to the source output section.
         symbols.absolutes.insert(name, if gnu { u64::MAX } else { 0 });
+    }
+    if !errors.is_empty() {
+        bail!("{}", errors.join("\n"));
     }
     if force {
         // These undefined references originate in options, so an object's
