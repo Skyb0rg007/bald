@@ -43,7 +43,7 @@ fn gnu_report_skips_empty_collected_sections() {
     let after = [Some(collected)];
     let report = |gnu: bool| {
         let mut out = Vec::new();
-        collected_sections(&files, &before, &after, gnu, &mut out).unwrap();
+        collected_sections(&files, (&before, &after), &[], gnu, &mut out).unwrap();
         String::from_utf8(out).unwrap()
     };
     assert_eq!(report(true), "bald: removing unused section '.text.dead' in file 'a.o'\n");

@@ -50,7 +50,7 @@ fn merge(inputs: &[&[&str]], lld: bool) -> anyhow::Result<Vec<u8>> {
             InputSectionId::from_usize_unchecked(file, index)
         })
         .collect();
-    merge_riscv_attributes(&files, &sections, lld, |_, _| {})
+    merge_riscv_attributes(&files, &sections, lld, (|_: &str, _: &anyhow::Error| {}, |_: &str| {}))
 }
 
 /// The attribute payload after the `riscv` vendor and Tag_File headers.

@@ -326,9 +326,19 @@ pub fn dynamic_undefined_weak(
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Option<bool> {
     use bald_args_elf::OutputKind;
-    let (requested, lld) = (args.linking.z_flags.symbols.dynamic_undefined_weak, args.linking.ld_lld);
     let no_interpreter =
         matches!(args.output_kind, OutputKind::Executable | OutputKind::Pie) && args.layout.dynamic_linker.is_empty();
+    let requested = args.linking.z_flags.symbols.dynamic_undefined_weak;
+    requested_undefined_weak(requested, (arch, args.linking.ld_lld, no_interpreter), diagnostics)
+}
+
+/// [`dynamic_undefined_weak`] from its inputs: the request, the target,
+/// whether the link is ld.lld's, and whether an executable has no interpreter.
+pub fn requested_undefined_weak(
+    requested: Option<bool>,
+    (arch, lld, no_interpreter): (bald_elf_types::Arch, bool, bool),
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+) -> Option<bool> {
     if !lld
         && (!targets::dynamic_undefined_weak_supported(arch) || no_interpreter && requested == Some(true))
         && let Some(dynamic) = requested

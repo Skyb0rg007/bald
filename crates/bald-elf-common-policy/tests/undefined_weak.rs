@@ -1,5 +1,5 @@
 use bald_args_diagnostics::Diagnostics;
-use bald_elf_common_policy::{dynamic_undefined_weak, targets::symbol_policy};
+use bald_elf_common_policy::{requested_undefined_weak, targets::symbol_policy};
 use bald_elf_types::Arch;
 
 #[test]
@@ -37,7 +37,7 @@ fn gnu_warns_and_ignores_weak_switches_outside_x86_and_powerpc() {
                 );
                 let ignored = !lld && !implemented && requested.is_some();
                 assert_eq!(
-                    dynamic_undefined_weak(requested, arch, lld, &diagnostics),
+                    requested_undefined_weak(requested, (arch, lld, false), &diagnostics),
                     if ignored { None } else { requested }
                 );
                 let normalized = symbol_policy(
