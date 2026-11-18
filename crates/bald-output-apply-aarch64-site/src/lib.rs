@@ -22,8 +22,8 @@ use bald_output_apply_aarch64_rare as rare;
 use bald_output_apply_types::site::Site;
 use bald_reloc::got_target;
 
-/// Apply one AArch64 relocation; whether it consumed the next one (the call
-/// of a general-dynamic sequence it rewrote, which then needs no
+/// Apply one AArch64 relocation; whether it consumed the next one (an IE
+/// pair or a rewritten general-dynamic call, which then needs no
 /// `__tls_get_addr`). Inlining retains the compile-time removal of this
 /// entire path from the other instantiations of the outer loop.
 /// `original` is the caller's immutable input section, shared by both pair
@@ -98,9 +98,9 @@ pub fn apply_site<const BE: bool>(
     // GOT-relative forms reference a GOT slot's address, not the symbol's.
     // Address loads use an Addr slot, TLS initial-exec a TpOff slot, and a
     // kept TLSDESC descriptor a 16-byte TlsDesc slot.
-    // A defined executable TLS offset is fixed. Keep the allocated slot for
-    // unpaired users and very large TLS blocks, but remove the load from a
-    // standard pair once the final offset is known to fit both MOVWs.
+    // Small offsets need only MOVZ, regardless of the load's base register.
+    // Larger MOVZ/MOVK pairs require matching registers. Apply a proven pair
+    // together; unpaired large offsets retain their allocated GOT entries.
     if !layout.shared
         && matches!(
             rtype,
@@ -117,15 +117,29 @@ pub fn apply_site<const BE: bool>(
             }
             .wrapping_add(addend);
         if u32::try_from(offset).is_ok() {
-            let word = dst.get_mut(off..off + 4).ok_or_else(|| err("has out-of-bounds offset"))?;
-            let register = u32::from_le_bytes(word.try_into().unwrap()) & 31;
-            let insn = if high {
-                0xd2a0_0000 | (((offset as u32 >> 16) & 0xffff) << 5)
-            } else {
-                0xf280_0000 | ((offset as u32 & 0xffff) << 5)
-            } | register;
-            word.copy_from_slice(&insn.to_le_bytes());
-            return Ok(false);
+            let small = u16::try_from(offset).is_ok();
+            let pair = high && bald_aarch64_got_relax::tls_ie_pair(relas, index, original);
+            if pair {
+                let words = dst.get_mut(off..off + 8).ok_or_else(|| err("has out-of-bounds offset"))?;
+                let base = u32::from_le_bytes(words[..4].try_into().unwrap()) & 31;
+                let dest = u32::from_le_bytes(words[4..].try_into().unwrap()) & 31;
+                let first = if small {
+                    bald_aarch64_encoding::NOP
+                } else {
+                    0xd2a0_0000 | (((offset as u32 >> 16) & 0xffff) << 5) | base
+                };
+                let last = if small { 0xd280_0000 } else { 0xf280_0000 } | ((offset as u32 & 0xffff) << 5) | dest;
+                words[..4].copy_from_slice(&first.to_le_bytes());
+                words[4..].copy_from_slice(&last.to_le_bytes());
+                return Ok(true);
+            }
+            if !high && small {
+                let word = dst.get_mut(off..off + 4).ok_or_else(|| err("has out-of-bounds offset"))?;
+                let register = u32::from_le_bytes(word.try_into().unwrap()) & 31;
+                let insn = 0xd280_0000 | ((offset as u32) << 5) | register;
+                word.copy_from_slice(&insn.to_le_bytes());
+                return Ok(false);
+            }
         }
     }
     let mut tls_shared = layout.shared;

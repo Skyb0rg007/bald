@@ -3037,6 +3037,12 @@ none is written over another.
   past a huge `.bss`) keeps its slot and every load of it, as in lld: the
   layout is redone with slots for such targets. `--no-relax` keeps every GOT
   load, as in lld (GNU ld never relaxes them).
+- **Initial-exec TLS relaxation.** A local executable offset fitting 16 bits
+  is materialized with a full MOVZ into the load's destination. Adjacent
+  same-register pairs become NOP/MOVZ. Other bases retain their GOT-page
+  calculation. Larger offsets use MOVZ/MOVK only for a validated
+  same-register pair; other forms retain their GOT access. Both drivers avoid
+  GNU ld and LLD's stale upper bits from an unmatched MOVK.
 - **Undefined weak symbols.** A `b`/`bl` to one that no PLT entry stands
   in for (a static or static-pie link) becomes a NOP, as in GNU ld (lld
   branches to the next instruction); a dynamic executable (including a PIE

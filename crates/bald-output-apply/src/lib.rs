@@ -628,7 +628,7 @@ fn apply_relocations_loop<
                 addend: a,
             };
             let err = |what: &str| reloc_err(obj, rtype, sym_idx, what);
-            // A rewritten general-dynamic call's relocation is consumed.
+            // A proven TLS pair or rewritten general-dynamic call consumes the next relocation.
             i += usize::from(bald_output_apply_aarch64_site::apply_site::<BE>(
                 dst,
                 site,
