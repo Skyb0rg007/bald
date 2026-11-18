@@ -15,7 +15,7 @@ pub fn merge_sections(
     }
     let mut writer: Box<dyn Write> = match &args.elf.linking.print_gc_sections_file {
         Some(path) => Box::new(std::io::BufWriter::new(std::fs::OpenOptions::new().append(true).open(path)?)),
-        None => Box::new(std::io::stdout().lock()),
+        None => Box::new(std::io::stderr().lock()),
     };
     for (input, map) in inputs.iter().zip(maps) {
         let (file, section) = (input.file().index(), input.section().index());

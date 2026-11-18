@@ -591,30 +591,26 @@ pub fn run<'link>(
     bald_resolve_run::diagnose_live_undefined(diag, &mut resolution, diagnostic_inputs)?;
     if let Some(before) = before_gc {
         let file = gc.collected_sections_file.map(std::fs::File::create).transpose()?;
+        // GNU ld reports through its error handler, so to stderr.
         let mut writer: Box<dyn std::io::Write> = match file {
             Some(file) => Box::new(std::io::BufWriter::new(file)),
-            None => Box::new(std::io::stdout().lock()),
+            None if gc.lld => Box::new(std::io::stdout().lock()),
+            None => Box::new(std::io::stderr().lock()),
         };
-        bald_gc_state::report::collected_sections(files, &before, &discarded, !gc.lld, &mut writer)?;
-        if let Some(owners) = common_owners {
-            let mut collected: Vec<_> = owners
-                .into_iter()
-                .filter(|(id, _)| {
-                    matches!(resolution.globals[id.index()].def, bald_resolve_types::Definition::DiscardedCommon { .. })
-                })
-                .map(|(_, owner)| owner)
-                .collect();
-            collected.sort_unstable_by_key(|owner| (owner.file.index(), owner.sym.index()));
-            let mut previous = None;
-            for owner in collected {
-                if gc.lld || previous != Some(owner.file) {
-                    let file = files[owner.file.index()];
-                    use std::io::Write as _;
-                    writeln!(writer, "bald: removing unused section 'COMMON' in file '{}'", file.name)?;
-                    previous = Some(owner.file);
-                }
-            }
+        let mut commons: Vec<_> = common_owners
+            .into_iter()
+            .flatten()
+            .filter(|(id, _)| {
+                matches!(resolution.globals[id.index()].def, bald_resolve_types::Definition::DiscardedCommon { .. })
+            })
+            .map(|(_, owner)| (owner.file.index(), owner.sym.index()))
+            .collect();
+        commons.sort_unstable();
+        let mut commons: Vec<usize> = commons.into_iter().map(|(file, _)| file).collect();
+        if !gc.lld {
+            commons.dedup();
         }
+        bald_gc_state::report::collected_sections(files, (&before, &discarded), &commons, !gc.lld, &mut writer)?;
         writer.flush()?;
     }
     if let Some(script) = resolve.script {

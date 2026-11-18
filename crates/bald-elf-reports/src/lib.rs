@@ -380,5 +380,5 @@ pub fn collected_sections(
     lld: bool,
     writer: &mut dyn std::io::Write,
 ) -> Result<()> {
-    bald_gc_state::report::collected_sections(files, before, after, lld, writer)
+    bald_gc_state::report::collected_sections(files, (before, after), &[], !lld, writer)
 }
