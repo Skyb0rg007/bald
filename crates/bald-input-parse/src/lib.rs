@@ -294,6 +294,16 @@ fn parse_symbol_tables<'link, const LLD: bool>(
                 bald_input_policy::symbol(name, symbol)?;
             }
             symbol_features.observe(symbol);
+            // `sh_info` splits locals from the rest: GNU ld and lld refuse a
+            // local past it, lld also a global before it.
+            let local = symbol.binding() == bald_elf_types::STB_LOCAL;
+            if i != 0 && (i >= first_global && local || LLD && i < first_global && !local) {
+                return Err(msg(if i < first_global {
+                    format!("{name}: non-local symbol ({i}) found at index < .symtab's sh_info ({first_global})")
+                } else {
+                    format!("{name}: .symtab local symbol at index {i} (>= sh_info of {first_global})")
+                }));
+            }
             if symbol.st_name as usize >= strtab.len() {
                 let offset = symbol.st_name;
                 return Err(msg(format!("{name}: symbol {i} name offset {offset} is outside its string table")));
