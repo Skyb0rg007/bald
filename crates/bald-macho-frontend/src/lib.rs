@@ -39,6 +39,7 @@ impl NativeBackend for Backend {
             inputs: &args.common.inputs,
             lib_dirs: &args.common.lib_dirs,
             output: &args.common.output,
+            output_name: &args.common.output_name,
             output_transaction,
             // Static startup bypasses dyld; dynamic images enter `_main`.
             entry: if args.common.entry_explicit { &args.common.entry } else { "" },

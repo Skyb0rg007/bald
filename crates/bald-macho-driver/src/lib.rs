@@ -23,6 +23,8 @@ pub struct LinkRequest<'view, 'arg> {
     pub inputs: &'view [Input<'arg>],
     pub lib_dirs: &'view [PathBuf],
     pub output: &'view Path,
+    /// `-o` as named, which reports name whatever path the bytes go to.
+    pub output_name: &'view Path,
     pub output_transaction: &'view OutputTransaction,
     pub entry: &'view str,
     pub strip_all: bool,
@@ -108,6 +110,7 @@ fn link_inner(
         inputs,
         lib_dirs,
         output,
+        output_name,
         output_transaction,
         entry,
         strip_all,
@@ -472,7 +475,7 @@ fn link_inner(
             reuse.as_deref(),
         )?;
         write_file(output, &image, output_transaction, OutputMode::Regular)?;
-        bald_macho_dependency_info::write(macho_args, &paths, output, output_transaction)?;
+        bald_macho_dependency_info::write(macho_args, &paths, output_name, output_transaction)?;
         if let Some(reuse) = reuse {
             reuse.save();
             if stats {
@@ -714,7 +717,7 @@ fn link_inner(
         },
     };
     options.record_patch &= options.icf == IcfMode::None && options.header.patchable();
-    bald_macho_dependency_info::write(macho_args, &paths, output, output_transaction)?;
+    bald_macho_dependency_info::write(macho_args, &paths, output_name, output_transaction)?;
     timer.phase("dylibs");
     bald_macho_driver_ld64::hide_archives(&mut objects, &hidden_archives);
     let mut dylib_uses = bald_macho_driver_ld64::dylib_uses(
