@@ -5884,6 +5884,8 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-classify",
  "bald-layout-bin-merge-core",
+ "bald-layout-bin-merge-grouped",
+ "bald-layout-bin-merge-names",
  "bald-layout-bin-merge-scan",
  "bald-layout-bin-names",
  "bald-layout-mbind",
@@ -5909,6 +5911,7 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-merge-core",
  "bald-layout-bin-merge-dedup",
+ "bald-layout-bin-merge-names",
  "bald-layout-bin-names",
  "bald-layout-mbind",
  "bald-layout-merge-types",
@@ -5920,6 +5923,34 @@ dependencies = [
  "bald-resolve-types",
  "bald-script-sections",
  "rustc-hash",
+]
+
+[[package]]
+name = "bald-layout-bin-merge-grouped"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-bin-merge-core",
+ "bald-layout-bin-merge-scan",
+ "bald-layout-merge-types",
+ "bald-parallel-write",
+ "bald-rayon",
+]
+
+[[package]]
+name = "bald-layout-bin-merge-names"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-types",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-layout-bin-merge-core",
+ "bald-layout-bin-names",
+ "bald-layout-mbind",
+ "bald-rayon",
 ]
 
 [[package]]

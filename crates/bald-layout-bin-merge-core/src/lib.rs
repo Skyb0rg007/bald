@@ -215,7 +215,7 @@ pub const DEDUP_OWNED: u32 = 1 << 31;
 pub type DedupResults<'a> = (SharedInit<'a, u32>, usize);
 
 #[inline(always)]
-fn dedup_result(out: u64, owned: bool) -> u32 {
+pub fn dedup_result(out: u64, owned: bool) -> u32 {
     debug_assert!(out < u64::from(DEDUP_OWNED));
     out as u32 | if owned { DEDUP_OWNED } else { 0 }
 }

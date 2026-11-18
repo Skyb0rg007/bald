@@ -7,6 +7,8 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-layout-bin-merge-grouped = { path = "../bald-layout-bin-merge-grouped" }
+bald-layout-bin-merge-names = { path = "../bald-layout-bin-merge-names" }
 bald-layout-mbind = { path = "../bald-layout-mbind" }
 bald-cardinality = { path = "../bald-cardinality" }
 bald-merge-radix = { path = "../bald-merge-radix" }

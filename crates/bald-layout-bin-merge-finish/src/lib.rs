@@ -7,7 +7,8 @@ use bald_elf_types::{SHF_ALLOC, SHF_EXECINSTR};
 use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_bin_merge_core::MergeInputId;
-use bald_layout_bin_merge_dedup::{MergeNameId, PreDedupN, expand_ordered, expand_results, first_result};
+use bald_layout_bin_merge_dedup::{PreDedupN, expand_ordered, expand_results, first_result};
+use bald_layout_bin_merge_names::MergeNameId;
 use bald_layout_merge_types::{
     FragMap, LazyFrags, MergeFrag, MergeMapId, MergeWritePlan, MergeWritePlanBuilder, OutputSectionId,
 };

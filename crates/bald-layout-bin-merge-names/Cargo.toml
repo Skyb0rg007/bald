@@ -1,0 +1,20 @@
+[package]
+name = "bald-layout-bin-merge-names"
+include.workspace = true
+license.workspace = true
+description = "Canonical output names and metadata of SHF_MERGE inputs."
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-elf-types = { path = "../bald-elf-types" }
+bald-input-storage = { path = "../bald-input-storage" }
+bald-input-types = { path = "../bald-input-types" }
+bald-layout-bin-merge-core = { path = "../bald-layout-bin-merge-core" }
+bald-layout-bin-names = { path = "../bald-layout-bin-names" }
+bald-layout-mbind = { path = "../bald-layout-mbind" }
+rayon.workspace = true
+
+[lints]
+workspace = true

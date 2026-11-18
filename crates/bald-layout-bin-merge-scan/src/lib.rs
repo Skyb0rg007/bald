@@ -452,12 +452,34 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
         }
         return Ok((sec, true, hashed2, None));
     }
-    let second = |b: &[u8]| if hash2 { merge_hash2(b) } else { 0 };
     let estimate = |h| {
         if let Some((sketches, slot)) = sketch {
             sketches.insert(slot, h);
         }
     };
+    // Sized generously at one slot per 32 bytes: this staging buffer dies
+    // after bucketing, so a Vec avoids a NUL-count pass.
+    let mut v = Vec::with_capacity((obj.sections[section.index()].sh_size as usize / 32).max(4));
+    let mut counts = [0u32; SHARDS];
+    for_each_fragment(obj, section, hash2, |h, h2, len| {
+        v.push(FragStage { h, h2, len });
+        counts[shard_of::<SHARDS>(h)] += 1;
+        estimate(h);
+    })?;
+    let (sec, order) = bucket_by_shard::<SHARDS, OFFSETS>(storage, &v, counts, hash2);
+    Ok((sec, false, hash2, order))
+}
+
+/// Split one mergeable section into fragments (NUL-terminated strings or
+/// fixed-size records) in input order, handing `emit` each one's FxHash,
+/// second hash (zero without `hash2`) and length.
+pub fn for_each_fragment(
+    obj: &ObjectFile<'_>,
+    section: SectionId,
+    hash2: bool,
+    mut emit: impl FnMut(u64, u64, u32),
+) -> Result<()> {
+    let second = |b: &[u8]| if hash2 { merge_hash2(b) } else { 0 };
     let shdr = &obj.sections[section.index()];
     let data = obj.section_bytes(section.index())?;
     if data.len() > u32::MAX as usize {
@@ -476,30 +498,21 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
         // Tiny sections (every object's `.comment`) use a plain byte loop:
         // setting up the fused word scanner costs more than the whole
         // section. Larger ones find each terminator while computing its
-        // FxHash. This staging buffer dies after bucketing, so a Vec (sized
-        // generously at one slot per 32 bytes) avoids a NUL-count pass.
-        let mut v = Vec::with_capacity((data.len() / 32).max(4));
-        let mut counts = [0u32; SHARDS];
+        // FxHash.
         let mut start = 0usize;
         let unit = shdr.sh_entsize as usize;
         if unit > 1 {
             for (index, bytes) in data.chunks_exact(unit).enumerate() {
                 let pos = (index + 1) * unit - 1;
                 if bytes.iter().all(|&b| b == 0) {
-                    let h = hash(&data[start..=pos]);
-                    v.push(FragStage { h, h2: second(&data[start..=pos]), len: (pos + 1 - start) as u32 });
-                    counts[shard_of::<SHARDS>(h)] += 1;
-                    estimate(h);
+                    emit(hash(&data[start..=pos]), second(&data[start..=pos]), (pos + 1 - start) as u32);
                     start = pos + 1;
                 }
             }
         } else if data.len() < 128 {
             for (pos, &b) in data.iter().enumerate() {
                 if b == 0 {
-                    let h = hash(&data[start..=pos]);
-                    v.push(FragStage { h, h2: second(&data[start..=pos]), len: (pos + 1 - start) as u32 });
-                    counts[shard_of::<SHARDS>(h)] += 1;
-                    estimate(h);
+                    emit(hash(&data[start..=pos]), second(&data[start..=pos]), (pos + 1 - start) as u32);
                     start = pos + 1;
                 }
             }
@@ -511,29 +524,18 @@ fn scan_merge_section_obj<'link, const SHARDS: usize, const OFFSETS: usize>(
                 } else {
                     scan_merge_string_hash::<false>(strings.suffix(start))
                 };
-                v.push(FragStage { h, h2, len: len as u32 });
-                counts[shard_of::<SHARDS>(h)] += 1;
-                estimate(h);
+                emit(h, h2, len as u32);
                 start += len;
             }
         }
-        let (sec, order) = bucket_by_shard::<SHARDS, OFFSETS>(storage, &v, counts, hash2);
-        Ok((sec, false, hash2, order))
     } else {
         let entsize = (shdr.sh_entsize as usize).max(1);
-        let count = data.len() / entsize;
-        let v = storage.with_arena(|arena| arena.slice_zeroed::<FragStage>(count));
-        let mut counts = [0u32; SHARDS];
-        for (i, slot) in v.iter_mut().enumerate() {
+        for i in 0..data.len() / entsize {
             let pos = i * entsize;
-            let h = hash(&data[pos..pos + entsize]);
-            *slot = FragStage { h, h2: second(&data[pos..pos + entsize]), len: entsize as u32 };
-            counts[shard_of::<SHARDS>(h)] += 1;
-            estimate(h);
+            emit(hash(&data[pos..pos + entsize]), second(&data[pos..pos + entsize]), entsize as u32);
         }
-        let (sec, order) = bucket_by_shard::<SHARDS, OFFSETS>(storage, v, counts, hash2);
-        Ok((sec, false, hash2, order))
     }
+    Ok(())
 }
 
 /// Split each mergeable section into fragments (NUL-terminated strings or

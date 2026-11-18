@@ -32,7 +32,7 @@ impl<'link> Table<'link> {
     }
 
     #[inline]
-    pub(crate) fn prefetch(&self, hash: u64) {
+    pub fn prefetch(&self, hash: u64) {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: the masked index is inside this live allocation. The hint
         // does not dereference a fragment or mutate the table.
@@ -49,7 +49,7 @@ impl<'link> Table<'link> {
     /// The output offset of `fragment`, whose scan hashes are `(hash, hash2)`,
     /// and whether this call placed it.
     #[inline]
-    pub(crate) fn get_or_insert<const CHECK_ALIGN: bool>(
+    pub fn get_or_insert<const CHECK_ALIGN: bool>(
         &mut self,
         (hash, hash2): (u64, u64),
         fragment: &'link [u8],
