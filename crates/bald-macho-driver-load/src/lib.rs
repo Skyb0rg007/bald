@@ -8,7 +8,7 @@ use bald_macho_core::Arch;
 use bald_macho_driver_archive::{extract_archive_members_cached, load_archive};
 use bald_macho_driver_lto::run_lto;
 use bald_macho_driver_paths::{Search, find_framework, find_lib, macho_target_cputype};
-use bald_macho_fat::{fat_slice_for, is_fat};
+use bald_macho_fat::is_fat;
 use bald_macho_input as macho_input;
 use bald_macho_load_types::{ArchiveMember, DylibKind, LoadRequest, LoadedInput, LoadedInputs, LoadedState};
 use bald_macho_types as macho;
@@ -45,7 +45,8 @@ pub fn load<'link>(
     let (loader_exports, loader_weak_exports) =
         loader.map_or_else(|| (Vec::new(), Vec::new()), |loader| (loader.exports, loader.weak_exports));
     let loader_names: FxHashSet<_> = loader_exports.iter().map(Vec::as_slice).collect();
-    let mut loaded = load_resolved_inputs(input_context, &paths, target, request.options.objc_load, diagnostics)?;
+    let flags = (request.options.objc_load, request.options.arch_errors_fatal);
+    let mut loaded = load_resolved_inputs(input_context, &paths, target, flags, diagnostics)?;
     let mut duplicate_archives = Vec::new();
     if request.options.warn_duplicate_libraries {
         let mut seen = FxHashSet::default();
@@ -352,7 +353,7 @@ fn drop_foreign_objects(
             None => format!("cputype {}", object.cputype),
         };
         dropped.push(format!(
-            "{} has architecture {found} which is not compatible with target architecture {arch}",
+            "{} has architecture {found} which is incompatible with target architecture {arch}",
             object.name
         ));
         false
@@ -417,14 +418,14 @@ fn load_resolved_inputs<'link>(
     input_context: &InputContext<'link>,
     paths: &[(PathBuf, bool, bool, bool)],
     target: (i32, Option<i32>),
-    objc_load: bool,
+    (objc_load, arch_errors_fatal): (bool, bool),
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<Vec<LoadedInput<'link>>> {
     // Collection remains ordered: first definition wins and section layout
     // follows command-line order even though parsing happens in parallel.
     input_context.order_dependency_paths(paths.iter().map(|(path, _, _, _)| path.as_path()));
     let mut loaded = par_collect_ok(paths.par_iter().map(|(path, whole, weak, _)| {
-        load_resolved_input(input_context, path, *whole, *weak, target, objc_load, diagnostics)
+        load_resolved_input(input_context, path, (*whole, *weak), target, (objc_load, arch_errors_fatal), diagnostics)
     }))?;
     // --start-lib contributes lazy providers without loading the object body.
     for (index, input) in loaded.iter_mut().enumerate() {
@@ -478,18 +479,38 @@ fn load_resolved_inputs<'link>(
 fn load_resolved_input<'link>(
     input_context: &InputContext<'link>,
     path: &Path,
-    whole_archive: bool,
-    weak: bool,
+    (whole_archive, weak): (bool, bool),
     (target_cputype, target_subtype): (i32, Option<i32>),
-    objc_load: bool,
+    (objc_load, arch_errors_fatal): (bool, bool),
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Result<LoadedInput<'link>> {
     let data = mmap_input_meta(input_context, path)?.0;
+    let name = bald_input_file_name::of_path(path);
+    // ld64 and ld64.lld skip, warning, an input with no code for the target
+    // (unless -arch_errors_fatal); its definitions are then missing.
+    let skip = |message: String| -> Result<LoadedInput<'link>> {
+        if arch_errors_fatal {
+            return Err(bald_error::message(bald_error::ErrorKind::MalformedInput, message).into_anyhow());
+        }
+        diagnostics.warn(format_args!("{message}"));
+        Ok(LoadedInput::Archive(Vec::new()))
+    };
     let data = if is_fat(data) {
-        fat_slice_for(&bald_input_file_name::of_path(path), data, target_cputype, target_subtype)?
+        match bald_macho_fat::select_slice(&name, data, target_cputype, target_subtype)? {
+            Ok(slice) => slice,
+            Err(message) => return skip(message),
+        }
     } else {
         data
     };
+    if data.starts_with(&0xfeed_faceu32.to_le_bytes()) {
+        let found = data.get(4..8).map_or(0, |b| i32::from_le_bytes(b.try_into().unwrap()));
+        let found = if found == 7 { "i386".to_owned() } else { format!("cputype {found}") };
+        let target = bald_macho_fat::cputype_name(target_cputype);
+        return skip(format!(
+            "{name} has architecture {found} which is incompatible with target architecture {target}"
+        ));
+    }
 
     if bald_llvm_lto::is_bitcode(data) {
         return Ok(LoadedInput::Bitcode(bald_input_file_name::of_path(path).into_owned(), data));
@@ -498,6 +519,12 @@ fn load_resolved_input<'link>(
         return Ok(LoadedInput::Dylib(path.to_path_buf(), DylibKind::Tbd, weak, data));
     }
     if matches!(bald_macho_read::filetype(data), macho::MH_DYLIB | macho::MH_DYLIB_STUB) {
+        // ld64.lld leaves out a thin dylib for another architecture silently.
+        if data.get(4..8).is_some_and(|b| i32::from_le_bytes(b.try_into().unwrap()) != target_cputype)
+            && !arch_errors_fatal
+        {
+            return Ok(LoadedInput::Archive(Vec::new()));
+        }
         return Ok(LoadedInput::Dylib(path.to_path_buf(), DylibKind::Binary, weak, data));
     }
     if data.starts_with(bald_ar::ARCHIVE_MAGIC) || data.starts_with(bald_ar::THIN_MAGIC) {
@@ -684,7 +711,9 @@ fn add_autolinked_libraries<'link>(
             }
             // -force_load_swift_libs: lld loads `-lswift*` archives whole.
             let whole = !framework && request.options.force_load_swift_libs && name.starts_with("swift");
-            let loaded = load_resolved_input(input_context, &path, whole, false, target, false, diagnostics)?;
+            let fatal = request.options.arch_errors_fatal;
+            let loaded =
+                load_resolved_input(input_context, &path, (whole, false), target, (false, fatal), diagnostics)?;
             if static_output(request) && !keep_static_input(&loaded, diagnostics) {
                 continue;
             }

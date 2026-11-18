@@ -28,7 +28,7 @@ pub fn is_fat(data: &[u8]) -> bool {
     data.len() >= 8 && matches!(bald_binary_read::read_u32_be(data, 0), Some(FAT_MAGIC | FAT_MAGIC_64))
 }
 
-fn cputype_name(ct: i32) -> String {
+pub fn cputype_name(ct: i32) -> String {
     match ct {
         CPU_TYPE_ARM64 => "arm64".to_string(),
         CPU_TYPE_X86_64 => "x86_64".to_string(),
@@ -50,6 +50,18 @@ pub fn fat_slice<'a>(name: &str, data: &'a [u8], cputype: i32) -> Result<&'a [u8
 /// the link targets a non-baseline ABI: an arm64e link takes an archive's
 /// arm64e objects, falling back to arm64 only if the file has none.
 pub fn fat_slice_for<'a>(name: &str, data: &'a [u8], cputype: i32, cpusubtype: Option<i32>) -> Result<&'a [u8]> {
+    select_slice(name, data, cputype, cpusubtype)?.map_err(anyhow::Error::msg)
+}
+
+/// [`fat_slice_for`], with a universal file that has no slice for the target
+/// told apart: `Ok(Err(message))`, which ld64 and ld64.lld skip with that
+/// warning.
+pub fn select_slice<'a>(
+    name: &str,
+    data: &'a [u8],
+    cputype: i32,
+    cpusubtype: Option<i32>,
+) -> Result<std::result::Result<&'a [u8], String>> {
     let is64 = match be32(data, 0)? {
         FAT_MAGIC => false,
         FAT_MAGIC_64 => true,
@@ -92,17 +104,17 @@ pub fn fat_slice_for<'a>(name: &str, data: &'a [u8], cputype: i32, cpusubtype: O
         let end = bald_binary_read::array_end(data, off, size, 1).with_context(|| "truncated universal slice")?;
         let slice = &data[off..end];
         if sub & !CPU_SUBTYPE_MASK == want_sub {
-            return Ok(slice);
+            return Ok(Ok(slice));
         }
         fallback.get_or_insert(slice);
     }
-    fallback.with_context(|| {
+    Ok(fallback.ok_or_else(|| {
         format!(
-            "{name}: universal file has no {} slice (has {})",
+            "{name}: ignoring file because it is universal ({}) but does not contain the {} architecture",
+            if present.is_empty() { "none".to_string() } else { present.join(", ") },
             cputype_name(cputype),
-            if present.is_empty() { "none".to_string() } else { present.join(", ") }
         )
-    })
+    }))
 }
 
 #[cfg(test)]

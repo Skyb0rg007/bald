@@ -1380,7 +1380,7 @@ fn objects_for_another_arch_are_skipped() {
     assert_success(&output, "bald");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("has architecture x86_64 which is not compatible with target architecture arm64"),
+        stderr.contains("has architecture x86_64 which is incompatible with target architecture arm64"),
         "{stderr}"
     );
     assert!(!symbol_table(&std::fs::read(path).unwrap()).iter().any(|s| s.name == "_other"));
@@ -1404,7 +1404,7 @@ fn arch_errors_fatal_refuses_objects_for_another_arch() {
     assert!(!output.status.success(), "a foreign object linked");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("error") && stderr.contains("other.o has architecture x86_64 which is not compatible"),
+        stderr.contains("error") && stderr.contains("other.o has architecture x86_64 which is incompatible"),
         "{stderr}"
     );
     let (_, output) = ld64_link(&t, "arm64", "b.out", &[&main, &stub], &fatal);
