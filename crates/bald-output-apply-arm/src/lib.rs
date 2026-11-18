@@ -315,6 +315,8 @@ pub fn apply<const BE: bool>(dst: &mut [u8], mut input: ApplyInput, err: &dyn Fn
                 TlsDesc::Keep(_) => encode(Field::ArmBranch, 0xeb00_0000, (thunk(0)? - p - 8) as u32),
                 // ldr r0, [pc, r0]
                 TlsDesc::Initial(_) => 0xe79f_0000,
+                // GNU ld writes `mov r0, r0`, which every core runs.
+                TlsDesc::Local if !input.lld => 0xe1a0_0000,
                 TlsDesc::Local => ARM_NOP,
             };
             store::<BE>(&mut dst[off..], Field::Word, insn);
