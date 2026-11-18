@@ -508,6 +508,8 @@ impl RelocScan for Aarch64<'_> {
             R_AARCH64_JUMP26 | R_AARCH64_CALL26 | R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14 | R_AARCH64_PLT32 => {
                 if s.cx.common.lld {
                     s.not_absolute(rtype_name)?;
+                } else if matches!(rtype, R_AARCH64_CONDBR19 | R_AARCH64_TSTBR14) {
+                    conditional_branch_target(s)?;
                 }
                 out.call(s);
             }
@@ -690,4 +692,26 @@ fn tls_descriptor(s: &Site<'_>, out: &mut Demands, lld: bool, initial_exec: Opti
 fn mixed_ie(s: &Site<'_>, targets: Option<&FxHashSet<GotTarget>>) -> bool {
     targets.is_some_and(|targets| targets.contains(&s.got_target()))
         && !s.gidx().is_some_and(|id| s.cx.common.resolution.globals[id.index()].is_undefined_weak())
+}
+
+/// GNU ld refuses a conditional branch (TBZ, CBZ, B.cond) to a strongly
+/// undefined symbol, whose PLT entry a short branch may not reach.
+#[cold]
+fn conditional_branch_target(s: &Site<'_>) -> Result<()> {
+    let Some(id) = s.gidx() else { return Ok(()) };
+    let global = &s.cx.common.resolution.globals[id.index()];
+    let undefined = match global.def {
+        bald_resolve_types::Definition::WeakUndef | bald_resolve_types::Definition::DeferredUndef => true,
+        bald_resolve_types::Definition::Dynamic { source, .. } => source.dso().is_none(),
+        bald_resolve_types::Definition::Section(_)
+        | bald_resolve_types::Definition::Common { .. }
+        | bald_resolve_types::Definition::LinkerDefined
+        | bald_resolve_types::Definition::Absolute { .. }
+        | bald_resolve_types::Definition::DiscardedCommon { .. } => false,
+    };
+    if undefined && global.strong_reference().is_some() {
+        let name = String::from_utf8_lossy(global.name());
+        anyhow::bail!("{}: conditional branch to undefined symbol `{name}' not allowed", s.cx.obj.name);
+    }
+    Ok(())
 }
