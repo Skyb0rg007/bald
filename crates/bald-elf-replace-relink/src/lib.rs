@@ -26,8 +26,8 @@ pub struct Attempt {
     shared: bool,
     /// The link folds identical sections.
     icf: bool,
-    /// The link rewrites code by what its bytes are (branches to branches, errata, landing pads).
-    coded: bool,
+    /// The link rewrites code by what its bytes are: branches to branches; errata or landing pads.
+    coded: (bool, bool),
     /// Only those no symbol of which has its address taken (`--icf=safe`).
     icf_safe: bool,
     property_options: bald_elf_replace_properties::Options,
@@ -148,9 +148,11 @@ pub fn prepare(
             || elf.dynamic.version_script.is_some(),
         shared,
         icf: args.common.icf != bald_args_common::IcfArg::None,
-        coded: elf.optimization.branch_to_branch
-            || (elf.optimization.fix_cortex_a53_843419 || elf.optimization.fix_cortex_a53_835769)
-            || elf.linking.z_flags.cet.rewrite_endbr,
+        coded: (
+            elf.optimization.branch_to_branch,
+            (elf.optimization.fix_cortex_a53_843419 || elf.optimization.fix_cortex_a53_835769)
+                || elf.linking.z_flags.cet.rewrite_endbr,
+        ),
         icf_safe: args.common.icf == bald_args_common::IcfArg::Safe,
         property_options: bald_elf_replace_properties::Options::of(elf),
         named_order: elf.layout.section_order == bald_args_elf::SectionOrder::SortByName,
@@ -324,10 +326,9 @@ fn place(
         timer.phase("null-link");
         return Ok(());
     }
-    bald_elf_replace_old::tried(&inputs, image.len(), loaded, cache_path)?;
-    // An edit that only changes bytes of objects a patch laid out before
-    // is written where they are, unless the link reads its code's bytes.
-    let read = attempt.icf || attempt.coded || attempt.changes.churn.is_some();
+    bald_elf_replace_old::tried(&inputs, (image.len(), loaded, cache_path), attempt.coded.0, state.as_ref())?;
+    // A quiet edit of objects laid out before is written where they are, unless the link reads code.
+    let read = attempt.icf || attempt.coded.0 || attempt.coded.1 || attempt.changes.churn.is_some();
     if let Some(quiet) = bald_elf_replace_again::plan(&parsed, state.as_ref(), &inputs, read) {
         // (The output is staged only with no mapping of it left.)
         drop((tables, parsed));

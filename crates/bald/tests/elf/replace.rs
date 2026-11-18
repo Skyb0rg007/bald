@@ -150,6 +150,52 @@ fn what_no_patch_moved_is_still_patched_in_place() {
     }
 }
 
+/// A link that sends a branch to a branch on to where that goes
+/// (`--branch-to-branch`, LLD's at `-O2`) has a call to a function that
+/// only jumps on call where the jump went. A patch lays out the code it is
+/// given and reads no other object's: so an edit that changes an object's
+/// jumps links in full, where the callers are read again, and one that
+/// leaves them is re-placed. (The edited function was laid out again and
+/// its callers still went past it: a program printed 42 for 1042.)
+#[test]
+fn an_edit_of_a_jump_other_code_was_sent_through_links_in_full() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let flags = ["-O2", "-fPIE", "-fno-inline"];
+    let mut t = TestDir::new();
+    let main =
+        "#include <stdio.h>\nint g(int);\nint main(int c, char **v) { printf(\"%d\\n\", g(c + 20)); return 0; }\n";
+    let inputs = [
+        t.obj("main.c", main, &flags),
+        t.obj("g.c", "int h(int);\nint g(int x) { return h(x); }\n", &flags),
+        t.obj("h.c", "int h(int x) { return x * 2; }\n", &flags),
+    ];
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(["-pie", "-Wl,-O2", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cache = if image == "out" { t.path("cache") } else { "0".into() };
+        command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).env("BALD_PERSONALITY", "lld");
+        let out = command.output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "out")), "full");
+    assert_eq!(stdout(&t.path("out"), &[]), "42\n");
+    let edits = [
+        ("g.c", "int h(int);\nint g(int x) { return h(x) + 1000; }\n", "full", "1042\n"),
+        ("h.c", "int h(int x) { return x * 3 + (x > 5 ? x : 7); }\n", "replace", "1084\n"),
+    ];
+    for (file, source, verdict, says) in edits {
+        t.obj(file, source, &flags);
+        let log = relink(&t, "out");
+        assert_eq!(route(&log), verdict, "{log}");
+        assert_eq!(stdout(&t.path("out"), &[]), says, "{log}");
+        relink(&t, "fresh");
+        assert_eq!(stdout(&t.path("fresh"), &[]), says);
+    }
+}
+
 /// An object a patch laid out again is where that patch put it. An edit of
 /// it that only changes bytes of its code and data, with the sections, the
 /// symbols and the relocations it had, is written there between the fields

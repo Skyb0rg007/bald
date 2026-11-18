@@ -512,7 +512,31 @@ pub fn fewer(objects: usize, size: usize, loaded: &Loaded<'_>) -> Result<(), Str
 /// Fail if `inputs`, the objects an edit changed, are more than a patch
 /// places sooner than a link (`fewer`), or as large as an edit whose
 /// patch of this output lost to the link in full (`bald_elf_replace_spaced`).
-pub fn tried(inputs: &[Input<'_>], size: usize, loaded: &Loaded<'_>, cache: &std::path::Path) -> Result<(), String> {
+///
+/// And if the link sends a branch to a branch on to where that goes
+/// (`threads`), which a patch does not: it lays out the code it is given.
+/// A call another object makes to a function that only jumped on goes
+/// where the jump went, and still did after the function was edited to do
+/// more (a program printed 42 for 1042). So the jumps of each object are
+/// to be the ones the link read, which its record tells of an object no
+/// patch has laid out since.
+pub fn tried(
+    inputs: &[Input<'_>],
+    (size, loaded, cache): (usize, &Loaded<'_>, &std::path::Path),
+    threads: bool,
+    state: Option<&State>,
+) -> Result<(), String> {
+    for input in inputs.iter().filter(|_| threads) {
+        let placed = state.is_some_and(|state| state.objects.iter().any(|object| object.key == input.key));
+        let blob = recorded(loaded, &input.key).filter(|_| !placed);
+        let had = blob.and_then(|entry| bald_input_cache_fingerprint::decode_patch_blob(entry.patch));
+        let has = bald_input_fingerprint::fingerprint(input.data).map(|now| now.branch_hash);
+        if had.is_none() || had.map(|had| had.branch_hash) != has {
+            return Err(
+                "an edit may change a branch that other code was sent through, which a full link follows".into()
+            );
+        }
+    }
     fewer(inputs.len(), size, loaded)?;
     let bytes = inputs.iter().map(|input| input.data.len()).sum::<usize>();
     match bald_elf_replace_spaced::Record::of(Some(cache)).large(bytes) {
