@@ -136,8 +136,10 @@ pub fn check_script_discarded_references(
     let Some(script) = script else {
         return Ok(());
     };
+    // `--orphan-handling=discard` discards as `/DISCARD/` does.
     let script = script.filter(|script| {
-        script.commands().iter().any(|command| matches!(command, bald_script_sections::Command::Discard(_)))
+        script.discards_orphans()
+            || script.commands().iter().any(|command| matches!(command, bald_script_sections::Command::Discard(_)))
     });
     let excluded = |file: &FileRef<'_>, shdr: &Shdr| {
         !relocatable
