@@ -628,12 +628,12 @@ impl<'a, 'link> GlobalResolveContext<'a, 'link> {
                 if (!self.lld
                     && !self.shared
                     && global.strong_ref().is_none()
-                    && self
-                        .layout
-                        .synthetic
-                        .dyn_info
-                        .as_ref()
-                        .is_none_or(|info| info.layout.dt_flags_1 & bald_elf_types::DF_1_PIE == 0)
+                    // GNU ld lists one in a static executable never, and in
+                    // a non-PIE dynamic one only when .dynsym imports it.
+                    && self.layout.synthetic.dyn_info.as_ref().is_none_or(|info| {
+                        info.layout.dt_flags_1 & bald_elf_types::DF_1_PIE == 0
+                            && info.metadata.dynsym_map.get(GlobalId::from_usize_unchecked(global_index)).is_none()
+                    })
                     && !self.prep.emit_relocs)
                     || (!self.lld
                         && global.strong_ref().is_some()
