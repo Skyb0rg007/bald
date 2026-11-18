@@ -746,6 +746,31 @@ pub fn assign_addresses<'link>(
         if let Some(retain) = &retain_set {
             metadata_locals.retain(|(_, name)| retain.contains(name));
         }
+    }
+    // End the last FILE scope before the linker's locals and demoted globals,
+    // when there is one (GNU ld: only after some FILE symbol); a file's FILE
+    // record leads its chunk.
+    let file_scope = || {
+        local_chunks.iter().any(|chunk| chunk.first().is_some_and(|(s, _)| s.sym_type() == bald_elf_types::STT_FILE))
+    };
+    if prep.emit_symtab && (local_globals != 0 || !metadata_locals.is_empty()) && !options.sections.lld && file_scope()
+    {
+        let boundary = vec![(
+            Sym {
+                st_info: bald_elf_types::STT_FILE,
+                st_shndx: bald_elf_types::SHN_ABS,
+                st_name: 0,
+                st_other: 0,
+                st_value: 0,
+                st_size: 0,
+            },
+            &b""[..],
+        )];
+        // SAFETY: metadata teardown never reads the retained symbol names.
+        local_chunks.push(unsafe { storage.retain_borrowed(boundary) }.as_slice());
+        local_idxs.push(&[]);
+    }
+    if prep.emit_symtab {
         if !metadata_locals.is_empty() {
             // SAFETY: names are static literals and retained records live with the link.
             local_chunks.push(unsafe { storage.retain_borrowed(metadata_locals) }.as_slice());
@@ -766,23 +791,6 @@ pub fn assign_addresses<'link>(
             &mut local_idxs[file],
             options.emit_relocs,
         );
-    }
-    // End the last FILE scope before demoted globals.
-    if local_globals != 0 && !options.sections.lld {
-        let boundary = vec![(
-            Sym {
-                st_info: bald_elf_types::STT_FILE,
-                st_shndx: bald_elf_types::SHN_ABS,
-                st_name: 0,
-                st_other: 0,
-                st_value: 0,
-                st_size: 0,
-            },
-            &b""[..],
-        )];
-        // SAFETY: metadata teardown never reads the retained symbol names.
-        local_chunks.push(unsafe { storage.retain_borrowed(boundary) }.as_slice());
-        local_idxs.push(&[]);
     }
     let present = |symbol: &Sym, name: &[u8]| 1 + u8::from(local_record(symbol, name));
     let global_present: Vec<u8> = match &global_records {
