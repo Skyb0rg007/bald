@@ -7568,6 +7568,7 @@ dependencies = [
  "bald-elf-types",
  "bald-error",
  "bald-layout-builtin-segments",
+ "bald-layout-file-overlap",
  "bald-layout-insert-contract",
  "bald-layout-merge-types",
  "bald-layout-placement",
