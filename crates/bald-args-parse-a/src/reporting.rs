@@ -29,6 +29,9 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         "--ignore-data-address-equality" => state.elf_layout.ignore_data_address_equality = true,
         "--apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(true),
         "--no-apply-dynamic-relocs" => state.elf_layout.content.apply_dynamic_relocs = Some(false),
+        // lld's self-check that applied addends match their dynamic
+        // relocations; bald writes them from one value, so it has nothing to check.
+        "--check-dynamic-relocations" | "--no-check-dynamic-relocations" if state.common.lld => {}
         "--zero-to-bss" => state.elf_layout.content.zero_to_bss = true,
         "--relocatable-merge-sections" => state.elf_layout.content.relocatable_merge_sections = true,
         "--discard-section" => {

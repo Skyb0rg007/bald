@@ -86,6 +86,8 @@ pub fn canonical_option(arg: &str, lld: bool) -> Option<String> {
                 | "zero-to-bss"
                 | "apply-dynamic-relocs"
                 | "no-apply-dynamic-relocs"
+                | "check-dynamic-relocations"
+                | "no-check-dynamic-relocations"
                 | "relocatable-merge-sections"
                 | "discard-section"
                 | "no-discard-section"
