@@ -74,7 +74,7 @@ fn no_undefined_version_accepts_names_defined_by_symver() {
         int bar(void) { return 3; }\n";
     let script = "V1 { global: bar; local: *; };\nV2 { global: foo; } V1;\n";
     let error = link_versioned(&t, "missing.c", source, script, &flags).unwrap_err();
-    assert!(error.contains("undefined symbol `foo`"), "{error}");
+    assert!(error.contains("foo: undefined version: V2"), "{error}");
 }
 
 #[test]

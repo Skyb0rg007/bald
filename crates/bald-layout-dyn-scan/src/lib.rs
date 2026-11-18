@@ -368,19 +368,22 @@ pub fn scan_prepare(
                     })
                 })
         };
-        if let Some(&global) =
-            (explicit_ver.iter()).filter(|(_, (version, _))| !declared(version)).map(|(global, _)| global).min()
-        {
+        // lld reports every such symbol; GNU ld stops at the first.
+        let mut undeclared: Vec<_> = (explicit_ver.iter()).filter(|(_, (version, _))| !declared(version)).collect();
+        undeclared.sort_unstable_by_key(|(global, _)| **global);
+        undeclared.truncate(if lld_exports { usize::MAX } else { 1 });
+        let report = |(global, (version, _)): &(&bald_input_types::GlobalId, &(Vec<u8>, bool))| {
             let g = &resolution.globals[global.index()];
             let file = g.def.section().map_or("<internal>", |r| files[r.file.index()].name);
-            return Err(bald_error::message(
-                bald_error::ErrorKind::MalformedInput,
-                format!(
-                    "{file}: version node not found for symbol {} (no version script node defines its version)",
-                    String::from_utf8_lossy(g.name())
-                ),
-            )
-            .into_anyhow());
+            let (name, version) = (String::from_utf8_lossy(g.name()), String::from_utf8_lossy(version));
+            match lld_exports {
+                true => format!("{file}: symbol {name} has undefined version {version}"),
+                false => format!("{file}: version node not found for symbol {name}"),
+            }
+        };
+        if !undeclared.is_empty() {
+            let text = undeclared.iter().map(report).collect::<Vec<_>>().join("\n");
+            return Err(bald_error::message(bald_error::ErrorKind::MalformedInput, text).into_anyhow());
         }
     }
     explicit_ver.retain(|_, (version, _)| !version.is_empty());
