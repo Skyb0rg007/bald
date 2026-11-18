@@ -132,13 +132,13 @@ pub fn settle_dropped<'link>(
             {
                 resolution.discarded_dynamic_sizes.insert(id, size);
             }
+            // LLD's shared symbol keeps the dropped library's type.
+            let sym_type = match global.def {
+                Definition::Dynamic { sym_type, .. } if options.lld => sym_type,
+                _ => global.unresolved_type(),
+            };
             global.def = if options.unresolved.shared && !(weak && dynamic_weak == Some(false)) {
-                Definition::Dynamic {
-                    source: bald_resolve_types::DynamicSource::UNRESOLVED,
-                    sym_type: global.unresolved_type(),
-                    size: 0,
-                    weak,
-                }
+                Definition::Dynamic { source: bald_resolve_types::DynamicSource::UNRESOLVED, sym_type, size: 0, weak }
             } else {
                 Definition::WeakUndef
             };
