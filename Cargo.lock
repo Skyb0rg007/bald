@@ -3490,6 +3490,7 @@ dependencies = [
 name = "bald-elf-replace-room"
 version = "1.0.0"
 dependencies = [
+ "bald-input-cache-check",
  "bald-input-cache-io",
  "tempfile",
 ]
@@ -3581,6 +3582,7 @@ dependencies = [
 name = "bald-elf-replace-zeroed"
 version = "1.0.0"
 dependencies = [
+ "bald-input-cache-check",
  "bald-input-cache-io",
  "rustc-hash",
  "tempfile",

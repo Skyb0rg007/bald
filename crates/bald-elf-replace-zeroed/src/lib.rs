@@ -13,7 +13,7 @@ use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-const MAGIC: &[u8; 8] = b"BALDZERO";
+const MAGIC: &[u8; 8] = b"BALDZER1";
 const ENTRY: usize = 24;
 
 /// One zero-filled section: the object (by the first of its local symbols'
@@ -35,6 +35,9 @@ pub fn write(cache: &Path, generation: [u8; 16], sections: &[Placed]) {
         record.extend_from_slice(&address.to_le_bytes());
         record.extend_from_slice(&size.to_le_bytes());
     }
+    // A patch binds to the addresses noted here: the record ends in a
+    // checksum, and one damaged on disk is read as none.
+    record.extend_from_slice(&bald_input_cache_check::blob_check(&record).to_le_bytes());
     let temporary = bald_input_cache_io::side_file(&path, ".tmp");
     if std::fs::write(&temporary, record).and_then(|()| std::fs::rename(&temporary, &path)).is_err() {
         let _ = std::fs::remove_file(&path);
@@ -48,6 +51,8 @@ pub type Zeroed = FxHashMap<u32, Vec<(u32, u64, u64)>>;
 /// nothing that reads as its record.
 pub fn read(cache: &Path, generation: &[u8; 16]) -> Option<Zeroed> {
     let record = std::fs::read(path(cache)).ok()?;
+    let (record, check) = record.split_at_checked(record.len().checked_sub(4)?)?;
+    (bald_input_cache_check::blob_check(record).to_le_bytes() == *check).then_some(())?;
     let entries = record.strip_prefix(MAGIC)?.strip_prefix(generation)?;
     let (entries, rest) = entries.as_chunks::<ENTRY>();
     rest.is_empty().then_some(())?;
@@ -95,6 +100,15 @@ mod tests {
         assert_eq!(zeroed[&7], [(3, 0x4000, 0x80), (9, 0x4100, 8)]);
         assert_eq!(zeroed[&40], [(2, 0x5000, 1)]);
         assert!(read(&cache, &[2; 16]).is_none());
+        // A record damaged on disk is no record.
+        let whole = std::fs::read(super::path(&cache)).unwrap();
+        for at in 0..whole.len() {
+            let mut damaged = whole.clone();
+            damaged[at] ^= 4;
+            std::fs::write(super::path(&cache), &damaged).unwrap();
+            assert!(read(&cache, &[1; 16]).is_none(), "byte {at}");
+        }
+        std::fs::write(super::path(&cache), &whole).unwrap();
         // Asked for by generation once loaded, and by no other.
         assert!(of(&[1; 16]).is_none());
         load(&cache, &[1; 16]);

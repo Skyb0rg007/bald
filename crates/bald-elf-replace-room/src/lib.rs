@@ -16,7 +16,10 @@
 
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"BALDROO2";
+const MAGIC: &[u8; 8] = b"BALDROO3";
+/// The record with the checksum it ends in: a patch writes where the
+/// record says, so one damaged on disk is read as none.
+const LEN: usize = 77;
 
 /// The room a full link left.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,6 +58,7 @@ pub fn write(cache: &Path, generation: [u8; 16], room: Room) {
         record.extend_from_slice(&first.to_le_bytes());
         record.extend_from_slice(&second.to_le_bytes());
     }
+    record.extend_from_slice(&bald_input_cache_check::blob_check(&record).to_le_bytes());
     let temporary = bald_input_cache_io::side_file(&path, ".tmp");
     if std::fs::write(&temporary, record).and_then(|()| std::fs::rename(&temporary, &path)).is_err() {
         let _ = std::fs::remove_file(&path);
@@ -64,7 +68,9 @@ pub fn write(cache: &Path, generation: [u8; 16], room: Room) {
 /// The room the full link whose cache has `generation` left.
 pub fn read(cache: &Path, generation: &[u8; 16]) -> Room {
     let read = || {
-        let record = std::fs::read(path(cache)).ok().filter(|record| record.len() == 73)?;
+        let record = std::fs::read(path(cache)).ok().filter(|record| record.len() == LEN)?;
+        let (record, check) = record.split_at(LEN - 4);
+        (bald_input_cache_check::blob_check(record).to_le_bytes() == *check).then_some(())?;
         let word = |at: usize| Some(u64::from_le_bytes(record.get(at..at + 8)?.try_into().ok()?));
         (record[..8] == *MAGIC && record[8..24] == *generation).then_some(())?;
         let pair = |bit: u8, at: usize| Some((record[24] & bit != 0).then_some((word(at)?, word(at + 8)?)));
@@ -96,6 +102,18 @@ fn the_room_is_read_by_the_link_that_left_it() {
         assert_eq!(read(&cache, &[1; 16]), room);
         assert_eq!(read(&cache, &[2; 16]), Room::default());
     }
+    // A record damaged on disk is no record.
+    let room = Room { protected: Some((0x4000, 0x800)), unwind: Some((0x9000, 0x300)), ..Room::default() };
+    write(&cache, [1; 16], room);
+    let whole = std::fs::read(path(&cache)).unwrap();
+    for at in 0..whole.len() {
+        let mut damaged = whole.clone();
+        damaged[at] ^= 4;
+        std::fs::write(path(&cache), &damaged).unwrap();
+        assert_eq!(read(&cache, &[1; 16]), Room::default(), "byte {at}");
+    }
+    std::fs::write(path(&cache), &whole).unwrap();
+    assert_eq!(read(&cache, &[1; 16]), room);
     write(&cache, [1; 16], Room::default());
     assert_eq!(read(&cache, &[1; 16]), Room::default());
 }

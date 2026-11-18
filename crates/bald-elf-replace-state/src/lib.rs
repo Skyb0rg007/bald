@@ -218,7 +218,11 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x1b";
+const MAGIC: &[u8; 8] = b"BALDERP\x1c";
+/// The encoding ends with a checksum of all that precedes it: a patch
+/// calls and loads through the addresses the state names, so one damaged
+/// on disk (a zeroed byte moved a function 256 KiB) takes a full link.
+const CHECK: usize = 4;
 
 /// Where the state of the output that the cache at `cache` records is kept.
 pub fn beside(cache: &std::path::Path) -> std::path::PathBuf {
@@ -461,10 +465,16 @@ impl State {
             w.bytes(key.as_bytes());
             w.u64(*hash);
         }
+        let check = bald_input_cache_check::blob_check(&w.0);
+        w.0.extend_from_slice(&check.to_le_bytes());
         w.0
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
+        let (bytes, check) = bytes.split_at_checked(bytes.len().checked_sub(CHECK)?)?;
+        if bald_input_cache_check::blob_check(bytes).to_le_bytes() != *check {
+            return None;
+        }
         let rest = bytes.strip_prefix(MAGIC)?;
         let (generation, rest) = rest.split_at_checked(16)?;
         let mut r = Reader(rest);
@@ -677,6 +687,17 @@ mod tests {
         previous[7] = 9;
         assert!(State::decode(&previous).is_none());
         assert_eq!(State::decode(&state.encode()), Some(state.clone()));
+        // A byte damaged on disk leaves a state that still takes apart,
+        // with another address in it: none is read.
+        let whole = state.encode();
+        for at in 0..whole.len() {
+            for damage in [0, whole[at] ^ 1, whole[at] ^ 0x80] {
+                let mut damaged = whole.clone();
+                damaged[at] = damage;
+                assert!(damaged == whole || State::decode(&damaged).is_none(), "byte {at} as {damage:#x}");
+            }
+        }
+        assert!(State::decode(&whole[..whole.len() - 1]).is_none());
         let mut empty = state;
         empty.objects[0].gnu_calls = Some(Box::default());
         assert_eq!(State::decode(&empty.encode()), Some(empty.clone()));
