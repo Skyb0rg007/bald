@@ -20,7 +20,8 @@ pub struct PltLayout {
 #[derive(Clone, Copy)]
 pub struct PltProtection {
     pub pads: bool,
-    /// GNU shared libraries need BTI on PLT0, but their entries are not canonical addresses.
+    /// GNU position-independent outputs (shared libraries and PIEs) need BTI
+    /// on PLT0 only: bfd pads entries only in position-dependent executables.
     pub aarch64_shared: bool,
     pub pac: bool,
     /// ARM `--long-plt`: four ARM instructions reach any `.got.plt` slot.
