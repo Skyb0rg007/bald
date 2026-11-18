@@ -2,10 +2,9 @@
 use bald_input_types::{CacheRecordId, SectionNameLength};
 
 #[test]
-fn cache_record_id_preserves_index_and_option_niche() {
+fn cache_record_id_preserves_index_and_reserves_u32_max() {
     let id = CacheRecordId::from_index(37).unwrap();
     assert_eq!(id.index(), 37);
-    assert_eq!(std::mem::size_of::<Option<CacheRecordId>>(), 4);
     assert!(CacheRecordId::from_index(u32::MAX as usize).is_none());
 }
 

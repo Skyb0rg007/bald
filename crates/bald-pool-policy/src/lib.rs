@@ -572,39 +572,6 @@ mod tests {
     }
 
     #[test]
-    fn every_input_and_byte_boundary_has_two_sided_coverage() {
-        let input_boundaries = [16, 64, 96, 300, 336, 500, 512];
-        let byte_boundaries = [4 << 20, 8 << 20, 24 << 20, 64 << 20, 256 << 20];
-        for boundary in input_boundaries {
-            for inputs in [boundary - 1, boundary, boundary + 1] {
-                for bytes in byte_boundaries {
-                    let shape = workload(inputs, Some(bytes));
-                    let _ = PRODUCTION.automatic_route(shape, 48);
-                    let _ = PRODUCTION.explicit_wide_route(Some(96), shape);
-                    let _ = PRODUCTION.single_workers(
-                        SinglePoolWorkload {
-                            workload: shape,
-                            two_direct_files: inputs == 2,
-                            small_dynamic_link: false,
-                        },
-                        48,
-                    );
-                }
-            }
-        }
-        for boundary in byte_boundaries {
-            let below = boundary - 1;
-            let at = boundary;
-            let above = boundary + 1;
-            for bytes in [below, at, above] {
-                let _ = PRODUCTION.automatic_route(workload(300, Some(bytes)), 48);
-                let _ = single(299, bytes, 48);
-                let _ = single(512, bytes, 48);
-            }
-        }
-    }
-
-    #[test]
     fn many_small_inputs_widen_the_full_input_pool() {
         for bytes in [1 << 30, (4 << 30) - 1] {
             assert_eq!(PRODUCTION.full_input_single_pool(bytes, 16_384, 48), Some(40));

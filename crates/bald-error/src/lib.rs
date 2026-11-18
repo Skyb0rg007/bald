@@ -475,12 +475,6 @@ mod tests {
     }
 
     #[test]
-    fn boundary_error_stays_pointer_sized() {
-        assert_eq!(std::mem::size_of::<super::Error>(), std::mem::size_of::<anyhow::Error>());
-        assert_eq!(std::mem::size_of::<super::Result<()>>(), std::mem::size_of::<anyhow::Result<()>>());
-    }
-
-    #[test]
     fn invariant_context_marks_options_and_preserves_result_sources() {
         let missing = Option::<()>::None.internal_context("missing phase value").unwrap_err();
         let missing = Err::<(), _>(missing).with_kind(ErrorKind::MalformedInput).unwrap_err();

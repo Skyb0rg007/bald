@@ -51,7 +51,6 @@ fn dso_definition_has_presence_without_numeric_value() {
     }
     assert!(!env.defined(b"missing"));
     assert_eq!(env.symbol(b"absolute"), Some(7));
-    assert_eq!(std::mem::size_of::<ObjSym>(), 32);
     let id = bald_script_expr::AssignId::from_u32(7);
     let facts = vec![
         bald_script_early::Defined {

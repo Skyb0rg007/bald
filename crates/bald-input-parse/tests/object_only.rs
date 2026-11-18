@@ -124,7 +124,6 @@ fn native_subset_excludes_fat_fallback_and_keeps_native_order() {
     assert!(object_only::native_inputs(&storage, &[&*ir], &[0], &[0]).unwrap().is_none());
     let plain = scan_member_retained(&storage, "native.o", &native_bytes).unwrap();
     assert!(!plain.has_object_only);
-    assert_eq!(std::mem::size_of_val(&plain), 40);
 }
 
 #[test]

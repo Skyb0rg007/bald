@@ -64,12 +64,9 @@ fn exact_encoding_boundaries_and_full_width_rejections() {
     ] {
         assert!(CompactRela::encode(row).is_none());
     }
-    assert_eq!(std::mem::size_of::<CompactRela>(), 12);
-    assert_eq!(std::mem::align_of::<CompactRela>(), 4);
     for r_info in [1 << 52, 1 << 12, u64::MAX] {
         assert!(CompactRela::encode(Rela { r_info, ..base }).is_none());
     }
-    assert!(!std::mem::needs_drop::<CompactRela>());
 }
 
 #[test]

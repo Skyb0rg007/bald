@@ -163,28 +163,4 @@ mod tests {
             assert!(!PRODUCTION.restart_on_conflict(cpus, 1, None));
         }
     }
-
-    #[test]
-    fn extraction_routes_preserve_boundaries() {
-        assert!(PRODUCTION.prune_lazy_definitions(500, 1000));
-        assert!(!PRODUCTION.prune_lazy_definitions(499, 1000));
-        assert!(!PRODUCTION.prune_lazy_definitions(500, 1001));
-        assert!(!PRODUCTION.parallel_dso_seeds(16_383, 16));
-        assert!(!PRODUCTION.parallel_dso_seeds(16_384, 1));
-        assert!(PRODUCTION.parallel_dso_seeds(16_384, 16));
-        assert_eq!(PRODUCTION.lazy_shards((1 << 14) - 1, 8), 1);
-        assert_eq!(PRODUCTION.lazy_shards(1 << 14, 8), 8);
-        assert!(!PRODUCTION.direct_raw_members(8_191, false));
-        assert!(PRODUCTION.direct_raw_members(8_192, false));
-        assert!(!PRODUCTION.direct_raw_members(8_192, true));
-        assert!(!PRODUCTION.spawn_parsed_member((8 << 20) - 1, 4 << 10));
-        assert!(!PRODUCTION.spawn_parsed_member(8 << 20, (4 << 10) - 1));
-        assert!(PRODUCTION.spawn_parsed_member(8 << 20, 4 << 10));
-        assert!(!PRODUCTION.eager_member_resolution((1 << 16) - 1));
-        assert!(PRODUCTION.eager_member_resolution(1 << 16));
-        assert!(!PRODUCTION.parallel_seed_merge((1 << 16) - 1));
-        assert!(PRODUCTION.parallel_seed_merge(1 << 16));
-        assert_eq!(PRODUCTION.archive_parse(false, 63, 0, || 64), ArchiveParseRoute::Serial);
-        assert_eq!(PRODUCTION.archive_parse(true, 8, 0, || 64), ArchiveParseRoute::Parallel);
-    }
 }

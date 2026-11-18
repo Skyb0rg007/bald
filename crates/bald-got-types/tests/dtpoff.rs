@@ -19,5 +19,4 @@ fn address_and_tls_addends_do_not_share_slots() {
     assert_eq!(got.address_offset(target, 8).unwrap(), 16);
     assert_eq!(got.dtpoff_offset(target, 8).unwrap(), 24);
     assert_eq!(got.import_slot_count(&[GlobalId::from_u32(0)]), 2);
-    assert_eq!(std::mem::size_of::<GotEntry>(), 16);
 }

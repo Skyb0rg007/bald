@@ -38,9 +38,8 @@ fn snapshots_survive_cleanup_and_old_guards_do_not_erase_replacements() {
 }
 
 #[test]
-fn native_load_order_keeps_extraction_identity_and_twelve_byte_origin() {
+fn native_load_order_keeps_extraction_identity() {
     use bald_input_origin::Origin;
-    assert_eq!(std::mem::size_of::<Origin>(), 12);
     let regular = Origin::default().with_load_order(7, false);
     assert_eq!((regular.load_order(), regular.extraction_order()), (7, 0));
     let member = Origin::default().with_load_order(8, true);

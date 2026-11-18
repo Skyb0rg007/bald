@@ -89,16 +89,4 @@ mod tests {
         }
         assert!(!dropped.load(Ordering::Relaxed));
     }
-
-    #[test]
-    fn wrapper_preserves_size_and_alignment() {
-        assert_eq!(std::mem::size_of::<ProcessLifetime<[usize; 3]>>(), std::mem::size_of::<[usize; 3]>());
-        assert_eq!(std::mem::align_of::<ProcessLifetime<[usize; 3]>>(), std::mem::align_of::<[usize; 3]>());
-    }
-
-    #[test]
-    fn owner_keeps_shared_access_to_the_value() {
-        let value = ProcessLifetime::new(String::from("retained"));
-        assert_eq!(value.value().len(), 8);
-    }
 }

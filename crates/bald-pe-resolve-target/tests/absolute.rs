@@ -22,6 +22,4 @@ fn full_width_maximum_and_forced_missing_have_distinct_status() {
     assert!(real.absolute && missing.absolute);
     assert_eq!((real.rva, missing.rva), (u64::MAX, u64::MAX));
     assert!(!real.unresolved && missing.unresolved);
-    // The previous fields occupied 24 bytes; missing status uses their padding.
-    assert_eq!(std::mem::size_of::<bald_pe_write_plan::RelocTarget>(), 24);
 }

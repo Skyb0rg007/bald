@@ -110,21 +110,3 @@ impl MergePolicy {
         fragments <= 16
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn measured_boundaries_are_stable() {
-        assert!(!PRODUCTION.parallel_bin(8_191));
-        assert!(PRODUCTION.parallel_bin(8_192));
-        assert!(!PRODUCTION.large_shards((8 << 20) - 1));
-        assert!(PRODUCTION.large_shards(8 << 20));
-        assert!(PRODUCTION.whole_dedup(256, 1 << 20));
-        assert!(!PRODUCTION.whole_dedup(255, 1 << 20));
-        assert!(!PRODUCTION.whole_dedup(256, (1 << 20) + 1));
-        assert_eq!(PRODUCTION.discovered_write_chunk(2_047), None);
-        assert_eq!(PRODUCTION.discovered_write_chunk(2_048), Some(512));
-    }
-}

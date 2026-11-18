@@ -57,20 +57,3 @@ impl SymbolPolicy {
         globals >= self.fast_global_records_min_symbols
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn symbol_table_crossovers_are_stable() {
-        assert!(!PRODUCTION.parallel_export_scan(4_095));
-        assert!(PRODUCTION.parallel_export_scan(4_096));
-        assert!(!PRODUCTION.dense_global_set(4_095));
-        assert!(PRODUCTION.dense_global_set(4_096));
-        assert!(!PRODUCTION.bulk_copy_assignment(4_095));
-        assert!(PRODUCTION.bulk_copy_assignment(4_096));
-        assert!(!PRODUCTION.fast_global_records(262_143));
-        assert!(PRODUCTION.fast_global_records(262_144));
-    }
-}

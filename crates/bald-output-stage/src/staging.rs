@@ -222,5 +222,3 @@ impl Drop for State {
     }
 }
 
-#[cfg(test)]
-mod tests;

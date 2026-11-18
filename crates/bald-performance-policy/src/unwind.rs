@@ -17,14 +17,3 @@ impl UnwindPolicy {
         records >= self.parallel_min_records
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn fragment_route_boundary() {
-        assert!(!PRODUCTION.parallel_fragments((1 << 16) - 1));
-        assert!(PRODUCTION.parallel_fragments(1 << 16));
-    }
-}

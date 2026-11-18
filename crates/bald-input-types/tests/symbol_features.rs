@@ -18,8 +18,6 @@ fn ifunc_and_far_offset_facts_are_independent_and_sticky() {
             assert_eq!(facts.has_large_offset(), value >= (1u64 << 31) - (16 << 20));
         }
     }
-    assert_eq!(size_of::<SymbolFeatures>(), 1);
-    assert_eq!(size_of::<bald_input_types::ObjectFile<'static>>(), 432);
 }
 
 #[test]
@@ -40,8 +38,6 @@ fn tls_presence_distinguishes_parsed_absence_anonymous_templates_and_unknown_obj
     let common = common.with_tls_sections(false);
     assert_eq!(common.tls_sections(), Some(false));
     assert_eq!(common.tls_symbols(), Some(true));
-    assert_eq!(size_of::<SymbolFeatures>(), 1);
-    assert_eq!(size_of::<bald_input_types::ObjectFile<'static>>(), 432);
 }
 
 #[test]

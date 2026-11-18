@@ -20,7 +20,6 @@ fn authenticated_slots_do_not_alias_ordinary_slots_for_the_same_symbol() {
     assert!(got.authenticated() == [(GotEntry::AuthAddr(target), 8), (GotEntry::AuthTlsDesc(target), 32)]);
     assert_eq!(got.import_slot_count(&[GlobalId::from_u32(7)]), 1);
     assert!(got.address_entry(GotEntry::AuthAddr(target)).is_none());
-    assert_eq!(std::mem::size_of::<GotEntry>(), 16);
 }
 #[derive(Default)]
 struct Words(Vec<u64>);

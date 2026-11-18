@@ -19,97 +19,29 @@ fn object(class: u8, be: bool) -> Vec<u8> {
     put(&mut data, if class == 1 { 48 } else { 60 }, 2, 1);
     data
 }
-fn rejected(data: &[u8]) {
-    let storage = LinkStorage::new();
-    assert!(transcode(&storage, "bad.o", data).is_err());
-    assert!(transcode_summary(&storage, "bad.o", data).is_err());
-}
 
 #[test]
-fn invalid_ident_version_elf32_le() {
-    let mut data = object(1, false);
-    data[6] = 0;
-    rejected(&data);
-}
-
-#[test]
-fn invalid_header_version_elf32_le() {
-    let mut data = object(1, false);
-    data[20..24].fill(0);
-    rejected(&data);
-}
-
-#[test]
-fn invalid_header_size_elf32_le() {
-    let mut data = object(1, false);
-    data[40..42].fill(0);
-    rejected(&data);
-}
-
-#[test]
-fn overlapping_section_table_elf32_le() {
-    let mut data = object(1, false);
-    data[32..36].fill(0);
-    data[32] = 8;
-    rejected(&data);
-}
-
-#[test]
-fn invalid_ident_version_elf32_be() {
-    let mut data = object(1, true);
-    data[6] = 0;
-    rejected(&data);
-}
-
-#[test]
-fn invalid_header_version_elf32_be() {
-    let mut data = object(1, true);
-    data[20..24].fill(0);
-    rejected(&data);
-}
-
-#[test]
-fn invalid_header_size_elf32_be() {
-    let mut data = object(1, true);
-    data[40..42].fill(0);
-    rejected(&data);
-}
-
-#[test]
-fn overlapping_section_table_elf32_be() {
-    let mut data = object(1, true);
-    data[32..36].fill(0);
-    data[35] = 8;
-    rejected(&data);
-}
-
-#[test]
-fn invalid_ident_version_elf64_be() {
-    let mut data = object(2, true);
-    data[6] = 0;
-    rejected(&data);
-}
-
-#[test]
-fn invalid_header_version_elf64_be() {
-    let mut data = object(2, true);
-    data[20..24].fill(0);
-    rejected(&data);
-}
-
-#[test]
-fn invalid_header_size_elf64_be() {
-    let mut data = object(2, true);
-    data[52..54].fill(0);
-    rejected(&data);
-}
-
-#[test]
-fn overlapping_section_table_elf64_be() {
-    let mut data = object(2, true);
-    data[40..48].fill(0);
-    data[47] = 8;
-    rejected(&data);
+fn invalid_headers_are_rejected_for_each_class_and_endianness() {
+    for (class, be) in [(1, false), (1, true), (2, true)] {
+        let (shoff, ehsize) = if class == 1 { (32..36, 40..42) } else { (40..48, 52..54) };
+        let overlapping = if be { shoff.end - 1 } else { shoff.start };
+        let corruptions: [(&str, &dyn Fn(&mut [u8])); 4] = [
+            ("identification version", &|data: &mut [u8]| data[6] = 0),
+            ("header version", &|data: &mut [u8]| data[20..24].fill(0)),
+            ("header size", &|data: &mut [u8]| data[ehsize.clone()].fill(0)),
+            ("overlapping section table", &|data: &mut [u8]| {
+                data[shoff.clone()].fill(0);
+                data[overlapping] = 8;
+            }),
+        ];
+        for (what, corrupt) in corruptions {
+            let mut data = object(class, be);
+            corrupt(&mut data[..]);
+            let storage = LinkStorage::new();
+            assert!(transcode(&storage, "bad.o", &data).is_err(), "{what} class={class} be={be}");
+            assert!(transcode_summary(&storage, "bad.o", &data).is_err(), "{what} class={class} be={be}");
+        }
+    }
 }
 
 #[test]

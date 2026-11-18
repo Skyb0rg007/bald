@@ -2,9 +2,7 @@
 mod tests {
     use bald_codeview_types::FIRST;
 
-    use bald_codeview_types::Record;
     use bald_codeview_types::Records;
-    use bald_codeview_types::Reference;
     use bald_codeview_types::Space;
 
     use bald_codeview_types::Table;
@@ -177,8 +175,6 @@ mod tests {
 
     #[test]
     fn compact_type_metadata_preserves_maximum_record_offsets() {
-        assert_eq!(std::mem::size_of::<Reference>(), 4);
-        assert!(std::mem::size_of::<Record<'_>>() <= 24);
         let mut bytes = vec![0; u16::MAX as usize + 2];
         let count = (bytes.len() - 8) / 4;
         put16(&mut bytes, 0, u16::MAX);

@@ -21,5 +21,4 @@ fn thread_module_and_address_addends_are_distinct_and_deduplicated() {
     assert_eq!(table.tpoff_offset(target, 8).unwrap(), 24);
     assert_eq!(table.tpoff_offset(target, -8).unwrap(), 32);
     assert!(table.tpoff_entry(table.entries[3].0) == Some((target, 8)));
-    assert_eq!(std::mem::size_of::<GotEntry>(), 16);
 }

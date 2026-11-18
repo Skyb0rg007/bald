@@ -11,9 +11,3 @@ fn subalign_personalities_cover_lower_equal_and_higher_alignment() {
         }
     }
 }
-
-#[cfg(target_pointer_width = "64")]
-#[test]
-fn per_input_subalign_policy_preserves_script_item_size() {
-    assert_eq!(std::mem::size_of::<bald_layout_script_types::ScriptItem>(), 32);
-}

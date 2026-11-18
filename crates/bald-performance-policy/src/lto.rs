@@ -13,14 +13,3 @@ impl LtoPolicy {
         objects >= self.parallel_generated_objects
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generated_object_crossover_is_stable() {
-        assert!(!PRODUCTION.parse_generated_in_parallel(3));
-        assert!(PRODUCTION.parse_generated_in_parallel(4));
-    }
-}

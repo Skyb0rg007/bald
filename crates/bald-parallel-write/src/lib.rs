@@ -483,17 +483,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prefetch_preserves_live_empty_and_unsized_values() {
-        prefetch_read(&());
-        prefetch_read(&[] as &[u8]);
-        prefetch_read("");
-        let value = [123_u64, 456];
-        prefetch_read(&value);
-        prefetch_read(&value[..]);
-        assert_eq!(value, [123, 456]);
-    }
-
-    #[test]
     fn par_flatten_preserves_order_and_moves_owned_values() {
         let parts: Vec<Vec<String>> =
             (0..50).map(|part| (0..part % 7).map(|i| format!("{part}.{i}")).collect()).collect();

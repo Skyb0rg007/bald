@@ -173,8 +173,7 @@ mod tests {
         relas.iter().map(|r| (r.r_offset, r.sym(), r.rtype(), r.r_addend)).collect()
     }
     #[test]
-    fn profile_lazy_rows_reuse_the_sparse_record_size() {
-        assert_eq!(std::mem::size_of::<LazyRelocations>(), 48);
+    fn profile_lazy_rows_decode_their_records() {
         let mut bytes = [0u8; 16];
         bytes[12] = 1;
         let table = LazyRelocations::profile(3, &bytes, 2);

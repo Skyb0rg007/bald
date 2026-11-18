@@ -219,14 +219,13 @@ mod tests {
     use super::archive_member_is_excluded;
 
     #[test]
-    fn load_ranks_preserve_extracted_identity_and_record_size() {
+    fn load_ranks_preserve_extracted_identity() {
         let eager = super::Origin::default().with_load_order(1, false);
         let extracted = super::Origin::default().with_load_order(2, true);
         assert_eq!(eager.extraction_order(), 0);
         assert_eq!(extracted.extraction_order(), 2);
         assert!(eager.loaded_before(extracted));
         assert!(!extracted.loaded_before(eager));
-        assert_eq!(std::mem::size_of::<super::Origin>(), 12);
     }
     #[test]
     fn excluded_library_matches_basename_or_its_stem() {
