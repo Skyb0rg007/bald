@@ -27,7 +27,15 @@ pub fn collected_sections(
         };
         let was = before[file_index].as_deref().unwrap_or(&[]);
         for (shndx, section) in object.sections.iter().enumerate() {
-            if now.get(shndx) == Some(&true) && was.get(shndx) != Some(&true) && !(gnu && section.sh_size == 0) {
+            // Relocation sections go with their targets, unnamed by either
+            // linker; lld names no group sections either.
+            let silent = matches!(section.sh_type, bald_elf_types::SHT_REL | bald_elf_types::SHT_RELA)
+                || !gnu && section.sh_type == bald_elf_types::SHT_GROUP;
+            if now.get(shndx) == Some(&true)
+                && was.get(shndx) != Some(&true)
+                && !silent
+                && !(gnu && section.sh_size == 0)
+            {
                 let name = String::from_utf8_lossy(object.section_name(section));
                 if gnu {
                     writeln!(writer, "bald: removing unused section '{name}' in file '{}'", object.name)?;
