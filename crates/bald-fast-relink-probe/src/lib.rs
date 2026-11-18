@@ -1,7 +1,9 @@
 //! Read-only warm-relink cache probes shared by linker backends.
 
 use bald_args_common::{Input, InputKind};
-use bald_fast_relink_cache::{fast_relink, fast_relink_with_routes, foreign_relink, null_relink, replace_relink};
+use bald_fast_relink_cache::{
+    fast_relink, fast_relink_with_routes, fast_relink_within, foreign_relink, null_relink, replace_relink,
+};
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict, ForeignVerdict};
 use bald_input_cache_state::{CacheRead, CacheRecorder};
 use bald_layout_bin_names::is_crt_list_file;
@@ -27,6 +29,17 @@ pub fn cached_fast_relink_with_routes(
     allow_deferred_routes: bool,
 ) -> FastVerdict {
     fast_relink_with_routes(cache, &|| direct_input_paths(inputs).collect(), allow_deferred_routes)
+}
+
+/// [`cached_fast_relink_with_routes`] for changed inputs of `limit` bytes
+/// at most.
+pub fn cached_fast_relink_within(
+    cache: CacheRead<'_>,
+    inputs: &[Input<'_>],
+    allow_deferred_routes: bool,
+    limit: u64,
+) -> FastVerdict {
+    fast_relink_within(cache, &|| direct_input_paths(inputs).collect(), allow_deferred_routes, limit)
 }
 
 /// Prove unchanged inputs without constructing a patch after content drift.

@@ -3,7 +3,9 @@ use anyhow::{Context as _, Result};
 use bald_args_common::IcfArg;
 use bald_args_elf::{DebugCompress, LinkArgs};
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict};
-use bald_fast_relink_probe::{cached_fast_relink_with_routes, cached_null_relink, renames_are_name_free};
+use bald_fast_relink_probe::{
+    cached_fast_relink_with_routes, cached_fast_relink_within, cached_null_relink, renames_are_name_free,
+};
 use bald_input_cache_state as input_cache;
 use bald_input_load::InputContext;
 use bald_output_io::OutputTransaction;
@@ -14,6 +16,7 @@ mod gdb;
 mod icf;
 mod map;
 mod names;
+mod unmoved;
 
 pub struct Plan {
     lazy: Option<Box<bald_relink_lazy_patch::Patch>>,
@@ -34,11 +37,6 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
         Some(Ok(bald_relink_lazy_patch::Proved::Patch(patch))) => (FastVerdict::Null(Default::default()), Some(patch)),
         Some(Err(reason)) => (FastVerdict::Full(reason), None),
     };
-    // After a re-placing patch, the in-place patch's records describe
-    // another image: every later edit is re-placed or linked in full.
-    if matches!(verdict, FastVerdict::Patch(_)) && bald_elf_replace_relink::active(cache) {
-        verdict = FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
-    }
     let renamed = match &verdict {
         FastVerdict::Null(plan) => plan.rename.as_ref(),
         FastVerdict::Patch(plan) => plan.cache.rename.as_ref(),
@@ -140,6 +138,20 @@ pub fn cached(context: &InputContext<'_>, args: &LinkArgs<'_, '_>) -> Plan {
     {
         plan.cache.code_root = (tree.root() != loaded.code_root).then_some(tree.root());
     }
+    // After a re-placing patch, the in-place patch's records describe
+    // another image: a later edit is re-placed or linked in full, but for
+    // one that changes only what no patch has moved (`unmoved`), in a link
+    // that keeps no record of the code beside it.
+    let recorded = rewrite_endbr
+        || transforms.fix_cortex_a53_843419
+        || transforms.fix_cortex_a53_835769
+        || args.common.map_file.is_some();
+    if let FastVerdict::Patch(plan) = &verdict
+        && bald_elf_replace_relink::active(cache)
+        && (recorded || !unmoved::holds(cache, plan))
+    {
+        verdict = FastVerdict::Full(FastRelinkMiss::PatchProofFailed);
+    }
     let mut map = None;
     if args.common.map_file.is_some() && !matches!(verdict, FastVerdict::Full(_)) {
         map = bald_relink_artifact::load(cache).and_then(|bytes| match &verdict {
@@ -189,11 +201,16 @@ fn prove(cache: input_cache::CacheRead<'_>, args: &LinkArgs<'_, '_>) -> FastVerd
     } else if args.elf.diagnostics.debug_names {
         cached_null_relink(cache, &args.common.inputs, FastRelinkMiss::PatchProofFailed)
     } else if bald_elf_replace_relink::active(cache) {
-        // After a re-placing patch no edit is patched in place (`cached`):
-        // the proof of one is not made to be thrown away. It was 20 to 30 ms
-        // of a 45 ms patch of an optimized RocksDB, every member of whose
-        // rebuilt library was fingerprinted for it.
-        cached_null_relink(cache, &args.common.inputs, FastRelinkMiss::PatchProofFailed)
+        // After a re-placing patch few edits are patched in place
+        // (`unmoved`): the proof of one is made only of the few bytes such
+        // an edit changes, and of more only that nothing changed.
+        let routes = args.elf.linking.z_flags.cet.rewrite_endbr && !args.elf.output_kind.is_relocatable();
+        match cached_fast_relink_within(cache, &args.common.inputs, routes, unmoved::MOST) {
+            FastVerdict::Full(
+                FastRelinkMiss::InspectionBytePolicy { .. } | FastRelinkMiss::InspectionFilePolicy { .. },
+            ) => cached_null_relink(cache, &args.common.inputs, FastRelinkMiss::PatchProofFailed),
+            verdict => verdict,
+        }
     } else {
         cached_fast_relink_with_routes(
             cache,

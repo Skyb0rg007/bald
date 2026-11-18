@@ -5,7 +5,7 @@ pub mod verified;
 use bald_args_elf::{LinkArgs, OutputKind};
 use bald_elf_replace::{Changed, Options, Refused};
 use bald_elf_replace_object::Object;
-use bald_elf_replace_state::State;
+use bald_elf_replace_state::{State, beside as state_path};
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict, ForeignChanges, ForeignVerdict};
 use bald_input_cache_state::{CacheCommit, CacheRead};
 use bald_input_load::InputContext;
@@ -51,9 +51,6 @@ fn remember(state: &mut State, verified: Vec<(String, u64)>) {
     let mut unchanged: Vec<(String, u64)> = known.drain().collect();
     unchanged.sort_unstable();
     state.unchanged = unchanged;
-}
-fn state_path(cache: &std::path::Path) -> std::path::PathBuf {
-    bald_input_cache_io::side_file(cache, ".elf-replace")
 }
 /// Whether a re-placing patch changed the output since its full link: the
 /// in-place patch's records then describe another image.

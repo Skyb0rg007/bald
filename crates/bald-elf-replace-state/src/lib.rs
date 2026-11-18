@@ -214,6 +214,11 @@ impl State {
 
 const MAGIC: &[u8; 8] = b"BALDERP\x1a";
 
+/// Where the state of the output that the cache at `cache` records is kept.
+pub fn beside(cache: &std::path::Path) -> std::path::PathBuf {
+    bald_input_cache_io::side_file(cache, ".elf-replace")
+}
+
 struct Writer(Vec<u8>);
 
 impl Writer {

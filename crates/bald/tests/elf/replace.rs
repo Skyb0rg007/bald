@@ -109,6 +109,47 @@ fn assert_runs_like_fresh(t: &TestDir, inputs: &[std::path::PathBuf], log: &str,
     assert_loads_like(&t.path("out"), &fresh);
 }
 
+/// A re-placing patch moves the objects it lays out again, and the tables
+/// that describe them. Another object is where the link put it: an edit of
+/// one that changes a section's bytes and nothing of its size, its symbols
+/// or its relocations is still patched there, as it is before any patch
+/// re-places. One of an object a patch laid out again is re-placed. (Every
+/// edit was re-placed once one had been: a changed constant took a patch
+/// 112 ms that a link in place makes in 14.)
+#[test]
+fn what_no_patch_moved_is_still_patched_in_place() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let value = |body: &str| format!("int value(int x) {{ return {body}; }}\n");
+    let greet = |word: &str| format!("const char *greet(void) {{ return \"{word}\"; }}\n");
+    let inputs = [
+        t.obj("main.c", MAIN, FLAGS),
+        t.obj("value.c", &value("x * 5"), FLAGS),
+        t.obj("greet.c", &greet("hello"), FLAGS),
+    ];
+    let (_, log) = link(&t, &inputs, false);
+    assert_eq!(route(&log), "full");
+    let edits = [
+        // One object grows: it is laid out again.
+        ("value.c", value("x * 5 + (x > 3 ? x * x : 7)"), "replace"),
+        // The other's bytes change where it is, twice.
+        ("greet.c", greet("howdy"), "patch"),
+        ("greet.c", greet("salut"), "patch"),
+        // The one that was laid out again is not where the records say.
+        ("value.c", value("x * 9 + (x > 3 ? x * x : 2)"), "replace"),
+        // Nor, once it grows, is the other.
+        ("greet.c", greet("good morning to you"), "replace"),
+        ("greet.c", greet("good evening to you"), "replace"),
+    ];
+    for (file, source, verdict) in edits {
+        t.obj(file, &source, FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_runs_like_fresh(&t, &inputs, &log, verdict);
+    }
+}
+
 /// Where a patch re-places, an `--incremental` link lays code out as a plain
 /// link does. A link no patch re-places (one that wraps a name, say) gives
 /// each function a slot to grow in, which is all a patch in place can use.

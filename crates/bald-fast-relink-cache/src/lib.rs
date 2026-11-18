@@ -33,6 +33,18 @@ pub fn fast_relink_with_routes<'arg>(
     current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
     allow_deferred_routes: bool,
 ) -> FastVerdict {
+    let limit = FAST_RELINK_POLICY.max_rehash_bytes();
+    fast_relink_within(cache, current_direct_inputs, allow_deferred_routes, limit)
+}
+
+/// [`fast_relink_with_routes`] for changed inputs of `limit` bytes at most:
+/// more are refused from their sizes, before any is read.
+pub fn fast_relink_within<'arg>(
+    cache: CacheRead<'_>,
+    current_direct_inputs: &dyn Fn() -> Vec<&'arg str>,
+    allow_deferred_routes: bool,
+    limit: u64,
+) -> FastVerdict {
     // Sections placed verbatim are checked against the output itself rather
     // than a stored hash. An unreadable output only makes them all count
     // as changed. The view is only taken once some input changed.
@@ -47,7 +59,7 @@ pub fn fast_relink_with_routes<'arg>(
     };
     let reads = inspect::Reads {
         digests: None,
-        limit: FAST_RELINK_POLICY.max_rehash_bytes(),
+        limit,
         map: false,
         map_medium: false,
         requires_patch_entry: true,
