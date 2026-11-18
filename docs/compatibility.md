@@ -3493,8 +3493,9 @@ object claiming ELFv1 is refused.
   libraries keep GD/LD (`DTPMOD64`/`DTPREL64`). Executables rewrite, keyed on
   `R_PPC64_TLSGD`/`TLSLD`/`TLS` markers: GD to IE (possibly external) or LE,
   LD and IE to LE, including Power10 PC-relative forms
-  (`GOT_TLSGD_PCREL34` etc.). Sections whose calls lack markers are left as
-  compiled.
+  (`GOT_TLSGD_PCREL34` etc.). The rewrites preserve the destination register
+  of the argument setup, which may move its result to r3 before the call.
+  Sections whose calls lack markers are left as compiled.
 - **IFUNC** calls use `.iplt` stubs. An IFUNC's address is a stub that finds
   its `.igot` slot via the link register (`mflr r0; bl tail; .quad slot -
   here`), so it works from Power10 code and any module (GNU ld uses

@@ -14,12 +14,12 @@ use bald_got_types::GotEntry;
 use bald_output_apply_util::ppc64::put34;
 use bald_reloc_records::Relocations;
 use bald_reloc_scan_ppc64::{MarkerSite, TlsForm, marker_site};
-// GNU preserves a hoisted sequence's destination; lld uses r3.
-fn destination<A: Abi>(s: &Section<'_, '_>, dst: &[u8], at: usize, opcode: u32) -> u32 {
-    if s.layout.lld { opcode } else { (opcode & !0x03e0_0000) | (read32::<A>(dst, at) & 0x03e0_0000) }
+// The argument setup may write another register and move it to r3 before the call.
+fn destination<A: Abi>(dst: &[u8], at: usize, opcode: u32) -> u32 {
+    (opcode & !0x03e0_0000) | (read32::<A>(dst, at) & 0x03e0_0000)
 }
-fn prefixed<A: Abi>(s: &Section<'_, '_>, dst: &mut [u8], off: usize, opcode: (u32, u32)) {
-    let suffix = destination::<A>(s, dst, off + 4, opcode.1);
+fn prefixed<A: Abi>(dst: &mut [u8], off: usize, opcode: (u32, u32)) {
+    let suffix = destination::<A>(dst, off + 4, opcode.1);
     write_prefixed::<A>(dst, off, (opcode.0, suffix));
 }
 pub(crate) fn general_dynamic<A: Abi>(
@@ -44,7 +44,7 @@ pub(crate) fn general_dynamic<A: Abi>(
             let slot = s.tls_offset_slot(sym, rela.r_addend, true)?;
             match rtype {
                 R_PPC64_GOT_TLSGD_PCREL34 => {
-                    prefixed::<A>(s, dst, off, PLD_R3_PCREL);
+                    prefixed::<A>(dst, off, PLD_R3_PCREL);
                     put34::<A>(s, dst, off, slot.wrapping_sub(p), rtype, sym)?;
                 }
                 R_PPC64_GOT_TLSGD16_HA => {
@@ -56,7 +56,7 @@ pub(crate) fn general_dynamic<A: Abi>(
                         s.check16(rtype, sym, slot.wrapping_sub(s.toc))?;
                     }
                     let ra = read32::<A>(dst, insn(off)) & 0x001f_0000;
-                    let op = destination::<A>(s, dst, insn(off), LD_R3);
+                    let op = destination::<A>(dst, insn(off), LD_R3);
                     write32::<A>(dst, insn(off), op | ra);
                     write_ds::<A>(dst, off, slot.wrapping_sub(s.toc) as u64);
                 }
@@ -66,13 +66,13 @@ pub(crate) fn general_dynamic<A: Abi>(
             let v = s.tpoff(rela, sym)?;
             match rtype {
                 R_PPC64_GOT_TLSGD_PCREL34 => {
-                    prefixed::<A>(s, dst, off, PADDI_R3_R13);
+                    prefixed::<A>(dst, off, PADDI_R3_R13);
                     put34::<A>(s, dst, off, v, rtype, sym)?;
                 }
                 R_PPC64_GOT_TLSGD16_HA => write32::<A>(dst, insn(off), NOP),
                 _ => {
                     s.check_ha(rtype, sym, v)?;
-                    let op = destination::<A>(s, dst, insn(off), ADDIS_R3_R13);
+                    let op = destination::<A>(dst, insn(off), ADDIS_R3_R13);
                     write32::<A>(dst, insn(off), op | u32::from(ha(v as u64)));
                 }
             }
@@ -152,11 +152,11 @@ pub(crate) fn local_dynamic<A: Abi>(
     }
     match rtype {
         R_PPC64_GOT_TLSLD_PCREL34 => {
-            prefixed::<A>(s, dst, off, (PADDI_R3_R13.0, PADDI_R3_R13.1 | 0x1000));
+            prefixed::<A>(dst, off, (PADDI_R3_R13.0, PADDI_R3_R13.1 | 0x1000));
         }
         R_PPC64_GOT_TLSLD16_HA => write32::<A>(dst, insn(off), NOP),
         _ => {
-            let op = destination::<A>(s, dst, insn(off), ADDIS_R3_R13);
+            let op = destination::<A>(dst, insn(off), ADDIS_R3_R13);
             write32::<A>(dst, insn(off), op);
         }
     }

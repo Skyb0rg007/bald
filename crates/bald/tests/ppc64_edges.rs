@@ -65,6 +65,50 @@ fn words_le(image: &Path, va: u64, count: usize) -> Vec<u32> {
     read_at_va(image, va, count * 4).chunks(4).map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect()
 }
 
+#[test]
+fn tls_relaxation_preserves_the_argument_setup_register() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for (target, qemu, big_endian) in
+        [("powerpc64le-linux-gnu", "qemu-ppc64le-static", false), ("powerpc64-linux-gnu", "qemu-ppc64-static", true)]
+    {
+        for (model, extra) in [("tlsgd", ""), ("tlsld", "addi 3,3,tv@dtprel\n")] {
+            for prefixed in [false, true] {
+                let (setup, call) = if prefixed {
+                    (format!("pla 4,tv@got@{model}@pcrel"), "__tls_get_addr@notoc")
+                } else {
+                    (format!("addis 4,2,tv@got@{model}@ha\naddi 4,4,tv@got@{model}@l"), "__tls_get_addr")
+                };
+                let object = clang_object(
+                    &t.path("hoisted-tls.s"),
+                    &format!(
+                        ".abiversion 2\n.text\n.globl _start\n_start:\n\
+                 lis 13,storage@ha\naddi 13,13,storage@l\naddi 13,13,0x7000\n\
+                 lis 2,.TOC.@ha\naddi 2,2,.TOC.@l\nli 4,0\n\
+                 {setup}\nmr 3,4\nbl {call}(tv@{model})\nnop\n{extra}\
+                 lwz 3,0(3)\nli 0,1\nsc\n\
+                 .section .tdata,\"awT\",@progbits\n.balign 8\n.type tv,@tls_object\ntv: .long 37\n\
+                 .data\n.balign 8\nstorage: .long 37\n.section .note.GNU-stack,\"\",@progbits\n"
+                    ),
+                    &["-target", target, "-mcpu=power10"],
+                );
+                for lld in [false, true] {
+                    let image = success(link(&t, lld, &[&object], &["-static"]));
+                    let start = sym_addr(&image, "_start");
+                    let bytes = read_at_va(&image, start + 28, 4).try_into().unwrap();
+                    let setup = if big_endian { u32::from_be_bytes(bytes) } else { u32::from_le_bytes(bytes) };
+                    assert_eq!(setup >> 16, if prefixed { 0x388d } else { 0x3c8d }, "{model}: expected r4,r13");
+                    if let Some(code) = run(qemu, &["-cpu", "power10"], &image) {
+                        assert_eq!(code, 37, "{model}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// `pld rt, sym@got@pcrel+4` asks for the word at `sym+4`, which no GOT slot
 /// holds: like GNU ld and lld, the load becomes `paddi rt, sym+4@pcrel`
 /// rather than a load from four bytes past the symbol's slot.
