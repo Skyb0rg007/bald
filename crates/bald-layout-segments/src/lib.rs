@@ -507,6 +507,7 @@ pub fn validate_section_addresses(
     // that first, and names the later section first.
     let mut loaded: Vec<&OutputSection> =
         placed.iter().map(|&i| &outsecs[i]).filter(|section| !section.is_nobits()).collect();
+    bald_layout_file_overlap::check(&mut loaded)?;
     loaded.sort_by_key(|section| section.lma);
     for pair in loaded.windows(2) {
         let (p, s) = (pair[0], pair[1]);

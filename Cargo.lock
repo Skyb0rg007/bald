@@ -6707,6 +6707,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-layout-file-overlap"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-error",
+ "bald-layout-merge-types",
+]
+
+[[package]]
 name = "bald-layout-gnu-got-exports"
 version = "1.0.0"
 dependencies = [

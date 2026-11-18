@@ -26,6 +26,7 @@ bald-args-elf = { path = "../bald-args-elf" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-layout-file-overlap = { path = "../bald-layout-file-overlap" }
 bald-script-sections = { path = "../bald-script-sections" }
 
 [lints]

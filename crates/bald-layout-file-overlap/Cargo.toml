@@ -1,0 +1,16 @@
+[package]
+name = "bald-layout-file-overlap"
+version = "1.0.0"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bald-error = { path = "../bald-error" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+
+[lints]
+workspace = true
