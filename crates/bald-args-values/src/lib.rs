@@ -29,6 +29,11 @@ pub fn parse_compress_rule(diagnostics: &Diagnostics, text: &str) -> Result<(Str
         None => (scheme, None),
     };
     if let Some(l) = level {
+        if l.parse::<u32>().is_err() {
+            return Err(msg(format!(
+                "--compress-sections: expected a non-negative integer compression level, but got '{l}'"
+            )));
+        }
         diagnostics.warn(format_args!("--compress-sections: level {l} ignored, bald compresses at one level"));
     }
     let scheme = match scheme {

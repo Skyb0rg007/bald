@@ -165,6 +165,40 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     }
 }
 
+/// lld rejects a malformed glob in any option that takes one; the matchers
+/// behind these options would otherwise take it literally.
+fn check_lld_globs(diagnostics: &Diagnostics, state: &ParseState<'_>) -> Result<()> {
+    let check = |option: &str, pattern: &[u8], echo: bool| -> Result<()> {
+        bald_llvm_glob::normalize(pattern).map(|_| ()).map_err(|error| {
+            let error = error.replacen("pattern: ", "pattern, ", 1);
+            let pattern = String::from_utf8_lossy(pattern);
+            if echo { anyhow::anyhow!("{option}: {error}: {pattern}") } else { anyhow::anyhow!("{option}: {error}") }
+        })
+    };
+    if let SectionOrder::ShuffleMatching(rules) = &state.elf_layout.section_order {
+        rules.iter().try_for_each(|(glob, _)| check("--shuffle-sections=", glob.as_bytes(), true))?;
+    }
+    for (glob, _, _) in &state.optimization.remap_inputs {
+        check("--remap-inputs", glob, true)?;
+    }
+    for (glob, _) in &state.elf_link.z.flags.dead_reloc {
+        check("-z dead-reloc-in-nonalloc=", glob.as_bytes(), true)?;
+    }
+    for glob in &state.elf_dynamic.undefined_glob {
+        check("--undefined-glob", glob.as_bytes(), true)?;
+    }
+    for glob in diagnostics.backrefs_exclude_globs() {
+        check("--warn-backrefs-exclude", glob.as_bytes(), true)?;
+    }
+    for (glob, _) in &state.elf_layout.compress_rules {
+        check("--compress-sections", glob.as_bytes(), false)?;
+    }
+    for glob in &state.diagnostics.why_live {
+        check("--why-live", glob.as_bytes(), false)?;
+    }
+    Ok(())
+}
+
 struct FinalizedPaths {
     auxiliary_files: Vec<PathBuf>,
     separate_debug_file: Option<PathBuf>,
@@ -173,6 +207,9 @@ struct FinalizedPaths {
 
 fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Result<FinalizedPaths> {
     bald_args_lto::validate_thread_jobs(state)?;
+    if state.common.lld {
+        check_lld_globs(diagnostics, state)?;
+    }
     if let Some(error) = state.elf_layout.build_id_error.take() {
         return Err(error);
     }

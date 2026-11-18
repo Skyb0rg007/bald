@@ -158,6 +158,11 @@ impl Diagnostics {
         }
     }
 
+    /// Every `--warn-backrefs-exclude` glob, whether or not reporting is on.
+    pub fn backrefs_exclude_globs(&self) -> Vec<String> {
+        self.backrefs_exclude.lock().map(|globs| globs.clone()).unwrap_or_default()
+    }
+
     /// The globs naming members not to report, under `--warn-backrefs`.
     pub fn backrefs_exclude(&self) -> Option<Vec<String>> {
         let globs = self.backrefs_exclude.lock().ok()?;

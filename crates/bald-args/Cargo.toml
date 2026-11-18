@@ -38,6 +38,7 @@ bald-args-types = { path = "../bald-args-types" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-args-state = { path = "../bald-args-state" }
 bald-args-values = { path = "../bald-args-values" }
+bald-llvm-glob = { path = "../bald-llvm-glob" }
 bald-args-spelling = { path = "../bald-args-spelling" }
 bald-args-parse-a = { path = "../bald-args-parse-a" }
 bald-args-parse-b = { path = "../bald-args-parse-b" }
