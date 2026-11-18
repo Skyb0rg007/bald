@@ -11,8 +11,25 @@ use bald_elf_types::{
     R_AARCH64_RELATIVE, R_AARCH64_TLS_TPREL64, R_RISCV_64, R_RISCV_COPY, R_RISCV_IRELATIVE, R_RISCV_JUMP_SLOT,
     R_RISCV_RELATIVE, R_RISCV_TLS_TPREL64, R_X86_64_32, R_X86_64_32S, R_X86_64_64, R_X86_64_COPY, R_X86_64_GLOB_DAT,
     R_X86_64_GOTPCREL, R_X86_64_GOTPCRELX, R_X86_64_GOTTPOFF, R_X86_64_IRELATIVE, R_X86_64_JUMP_SLOT, R_X86_64_PC32,
-    R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_RELATIVE, R_X86_64_REX_GOTPCRELX, R_X86_64_TLSGD, R_X86_64_TPOFF64,
+    R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_RELATIVE, R_X86_64_REX_GOTPCRELX, R_X86_64_TLSGD, R_X86_64_TLSLD,
+    R_X86_64_TPOFF32, R_X86_64_TPOFF64,
 };
+
+/// How a shared library's code reaches a thread-local (`Machine::thread_use`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ThreadUse {
+    /// By an offset from the thread pointer the code holds: no library's.
+    LocalExec,
+    /// Through a pair of slots the loader fills with the variable's module
+    /// and its offset there.
+    GeneralDynamic,
+    /// Through a slot the loader fills with its offset from the thread
+    /// pointer.
+    InitialExec,
+    /// Through the pair that holds the library's own module, for the
+    /// variables the library alone names.
+    LocalDynamic,
+}
 
 /// AArch64's thread control block, which the thread pointer names: the
 /// executable's thread-local block follows it.
@@ -340,6 +357,20 @@ impl Machine {
             Machine::X86_64 => kind == R_X86_64_TLSGD,
             Machine::Aarch64 => bald_elf_replace_reloc_aarch64::is_general_dynamic(kind),
             Machine::Riscv64 => bald_elf_replace_reloc_riscv64::is_general_dynamic(kind),
+        }
+    }
+
+    /// How a relocation of type `kind` in a shared library reaches a
+    /// thread-local, where a patch of one follows it: on x86-64. Its
+    /// `DTPOFF` types, a variable's offset in the library's own block, take
+    /// no slot.
+    pub fn thread_use(self, kind: u32) -> Option<ThreadUse> {
+        match (self, kind) {
+            (Machine::X86_64, R_X86_64_TLSGD) => Some(ThreadUse::GeneralDynamic),
+            (Machine::X86_64, R_X86_64_GOTTPOFF) => Some(ThreadUse::InitialExec),
+            (Machine::X86_64, R_X86_64_TLSLD) => Some(ThreadUse::LocalDynamic),
+            (Machine::X86_64, R_X86_64_TPOFF32 | R_X86_64_TPOFF64) => Some(ThreadUse::LocalExec),
+            _ => None,
         }
     }
 

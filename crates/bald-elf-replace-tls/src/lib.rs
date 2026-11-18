@@ -1,13 +1,122 @@
 //! Where a re-placing patch puts a changed object's thread-local sections.
 
+use bald_elf_replace_arch::{Machine, ThreadUse};
+use bald_elf_replace_elf::{Rela, Symbol, u64_at};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
-use bald_elf_types::{SHT_NOBITS, STT_TLS};
+use bald_elf_types::{R_X86_64_DTPMOD64, R_X86_64_DTPOFF64, R_X86_64_TPOFF64, SHT_NOBITS, STT_TLS};
+use rustc_hash::{FxHashMap, FxHashSet};
 
 /// An object's thread-local sections, each by its type, size and alignment.
 pub fn shape(object: &Object<'_>) -> u64 {
     let thread_local = object.elf.sections.iter().filter(|section| section.flags & bald_elf_types::SHF_TLS != 0);
     bald_input_fingerprint::tls_shape(thread_local.map(|section| (section.kind, section.size, section.align)))
+}
+
+/// The slots a shared library's link made for its code to reach
+/// thread-locals through, which a patch's code reads too: by the name the
+/// loader binds each to. A patch makes none: an edit that needs another,
+/// or leaves one unread, changes what the loader is told, as a link in
+/// full would ([`uses`]).
+#[derive(Default)]
+pub struct Slots<'a> {
+    /// Each pair that holds a variable's module and its offset there.
+    pub pairs: FxHashMap<&'a [u8], u64>,
+    /// Each slot that holds a variable's offset from the thread pointer.
+    pub offsets: FxHashMap<&'a [u8], u64>,
+    /// The same of the variables no other module may define, which the
+    /// loader is given no name for: by each one's offset in the library's
+    /// own block. The pair of offset 0 holds the library's module for
+    /// whatever reads its own block from the start.
+    pub own_pairs: FxHashMap<u64, u64>,
+    pub own_offsets: FxHashMap<u64, u64>,
+    /// The thread-locals the loader has a name for: one of these is read
+    /// through a slot of its name or, where the link read it another way
+    /// (a GNU link reads initial-exec what any object reads so), not by a
+    /// patch.
+    pub named: FxHashSet<&'a [u8]>,
+}
+
+impl Slots<'_> {
+    /// The slot of `kind` for the variable called `name`, if the loader
+    /// may bind that, or else at offset `at` of the library's block.
+    pub fn of(&self, kind: ThreadUse, name: Option<&[u8]>, at: Option<u64>) -> Option<u64> {
+        let (named, own) = match kind {
+            ThreadUse::GeneralDynamic => (&self.pairs, &self.own_pairs),
+            ThreadUse::InitialExec => (&self.offsets, &self.own_offsets),
+            ThreadUse::LocalDynamic => return self.own_pairs.get(&0).copied(),
+            ThreadUse::LocalExec => return None,
+        };
+        match name.filter(|name| self.named.contains(name)) {
+            Some(name) => named.get(name).copied(),
+            None => own.get(&at?).copied(),
+        }
+    }
+}
+
+/// The [`Slots`] of an x86-64 image among those `linked` takes: the ones
+/// its link made, not an earlier patch.
+pub fn slots<'a>(image: &Image<'a>, linked: &dyn Fn(u64) -> bool) -> Slots<'a> {
+    let mut slots = Slots::default();
+    let (Some(Machine::X86_64), Some(table)) = (image.machine, image.dynsym) else {
+        return slots;
+    };
+    let symbols = image.elf.symbols(table).unwrap_or_default();
+    let named = |sym: u32| symbols.get(sym as usize).and_then(|symbol| image.elf.symbol_name(table, *symbol));
+    let thread_local = |symbol: &&Symbol| symbol.kind() == STT_TLS;
+    slots.named =
+        symbols.iter().filter(thread_local).filter_map(|symbol| image.elf.symbol_name(table, *symbol)).collect();
+    let kinds = [R_X86_64_DTPMOD64, R_X86_64_DTPOFF64, R_X86_64_TPOFF64];
+    let told: Vec<&Rela> =
+        image.dynamic_relocations().iter().filter(|rela| kinds.contains(&rela.kind) && linked(rela.offset)).collect();
+    let at: FxHashMap<u64, &Rela> = told.iter().map(|rela| (rela.offset, *rela)).collect();
+    let word = |at: u64| image.elf.offset_of(at).and_then(|offset| u64_at(image.elf.data, offset as usize));
+    for rela in told {
+        let name = Some(rela.sym).filter(|&sym| sym != 0).and_then(named);
+        match (rela.kind, name, at.get(&(rela.offset + 8))) {
+            (R_X86_64_DTPMOD64, Some(name), Some(offset))
+                if offset.kind == R_X86_64_DTPOFF64 && offset.sym == rela.sym && offset.addend == 0 =>
+            {
+                slots.pairs.entry(name).or_insert(rela.offset);
+            }
+            (R_X86_64_DTPMOD64, None, None) if rela.sym == 0 => {
+                if let Some(offset) = word(rela.offset + 8) {
+                    let pair = slots.own_pairs.entry(offset).or_insert(rela.offset);
+                    *pair = rela.offset.min(*pair);
+                }
+            }
+            (R_X86_64_TPOFF64, Some(name), _) if rela.addend == 0 => {
+                slots.offsets.entry(name).or_insert(rela.offset);
+            }
+            (R_X86_64_TPOFF64, None, _) if rela.sym == 0 => {
+                let slot = slots.own_offsets.entry(rela.addend as u64).or_insert(rela.offset);
+                *slot = rela.offset.min(*slot);
+            }
+            _ => {}
+        }
+    }
+    slots
+}
+
+/// One access for [`uses`]: its kind and the name it reads, as the cache
+/// has the name (`named`, if the name is one the loader may bind). The
+/// library's own module is every local-dynamic access's.
+pub fn used(kind: ThreadUse, named: Option<(u32, u64, u64)>) -> (u8, (u32, u64, u64)) {
+    (kind as u8, named.filter(|_| kind != ThreadUse::LocalDynamic).unwrap_or_default())
+}
+
+/// What tells one object's accesses to thread-locals through the loader
+/// from another's: each one's kind, and the name it reads (its length and
+/// two hashes of it, as the cache has a name), in no order and once each.
+/// A link makes a slot for each access some object has, so an edit that
+/// leaves an object's the same leaves the link's slots the same.
+pub fn uses(mut all: Vec<(u8, (u32, u64, u64))>) -> u64 {
+    all.sort_unstable();
+    all.dedup();
+    let mix = |hash: u64, word: u64| (hash ^ word).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(29);
+    all.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &(kind, (len, h, c))| {
+        [u64::from(kind), u64::from(len), h, c].into_iter().fold(hash, mix)
+    })
 }
 
 /// Where the image has an object: its sections with bytes, each's address,
@@ -115,8 +224,15 @@ pub struct Rebuilt {
 
 /// The thread pointer of the image's template, or of the one a patch lays
 /// out afresh: what the image's machine, and its linker (`lld`), make it.
-pub fn thread_pointer(image: &Image<'_>, template: Option<Rebuilt>, lld: bool) -> Option<u64> {
+///
+/// In a `shared` library no access is by an offset from the thread
+/// pointer: what its x86-64 code measures from is the library's own block,
+/// from its start.
+pub fn thread_pointer(image: &Image<'_>, template: Option<Rebuilt>, lld: bool, shared: bool) -> Option<u64> {
     let machine = image.machine?;
+    if shared && machine == Machine::X86_64 {
+        return image.tls.map(|tls| tls.start);
+    }
     match template {
         Some(template) => Some(machine.thread_pointer(lld, template.start, template.size, template.align)),
         None => image.tls.map(|tls| machine.thread_pointer(lld, tls.start, tls.end - tls.start, tls.align)),

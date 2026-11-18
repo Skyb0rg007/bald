@@ -3206,6 +3206,7 @@ dependencies = [
  "bald-elf-replace-plan",
  "bald-elf-replace-spaced",
  "bald-elf-replace-state",
+ "bald-elf-replace-tls",
  "bald-elf-replace-zeroed",
  "bald-elf-types",
  "bald-fast-relink-plan",
@@ -3499,10 +3500,13 @@ dependencies = [
 name = "bald-elf-replace-tls"
 version = "1.0.0"
 dependencies = [
+ "bald-elf-replace-arch",
+ "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-object",
  "bald-elf-types",
  "bald-input-fingerprint",
+ "rustc-hash",
 ]
 
 [[package]]

@@ -6,7 +6,7 @@ pub mod aliases;
 pub mod folded;
 pub mod trim;
 
-use bald_elf_replace_elf::{Elf, Rela, Section, Symbol, u32_at};
+use bald_elf_replace_elf::{Elf, KEEPS_CALLS, Rela, Section, Symbol, u32_at};
 use bald_elf_types::{
     EM_AARCH64, EM_RISCV, EM_X86_64, ET_REL, SHF_ALLOC, SHF_LINK_ORDER, SHT_FINI_ARRAY, SHT_GROUP, SHT_INIT_ARRAY,
     SHT_NOTE, SHT_PREINIT_ARRAY, SHT_REL, SHT_RELA, SHT_STRTAB, SHT_SYMTAB, STT_SECTION,
@@ -202,7 +202,7 @@ impl<'a> Object<'a> {
         if self.elf.header.machine == EM_RISCV {
             relocations.retain(|r| !matches!(r.kind, bald_elf_types::R_RISCV_NONE | bald_elf_types::R_RISCV_RELAX));
         }
-        if self.elf.header.machine != EM_X86_64 {
+        if self.elf.header.machine != EM_X86_64 || KEEPS_CALLS.load(std::sync::atomic::Ordering::Relaxed) {
             return relocations;
         }
         let calls: Vec<u64> = (relocations.iter())

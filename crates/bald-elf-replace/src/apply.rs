@@ -60,7 +60,12 @@ pub fn apply(
         pie: options.pie,
         relax: options.relax,
         lld: options.lld,
-        thread_pointer: bald_elf_replace_tls::thread_pointer(image, plan.template, options.lld),
+        thread_pointer: bald_elf_replace_tls::thread_pointer(
+            image,
+            plan.template,
+            options.lld,
+            options.shared.is_some(),
+        ),
     };
     let mut spans = [
         Span::new(state.code, areas.code.next, machine.trap()),
@@ -296,6 +301,8 @@ pub fn record(
     );
     bald_elf_replace_state::Object {
         tls_shape: bald_elf_replace_tls::shape(object),
+        // (A patch is made only where they are what they were.)
+        tls_uses: changed.old.tls_uses.unwrap_or_else(|| bald_elf_replace_tls::uses(Vec::new())),
         notes: bald_elf_replace_image::notes(&object.elf),
         key: changed.key.clone(),
         hash: changed.hash,

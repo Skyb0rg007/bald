@@ -273,6 +273,16 @@ pub fn apply(
             write32(section, at, pc32(slot.wrapping_add(addend).wrapping_sub(place))?)?;
             Ok(None)
         }
+        // A shared library's own general- and local-dynamic accesses keep
+        // their calls too, and read the pair of slots its link made for
+        // the variable, or for the library: the caller gives the pair only
+        // there, and the block's start for the thread pointer, which the
+        // offsets of a local-dynamic access are from.
+        R_X86_64_TLSGD | R_X86_64_TLSLD if target.got.is_some() => {
+            let pair = target.got.ok_or("a thread-local access has no slots")? as i64;
+            write32(section, at, pc32(pair.wrapping_add(addend).wrapping_sub(place))?)?;
+            Ok(None)
+        }
         R_X86_64_TPOFF32 | R_X86_64_TPOFF64 | R_X86_64_DTPOFF32 | R_X86_64_DTPOFF64 | R_X86_64_GOTTPOFF
         | R_X86_64_TLSGD | R_X86_64_TLSLD
             if target.import.is_some() || target.weak_undefined =>

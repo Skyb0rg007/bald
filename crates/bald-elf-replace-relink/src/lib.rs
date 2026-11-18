@@ -215,6 +215,7 @@ pub fn run(
     transaction: &bald_output_io::OutputTransaction,
     timer: &mut bald_timing::Timer,
 ) -> Result<(), String> {
+    bald_elf_replace_elf::KEEPS_CALLS.store(attempt.shared, std::sync::atomic::Ordering::Relaxed);
     let placed = place(attempt, context, cache, output, transaction, timer);
     // Read now: the attempt may have noted something beside it.
     let spaced = bald_elf_replace_spaced::Record::of(context.cache_read().cache_path());
@@ -406,10 +407,11 @@ fn place(
         }
         bald_elf_replace_imports::defined(&hidden, &changed)?;
         visibility.kept(&parsed, keys, &changed, &shelf, &tables, attempt.exports.is_some() || !attempt.gc)?;
-        // A shared library's thread-locals are found through the loader
-        // (a module and an offset), which a patch does not write.
+        // A shared library's thread-locals are found through the loader: x86-64
+        // code reads the slots its link made (`resolve`); no patch places such data.
+        let followed = parsed.elf.header.machine == bald_elf_types::EM_X86_64;
         let reads = |c: &Changed<'_>| {
-            c.object.symbols.iter().any(|s| s.kind() == bald_elf_types::STT_TLS)
+            !followed && c.object.symbols.iter().any(|s| s.kind() == bald_elf_types::STT_TLS)
                 || c.object.elf.sections.iter().any(|s| s.flags & bald_elf_types::SHF_TLS != 0)
         };
         if attempt.shared && changed.iter().any(reads) {

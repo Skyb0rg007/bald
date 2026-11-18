@@ -82,6 +82,12 @@ pub struct Dyn {
     pub value: u64,
 }
 
+/// Set for the patch of a shared library, whose x86-64 thread-local
+/// accesses keep their `__tls_get_addr` calls: an executable's become
+/// local-exec and call nothing, so a patch of one does not apply the
+/// calls' relocations. One link is all a process makes.
+pub static KEEPS_CALLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn u16_at(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?))
 }

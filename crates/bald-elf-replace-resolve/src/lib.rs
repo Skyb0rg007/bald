@@ -72,7 +72,12 @@ pub fn resolve(
         pie: options.pie,
         relax: options.relax,
         lld: options.lld,
-        thread_pointer: bald_elf_replace_tls::thread_pointer(image, plan.template, options.lld),
+        thread_pointer: bald_elf_replace_tls::thread_pointer(
+            image,
+            plan.template,
+            options.lld,
+            options.shared.is_some(),
+        ),
     };
     let escaped_data = std::cell::OnceCell::new();
     let held = std::cell::OnceCell::new();
@@ -103,7 +108,10 @@ pub fn resolve(
     } else {
         exported_thread_locals(image, objects, machine)
     };
+    // The slots a shared library's link made for its thread-local accesses.
+    let thread_slots = std::cell::OnceCell::new();
     for (k, (object, old)) in objects.iter().enumerate() {
+        let mut thread_uses = Vec::new();
         let mut calls = if old.present.is_some() { old.gnu_calls.clone() } else { Vec::new() };
         // An object's stubs and slots are its own: laid out again, it
         // leaves none behind that another object reads.
@@ -154,6 +162,27 @@ pub fn resolve(
                 let Some(target) = targets[index].as_mut() else {
                     continue;
                 };
+                // A shared library's code reaches a thread-local through
+                // slots the loader fills, which its link made one of for
+                // each access some object has. A patch reads those, and
+                // makes none: an access with no slot is one the link did
+                // not have.
+                if let (Some(kind), true) = (machine.thread_use(rela.kind), options.shared.is_some()) {
+                    let made = thread_slots.get_or_init(|| bald_elf_replace_tls::slots(image, &linked));
+                    let global = object.symbols[index].binding() != STB_LOCAL;
+                    // (The library's own variable is told by where it is.)
+                    let own = image.tls.filter(|_| target.import.is_none() && !target.weak_undefined);
+                    let at = own.and_then(|tls| target.address.checked_sub(tls.start));
+                    let slot = made.of(kind, global.then_some(name.as_slice()), at);
+                    // (One name read two ways has a slot of each kind.)
+                    let Some(slot) = slot.filter(|&slot| target.got.is_none_or(|got| got == slot)) else {
+                        let name = String::from_utf8_lossy(&name);
+                        return Err(format!("the link made no slot for this access to the thread-local {name}"));
+                    };
+                    target.got = Some(slot);
+                    thread_uses.push(bald_elf_replace_tls::used(kind, global.then(|| identity(&name))));
+                    continue;
+                }
                 if call_metadata
                     && object.allocated(*section)
                     && object.symbols[index].binding() != STB_LOCAL
@@ -283,6 +312,13 @@ pub fn resolve(
                     });
                 }
             }
+        }
+        // The link's slots are those every object's accesses need: an
+        // object whose accesses are other ones has a link in full make
+        // other slots, or fewer.
+        let none = || bald_elf_replace_tls::uses(Vec::new());
+        if options.shared.is_some() && old.tls_uses.unwrap_or_else(none) != bald_elf_replace_tls::uses(thread_uses) {
+            return Err("an edit changes which thread-locals a shared library's code reads through the loader".into());
         }
         calls.sort_unstable();
         calls.dedup();

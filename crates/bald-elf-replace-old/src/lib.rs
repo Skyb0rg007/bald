@@ -99,6 +99,7 @@ pub fn from_state(state: &State, key: &str) -> Option<Old> {
         debug: record.debug.clone(),
         present: (record.present.as_ref()).map(|present| present.iter().map(|&(i, a)| (i as usize, a)).collect()),
         tls_shape: Some(record.tls_shape),
+        tls_uses: Some(record.tls_uses),
         notes: Some(record.notes),
         ..Old::default()
     };
@@ -152,6 +153,21 @@ pub fn from_cache(
         }
         old.gnu_calls.sort_unstable();
         old.gnu_calls.dedup();
+    }
+    // How the object's placed code reached thread-locals through the
+    // loader, where the link is a shared library's: the slots made for it.
+    if let Some(machine) = image.machine.filter(|_| image.pie) {
+        let mut uses = Vec::new();
+        for snapshot in blob.jobs.keys().filter_map(|&section| blob.relocation_snapshot(section)) {
+            for row in snapshot.bytes.as_chunks::<24>().0 {
+                let kind = u32::from_le_bytes(row[8..12].try_into().expect("relocation type"));
+                let Some(kind) = machine.thread_use(kind) else { continue };
+                let symbol = u32::from_le_bytes(row[12..16].try_into().expect("relocation symbol"));
+                let global = symbol.checked_sub(entry.first_global).and_then(|i| entry.meta.get(i as usize));
+                uses.push(bald_elf_replace_tls::used(kind, global.map(|meta| (meta.len, meta.h, meta.c))));
+            }
+        }
+        old.tls_uses = Some(bald_elf_replace_tls::uses(uses));
     }
     let folds = image.folds.as_deref();
     let folded = |slot: usize| folds.is_some_and(|folds| u32::try_from(slot).is_ok_and(|slot| folds.folded(slot)));

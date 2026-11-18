@@ -43,8 +43,9 @@ pub struct Old {
     /// section name the cache does not show, may have ordered.
     pub prioritized: Vec<u64>,
     /// Its thread-local sections' shape (`bald_input_fingerprint::tls_shape`)
-    /// as the image has them, where the cache or the last patch recorded it.
+    /// and its accesses through the loader (`bald_elf_replace_tls::uses`), as recorded.
     pub tls_shape: Option<u64>,
+    pub tls_uses: Option<u64>,
     /// Its loaded note sections' hash, likewise.
     pub notes: Option<u64>,
     /// For an object laid out again though nothing in it changed: where

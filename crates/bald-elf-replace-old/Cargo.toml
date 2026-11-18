@@ -17,6 +17,7 @@ bald-elf-replace-object = { path = "../bald-elf-replace-object" }
 bald-elf-replace-plan = { path = "../bald-elf-replace-plan" }
 bald-elf-replace-spaced = { path = "../bald-elf-replace-spaced" }
 bald-elf-replace-state = { path = "../bald-elf-replace-state" }
+bald-elf-replace-tls = { path = "../bald-elf-replace-tls" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-replace-folds = { path = "../bald-elf-replace-folds" }
 bald-elf-replace-kept = { path = "../bald-elf-replace-kept" }

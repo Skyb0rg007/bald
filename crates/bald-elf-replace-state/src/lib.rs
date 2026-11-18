@@ -97,6 +97,10 @@ pub struct Object {
     /// (`bald_input_fingerprint::tls_shape`): what it adds to the block each
     /// thread gets.
     pub tls_shape: u64,
+    /// A hash of its accesses to thread-locals through the loader
+    /// (`bald_elf_replace_tls::uses`): the slots a shared library's link
+    /// made for it. 0 where nothing told them.
+    pub tls_uses: u64,
     /// A hash of its loaded note sections (`bald_input_fingerprint::notes`).
     pub notes: u64,
 }
@@ -208,7 +212,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x19";
+const MAGIC: &[u8; 8] = b"BALDERP\x1a";
 
 struct Writer(Vec<u8>);
 
@@ -421,6 +425,7 @@ impl State {
                 None => w.u64(u64::MAX),
             }
             w.u64(object.tls_shape);
+            w.u64(object.tls_uses);
             w.u64(object.notes);
         }
         w.u64(self.unchanged.len() as u64);
@@ -518,6 +523,7 @@ impl State {
                 object.present = Some(entries);
             }
             object.tls_shape = r.u64()?;
+            object.tls_uses = r.u64()?;
             object.notes = r.u64()?;
             state.objects.push(object);
         }
@@ -623,6 +629,7 @@ mod tests {
                 debug: vec![(b".debug_info".to_vec(), 6, 7)],
                 present: Some(vec![(3, 0x9000)]),
                 tls_shape: 7,
+                tls_uses: 8,
                 notes: 9,
             }],
             empty_abbreviations: Some(8),

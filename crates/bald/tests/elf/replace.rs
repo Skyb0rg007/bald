@@ -4745,6 +4745,104 @@ fn the_address_of_a_protected_export_takes_a_full_link() {
     }
 }
 
+/// A shared library's code reaches a thread-local through slots the loader
+/// fills: a pair for a variable another module may define, the library's
+/// own module for one it alone names, an offset from the thread pointer
+/// for one read initial-exec. Its link made one for each access some
+/// object has. An edit that leaves an object's accesses what they were is
+/// re-placed, and its code reads those slots; one that reads another
+/// thread-local so, or stops reading one, has a full link make other
+/// slots. (Any edit of an object that names a thread-local linked in full:
+/// 232 of the 374 objects of RocksDB built as a shared library do.)
+#[test]
+fn a_shared_librarys_code_reads_thread_locals_through_the_slots_its_link_made() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let pic = [FLAGS, &["-fPIC"]].concat();
+    let mut t = TestDir::new();
+    let main = t.obj(
+        "main.c",
+        "#include <stdio.h>\n#include <dlfcn.h>\n\
+         int main(void) {\n\
+           void *library = dlopen(\"libuse.so\", RTLD_NOW);\n\
+           if (!library) return 1;\n\
+           int (*first)(int) = dlsym(library, \"first\");\n\
+           int (*second)(int) = dlsym(library, \"second\");\n\
+           int (*third)(int) = dlsym(library, \"third\");\n\
+           if (!first || !second || !third) return 2;\n\
+           int a = first(1), b = second(2), c = first(3), d = third(4);\n\
+           if (dlclose(library)) return 3;\n\
+           printf(\"%d %d %d %d\\n\", a, b, c, d); return 0;\n}\n",
+        FLAGS,
+    );
+    let hidden = "__attribute__((visibility(\"hidden\")))";
+    t.obj(
+        "value.c",
+        &format!(
+            "__thread int counter = 500;\n__thread int spare = 9000;\n{hidden} __thread int quiet = 70;\n\
+                  __thread int early = 3000;\nint own(void) {{ return counter + quiet + early + spare; }}\n"
+        ),
+        &pic,
+    );
+    // Each of the first's calls counts: the variable is the thread's.
+    let first = |add: i32, reads: &str| {
+        format!(
+            "extern __thread int counter, spare;\nextern {hidden} __thread int quiet;\n\
+             int first(int x) {{ return x + {add} + {reads}; }}\n"
+        )
+    };
+    let second = |add: i32| {
+        format!(
+            "extern __thread int early __attribute__((tls_model(\"initial-exec\")));\n\
+             int second(int x) {{ return x + {add} + early; }}\n"
+        )
+    };
+    // Optimized, a compiler reads the hidden one from the library's own
+    // block: through the library's module, at an offset the code holds.
+    let third =
+        |add: i32| format!("extern {hidden} __thread int quiet;\nint third(int x) {{ return x + {add} + quiet; }}\n");
+    let optimized = [&pic[..], &["-O2"]].concat();
+    t.obj("first.c", &first(10, "counter++ + quiet"), &pic);
+    t.obj("second.c", &second(20), &pic);
+    t.obj("third.c", &third(5), &optimized);
+    let inputs = [t.path("value.o"), t.path("first.o"), t.path("second.o"), t.path("third.o")];
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).args(&inputs).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "libuse.so")), "full");
+    let mut program = driver(&t, "cc");
+    program.arg("-o").arg(t.path("program")).arg(&main).arg("-ldl");
+    program.args(["-Wl,-rpath,$ORIGIN", "-Wl,--no-fork"]);
+    output_ok(&mut program, "program");
+    assert_eq!(stdout(&t.path("program"), &[]), "581 3022 584 79\n");
+    let edits = [
+        // The same accesses, twice over, and the other object's.
+        ("first.c", first(100, "counter++ + quiet"), "replace", "671 3022 674 79\n"),
+        ("second.c", second(200), "replace", "671 3202 674 79\n"),
+        ("third.c", third(50), "replace", "671 3202 674 124\n"),
+        ("first.c", first(1000, "quiet + counter++"), "replace", "1571 3202 1574 124\n"),
+        // One more thread-local read through a pair, which no object read so.
+        ("first.c", first(10, "counter++ + quiet + spare"), "full", "9581 3202 9584 124\n"),
+        ("first.c", first(20, "counter++ + quiet + spare"), "replace", "9591 3202 9594 124\n"),
+        // And one fewer.
+        ("first.c", first(30, "counter++ + spare"), "full", "9531 3202 9534 124\n"),
+    ];
+    for (file, source, verdict, says) in edits {
+        t.obj(file, &source, if file == "third.c" { &optimized } else { &pic });
+        let log = relink(&t, "libuse.so");
+        assert_eq!(route(&log), verdict, "{says}: {log}");
+        assert_eq!(stdout(&t.path("program"), &[]), says, "{log}");
+        relink(&t, "fresh.so");
+        assert_loads_like(&t.path("libuse.so"), &t.path("fresh.so"));
+    }
+}
+
 /// So does the address of one the edit adds, taken by another object than
 /// the one that defines it: that object sees a name that is not its own,
 /// and the image does not export it yet.
