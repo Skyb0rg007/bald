@@ -92,10 +92,18 @@ pub fn warn_common(
                     });
                     Some((selected.st_size, alignment, owner.name))
                 } else {
-                    dsos.iter().find_map(|dso| {
-                        dso.definition(global.name())
-                            .map(|selected| (selected.size, dso.copy_alignment(selected), dso.name.as_str()))
-                    })
+                    // A strong, sized .bss-style definition in a shared object
+                    // is a dynamic common to GNU ld: it merges with the
+                    // object's common without size or alignment warnings.
+                    dsos.iter().find_map(|dso| dso.definition(global.name()).map(|selected| (dso, selected))).and_then(
+                        |(dso, selected)| {
+                            let dynamic_common = selected.size > 0
+                                && dso.enlarges_common(selected)
+                                && !dso.displaces_common(selected);
+                            (!dynamic_common)
+                                .then(|| (selected.size, dso.copy_alignment(selected), dso.name.as_str()))
+                        },
+                    )
                 };
                 if let Some((size, alignment, owner)) = definition {
                     let common_alignment = symbol.st_value;
@@ -117,5 +125,12 @@ pub fn warn_common(
     messages.dedup();
     for message in messages {
         diagnostics.warn(format_args!("{message}"));
+        // GNU ld 2.44 follows each size or alignment warning with a note.
+        let kind = ["alignment", "size"].into_iter().find(|kind| {
+            message.starts_with(kind) && (message.contains("is smaller than") || message.contains("changed from"))
+        });
+        if let Some(kind) = kind {
+            diagnostics.warn(format_args!("NOTE: {kind} discrepancies can cause real problems.  Investigation is advised."));
+        }
     }
 }

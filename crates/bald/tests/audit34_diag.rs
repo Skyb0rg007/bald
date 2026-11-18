@@ -169,6 +169,26 @@ fn gnu_warns_when_a_definition_changes_the_size_of_a_common() {
     assert_fails(&dir, "ld", &["s.o", "c2.o", "d8.o", "--fatal-warnings", "-o", "out"]);
 }
 
+/// A sized, strong `.bss` definition in a shared object is a dynamic
+/// common to GNU ld 2.44 (`newdyncommon` in `_bfd_elf_merge_symbol`): it
+/// merges with an object's common with no size or alignment warning, while
+/// a real definition still warns and adds 2.44's note.
+#[test]
+fn gnu_dynamic_common_in_a_shared_object_does_not_warn() {
+    let dir = scratch("dyn-common");
+    assemble(&dir, "s", START_STACK);
+    assemble(&dir, "c", ".comm ccom,16,16\n");
+    assemble(&dir, "lib", ".globl ccom\n.bss\n.p2align 2\nccom: .zero 4\n.size ccom,4\n.type ccom,@object\n");
+    assert!(link(&dir, "ld", &["lib.o", "-shared", "-o", "lib.so"]).status.success());
+    assert_links(&dir, "ld", &["s.o", "c.o", "lib.so", "--fatal-warnings", "-o", "out"]);
+    assemble(&dir, "c2", ".comm x,16,8\n");
+    assemble(&dir, "d8", ".globl x\n.data\n.p2align 3\nx: .quad 1\n.size x,8\n.type x,@object\n");
+    let stderr = String::from_utf8(link(&dir, "ld", &["s.o", "c2.o", "d8.o", "-o", "out2"]).stderr).unwrap();
+    let size = stderr.find("size of symbol `x' changed").expect(&stderr);
+    let note = stderr.find("NOTE: size discrepancies can cause real problems.").expect(&stderr);
+    assert!(size < note, "{stderr}");
+}
+
 /// GNU2.44 applies its final fatal-warning policy to ignored -z options.
 /// Other parse-time diagnostics keep their own positional behavior.
 #[test]
