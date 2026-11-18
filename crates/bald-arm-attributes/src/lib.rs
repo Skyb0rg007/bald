@@ -171,6 +171,7 @@ fn merge_for(
         input.to_mut().insert(TAG_MPEXTENSION_USE, legacy);
     }
     let first = out.is_empty();
+    let had_name = out.contains_key(&TAG_CPU_NAME);
     let declared_arch = |attrs: &BTreeMap<u64, Value>| {
         let arch = int(attrs, TAG_CPU_ARCH);
         match attrs.get(&TAG_ALSO_COMPATIBLE_WITH) {
@@ -297,7 +298,7 @@ fn merge_for(
     for (&tag, value) in input.as_ref() {
         match (tag, value.clone()) {
             (TAG_NODEFAULTS, _) => {}
-            (TAG_CPU_NAME | TAG_CPU_RAW_NAME, value) => {
+            (TAG_CPU_NAME | TAG_CPU_RAW_NAME | TAG_CONFORMANCE, value) => {
                 if first {
                     out.insert(tag, value);
                 }
@@ -351,6 +352,21 @@ fn merge_for(
             (_, value) => {
                 out.entry(tag).or_insert(value);
             }
+        }
+    }
+    if !first {
+        // GNU keeps Tag_conformance only while every input claims the same
+        // version: no attribute means no claim to conform.
+        if input.get(&TAG_CONFORMANCE).is_none() || out.get(&TAG_CONFORMANCE) != input.get(&TAG_CONFORMANCE) {
+            out.remove(&TAG_CONFORMANCE);
+        }
+        // With no CPU name left, GNU makes one up from the architecture,
+        // and writes it once some input has named a CPU.
+        if !out.contains_key(&TAG_CPU_NAME)
+            && (had_name || input.contains_key(&TAG_CPU_NAME))
+            && let Some(name) = ARCH_NAMES.split(',').nth(arch as usize).filter(|_| arch != 23)
+        {
+            out.insert(TAG_CPU_NAME, Value::Str(name.as_bytes().to_vec()));
         }
     }
     if arch == 23 {
