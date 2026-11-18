@@ -74,6 +74,11 @@ fn run(
         }
         Err(error) => return Err(error.into()),
     };
+    // --verbose names each file the link opens, in the order it opens them,
+    // as GNU ld does; parallel input loading would interleave the lines.
+    if parsed.elf.linking.verbose {
+        parsed.common.threads = Some(1);
+    }
     parsed.common.threads = pool::effective_request(parsed.common.threads);
     if (parsed.macho.ld64_syntax
         || parsed.elf.linking.ld_lld
