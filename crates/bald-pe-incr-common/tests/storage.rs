@@ -9,6 +9,7 @@ fn output() -> OutputState {
         rva: 4096,
         file_off: 512,
         size: 8192,
+        raw: 8192,
         reserve: (0, 8192),
         cursor: 8192,
     }

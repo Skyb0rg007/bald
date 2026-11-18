@@ -18,7 +18,7 @@ fn retiring_a_permission_variant_changes_same_named_output_routing() {
 }
 
 fn output(name: &[u8], chars: u32, rva: u64) -> OutputState {
-    OutputState { name: name.to_vec(), chars, rva, file_off: 0, size: 4, reserve: (4, 64), cursor: 4 }
+    OutputState { name: name.to_vec(), chars, rva, file_off: 0, size: 4, raw: 4, reserve: (4, 64), cursor: 4 }
 }
 
 #[test]

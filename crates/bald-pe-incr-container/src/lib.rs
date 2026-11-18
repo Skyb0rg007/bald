@@ -2,10 +2,10 @@
 //! Fixed prefix capacities let ordinary patches keep the immutable name table
 //! and update counts without moving it. Oversized counts spill to side files.
 /// Raw state version shared by the encoder and its optional PE32 container.
-pub const STATE_MAGIC: &[u8; 8] = b"BPEINC17";
-pub const PSEUDO_STATE_MAGIC: &[u8; 8] = b"BPEINC18";
-pub const ORDERED_STATE_MAGIC: &[u8; 8] = b"BPEINC19";
-pub const ORDERED_PSEUDO_STATE_MAGIC: &[u8; 8] = b"BPEINC20";
+pub const STATE_MAGIC: &[u8; 8] = b"BPEINC21";
+pub const PSEUDO_STATE_MAGIC: &[u8; 8] = b"BPEINC22";
+pub const ORDERED_STATE_MAGIC: &[u8; 8] = b"BPEINC23";
+pub const ORDERED_PSEUDO_STATE_MAGIC: &[u8; 8] = b"BPEINC24";
 pub fn has_order(bytes: &[u8]) -> bool {
     matches!(bytes.get(..8), Some(magic) if magic == ORDERED_STATE_MAGIC || magic == ORDERED_PSEUDO_STATE_MAGIC)
 }

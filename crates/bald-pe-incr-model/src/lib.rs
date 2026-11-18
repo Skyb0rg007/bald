@@ -25,6 +25,9 @@ pub struct OutputState {
     pub rva: u64,
     pub file_off: u64,
     pub size: u64,
+    /// The bytes the file holds; the rest of `size` is zero-filled by the
+    /// loader, so no initialized contribution may lie past it.
+    pub raw: u64,
     /// The tail reserve, as offsets in the section: [start, end).
     pub reserve: (u64, u64),
     /// The next free offset in the reserve.

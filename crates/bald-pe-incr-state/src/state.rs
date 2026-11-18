@@ -496,7 +496,7 @@ impl<'proof> State<'proof> {
         put(out, self.outputs.len());
         for o in &self.outputs {
             blob(out, &o.name);
-            for n in [o.chars as u64, o.rva, o.file_off, o.size, o.reserve.0, o.reserve.1, o.cursor] {
+            for n in [o.chars as u64, o.rva, o.file_off, o.size, o.raw, o.reserve.0, o.reserve.1, o.cursor] {
                 put(out, n as usize);
             }
         }
@@ -678,7 +678,7 @@ impl<'proof> State<'proof> {
         let mut outputs = Vec::with_capacity(count);
         for _ in 0..count {
             let name = c.blob()?.to_vec();
-            let mut v = [0u64; 7];
+            let mut v = [0u64; 8];
             for slot in &mut v {
                 *slot = num(&mut c)?;
             }
@@ -688,8 +688,9 @@ impl<'proof> State<'proof> {
                 rva: v[1],
                 file_off: v[2],
                 size: v[3],
-                reserve: (v[4], v[5]),
-                cursor: v[6],
+                raw: v[4],
+                reserve: (v[5], v[6]),
+                cursor: v[7],
             });
         }
         let guard = bald_pe_incr_synthetic::Guard::decode_option(&mut c, guard_seed)?;

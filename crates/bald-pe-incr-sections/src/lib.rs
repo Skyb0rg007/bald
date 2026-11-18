@@ -108,6 +108,7 @@ fn reserve_reloc(state: &mut State, image: &mut Image<'_>, headers: &mut Headers
     section.raw_size = raw;
     if let Some(out) = state.outputs.iter_mut().find(|o| o.name == b".reloc" && o.rva == u64::from(section.rva)) {
         out.size = u64::from(size);
+        out.raw = u64::from(raw);
     }
     Ok(())
 }
@@ -191,6 +192,7 @@ fn create(
         rva: u64::from(rva),
         file_off: u64::from(raw_offset),
         size: u64::from(size),
+        raw: if bss { 0 } else { u64::from(raw_size) },
         reserve: (0, u64::from(size)),
         cursor: 0,
     };

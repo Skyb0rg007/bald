@@ -8,6 +8,7 @@ fn output(cursor: u64) -> OutputState {
         rva: 0x3000,
         file_off: 0x400,
         size: 0x200,
+        raw: 0x200,
         reserve: (0x40, 0x200),
         cursor,
     }

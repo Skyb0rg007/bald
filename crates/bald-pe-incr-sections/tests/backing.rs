@@ -15,6 +15,7 @@ fn initialized_growth_does_not_materialize_a_two_gigabyte_virtual_tail() {
         rva: 4096,
         file_off: 512,
         size: 0x80000000,
+        raw: 0x80000000,
         reserve: (0, 1024),
         cursor: 512,
     };

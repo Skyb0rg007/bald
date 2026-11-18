@@ -477,6 +477,21 @@ pub fn place(
                 (at, capacity)
             }
         };
+        // The loader zero-fills a section past its file bytes: initialized
+        // contents there, such as a `.bss` slot whose input gained an
+        // initializer, would read as zero.
+        if !bss && size != 0 && off + size > state.outputs[out as usize].raw {
+            return Err(bald_relink_reason::Decline::new(
+                bald_relink_reason::Kind::Capacity,
+                format!(
+                    "{}'s initialized {} would lie in the zero-filled tail of {}",
+                    object.name,
+                    String::from_utf8_lossy(name),
+                    String::from_utf8_lossy(&state.outputs[out as usize].name)
+                ),
+            )
+            .into());
+        }
         sections.push(SectionState { key: keys[si].clone(), out, off, len, capacity });
         placed.push(Placed { section: si, out, off, capacity, code: header.characteristics & IMAGE_SCN_CNT_CODE != 0 });
     }

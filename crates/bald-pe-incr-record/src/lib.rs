@@ -43,6 +43,7 @@ fn record_inner(inputs: &Inputs<'_, '_>) -> State<'static> {
                 rva: if hidden { 0 } else { o.rva },
                 file_off: if hidden { 0 } else { o.file_off },
                 size: if o.rva == 0 || hidden { 0 } else { o.size },
+                raw: if o.rva == 0 || hidden { 0 } else { o.raw_size() },
                 reserve,
                 cursor: reserve.0,
             }
