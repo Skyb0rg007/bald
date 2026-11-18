@@ -46,7 +46,7 @@ fn gnu_non_pie_symtab_lists_imported_undefined_weak() {
         .filter_map(|line| line.split_whitespace().nth(7))
         .collect();
     for name in ["wd", "wc", "f"] {
-        assert!(undefined.iter().any(|&symbol| symbol == name), "{name} missing: {undefined:?}");
+        assert!(undefined.contains(&name), "{name} missing: {undefined:?}");
     }
-    assert!(!undefined.iter().any(|&symbol| symbol == "w"), "{undefined:?}");
+    assert!(!undefined.contains(&"w"), "{undefined:?}");
 }

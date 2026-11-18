@@ -3,7 +3,7 @@
 //! ELF end-to-end tests: mold's process and tooling options (`--chroot`,
 //! `--repro`, `--perf`, `--quick-exit`, `--fork`, `--detach`).
 
-use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok};
 use bald_test_support_dynamic::driver::assert_success;
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
