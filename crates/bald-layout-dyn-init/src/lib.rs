@@ -92,8 +92,18 @@ pub fn configure_dynamic_flags(
     if symbolic {
         flags |= DF_SYMBOLIC;
     }
-    // GNU's AArch64 backend does not set DF_STATIC_TLS, even for IE slots.
-    if shared
+    // GNU's AArch64 backend does not set DF_STATIC_TLS, even for IE slots;
+    // its LoongArch and SH backends set it for any position-independent
+    // output (`bfd_link_pic`), a PIE included.
+    let gnu_pic = !lld
+        && matches!(
+            arch,
+            bald_elf_types::Arch::LoongArch64
+                | bald_elf_types::Arch::LoongArch32
+                | bald_elf_types::Arch::Sh4
+                | bald_elf_types::Arch::Sh4Be
+        );
+    if (shared || pie && gnu_pic)
         && (lld || !arch.is_aarch64())
         && !got.only_indexed_addresses()
         && got.entries.iter().any(|(entry, _)| matches!(entry, GotEntry::TpOff(_) | GotEntry::NegTpOff(_)))
