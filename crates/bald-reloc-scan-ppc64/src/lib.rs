@@ -697,15 +697,17 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                 }
             }
             R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA | R_PPC64_GOT16_DS
-            | R_PPC64_GOT16_LO_DS | R_PPC64_GOT_PCREL34
-                if !s.cx.common.lld && s.rela.r_addend != 0 =>
-            {
-                out.got.push(GotEntry::AddrAt(
-                    s.cx.file,
-                    bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index),
-                ));
-                if let Some(global) = s.interposable() {
-                    out.import(global, ImportKind::Got);
+            | R_PPC64_GOT16_LO_DS | R_PPC64_GOT_PCREL34 => {
+                if s.rela.r_addend == 0 {
+                    out.got_address(s);
+                } else {
+                    out.got.push(GotEntry::AddrAt(
+                        s.cx.file,
+                        bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index),
+                    ));
+                    if let Some(global) = s.interposable() {
+                        out.import(global, ImportKind::Got);
+                    }
                 }
             }
             _ if inline_plt(rtype) => {
@@ -721,13 +723,11 @@ impl<A: Abi> RelocScan for Ppc64<A> {
                     }
                 }
             }
-            R_PPC64_GOT16 | R_PPC64_GOT16_LO | R_PPC64_GOT16_HI | R_PPC64_GOT16_HA | R_PPC64_GOT16_DS
-            | R_PPC64_GOT16_LO_DS | R_PPC64_GOT_PCREL34 => out.got_address(s),
             R_PPC64_GOT_DTPREL16_DS
             | R_PPC64_GOT_DTPREL16_LO_DS
             | R_PPC64_GOT_DTPREL16_HI
             | R_PPC64_GOT_DTPREL16_HA => {
-                if !s.cx.common.lld && s.rela.r_addend != 0 {
+                if s.rela.r_addend != 0 {
                     out.got.push(GotEntry::DtpOffAt(
                         s.cx.file,
                         bald_input_types::SectionRelocationId::from_usize_unchecked(s.shndx, s.index),

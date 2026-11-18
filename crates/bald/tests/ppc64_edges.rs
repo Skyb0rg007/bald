@@ -109,6 +109,67 @@ fn tls_relaxation_preserves_the_argument_setup_register() {
     }
 }
 
+#[test]
+fn got_addends_apply_to_the_stored_address_and_dtp_offset() {
+    if !ready() {
+        return;
+    }
+    let t = TestDir::new();
+    for (target, qemu) in
+        [("powerpc64le-linux-gnu", "qemu-ppc64le-static"), ("powerpc64-linux-gnu", "qemu-ppc64-static")]
+    {
+        for tls in [false, true] {
+            for addend in [-8, 0, 8] {
+                let kind = if tls { "@dtprel" } else { "" };
+                let base = if tls { "add 3,3,13\naddi 3,3,0x1000\n" } else { "" };
+                let data = if tls {
+                    ".section .tdata,\"awT\",@progbits\n.balign 8\n.long 37,99\n\
+                     .type value,@tls_object\nvalue: .long 37,99,37,99\n\
+                     .data\n.balign 8\nstorage: .long 37,99,37,99,37,99\n"
+                } else {
+                    ".data\n.balign 8\nstorage: .long 37,99\nvalue: .long 37,99,37,99\n"
+                };
+                let object = clang_object(
+                    &t.path("got-addend.s"),
+                    &format!(
+                        ".abiversion 2\n.text\n.globl _start\n_start:\n\
+                         lis 13,storage@ha\naddi 13,13,storage@l\naddi 13,13,0x7000\n\
+                         lis 2,.TOC.@ha\naddi 2,2,.TOC.@l\n\
+                         addis 3,2,value@got{kind}@ha+({addend})\n\
+                         ld 3,value@got{kind}@l+({addend})(3)\n{base}\
+                         lwz 3,0(3)\nli 0,1\nsc\n{data}\
+                         .section .note.GNU-stack,\"\",@progbits\n"
+                    ),
+                    &["-target", target],
+                );
+                for lld in [false, true] {
+                    for partial in [false, true] {
+                        let combined = t.path("combined.o");
+                        let input = if partial {
+                            let program = if lld { "--personality=lld" } else { "--personality=gnu" };
+                            let output = Command::new(bald_executable())
+                                .env("BALD_CACHE", "off")
+                                .args([program, "-r", "-o"])
+                                .arg(&combined)
+                                .arg(&object)
+                                .output()
+                                .unwrap();
+                            assert!(output.status.success(), "{output:?}");
+                            &combined
+                        } else {
+                            &object
+                        };
+                        let image = success(link(&t, lld, &[input], &["-static", "--no-toc-optimize"]));
+                        if let Some(code) = run(qemu, &[], &image) {
+                            assert_eq!(code, 37, "{target} tls={tls} A={addend} lld={lld} partial={partial}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// `pld rt, sym@got@pcrel+4` asks for the word at `sym+4`, which no GOT slot
 /// holds: like GNU ld and lld, the load becomes `paddi rt, sym+4@pcrel`
 /// rather than a load from four bytes past the symbol's slot.

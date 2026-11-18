@@ -197,8 +197,8 @@ impl Section<'_, '_> {
         self.slot(sym, GotEntry::Addr)
     }
     fn address_slot(&self, sym: usize, addend: i64) -> Result<i64> {
-        if self.layout.lld || addend == 0 {
-            return Ok(self.slot(sym, GotEntry::Addr)?.wrapping_add(addend));
+        if addend == 0 {
+            return self.slot(sym, GotEntry::Addr);
         }
         let target = got_target(
             self.obj,
@@ -220,8 +220,6 @@ impl Section<'_, '_> {
                 bald_got_types::tls::Addend::ThreadOffset
             };
             self.layout.got.tls_offset(target, GotEntry::TpOff, addend, policy)?
-        } else if self.layout.lld {
-            self.layout.got.offset_of(GotEntry::DtpOff(target))?.wrapping_add_signed(addend)
         } else {
             self.layout.got.dtpoff_offset(target, addend)?
         };

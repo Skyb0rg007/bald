@@ -3491,6 +3491,8 @@ object claiming ELFv1 is refused.
   multi-TOC bit (2), as GNU ld does. Imports get no canonical PLT entry;
   address references take symbolic `R_PPC64_ADDR64`. Data a non-PIC access
   names directly is copy-relocated.
+- GOT address and DTP-relative entries include the symbol addend in both
+  drivers, as ELFv2 specifies. The relocation addresses the entry itself.
 - **TLS**: variant 1 (TP = block + 0x7000, DTP = block + 0x8000). Shared
   libraries keep GD/LD (`DTPMOD64`/`DTPREL64`). Executables rewrite, keyed on
   `R_PPC64_TLSGD`/`TLSLD`/`TLS` markers: GD to IE (possibly external) or LE,
