@@ -572,8 +572,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
             if let Some(expression) = &output.align {
                 declared_align = output_alignment(self.eval(expression, self.dot)?, inputs.lld)?;
             }
-            let header =
-                if !inputs.lld && output.subalign.is_some() && output.align.is_none() { 1 } else { declared_align };
+            let header = if !inputs.lld && output.subalign.is_some() { 1 } else { declared_align };
             align = align.max(header);
             self.outsecs[section].align = self.outsecs[section].align.max(header);
         }
