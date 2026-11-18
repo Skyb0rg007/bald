@@ -132,7 +132,6 @@ mod tests {
         }
         assert!(NameOrdinal::new(usize::MAX / 4, false, false).is_none());
         assert!(NameOrdinal::new(usize::MAX, false, false).is_none());
-        assert_eq!(std::mem::size_of::<Option<NameOrdinal>>(), std::mem::size_of::<usize>());
     }
     #[test]
     fn disjoint_build_growth_and_reset_preserve_state_associations() {

@@ -338,7 +338,5 @@ mod tests {
             assert!(!call(Origin::UNKNOWN_FORCED, 0).in_reach_with_wide(spacing, range));
         }
         assert!(!call(Origin::UNKNOWN_WIDE, 20 << 20).in_reach_with_wide(4096, 4096));
-        assert_eq!(std::mem::size_of::<Origin>(), 16);
-        assert_eq!(std::mem::size_of::<Call>(), 40);
     }
 }

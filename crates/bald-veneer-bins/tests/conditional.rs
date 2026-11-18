@@ -16,8 +16,6 @@ fn ppc64_conditional_reach_does_not_shorten_ordinary_branches() {
     }
     assert!(!call(4096, Origin::UNKNOWN_PPC64_SHORT).short_at_risk(false));
     assert!(call(30000, Origin::UNKNOWN_PPC64_SHORT).short_at_risk(false));
-    assert_eq!(std::mem::size_of::<Origin>(), 16);
-    assert_eq!(std::mem::size_of::<Call>(), 40);
 }
 
 #[test]

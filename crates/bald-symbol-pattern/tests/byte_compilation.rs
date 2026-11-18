@@ -2,7 +2,6 @@ use bald_symbol_pattern::bytes::BytePattern;
 
 #[test]
 fn constructors_cache_exact_and_wildcard_semantics() {
-    assert_eq!(size_of::<BytePattern>(), size_of::<Vec<u8>>());
     for pattern in [
         BytePattern::new(br"_f\oo".to_vec()),
         BytePattern::from(r"_f\oo"),

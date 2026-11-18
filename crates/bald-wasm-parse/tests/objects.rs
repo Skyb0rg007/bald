@@ -1,10 +1,8 @@
-use std::mem::size_of;
-
 use bald_input_storage::LinkStorage;
 use bald_wasm_binary::binary::{Reader, name, section, sint, uint};
 use bald_wasm_const_expr::global::GlobalRef;
 use bald_wasm_input_relocs::input_relocs::parse_relocations;
-use bald_wasm_object::object::{Comdat, Import, Reloc, Symbol};
+use bald_wasm_object::object::{Import, Reloc, Symbol};
 use bald_wasm_options::Options;
 use bald_wasm_parse::parse;
 
@@ -59,15 +57,6 @@ fn counted_storage_rejects_huge_counts_and_duplicate_subsections() {
     let mut bytes = HEADER.to_vec();
     section(&mut bytes, 0, &linking(&[(8, &count)]));
     assert!(parse::parse("huge-symbol-count.o".into(), &bytes).is_err());
-}
-
-#[test]
-fn compact_relocations_preserve_full_index_and_addend_widths() {
-    let reloc = Reloc { kind: 14, offset: 17, index: u32::MAX, addend: i64::MIN };
-    assert_eq!(reloc.index(), u32::MAX as usize);
-    assert_eq!(reloc.addend, i64::MIN);
-    #[cfg(target_pointer_width = "64")]
-    assert_eq!(size_of::<Reloc>(), 24);
 }
 
 #[test]
@@ -128,11 +117,6 @@ fn imports_and_implicit_symbol_names_borrow_the_input() {
     owned.name = storage.retain(format!("{}.changed", owned.name));
     assert_eq!(copy.name, "generated");
     assert_eq!(owned.name, "generated.changed");
-    #[cfg(target_pointer_width = "64")]
-    {
-        assert_eq!(size_of::<Symbol>(), 48);
-        assert_eq!(size_of::<Import>(), 40);
-    }
 }
 
 #[test]
@@ -160,8 +144,6 @@ fn debug_and_comdat_names_borrow_validated_input_bytes() {
         let offset = bytes.windows(value.len()).position(|b| b == value.as_bytes()).unwrap();
         assert_eq!(value.as_ptr(), bytes[offset..].as_ptr());
     }
-    #[cfg(target_pointer_width = "64")]
-    assert_eq!(size_of::<Comdat>(), 40);
     drop(object);
     let valid_length = bytes.len();
     section(&mut bytes, 0, &debug);

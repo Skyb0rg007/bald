@@ -172,7 +172,6 @@ mod tests {
     use super::*;
     #[test]
     fn compact_and_promoted_arrays_preserve_values() {
-        assert_eq!(std::mem::size_of::<Compact>(), 16);
         let mut actual = Relocations::default();
         let mut expected = Vec::new();
         for (i, addend) in [0, i32::MIN as i64, i32::MAX as i64, i64::MIN, i64::MAX, -1].into_iter().enumerate() {

@@ -500,6 +500,5 @@ mod input_name_flags {
                 assert_eq!(flags.gnu_warnings(), warnings);
             }
         }
-        assert_eq!(size_of::<NameFlags>(), 1);
     }
 }

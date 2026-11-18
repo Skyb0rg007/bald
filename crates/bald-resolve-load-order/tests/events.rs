@@ -34,10 +34,8 @@ fn complete_order_rejects_duplicates_missing_dead_and_out_of_range_events() {
 
 #[test]
 fn option_roots_wait_for_the_archive_read_without_reading_later_regular_inputs() {
-    for _option in ["-u", "--require-defined"] {
-        let mut arrival = Arrival::new(vec![true, false, true]);
-        arrival.advance(1);
-        arrival.member(1);
-        assert_eq!(arrival.finish(), [0, 1, 2]);
-    }
+    let mut arrival = Arrival::new(vec![true, false, true]);
+    arrival.advance(1);
+    arrival.member(1);
+    assert_eq!(arrival.finish(), [0, 1, 2]);
 }

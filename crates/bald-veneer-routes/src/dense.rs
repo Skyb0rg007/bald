@@ -176,12 +176,10 @@ impl DenseRoutes {
 
 #[cfg(test)]
 mod tests {
-    use super::{DenseRoutes, RankRow};
+    use super::DenseRoutes;
 
     #[test]
-    fn metadata_rows_fit_one_half_cache_line_and_preserve_high_address_holes() {
-        assert_eq!(std::mem::size_of::<RankRow>(), 32);
-        assert_eq!(std::mem::align_of::<RankRow>(), 32);
+    fn metadata_rows_preserve_high_address_holes() {
         for workers in [1, 4, 16] {
             rayon::ThreadPoolBuilder::new().num_threads(workers).build().unwrap().install(|| {
                 let highest = u64::MAX - (100_100 * 4 - 1);

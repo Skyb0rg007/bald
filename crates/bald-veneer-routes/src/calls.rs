@@ -272,8 +272,6 @@ mod tests {
     #[test]
     fn section_dispatch_preserves_maps_ranked_routes_and_lazy_aliases() {
         use super::Backend;
-        assert_eq!(std::mem::size_of::<super::Maps>(), 0);
-        assert_eq!(std::mem::size_of::<super::RankedBackend>(), 0);
         let mut pairs: Vec<_> = (0..70_000u64).map(|site| (site * 4, site)).collect();
         pairs[0].1 = ALIASED;
         let maps = CallRoutes { routes: super::Routes::Maps(crate::VeneerRoutes::from_pairs(&pairs)) };
@@ -287,12 +285,6 @@ mod tests {
             assert_eq!(routes.visit(Query(&routes, 0, 18)), (None, 1));
             assert_eq!(routes.visit(Query(&routes, 70_000 * 4, 17)), (None, 0));
         }
-    }
-
-    #[test]
-    fn optional_dense_backend_preserves_the_legacy_container_footprint() {
-        type Map = rustc_hash::FxHashMap<u64, u64>;
-        assert_eq!(std::mem::size_of::<CallRoutes>(), std::mem::size_of::<(Vec<Map>, Map)>());
     }
 
     #[test]

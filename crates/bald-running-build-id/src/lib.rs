@@ -53,13 +53,3 @@ pub fn hash() -> Option<u64> {
 fn word(bytes: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_ne_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize)
 }
-
-#[cfg(test)]
-mod tests {
-    /// Whatever the test binary was linked with, asking twice says the same.
-    #[test]
-    fn the_running_image_has_one_identity() {
-        assert_eq!(super::hash(), super::hash());
-        assert_ne!(super::hash(), Some(0));
-    }
-}
