@@ -70,6 +70,42 @@ struct Entry {
     hash: u32,
 }
 
+/// Where the patch exports the names the image does, the entries whose
+/// definitions changed: each with what it is now. Most patches are of
+/// those, and what tells one is the changed objects' few names, each found
+/// by the table the loader finds a name by: reading the exports in turn to
+/// learn it took a patch of a library with 92,000 of them 16 ms of its 100.
+/// None where a name comes or goes, or the image has no such table.
+fn same_names(
+    image: &Image<'_>,
+    table: usize,
+    exports: &Exports<'_>,
+    defined: &FxHashMap<&[u8], Symbol>,
+) -> Option<Vec<(usize, Symbol)>> {
+    let hash = image.elf.find(NAMES[2]).and_then(|index| image.elf.bytes(index))?;
+    let (symbols, names) = (image.elf.bytes(table)?, image.elf.bytes(image.elf.sections[table].link as usize)?);
+    let at = |name: &[u8]| bald_elf_replace_elf::hashed(hash, symbols, names, name);
+    for (name, _) in exports.defined.iter().filter(|(name, _)| exports.added.is_some_and(|added| added.contains(name)))
+    {
+        at(name)??;
+    }
+    let mut resized = Vec::new();
+    for name in &exports.retired {
+        let Some(i) = at(name)? else { continue };
+        let had = Symbol::read(symbols, i * bald_elf_replace_elf::SYMBOL_SIZE)?;
+        match defined.get(name) {
+            Some(now) => {
+                let symbol = Symbol { name: had.name, other: had.other, ..*now };
+                resized.extend((symbol != had).then_some((i, symbol)));
+            }
+            None if exports.added.is_some() && exports.unused.contains(*name) => return None,
+            // An object the patch only adds sections to defines it still.
+            None => {}
+        }
+    }
+    Some(resized)
+}
+
 /// Rebuild the tables if the patch changes what the image exports, imports
 /// a name more (`imports`, numbered from [`imports::provisional`]) or stops
 /// importing one (`unimported`).
@@ -88,6 +124,14 @@ pub fn rewrite(
     let names_at = usize::try_from(section.link).map_err(|_| "bad .dynsym")?;
     let names = image.elf.bytes(names_at).ok_or("the image's .dynstr is malformed")?;
     let defined: FxHashMap<&[u8], Symbol> = exports.defined.iter().map(|(name, s)| (name.as_slice(), *s)).collect();
+    if let Some(resized) =
+        same_names(image, table, exports, &defined).filter(|_| imports.is_empty() && unimported.is_empty())
+    {
+        for (i, symbol) in resized {
+            writes.put(section.offset + (i * bald_elf_replace_elf::SYMBOL_SIZE) as u64, symbol.encode().to_vec());
+        }
+        return Ok(None);
+    }
     let mut entries: Vec<Entry> = Vec::new();
     let mut present: FxHashSet<&[u8]> = FxHashSet::default();
     let mut removed = Vec::new();

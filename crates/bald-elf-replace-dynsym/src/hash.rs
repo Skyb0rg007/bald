@@ -84,4 +84,36 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_name_is_found_by_the_table_or_told_absent() {
+        // Three entries the table does not hash, then the names in bucket order.
+        let tables = |names: &[String]| {
+            let (mut symbols, mut strings) = (vec![0; 3 * bald_elf_replace_elf::SYMBOL_SIZE], vec![0]);
+            for name in names {
+                let symbol = bald_elf_replace_elf::Symbol { name: strings.len() as u32, ..Default::default() };
+                symbols.extend(symbol.encode());
+                strings.extend(name.as_bytes().iter().chain(&[0]));
+            }
+            let shape = Shape { buckets: 7, first: 3, filter_words: 2, shift: 6 };
+            (shape.build(&names.iter().map(|name| of(name.as_bytes())).collect::<Vec<_>>()), symbols, strings)
+        };
+        let mut names: Vec<String> = (0..40).map(|i| format!("name{i}")).collect();
+        names.sort_by_key(|name| of(name.as_bytes()) % 7);
+        let (table, symbols, strings) = tables(&names);
+        let find =
+            |symbols: &[u8], name: &str| bald_elf_replace_elf::hashed(&table, symbols, &strings, name.as_bytes());
+        for (n, name) in names.iter().enumerate() {
+            assert_eq!(find(&symbols, name), Some(Some(3 + n)));
+        }
+        assert_eq!(find(&symbols, "name40"), Some(None));
+        assert_eq!(find(&symbols, ""), Some(None));
+        // One of a table that ends early is not told by it, nor is a name
+        // the table has twice.
+        assert_eq!(find(&symbols[..symbols.len() - 1], names.last().unwrap()), None);
+        names.insert(5, names[5].clone());
+        let (table, symbols, strings) = tables(&names);
+        assert_eq!(bald_elf_replace_elf::hashed(&table, &symbols, &strings, names[5].as_bytes()), None);
+        assert_eq!(bald_elf_replace_elf::hashed(&table, &symbols, &strings, names[4].as_bytes()), Some(Some(7)));
+    }
 }

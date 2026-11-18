@@ -214,19 +214,20 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     }
     /// [`Self::previously_named`] for any of `keys`: the objects' names gathered once.
     pub fn named_before<'k>(&'k self, keys: impl Iterator<Item = &'k str>) -> impl Fn(&[u8]) -> bool + 'k {
-        let (mut stated, mut cached) = (FxHashSet::default(), FxHashSet::default());
+        let (mut stated, mut cached) = (FxHashSet::default(), FxHashMap::<(u32, u64), Vec<u64>>::default());
         for key in keys {
             if let Some(record) = self.state.and_then(|s| s.objects.iter().find(|o| o.key == key)) {
                 stated.extend(record.undefined.iter().chain(record.names.iter().map(|n| &n.name)).map(Vec::as_slice));
             } else if let Some(entry) = self.loaded.index.get(key.as_bytes()) {
-                cached.extend(entry.meta.iter().map(|meta| (meta.len, meta.h, meta.c)));
+                entry.meta.iter().for_each(|meta| cached.entry((meta.len, meta.h)).or_default().push(meta.c));
             }
         }
         move |name: &[u8]| {
+            // (The second hash only of a name the first one finds.)
             let hashed = || {
-                let confirm = bald_input_name::name_confirm(self.keys, name);
-                u32::try_from(name.len())
-                    .is_ok_and(|len| cached.contains(&(len, bald_input_name::name_bytes_hash(name), confirm)))
+                let first = u32::try_from(name.len()).ok().map(|len| (len, bald_input_name::name_bytes_hash(name)));
+                let found = first.and_then(|first| cached.get(&first));
+                found.is_some_and(|confirms| confirms.contains(&bald_input_name::name_confirm(self.keys, name)))
             };
             stated.contains(name) || (!cached.is_empty() && hashed())
         }

@@ -82,6 +82,28 @@ pub struct Dyn {
     pub value: u64,
 }
 
+/// Where a symbol table (`symbols`, named in `names`) has the definition
+/// called `name`, by the table's `.gnu.hash` (`hash`): what the loader
+/// reads, and no pass over a shared library's hundred thousand exports.
+/// None for a table that does not read, or that has the name twice (as
+/// two versions of it): the caller reads the symbols in turn.
+pub fn hashed(hash: &[u8], symbols: &[u8], names: &[u8], name: &[u8]) -> Option<Option<usize>> {
+    let word = |at: usize| u32_at(hash, at);
+    let (buckets, first, filter) = (word(0)? as usize, word(4)? as usize, word(8)? as usize * 8);
+    let wanted = name.iter().fold(5381, |hash: u32, &byte| hash.wrapping_mul(33).wrapping_add(u32::from(byte)));
+    let mut at = word(16 + filter + (wanted as usize).checked_rem(buckets)? * 4)? as usize;
+    let mut found = None;
+    while at >= first && at != 0 {
+        let chain = word(16 + filter + buckets * 4 + (at - first) * 4)?;
+        let symbol = Symbol::read(symbols, at * SYMBOL_SIZE)?;
+        if chain | 1 == wanted | 1 && string(names, symbol.name) == Some(name) && found.replace(at).is_some() {
+            return None;
+        }
+        at = if chain & 1 == 0 { at + 1 } else { 0 };
+    }
+    Some(found)
+}
+
 /// Set for the patch of a shared library, whose x86-64 thread-local
 /// accesses keep their `__tls_get_addr` calls: an executable's become
 /// local-exec and call nothing, so a patch of one does not apply the

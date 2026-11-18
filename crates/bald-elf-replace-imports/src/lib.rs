@@ -144,6 +144,9 @@ pub fn prove<'s>(
         .import_names()
         .into_iter()
         .chain(bound)
+        // (What the objects named before is asked first: of a library's
+        // tens of thousands of bindings, few are any of theirs.)
+        .filter(|name| named(name))
         .filter(|name| {
             // An export the objects no longer define goes, bindings and all.
             let defines = |c: &Changed<'_>| {
@@ -152,7 +155,7 @@ pub fn prove<'s>(
                 c.object.symbols.iter().enumerate().any(defined)
             };
             let went = changed.iter().any(|c| c.old.globals.contains_key(*name)) && !changed.iter().any(defines);
-            !went && !referred.contains(*name) && !names(name) && named(name)
+            !went && !referred.contains(*name) && !names(name)
         })
         .map(<[u8]>::to_vec)
         .collect();

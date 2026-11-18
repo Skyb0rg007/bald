@@ -45,6 +45,8 @@ pub struct Image<'a> {
     named: OnceLock<Option<Named<'a>>>,
     relocations: OnceLock<Vec<Rela>>,
     indirect: OnceLock<Vec<u64>>,
+    /// Each procedure linkage entry, by the slot it jumps through.
+    entries: OnceLock<FxHashMap<u64, u64>>,
     copied: OnceLock<Result<Vec<copied::Definition<'a>>, String>>,
     /// Set for a link that writes global definitions as plain locals (a
     /// version script's, or hidden ones where the link exports
@@ -173,6 +175,7 @@ impl<'a> Image<'a> {
             named: OnceLock::new(),
             relocations: OnceLock::new(),
             indirect: OnceLock::new(),
+            entries: OnceLock::new(),
             copied: OnceLock::new(),
             localized: None,
             pinned: FxHashMap::default(),
@@ -389,14 +392,18 @@ impl<'a> Image<'a> {
     /// The names of the definitions `.dynsym` exports that a dynamic
     /// relocation binds: a shared library's own references to them. A
     /// relocation at an address `gone` takes does not count.
-    pub fn bound_exports(&self, gone: &dyn Fn(u64) -> bool) -> FxHashSet<&'a [u8]> {
+    pub fn bound_exports(&self, gone: &dyn Fn(u64) -> bool) -> Vec<&'a [u8]> {
         let Some(table) = self.dynsym else {
-            return FxHashSet::default();
+            return Vec::new();
         };
         let symbols = self.elf.symbols(table).unwrap_or_default();
+        // Each once, by its place in the table: the bindings are tens of
+        // thousands, and telling names apart by their bytes took 10 ms.
+        let mut seen = vec![false; symbols.len()];
+        let mut first = |sym: u32| seen.get_mut(sym as usize).is_some_and(|seen| !std::mem::replace(seen, true));
         let defined = |sym: u32| symbols.get(sym as usize).filter(|s| sym != 0 && s.shndx != u32::from(SHN_UNDEF));
         (self.dynamic_relocations().iter())
-            .filter(|rela| rela.sym != 0 && !gone(rela.offset))
+            .filter(|rela| rela.sym != 0 && !gone(rela.offset) && first(rela.sym))
             .filter_map(|rela| self.elf.symbol_name(table, *defined(rela.sym)?))
             .collect()
     }
@@ -422,18 +429,34 @@ impl<'a> Image<'a> {
         let Some(table) = self.dynsym else {
             return found;
         };
-        let Some(symbols) = self.elf.symbols(table) else {
+        let strings = self.elf.sections[table].link as usize;
+        let (Some(symbols), Some(strings)) = (self.elf.bytes(table), self.elf.bytes(strings)) else {
             return found;
         };
+        let count = symbols.len() / bald_elf_replace_elf::SYMBOL_SIZE;
+        // By the table the loader reads, where the image has one: each
+        // definition by its name, and the imports among the entries before
+        // the first that table hashes. A shared library's exports are a
+        // hundred thousand, and a patch asks this half a dozen times.
+        let hash = self.elf.find(b".gnu.hash").and_then(|index| self.elf.bytes(index));
+        let quick: Option<Vec<usize>> = hash.and_then(|hash| match defined {
+            true => (names.iter().map(|name| bald_elf_replace_elf::hashed(hash, symbols, strings, name)))
+                .collect::<Option<Vec<_>>>()
+                .map(|found| found.into_iter().flatten().collect()),
+            false => bald_elf_replace_elf::u32_at(hash, 4).map(|first| (1..count.min(first as usize)).collect()),
+        });
         let mut by_index = FxHashMap::default();
-        for (index, symbol) in symbols.iter().enumerate().skip(1) {
+        for index in quick.unwrap_or_else(|| (1..count).collect()) {
+            let Some(symbol) = Symbol::read(symbols, index * bald_elf_replace_elf::SYMBOL_SIZE) else {
+                continue;
+            };
             let exported = symbol.visibility() == STV_DEFAULT
                 && symbol.binding() != STB_LOCAL
                 && !matches!(symbol.kind(), bald_elf_types::STT_TLS | bald_elf_types::STT_SECTION);
             if (symbol.shndx != u32::from(SHN_UNDEF)) != defined || defined && !exported {
                 continue;
             }
-            let Some(name) = self.elf.symbol_name(table, *symbol) else {
+            let Some(name) = bald_elf_replace_elf::string(strings, symbol.name) else {
                 continue;
             };
             if names.contains(name) {
@@ -478,23 +501,27 @@ impl<'a> Image<'a> {
                 import.plt_got = Some(rela.offset);
             }
         }
-        // Match the image's self-contained PLT entries to their slots.
-        let mut plt_slots = FxHashMap::default();
-        for name in [b".plt".as_slice(), b".plt.sec", b".plt.got"] {
-            let Some(index) = self.elf.find(name) else {
-                continue;
-            };
-            let section = self.elf.sections[index];
-            let Some(bytes) = self.elf.bytes(index) else {
-                continue;
-            };
-            for (i, entry) in bytes.as_chunks::<16>().0.iter().enumerate() {
-                let at = section.addr + i as u64 * 16;
-                if let Some(slot) = machine.entry_slot(entry, at) {
-                    plt_slots.insert(slot, at);
+        // Match the image's self-contained PLT entries to their slots:
+        // once, for a shared library has tens of thousands.
+        let plt_slots = made(&self.entries, || {
+            let mut plt_slots = FxHashMap::default();
+            for name in [b".plt".as_slice(), b".plt.sec", b".plt.got"] {
+                let Some(index) = self.elf.find(name) else {
+                    continue;
+                };
+                let section = self.elf.sections[index];
+                let Some(bytes) = self.elf.bytes(index) else {
+                    continue;
+                };
+                for (i, entry) in bytes.as_chunks::<16>().0.iter().enumerate() {
+                    let at = section.addr + i as u64 * 16;
+                    if let Some(slot) = machine.entry_slot(entry, at) {
+                        plt_slots.insert(slot, at);
+                    }
                 }
             }
-        }
+            plt_slots
+        });
         for import in found.values_mut() {
             import.plt = import.plt_got.or(import.got).and_then(|slot| plt_slots.get(&slot).copied());
             // A slot bound on the first call is its own entry's alone.
