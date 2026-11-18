@@ -475,7 +475,10 @@ pub fn prepare_globals(request: GlobalPrepRequest<'_, '_>) -> GlobalPrep {
         let data = by_name.get(b".data".as_slice()).map(|id| &outsecs[*id]);
         let data_begin = data.map_or(bss_start, |section| section.addr);
         let sdata_begin = sdata.map_or(file_backed_end, |section| section.addr);
-        sdata_begin.wrapping_add(0x800).min(data_begin.wrapping_add(0x800).max(image_end.saturating_sub(0x800)))
+        // GNU's script measures from `__BSS_END__`, the word-aligned end.
+        let gnu_end = !lld && script.is_none_or(|script| script.default_precedes || script.insert().is_some());
+        let bss_end = bald_layout_symbol_range::end_value(image_end, arch.word_size(), gnu_end);
+        sdata_begin.wrapping_add(0x800).min(data_begin.wrapping_add(0x800).max(bss_end.saturating_sub(0x800)))
     });
     let gp_addr = (arch.is_riscv()
         && relax_gp
