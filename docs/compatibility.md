@@ -1812,6 +1812,8 @@ its address.
   Absolute exports and their aliases carry the raw `N_ABS` value in dyld's
   export trie, independent of the image base, as Apple's ld does. Bald
   omits LLD's base subtraction, which changes the value dyld resolves.
+  ARM64 four-byte absolute fields accept unsigned values through `0xffffffff`
+  and signed 32-bit constants, preserving their in-place signed addends.
 - `-r` objects follow ld64 -r: an `LC_DYSYMTAB` (locals, then defined and
   undefined externals, each sorted by name); a weak definition stays
   weak_def_can_be_hidden when every copy was, so final images keep it

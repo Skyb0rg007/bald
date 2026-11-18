@@ -387,11 +387,11 @@ pub fn apply_relocs_arm64(
                 {
                     v = a;
                 }
-                // A 4-byte field takes a signed 32-bit value, as lld checks.
-                if r.field_width() == 4 && i32::try_from(v as i64).is_err() {
+                // The store accepts unsigned addresses and signed 32-bit constants.
+                if r.field_width() == 4 && v > u64::from(u32::MAX) && i32::try_from(v as i64).is_err() {
                     bail!(
                         "{}: relocation UNSIGNED at {p:#x} is out of range: {v:#x} does not \
-                         fit a signed 32-bit field",
+                         fit a 32-bit field",
                         obj.name
                     );
                 }

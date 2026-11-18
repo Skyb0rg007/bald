@@ -580,9 +580,8 @@ fn subtractor_pair_literal_target_outside_the_section_is_an_error() {
     }
 }
 
-/// A 4-byte absolute field takes what fits 32 bits, signed on arm64 and
-/// unsigned on x86-64, as lld checks; anything else was truncated. Its
-/// addend is signed, so a small negative one still fits.
+/// A 4-byte absolute field holds unsigned addresses through 4 GiB minus 1.
+/// On arm64 it can also hold signed constants produced by a negative addend.
 #[test]
 fn absolute_32_bit_field_out_of_range_is_an_error() {
     if !have_arm64_clang() {
@@ -592,7 +591,11 @@ fn absolute_32_bit_field_out_of_range_is_an_error() {
     let t = Md::new();
     // The absolute symbols are defined apart, or the assembler folds them.
     let far = |arch: &str, target: &str| {
-        t.cc_for(target, &format!("far-{arch}.s"), ".globl _abs\n_abs = 0x1234\n.globl _far\n_far = 0x100000040\n")
+        t.cc_for(
+            target,
+            &format!("far-{arch}.s"),
+            ".globl _abs, _max, _far\n_abs = 0x1234\n_max = 0xffffffff\n_far = 0x100000040\n",
+        )
     };
     let source = |main: &str, field: &str| {
         format!(
@@ -602,17 +605,17 @@ fn absolute_32_bit_field_out_of_range_is_an_error() {
              .subsections_via_symbols\n"
         )
     };
-    let fits = t.cc("fits.s", &source("ret", "_abs - 0x2000"));
+    let fits = t.cc("fits.s", &source("ret", "_abs - 0x2000, _max - 0x7fffffff, _max"));
     let out = t.link_to_ok("fits.out", &[&fits, &far("arm64", ARM64)], &["-static", "-e", "_main"]);
     let image = std::fs::read(&out).unwrap();
     let q = bald_test_support_macho::image::section(&image, "__data").expect("no __data");
     assert_eq!(
-        &image[q.file_offset as usize..][..4],
-        &(0x1234i32 - 0x2000).to_le_bytes(),
-        "_abs - 0x2000 is not stored in place"
+        &image[q.file_offset as usize..][..12],
+        [((0x1234i32 - 0x2000) as u32), 0x80000000, 0xffffffff].map(u32::to_le_bytes).concat(),
     );
     for (index, (arch, target, main, field)) in [
         ("arm64", ARM64, "ret", "_far"),
+        ("arm64", ARM64, "ret", "_max + 1"),
         ("arm64", ARM64, "ret", "_main"),
         ("x86_64", "x86_64-apple-macos11", "retq", "_main"),
         ("x86_64", "x86_64-apple-macos11", "retq", "_far"),
