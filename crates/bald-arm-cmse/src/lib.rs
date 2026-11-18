@@ -110,11 +110,14 @@ fn scan<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<Entry<'link>>> {
                 errors.push(format!("{}: `{entry_shown}' and its special symbol are in different sections", obj.name));
                 continue;
             }
-            if standard.st_size == 0 {
+            let veneer = standard.st_value == sym.st_value;
+            if veneer && standard.st_size == 0 {
                 errors.push(format!("{}: entry function `{entry_shown}' is empty", obj.name));
                 continue;
             }
-            let veneer = standard.st_value == sym.st_value;
+            // GNU ld (`cmse_scan`) skips a pair at different addresses: no
+            // veneer. One starting with its own SG is still an entry point
+            // (`cmse_entry_fct_p`, for the import library); others are not.
             if !veneer {
                 let section = obj
                     .sym_real_section(standard_index)
@@ -122,7 +125,6 @@ fn scan<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<Entry<'link>>> {
                 let bytes = obj.section_bytes(section.index())?;
                 let at = usize::try_from(standard.st_value & !1).unwrap_or(usize::MAX);
                 if !bytes.get(at..).is_some_and(|bytes| bytes.starts_with(&[0x7f, 0xe9, 0x7f, 0xe9])) {
-                    errors.push(format!("{}: `{entry_shown}' refers to a non entry function", obj.name));
                     continue;
                 }
             }
