@@ -2684,6 +2684,7 @@ name = "bald-elf-prepare"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-args-common",
  "bald-args-diagnostics",
  "bald-args-elf",
  "bald-arm-cmse",

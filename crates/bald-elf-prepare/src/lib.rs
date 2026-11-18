@@ -398,7 +398,10 @@ pub fn prepare_link_expanded<'link>(
         trace_symbols: &args.elf.diagnostics.trace_symbols,
         trace_inputs: lto.as_ref().map(|_| (lto_objects.start, lto_objects.count)),
         pipelines: bald_elf_archive_prepare::PipelineOptions {
-            merge: !args.elf.output_kind.is_relocatable(),
+            // Only the ICF prescan or a GC-free binning reads these scans; a
+            // GC link without ICF scans its surviving merge inputs later.
+            merge: !args.elf.output_kind.is_relocatable()
+                && (args.common.icf != bald_args_common::IcfArg::None || !args.elf.layout.gc_sections),
             debug: bald_layout_bin_names::DebugOutput::new(
                 args.common.strip_debug || args.common.strip_all,
                 false,
