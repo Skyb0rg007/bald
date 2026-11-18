@@ -387,6 +387,9 @@ fn finalize_state(diagnostics: &Diagnostics, state: &mut ParseState<'_>) -> Resu
     if state.macho.ld64_syntax && state.macho.arch.is_none() {
         bail!("must specify -arch");
     }
+    if state.macho.icf_safe_thunks && state.macho.arch.as_deref().is_some_and(|arch| !arch.starts_with("arm64")) {
+        bail!("--icf=safe_thunks is only supported on arm64 targets");
+    }
     if state.macho.platform_variant.is_some() && !state.common.shared && !state.macho.bundle {
         bail!("zippered output requires -dylib or -bundle");
     }

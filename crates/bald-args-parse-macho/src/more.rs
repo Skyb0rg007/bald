@@ -64,6 +64,7 @@ pub(crate) fn handle<'arg, I: Iterator<Item = &'arg str>>(
         }
         "--icf" if joined == Some("safe_thunks") => {
             state.common.icf = bald_args_common::IcfArg::Safe;
+            macho.icf_safe_thunks = true;
             macho.warnings.push("--icf=safe_thunks uses safe ICF without address-taken thunks".into());
         }
         "--separate-cstring-literal-sections" => macho.separate_cstring_literals = true,
