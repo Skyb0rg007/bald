@@ -1,4 +1,5 @@
 mod copy;
+mod gate;
 use anyhow::Result;
 use bald_input_types::{FileRef, InputSectionId};
 use bald_layout_merge_types::{MergeWritePlan, OutputSectionId};
@@ -228,23 +229,38 @@ pub fn write_content(request: ContentRequest<'_, '_>, output: &mut [u8]) -> Resu
         && fill.lld
         && matches!(fill.arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64)
         && !fill.deletions.is_empty();
+    let chunks = if defer_fill { None } else { early_chunks(&copy) };
+    let gate = copy.early_digest.zip(chunks.as_ref()).filter(|_| copy.plan.ordered_chunk_bytes.is_some()).map(
+        |(digest, chunks)| {
+            let outsecs = copy.inputs.layout.relocation.outsecs;
+            gate::ChunkGate::new(chunks, digest, outsecs, output_view.as_mut_ptr() as usize)
+        },
+    );
+    let fill_code = || {
+        // SAFETY: code-fill and filler ranges contain no copied input
+        // content and are disjoint from the copy arm's writes.
+        let output = unsafe { output_view.as_mut_slice() };
+        if !defer_fill {
+            bald_output_code_fill::write_code_fill(output, copy.inputs.files, fill, copy.mode.reused);
+        }
+        if let Some(gate) = &gate {
+            gate.fill_done();
+        }
+    };
+    // A gated executable chunk waits for code fill. Joined beside the copy,
+    // fill's split work runs only once workers run out of copy pieces, which
+    // would leave all of .text for the digest after the copy: fill first.
+    if gate.is_some() {
+        fill_code();
+    }
     let (_, result) = rayon::join(
         || {
-            // SAFETY: code-fill and filler ranges contain no copied input
-            // content and are disjoint from the other arm's writes.
-            let output = unsafe { output_view.as_mut_slice() };
-            if !defer_fill {
-                bald_output_code_fill::write_code_fill(
-                    output,
-                    copy.inputs.files,
-                    copy.inputs.layout.code_fill(),
-                    copy.mode.reused,
-                );
+            if gate.is_none() {
+                fill_code();
             }
         },
         || -> Result<()> {
-            let chunks = if defer_fill { None } else { early_chunks(&copy) };
-            let copy_run = copy::run(&copy, chunks.as_ref(), &copy_error, output_view)?;
+            let copy_run = copy::run(&copy, chunks.as_ref(), gate.as_ref(), &copy_error, output_view)?;
             got::write(output, copy.inputs.resolution, copy.inputs.layout.got())?;
             if copy.inputs.layout.merge_writes.is_empty() {
                 merge::write_discovered(

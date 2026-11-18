@@ -1,4 +1,5 @@
 use crate::digest::{EarlyChunks, hash_and_discard_chunks, hash_missing_chunks};
+use crate::gate::ChunkGate;
 use crate::validate::{ValidatedOutput, validate_jobs, validate_reused_gaps, validate_spans};
 use crate::{CopyRequest, EarlyDigest};
 use anyhow::Result;
@@ -164,6 +165,7 @@ struct OrderedCopy<'a, 'writer, 'link> {
     spans: &'a [JobSpan],
     writer: &'writer JobWriter<'a, 'link>,
     merge: MergeWriter<'a>,
+    gate: Option<&'a ChunkGate<'a>>,
 }
 impl OrderedCopy<'_, '_, '_> {
     fn run(self, chunk_bytes: usize, overlap_merge: bool) {
@@ -191,6 +193,9 @@ impl OrderedCopy<'_, '_, '_> {
             }
             span_piece_counts.push(count);
         }
+        if let Some(gate) = self.gate {
+            gate.register(pieces.iter().map(|&(_, start, end)| self.piece_bytes(start, end)));
+        }
         let pieces_left: Vec<std::sync::atomic::AtomicUsize> =
             span_piece_counts.into_iter().map(std::sync::atomic::AtomicUsize::new).collect();
         let run = || {
@@ -212,6 +217,9 @@ impl OrderedCopy<'_, '_, '_> {
             run();
         }
     }
+    fn piece_bytes(&self, start: usize, end: usize) -> (usize, usize) {
+        (self.jobs[start].output.start(), self.jobs[end - 1].output.end())
+    }
     fn digest_piece(
         &self,
         (digest, chunks): (EarlyDigest<'_>, &EarlyChunks),
@@ -220,21 +228,11 @@ impl OrderedCopy<'_, '_, '_> {
         pieces_left: &[std::sync::atomic::AtomicUsize],
     ) {
         let output_section = &self.merge.outsecs[self.spans[span_index].output_section.index()];
-        // Executable padding is filled concurrently with these copy jobs.
-        // Hash executable chunks only after both writers have completed.
-        if output_section.flags & SHF_EXECINSTR != 0 {
-            return;
+        // The gate exists with the early digest; it hashes each chunk once
+        // the chunk's last writer is done.
+        if let Some(gate) = self.gate {
+            gate.piece_done(self.piece_bytes(start, end));
         }
-        let first_byte = self.jobs[start].output.start();
-        let end_byte = self.jobs[end - 1].output.end();
-        let first_chunk = first_byte.div_ceil(DIGEST_CHUNK).max(1);
-        let end_chunk = (end_byte / DIGEST_CHUNK).min(digest.boundary_chunk);
-        hash_and_discard_chunks(
-            self.merge.output.as_mut_ptr() as usize,
-            (first_chunk, end_chunk),
-            (chunks, false),
-            digest.early_partials,
-        );
         if output_section.flags & SHF_ALLOC != 0
             || pieces_left[span_index].fetch_sub(1, std::sync::atomic::Ordering::AcqRel) != 1
         {
@@ -269,6 +267,7 @@ impl CopyRun {
 pub(super) fn run<'a>(
     request: &CopyRequest<'a, '_>,
     chunks: Option<&'a EarlyChunks>,
+    gate: Option<&'a ChunkGate<'a>>,
     copy_error: &Mutex<Option<anyhow::Error>>,
     output: SharedMut<'_, u8>,
 ) -> Result<CopyRun> {
@@ -347,7 +346,7 @@ pub(super) fn run<'a>(
             });
         });
     } else if let Some(chunk_bytes) = request.plan.ordered_chunk_bytes {
-        OrderedCopy { jobs: request.plan.jobs, spans: request.plan.spans, writer: &writer, merge }
+        OrderedCopy { jobs: request.plan.jobs, spans: request.plan.spans, writer: &writer, merge, gate }
             .run(chunk_bytes, overlap_merge);
     } else {
         run_fresh(request.inputs.cache, &writer, merge, overlap_merge, request.mode.prepared_covers_output)?;

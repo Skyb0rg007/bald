@@ -60,7 +60,7 @@ impl EarlyChunks {
         Self(kinds)
     }
 
-    fn allows(&self, chunk: usize, merge: bool) -> bool {
+    pub fn allows(&self, chunk: usize, merge: bool) -> bool {
         self.0.get(chunk) == Some(if merge { &MERGE } else { &COPY })
     }
 }
