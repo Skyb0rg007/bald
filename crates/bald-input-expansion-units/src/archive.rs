@@ -32,7 +32,16 @@ pub fn expand<'link>(
             !input_context.lld() && !whole_archive,
         )?;
     if let Some(reports) = input_context.archive_reports() {
-        reports.record(path, position, members.iter().map(|member| member.name));
+        // lld counts the members it can load: relocatable ELF and bitcode.
+        let loadable = |member: &&archive::Member<'_>| {
+            is_bitcode(member.data)
+                || member.data.starts_with(b"\x7fELF")
+                    && member.data.get(16..18).is_some_and(|kind| {
+                        if member.data[5] == bald_elf_types::ELFDATA2MSB { kind == [0, 1] } else { kind == [1, 0] }
+                    })
+                || thin && member.data.is_empty()
+        };
+        reports.record(path, position, members.iter().filter(loadable).map(|member| member.name));
     }
     let min_len = bald_performance_policy::extraction::PRODUCTION.archive_expansion_min_len(
         thin,
@@ -99,7 +108,8 @@ pub fn expand<'link>(
         let foreign = nonrel || (!member.data.starts_with(b"\x7fELF") && !is_bitcode(member.data));
         let missing = thin && member.data.is_empty() && index.is_some();
         if foreign && !missing && input_context.lld() && !(rlib && member.name.ends_with("(lib.rmeta)")) {
-            input_context.warn(format_args!("archive member '{}' is neither ET_REL nor LLVM bitcode", member.name));
+            let inner = member.name.get(path.len() + 1..member.name.len() - 1).unwrap_or(member.name);
+            input_context.warn(format_args!("{path}: archive member '{inner}' is neither ET_REL nor LLVM bitcode"));
         }
         if whole_archive && !nonrel {
             let recorder = cache::CacheRecorder::disabled();
