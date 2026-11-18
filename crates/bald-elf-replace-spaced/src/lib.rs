@@ -25,6 +25,9 @@ use std::time::{Duration, Instant};
 /// A refusal sooner than this costs a link too little to count.
 const COSTLY: Duration = Duration::from_millis(50);
 
+/// What a refusal for what an edit's moved code or data reaches says.
+const REACHES: &str = " reaches ";
+
 /// The links not to try after `refused` refusals in a row: none before
 /// the third.
 fn pause(refused: u32) -> u32 {
@@ -65,6 +68,10 @@ pub struct Record {
     /// the last time one was to be, more objects read it than a patch
     /// lays out sooner than a link.
     template: u32,
+    /// The objects whose last edit reached more than a patch lays out
+    /// sooner than a link (each by a hash of its key), and the edits of
+    /// each still not to try.
+    outgrown: Vec<(u64, u32)>,
 }
 
 impl Record {
@@ -82,18 +89,27 @@ impl Record {
         let bytes = path
             .as_deref()
             .and_then(|path| std::fs::read(path).ok())
-            .filter(|bytes| [12, 20, 24].contains(&bytes.len()));
+            .filter(|bytes| [12, 20].contains(&bytes.len()) || bytes.len() >= 24 && bytes.len() % 12 == 0);
         let word = |at: usize| {
             bytes.as_deref().and_then(|bytes| bytes.get(at..at + 4)?.try_into().ok()).map(u32::from_le_bytes)
         };
         let [refused, skip, full, lost, stopped, template] = [0, 4, 8, 12, 16, 20].map(|at| word(at).unwrap_or(0));
-        Self { path, refused, skip, full, lost, stopped, template }
+        let entry = |entry: &[u8; 12]| {
+            let (object, left) = entry.split_at(8);
+            Some((u64::from_le_bytes(object.try_into().ok()?), u32::from_le_bytes(left.try_into().ok()?)))
+        };
+        let outgrown = bytes.as_deref().and_then(|bytes| bytes.get(24..)).unwrap_or_default();
+        let outgrown = outgrown.as_chunks::<12>().0.iter().filter_map(entry).collect();
+        Self { path, refused, skip, full, lost, stopped, template, outgrown }
     }
 
     fn write(&self) {
         if let Some(path) = &self.path {
             let words = [self.refused, self.skip, self.full, self.lost, self.stopped, self.template];
-            let bytes = words.map(u32::to_le_bytes).concat();
+            let mut bytes = words.map(u32::to_le_bytes).concat();
+            for (object, left) in &self.outgrown {
+                bytes.extend(object.to_le_bytes().into_iter().chain(left.to_le_bytes()));
+            }
             let _ = std::fs::write(path, bytes);
         }
     }
@@ -170,6 +186,52 @@ impl Record {
         }
     }
 
+    /// An attempt was refused after `took`, for `reason`. One refused late
+    /// for what its edit reaches is of an object whose code is one section
+    /// that moves whole (a build without `-ffunction-sections`): what
+    /// refers into it is laid out with it, or the thread-local data it
+    /// carries is. Finding that took an edit of DuckDB 150 to 230 ms before
+    /// a link of 250, and the object's next edit finds the same, while
+    /// eleven of fourteen other objects as large are patched in half the
+    /// link's time: so it is the object that is remembered, for its next
+    /// 32 edits.
+    pub fn refused_for(mut self, took: Duration, reason: &str) {
+        if reason.contains(REACHES) && took >= 2 * COSTLY {
+            let edited = lock(&EDITED).clone();
+            self.outgrown.retain(|(object, _)| !edited.contains(object));
+            self.outgrown.extend(edited.into_iter().map(|object| (object, 32)));
+            // (The oldest go first, past a few dozen.)
+            let extra = self.outgrown.len().saturating_sub(32);
+            self.outgrown.drain(..extra);
+            // It says nothing of the next link's edit, of another object:
+            // three such in a row had the patches of two others, each half
+            // the link's time, not tried.
+            if let Some(link) = link().as_mut() {
+                link.1 = took;
+            }
+            return self.write();
+        }
+        self.refused(took)
+    }
+
+    /// Whether one of the objects this link's edit changes (`keys`, as the
+    /// state names them) is one whose edits are not tried, counting it.
+    pub fn outgrew<'a>(mut self, keys: impl Iterator<Item = &'a str>) -> bool {
+        let hash = |key: &str| {
+            key.bytes().fold(0xcbf2_9ce4_8422_2325, |hash: u64, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+            })
+        };
+        let edited: Vec<u64> = keys.map(hash).collect();
+        let waits = self.outgrown.iter_mut().find(|(object, left)| *left != 0 && edited.contains(object));
+        let waited = waits.map(|(_, left)| *left -= 1).is_some();
+        *lock(&EDITED) = edited;
+        if waited {
+            self.write();
+        }
+        waited
+    }
+
     /// An attempt was refused after `took`.
     pub fn refused(mut self, took: Duration) {
         if let Some(link) = link().as_mut() {
@@ -233,7 +295,11 @@ impl Record {
         }
         // A template this patch laid out again is one to lay out again.
         let template = TEMPLATE.load(std::sync::atomic::Ordering::Relaxed) && self.template != 0;
-        if self.refused != 0 || self.lost != 0 && size >= self.lost || template {
+        // An object that is patched after all is tried the next time too.
+        let edited = lock(&EDITED);
+        let known = self.outgrown.len();
+        self.outgrown.retain(|(object, _)| !edited.contains(object));
+        if self.refused != 0 || self.lost != 0 && size >= self.lost || template || known != self.outgrown.len() {
             (self.refused, self.skip) = (0, 0);
             self.lost = if size >= self.lost { 0 } else { self.lost };
             self.template = if template { 0 } else { self.template };
@@ -263,6 +329,9 @@ fn lock<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Whether this process's link set out to lay a thread-local template out
 /// again.
 static TEMPLATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The objects this process's link found changed, each by a hash of its key.
+static EDITED: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 
 /// The bytes of the objects this process's link found changed.
 static EDIT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -325,6 +394,34 @@ mod tests {
         of().template_tried();
         of().placed(COSTLY);
         assert!(!of().template_waits());
+    }
+
+    #[test]
+    fn an_object_whose_edit_reached_too_much_is_not_tried_for_a_while() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("out.bald-cache");
+        let of = || Record::at(Some(&cache));
+        let edit = |key: &'static str| of().outgrew(std::iter::once(key));
+        // Not one refused soon, nor for another reason.
+        assert!(!edit("wide.o"));
+        of().refused_for(COSTLY, "what moves reaches 74 objects, more than 64");
+        of().refused_for(4 * COSTLY, "an edited script-provided binding needs a full link");
+        assert!(!edit("wide.o"));
+        of().refused_for(4 * COSTLY, "what moves reaches 74 objects, more than 64");
+        // Its next 32 edits are not tried; another object's are, however
+        // many such refusals came in a row.
+        (0..3).for_each(|_| of().refused_for(4 * COSTLY, "what moves reaches 74 objects, more than 64"));
+        assert!(of().skips().is_none());
+        assert!(!edit("other.o"));
+        assert!(edit("wide.o"));
+        of().refused_for(4 * COSTLY, "what moves reaches 74 objects, more than 64");
+        assert_eq!((0..40).filter(|_| edit("wide.o")).count(), 32);
+        // Refused again, it waits again, until a patch of it is made.
+        of().refused_for(4 * COSTLY, "thread-local data that changes reaches 65 MiB of objects");
+        assert!(edit("wide.o"));
+        of().placed(COSTLY);
+        assert!(!edit("wide.o"));
+        assert_eq!(std::fs::read(bald_input_cache_io::side_file(&cache, ".elf-refused")).unwrap().len(), 24);
     }
 
     #[test]

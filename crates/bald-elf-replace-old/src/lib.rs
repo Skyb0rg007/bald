@@ -538,6 +538,9 @@ pub fn tried(
         }
     }
     fewer(inputs.len(), size, loaded)?;
+    if bald_elf_replace_spaced::Record::of(Some(cache)).outgrew(inputs.iter().map(|input| input.key.as_str())) {
+        return Err("the last edit of an object this one changes reached more than a patch lays out sooner".into());
+    }
     let bytes = inputs.iter().map(|input| input.data.len()).sum::<usize>();
     match bald_elf_replace_spaced::Record::of(Some(cache)).large(bytes) {
         true => Err(format!("the edit changes {} MiB, as much as one a full link placed sooner", bytes >> 20)),

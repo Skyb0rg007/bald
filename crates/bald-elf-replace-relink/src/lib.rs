@@ -212,7 +212,7 @@ pub fn run(
     let spaced = bald_elf_replace_spaced::Record::of(context.cache_read().cache_path());
     match &placed {
         Ok(()) => spaced.placed(attempt.began.elapsed()),
-        Err(_) => spaced.refused(attempt.began.elapsed()),
+        Err(reason) => spaced.refused_for(attempt.began.elapsed(), reason),
     }
     placed
 }
@@ -326,7 +326,6 @@ fn place(
         timer.phase("null-link");
         return Ok(());
     }
-    bald_elf_replace_old::tried(&inputs, (image.len(), loaded, cache_path), attempt.coded.0, state.as_ref())?;
     // A quiet edit of objects laid out before is written where they are, unless the link reads code.
     let read = attempt.icf || attempt.coded.0 || attempt.coded.1 || attempt.changes.churn.is_some();
     if let Some(quiet) = bald_elf_replace_again::plan(&parsed, state.as_ref(), &inputs, read) {
@@ -336,6 +335,7 @@ fn place(
         drop(map);
         return quiet.apply((&file, output, transaction), (cache, &attempt.changes), timer);
     }
+    bald_elf_replace_old::tried(&inputs, (image.len(), loaded, cache_path), attempt.coded.0, state.as_ref())?;
     let mut changed = Vec::with_capacity(inputs.len());
     let keys = cache.name_hash_keys().ok_or("no cache name keys")?;
     let mut visibility = bald_elf_replace_imports::Visibility::default();
