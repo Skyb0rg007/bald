@@ -23,7 +23,7 @@ const SHT_LLVM_ADDRSIG: u32 = 0x6fff_4c03;
 /// whole link as lld's `markAddrsigSymbols` does: every symbol a file's
 /// SHT_LLVM_ADDRSIG table lists, including undefined ones, marks the section
 /// that defines it; a file without the table (GCC, or `-fno-addrsig`) marks
-/// its own sections and every global it names; exported definitions are
+/// the sections every symbol it has names; exported definitions are
 /// marked because another module may compare their addresses.
 pub struct AddressSignificance {
     starts: Vec<usize>,
@@ -65,12 +65,10 @@ impl AddressSignificance {
             };
             match symbols {
                 Some(symbols) => symbols.into_iter().for_each(mark_symbol),
-                None => {
-                    for section in 0..obj.sections.len() {
-                        significance.mark(InputSectionId::from_usize_unchecked(fi, section));
-                    }
-                    (obj.first_global..obj.symbols.len()).for_each(mark_symbol);
-                }
+                // As lld's findKeepUniqueSections: every symbol the file has,
+                // local ones too, marks the section defining it; a section
+                // no symbol names stays foldable.
+                None => (1..obj.symbols.len()).for_each(mark_symbol),
             }
             stale
         });
