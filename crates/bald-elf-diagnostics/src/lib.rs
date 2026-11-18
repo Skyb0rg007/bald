@@ -1,4 +1,4 @@
-mod weak_objects;
+pub mod weak_objects;
 use anyhow::{Context, Result};
 use bald_address_domains::FileOffset;
 use bald_args_diagnostics::Diagnostics;

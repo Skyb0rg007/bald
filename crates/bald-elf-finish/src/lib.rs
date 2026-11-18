@@ -723,8 +723,8 @@ pub fn finish_link_expanded<'link>(
             layout.metadata.gnu_property.as_ref().map_or(0, |note| bald_gnu_properties::aarch64_features(&note.value)),
         )?;
     }
-    if opts.dynamic.no_copy_reloc && layout.dynamic.info.as_ref().is_some_and(|info| !info.metadata.copies.is_empty()) {
-        anyhow::bail!("-z nocopyreloc: input requires a COPY relocation; recompile with -fPIC");
+    if opts.dynamic.no_copy_reloc {
+        bald_elf_diagnostics::weak_objects::no_copy_relocations(diagnostics, &layout, &resolution)?;
     }
     let ir = lto_ir.as_ref();
     let (weak, defs) = ir.map_or((&[][..], &[][..]), |ir| (&ir.weak_undefined[..], &ir.plugin_definitions[..]));

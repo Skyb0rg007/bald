@@ -126,3 +126,20 @@ fn live_reference(files: &[FileRef], resolution: &Resolution<'_>, layout: MapLay
     }
     false
 }
+
+/// `-z nocopyreloc`: name each import that needed a COPY relocation, as
+/// GNU ld and lld name the symbol a relocation they cannot satisfy is against.
+#[cold]
+pub fn no_copy_relocations(
+    diagnostics: &bald_args_diagnostics::Diagnostics,
+    layout: &bald_layout_types::Layout<'_>,
+    resolution: &bald_resolve_types::Resolution<'_>,
+) -> anyhow::Result<()> {
+    let Some(info) = layout.dynamic.info.as_ref().filter(|info| !info.metadata.copies.is_empty()) else {
+        return Ok(());
+    };
+    let names: Vec<String> = (info.metadata.copies.iter())
+        .map(|copy| format!("`{}`", diagnostics.symbol(resolution.globals[copy.global.index()].name())))
+        .collect();
+    anyhow::bail!("-z nocopyreloc: {} would need a COPY relocation; recompile with -fPIC", names.join(", "))
+}
