@@ -300,7 +300,11 @@ fn write_run<const BE: bool, const CLEAR_GAPS: bool, const REPLAY: bool, const E
             let rel = match rela.r_offset.checked_sub(frag.in_off as u64) {
                 Some(r) if (r as usize) + kind.width() <= original.len() => r as usize,
                 _ => {
-                    return Err(message(format!("{}: .eh_frame relocation offset out of range", obj.name)));
+                    return Err(bald_error::message(
+                        bald_error::ErrorKind::MalformedInput,
+                        format!("{}: .eh_frame relocation offset out of range", obj.name),
+                    )
+                    .into());
                 }
             };
             let converted = rewrite.is_some_and(|r| r.relative(rel))
