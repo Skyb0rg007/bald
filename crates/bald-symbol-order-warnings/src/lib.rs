@@ -24,7 +24,7 @@ pub fn warn(
                     diagnostics.warn(format_args!("{}: unable to order discarded symbol: {text}", file.name));
                 }
             } else {
-                diagnostics.warn(format_args!("unable to order absolute symbol: {text}"));
+                diagnostics.warn(format_args!("{}: unable to order absolute symbol: {text}", file.name));
             }
         }
         Some(Definition::Absolute { .. } | Definition::LinkerDefined) => {
@@ -35,12 +35,25 @@ pub fn warn(
             diagnostics.warn(format_args!("{}: unable to order shared symbol: {text}", dso.name));
         }
         Some(Definition::WeakUndef | Definition::DeferredUndef | Definition::Dynamic { .. }) => {
-            diagnostics.warn(format_args!("unable to order undefined symbol: {text}"));
+            // lld names the file that first referred to the symbol.
+            let referrer = files.iter().find(|file| {
+                file.symbols
+                    .iter()
+                    .skip(file.first_global)
+                    .any(|symbol| symbol.is_undef() && file.sym_name(symbol) == name)
+            });
+            match referrer {
+                Some(file) => diagnostics.warn(format_args!("{}: unable to order undefined symbol: {text}", file.name)),
+                None => diagnostics.warn(format_args!("unable to order undefined symbol: {text}")),
+            }
         }
         Some(Definition::DiscardedCommon { .. }) => {
             diagnostics.warn(format_args!("unable to order discarded symbol: {text}"));
         }
-        None if !found => diagnostics.warn(format_args!("symbol ordering file: no such symbol: {text}")),
+        None if !found => match dsos.iter().find(|dso| dso.defs.contains_key(name)) {
+            Some(dso) => diagnostics.warn(format_args!("{}: unable to order shared symbol: {text}", dso.name)),
+            None => diagnostics.warn(format_args!("symbol ordering file: no such symbol: {text}")),
+        },
         Some(Definition::Common { .. }) | None => {}
     }
 }
