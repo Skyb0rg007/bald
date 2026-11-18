@@ -24,29 +24,30 @@ pub(super) fn symbols<'link>(
     let indices = bald_layout_segments::header_indices(&layout.sections.outsecs, &layout.sections.order);
     let mut strings = Vec::new();
     let mut records = Vec::new();
-    let mut push = |section: usize, address: u64, size: u64, prefix: &[u8], name: &[u8]| {
+    let mut push = |section: usize, address: u64, size: u64, prefix: &[u8], name: &[u8], kind: u8| {
         let (st_shndx, extended) = bald_layout_placement::symbol_section(indices[section]);
         let start = strings.len();
         strings.extend_from_slice(prefix);
         strings.extend_from_slice(name);
         records.push((
-            Sym { st_name: extended, st_info: STT_FUNC, st_other: 0, st_shndx, st_value: address, st_size: size },
+            Sym { st_name: extended, st_info: kind, st_other: 0, st_shndx, st_value: address, st_size: size },
             start..strings.len(),
         ));
     };
+    // GNU ld's `emit_stub_syms` defaults to `--emit-relocs` or PIC output.
+    // Its marks are linker-defined, so untyped and unsized.
+    let pic = layout.image.pie || layout.dynamic.info.as_ref().is_some_and(|d| d.metadata.shared);
     if ppc32
         && let Some(dynamic) = &layout.dynamic.info
         && let Some(plt) = dynamic.layout.plt.entries()
+        && (layout.target.lld || pic || !layout.relocations.emit_relocs.is_empty())
     {
         let base = layout.sections.outsecs[plt.code].addr + plt.header_size;
+        let prefix = if pic { b"00008000.got2.plt_pic32.".as_slice() } else { b"00000000.plt_call32." };
+        let (kind, size) = if layout.target.lld { (STT_FUNC, plt.entry_size) } else { (bald_elf_types::STT_NOTYPE, 0) };
         for (i, id) in dynamic.metadata.plt_syms.iter().enumerate() {
-            push(
-                plt.code.index(),
-                base + i as u64 * plt.entry_size,
-                plt.entry_size,
-                b"00008000.got2.plt_pic32.",
-                resolution.globals[id.index()].name(),
-            );
+            let name = resolution.globals[id.index()].name();
+            push(plt.code.index(), base + i as u64 * plt.entry_size, size, prefix, name, kind);
         }
     }
     if let Some(iplt) = layout.synthetic.ifunc_sections {
@@ -59,16 +60,16 @@ pub(super) fn symbols<'link>(
             };
             let prefix = if layout.target.lld { b"__plt_".as_slice() } else { b"00000000.plt_call." };
             if ppc32 {
-                push(iplt.iplt.index(), base + i as u64 * 36, 36, prefix, name);
+                push(iplt.iplt.index(), base + i as u64 * 36, 36, prefix, name, STT_FUNC);
             } else if layout.target.arch == Arch::Ppc64V1 {
-                push(iplt.iplt.index(), base + i as u64 * 16, 16, prefix, name);
+                push(iplt.iplt.index(), base + i as u64 * 16, 16, prefix, name, STT_FUNC);
             } else {
                 for (shift, prefix) in [
                     (0, b"__iplt_".as_slice()),
                     (bald_elf_ppc64::iplt_toc_shift(count), prefix),
                     (bald_elf_ppc64::iplt_notoc_shift(count), b"__plt_notoc_"),
                 ] {
-                    push(iplt.iplt.index(), base + shift + i as u64 * 16, 16, prefix, name);
+                    push(iplt.iplt.index(), base + shift + i as u64 * 16, 16, prefix, name, STT_FUNC);
                 }
             }
         }
@@ -122,7 +123,7 @@ pub(super) fn symbols<'link>(
                 }) as u64
             };
             let prefix = if layout.target.lld { b"__long_branch_".as_slice() } else { b"00000000.long_branch." };
-            push(section, veneer.address, size, prefix, name);
+            push(section, veneer.address, size, prefix, name, STT_FUNC);
         }
     }
     let strings = storage.retain(strings);
