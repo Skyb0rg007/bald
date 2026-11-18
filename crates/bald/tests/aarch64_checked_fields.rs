@@ -10,6 +10,49 @@ struct Fixture {
     target: &'static str,
 }
 
+#[test]
+fn prel_g3_selects_the_opcode_and_complements_negative_immediates() {
+    for (target, qemu) in [("aarch64", "qemu-aarch64-static"), ("aarch64_be", "qemu-aarch64_be-static")] {
+        let Some(t) = Fixture::new(target) else { continue };
+        for backward in [false, true] {
+            for opcode in ["movz", "movn"] {
+                let before = if backward { "target: .word 37\n" } else { "" };
+                let after = if backward { "" } else { "target: .word 37\n" };
+                let object = t.object(
+                    "prel-g3",
+                    &format!(
+                        ".text\n{before}.globl _start\n_start:\n\
+                         {opcode} x0, #:prel_g3:target\n\
+                         movk x0, #:prel_g2_nc:target+4\n\
+                         movk x0, #:prel_g1_nc:target+8\n\
+                         movk x0, #:prel_g0_nc:target+12\n\
+                         adr x1,_start\nadd x1,x1,x0\nldr w0,[x1]\nmov x8,#93\nsvc #0\n{after}\
+                         .section .note.GNU-stack,\"\",@progbits\n"
+                    ),
+                );
+                for mode in ["--personality=gnu", "--personality=lld"] {
+                    for partial in [false, true] {
+                        let input = if partial {
+                            let out = t.link("partial.o", &[&object], &[mode, "-r"]);
+                            assert!(out.status.success(), "{out:?}");
+                            t.path("partial.o")
+                        } else {
+                            object.clone()
+                        };
+                        let out = t.link("g3", &[&input], &[mode, "-static"]);
+                        assert!(out.status.success(), "{out:?}");
+                        assert_eq!(t.word("g3"), if backward { 0x92e00000 } else { 0xd2e00000 });
+                        if available(qemu) {
+                            let out = Command::new(qemu).arg(t.path("g3")).output().unwrap();
+                            assert_eq!(out.status.code(), Some(37), "{target} {mode} {opcode} backward={backward}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 impl Fixture {
     fn new(target: &'static str) -> Option<Self> {
         if !available("clang") || !available(readelf()) {

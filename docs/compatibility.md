@@ -3000,7 +3000,8 @@ none is written over another.
   their slots in every output; signed and PC-relative MOVW
   (`MOVW_SABS_G0`–`G2`, `MOVW_PREL_G0`–`G3`). GNU preserves unchecked
   opcodes; ld.lld chooses MOVN using the shifted slice's bit 16, including
-  unchecked forms, and writes PREL_G3 without changing its opcode;
+  unchecked forms. Both drivers select PREL_G3's MOVZ/MOVN opcode from the
+  sign and complement the immediate for MOVN;
   and local-dynamic TLS (`TLSLD_*`): the small and tiny sequences keep the
   module's tls_index pair in a shared library and become `mrs x0,
   tpidr_el0; add x0, x0, #16` in an executable, as in GNU ld, and the

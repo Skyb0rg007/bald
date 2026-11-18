@@ -514,7 +514,7 @@ pub fn apply_with_mode<const BE: bool>(
                 R_AARCH64_MOVW_PREL_G1_NC => (sa.wrapping_sub(p), (16, None)),
                 R_AARCH64_MOVW_PREL_G2 => (sa.wrapping_sub(p), (32, Some(48))),
                 R_AARCH64_MOVW_PREL_G2_NC => (sa.wrapping_sub(p), (32, None)),
-                _ => (sa.wrapping_sub(p), (48, if lld { None } else { Some(64) })),
+                _ => (sa.wrapping_sub(p), (48, Some(64))),
             };
             movw(dst, off, v, shift, bits, lld && shift != 48).ok_or_else(|| err("out of range for MOVW"))?;
         }
