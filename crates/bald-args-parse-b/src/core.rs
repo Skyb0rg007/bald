@@ -338,6 +338,8 @@ fn opt_level(level: &str, lld: bool) -> Result<u8> {
     number.map(|level| level.min(3) as u8).ok_or_else(|| msg(format!("-O: expected a number, got {level:?}")))
 }
 fn emulation(state: &mut State<'_, '_>, emulation: &str) -> Result<()> {
+    // GNU ld's ldemul_choose_mode drops a leading "gld".
+    let emulation = if state.common.lld { emulation } else { emulation.strip_prefix("gld").unwrap_or(emulation) };
     match check_emulation(emulation) {
         Ok(target) => {
             if state.common.lld && target.is_some() == state.pe.lld_mingw {

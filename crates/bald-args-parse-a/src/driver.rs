@@ -109,10 +109,16 @@ pub(super) fn handle<'arg, I: Iterator<Item = &'arg str>>(
             state.common.invalid_thread_jobs = None;
         }
         s if s.starts_with("--threads=") => set_threads(state.common, &s["--threads=".len()..])?,
+        "--version" if state.common.lld => {
+            state.common.deferred_print.get_or_insert(PrintRequest::Version);
+        }
         "--version" => return Ok(ParseAction::Print(PrintRequest::Version)),
         // GNU ld's -v and -V print the version and go on to link; only a
         // command line without inputs stops there.
         "-v" | "-V" => state.common.print_version = true,
+        "--help" if state.common.lld => {
+            state.common.deferred_print.get_or_insert(PrintRequest::Help);
+        }
         "--help" => {
             return Ok(ParseAction::Print(PrintRequest::Help));
         }

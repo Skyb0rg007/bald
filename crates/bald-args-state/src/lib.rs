@@ -234,6 +234,9 @@ pub struct CommonState {
     pub chroot: Option<PathBuf>,
     /// `-v`/`-V`: print the version, then link any inputs named.
     pub print_version: bool,
+    /// ld.lld's `--version`/`--help`: answered once the whole command line
+    /// has parsed and checked, as lld does.
+    pub deferred_print: Option<PrintRequest>,
     pub lld: bool,
     pub llvm_grammar: bool,
     pub cross_driver_options: bool,
@@ -728,6 +731,7 @@ impl Default for CommonState {
             relocatable: false,
             chroot: None,
             print_version: false,
+            deferred_print: None,
             lld: false,
             llvm_grammar: false,
             cross_driver_options: true,

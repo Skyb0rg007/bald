@@ -68,6 +68,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     };
     // All LLD-named frontends expose their compatibility level to build tools.
     let lld_version = syntax || program.is_some_and(names_lld_link_or_ld64);
+    if !lld && matches!(driver, bald_driver_options::Driver::Native | bald_driver_options::Driver::Gnu) {
+        gnu_emulation_prescan(&argv)?;
+    }
     let mut argv = argv.into_iter();
     let parsed = bald_args_parser::parse_options(
         diagnostics,
@@ -90,6 +93,9 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
     match parsed {
         ControlFlow::Continue(mut state) => {
             state.input.native_argv.finish().map_err(anyhow::Error::msg)?;
+            if let Some(error) = &state.optimization.emulation_error {
+                bail!("{error}");
+            }
             if state.common.print_version {
                 if state.macho.ld64_syntax {
                     use std::io::Write as _;
@@ -113,6 +119,7 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
                     .or_else(|| bald_args_gnu_defaults::program_emulation(program));
                 if let Some(name) = name {
                     state.optimization.emulation_default = std::env::var_os("LDEMULATION").is_none();
+                    let name = if lld { name } else { name.strip_prefix("gld").map_or(name.clone(), str::to_owned) };
                     state.optimization.emulation = bald_args_values::check_emulation(&name)?
                         .map(|arch| bald_args_gnu_defaults::implicit_byte_order(arch, state.optimization.big_endian));
                     state.optimization.osabi = name.ends_with("_fbsd").then_some(9);
@@ -129,8 +136,12 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             if pe_gnu && state.pe.machine.is_none() {
                 state.pe.machine = bald_args_pe_gnu::program_machine(program);
             }
-            if let Some(error) = &state.optimization.emulation_error {
-                bail!("{error}");
+            match state.common.deferred_print.take() {
+                Some(PrintRequest::Version) => {
+                    return Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld_version)));
+                }
+                Some(request) => return Ok(ControlFlow::Break(print_text(request))),
+                None => {}
             }
             if state.input.default_dirlist.is_some() {
                 state.common.information.no_standard_libraries = true;
@@ -162,6 +173,25 @@ fn parse_with_diagnostics_inner<'arg, I: Iterator<Item = &'arg str>>(
             Ok(ControlFlow::Break(bald_args_gnu_defaults::version(lld_version)))
         }
         ControlFlow::Break(request) => Ok(ControlFlow::Break(print_text(request))),
+    }
+}
+
+/// GNU ld picks its emulation from `-m` (or LDEMULATION) before it parses
+/// anything else (`get_emulation`), so an unknown one fails even a
+/// `--version` probe. `ldemul_choose_mode` drops a leading "gld".
+fn gnu_emulation_prescan(argv: &[&str]) -> Result<()> {
+    let mut chosen = std::env::var("LDEMULATION").ok();
+    let mut args = argv.iter();
+    while let Some(&arg) = args.next() {
+        match arg.strip_prefix("-m") {
+            Some("") => chosen = args.next().map(|name| (*name).to_owned()),
+            Some(name) if !name.starts_with("llvm") && !arg.starts_with("--") => chosen = Some(name.to_owned()),
+            _ => {}
+        }
+    }
+    match chosen {
+        Some(name) => bald_args_values::check_emulation(name.strip_prefix("gld").unwrap_or(&name)).map(drop),
+        None => Ok(()),
     }
 }
 
@@ -493,6 +523,7 @@ fn build_common_args<'arg>(
         relocatable,
         chroot,
         print_version: _,
+        deferred_print: _,
         shared_seen: _,
         lld: _,
         llvm_grammar: _,
