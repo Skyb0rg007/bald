@@ -3104,9 +3104,10 @@ BRANCH/JAL and compressed forms, RELATIVE, ADD/SUB/SET; TLS LE, IE, GD
   reserved cannot hold, or a negative one, is refused, as by GNU ld and
   lld. ADD/SUB/SET fields naming an import are refused ("unresolvable", as
   GNU ld), as is one naming a shared library's preemptible IFUNC, in both
-  modes (LLD 23 writes a meaningless value from a stand-in address); GNU
-  mode also refuses a pointer word naming such an IFUNC with a non-zero
-  addend (glibc would add it to the resolver), and ld.lld mode a ULEB128
+  modes (LLD 23 writes a meaningless value from a stand-in address). Both
+  modes also refuse a pointer word naming such an IFUNC with a non-zero
+  addend (glibc would add it to the resolver), including a known IFUNC imported
+  from another library. ld.lld mode refuses a ULEB128
   field naming a symbol the loader binds, as lld. R_RISCV_SET32 writes the
   low 32 bits in both modes, including when an intermediate address is in
   the unsigned upper half: SET32/SUB32 pairs must retain valid label differences.

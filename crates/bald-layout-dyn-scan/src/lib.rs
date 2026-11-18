@@ -635,6 +635,7 @@ pub fn scan_pre(
         no_dynamic_linker: opts.prepare.no_dynamic_linker,
         inputs: ScanInputs {
             files,
+            ifunc_dsos: (opts.arch.is_riscv() && dsos.iter().any(|dso| dso.has_ifunc_definitions)).then_some(dsos),
             common: ScanCommonInputs {
                 gnu_hidden_calls: opts.emit_symtab && !lld && opts.pie && !opts.prepare.shared,
                 defer_global_got: true,

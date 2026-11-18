@@ -59,7 +59,7 @@ fn scan<const RV32: bool, const PIC: bool, const IMPORTS: bool>(
     placements: &[Placement],
 ) -> Result<ScanResult> {
     scan_file(
-        &mut Riscv::<RV32, PIC, IMPORTS>::new(obj.first_global, context.files, diagnostics),
+        &mut Riscv::<RV32, PIC, IMPORTS>::new(obj.first_global, context, diagnostics),
         &context.common,
         file_idx,
         obj,
@@ -72,6 +72,8 @@ fn scan<const RV32: bool, const PIC: bool, const IMPORTS: bool>(
 struct Riscv<'a, const RV32: bool, const PIC: bool, const IMPORTS: bool> {
     /// For a rare refusal's look at a definition's symbol type.
     files: &'a [FileRef<'a>],
+    dsos: &'a [bald_dynamic::SharedObject<'a>],
+    has_ifuncs: bool,
     diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
     // Match r_info's high-half symbol index without chasing ObjectFile or
     // extracting the index again for each ordinary local relocation.
@@ -158,11 +160,13 @@ impl<'a, const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<'a, RV32,
 
     fn new(
         first_global: usize,
-        files: &'a [FileRef<'a>],
+        context: &ScanInputs<'a>,
         diagnostics: Option<&'a bald_args_diagnostics::Diagnostics>,
     ) -> Self {
         Self {
-            files,
+            files: context.files,
+            dsos: context.ifunc_dsos.unwrap_or_default(),
+            has_ifuncs: context.common.has_ifuncs || context.ifunc_dsos.is_some(),
             diagnostics,
             first_global_info: (first_global as u64) << 32,
             direct_symbol: Cell::new(u64::MAX),
@@ -275,7 +279,7 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> RelocScan for Riscv
             kind if kind == Self::WORD && alloc => {
                 // glibc's loader adds the addend to a preemptible IFUNC's
                 // resolver, not to its answer; GNU ld refuses the addend.
-                if shared && s.rela.r_addend != 0 && !s.cx.common.lld && self.ifunc(s) {
+                if shared && s.rela.r_addend != 0 && self.has_ifuncs && self.ifunc(s) {
                     return Err(ifunc_error(s, "with a non-zero addend"));
                 }
                 out.absolute_word(s);
@@ -454,10 +458,18 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<'_, RV32, PIC
     #[cold]
     #[inline(never)]
     fn ifunc(&self, s: &Site<'_>) -> bool {
-        s.interposable().is_some_and(|g| {
-            matches!(s.cx.common.resolution.globals[g.index()].def,
-                Definition::Section(r) if self.files[r.file.index()].symbols[r.sym.index()]
-                    .sym_type() == STT_GNU_IFUNC)
+        s.interposable().is_some_and(|id| {
+            let global = &s.cx.common.resolution.globals[id.index()];
+            match global.def {
+                Definition::Section(r) => self.files[r.file.index()].symbols[r.sym.index()].sym_type() == STT_GNU_IFUNC,
+                Definition::Dynamic { source, .. } => source
+                    .dso()
+                    .and_then(|id| self.dsos.get(id.index()))
+                    .filter(|dso| dso.has_ifunc_definitions)
+                    .and_then(|dso| dso.definition(global.name()))
+                    .is_some_and(|symbol| symbol.sym_type == STT_GNU_IFUNC),
+                _ => false,
+            }
         })
     }
 

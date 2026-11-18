@@ -241,6 +241,7 @@ pub struct ScanContext<'a> {
 #[derive(Clone, Copy)]
 pub struct ScanInputs<'a> {
     pub files: &'a [FileRef<'a>],
+    pub ifunc_dsos: Option<&'a [bald_dynamic::SharedObject<'a>]>,
     pub common: ScanCommonInputs<'a>,
 }
 

@@ -15451,6 +15451,7 @@ dependencies = [
  "anyhow",
  "bald-args-diagnostics",
  "bald-args-elf",
+ "bald-dynamic",
  "bald-eh-frame-policy",
  "bald-elf-abi",
  "bald-elf-error-policy",
@@ -15664,6 +15665,7 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "bald-args-diagnostics",
+ "bald-dynamic",
  "bald-elf-abi",
  "bald-elf-types",
  "bald-input-types",

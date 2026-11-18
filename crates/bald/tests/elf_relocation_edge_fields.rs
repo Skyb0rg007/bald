@@ -443,32 +443,63 @@ fn x86_64_ifunc_word_with_addend_is_relative_to_its_stub() {
     }
 }
 /// RISC-V: glibc adds a word's addend to a preemptible IFUNC's resolver,
-/// so GNU ld refuses the addend in a shared library; lld links it.
+/// so both drivers refuse the addend in a shared library.
 #[test]
-fn riscv64_preemptible_ifunc_word_with_addend_is_refused_in_gnu_mode() {
+fn riscv_preemptible_ifunc_word_with_addend_is_refused() {
     if !ready() {
         return;
     }
     let t = TestDir::new();
-    let object = cross_object(
-        &t,
-        "riscv64-linux-gnu",
-        "ifunc.s",
-        ".text\n.globl f\n.type f,@gnu_indirect_function\nf: ret\n.data\n.dword f+8\n.dword f\n",
-    );
     let image = t.path("lib.so");
-    let out = link_as(&t, false, &image, &[&object], &["-shared"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("non-zero addend"));
-    success(link_as(&t, true, &image, &[&object], &["-shared"]));
-    // Without the addend, or bound locally, the word is fine either way.
-    let local = cross_object(
-        &t,
-        "riscv64-linux-gnu",
-        "local.s",
-        ".text\n.globl f\n.hidden f\n.type f,@gnu_indirect_function\nf: ret\n.data\n.dword f+8\n",
-    );
-    success(link_as(&t, false, &image, &[&local], &["-shared"]));
+    for (target, word) in [("riscv64-linux-gnu", ".dword"), ("riscv32-linux-gnu", ".word")] {
+        for addend in [-8, 0, 8] {
+            let definition = ".text\n.globl f\n.type f,@gnu_indirect_function\nf: ret\n";
+            let object = cross_object(&t, target, "ifunc.s", &format!("{definition}.data\n{word} f+({addend})\n"));
+            for lld in [false, true] {
+                let out = link_as(&t, lld, &image, &[&object], &["-shared"]);
+                if addend == 0 {
+                    success(out);
+                } else {
+                    assert!(!out.status.success(), "{target} lld={lld} accepted IFUNC+{addend}");
+                    assert!(String::from_utf8_lossy(&out.stderr).contains("non-zero addend"));
+                }
+            }
+        }
+        let local = cross_object(
+            &t,
+            target,
+            "local.s",
+            &format!(".text\n.globl f\n.hidden f\n.type f,@gnu_indirect_function\nf: ret\n.data\n{word} f+8\n"),
+        );
+        for lld in [false, true] {
+            success(link_as(&t, lld, &image, &[&local], &["-shared"]));
+        }
+        let provider = cross_object(
+            &t,
+            target,
+            "provider.s",
+            ".text\n.globl f\n.type f,@gnu_indirect_function\nf: ret\n\
+             .globl g\n.type g,@function\ng: ret\n",
+        );
+        let library = t.path("provider.so");
+        success(link_as(&t, false, &library, &[&provider], &["-shared"]));
+        for addend in [-8, 0, 8] {
+            let consumer = cross_object(&t, target, "consumer.s", &format!(".data\n{word} f+({addend})\n"));
+            for lld in [false, true] {
+                let out = link_as(&t, lld, &image, &[&consumer, &library], &["-shared"]);
+                if addend == 0 {
+                    success(out);
+                } else {
+                    assert!(!out.status.success(), "{target} lld={lld} accepted imported IFUNC+{addend}");
+                    assert!(String::from_utf8_lossy(&out.stderr).contains("non-zero addend"));
+                }
+            }
+        }
+        let ordinary = cross_object(&t, target, "ordinary.s", &format!(".data\n{word} g+8\n"));
+        for lld in [false, true] {
+            success(link_as(&t, lld, &image, &[&ordinary, &library], &["-shared"]));
+        }
+    }
 }
 /// GNU ld's RISC-V position-dependent executable canonicalizes both ordinary
 /// functions and IFUNCs in writable address words. Their addends apply to
