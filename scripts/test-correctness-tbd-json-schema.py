@@ -58,7 +58,7 @@ class JsonSchemas(Audit):
 
     def test_target_recognition_deployment_policy(self):
         # These probe the pinned reader, independently of the helper's table.
-        arches = ['i386', 'x86_64', 'x86_64h', 'armv4t', 'armv6', 'armv5', 'armv7', 'armv7s', 'armv7k', 'armv6m', 'armv7m', 'armv7em', 'armv8m.main', 'armv8m.base', 'armv8.1m.main', 'arm64', 'arm64e', 'arm64e.x1', 'arm64_32', 'riscv32']
+        arches = ['i386', 'x86_64', 'x86_64h', 'armv4t', 'armv6', 'armv5', 'armv7', 'armv7s', 'armv7k', 'armv6m', 'armv7m', 'armv7em', 'armv8m.main', 'armv8m.base', 'armv8.1m.main', 'arm64', 'arm64e', 'arm64e.x1', 'arm64_32', 'riscv32', 'bald_unknown_arch']
         platforms = ['macos', 'ios', 'tvos', 'watchos', 'bridgeos', 'maccatalyst', 'ios-simulator', 'tvos-simulator', 'watchos-simulator', 'driverkit', 'xros', 'xros-simulator', '<1>', '<4294967296>', 'unknown', '<+1>', '<-1>', '<01>', '< 1>']
         obj = self.obj('main', '.data\n.globl _root\n_root: .quad _foo\n', 'arm64-apple-macos11')
         flags = ['-arch', 'arm64', '-dylib', '-platform_version', 'macos', '13', '13', '-install_name', '/consumer', '-no_uuid']

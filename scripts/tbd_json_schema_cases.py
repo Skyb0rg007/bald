@@ -48,7 +48,8 @@ def cases():
                             (' 1', False), ('1 ', False), ('', False), (42, True), (2.5, True), (None, True), (True, True), ({}, True)]:
         add(f'r12-deployment-{len(rows)}', 'target_info', [{'target': 'arm64-macos', 'min_deployment': value}], accepted)
     add('r12-unknown-target-skips-deployment', 'target_info', [{'target': 'arm64-macos'}, {'target': 'unknown-unknown', 'min_deployment': 'abc'}], True)
-    add('r12-unknown-future-arch-skips-deployment', 'target_info', [{'target': 'arm64-macos'}, {'target': 'arm64e.x1-macos', 'min_deployment': 'abc'}], True)
+    add('r12-unknown-future-arch-skips-deployment', 'target_info', [{'target': 'arm64-macos'}, {'target': 'bald_unknown_arch-macos', 'min_deployment': 'abc'}], True)
+    add('r12-known-arm64e-x1-validates-deployment', 'target_info', [{'target': 'arm64-macos'}, {'target': 'arm64e.x1-macos', 'min_deployment': 'abc'}], False)
     add('r12-signed-numeric-platform-is-unknown', 'target_info', [{'target': 'arm64-macos'}, {'target': 'arm64-<+1>', 'min_deployment': 'abc'}], True)
     add('r12-unknown-numeric-platform-skips-deployment', 'target_info', [{'target': 'arm64-macos'}, {'target': 'arm64-<4294967296>', 'min_deployment': 'abc'}], True)
     for key in ['current_versions', 'compatibility_versions']:

@@ -63,11 +63,13 @@ fn ordinary_comments_and_quoted_marker_names_stay_streaming() {
 
 #[test]
 fn cpu_subtypes_are_abi_compatible_in_both_directions() {
-    for (base, subtype) in [("arm64", "arm64e"), ("x86_64", "x86_64h")] {
+    for (base, subtype) in [("arm64", "arm64e"), ("arm64", "arm64e.x1"), ("x86_64", "x86_64h")] {
         for (requested, candidate) in [(base, subtype), (subtype, base)] {
             assert!(matches_target(&format!("{requested}-macos"), &format!("{candidate}-macos")));
             assert!(!matches_target(&format!("{requested}-macos"), &format!("{candidate}-ios")));
         }
     }
     assert!(!matches_target("arm64-macos", "x86_64h-macos"));
+    assert!(!matches_target("arm64-macos", "arm64e.x2-macos"));
+    assert!(!matches_target("arm64-macos", "bald_unknown_arch-macos"));
 }

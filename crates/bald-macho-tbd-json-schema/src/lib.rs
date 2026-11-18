@@ -98,6 +98,7 @@ fn known_target(target: &str) -> bool {
             | "armv8.1m.main"
             | "arm64"
             | "arm64e"
+            | "arm64e.x1"
             | "arm64_32"
             | "riscv32"
     );

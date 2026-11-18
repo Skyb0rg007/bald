@@ -1887,7 +1887,7 @@ its address.
 - `-demangle` applies to undefined and duplicate C++ symbols in final and
   partial links.
 - Text stubs (`.tbd`) are read in TAPI versions 1 to 4 (YAML, including block
-  sequences) and 5 (JSON). An arm64 link also accepts arm64e text-stub targets.
+  sequences) and 5 (JSON). An arm64 link also accepts arm64e and arm64e.x1 text-stub targets.
   Allowable clients in stubs and binary `LC_SUB_CLIENT` commands restrict direct
   linkage. `-client_name` sets the client; otherwise its name is inferred from
   the output basename, removing `lib` and the suffix beginning with `.` or `_`.
