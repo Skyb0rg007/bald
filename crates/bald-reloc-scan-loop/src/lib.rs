@@ -355,25 +355,20 @@ pub enum EhField {
     Other,
 }
 
-/// The [`RelocScan::eh_frame`] every target with a writable `.eh_frame`
-/// relocation set shares. The frame writer applies these relocations
-/// itself, and `.eh_frame` is read-only, so none of them can become a
-/// dynamic relocation: like lld, a position-independent output refuses an
-/// absolute pointer to anything that moves ("recompile with -fPIC"), and a
-/// shared library a PC-relative one to a symbol the loader may preempt. An
-/// executable's import gets a canonical PLT entry or a copy, as for any
-/// direct reference, so the field has an address to hold. `field` sorts the
-/// target's relocation types; `name` names them for the messages.
+/// The [`RelocScan::eh_frame`] targets with a writable `.eh_frame`
+/// relocation set share. The frame writer applies these itself and
+/// `.eh_frame` is read-only, so none can become a dynamic relocation: as in
+/// lld, a PIC output refuses an absolute pointer to anything that moves
+/// ("recompile with -fPIC"), and a shared library a PC-relative one to a
+/// preemptible symbol; an executable's import gets a canonical PLT entry or
+/// a copy. `field` sorts the target's types; `name` names them.
 ///
-/// Only globals are looked at here. Nearly every relocation names a local
-/// (an FDE's function or LSDA), which has its address in this image; the
-/// frame writer, which classifies every field anyway, refuses a local an
-/// absolute field cannot hold in a PIC image. Sixteen relocations are tested
-/// with one compare of their largest `r_info`, which carries the symbol in
-/// its high half.
+/// Only globals are looked at: nearly every relocation names a local (an
+/// FDE's function or LSDA), which the frame writer checks as it classifies
+/// every field. Sixteen relocations are tested with one compare of their
+/// largest `r_info`, whose high half carries the symbol.
 ///
-/// Out of line: inlined into [`scan_sections`] it changed how the main
-/// relocation loop compiled, which cost more than the call.
+/// Out of line: inlined into [`scan_sections`] it slowed the main loop more.
 #[inline(never)]
 pub fn scan_eh_frame(
     cx: &FileCx<'_>,
@@ -550,8 +545,13 @@ fn scan_relocations<'a, A: RelocScan, const IFUNCS: bool>(
     out: &mut Demands,
 ) -> Result<()> {
     let (mut decoded, mut index) = (std::mem::MaybeUninit::uninit(), 0);
+    // Allocated input sections' symbol indices were checked as they were read.
+    let loose = cx.obj.sections[shndx].sh_flags & SHF_ALLOC == 0;
     while index < relas.len() {
         let rela = relas.at_with_scratch(index, &mut decoded);
+        if loose && rela.sym() as usize >= cx.obj.symbols.len() {
+            anyhow::bail!("{}: relocation references bad symbol index {}", cx.obj.name, rela.sym());
+        }
         let Some(class) = arch.classify(cx, rela, alloc)? else {
             index += 1;
             continue;
