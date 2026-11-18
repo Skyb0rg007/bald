@@ -714,7 +714,9 @@ fn parse_records<'link, const HEADER: bool>(
                 // Cheap, from this record and the usual local section symbol:
                 // flags the link for `aliased_fdes`.
                 let symbol = r.sym() as usize;
+                // With a header, LLD already reserves its estimated table.
                 if policy.lld
+                    && !policy.header
                     && !found.empty_target
                     && (empty_range(data, pos, pc_enc, obj.elf32)
                         || symbol < obj.first_global
