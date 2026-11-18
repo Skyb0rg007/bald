@@ -64,9 +64,9 @@ fn symbol(image: &Path, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{name} not in {}", image.display()))
 }
 
-/// GNU ld 2.44 and LLD 23 retain a separate input section's ALIGN padding
-/// under SUBALIGN, even when that leaves `g` misaligned. Within one input,
-/// or without SUBALIGN, ALIGN relocations still align `g`'s absolute address.
+/// ALIGN relocations trim mandatory padding to align `g`'s absolute address,
+/// even when SUBALIGN lowers a separate input section's placement alignment.
+/// Check both relaxed and --no-relax links against the reference LLD.
 #[test]
 fn a34_relax_01_align_padding_under_subalign() {
     let dir = scratch("subalign");
@@ -87,7 +87,6 @@ fn a34_relax_01_align_padding_under_subalign() {
                      {second}f:\n nop\n .p2align 4\n.globl g\ng: ret\n"
                 ),
             );
-            let raw_span = symbol(&object, "g") - symbol(&object, "f");
             for subalign in [None, Some(low), Some(16)] {
                 let script = dir.join(format!("{name}-{subalign:?}.ld"));
                 let policy = subalign.map_or_else(String::new, |value| format!("SUBALIGN({value})"));
@@ -106,11 +105,7 @@ fn a34_relax_01_align_padding_under_subalign() {
                     let result = reference_lld(Flavor::LdLld).args(&args).arg("-o").arg(&reference).output().unwrap();
                     assert!(result.status.success(), "{case}: {}", String::from_utf8_lossy(&result.stderr));
                     let expected = (symbol(&reference, "f"), symbol(&reference, "g"));
-                    if split && subalign.is_some() {
-                        assert_eq!(expected.1 - expected.0, raw_span, "{case}: retain input padding");
-                    } else {
-                        assert_eq!(expected.1 % 16, 0, "{case}: align absolute address");
-                    }
+                    assert_eq!(expected.1 % 16, 0, "{case}: align absolute address");
                     for personality in ["ld", "ld.lld"] {
                         let output = dir.join(format!("{case}-{personality}"));
                         let mut args = args.clone();
