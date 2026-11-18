@@ -103,6 +103,12 @@ pub struct Object {
     pub tls_uses: u64,
     /// A hash of its loaded note sections (`bald_input_fingerprint::notes`).
     pub notes: u64,
+    /// For an object a patch laid out again: what an edit that only
+    /// changes bytes of its code and data leaves the same
+    /// (`bald_elf_replace_quiet::signature`; 0 if it has none), and where
+    /// each of its sections such an edit rewrites is (index, address).
+    pub quiet: u64,
+    pub placed: Vec<(u32, u64)>,
 }
 
 /// Retain reference order and the weak subset in one input-symbol walk.
@@ -212,7 +218,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x1a";
+const MAGIC: &[u8; 8] = b"BALDERP\x1b";
 
 /// Where the state of the output that the cache at `cache` records is kept.
 pub fn beside(cache: &std::path::Path) -> std::path::PathBuf {
@@ -284,6 +290,17 @@ impl State {
         let _ = (std::fs::remove_file(&temporary), std::fs::remove_file(&saved));
         let _ = calls::invalidate(cache);
         false
+    }
+    /// Add `verified` to the members the state knows unchanged; a member a
+    /// patch placed is its record's.
+    pub fn remember(&mut self, verified: Vec<(String, u64)>) {
+        let placed: std::collections::HashSet<&str> = self.objects.iter().map(|o| o.key.as_str()).collect();
+        // (In the order of their keys.)
+        let known: std::collections::BTreeMap<String, u64> = (std::mem::take(&mut self.unchanged).into_iter())
+            .chain(verified)
+            .filter(|(key, _)| !placed.contains(key.as_str()))
+            .collect();
+        self.unchanged = known.into_iter().collect();
     }
     pub fn save(&self, cache: &std::path::Path) -> bool {
         Self::staged(cache, self.stage(cache))
@@ -431,6 +448,12 @@ impl State {
             }
             w.u64(object.tls_shape);
             w.u64(object.tls_uses);
+            w.u64(object.quiet);
+            w.u64(object.placed.len() as u64);
+            for &(index, address) in &object.placed {
+                w.u64(u64::from(index));
+                w.u64(address);
+            }
             w.u64(object.notes);
         }
         w.u64(self.unchanged.len() as u64);
@@ -529,6 +552,10 @@ impl State {
             }
             object.tls_shape = r.u64()?;
             object.tls_uses = r.u64()?;
+            object.quiet = r.u64()?;
+            for _ in 0..r.count()? {
+                object.placed.push((u32::try_from(r.u64()?).ok()?, r.u64()?));
+            }
             object.notes = r.u64()?;
             state.objects.push(object);
         }
@@ -635,6 +662,8 @@ mod tests {
                 present: Some(vec![(3, 0x9000)]),
                 tls_shape: 7,
                 tls_uses: 8,
+                quiet: 11,
+                placed: vec![(4, 0x9100)],
                 notes: 9,
             }],
             empty_abbreviations: Some(8),

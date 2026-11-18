@@ -150,6 +150,50 @@ fn what_no_patch_moved_is_still_patched_in_place() {
     }
 }
 
+/// An object a patch laid out again is where that patch put it. An edit of
+/// it that only changes bytes of its code and data, with the sections, the
+/// symbols and the relocations it had, is written there between the fields
+/// a link relocates: nothing is asked of the image again. One that names
+/// another function in the same bytes is laid out again.
+#[test]
+fn a_quiet_edit_of_an_object_a_patch_moved_is_written_where_it_is() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let mut t = TestDir::new();
+    let value = |calls: &str, body: &str, word: &str| {
+        format!(
+            "int one(int x);\nint two(int x);\nstatic const char *const words[] = {{ \"{word}\", \"last\" }};\n\
+             int value(int x) {{ return {calls}(x) + {body} + words[x & 1][0]; }}\n"
+        )
+    };
+    let helpers = "int one(int x) { return x + 100; }\nint two(int x) { return x + 200; }\n";
+    let inputs = [
+        t.obj("main.c", MAIN, FLAGS),
+        t.obj("value.c", &value("one", "x * 5", "alpha"), FLAGS),
+        t.obj("helpers.c", helpers, FLAGS),
+        t.obj("greet.c", "const char *greet(void) { return \"hello\"; }\n", FLAGS),
+    ];
+    let (_, log) = link(&t, &inputs, false);
+    assert_eq!(route(&log), "full");
+    let edits = [
+        // It grows: laid out again, with everything asked of the image.
+        (value("one", "x * 5 + (x > 3 ? x * x : 7)", "alpha"), true),
+        // A constant, then a string of the same length: written where it is.
+        (value("one", "x * 9 + (x > 3 ? x * x : 2)", "alpha"), false),
+        (value("one", "x * 9 + (x > 3 ? x * x : 2)", "omega"), false),
+        // Another function called from the same bytes: another relocation.
+        (value("two", "x * 9 + (x > 3 ? x * x : 2)", "omega"), true),
+        (value("two", "x * 7 + (x > 3 ? x * x : 3)", "gamma"), false),
+    ];
+    for (source, asked) in edits {
+        t.obj("value.c", &source, FLAGS);
+        let (_, log) = link(&t, &inputs, false);
+        assert_eq!(log.contains("replace-scan"), asked, "{source}: {log}");
+        assert_runs_like_fresh(&t, &inputs, &log, "replace");
+    }
+}
+
 /// Where a patch re-places, an `--incremental` link lays code out as a plain
 /// link does. A link no patch re-places (one that wraps a name, say) gives
 /// each function a slot to grow in, which is all a patch in place can use.

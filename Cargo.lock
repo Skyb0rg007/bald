@@ -2833,6 +2833,7 @@ dependencies = [
  "bald-elf-replace-image",
  "bald-elf-replace-object",
  "bald-elf-replace-plan",
+ "bald-elf-replace-quiet",
  "bald-elf-replace-reloc",
  "bald-elf-replace-relr",
  "bald-elf-replace-resolve",
@@ -2856,6 +2857,25 @@ dependencies = [
  "bald-args-elf",
  "bald-elf-types",
  "bald-input-types",
+]
+
+[[package]]
+name = "bald-elf-replace-again"
+version = "1.0.0"
+dependencies = [
+ "bald-build-id-ledger",
+ "bald-elf-replace-elf",
+ "bald-elf-replace-image",
+ "bald-elf-replace-old",
+ "bald-elf-replace-quiet",
+ "bald-elf-replace-state",
+ "bald-fast-relink-commit",
+ "bald-fast-relink-plan",
+ "bald-input-cache-state",
+ "bald-output-io",
+ "bald-output-patch",
+ "bald-timing",
+ "memmap2",
 ]
 
 [[package]]
@@ -3306,6 +3326,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-elf-replace-quiet"
+version = "1.0.0"
+dependencies = [
+ "bald-elf-replace-elf",
+ "bald-elf-types",
+ "bald-input-fingerprint",
+]
+
+[[package]]
 name = "bald-elf-replace-reach"
 version = "1.0.0"
 dependencies = [
@@ -3329,6 +3358,7 @@ dependencies = [
  "bald-elf-ctf",
  "bald-elf-replace",
  "bald-elf-replace-admit",
+ "bald-elf-replace-again",
  "bald-elf-replace-churn",
  "bald-elf-replace-complete",
  "bald-elf-replace-ctf",

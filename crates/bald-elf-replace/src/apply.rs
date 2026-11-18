@@ -303,6 +303,10 @@ pub fn record(
         tls_shape: bald_elf_replace_tls::shape(object),
         // (A patch is made only where they are what they were.)
         tls_uses: changed.old.tls_uses.unwrap_or_else(|| bald_elf_replace_tls::uses(Vec::new())),
+        quiet: bald_elf_replace_quiet::signature(object.elf.data).map_or(0, |signature| signature.hash),
+        placed: (laid.address.iter().enumerate())
+            .filter_map(|(index, address)| Some((u32::try_from(index).ok()?, (*address)?)))
+            .collect(),
         notes: bald_elf_replace_image::notes(&object.elf),
         key: changed.key.clone(),
         hash: changed.hash,

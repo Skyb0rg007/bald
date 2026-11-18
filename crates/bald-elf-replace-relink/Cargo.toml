@@ -7,6 +7,7 @@ version = "1.0.0"
 edition.workspace = true
 
 [dependencies]
+bald-elf-replace-again = { path = "../bald-elf-replace-again" }
 bald-elf-replace-admit = { path = "../bald-elf-replace-admit" }
 bald-elf-replace-spaced = { path = "../bald-elf-replace-spaced" }
 bald-elf-replace-zeroed = { path = "../bald-elf-replace-zeroed" }

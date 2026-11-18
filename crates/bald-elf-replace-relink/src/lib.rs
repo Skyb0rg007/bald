@@ -26,6 +26,8 @@ pub struct Attempt {
     shared: bool,
     /// The link folds identical sections.
     icf: bool,
+    /// The link rewrites code by what its bytes are (branches to branches, errata, landing pads).
+    coded: bool,
     /// Only those no symbol of which has its address taken (`--icf=safe`).
     icf_safe: bool,
     property_options: bald_elf_replace_properties::Options,
@@ -38,19 +40,6 @@ pub struct Attempt {
     /// The link's version script, which makes the names it does not keep
     /// global local.
     script: Option<std::sync::Arc<bald_version_script::VersionScript>>,
-}
-/// Add `verified` to the members the state knows unchanged; a member a
-/// patch placed is its record's.
-fn remember(state: &mut State, verified: Vec<(String, u64)>) {
-    let placed: rustc_hash::FxHashSet<&str> = state.objects.iter().map(|o| o.key.as_str()).collect();
-    let mut known: rustc_hash::FxHashMap<String, u64> = std::mem::take(&mut state.unchanged)
-        .into_iter()
-        .chain(verified)
-        .filter(|(key, _)| !placed.contains(key.as_str()))
-        .collect();
-    let mut unchanged: Vec<(String, u64)> = known.drain().collect();
-    unchanged.sort_unstable();
-    state.unchanged = unchanged;
 }
 /// Whether a re-placing patch changed the output since its full link: the
 /// in-place patch's records then describe another image.
@@ -159,6 +148,9 @@ pub fn prepare(
             || elf.dynamic.version_script.is_some(),
         shared,
         icf: args.common.icf != bald_args_common::IcfArg::None,
+        coded: elf.optimization.branch_to_branch
+            || (elf.optimization.fix_cortex_a53_843419 || elf.optimization.fix_cortex_a53_835769)
+            || elf.linking.z_flags.cet.rewrite_endbr,
         icf_safe: args.common.icf == bald_args_common::IcfArg::Safe,
         property_options: bald_elf_replace_properties::Options::of(elf),
         named_order: elf.layout.section_order == bald_args_elf::SectionOrder::SortByName,
@@ -321,11 +313,11 @@ fn place(
         drop(map);
         commit(cache, &attempt.changes, &[]);
         if let Some(mut state) = state {
-            remember(&mut state, verified);
+            state.remember(verified);
             state.save(cache_path);
         } else if !verified.is_empty() {
             let mut ledger = State::default();
-            remember(&mut ledger, verified);
+            ledger.remember(verified);
             verified::save(cache, loaded, &ledger.unchanged);
         }
         bald_input_cache_state::set_recent_fast_relink_best_effort(cache, true);
@@ -333,6 +325,16 @@ fn place(
         return Ok(());
     }
     bald_elf_replace_old::tried(&inputs, image.len(), loaded, cache_path)?;
+    // An edit that only changes bytes of objects a patch laid out before
+    // is written where they are, unless the link reads its code's bytes.
+    let read = attempt.icf || attempt.coded || attempt.changes.churn.is_some();
+    if let Some(quiet) = bald_elf_replace_again::plan(&parsed, state.as_ref(), &inputs, read) {
+        // (The output is staged only with no mapping of it left.)
+        drop((tables, parsed));
+        drop(shelf);
+        drop(map);
+        return quiet.apply((&file, output, transaction), (cache, &attempt.changes), timer);
+    }
     let mut changed = Vec::with_capacity(inputs.len());
     let keys = cache.name_hash_keys().ok_or("no cache name keys")?;
     let mut visibility = bald_elf_replace_imports::Visibility::default();
@@ -595,7 +597,7 @@ fn place(
         let placed = state.objects.iter_mut().filter(|object| object.key == key);
         placed.for_each(|object| (object.used, object.owner) = (names.clone(), owner));
     }
-    remember(&mut state, verified);
+    state.remember(verified);
     let mut write = || -> std::io::Result<()> {
         file.set_len(patched.length)?;
         let mut buffer = Vec::new();
