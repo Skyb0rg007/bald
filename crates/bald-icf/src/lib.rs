@@ -127,7 +127,9 @@ pub fn compute(
         fde_indexes: &fde_indexes,
         lsda_indexes: &locations.lsda_indexes,
     };
-    let builtin_prefixes = policy.script.is_none() && policy.binding.lld && policy.keep_text_prefix;
+    // Without a script, LLD folds only within one output section.
+    let builtin_outputs = policy.script.is_none() && policy.binding.lld;
+    let keep_text_prefix = policy.keep_text_prefix;
     let mut candidates: Vec<Option<Cand>> = locations
         .order
         .par_iter()
@@ -135,8 +137,8 @@ pub fn compute(
         .map(|(index, &section)| {
             let fingerprint = locations.fingerprints.get(index).copied().unwrap_or(0);
             build_candidate(&context, section, fingerprint, |candidate, name| {
-                if builtin_prefixes {
-                    candidate.seed = bald_icf_types::h(candidate.seed, builtin_output_group(name));
+                if builtin_outputs {
+                    candidate.seed = bald_icf_types::h(candidate.seed, lld_output_group(name, keep_text_prefix));
                 }
             })
         })
@@ -195,8 +197,24 @@ pub fn compute(
         .collect())
 }
 
-/// Candidate eligibility limits names to these built-in output families.
-/// Keep their identity in one small ordinal, without hashing section names.
+/// The output section LLD gives an input without a script: the built-in
+/// text families as one small ordinal, any other name by its output name
+/// (LLD makes a separate output for each orphan name).
+#[inline(always)]
+fn lld_output_group(name: &[u8], keep_text_prefix: bool) -> u64 {
+    let text = name == b".text" || name.starts_with(b".text.");
+    if text && !keep_text_prefix {
+        return 0;
+    }
+    if text || keep_text_prefix && (name == b".ltext" || name.starts_with(b".ltext.")) {
+        return builtin_output_group(name);
+    }
+    let output = bald_layout_bin_names::orphan_output_name("", name, keep_text_prefix, true);
+    let mut hasher = rustc_hash::FxHasher::default();
+    std::hash::Hasher::write(&mut hasher, output);
+    std::hash::Hasher::finish(&hasher) | 1 << 63
+}
+/// The built-in text and read-only families, as one small ordinal.
 #[inline(always)]
 fn builtin_output_group(name: &[u8]) -> u64 {
     if let Some(suffix) = name.strip_prefix(b".text.") {
