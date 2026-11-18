@@ -148,18 +148,34 @@ fn a_later_tls_contributor_still_gets_a_tls_template() {
         return;
     }
     let mut t = TestDir::new();
-    t.compile("plain.s", ".section .pool,\"aw\",@progbits\n.quad 7\n", &[]);
-    t.compile(
+    let plain = t.obj("plain.s", ".section .pool,\"aw\",@progbits\n.quad 7\n", &[]);
+    let tls = t.obj(
         "tls.s",
         ".section .pool,\"awT\",@progbits\n\
         .globl value\n.type value,@tls_object\nvalue: .quad 42\n",
         &[],
     );
-    let lib = t.link_ok(&["-shared"]);
+    // Both personalities reject mixing ordinary and TLS storage, even though
+    // GNU ld permits it. Keep that contract separate from valid TLS merging.
+    for personality in ["gnu", "lld"] {
+        let mode = format!("--personality={personality}");
+        for objects in [[&plain, &tls], [&tls, &plain]] {
+            t.objects = objects.into_iter().cloned().collect();
+            let (_, out) = t.link(&["-shared", &mode]);
+            assert!(!out.status.success(), "{mode}: mixed TLS storage was accepted");
+            assert!(String::from_utf8_lossy(&out.stderr).contains("incompatible section flags"), "{out:?}");
+        }
+    }
+    let padding = t.obj("padding.s", ".section .pool,\"awT\",@progbits\n.quad 7\n", &[]);
+    t.objects = vec![padding, tls];
     let client = t.obj("client.c", "extern __thread long value; int main(void) { return value != 42; }", &[]);
     let exe = t.path("client");
-    output_ok(Command::new("cc").arg(client).arg(lib).arg("-o").arg(&exe), "TLS client");
-    assert_eq!(run(&exe).status.code(), Some(0));
+    for personality in ["gnu", "lld"] {
+        let mode = format!("--personality={personality}");
+        let lib = t.link_ok(&["-shared", &mode]);
+        output_ok(Command::new("cc").arg(&client).arg(lib).arg("-o").arg(&exe), "TLS client");
+        assert_eq!(run(&exe).status.code(), Some(0), "{mode}: later TLS contributor");
+    }
 }
 
 #[test]
