@@ -241,6 +241,11 @@ pub fn handle<'arg, I: Iterator<Item = &'arg str>>(arg: &str, argv: &mut I, mut 
         // output as a section of their own (e.g. __TEXT,__info_plist).
         "-sectcreate" | "-segcreate" => {
             let seg = next(arg)?.to_string();
+            // The linker writes these segments itself: a section in either
+            // would give the image two of one name, or map __PAGEZERO.
+            if matches!(seg.as_str(), "__LINKEDIT" | "__PAGEZERO") {
+                bail!("{arg}: cannot add a section to {seg}");
+            }
             let sect = next(arg)?.to_string();
             let path = PathBuf::from(next(arg)?);
             // Hash exactly the snapshot the backend emits. Reopening the
