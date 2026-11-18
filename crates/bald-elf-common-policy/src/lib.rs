@@ -317,15 +317,16 @@ pub fn dynamic_list(args: &bald_args_elf::ElfArgs, has_dsos: bool) -> Option<&ba
     })
 }
 
-/// Warn and ignore weak-import switches that the GNU backend does not implement.
+/// Warn and ignore weak-import switches that the GNU backend does not
+/// implement, and, as GNU ld does, `-z dynamic-undefined-weak` in an
+/// executable without an interpreter, whose undefined weaks resolve to zero.
 pub fn dynamic_undefined_weak(
     requested: Option<bool>,
-    arch: bald_elf_types::Arch,
-    lld: bool,
+    (arch, lld, no_interpreter): (bald_elf_types::Arch, bool, bool),
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Option<bool> {
     if !lld
-        && !targets::dynamic_undefined_weak_supported(arch)
+        && (!targets::dynamic_undefined_weak_supported(arch) || no_interpreter && requested == Some(true))
         && let Some(dynamic) = requested
     {
         let keyword = if dynamic { "dynamic-undefined-weak" } else { "nodynamic-undefined-weak" };
