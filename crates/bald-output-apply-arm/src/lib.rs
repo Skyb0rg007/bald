@@ -96,6 +96,45 @@ pub struct ApplyInput {
     pub lld: bool,
 }
 
+impl ApplyInput {
+    /// SB fields consume the symbol state and segment origin, without GOT,
+    /// branch or TLS routing. Other application context is irrelevant.
+    #[inline]
+    pub fn for_static_base(
+        offset: usize,
+        rtype: u32,
+        static_base: i64,
+        symbol: i64,
+        addend: i64,
+        thumb_target: bool,
+    ) -> Self {
+        debug_assert!(bald_elf_arm::static_base_relative(rtype));
+        Self {
+            offset,
+            rtype,
+            static_base,
+            symbol,
+            addend,
+            thumb_target,
+            place: 0,
+            thread_pointer: 0,
+            tls_block: 0,
+            got: 0,
+            got_slot: None,
+            tls_desc: TlsDesc::Local,
+            undef_weak: false,
+            plt_entry: false,
+            thunk: None,
+            symbolic: false,
+            fix_v4bx: false,
+            v4bx_interworking: false,
+            cpu_arch: 0,
+            no_blx: false,
+            lld: false,
+        }
+    }
+}
+
 /// The field a whole rewritten instruction occupies.
 const fn insn_field(thumb: bool) -> Field {
     if thumb { Field::ThumbBranch25 } else { Field::Word }

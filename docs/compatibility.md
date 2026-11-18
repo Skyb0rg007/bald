@@ -3242,10 +3242,9 @@ including for `-r` and `--emit-relocs`.
   but keeps one naming a protected import symbolic, as lld does, where GNU
   ld copies it or makes its entry canonical anyway). `R_ARM_TLS_DESCSEQ`-style relaxation
   hints and pre-EABI relocations are refused.
-- **Static base / RWPI.** ld.lld mode measures SB relocations from the target
-  symbol's load segment. GNU mode uses zero for MOVW/MOVT BREL and the target
-  output section's base for SB groups, matching GNU ld 2.42. Like GNU ld,
-  GNU mode refuses `SBREL32`; ld.lld mode supports it.
+- **Static base / RWPI.** Both drivers use the word-aligned start of the
+  target symbol's load segment as the addressing origin for `SBREL32`,
+  MOVW/MOVT BREL and SB group relocations.
 - **Interworking.** Calls become BL or BLX to match the target state. State-
   changing B/B.W and branches beyond their reach (±16 MiB for Thumb, ±32 MiB
   for ARM-state BL/BLX/B, checked exactly as in GNU ld and lld) go through

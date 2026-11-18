@@ -156,19 +156,13 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
         place_state
     };
     let thumb_target = !plt_entry && branch::target_is_thumb(s as u64, place_state);
-    let zero_tls = layout.lld
-        && undef_weak
-        && layout.weak_tls(
-            obj,
-            resolution,
-            InputSymbolId::new(job.section.file(), SymbolId::from_usize_unchecked(sym_idx)),
-        );
+    let zero_tls = layout.lld && undef_weak && layout.weak_tls(obj, resolution, target_id);
     bald_output_apply_arm::apply::<BE>(
         dst,
         bald_output_apply_arm::ApplyInput {
             offset: off,
             rtype,
-            static_base: layout.arm_static_base(rtype, s),
+            static_base: 0,
             symbol: s,
             addend,
             place,
@@ -192,5 +186,25 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
             lld: layout.lld,
         },
         &err_ctx,
+    )
+}
+
+#[inline(never)]
+pub(super) fn apply_arm_static_base<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_>) -> Result<()> {
+    let ApplyInput { job, obj, resolution, layout, rtype, sym_idx, symbol, addend, off, .. } = input;
+    let base = layout.arm_static_base(rtype, symbol);
+    let thumb = symbol & 1 != 0
+        && bald_arm_symbol_state::place_policy(
+            layout.files,
+            Some(resolution),
+            layout.lld,
+            job.section.file().index(),
+            sym_idx,
+        )
+        .is_none();
+    bald_output_apply_arm::apply::<BE>(
+        dst,
+        bald_output_apply_arm::ApplyInput::for_static_base(off, rtype, base, symbol, addend, thumb),
+        &|what| reloc_err(obj, rtype, sym_idx, what),
     )
 }

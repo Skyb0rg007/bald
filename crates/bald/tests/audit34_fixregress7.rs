@@ -154,3 +154,43 @@ fn gnu_arm_thumb_function_with_an_odd_addend_is_s_plus_a_or_t() {
         assert_eq!(out.status.code(), Some(42), "{driver}: odd addend lost the Thumb state bit");
     }
 }
+
+#[test]
+fn arm_static_base_is_the_same_for_mov_group_and_word_relocations() {
+    let Some(qemu) = qemu_arm() else {
+        eprintln!("skipping: qemu-arm not found");
+        return;
+    };
+    let dir = scratch("static-base");
+    std::fs::write(
+        dir.join("w.s"),
+        ".syntax unified\n.arm\n.text\n.globl _start\n_start:\n\
+         ldr r9, base\n\
+         .reloc ., R_ARM_MOVW_BREL_NC, value\nmovw r0, #0\n\
+         .reloc ., R_ARM_MOVT_BREL, value\nmovt r0, #0\n\
+         .reloc ., R_ARM_ALU_SB_G0, value\nadd r1, r9, #0\n\
+         add r0, r9, r0\ncmp r0, r1\nbne fail\n\
+         ldr r2, offset\nadd r2, r9, r2\ncmp r0, r2\nbne fail\n\
+         .reloc ., R_ARM_MOVW_BREL_NC, _start\nmovw r3, #0\n\
+         .reloc ., R_ARM_MOVT_BREL, _start\nmovt r3, #0\ncmp r3, #0\nbne fail\n\
+         ldr r0, [r0]\nb exit\nfail: mov r0, #99\nexit: mov r7, #1\nsvc #0\n\
+         base: .word origin\n.reloc ., R_ARM_SBREL32, value\noffset: .word 0\n\
+         .data\n.globl origin, value\norigin: .space 12\n\
+         .section .more,\"aw\",%progbits\nvalue: .word 37\n\
+         .section .note.GNU-stack,\"\",%progbits\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("layout.ld"),
+        "PHDRS { code PT_LOAD FLAGS(5); data PT_LOAD FLAGS(6); }\n\
+         SECTIONS { .text 0x10000 : { *(.text) } :code .data 0x20000 : { *(.data) } :data\n\
+         .more : { *(.more) } :data }\n",
+    )
+    .unwrap();
+    ok("llvm-mc", &["-filetype=obj", "-triple", "armv7a-linux-gnueabihf", "w.s", "-o", "w.o"], &dir);
+    for driver in ["ld", "ld.lld"] {
+        link(&dir, driver, &["-static", "-T", "layout.ld", "-o", "w", "w.o"]);
+        let out = run(qemu, &["./w"], &dir);
+        assert_eq!(out.status.code(), Some(37), "{driver}: static-base references disagree");
+    }
+}

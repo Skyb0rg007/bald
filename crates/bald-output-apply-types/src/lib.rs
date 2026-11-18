@@ -602,25 +602,15 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
 
 impl RelocationLayout<'_, '_> {
     /// Static-base lookup is confined to ARM SB relocations.
+    #[inline]
     pub fn arm_static_base(&self, rtype: u32, symbol: i64) -> i64 {
         if !matches!(rtype, 9 | 70..=89) {
             return 0;
         }
-        if !self.lld {
-            return if (70..=83).contains(&rtype) {
-                self.outsecs
-                    .iter()
-                    .find(|section| {
-                        (section.addr..section.addr.saturating_add(section.size)).contains(&(symbol as u64))
-                    })
-                    .map_or(0, |section| section.addr as i64)
-            } else {
-                0
-            };
-        }
+        // AAELF32 uses one word-aligned addressing origin per output segment.
         self.segments
             .iter()
-            .find(|seg| (seg.vaddr..seg.vaddr.saturating_add(seg.memsz)).contains(&(symbol as u64)))
-            .map_or(0, |seg| seg.vaddr as i64)
+            .find(|seg| seg.vaddr <= symbol as u64 && (symbol as u64 - seg.vaddr) < seg.memsz)
+            .map_or(0, |seg| (seg.vaddr & !3) as i64)
     }
 }

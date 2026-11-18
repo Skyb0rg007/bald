@@ -699,7 +699,11 @@ fn apply_relocations_loop<
                 bald_elf_arm::store::<BE>(word, bald_elf_arm::Field::Word, (s + a) as u32);
                 continue;
             }
-            arch::apply_arm::<BE>(dst, input)?;
+            if bald_elf_arm::static_base_relative(rtype) {
+                arch::apply_arm_static_base::<BE>(dst, input)?;
+            } else {
+                arch::apply_arm::<BE>(dst, input)?;
+            }
             continue;
         }
         if X86
