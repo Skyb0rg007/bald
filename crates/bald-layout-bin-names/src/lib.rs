@@ -754,7 +754,8 @@ pub fn refresh_metadata_offsets(
                 | bald_layout_script_types::ScriptItem::Merged { .. } => None,
             };
             if let Some(source) = source.filter(|&source| source != host) {
-                outsecs[source].offset = outsecs[host].offset + outsecs[source].addr - outsecs[host].addr;
+                let delta = outsecs[source].addr.saturating_sub(outsecs[host].addr);
+                outsecs[source].offset = outsecs[host].offset + delta;
             }
         }
     }

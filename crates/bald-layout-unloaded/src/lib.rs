@@ -9,18 +9,27 @@ use bald_elf_types::{Arch, SHF_ALLOC};
 use bald_layout_merge_types::{OutputSection, OutputSectionId};
 
 /// Place the sections `order` names that a link does not load from file
-/// offset `off` on, advancing it.
-pub fn lay_out(outsecs: &mut [OutputSection], order: &[OutputSectionId], off: &mut u64) {
+/// offset `off` on, advancing it. A size a script's location counter wrapped
+/// (moved backwards) leaves no file offset to place the section at.
+pub fn lay_out(outsecs: &mut [OutputSection], order: &[OutputSectionId], off: &mut u64) -> anyhow::Result<()> {
     for &i in order {
         let section = &mut outsecs[i];
         if section.flags & SHF_ALLOC == 0 && !section.is_nobits() {
-            *off = align_up(*off, section.align.max(1));
-            section.offset = FileOffset::new(*off);
-            *off += section.size;
+            let start = off.checked_next_multiple_of(section.align.max(1));
+            let Some((start, end)) = start.and_then(|start| Some((start, start.checked_add(section.size)?))) else {
+                return Err(bald_error::invalid_invocation(format!(
+                    "unable to place section {} at file offset {:#x}; check your linker script for overflows",
+                    section.name.escape_ascii(),
+                    *off
+                )));
+            };
+            section.offset = FileOffset::new(start);
+            *off = end;
         } else if section.flags & SHF_ALLOC == 0 {
             section.offset = FileOffset::new(*off);
         }
     }
+    Ok(())
 }
 
 /// The room after a debug section of `size` bytes.

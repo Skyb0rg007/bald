@@ -7771,9 +7771,11 @@ dependencies = [
 name = "bald-layout-unloaded"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "bald-address-domains",
  "bald-arithmetic",
  "bald-elf-types",
+ "bald-error",
  "bald-layout-merge-types",
 ]
 

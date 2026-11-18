@@ -245,15 +245,15 @@ fn ordered_addresses(
     ordered: user_placement::order::OrderedLayout,
     outsecs: &mut [OutputSection],
     order: &[OutputSectionId],
-) -> AssignedAddresses {
+) -> Result<AssignedAddresses> {
     let mut off = ordered.off;
-    bald_layout_unloaded::lay_out(outsecs, order, &mut off);
+    bald_layout_unloaded::lay_out(outsecs, order, &mut off)?;
     let (relro_addr, relro_size) = ordered.relro.unwrap_or((0, 0));
     let relro_offset = outsecs
         .iter()
         .find(|s| s.flags & SHF_ALLOC != 0 && !s.is_nobits() && s.addr == relro_addr)
         .map_or(0, |s| s.offset.get());
-    AssignedAddresses {
+    Ok(AssignedAddresses {
         headers_addr: ordered.headers_addr,
         adjusted_phnum: None,
         unused_phdrs: 0,
@@ -267,7 +267,7 @@ fn ordered_addresses(
         relro_addr,
         relro_offset,
         relro_size,
-    }
+    })
 }
 pub fn prepare<'link>(
     (reuse, diagnostics): (Option<&bald_relink_reuse::Session>, &Diagnostics),
@@ -734,7 +734,7 @@ pub fn prepare<'link>(
         relro_offset,
         relro_size,
     } = match ordered {
-        Some(ordered) => ordered_addresses(ordered, &mut outsecs, &order),
+        Some(ordered) => ordered_addresses(ordered, &mut outsecs, &order)?,
         None => assign_addresses(
             AddressInputs {
                 diagnostics,

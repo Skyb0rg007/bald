@@ -368,7 +368,7 @@ pub(super) fn assign(
                 })
                 .map_or(FileOffset::new(relro_addr.saturating_sub(base)), |s| s.offset + (relro_addr - s.addr));
             let mut off = laid.file_end;
-            bald_layout_unloaded::lay_out(outputs, input.order, &mut off);
+            bald_layout_unloaded::lay_out(outputs, input.order, &mut off)?;
             bald_layout_bin_names::refresh_metadata_offsets(input.script_plans, outputs);
             let unused_phdrs =
                 if reserve_headers { (headers - ehdr_size(input.arch)) / phdr_size(input.arch) - phnum } else { 0 };
