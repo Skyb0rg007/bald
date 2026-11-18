@@ -185,12 +185,21 @@ class Metadata(unittest.TestCase):
                     sections = self.run_tool(['readelf', '-SW', 'out']).stdout
                     tls = int(re.search(r'\.tdata\s+PROGBITS\s+([0-9a-f]+)', sections)[1], 16)
                     table = self.run_tool(['readelf', '-sW', 'out']).stdout
+                    # Absolute STT_TLS values are module-relative offsets in
+                    # both Bald personalities, including after -r. GNU ld
+                    # subtracts the output TLS VMA even for SHN_ABS; retain
+                    # that reference observation separately from Bald's ABI
+                    # policy (also covered by elf_dropped_definitions).
+                    gnu_reference = not lld and linker == pair[0]
                     for name, expected in [('absolute', 5), ('local_tls', 7)]:
-                        row = next(line.split() for line in table.splitlines() if line.split()[-1:] == [name])
-                        self.assertEqual(row[6], 'ABS')
-                        value = int(row[1], 16)
-                        self.assertEqual((value + (0 if lld else tls)) % (1 << 64), expected,
-                                         (linker, partial, name, row))
+                        rows = [line.split() for line in table.splitlines()
+                                if line.split()[-1:] == [name]]
+                        self.assertTrue(rows, (linker, partial, name, table))
+                        for row in rows:  # Check every .symtab/.dynsym occurrence.
+                            self.assertEqual((row[3], row[6]), ('TLS', 'ABS'))
+                            value = int(row[1], 16)
+                            self.assertEqual((value + (tls if gnu_reference else 0)) % (1 << 64),
+                                             expected, (linker, partial, name, row))
 
     def test_borrowed_visibility_merges_regular_declarations(self):
         for reference_visibility in ['hidden', 'protected', 'internal']:
