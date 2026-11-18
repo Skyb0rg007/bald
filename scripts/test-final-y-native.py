@@ -8,6 +8,7 @@ from reference_lld import reference_lld
 
 previous = load_script('test-final-y-ppc.py', 'final_y_ppc')
 base = previous.base
+absolute_contract = load_script('test-macho-absolute-export-contract.py', 'final_y_absolute_contract')
 
 
 class FinalY(previous.FinalY):
@@ -168,13 +169,28 @@ class FinalY(previous.FinalY):
         self.run_tool([reference_lld('ld64.lld'), '-dylib', '-arch', 'x86_64',
                        '-platform_version', 'macos', '11.0', '11.0', '-o', 'libSystem.dylib',
                        '-install_name', '/usr/lib/libSystem.B.dylib', obj])
-        outputs = []
-        for linker in [reference_lld('ld64.lld'), self.root / 'ld64.lld']:
+        for reference, linker in [(True, reference_lld('ld64.lld')),
+                                  (False, self.root / 'ld64.lld')]:
             self.run_tool([linker, '-arch', 'x86_64', '-platform_version', 'macos', '11.0', '11.0',
                            '-o', 'out', obj, 'libSystem.dylib', '-e', '_main'])
             exports = self.run_tool(['llvm-objdump', '--macho', '--exports-trie', 'out']).stdout
-            outputs.append(next(line.strip() for line in exports.splitlines() if '_absolute' in line))
-        self.assertEqual(*outputs)
+            row = next(line.strip() for line in exports.splitlines() if '_absolute' in line)
+            self.assertIn('_absolute [absolute]', row)
+            image = self.root / 'out'
+            metadata = absolute_contract.macho(image)
+            image_base = next(struct.unpack_from('<Q', payload, 24)[0]
+                              for cmd, payload in metadata['commands']
+                              if cmd == 0x19 and payload[8:24].rstrip(b'\0') == b'__TEXT')
+            self.assertNotEqual(image_base, 0, 'exercise absolute exports at a nonzero image base')
+            # Dyld consumes KIND_ABSOLUTE without adding the image base. LLD
+            # subtracts it, while Bald preserves the raw N_ABS value as ld64 does.
+            # llvm-objdump adds the image base to its displayed trie address,
+            # so matching that presentation would copy LLD's incorrect payload.
+            expected = (0x1234 - image_base) % (1 << 64) if reference else 0x1234
+            self.assertEqual(absolute_contract.exports(image)['_absolute'], (2, expected),
+                             (linker, image_base, row))
+            symbol = metadata['symbols']['_absolute']
+            self.assertEqual((symbol[0] & 0x0e, symbol[3]), (2, 0x1234))
 
 
 if __name__ == '__main__':
