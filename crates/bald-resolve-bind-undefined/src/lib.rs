@@ -327,10 +327,12 @@ fn reference_lost_strong<'link>(
                 continue;
             };
             for rela in relas {
-                if let Some(&global) = symbols.get(&(rela.sym() as usize)) {
-                    globals[global]
-                        .strong_ref()
-                        .get_or_insert(StrongReference::File(bald_input_types::FileId::from_usize_unchecked(file)));
+                if let Some(&global) = symbols.get(&(rela.sym() as usize))
+                    && globals[global].strong_ref().is_none()
+                {
+                    globals[global].set_strong_ref(Some(StrongReference::File(
+                        bald_input_types::FileId::from_usize_unchecked(file),
+                    )));
                 }
             }
         }
