@@ -1025,6 +1025,10 @@ too.
   error (ld.lld, and bald run as `ld.lld`, lay it out);
   `BYTE`/`SHORT`/`LONG`/`QUAD`
   and `=fill`; `DATA_SEGMENT_ALIGN`/`DATA_SEGMENT_RELRO_END`/`DATA_SEGMENT_END`.
+- A script that splits RELRO sections into several runs gets one
+  PT_GNU_RELRO, not lld 23's one per run: runs separated only by read-only
+  data share a header, and otherwise only the first run is protected. glibc
+  honours a single PT_GNU_RELRO either way.
 - `OVERLAY` with `__load_start_*`/`__load_stop_*`. Each member that needs
   range-extension thunks or erratum stubs (Cortex-A53, Cortex-A8 and the
   other 32-bit ARM fixes) gets its own, as in GNU ld, and its branches go to
@@ -1499,6 +1503,12 @@ too.
   linkers do (0777 less the umask for executables).
 - **`--incremental`** leaves room in the output so more edits can be patched,
   at the cost of a larger file.
+- **Duplicate definitions.** Where input order picks between weak
+  definitions a patch cannot prove identical, the link is full. A changed
+  object's COMDAT copy (a C++ inline function, template or vtable) is taken
+  to equal the copy the output already has, as the one-definition rule
+  requires: a patch keeps that copy even when a full link would take the
+  changed object's, which differs only if the two were compiled differently.
 - **LTO.** A link that ran LLVMgold or GCC's `liblto_plugin` is reused only when nothing
   changed, and is never patched: any changed input, native objects included,
   means a full link, in which ThinLTO recompiles only the modules the edit
