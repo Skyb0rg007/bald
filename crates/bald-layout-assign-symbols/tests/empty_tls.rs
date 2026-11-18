@@ -124,7 +124,8 @@ fn omitted_empty_tls_symbols_use_the_first_description_even_without_a_tls_header
                     Sym { st_name: 0, st_info: STT_TLS, st_other: 0, st_shndx: shndx, st_value: 0, st_size: 0 };
                 for output in &outputs {
                     let value = output.addr + 7;
-                    let expected = value.wrapping_sub(base);
+                    // Absolute TLS symbols already carry a module-relative offset.
+                    let expected = if shndx == SHN_ABS { value } else { value.wrapping_sub(base) };
                     assert_eq!(prep.tls_offset(&symbol, value, "input").unwrap(), expected);
                     assert_eq!(prep.local_tls_offset(&symbol, value, 0), expected);
                 }
