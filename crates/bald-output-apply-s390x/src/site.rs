@@ -76,20 +76,27 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
     };
     let definition = global.map(|global| resolution.globals[global.index()].def);
     let undef_weak = global.is_some_and(|g| resolution.globals[g.index()].is_unbound_weak());
-    // GNU turns LARL of a locally bound undefined weak into an absolute
-    // zero load, including in DSOs where a PC-relative zero would load B.
+    // Keep the weak address's addend when replacing PC-relative instructions
+    // with load-bias-independent constants, including locally bound DSO uses.
     if !layout.lld
-        && !interposable
         && undef_weak
         && symbol == 0
         && rtype == bald_elf_s390x::R_390_PC32DBL
-        && let Some(start) = offset.checked_sub(2)
-        && let Some(insn) = dst.get_mut(start..start + 6)
-        && insn[0] == 0xc0
-        && insn[1] & 15 == 0
+        && (!layout.shared || !interposable)
     {
-        insn.copy_from_slice(&[0xe3, insn[1] & 0xf0, 0, 0, 0, 0x71]);
-        return Ok(());
+        // Keep the canonical zero-address load in the original direct path.
+        if addend == 2
+            && let Some(start) = offset.checked_sub(2)
+            && let Some(insn) = dst.get_mut(start..start + 6)
+            && insn[0] == 0xc0
+            && insn[1] & 15 == 0
+        {
+            insn.copy_from_slice(&[0xe3, insn[1] & 0xf0, 0, 0, 0, 0x71]);
+            return Ok(());
+        }
+        if crate::rewrite_undefined_weak(dst, offset, addend, layout.pie || layout.shared, err)? {
+            return Ok(());
+        }
     }
     // Every PLT form names L, including literals outside executable input.
     // Weak imports keep S == 0 even when the scan allocated a callable L.
@@ -147,17 +154,6 @@ pub fn apply_site(dst: &mut [u8], site: Site<'_, '_>, err: &dyn Fn(&str) -> anyh
         && (rtype == bald_elf_s390x::R_390_PC64 && (layout.shared || layout.pie) || writable_import_pc)
         && interposable
         && global.is_none_or(|g| layout.global_flags[g.index()] & (bald_reloc_scan::GF_RELAXABLE | GF_BASE_REL) == 0);
-    // GNU rewrites these weak targets regardless of addend. Even an ordinary
-    // instruction has addend +2, compensating for the relocated field offset.
-    if !layout.lld
-        && rtype == bald_elf_s390x::R_390_PC32DBL
-        && undef_weak
-        && (!layout.shared || !interposable)
-        && symbol == 0
-        && crate::rewrite_undefined_weak(dst, offset)
-    {
-        return Ok(());
-    }
     apply(
         dst,
         ApplyInput {

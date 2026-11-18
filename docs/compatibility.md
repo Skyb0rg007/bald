@@ -3715,6 +3715,13 @@ from glibc C and C++, following mold's `arch-s390x.cc`.
   read-only words stay symbolic. GNU non-PIE mode keeps COPY/canonical PLT
   for ordinary imports; protected words stay symbolic to preserve pointer
   equality (GNU ld 2.44 instead permits dangerous protected copies).
+- **Undefined weak addresses.** GNU-mode LARL rewrites preserve the symbol
+  addend when materializing a constant address, including in PIEs and locally
+  bound shared-library references. A short displacement uses LAY; larger
+  signed or unsigned 32-bit values use LGFI or LLILF. Fixed images can retain
+  a reachable PC-relative LARL for larger values; a position-independent
+  address that cannot be materialized in one instruction is diagnosed.
+  GNU ld instead replaces these addresses with zero regardless of addend.
 - **PLT/GOT.** mold's 48-byte PLT0 and 16-byte entries; lazy slots point at
   PLT0. `.got` has three reserved words with `_DYNAMIC` first
   (`_GLOBAL_OFFSET_TABLE_`); `.got.plt[0]` is `_DYNAMIC`. COPY, canonical PLT,

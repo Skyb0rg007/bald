@@ -113,21 +113,50 @@ fn put20(dst: &mut [u8], off: usize, value: i64) {
     put(dst, off, 4, field);
 }
 
-/// GNU resolves an unbound weak LARL to a constant zero, independent of load bias.
-pub(crate) fn rewrite_undefined_weak(dst: &mut [u8], offset: usize) -> bool {
-    let Some(start) = offset.checked_sub(2) else { return false };
-    let Some(end) = offset.checked_add(4) else { return false };
-    let Some(code) = dst.get_mut(start..end) else { return false };
+/// Materialize an unbound weak address independently of load bias. LARL's
+/// relocated field starts two bytes into the instruction, so A includes +2.
+#[cold]
+#[inline(never)]
+pub(crate) fn rewrite_undefined_weak(
+    dst: &mut [u8],
+    offset: usize,
+    addend: i64,
+    pic: bool,
+    err: &dyn Fn(&str) -> anyhow::Error,
+) -> Result<bool> {
+    let Some(start) = offset.checked_sub(2) else { return Ok(false) };
+    let Some(end) = offset.checked_add(4) else { return Ok(false) };
+    let Some(code) = dst.get_mut(start..end) else { return Ok(false) };
     if code[0] != 0xc0 {
-        return false;
+        return Ok(false);
     }
     let register = code[1] & 0xf0;
     match code[1] & 15 {
-        0 => code.copy_from_slice(&[0xe3, register, 0, 0, 0, 0x71]),
+        0 if addend == 2 => code.copy_from_slice(&[0xe3, register, 0, 0, 0, 0x71]),
+        0 => {
+            let value = addend.wrapping_sub(2);
+            if value & 1 != 0 {
+                return Err(err("targets a misaligned address"));
+            }
+            if fits_signed(value, 20) {
+                code.copy_from_slice(&[0xe3, register, 0, 0, 0, 0x71]);
+                put20(code, 2, value);
+            } else if i32::try_from(value).is_ok() {
+                code[..2].copy_from_slice(&[0xc0, register | 1]); // lgfi
+                code[2..].copy_from_slice(&(value as i32).to_be_bytes());
+            } else if u32::try_from(value).is_ok() {
+                code[..2].copy_from_slice(&[0xc0, register | 15]); // llilf
+                code[2..].copy_from_slice(&(value as u32).to_be_bytes());
+            } else if pic {
+                return Err(err("cannot materialize this undefined weak address without load bias"));
+            } else {
+                return Ok(false); // A fixed image can retain its PC-relative LARL.
+            }
+        }
         5 => code.copy_from_slice(&[0xc0, 0xf4, 0, 0, 0, 1]),
-        _ => return false,
+        _ => return Ok(false),
     }
-    true
+    Ok(true)
 }
 
 /// Apply one relocation to `dst`, the section's output bytes.
@@ -304,17 +333,17 @@ mod tests {
     fn undefined_weak_instruction_rewrite_preserves_registers_and_ignores_data() {
         for register in 0..16 {
             let mut code = [0xc0, register << 4, 0, 0, 0, 0];
-            assert!(rewrite_undefined_weak(&mut code, 2));
+            assert!(rewrite_undefined_weak(&mut code, 2, 2, false, &|s| anyhow::anyhow!("{s}")).unwrap());
             assert_eq!(code, [0xe3, register << 4, 0, 0, 0, 0x71]);
         }
         let mut call = [0xc0, 0xe5, 0, 0, 0, 0];
-        assert!(rewrite_undefined_weak(&mut call, 2));
+        assert!(rewrite_undefined_weak(&mut call, 2, 2, false, &|s| anyhow::anyhow!("{s}")).unwrap());
         assert_eq!(call, [0xc0, 0xf4, 0, 0, 0, 1]);
         let mut other = [0xc0, 0x12, 1, 2, 3, 4];
-        assert!(!rewrite_undefined_weak(&mut other, 2));
+        assert!(!rewrite_undefined_weak(&mut other, 2, 2, false, &|s| anyhow::anyhow!("{s}")).unwrap());
         assert_eq!(other, [0xc0, 0x12, 1, 2, 3, 4]);
-        assert!(!rewrite_undefined_weak(&mut other, 1));
-        assert!(!rewrite_undefined_weak(&mut other, usize::MAX));
+        assert!(!rewrite_undefined_weak(&mut other, 1, 2, false, &|s| anyhow::anyhow!("{s}")).unwrap());
+        assert!(!rewrite_undefined_weak(&mut other, usize::MAX, 2, false, &|s| anyhow::anyhow!("{s}")).unwrap());
     }
 
     fn input(rtype: u32, symbol: i64, addend: i64, place: i64) -> ApplyInput {
