@@ -321,10 +321,14 @@ pub fn dynamic_list(args: &bald_args_elf::ElfArgs, has_dsos: bool) -> Option<&ba
 /// implement, and, as GNU ld does, `-z dynamic-undefined-weak` in an
 /// executable without an interpreter, whose undefined weaks resolve to zero.
 pub fn dynamic_undefined_weak(
-    requested: Option<bool>,
-    (arch, lld, no_interpreter): (bald_elf_types::Arch, bool, bool),
+    args: &bald_args_elf::ElfArgs,
+    arch: bald_elf_types::Arch,
     diagnostics: &bald_args_diagnostics::Diagnostics,
 ) -> Option<bool> {
+    use bald_args_elf::OutputKind;
+    let (requested, lld) = (args.linking.z_flags.symbols.dynamic_undefined_weak, args.linking.ld_lld);
+    let no_interpreter =
+        matches!(args.output_kind, OutputKind::Executable | OutputKind::Pie) && args.layout.dynamic_linker.is_empty();
     if !lld
         && (!targets::dynamic_undefined_weak_supported(arch) || no_interpreter && requested == Some(true))
         && let Some(dynamic) = requested

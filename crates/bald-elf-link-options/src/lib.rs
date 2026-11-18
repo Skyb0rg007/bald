@@ -701,16 +701,7 @@ pub fn build(inputs: LinkOptionsInputs<'_>) -> Result<Options<'_>> {
         bsymbolic: args.elf.dynamic.bsymbolic,
         excluded_lto_symbols,
         exclude_libs: &args.elf.dynamic.exclude_libs,
-        dynamic_undefined_weak: bald_elf_common_policy::dynamic_undefined_weak(
-            args.elf.linking.z_flags.symbols.dynamic_undefined_weak,
-            (
-                arch,
-                args.elf.linking.ld_lld,
-                matches!(args.elf.output_kind, bald_args_elf::OutputKind::Executable | bald_args_elf::OutputKind::Pie)
-                    && args.elf.layout.dynamic_linker.is_empty(),
-            ),
-            diagnostics,
-        ),
+        dynamic_undefined_weak: bald_elf_common_policy::dynamic_undefined_weak(args.elf, arch, diagnostics),
     };
     let script = ScriptOptions {
         no_cross_refs: !args.elf.linking.no_cross_refs.is_empty(),
