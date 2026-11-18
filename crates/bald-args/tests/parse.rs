@@ -1162,8 +1162,8 @@ fn shared_then_pie_keeps_ignoring_unresolved_symbols() {
 
 /// ld 2.42's long options take one dash, value attached or separate,
 /// except its EXACTLY_TWO_DASHES set, whose one-dash spellings are
-/// short-option clusters; and ld turns every `-lNAME` into `--library=NAME`
-/// before reading long options.
+/// short-option clusters there (as are names starting with `l`): those
+/// that ld.lld reads as the long option are refused.
 #[test]
 fn single_dash_spellings_follow_gnu_ld() {
     let a = ok(&["-orphan-handling=error", "-o", "out", "a.o"]);
@@ -1176,18 +1176,29 @@ fn single_dash_spellings_follow_gnu_ld() {
     let a = ok(&["--Ttext-segment", "0x500000", "a.o"]);
     assert_eq!(a.common.image_base, Some(0x500000));
     assert_eq!(paths(&a), ["F:a.o"]);
-    // `-export-dynamic-symbol=x` is `-e xport-dynamic-symbol=x` in ld.
-    let a = ok(&["-export-dynamic-symbol=main", "a.o"]);
-    assert_eq!(a.common.entry, "xport-dynamic-symbol=main");
-    let a = ok(&["-undefined-version", "a.o"]);
-    assert_eq!(a.elf.dynamic.undefined, ["ndefined-version"]);
-    // `-library=b` is `--library=ibrary=b`; `-library b` names a file b.
-    assert_eq!(paths(&ok(&["-library=b"])), ["L:ibrary=b"]);
-    assert_eq!(paths(&ok(&["-library", "b"])), ["L:ibrary", "F:b"]);
-    assert_eq!(paths(&ok(&["-library-path=d"])), ["L:ibrary-path=d"]);
-    for refused in [&["-architecture", "x", "a.o"][..], &["-no-omagic", "a.o"]] {
+    // ld reads `-export-dynamic-symbol=x` as `-e xport-dynamic-symbol=x`,
+    // `-undefined-version` as `-u ndefined-version` and `-library=b` as the
+    // library `ibrary=b`; ld.lld reads the long options. Neither is taken
+    // for the other: these are refused.
+    for refused in [
+        &["-export-dynamic-symbol=main", "a.o"][..],
+        &["-export-dynamic-symbol-list", "list", "a.o"],
+        &["-undefined-version", "a.o"],
+        &["-library=b"],
+        &["-library", "b"],
+        &["-library-path=d"],
+        &["-mri-script", "x", "a.o"],
+        &["-architecture", "x", "a.o"],
+        &["-no-omagic", "a.o"],
+    ] {
         assert!(p(refused).is_err(), "{refused:?}");
     }
+    let error = p(&["-undefined-version", "a.o"]).err().unwrap().to_string();
+    assert!(
+        error.contains("GNU ld reads this as -u ndefined-version") && error.contains("--undefined-version"),
+        "{error}"
+    );
+    assert_eq!(ok(&["-undefined", "sym", "-lc", "a.o"]).elf.dynamic.undefined, ["sym"]);
 }
 
 /// `-output=x` with one dash is `-o utput=x` in ld, as `-omagic` is.

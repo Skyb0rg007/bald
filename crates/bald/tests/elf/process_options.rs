@@ -1,7 +1,7 @@
 #![cfg(not(windows))]
 
 //! ELF end-to-end tests: mold's process and tooling options (`--chroot`,
-//! `--repro`, `-run`, `--perf`, `--quick-exit`, `--fork`, `--detach`).
+//! `--repro`, `--perf`, `--quick-exit`, `--fork`, `--detach`).
 
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
 use bald_test_support_dynamic::driver::assert_success;
@@ -218,46 +218,17 @@ fn repro_response_quoting_matches_the_replay() {
     );
 }
 
-/// `bald -run CMD`: a compiler driver's exec of its linker runs bald. The
-/// proof is bald's own answers — its version banner and its --perf phases,
-/// which the GNU linker would reject.
+/// mold's `-run COMMAND` is refused by name, and the command is not run.
 #[test]
-fn run_substitutes_bald_for_the_linker_a_driver_executes() {
-    if !elf_x86_64_host() {
-        eprintln!("skipping: host cannot assemble/run x86-64 Linux ELF");
-        return;
-    }
+fn run_mode_is_refused_by_name() {
     let t = TestDir::new();
-    std::fs::write(t.path("prog.c"), "#include <stdio.h>\nint main(void){puts(\"linked\");return 0;}\n").unwrap();
-    let mut drivers = 0;
-    for driver in ["gcc", "clang"] {
-        if Command::new(driver).arg("--version").output().is_err() {
-            eprintln!("note: {driver} not installed");
-            continue;
-        }
-        drivers += 1;
-        let out = bald(t.dir.path(), &["-run", driver, "-Wl,--version", "prog.c"]);
-        assert_success(&out);
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        assert!(stdout.contains("GNU ld (bald-"), "{driver}: {stdout}");
-
-        let exe = format!("prog-{driver}");
-        let out = bald(t.dir.path(), &["--run", driver, "-Wl,--perf", "-o", &exe, "prog.c"]);
-        assert_success(&out);
+    for flag in ["-run", "--run"] {
+        let out = bald(t.dir.path(), &[flag, "touch", "ran"]);
+        assert!(!out.status.success());
         let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(stderr.contains("bald:") && stderr.contains("write:"), "{stderr}");
-        let linked = run(&t.path(&exe));
-        assert_eq!(String::from_utf8_lossy(&linked.stdout), "linked\n");
+        assert!(stderr.contains("-run is not supported"), "{stderr}");
+        assert!(!t.path("ran").exists(), "{flag} ran its command");
     }
-    assert!(drivers > 0, "no compiler driver to test with");
-    // Naming the linker itself runs bald directly, as mold does.
-    let out = bald(t.dir.path(), &["-run", "ld.lld", "--version"]);
-    assert_success(&out);
-    let banner = String::from_utf8_lossy(&out.stdout);
-    assert!(banner.contains("bald "), "{banner}");
-    let out = bald(t.dir.path(), &["-run"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("-run: argument missing"));
 }
 
 /// --fork/--quick-exit/--detach choose how the process ends, never what it

@@ -25,3 +25,25 @@ pub(super) fn expand(arg: &str) -> Result<Option<Vec<&'static str>>> {
     }
     Ok(Some(flags))
 }
+
+/// A long option GNU ld reads with one dash as a short option and its joined
+/// value, where ld.lld reads the long option: `-undefined-version` is
+/// `-u ndefined-version`, `-export-dynamic-symbol=x` is the entry
+/// `xport-dynamic-symbol=x` and `-library=b` is the library `ibrary=b`. No
+/// link means these, so the GNU grammar refuses them; the result is the short
+/// option's letter.
+pub(super) fn misread_long_option(arg: &str) -> Option<char> {
+    let rest = arg.strip_prefix('-').filter(|rest| !rest.starts_with('-'))?;
+    let name = rest.split('=').next().unwrap_or(rest);
+    matches!(
+        name,
+        "export-dynamic-symbol"
+            | "export-dynamic-symbol-list"
+            | "library"
+            | "library-path"
+            | "mri-script"
+            | "undefined-version"
+    )
+    .then(|| name.chars().next())
+    .flatten()
+}

@@ -95,6 +95,12 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         {
             state.relink_ignored_args.push(arg);
         }
+        if !syntax
+            && !matches!(driver, Driver::Macho | Driver::Coff)
+            && let Some(short) = short::misread_long_option(arg)
+        {
+            bail!("{arg}: GNU ld reads this as -{short} {}; spell the long option with two dashes (-{arg})", &arg[2..]);
+        }
         let arg = if arg == "-undefined" && driver == Driver::Macho {
             arg
         } else if arg == "-undefined" && matches!(driver, Driver::Gnu | Driver::GnuPe) {

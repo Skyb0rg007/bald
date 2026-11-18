@@ -3,11 +3,11 @@ use bald_link_api::LinkOptions;
 use std::process::Command;
 
 #[test]
-fn embedded_calls_refresh_locale_on_the_same_host_thread() {
+fn embedded_calls_match_bytes_in_every_environment_locale() {
     const CHILD: &str = "BALD_EMBEDDED_LOCALE_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let status = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "embedded_calls_refresh_locale_on_the_same_host_thread", "--test-threads=1"])
+            .args(["--exact", "embedded_calls_match_bytes_in_every_environment_locale", "--test-threads=1"])
             .env(CHILD, "1")
             .env("BALD_CACHE", "off")
             .env_remove("LDEMULATION")
@@ -42,7 +42,7 @@ fn embedded_calls_refresh_locale_on_the_same_host_thread() {
         "-o",
         output.to_str().unwrap(),
     ];
-    for (locale, expected) in [("C.UTF-8", true), ("C", false), ("C.UTF-8", true)] {
+    for locale in ["C.UTF-8", "C", "C.UTF-8"] {
         // Each synchronous call has joined its workers before the next update;
         // the child has one test thread and no other environment readers.
         unsafe {
@@ -51,6 +51,6 @@ fn embedded_calls_refresh_locale_on_the_same_host_thread() {
         bald_elf_lib::link(&args, &options).unwrap();
         let symbols = Command::new("llvm-nm").args(["--dynamic", "--defined-only"]).arg(&output).output().unwrap();
         assert!(symbols.status.success());
-        assert_eq!(String::from_utf8_lossy(&symbols.stdout).contains("fé"), expected);
+        assert!(!String::from_utf8_lossy(&symbols.stdout).contains("fé"), "{locale}");
     }
 }

@@ -1,7 +1,6 @@
 //! Compiled input-file selectors, including GNU archive:member qualifications.
 
 pub mod lld;
-mod locale_glob;
 
 use bald_input_origin::Source;
 use bald_symbol_pattern::Pattern;
@@ -260,51 +259,10 @@ fn is_empty(pattern: &Pattern) -> bool {
 
 #[inline]
 fn matches_name(pattern: &Pattern, name: &[u8]) -> bool {
-    let locale = match pattern {
-        Pattern::Raw(raw) => !raw.exact,
-        Pattern::LlvmGlob(_) => false,
-        Pattern::Glob(text) => {
-            !name.is_ascii() || text.as_bytes().contains(&b'[') && !literal_ascii_classes(text.as_bytes())
-        }
-        Pattern::Exact(_) | Pattern::Prefix(_) | Pattern::Suffix(_) | Pattern::Any | Pattern::StarGlob(_) => false,
-    };
-    if locale && let Some(result) = locale_glob::matches(&pattern.expression_bytes(), name) {
-        return result;
-    }
     pattern.matches(name)
 }
 
-// Positive literal ASCII classes have identical byte/character semantics on
-// ASCII names. Keep ranges, negation, collation, escapes and Unicode on fnmatch.
-fn literal_ascii_classes(pattern: &[u8]) -> bool {
-    if !pattern.is_ascii() || pattern.contains(&b'\\') {
-        return false;
-    }
-    let mut at = 0;
-    while at < pattern.len() {
-        if pattern[at] != b'[' {
-            at += 1;
-            continue;
-        }
-        let start = at + 1;
-        at = start;
-        while pattern.get(at).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_') {
-            at += 1;
-        }
-        if at == start || pattern.get(at) != Some(&b']') {
-            return false;
-        }
-        at += 1;
-    }
-    true
-}
-
 const _: () = assert!(std::mem::size_of::<FilePattern>() == std::mem::size_of::<Pattern>());
-
-/// A dependency only after GNU filename matching actually used a locale.
-pub fn observed_locale_dependency() -> Option<String> {
-    locale_glob::observed_dependency()
-}
 
 #[cfg(test)]
 mod tests {
@@ -445,50 +403,14 @@ mod frontend_tests {
         assert!(FilePattern::parse_bytes_for(b"a:b.o", true, true).unwrap().matches("a:b.o".into()));
     }
     #[test]
-    fn gnu_question_mark_uses_the_environment_character_locale() {
-        // The independent Linux oracle runs in C.UTF-8. Locale initialization
-        // stays thread-local; the production process locale is never mutated.
-        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-            .into_iter()
-            .filter_map(|name| std::env::var(name).ok())
-            .find(|value| !value.is_empty())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if matches!(locale.as_str(), "c.utf-8" | "c.utf8") {
-            assert!(FilePattern::parse("a?.o").matches("a\u{fffd}.o".into()));
+    fn question_marks_and_classes_consume_bytes_in_both_dialects() {
+        for lld in [false, true] {
+            let parse = |text: &[u8]| FilePattern::parse_bytes_for(text, lld, false).unwrap();
+            assert!(!parse(b"a?.o").matches("a\u{fffd}.o".into()));
+            assert!(parse(b"a???.o").matches("a\u{fffd}.o".into()));
+            assert!(parse(b"*.[o]").matches("entr\u{e9}e.o".into()));
+            assert!(parse(b"*.[a-z]").matches("input.o".into()));
+            assert!(!parse(b"*.[a-z]").matches("input.X".into()));
         }
-        assert!(!FilePattern::parse_bytes_for(b"a?.o", true, false).unwrap().matches("a\u{fffd}.o".into()));
-    }
-}
-
-#[cfg(test)]
-mod literal_class_tests {
-    #[test]
-    fn ascii_literal_file_classes_do_not_create_locale_cache_dependencies() {
-        const CHILD: &str = "BALD_TEST_LITERAL_FILE_CLASS_CHILD";
-        let Some(case) = std::env::var_os(CHILD) else {
-            for case in ["literal", "range", "unicode", "collation"] {
-                let status = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args([
-                        "--exact",
-                        "literal_class_tests::ascii_literal_file_classes_do_not_create_locale_cache_dependencies",
-                    ])
-                    .env(CHILD, case)
-                    .status()
-                    .unwrap();
-                assert!(status.success(), "{case}");
-            }
-            return;
-        };
-        let (pattern, name) = match case.to_str().unwrap() {
-            "literal" => ("*.[o]", "input.o"),
-            "range" => ("*.[a-z]", "input.o"),
-            "unicode" => ("*.[o]", "entrée.o"),
-            _ => ("*.[[=o=]]", "input.o"),
-        };
-        let pattern = super::FilePattern::parse(pattern);
-        assert!(pattern.matches(name.into()));
-        assert!(!pattern.matches("input.X".into()));
-        assert_eq!(super::observed_locale_dependency().is_none(), case == "literal");
     }
 }

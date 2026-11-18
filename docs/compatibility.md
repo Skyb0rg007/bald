@@ -1359,12 +1359,15 @@ too.
 - As in GNU ld (getopt's long-only mode), a multi-letter option with one
   dash is the long option of that name (`-eh-frame-hdr`, `-entry=main`,
   `-unresolved-symbols ignore-all`, `-orphan-handling=error`, `-hash-style
-  sysv`), except ld 2.42's two-dash-only options, whose one-dash spellings
-  are short-option clusters there too (`-omagic` and `-output=x` set the
-  output file, `-export-dynamic-symbol=x` the entry symbol,
-  `-undefined-version` makes `ndefined-version` undefined, and
-  `-architecture`, `-format`, `-no-omagic` are refused), and names starting
-  with `l`, which ld reads as `-l` (`-library=b` is the library `ibrary=b`);
+  sysv`), except ld 2.42's two-dash-only options and names starting with
+  `l`, whose one-dash spellings are short-option clusters there. `-omagic`
+  and `-output=x` set the output file, as in ld.lld too. Those ld.lld reads
+  as the long option instead are refused with the two-dash spelling, since
+  no link means ld's reading: `-export-dynamic-symbol=x` (ld's entry symbol
+  `xport-dynamic-symbol=x`), `-export-dynamic-symbol-list`,
+  `-undefined-version` (ld's undefined `ndefined-version`), `-mri-script`,
+  and `-library=b` and `-library-path=d` (ld's library `ibrary=b`).
+  `-architecture`, `-format` and `-no-omagic` are refused, as by ld;
   GNU mode resolves unambiguous long-option abbreviations using GNU's
   regular and two-dash-only option tables, including alias identities and
   ambiguity errors. LLD mode requires complete names. Otherwise, as
@@ -1387,6 +1390,11 @@ too.
   like `--as-needed` libraries: each gets a DT_NEEDED entry only if it
   answers one. bald stays silent where GNU ld warns of one it cannot find
   in a link that does not check shared libraries' references.
+- Glob patterns (linker-script file and section names, version scripts,
+  dynamic lists, `/etc/ld.so.conf` includes) match bytes: `?` and a bracket
+  class consume one byte, and POSIX classes are the C locale's, whatever
+  locale the environment names. GNU ld matches characters of the `LC_CTYPE`
+  locale, so there `f?` matches `fé` under a UTF-8 locale and not under `C`.
 - mold spellings `--nopie`, `--no-build-id`, `--dc`, `--dp` work.
   `--warn-once`, `--warn-constructors`, `-nodefaultlibs` and `-z nocombreloc`
   are accepted as no-ops, and so is lld's `--warn-ifunc-textrel`, which
@@ -1464,17 +1472,10 @@ too.
   prerequisites and `--reproduce` archives use logical paths (mold's
   dependency file uses rebased paths). The incremental cache is disabled.
   Symlinks inside `DIR` resolve as on the host.
-- **`-run COMMAND ARGS...`/`--run`** (mold; first argument only) runs
-  `COMMAND` with an `LD_PRELOAD` shim that redirects `exec*`/`posix_spawn*` of
-  `ld`, `ld.bfd`, `ld.gold`, `ld.lld`, `ld.mold` and their `<triple>-`
-  prefixed forms to bald (`$BALD_PATH`). This reaches gcc's `collect2`.
-  `BALD_WRAPPER_DEBUG=1` traces it. `bald -run ld ...` runs bald directly. The
-  Rust shim is built by `crates/bald-run-wrapper/build.rs` with Cargo's Rust
-  compiler and target linker, then written at run time to `$XDG_RUNTIME_DIR`
-  (or `$TMPDIR/bald-<uid>`) under a content-hash name. `-run` is supported
-  only on Linux; the shim needs no C compiler. Statically linked drivers
-  ignore `LD_PRELOAD`; put an `ld` symlink to bald first in their search path
-  instead.
+- **`-run COMMAND ARGS...`/`--run`** (mold) is refused by name. Select bald
+  through the compiler instead: `--ld-path=` for clang, or `-B<dir>` naming a
+  directory whose `ld` is a symbolic link to bald for gcc (see the
+  [README](../README.md#installing)).
 
 ### Parse cache and incremental relinking
 

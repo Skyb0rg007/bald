@@ -3,7 +3,6 @@
 pub struct RawPattern {
     pub bytes: Vec<u8>,
     pub exact: bool,
-    lld: bool,
     pub display: String,
 }
 impl RawPattern {
@@ -30,16 +29,9 @@ impl RawPattern {
             }
         }
         let display = String::from_utf8_lossy(&bytes).into_owned();
-        Ok(Self { bytes, exact, lld, display })
-    }
-    pub(super) fn needs_locale(&self) -> bool {
-        !self.lld && !self.exact && crate::locale_syntax(&self.bytes)
+        Ok(Self { bytes, exact, display })
     }
     pub fn matches(&self, name: &[u8]) -> bool {
-        if self.exact {
-            self.bytes == name
-        } else {
-            if self.lld { crate::glob_match(&self.bytes, name) } else { crate::gnu_match(&self.bytes, name) }
-        }
+        if self.exact { self.bytes == name } else { crate::glob_match(&self.bytes, name) }
     }
 }

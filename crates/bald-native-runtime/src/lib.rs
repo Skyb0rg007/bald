@@ -97,17 +97,6 @@ fn run(
                 parsed.elf.dynamic.run_path = value.map(|value| bald_input_file_name::encode(&value).into_owned());
             }
         }
-        // Exact/prefix/star-only policies need no locale environment reads.
-        if parsed.elf.dynamic.version_script.as_ref().is_some_and(|script| script.needs_locale())
-            || parsed.elf.dynamic.dynamic_list.as_ref().is_some_and(|list| list.needs_locale())
-        {
-            for name in ["LC_ALL", "LC_CTYPE", "LANG", "LOCPATH"] {
-                let value = std::env::var_os(name);
-                let hash = &mut parsed.elf.dynamic.aux_hash;
-                *hash = hash.rotate_left(17)
-                    ^ value.as_ref().map_or(0, |value| bald_args_values::fnv1a(value.as_encoded_bytes()));
-            }
-        }
         // lld's dynamic relocation format, which GNU ld knows nothing of.
         if let Some(rela) = parsed.elf.linking.z_flags.dynamic_rela.take() {
             let keyword = if rela { "rela" } else { "rel" };

@@ -9,7 +9,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 #[derive(Debug, Clone, Default)]
 pub struct DynamicList {
     lld: bool,
-    needs_locale: bool,
     explicit_input: bool,
     exact: FxHashSet<Vec<u8>>,
     globs: Vec<Pattern>,
@@ -47,16 +46,11 @@ impl DynamicList {
         self.lld = lld;
         for node in script.nodes {
             node.globals.into_iter().for_each(|pattern| self.add(pattern));
-            self.needs_locale |= node.cpp_globals.iter().any(Pattern::needs_locale);
             self.cpp.extend(node.cpp_globals);
         }
         Ok(())
     }
-    pub fn needs_locale(&self) -> bool {
-        self.needs_locale
-    }
     pub fn add(&mut self, pattern: Pattern) {
-        self.needs_locale |= pattern.needs_locale();
         match pattern.into_exact() {
             Ok(name) => _ = self.exact.insert(name),
             Err(glob) => self.globs.push(glob),
@@ -142,7 +136,6 @@ pub struct VersionScript {
     exact_local_max: usize,
     has_exact: bool,
     has_cpp: bool,
-    needs_locale: bool,
     /// `--default-symver`'s node: the version of globals no node matches.
     default_node: Option<usize>,
     memo: GlobalMemo,
@@ -298,9 +291,6 @@ impl VersionScript {
         }
         Ok(Self::indexed(nodes))
     }
-    pub fn needs_locale(&self) -> bool {
-        self.needs_locale
-    }
     fn indexed(nodes: Vec<VersionNode>) -> Self {
         // Index exact patterns, with the first node winning.
         let mut exact_global: FxHashMap<Vec<u8>, usize> = FxHashMap::default();
@@ -308,7 +298,6 @@ impl VersionScript {
         let mut exact_cpp_global = FxHashMap::default();
         let mut exact_cpp_local = FxHashMap::default();
         let mut has_cpp = false;
-        let mut needs_locale = false;
         for (i, n) in nodes
             .iter()
             .enumerate()
@@ -317,25 +306,21 @@ impl VersionScript {
         {
             has_cpp |= !n.cpp_globals.is_empty() || !n.cpp_locals.is_empty();
             for pattern in &n.cpp_globals {
-                needs_locale |= pattern.needs_locale();
                 if let Some(name) = pattern.exact_name() {
                     exact_cpp_global.entry(name.to_vec()).or_insert(i);
                 }
             }
             for pattern in &n.cpp_locals {
-                needs_locale |= pattern.needs_locale();
                 if let Some(name) = pattern.exact_name() {
                     exact_cpp_local.entry(name.to_vec()).or_insert(i);
                 }
             }
             for p in &n.globals {
-                needs_locale |= p.needs_locale();
                 if let Some(s) = p.exact_name() {
                     exact_global.entry(s.to_vec()).or_insert(i);
                 }
             }
             for p in &n.locals {
-                needs_locale |= p.needs_locale();
                 if let Some(s) = p.exact_name() {
                     exact_local.entry(s.to_vec()).or_insert(i);
                 }
@@ -355,7 +340,6 @@ impl VersionScript {
             exact_cpp_global,
             exact_cpp_local,
             has_cpp,
-            needs_locale,
             default_node: None,
             memo: GlobalMemo::default(),
         }

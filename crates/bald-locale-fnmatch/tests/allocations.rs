@@ -22,12 +22,12 @@ unsafe impl GlobalAlloc for Allocator {
 #[global_allocator]
 static ALLOCATOR: Allocator = Allocator;
 #[test]
-fn short_locale_matches_reuse_the_locale_and_stack_buffers() {
-    let _scope = bald_execution::Scope::enter(None).unwrap();
-    let expected = bald_locale_fnmatch::matches_symbols(b"f?", "fé".as_bytes()).unwrap();
+fn short_matches_reuse_the_locale_and_stack_buffers() {
+    // The first match creates the process's C locale.
+    assert!(bald_locale_fnmatch::matches(b"f[!a]", b"fb", 0).unwrap());
     ENABLED.with(|enabled| enabled.set(true));
     for _ in 0..1024 {
-        assert_eq!(bald_locale_fnmatch::matches_symbols(b"f?", "fé".as_bytes()).unwrap(), expected);
+        assert!(bald_locale_fnmatch::matches(b"f[!a]", b"fb", 0).unwrap());
     }
     ENABLED.with(|enabled| enabled.set(false));
     assert_eq!(ALLOCATIONS.with(Cell::get), 0);

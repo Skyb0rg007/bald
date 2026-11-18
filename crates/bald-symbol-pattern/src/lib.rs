@@ -25,26 +25,11 @@ pub enum Pattern {
     StarGlob(StarGlob),
     /// Anything else: `?` or character classes.
     Glob(String),
-    /// LLVM character classes and question marks consume bytes in every locale.
+    /// LLVM's glob grammar: its character classes and question marks.
     LlvmGlob(String),
 }
 
 impl Pattern {
-    /// Only GNU question marks/classes can consume locale-dependent characters.
-    pub fn needs_locale(&self) -> bool {
-        cfg!(unix)
-            && match self {
-                Self::Glob(text) => locale_syntax(text.as_bytes()),
-                Self::Raw(raw) => raw.needs_locale(),
-                Self::Exact(_)
-                | Self::Prefix(_)
-                | Self::Suffix(_)
-                | Self::Any
-                | Self::StarGlob(_)
-                | Self::LlvmGlob(_) => false,
-            }
-    }
-
     /// The exact name this pattern matches, or the pattern itself when it
     /// can match more than one name.
     pub fn into_exact(self) -> Result<Vec<u8>, Self> {
@@ -181,7 +166,7 @@ impl Pattern {
             Pattern::Suffix(p) => name.ends_with(p.as_bytes()),
             Pattern::Any => true,
             Pattern::StarGlob(g) => g.matches(name),
-            Pattern::Glob(g) => gnu_match(g.as_bytes(), name),
+            Pattern::Glob(g) => glob_match(g.as_bytes(), name),
             Pattern::LlvmGlob(g) => glob_match(g.as_bytes(), name),
         }
     }
@@ -297,7 +282,7 @@ pub fn matches_glob(pattern: &str, name: &[u8]) -> bool {
 /// Match a byte-oriented pattern without UTF-8 conversion.
 pub fn matches_glob_bytes(pattern: &[u8], name: &[u8]) -> bool {
     if pattern.iter().any(|c| matches!(c, b'*' | b'?' | b'[' | b'\\')) {
-        gnu_match(pattern, name)
+        glob_match(pattern, name)
     } else {
         pattern == name
     }
@@ -307,33 +292,6 @@ pub fn matches_glob_bytes(pattern: &[u8], name: &[u8]) -> bool {
 /// This skips a second metacharacter scan in compiled byte-policy consumers.
 #[inline]
 pub fn matches_wildcard_bytes(pattern: &[u8], name: &[u8]) -> bool {
-    glob_match(pattern, name)
-}
-
-fn locale_syntax(bytes: &[u8]) -> bool {
-    let mut bytes = bytes.iter();
-    while let Some(byte) = bytes.next() {
-        match byte {
-            b'\\' => {
-                bytes.next();
-            }
-            b'?' | b'[' => return true,
-            _ => {}
-        }
-    }
-    false
-}
-
-/// GNU's locale fallback stays cold; ordinary ASCII/prefix/star patterns keep
-/// the allocation-free matcher, while LLVM always uses byte semantics.
-pub(crate) fn gnu_match(pattern: &[u8], name: &[u8]) -> bool {
-    #[cfg(unix)]
-    if !name.is_ascii()
-        && locale_syntax(pattern)
-        && let Ok(matched) = bald_locale_fnmatch::matches_symbols(pattern, name)
-    {
-        return matched;
-    }
     glob_match(pattern, name)
 }
 

@@ -8,7 +8,6 @@ edition.workspace = true
 
 [dependencies]
 rustc-hash.workspace = true
-bald-locale-fnmatch = { path = "../bald-locale-fnmatch" }
 bald-llvm-glob = { path = "../bald-llvm-glob" }
 aho-corasick.workspace = true
 memchr.workspace = true

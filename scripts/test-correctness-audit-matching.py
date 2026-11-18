@@ -232,8 +232,9 @@ with tempfile.TemporaryDirectory(prefix='bald-audit-matching-') as tmp:
         matching(work / 'llvm-empty-not', 'ld.lld', ['fa', 'f]', 'fbb'], 'f[!]', ['fa', 'f]'])
         matching(work / 'llvm-empty-caret', 'ld.lld', ['fa', 'f]', 'fbb'], 'f[^]', ['fa', 'f]'])
         matching(work / 'llvm-not-then-bracket', 'ld.lld', ['fa]', 'f]]', 'fa'], 'f[!]]', ['fa]', 'f]]'])
-        for locale, expected in [('C', []), ('C.UTF-8', ['fé'])]:
-            matching(work / f'gnu-locale-{locale}', 'ld', ['fé', 'fab'], 'f?', expected, locale)
+        # bald matches bytes in every locale; GNU ld agrees only under C.
+        matching(work / 'gnu-locale-C', 'ld', ['fé', 'fab'], 'f?', [], 'C')
+        for locale in ['C', 'C.UTF-8']:
             matching(work / f'llvm-locale-{locale}', 'ld.lld', ['fé', 'fab'], 'f?', [], locale)
         matching(work / 'gnu-incomplete-range', 'ld', ['f[a-', 'fa'], 'f[a-', [])
         for index, pattern in enumerate(['f[[:alpha:]]', 'f[:]']):

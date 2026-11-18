@@ -20,7 +20,6 @@ bald-output-stage = { path = "../bald-output-stage" }
 bald-memory-advice = { path = "../bald-memory-advice" }
 bald-gcc-lto-route = { path = "../bald-gcc-lto-route" }
 bald-response = { path = "../bald-response" }
-bald-run-wrapper = { path = "../bald-run-wrapper" }
 anyhow.workspace = true
 
 [lints]

@@ -64,11 +64,14 @@ fn run(
     }
     let timing_start = std::time::Instant::now();
     bald_bumpalloc::configure_one_shot_process();
-    // Run mode sees raw child arguments before response expansion; reuse the
-    // response loader's one command-line read instead of copying every argv.
+    // mold's run mode is refused by name before response expansion, so its
+    // command is never read as link options.
     let arguments = bald_response::Arguments::load_with_raw_first(|first| {
-        bald_run_wrapper::exec_if_requested(first)
-            .map_err(|error| bald_error::categorize(ErrorKind::Environment, error).into_anyhow())
+        anyhow::ensure!(
+            !matches!(first, Some("-run" | "--run")),
+            "-run is not supported: select bald with the compiler's --ld-path=, or -B<dir> naming a directory whose ld is a link to bald"
+        );
+        Ok(())
     })?;
     let argv: Vec<&str> = arguments.iter().collect();
     if let Some(result) = bald_lto_index::maybe_run_worker(&argv) {

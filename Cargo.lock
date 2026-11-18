@@ -2216,12 +2216,10 @@ dependencies = [
  "bald-driver-reports",
  "bald-elf-driver",
  "bald-error",
- "bald-input-cache-state",
  "bald-input-format",
  "bald-native-runtime",
  "bald-native-types",
  "bald-script-decls",
- "bald-script-file-match",
 ]
 
 [[package]]
@@ -8186,8 +8184,6 @@ name = "bald-locale-fnmatch"
 version = "1.0.0"
 dependencies = [
  "anyhow",
- "bald-execution",
- "bald-rayon",
  "libc",
 ]
 
@@ -10393,7 +10389,6 @@ dependencies = [
  "bald-output-stage",
  "bald-output-unmap",
  "bald-response",
- "bald-run-wrapper",
 ]
 
 [[package]]
@@ -16548,15 +16543,6 @@ name = "bald-riscv-isa-implications"
 version = "1.0.0"
 
 [[package]]
-name = "bald-run-wrapper"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "libc",
- "tempfile",
-]
-
-[[package]]
 name = "bald-running-build-id"
 version = "1.0.0"
 dependencies = [
@@ -16730,11 +16716,9 @@ dependencies = [
 name = "bald-script-file-match"
 version = "1.0.0"
 dependencies = [
- "bald-input-cache-notes",
  "bald-input-file-name",
  "bald-input-origin",
  "bald-symbol-pattern",
- "libc",
 ]
 
 [[package]]
@@ -17294,7 +17278,6 @@ version = "1.0.0"
 dependencies = [
  "aho-corasick",
  "bald-llvm-glob",
- "bald-locale-fnmatch",
  "memchr",
  "rustc-hash",
 ]

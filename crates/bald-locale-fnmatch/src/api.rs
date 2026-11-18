@@ -1,4 +1,4 @@
-//! Resolve cold POSIX APIs on demand: no fnmatch/locale relocation is needed
+//! Resolve cold POSIX APIs on demand: no fnmatch relocation is needed
 //! during startup of a link that never reads a complex filename pattern.
 #[cfg(not(target_feature = "crt-static"))]
 use std::ffi::{CStr, c_void};
@@ -8,13 +8,11 @@ use std::sync::OnceLock;
 type Fnmatch = unsafe extern "C" fn(*const c_char, *const c_char, c_int) -> c_int;
 type Newlocale = unsafe extern "C" fn(c_int, *const c_char, libc::locale_t) -> libc::locale_t;
 type Uselocale = unsafe extern "C" fn(libc::locale_t) -> libc::locale_t;
-type Freelocale = unsafe extern "C" fn(libc::locale_t);
 
 pub(super) struct Api {
     pub fnmatch: Fnmatch,
     pub newlocale: Newlocale,
     pub uselocale: Uselocale,
-    pub freelocale: Freelocale,
 }
 
 #[cfg(not(target_feature = "crt-static"))]
@@ -33,7 +31,6 @@ fn load() -> Result<Api, &'static str> {
             fnmatch: std::mem::transmute::<*mut c_void, Fnmatch>(symbol(c"fnmatch")?),
             newlocale: std::mem::transmute::<*mut c_void, Newlocale>(symbol(c"newlocale")?),
             uselocale: std::mem::transmute::<*mut c_void, Uselocale>(symbol(c"uselocale")?),
-            freelocale: std::mem::transmute::<*mut c_void, Freelocale>(symbol(c"freelocale")?),
         })
     }
 }
@@ -42,12 +39,7 @@ fn load() -> Result<Api, &'static str> {
 // export symbols through dlsym. Preserve their native ABI through direct refs.
 #[cfg(target_feature = "crt-static")]
 fn load() -> Result<Api, &'static str> {
-    Ok(Api {
-        fnmatch: libc::fnmatch,
-        newlocale: libc::newlocale,
-        uselocale: libc::uselocale,
-        freelocale: libc::freelocale,
-    })
+    Ok(Api { fnmatch: libc::fnmatch, newlocale: libc::newlocale, uselocale: libc::uselocale })
 }
 
 pub(super) fn get() -> anyhow::Result<&'static Api> {
