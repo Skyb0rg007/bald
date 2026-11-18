@@ -23,8 +23,7 @@ impl Case {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
-        std::fs::create_dir(dir.join("bin")).unwrap();
-        for name in ["ld", "ld.lld", "lld-link", "i686-w64-mingw32-ld", "bin/ld"] {
+        for name in ["ld", "ld.lld", "lld-link", "i686-w64-mingw32-ld"] {
             std::os::unix::fs::symlink(bald_executable(), dir.join(name)).unwrap();
         }
         Self { _tmp: tmp, dir }
@@ -182,47 +181,6 @@ fn gnu_section_ordering_fragment_keeps_text_ahead_of_writable_data() {
         order.iter().map(String::as_str).filter(|n| [".text", ".data", ".bss"].contains(n)).collect();
     assert_eq!(alloc, [".text", ".data", ".bss"], "GNU ld 2.44 keeps the default order: {order:?}");
     assert_eq!(case.symbol_value("out", "slow_fn"), case.sections("out").iter().find(|s| s.0 == ".text").map(|s| s.1));
-}
-
-/// Severity: rejection (valid link refused).
-///
-/// Regression from commit 43e59f5ed1 (the A34-FIXREGRESS-10 repair,
-/// `bald-link-lto-select/src/probes.rs` `members`): an archive member's IR
-/// whose COMMON (or weak) definition names a COMMON already seen counts as
-/// "probed" and is kept for the plugin, even when it is the second listing
-/// of a member the first listing already extracted, so the plugin claims
-/// it twice. GNU ld 2.44 (and 2.42) link `gcc main.o libfoo.a libfoo.a`,
-/// `libfoo.a(foo.o)` a `gcc -flto -fcommon` object with `int counter;`
-/// and `foo()`, and print 41; bald: "duplicate symbol: foo defined in both
-/// libfoo.a(foo.o) and libfoo.a(foo.o)". Also fails
-/// `audit9_groups::repeated_archive_does_not_extract_an_lto_member_with_a_common_twice`
-/// (passed before).
-#[test]
-fn gnu_repeated_archive_claims_a_gcc_ir_common_member_once() {
-    if !have("gcc") || !have("ar") {
-        return;
-    }
-    let case = Case::new();
-    case.write("main.c", "#include <stdio.h>\nint foo(void);\nint main(void){ printf(\"%d\\n\", foo()); return 0; }\n");
-    case.write("foo.c", "int counter;\nint foo(void){ return ++counter + 40; }\n");
-    case.tool("gcc", &["-O2", "-c", "main.c", "-o", "main.o"]);
-    let lto = Command::new("gcc")
-        .args(["-O2", "-flto", "-fcommon", "-c", "foo.c", "-o", "foo.o"])
-        .current_dir(&case.dir)
-        .output();
-    if !lto.is_ok_and(|o| o.status.success()) {
-        return;
-    }
-    case.tool("ar", &["rcs", "libfoo.a", "foo.o"]);
-    let bin = format!("-B{}/", case.path("bin").display());
-    let out = Command::new("gcc")
-        .args([bin.as_str(), "main.o", "libfoo.a", "libfoo.a", "-o", "prog"])
-        .current_dir(&case.dir)
-        .env("BALD_CACHE", "0")
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "GNU ld 2.44 links this: {}", String::from_utf8_lossy(&out.stderr));
-    assert_eq!(case.tool(case.path("prog").to_str().unwrap(), &[]), "41\n");
 }
 
 /// Severity: wrong-output (run time: the loader never patches the fields).

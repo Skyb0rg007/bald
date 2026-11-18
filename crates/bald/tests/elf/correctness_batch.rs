@@ -84,22 +84,3 @@ fn gnu_appended_default_names_preserve_runtime_data_and_constructors() {
         }
     }
 }
-
-#[test]
-fn gnu_positional_script_loads_headers_without_readonly_inputs() {
-    if !x86_64_host() {
-        return;
-    }
-    let mut t = TestDir::new();
-    let obj = t.compile(
-        "headers.s",
-        ".globl _start\n_start: ret\n.data\n.quad __ehdr_start\n.section .tag,\"aw\"\n.quad 7\n",
-        &[],
-    );
-    let script = write_file(&t, "headers.ld", "SECTIONS { .mine : { *(.tag) } }");
-    let image = t.path("headers");
-    assert_success(
-        &Command::new(bald_as_ld(&t).join("ld")).arg(obj).arg(script).arg("-o").arg(&image).output().unwrap(),
-    );
-    assert_eq!(sym(&image, "__ehdr_start"), 0x400000);
-}

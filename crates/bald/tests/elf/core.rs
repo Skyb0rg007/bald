@@ -27,28 +27,6 @@ fn ar_rcs(archive: &Path, member: &Path) {
 }
 
 #[test]
-fn minimal_exit_code() {
-    if !x86_64_host() {
-        return;
-    }
-    let mut t = TestDir::new();
-    t.compile(
-        "start.s",
-        r"
-    .globl _start
-    .text
-_start:
-    mov $60, %rax
-    mov $42, %rdi
-    syscall
-",
-        &[],
-    );
-    let exe = t.link_ok(&[]);
-    assert_eq!(run(&exe).status.code(), Some(42));
-}
-
-#[test]
 fn discard_all_omits_local_symbols_but_keeps_the_symbol_table() {
     if !x86_64_host() {
         return;

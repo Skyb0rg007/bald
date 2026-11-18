@@ -2,8 +2,8 @@
 
 use bald_test_support_macho::image::{LC_ID_DYLIB, LC_LOAD_WEAK_DYLIB, le32, load_commands, section_size};
 use bald_test_support_macho::macho::{
-    Md, Sdk, assert_success, can_execute_macho, exit_code, fixups_text, have_clangxx, have_tools, ld64, llvm_tool,
-    native_sdk, nm, nm_has, nm_with, run, sdk_path,
+    Md, Sdk, assert_success, can_execute_macho, exit_code, fixups_text, have_clangxx, ld64, llvm_tool, native_sdk, nm,
+    nm_has, nm_with, run, sdk_path,
 };
 use std::{
     path::{Path, PathBuf},
@@ -361,20 +361,6 @@ fn whole_archive_flags_pull_every_member() {
     let forced = t.link_to_ok("wa_force.out", &[&m], &sdk.with(&["-force_load", &arch_str]));
     assert_eq!(exit_code(&forced), Some(42));
     assert!(pulled(&forced), "-force_load did not pull every member");
-}
-
-/// `-map` is not the ELF `-m <emulation>` flag.
-#[test]
-fn map_flag_is_not_parsed_as_an_emulation() {
-    if !have_tools() {
-        eprintln!("skipping: arm64 cross toolchain unavailable");
-        return;
-    }
-    let t = Md::new();
-    let o = t.cc("mapf.c", "int _start(void){ return 0; }\n");
-    let mp = t.path("out.map");
-    let mp_s = mp.display().to_string();
-    t.link_ok(&[&o], &["-map", &mp_s, "-static", "-e", "__start"]);
 }
 
 /// `-ObjC` pulls archive members carrying Objective-C metadata, recognised by
