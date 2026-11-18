@@ -431,8 +431,9 @@ fn apply_branch<const BE: bool>(
             let thumb_target = thumb_target || stub;
             let bits = if bald_elf_arm::branch::has_j1j2(input.cpu_arch) { 25 } else { 23 };
             let v = s + a - p;
-            // BLX targets Align(PC, 4): round the displacement up to it.
-            let aligned = (v + 3) & !3;
+            // BLX targets Align(PC, 4): round the displacement up to it, from
+            // the ARM target's address (an odd absolute one has the Thumb bit).
+            let aligned = ((s & !1) + a - p + 3) & !3;
             if thumb_target && fits(v, bits) {
                 encode(Field::ThumbBranch25, word, v as u32) | 0x1000_0000
             } else if !thumb_target && !input.no_blx && fits(aligned, bits) && input.thunk.is_none() {

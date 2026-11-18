@@ -293,6 +293,8 @@ pub struct RelocationLayout<'a, 'link> {
     /// 32-bit ARM's TARGET1/TARGET2 readings and instruction rewrites.
     pub arm: bald_args_elf::ArmOptions,
     pub arm_cpu_arch: u64,
+    /// A Thumb-only (M-profile) ARM output: every branch target is Thumb.
+    pub arm_thumb_only: bool,
     /// Set when the places dynamic relocations fill are to stay zero.
     pub unapplied: Option<UnappliedPlaces<'a>>,
     /// The IFUNC stubs' targets, their resolvers in the same order, and
@@ -362,6 +364,7 @@ impl<'a, 'link> RelocationLayout<'a, 'link> {
             noinhibit_exec: layout.image.noinhibit_exec,
             arm: layout.target.arm,
             arm_cpu_arch: layout.target.arm_cpu_arch,
+            arm_thumb_only: layout.metadata.arm_thumb(layout.target.arch),
             dead_reloc: &layout.image.dead_reloc,
             unapplied: None,
             iplt: &layout.synthetic.iplt,

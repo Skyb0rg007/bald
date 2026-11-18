@@ -158,7 +158,7 @@ pub(super) fn apply_arm<const BE: bool>(dst: &mut [u8], input: ApplyInput<'_, '_
     } else {
         place_state
     };
-    let thumb_target = !plt_entry && branch::target_is_thumb(s as u64, place_state);
+    let thumb_target = !plt_entry && branch::target_is_thumb(s as u64, place_state) || layout.arm_thumb_only;
     let zero_tls = layout.lld && undef_weak && layout.weak_tls(obj, resolution, target_id);
     bald_output_apply_arm::apply::<BE>(
         dst,

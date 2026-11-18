@@ -12,6 +12,7 @@ pub struct RelocationOptions<'a> {
     pub noinhibit_exec: bool,
     pub arm: ArmOptions,
     pub arm_cpu_arch: u64,
+    pub arm_thumb_only: bool,
     pub x86_relax: bool,
     pub x86_call_nop: CallNop,
     pub pie: bool,
@@ -58,6 +59,7 @@ impl<'a> RelocationOptions<'a> {
             noinhibit_exec,
             arm,
             arm_cpu_arch,
+            arm_thumb_only,
             unapplied: _,
             iplt: _,
             iplt_resolvers: _,
@@ -72,6 +74,7 @@ impl<'a> RelocationOptions<'a> {
             noinhibit_exec,
             arm,
             arm_cpu_arch,
+            arm_thumb_only,
             x86_relax,
             x86_call_nop,
             pie,
@@ -89,6 +92,7 @@ impl<'a> RelocationOptions<'a> {
             noinhibit_exec,
             arm,
             arm_cpu_arch,
+            arm_thumb_only,
             x86_relax,
             x86_call_nop,
             pie,
@@ -130,7 +134,8 @@ impl<'a> RelocationOptions<'a> {
                 | (vfp11 as u64) << 11
                 | (stm32l4xx as u64) << 13
                 | arm_cpu_arch.min(23) << 16
-                | u64::from(pic_veneer) << 21,
+                | u64::from(pic_veneer) << 21
+                | u64::from(arm_thumb_only) << 22,
         ]
     }
 }
