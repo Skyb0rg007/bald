@@ -854,12 +854,12 @@ pub fn scan_file_x86_64(
     let cx = FileCx::new(inputs, file, object);
     // A local absolute symbol (`.set`) is checked in this file's PIC scan
     // too. Every object has an absolute STT_FILE, which nothing relocates
-    // against.
+    // against: a nonzero one, which no assembler writes, is a symbol too.
     let has_absolute = options.has_absolute
         || options.pie
             && object.symbols[..object.first_global.min(object.symbols.len())]
                 .iter()
-                .any(|sym| sym.is_abs() && sym.sym_type() != STT_FILE);
+                .any(|sym| sym.is_abs() && (sym.sym_type() != STT_FILE || sym.st_value != 0));
     let scan = X86 {
         placements,
         options,
