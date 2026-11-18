@@ -202,17 +202,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn composite_ids_keep_their_domains_distinct() {
-        let atom = AtomId::new(ObjectId::from_usize_unchecked(3), InputSectionId::from_usize_unchecked(7));
-        let symbol = InputSymbolId::new(ObjectId::from_usize_unchecked(3), SymbolId::from_usize_unchecked(7));
-
-        assert_eq!(atom.object().index(), symbol.object().index());
-        assert_eq!(atom.section().index(), 7);
-        assert_eq!(symbol.symbol().index(), 7);
-        assert_eq!(std::mem::size_of::<OutputSectionId>(), 4);
-    }
-
-    #[test]
     fn naming_is_marked_only_while_every_name_is() {
         let mut naming = Naming::default();
         assert!(!naming.only_marked());

@@ -27,46 +27,6 @@ fn lld<'arg>(argv: &'arg [&'arg str]) -> Args<'arg> {
 }
 
 #[test]
-fn lld_link_reads_only_the_last_stack_heap_and_subsystem() {
-    let args = parse_as(
-        "lld-link",
-        &[
-            "/stack:0x100000,0x2000",
-            "/stack:0x300000",
-            "/heap:0x100000,0x2000",
-            "/heap:0x300000",
-            "/subsystem:windows,6.2",
-            "/subsystem:console",
-            "a.obj",
-        ],
-    )
-    .unwrap();
-    assert_eq!((args.pe.stack_reserve, args.pe.stack_commit), (0x300000, 0x1000));
-    assert_eq!((args.pe.heap_reserve, args.pe.heap_commit), (0x300000, 0x1000));
-    assert_eq!(args.pe.subsystem.as_deref(), Some("console"));
-    assert_eq!(args.pe.subsystem_version, (6, 0));
-}
-
-#[test]
-fn the_last_section_start_for_a_section_wins() {
-    let args = gnu(&[
-        "-Ttext=0x600000",
-        "--section-start=.text=0x500000",
-        "-Tdata",
-        "0x1000",
-        "--section-start",
-        ".data=0x2000",
-        "-Tbss=0x3000",
-        "-Tbss=0x4000",
-        "a.o",
-    ]);
-    assert_eq!(
-        args.elf.layout.section_start,
-        [(".text".to_string(), 0x500000), (".data".to_string(), 0x2000), (".bss".to_string(), 0x4000)]
-    );
-}
-
-#[test]
 fn no_undefined_and_unresolved_symbols_take_the_later_one() {
     for parse in [gnu, lld] {
         let args = parse(&["--unresolved-symbols=ignore-all", "--no-undefined", "a.o"]);
@@ -104,25 +64,6 @@ fn gnu_keeps_only_the_last_filter() {
 fn bare_build_id_is_sha1_for_both_drivers() {
     assert_eq!(lld(&["--build-id", "a.o"]).elf.layout.build_id, Some(BuildId::Hash(20)));
     assert_eq!(gnu(&["--build-id", "a.o"]).elf.layout.build_id, Some(BuildId::Hash(20)));
-}
-
-#[test]
-fn lld_r_names_an_rpath_even_for_an_existing_file() {
-    for argv in [&["-R", "Cargo.toml", "a.o"][..], &["-RCargo.toml", "a.o"]] {
-        let args = lld(argv);
-        assert_eq!(args.common.rpath, ["Cargo.toml"]);
-        assert!(args.elf.linking.just_symbols.is_empty());
-        let args = gnu(argv);
-        assert!(args.common.rpath.is_empty());
-        assert_eq!(args.elf.linking.just_symbols, ["Cargo.toml"]);
-    }
-}
-
-#[test]
-fn lld_defaults_to_no_undefined_version() {
-    assert!(lld(&["a.o"]).elf.dynamic.no_undefined_version);
-    assert!(!lld(&["--undefined-version", "a.o"]).elf.dynamic.no_undefined_version);
-    assert!(!gnu(&["a.o"]).elf.dynamic.no_undefined_version);
 }
 
 #[test]

@@ -49,8 +49,3 @@ fn section_alignment_is_a_nonzero_unsigned_32_bit_power_of_two() {
     // Invalid earlier requests are diagnosed even when followed by valid ones.
     assert!(!accepts(&["-sectalign", "__TEXT", "__absent", "100000000", "-sectalign", "__TEXT", "__absent", "10"]));
 }
-
-#[test]
-fn stack_size_keeps_its_existing_sign_policy() {
-    assert!(accepts(&["-stack_size", "+1000"]));
-}

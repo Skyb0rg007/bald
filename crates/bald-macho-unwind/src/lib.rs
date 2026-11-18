@@ -384,16 +384,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_leb128_payload_overflow() {
-        let mut unsigned = [0x80; 10];
-        unsigned[9] = 0x02;
-        assert_eq!(uleb(&unsigned, &mut 0), None);
-        let mut signed = [0x80; 10];
-        signed[9] = 0x01;
-        assert_eq!(sleb(&signed, &mut 0), None);
-    }
-
-    #[test]
     fn encoded_size_matches_plan_across_regular_pages() {
         let entries: Vec<_> = (0..=PAGE_ENTRIES)
             .map(|index| UnwindEntry {

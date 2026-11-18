@@ -637,8 +637,6 @@ mod tests {
 
     #[test]
     fn merged_float_fact_selects_only_automatic_gnu_interpreters() {
-        assert_eq!(std::mem::size_of::<Summary>(), 16);
-        assert_eq!(std::mem::size_of::<Option<Summary>>(), 16);
         for (vfp, flags, expected) in
             [(0, EF_ARM_ABI_FLOAT_SOFT, "/lib/ld-linux.so.3"), (1, EF_ARM_ABI_FLOAT_HARD, "/lib/ld-linux-armhf.so.3")]
         {

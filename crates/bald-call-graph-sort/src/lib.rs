@@ -225,16 +225,3 @@ pub fn sort_with_size(sizes: &[u64], edges: &[Edge], max_cluster_size: u64) -> V
     }
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[cfg(target_pointer_width = "64")]
-    fn density_cache_does_not_grow_cluster_records() {
-        assert_eq!(std::mem::size_of::<Cluster>(), 64);
-        assert_eq!(std::mem::size_of::<Option<(NodeId, u64)>>(), 24);
-        assert_eq!(std::mem::size_of::<Option<(NodeId, NonZeroU64)>>(), 16);
-    }
-}

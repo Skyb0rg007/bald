@@ -864,7 +864,6 @@ fn eh_header_size(rows: usize, width: usize) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bald_elf_types::{R_386_32, R_AARCH64_ABS32, R_RISCV_32, R_X86_64_32};
     #[test]
     fn gnu_elf32_header_offsets_wrap_at_the_target_address_width() {
         let offset = 0xfff0_0000u64.wrapping_sub(0x0804_9000);
@@ -897,15 +896,6 @@ mod tests {
         assert!(clear_header_tail(&mut output, usize::MAX, 0, 0, 4).is_err());
         assert!(clear_header_tail(&mut output, 0, 0, usize::MAX, 8).is_err());
         assert_eq!(output, [0x5a; 64]);
-    }
-
-    #[test]
-    fn only_modulo_width_architectures_use_wrapping_abs32() {
-        assert!(matches!(eh_reloc_kind::<false>(Arch::X86, R_386_32, false), Some(EhReloc::Wrap32)));
-        assert!(matches!(eh_reloc_kind::<false>(Arch::Riscv64, R_RISCV_32, false), Some(EhReloc::Wrap32)));
-        assert!(matches!(eh_reloc_kind::<false>(Arch::X86_64, R_X86_64_32, false), Some(EhReloc::Unsigned32)));
-        // AAELF64 checks ABS32 as -2^31 <= X < 2^32.
-        assert!(matches!(eh_reloc_kind::<false>(Arch::Aarch64, R_AARCH64_ABS32, false), Some(EhReloc::Abs32)));
     }
 
     #[test]

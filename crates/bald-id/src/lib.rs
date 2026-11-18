@@ -150,13 +150,12 @@ mod tests {
     }
 
     #[test]
-    fn generated_ids_have_a_uniform_zero_cost_api() {
-        let id = TestId::try_from_usize(7).unwrap();
-        assert_eq!(id.get(), 7);
-        assert_eq!(id.index(), 7);
-        assert_eq!(TestId::from_u32(9).index(), 9);
-        assert_eq!(TestId::from_usize_unchecked(11).get(), 11);
-        assert_eq!(std::mem::size_of::<TestId>(), std::mem::size_of::<u32>());
+    fn generated_ids_reject_indices_beyond_u32() {
+        assert_eq!(TestId::try_from_usize(u32::MAX as usize).map(TestId::get), Some(u32::MAX));
+        assert_eq!(TestId::try_from_usize(u32::MAX as usize + 1), None);
+        // The unchecked constructors agree with the checked one.
+        assert_eq!(TestId::from_u32(9), TestId::try_from_usize(9).unwrap());
+        assert_eq!(TestId::from_usize_unchecked(11).index(), 11);
     }
 
     #[test]

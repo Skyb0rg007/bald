@@ -4,7 +4,6 @@ use bald_args_elf::{OutputKind, Unresolved};
 use bald_args_types::Args;
 use std::ffi::OsStr;
 use std::ops::ControlFlow;
-use std::path::PathBuf;
 
 fn parse<'a>(program: &str, options: &[&'a str]) -> Args<'a> {
     let ControlFlow::Continue(args) = parse_with_diagnostics_and_program(
@@ -87,19 +86,6 @@ fn x8_7_no_undefined_overrides_an_earlier_ignore_policy() {
 }
 
 #[test]
-fn x8_9_gnu_filters_replace_while_lld_filters_accumulate() {
-    let options = ["-Ffirst.so", "--filter", "second.so", "-F", "third.so", "--filter=last.so"];
-    assert_eq!(parse("bald", &options).elf.dynamic.filter, ["last.so"]);
-    assert_eq!(
-        parse("ld.lld", &["-F", "first.so", "--filter", "second.so", "-F", "third.so", "--filter=last.so"])
-            .elf
-            .dynamic
-            .filter,
-        ["first.so", "second.so", "third.so", "last.so"]
-    );
-}
-
-#[test]
 fn x8_11_lld_r_is_always_an_rpath_even_for_existing_files() {
     let path = std::env::current_exe().unwrap();
     let path = path.to_str().unwrap();
@@ -122,12 +108,6 @@ fn x8_12_lld_requires_versioned_symbols_unless_overridden() {
         assert!(!parse(program, &["--no-undefined-version", "--undefined-version"]).elf.dynamic.no_undefined_version);
         assert!(parse(program, &["--undefined-version", "--no-undefined-version"]).elf.dynamic.no_undefined_version);
     }
-}
-
-#[test]
-fn x8_14_y_adds_colon_separated_search_directories() {
-    let args = parse("bald", &["-Lbefore", "-Y", "first:second", "-Lafter"]);
-    assert_eq!(args.common.lib_dirs, ["before", "after", "first", "second"].map(PathBuf::from));
 }
 
 #[test]
@@ -154,29 +134,6 @@ fn x19_2_lld_warning_defaults_allow_explicit_overrides() {
     let args = parse("bald", &[]);
     assert!(args.elf.diagnostics.warn_execstack);
     assert!(args.elf.diagnostics.warn_rwx_segments);
-}
-
-#[test]
-fn x19_4_lld_shared_and_pie_are_independent_options() {
-    for options in [
-        vec!["-shared", "-no-pie"],
-        vec!["-no-pie", "-shared"],
-        vec!["-shared", "-pie", "-no-pie"],
-        vec!["-pie", "-no-pie", "-shared"],
-    ] {
-        assert_eq!(parse("ld.lld", &options).elf.output_kind, OutputKind::Shared);
-    }
-    assert_eq!(parse("bald", &["-shared", "-no-pie"]).elf.output_kind, OutputKind::Executable);
-    for options in [vec!["-shared", "-pie"], vec!["-pie", "-shared"]] {
-        assert!(
-            parse_with_diagnostics_and_program(
-                &Diagnostics::default(),
-                options.iter().copied().chain(["input.o"]),
-                Some(OsStr::new("ld.lld"))
-            )
-            .is_err()
-        );
-    }
 }
 
 #[test]

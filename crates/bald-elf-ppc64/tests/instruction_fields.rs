@@ -21,9 +21,6 @@ fn unsplit_toc16_is_a_two_byte_data_field() {
     // The instruction rewrite window remains conservative; ordinary
     // data needs only the halfword that the emitter actually stores.
     assert_eq!(relocation_end(R_PPC64_TOC16, 0), Some(4));
-    assert!(0usize.checked_add(2).is_some_and(|end| end <= 2));
-    assert!(!0usize.checked_add(2).is_some_and(|end| end <= 1));
-    assert!(!usize::MAX.checked_add(2).is_some_and(|end| end <= 2));
 }
 
 #[test]

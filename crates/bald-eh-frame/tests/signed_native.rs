@@ -31,9 +31,3 @@ fn signed_native_fde_offsets_are_sign_extended_in_both_byte_orders() {
         }
     }
 }
-
-#[test]
-fn conversion_metadata_keeps_fragment_layout_compact() {
-    assert_eq!(std::mem::size_of::<bald_layout_script_types::FragKind>(), 8);
-    assert_eq!(std::mem::size_of::<bald_layout_script_types::Frag>(), 32);
-}

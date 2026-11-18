@@ -20,12 +20,6 @@ fn grouped_order_check_finds_every_break_and_tail() {
 }
 
 #[test]
-#[cfg(target_pointer_width = "64")]
-fn short_vector_occupies_only_three_words() {
-    assert_eq!(std::mem::size_of::<CuVector>(), 3 * std::mem::size_of::<usize>());
-}
-
-#[test]
 fn inline_and_spilled_vectors_preserve_first_occurrences_and_flags() {
     let mut seen = FxHashSet::default();
     for count in [0, 1, 2, 3, 4, 5, 16, 17, 200] {

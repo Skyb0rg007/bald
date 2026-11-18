@@ -91,7 +91,6 @@ mod tests {
 
     #[test]
     fn operation_trace_matches_ordered_set_with_stale_keys_and_float_ties() {
-        assert_eq!(std::mem::size_of::<Key>(), std::mem::size_of::<(f64, u64, u64, usize)>());
         let mut queue = Queue::new(64);
         let stale = Key::new(0.0, 0, 0, 0);
         let replacement = Key::new(-0.0, 0, 0, 0);

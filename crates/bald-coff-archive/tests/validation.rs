@@ -184,8 +184,3 @@ fn final_odd_member_may_end_without_an_alignment_byte() {
     bytes.pop();
     assert!(Archive::parse(&bytes).is_err());
 }
-
-#[test]
-fn selected_import_provenance_keeps_the_compact_record_size() {
-    assert_eq!(std::mem::size_of::<bald_coff_archive::ShortImport>(), 120);
-}

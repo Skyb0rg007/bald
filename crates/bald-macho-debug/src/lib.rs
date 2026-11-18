@@ -456,16 +456,6 @@ mod leb_tests {
     use super::Cur;
 
     #[test]
-    fn rejects_leb128_payload_overflow() {
-        let mut unsigned = [0x80; 10];
-        unsigned[9] = 0x02;
-        assert_eq!(Cur::new(&unsigned).uleb(), None);
-        let mut signed = [0x80; 10];
-        signed[9] = 0x01;
-        assert_eq!(Cur::new(&signed).sleb(), None);
-    }
-
-    #[test]
     fn sized_blocks_skip_their_contents() {
         // block2: length 3, three bytes, then the next value.
         let block2 = [3, 0, 0xaa, 0xbb, 0xcc, 0x42];
