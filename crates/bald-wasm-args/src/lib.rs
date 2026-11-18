@@ -353,7 +353,12 @@ pub fn parse(args: &[&str], process_lifetime: bool) -> Result<Option<(Options, b
                     .context("invalid optimization level")? as u32)
                     .min(255) as u8
             }
-            "-mllvm" | "--mllvm" => opts.llvm_args.push(value()?.to_owned()),
+            "-mllvm" | "--mllvm" => {
+                // LLVM's option parser runs on every link, LTO or not.
+                let option = value()?;
+                anyhow::ensure!(option.starts_with('-'), "-mllvm: Unknown command line argument '{option}'");
+                opts.llvm_args.push(option.to_owned());
+            }
             "--page-size" => {
                 opts.page_size = integer(value()?).context("invalid memory page size")?;
                 ensure!(matches!(opts.page_size, 1 | 65536), "memory page size must be 1 or 65536");
