@@ -63,7 +63,13 @@ pub fn plan<'m, 'a>(
         }
         _ => id(name),
     };
-    let mut table = Table { slots: vec![Slot::EMPTY; globals], globals, next: 0 };
+    // Millions of slots: fault their pages in on every core.
+    let slots = if globals >= 1 << 16 {
+        (0..globals).into_par_iter().map(|_| Slot::EMPTY).collect()
+    } else {
+        vec![Slot::EMPTY; globals]
+    };
+    let mut table = Table { slots, globals, next: 0 };
     for name in leading {
         table.rank(id(name));
     }
