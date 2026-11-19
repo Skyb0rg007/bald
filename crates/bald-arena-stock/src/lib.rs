@@ -19,6 +19,12 @@ static READY: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static START: Once = Once::new();
 
+#[cfg(not(unix))]
+fn populated_block() -> Option<usize> {
+    None
+}
+
+#[cfg(unix)]
 fn populated_block() -> Option<usize> {
     // SAFETY: a new anonymous mapping aliases no existing memory.
     let raw = unsafe {

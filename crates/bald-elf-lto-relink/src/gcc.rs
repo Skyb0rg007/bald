@@ -5,6 +5,7 @@
 //! the environment variables that steer them, which this records. The
 //! listings of the directories the programs are found in catch a program
 //! placed earlier in them.
+#[cfg(unix)]
 use crate::{listing, note_miss, runtime, tool};
 use bald_input_load::InputContext;
 use std::path::{Path, PathBuf};

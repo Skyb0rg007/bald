@@ -196,8 +196,11 @@ impl Target {
             }
             if !special && thin {
                 let name = bald_ar::gnu_member_name(member.name_field(), &long_names)?;
-                use std::os::unix::ffi::OsStrExt;
-                let member = path.parent()?.join(OsStr::from_bytes(name));
+                #[cfg(unix)]
+                let name = <OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(name);
+                #[cfg(not(unix))]
+                let name = std::str::from_utf8(name).ok()?;
+                let member = path.parent()?.join(name);
                 dependencies.push(member.clone());
                 return Self::of_file_depth(&member, depth + 1, big, context, dependencies);
             }
@@ -396,18 +399,21 @@ impl<'a> LibrarySearch<'a> {
         if let Some(name) = name.to_str() {
             return self.find(context, name, static_mode);
         }
-        use std::os::unix::ffi::{OsStrExt, OsStringExt};
-        let bytes = name.as_bytes();
         let display_name = name.to_string_lossy();
+        // (A name that is not Unicode is told from its bytes only on Unix.)
+        #[cfg(unix)]
+        let exact = std::os::unix::ffi::OsStrExt::as_bytes(name).strip_prefix(b":");
+        #[cfg(unix)]
+        let exact: Option<std::ffi::OsString> =
+            exact.map(|exact| std::os::unix::ffi::OsStringExt::from_vec(exact.to_vec()));
+        #[cfg(not(unix))]
+        let exact: Option<std::ffi::OsString> = None;
         for dir in self.dirs.iter() {
-            let candidates = if let Some(exact) = bytes.strip_prefix(b":") {
-                vec![std::ffi::OsString::from_vec(exact.to_vec())]
+            let candidates = if let Some(exact) = &exact {
+                vec![exact.clone()]
             } else {
-                [b".so".as_slice(), b".a".as_slice()]
-                    .into_iter()
-                    .skip(usize::from(static_mode))
-                    .map(|suffix| std::ffi::OsString::from_vec([b"lib".as_slice(), bytes, suffix].concat()))
-                    .collect()
+                let named = |suffix| std::ffi::OsString::from_iter([OsStr::new("lib"), name, OsStr::new(suffix)]);
+                [".so", ".a"].into_iter().skip(usize::from(static_mode)).map(named).collect()
             };
             for file in candidates {
                 if let Ok(path) = self.probe_compatible(context, dir.join(file), &display_name) {

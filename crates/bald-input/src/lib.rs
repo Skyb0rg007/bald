@@ -612,7 +612,10 @@ fn expand_input_script<'link>(
             .then(|| entry.path.as_os_str().as_encoded_bytes().strip_prefix(b"-l"))
             .flatten()
         {
+            #[cfg(unix)]
             let lib = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(lib);
+            #[cfg(not(unix))]
+            let lib = std::ffi::OsStr::new(std::str::from_utf8(lib).ok().context("a library's name is not Unicode")?);
             let mapped = if context.input.lld() {
                 Cow::Borrowed(Path::new(lib))
             } else {

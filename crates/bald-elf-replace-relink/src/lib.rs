@@ -9,7 +9,6 @@ use bald_elf_replace_state::{State, beside as state_path};
 use bald_fast_relink_plan::{FastRelinkMiss, FastVerdict, ForeignChanges, ForeignVerdict};
 use bald_input_cache_state::{CacheCommit, CacheRead};
 use bald_input_load::InputContext;
-use std::os::unix::fs::FileExt as _;
 pub struct Attempt {
     began: std::time::Instant,
     changes: ForeignChanges,
@@ -607,8 +606,8 @@ fn place(
             let mut done = 0;
             while done < length {
                 let chunk = &mut buffer[..(length - done).min(4 << 20) as usize];
-                file.read_exact_at(chunk, from + done)?;
-                file.write_all_at(chunk, to + done)?;
+                bald_input_cache_io::read_exact_at(&file, chunk, from + done)?;
+                bald_input_cache_io::write_all_at(&file, chunk, to + done)?;
                 done += chunk.len() as u64;
             }
             dirty.push(to as usize..(to + length) as usize);

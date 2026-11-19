@@ -50,6 +50,9 @@ pub fn patch(
             // Some derived layouts retain only the ordinary snapshot. It
             // proves unchanged shapes and relocation windows before copying
             // body bytes; structural edits still decline and fully relink.
+            #[cfg(not(unix))]
+            return Err("no incremental state".into());
+            #[cfg(unix)]
             return bald_macho_patch::patch::patch(
                 &bald_macho_patch::patch::PatchRequest {
                     context: request.context,
@@ -93,6 +96,7 @@ pub fn patch(
     if uuid != snapshot.uuid {
         return Err("the patch snapshot describes another image".into());
     }
+    #[cfg(unix)]
     if let Some(result) = bald_macho_patch::incremental::patch(
         &bald_macho_patch::patch::PatchRequest {
             context: request.context,
@@ -679,6 +683,11 @@ pub fn patch(
         &signature.zeros,
     )
     .map_err(|error| format!("cannot write the signed patch: {error}"))?;
+    #[cfg(not(unix))]
+    if !relocated.borrowed.is_empty() {
+        return Err("a borrowed patch input cannot be proved unchanged here".into());
+    }
+    #[cfg(unix)]
     if !relocated.borrowed.is_empty() && !bald_macho_patch::patch::borrowed_inputs_unchanged(request.context, changes) {
         return Err("a borrowed patch input changed before publication".into());
     }
