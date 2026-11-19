@@ -427,8 +427,14 @@ pub fn apply_relocs_arm64(
                 // slot (an incremental patch adds none), is addressed directly,
                 // as ld64 relaxes it: `ldr xT, [xN, slot]` becomes
                 // `add xT, xN, descriptor`.
-                if rtype == ARM64_RELOC_TLVP_LOAD_PAGEOFF12 && tlv_target.is_none() && insn & 0xffc0_0000 == 0xf940_0000
-                {
+                let direct = match rtype {
+                    ARM64_RELOC_TLVP_LOAD_PAGEOFF12 => tlv_target.is_none(),
+                    // A GOT load of a definition here with no slot: lld's
+                    // `ldr` to `add` relaxation.
+                    ARM64_RELOC_GOT_LOAD_PAGEOFF12 => import_target.is_none() && local_got_target.is_none(),
+                    _ => false,
+                };
+                if direct && insn & 0xffc0_0000 == 0xf940_0000 {
                     output.write_le(0x9100_0000 | (off << 10) | (insn & 0x3ff));
                 } else {
                     // The imm12 of an unsigned-offset LDR/STR counts ACCESS UNITS,

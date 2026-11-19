@@ -373,9 +373,17 @@ pub fn discover(inputs: DiscoveryInputs<'_>) -> Discovery {
                     {
                         continue;
                     }
-                    if arch == Arch::X86_64
-                        && r.r_type() == bald_macho_types::X86_64_RELOC_GOT_LOAD
-                        && !weak_defs.contains(&name)
+                    // A GOT load of a definition here needs no slot: x86-64's
+                    // `movq` becomes `leaq`, arm64's `ldr` an `add` (as lld).
+                    if matches!(
+                        (arch, r.r_type()),
+                        (Arch::X86_64, bald_macho_types::X86_64_RELOC_GOT_LOAD)
+                            | (
+                                Arch::Arm64,
+                                bald_macho_types::ARM64_RELOC_GOT_LOAD_PAGE21
+                                    | bald_macho_types::ARM64_RELOC_GOT_LOAD_PAGEOFF12
+                            )
+                    ) && !weak_defs.contains(&name)
                         && !sym.is_absolute()
                         && (sym.is_defined_sect() || !matches!(globals.get(&name), Some(Def::Absolute { .. })))
                     {
@@ -599,7 +607,7 @@ mod tests {
     #[test]
     fn indirection_slots_take_a_late_definition_once() {
         use bald_macho_types::{
-            ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGE21, N_EXT, N_SECT, N_UNDF, Nlist64,
+            ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_TLVP_LOAD_PAGE21, N_EXT, N_SECT, N_UNDF, Nlist64,
         };
 
         let mut header = [0u8; 32];
@@ -632,7 +640,7 @@ mod tests {
                     offset: 0,
                     align_pow2: 3,
                     flags: 0,
-                    relocs: [ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_TLVP_LOAD_PAGE21]
+                    relocs: [ARM64_RELOC_POINTER_TO_GOT, ARM64_RELOC_TLVP_LOAD_PAGE21]
                         .into_iter()
                         .flat_map(|kind| [kind; 2])
                         .map(|kind| RelocationInfo {
@@ -688,7 +696,7 @@ mod tests {
 
     #[test]
     fn repeated_names_preserve_each_relocations_import_kind() {
-        use bald_macho_types::{ARM64_RELOC_GOT_LOAD_PAGE21, N_EXT, N_UNDF, Nlist64};
+        use bald_macho_types::{ARM64_RELOC_POINTER_TO_GOT, N_EXT, N_UNDF, Nlist64};
 
         let mut header = [0u8; 32];
         header[..4].copy_from_slice(&MH_MAGIC_64.to_le_bytes());
@@ -708,7 +716,9 @@ mod tests {
         object_names.finish();
         // A plain pointer comes first: remembering only its relocation kind
         // would lose the later call/GOT requirements for the same name.
-        let relocs = [0, ARM64_RELOC_BRANCH26, ARM64_RELOC_GOT_LOAD_PAGE21]
+        // A GOT load of a definition needs no slot (it becomes an `add`); a
+        // pointer to its GOT slot does.
+        let relocs = [0, ARM64_RELOC_BRANCH26, ARM64_RELOC_POINTER_TO_GOT]
             .into_iter()
             .flat_map(|kind| {
                 (0..4).map(move |symbol| RelocationInfo {

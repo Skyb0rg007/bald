@@ -336,7 +336,12 @@ fn relax_adrp_ldr_got(
 ) -> bool {
     let adrp = read32(out, adrp_field);
     let got_load = read32(out, got_load_field);
-    let Some((target_register, target)) = got_target(out, out_secs, rebased_slots, adrp, adrp_pc, got_load) else {
+    // A load already relaxed to `add` (no slot) names its target directly.
+    let found = match adrp_add_target(adrp, adrp_pc, got_load) {
+        Some(direct) => Some(direct),
+        None => got_target(out, out_secs, rebased_slots, adrp, adrp_pc, got_load),
+    };
+    let Some((target_register, target)) = found else {
         return false;
     };
 

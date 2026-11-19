@@ -203,6 +203,7 @@ fn subtractor_pairs_with_section_based_ends() {
 }
 
 /// Two objects' non-external symbols of one name, reached through the GOT
+/// (a pointer to a GOT slot: a GOT load of a local definition needs none)
 /// or a thread-local pointer, get a slot each: the slot of a local symbol
 /// is its own, not its name's.
 #[test]
@@ -217,8 +218,8 @@ fn same_named_locals_get_their_own_slots() {
             &format!("g{n}.s"),
             &format!(
                 ".section __TEXT,__text,regular,pure_instructions\n\
-                 .globl _f{n}\n_f{n}:\n adrp x0, _x@GOTPAGE\n\
-                 ldr x0, [x0, _x@GOTPAGEOFF]\n ret\n\
+                 .globl _f{n}\n_f{n}:\n ret\n\
+                 .section __DATA,__const\n_p{n}: .long _x@GOT - .\n\
                  .section __DATA,__data\n_x: .quad {n}\n\
                  .subsections_via_symbols\n"
             ),

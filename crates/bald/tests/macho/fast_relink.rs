@@ -1425,6 +1425,35 @@ fn got_holds(image: &Path, addr: u64) -> bool {
     })
 }
 
+/// Whether the image reaches `addr`: a `__got` word holding it, or, with no
+/// slot (a GOT load of a definition here relaxes to `adrp` + `add`, and its
+/// hints further), `__text` code that addresses it: a literal load, an
+/// `adr`, or an `adrp`/`add` pair.
+fn reaches(image: &Path, addr: u64) -> bool {
+    let data = std::fs::read(image).unwrap();
+    if bald_test_support_macho::image::section(&data, "__got").is_some() && got_holds(image, addr) {
+        return true;
+    }
+    let text = bald_test_support_macho::image::section(&data, "__text").expect("a __text section");
+    let start = text.file_offset as usize;
+    let words: Vec<u32> =
+        data[start..start + text.size as usize].as_chunks::<4>().0.iter().map(|&w| u32::from_le_bytes(w)).collect();
+    let signed = |value: u32, bits: u32| i64::from((value << (32 - bits)) as i32 >> (32 - bits));
+    let adr = |word: u32| signed((word >> 5) & 0x7ffff, 19) << 2 | i64::from((word >> 29) & 3);
+    (0..words.len()).any(|index| {
+        let (word, pc) = (words[index], (text.address + index as u64 * 4) as i64);
+        let next = words.get(index + 1).copied().unwrap_or(0);
+        match () {
+            _ if word & 0xbf00_0000 == 0x1800_0000 => pc + (signed((word >> 5) & 0x7ffff, 19) << 2) == addr as i64,
+            _ if word & 0x9f00_0000 == 0x1000_0000 => pc + adr(word) == addr as i64,
+            _ if word & 0x9f00_0000 == 0x9000_0000 && next & 0xffc0_0000 == 0x9100_0000 => {
+                (pc & !0xfff) + (adr(word) << 12) + i64::from((next >> 10) & 0xfff) == addr as i64
+            }
+            _ => false,
+        }
+    })
+}
+
 /// A data pointer another object loads through a local GOT entry, removed
 /// and then defined again at a new address: the entry a patch stopped
 /// defining must not keep the first address.
@@ -1451,7 +1480,7 @@ fn incremental_readded_got_data_patch(chained: bool) {
         first = false;
         if on {
             let fp = bald_test_support_macho::macho::sym_addr(&out, "_fp");
-            assert!(got_holds(&out, fp), "no GOT entry holds _fp at {fp:#x}\n{stats}");
+            assert!(reaches(&out, fp), "nothing reaches _fp at {fp:#x}\n{stats}");
         }
         if can_execute_macho() {
             let expect = if on { "26\n" } else { "10\n" };
