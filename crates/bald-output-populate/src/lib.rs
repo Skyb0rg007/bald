@@ -260,6 +260,8 @@ pub fn stored_extents(_file: &std::fs::File, _start: usize, _end: usize) -> Opti
     None
 }
 
+static ZEROS: [u8; 4096] = [0; 4096];
+
 pub fn start(
     file: std::fs::File,
     mut map: MmapMut,
@@ -345,7 +347,10 @@ pub fn start(
                         // SAFETY: inside the mapping, which nothing writes
                         // until these workers join.
                         let zeros = || unsafe { std::slice::from_raw_parts((address + off) as *const u8, end - off) };
-                        if reused && (empty(off, end) || zeros().iter().all(|&byte| byte == 0)) {
+                        // (A page at a time against one of zeros: byte by
+                        // byte, 43 MiB of room took 59 ms of a link's cores.)
+                        let clear = || zeros().chunks(ZEROS.len()).all(|page| *page == ZEROS[..page.len()]);
+                        if reused && (empty(off, end) || clear()) {
                             continue;
                         }
                         if reused {
