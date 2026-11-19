@@ -675,6 +675,16 @@ pub fn assign_addresses<'link>(
             if !prep.emit_symtab {
                 return (Vec::new(), Vec::new(), 0);
             }
+            // Free the ordered copy aside: here it would purge pages mid-layout.
+            macro_rules! aside {
+                ($records:expr, |$ordered:ident| $compact:expr) => {{
+                    let ordered = bald_layout_assign_records::ordered_records($records, &global_order);
+                    let $ordered = &ordered;
+                    let compacted = $compact;
+                    bald_process_lifetime::free_aside(ordered);
+                    compacted
+                }};
+            }
             macro_rules! compact_records {
                 ($lld:literal, $preserve_bounds:literal) => {{
                     let local_record = |symbol: &Sym, name: &[u8]| {
@@ -683,8 +693,8 @@ pub fn assign_addresses<'link>(
                     };
                     let visibility = |symbol, local| symtab_visibility(symbol, $lld, local);
                     match &global_records {
-                        GlobalRecords::General(records) => compact_global_records(
-                            &bald_layout_assign_records::ordered_records(records, &global_order),
+                        GlobalRecords::General(records) => aside!(records, |ordered| compact_global_records(
+                            ordered,
                             prep.record_origins,
                             |record| local_record(&record.symbol, record.name),
                             |record, is_local| {
@@ -704,13 +714,13 @@ pub fn assign_addresses<'link>(
                                 );
                                 (symbol, record.origin)
                             },
-                        ),
-                        GlobalRecords::Fast(records) => compact_global_records(
-                            &bald_layout_assign_records::ordered_records(records, &global_order),
+                        )),
+                        GlobalRecords::Fast(records) => aside!(records, |ordered| compact_global_records(
+                            ordered,
                             false,
                             |record| local_record(&record.symbol, record.name),
                             |r, local| (symtab_record(visibility(r.symbol, local), r.name, local, false), None),
-                        ),
+                        )),
                     }
                 }};
             }

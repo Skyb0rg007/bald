@@ -36,6 +36,7 @@ rustc-hash.workspace = true
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }
 bald-input-storage = { path = "../bald-input-storage" }
+bald-process-lifetime = { path = "../bald-process-lifetime" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-types = { path = "../bald-layout-bin-types" }
 bald-layout-assign-state = { path = "../bald-layout-assign-state" }

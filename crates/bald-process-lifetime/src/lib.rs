@@ -57,6 +57,33 @@ impl<T> Drop for LinkLifetime<T> {
     }
 }
 
+/// Free a large owned copy of plain values on a short-lived thread. The
+/// allocator returns a big block's pages to the system as it frees it,
+/// which in the middle of a parallel phase would hold up the thread that
+/// drops it. Small copies free here; if no thread can start, the block
+/// stays allocated until exit. A borrow has nothing to free.
+pub fn free_aside<T: Copy>(values: std::borrow::Cow<'_, [T]>) {
+    const ASIDE: usize = 64 << 20;
+    let std::borrow::Cow::Owned(values) = values else {
+        return;
+    };
+    let bytes = values.capacity() * std::mem::size_of::<T>();
+    let Ok(layout) = std::alloc::Layout::array::<T>(values.capacity()) else {
+        return;
+    };
+    if bytes < ASIDE {
+        return;
+    }
+    let mut values = std::mem::ManuallyDrop::new(values);
+    let block = values.as_mut_ptr() as usize;
+    // SAFETY: `block` is the vector's own allocation from the global
+    // allocator with `layout`; its `Copy` values need no drop, and the
+    // vector is forgotten so it is freed exactly once.
+    let free = move || unsafe { std::alloc::dealloc(block as *mut u8, layout) };
+    // On failure the builder drops the closure unrun.
+    let _ = std::thread::Builder::new().name("bald-free".into()).spawn(free);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{LinkLifetime, ProcessLifetime};
