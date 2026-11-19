@@ -126,6 +126,9 @@ pub struct ExtractionCache<'a> {
     pub eager_imports: Vec<coff_archive::ShortImport>,
     /// LLD optional roots run after export and alternate-name closure.
     pub optional_roots: Vec<Vec<u8>>,
+    /// GNU: names a script assigns (not PROVIDE), defined before any archive
+    /// member is chosen, as ld's open_input_bfds folds the assignments.
+    pub script_defined: Vec<Vec<u8>>,
     /// Optional requests activated while undefined are GC roots after selection.
     pub optional_gc_roots: std::collections::BTreeSet<Vec<u8>>,
     /// Committed before codegen: later generated definitions cannot unload them.
@@ -163,6 +166,7 @@ impl<'a> ExtractionCache<'a> {
             same_bytes: self.same_bytes.clone(),
             eager_imports: self.eager_imports.clone(),
             optional_roots: self.optional_roots.clone(),
+            script_defined: self.script_defined.clone(),
             optional_gc_roots: std::mem::take(&mut self.optional_gc_roots),
             retained_native_members: std::mem::take(&mut self.retained_native_members),
             rewrite_member: self.rewrite_member,

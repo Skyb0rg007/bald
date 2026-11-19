@@ -302,8 +302,7 @@ pub fn load<'link>(
             let server = bald_pdb_type_server::type_server::Server::read(data)?;
             type_server_inputs.push((server.guid, path));
         } else if coff::is_resource(data) {
-            // CMake/windres also names COFF objects `.res`; only resource stream magic selects
-            // conversion, after the shared input read.
+            // CMake/windres also names COFF objects `.res`; only resource magic selects conversion.
             resource_paths.push(path);
         } else if (!pe_args.lld_link || pe_args.lld_mingw) && bald_pe_dll_import::is_dll(data) {
             // GNU reads direct DLL providers after ordinary archives; repeated DLL names
@@ -596,6 +595,7 @@ pub fn load<'link>(
         rewrite_member,
         eager_imports: whole_imports.clone(),
         optional_roots: late_includes.clone(),
+        script_defined: bald_pe_driver_types::script_definitions(request.script_sections, gnu),
         ..ExtractionCache::default()
     };
     let mut generated_slots: Vec<usize> = Vec::new();

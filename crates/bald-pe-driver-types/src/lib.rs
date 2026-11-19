@@ -227,3 +227,17 @@ impl GnuBuildId {
         }
     }
 }
+
+/// GNU ld: the names a script assigns outside any output section and
+/// PROVIDE, which open_input_bfds folds before choosing archive members, so
+/// no member is extracted to define them.
+pub fn script_definitions(sections: Option<&bald_script_sections::Sections>, gnu: bool) -> Vec<Vec<u8>> {
+    let commands = sections.filter(|_| gnu).into_iter().flat_map(|script| script.commands().iter());
+    let top = commands.filter_map(|command| match command {
+        bald_script_sections::Command::Assign(a) => (!a.provide && !a.is_dot_marker()).then(|| a.name.as_bytes()),
+        bald_script_sections::Command::Output(_)
+        | bald_script_sections::Command::Discard(_)
+        | bald_script_sections::Command::Assert(..) => None,
+    });
+    top.map(<[u8]>::to_vec).collect()
+}

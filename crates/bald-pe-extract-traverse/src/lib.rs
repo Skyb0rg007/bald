@@ -36,6 +36,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         optional_roots,
         optional_gc_roots,
         retained_native_members,
+        script_defined,
         object_slots,
         definers: ar_index,
         definer_ranks,
@@ -221,6 +222,7 @@ pub fn extract<'a>(input: Input<'_, '_, 'a>) -> Result<(Vec<ParsedCoff<'a>>, Vec
         }
         eager.defined.extend(archive_claims.iter().cloned());
         eager.defined.extend(weak_defined.iter().copied());
+        eager.defined.extend(script_defined.iter().map(|name| names.intern(name)));
         // The entry is a root even if no object references it (test frameworks
         // routinely ship main in a static library).
         eager.undefined.push(names.intern(entry.as_bytes()));

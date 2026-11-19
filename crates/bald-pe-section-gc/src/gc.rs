@@ -243,6 +243,16 @@ pub fn retain_reachable_reusing<'a>(
     for (name, definition) in local_weak {
         definitions.names.insert_if_absent(name, definition);
     }
+    // GNU ld's script defines the runtime lists itself: a reference never
+    // reaches an archive's fallback copy (libgcc's `.bss` __CTOR_LIST__).
+    for name in [b"__CTOR_LIST__".as_slice(), b"___CTOR_LIST__", b"__DTOR_LIST__", b"___DTOR_LIST__"] {
+        let assigned = |s: &bald_script_sections::Sections| {
+            s.effective_assignments().any(|a| !a.provide && a.name.as_bytes() == name)
+        };
+        if options.gnu_ld && options.script_sections.is_none_or(assigned) {
+            definitions.names.remove(name);
+        }
+    }
     drop(definition_groups);
     let alternate: FxHashMap<_, _> = bald_coff::alternate_names(objects)?.into_iter().collect();
     let imports: FxHashSet<_> = options.imports.iter().map(|import| import.name.as_bytes()).collect();
