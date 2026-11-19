@@ -108,28 +108,34 @@ pub fn adr_pair<const GOT: bool>(relas: &Relocations<'_>, index: usize, section:
 /// has its position, so validation takes constant time without a search.
 /// Both halves name the same `v+A` (GNU ld and lld relax that too).
 pub fn tls_ie_pair(relas: &Relocations<'_>, index: usize, section: &[u8]) -> bool {
+    tls_ie_load_registers(relas, index, section).is_some_and(|(base, destination)| base == destination)
+}
+
+/// Registers of an adjacent initial-exec ADRP and LDR using the same GOT slot.
+pub fn tls_ie_load_registers(relas: &Relocations<'_>, index: usize, section: &[u8]) -> Option<(u32, u32)> {
     use bald_elf_types::{R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21, R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC};
     let start = match relas.get(index).map(|r| r.rtype()) {
         Some(R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21) => index,
         Some(R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC) if index > 0 => index - 1,
-        _ => return false,
+        _ => return None,
     };
-    let (Some(page), Some(load)) = (relas.get(start), relas.get(start + 1)) else {
-        return false;
-    };
+    let (page, load) = (relas.get(start)?, relas.get(start + 1)?);
     let offset = page.r_offset;
-    let at = usize::try_from(offset).ok();
-    page.rtype() == R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
+    let adjacent = page.rtype() == R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21
         && load.rtype() == R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC
-        && load.r_offset == offset.wrapping_add(4)
+        && offset.checked_add(4) == Some(load.r_offset)
         && page.sym() == load.sym()
-        && page.r_addend == load.r_addend
-        && at.and_then(|at| section.get(at..at.checked_add(8)?)).is_some_and(|bytes| {
-            got_load(
-                u32::from_le_bytes(bytes[..4].try_into().unwrap()),
-                u32::from_le_bytes(bytes[4..].try_into().unwrap()),
-            )
-        })
+        && page.r_addend == load.r_addend;
+    if !adjacent {
+        return None;
+    }
+    let at = usize::try_from(offset).ok()?;
+    let bytes = section.get(at..at.checked_add(8)?)?;
+    let adrp = u32::from_le_bytes(bytes[..4].try_into().ok()?);
+    let ldr = u32::from_le_bytes(bytes[4..].try_into().ok()?);
+    let base = adrp & 31;
+    (adrp & 0x9f00_0000 == 0x9000_0000 && ldr & 0xffc0_0000 == 0xf940_0000 && base != 31 && (ldr >> 5) & 31 == base)
+        .then_some((base, ldr & 31))
 }
 
 /// `adrp xN, ...` then `ldr xN, [xN, #imm]` (64-bit, unsigned offset).

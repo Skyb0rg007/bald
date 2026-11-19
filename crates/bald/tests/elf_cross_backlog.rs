@@ -233,7 +233,8 @@ fn aarch64_ie_relaxes_only_a_local_standard_pair() {
     assert_eq!(t.word(&wide, "_start", 4) & 0xffc00000, 0xf9400000);
     let broken = t.asm("broken.s", &IE.replace("ldr x0,[x0", "ldr x1,[x0"));
     let exe = t.ok_lld("broken", &[], &[&broken]);
-    assert_eq!(t.word(&exe, "_start", 4), 0xf2800201);
+    assert_eq!(t.word(&exe, "_start", 0) & 0x9f00_001f, 0x9000_0000);
+    assert_eq!(t.word(&exe, "_start", 4), 0xd280_0201);
 }
 
 #[test]

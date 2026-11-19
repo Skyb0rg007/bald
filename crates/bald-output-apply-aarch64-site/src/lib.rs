@@ -98,9 +98,9 @@ pub fn apply_site<const BE: bool>(
     // GOT-relative forms reference a GOT slot's address, not the symbol's.
     // Address loads use an Addr slot, TLS initial-exec a TpOff slot, and a
     // kept TLSDESC descriptor a 16-byte TlsDesc slot.
-    // Small offsets need only MOVZ, regardless of the load's base register.
-    // Larger MOVZ/MOVK pairs require matching registers. Apply a proven pair
-    // together; unpaired large offsets retain their allocated GOT entries.
+    // Rewrite a proven same-register pair together. For a small offset with
+    // separate registers, MOVZ initializes the destination while ADRP keeps
+    // the GOT page available to other users of the base register.
     if !layout.shared
         && matches!(
             rtype,
@@ -118,20 +118,20 @@ pub fn apply_site<const BE: bool>(
             .wrapping_add(addend);
         if u32::try_from(offset).is_ok() {
             let small = u16::try_from(offset).is_ok();
-            let pair = high && bald_aarch64_got_relax::tls_ie_pair(relas, index, original);
-            if pair {
-                let words = dst.get_mut(off..off + 8).ok_or_else(|| err("has out-of-bounds offset"))?;
-                let base = u32::from_le_bytes(words[..4].try_into().unwrap()) & 31;
-                let dest = u32::from_le_bytes(words[4..].try_into().unwrap()) & 31;
-                let first = if small {
-                    bald_aarch64_encoding::NOP
-                } else {
-                    0xd2a0_0000 | (((offset as u32 >> 16) & 0xffff) << 5) | base
-                };
-                let last = if small { 0xd280_0000 } else { 0xf280_0000 } | ((offset as u32 & 0xffff) << 5) | dest;
-                words[..4].copy_from_slice(&first.to_le_bytes());
-                words[4..].copy_from_slice(&last.to_le_bytes());
-                return Ok(true);
+            if high && let Some((base, dest)) = bald_aarch64_got_relax::tls_ie_load_registers(relas, index, original) {
+                if base == dest {
+                    let words = dst.get_mut(off..off + 8).ok_or_else(|| err("has out-of-bounds offset"))?;
+                    let first = 0xd2a0_0000 | ((offset as u32 >> 16) << 5) | base;
+                    let last = 0xf280_0000 | ((offset as u32 & 0xffff) << 5) | dest;
+                    words[..4].copy_from_slice(&first.to_le_bytes());
+                    words[4..].copy_from_slice(&last.to_le_bytes());
+                    return Ok(true);
+                }
+                if small {
+                    // The low relocation folds the addend into its MOVZ.
+                    // The surviving ADRP addresses the unadjusted GOT slot.
+                    addend = 0;
+                }
             }
             if !high && small {
                 let word = dst.get_mut(off..off + 4).ok_or_else(|| err("has out-of-bounds offset"))?;

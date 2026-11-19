@@ -587,9 +587,16 @@ fn aarch64_executable_tls_ie_nonzero_addends_follow_reference_relaxation() {
         ".text\n.globl _start\n_start:\n.reloc .,R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21,tv+8\nadrp x0,0\n.reloc .,R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC,tv+8\nldr x1,[x0]\nret\n.section .tdata,\"awT\",@progbits\n.globl tv\n.type tv,@tls_object\ntv: .quad 1,2\n",
         &["--target=aarch64-linux-gnu"],
     );
-    let out = link(&t.path("tls"), &[&object], &["-flavor", "gnu"], "--threads=1");
-    success(out);
-    success(link(&t.path("tls.so"), &[&object], &["-flavor", "gnu", "-shared"], "--threads=1"));
+    for personality in ["--personality=gnu", "--personality=lld"] {
+        let image = t.path("tls");
+        success(link(&image, &[&object], &[personality], "--threads=1"));
+        let code = read_at_va(&image, sym_addr(&image, "_start"), 8);
+        let page = u32::from_le_bytes(code[..4].try_into().unwrap());
+        let load = u32::from_le_bytes(code[4..].try_into().unwrap());
+        assert_eq!(page & 0x9f00_001f, 0x9000_0000, "{personality}: ADRP preserves the GOT base in x0");
+        assert_eq!(load, 0xd280_0301, "{personality}: MOVZ sets x1 to the TCB size plus the addend");
+        success(link(&t.path("tls.so"), &[&object], &[personality, "-shared"], "--threads=1"));
+    }
 }
 
 #[test]
