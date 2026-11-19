@@ -359,7 +359,8 @@ fn plan_spaced(
     let mut unwind = Vec::new();
     let mut sections = Vec::new();
     let bins = bald_veneer_bins::Bins::new(&by_file, &bases, &outputs, layout.outsecs);
-    for output in outputs {
+    let inputs_ends = layout.inputs_ends(files, &outputs);
+    for (output, inputs_end) in outputs.into_iter().zip(inputs_ends) {
         let osec = &layout.outsecs[output];
         let mut section = IslandSection {
             alignment: osec.align.max(1),
@@ -371,7 +372,7 @@ fn plan_spaced(
         };
         let section_index = sections.len();
         let stubs = stub_ends.iter().filter(|&&(o, _, _)| o == output);
-        let end = (stubs.clone().map(|&(_, _, end)| end)).fold(layout.inputs_end(files, output), u64::max);
+        let end = (stubs.clone().map(|&(_, _, end)| end)).fold(inputs_end, u64::max);
         // An island at an input's end goes past the stubs a group opens there.
         let past_stubs = |end: u64| stubs.clone().find(|&&(_, start, _)| start == end).map_or(end, |&(_, _, to)| to);
         let past_stubs = &past_stubs;
