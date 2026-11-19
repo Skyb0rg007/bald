@@ -671,7 +671,7 @@ fn prepare_base<'link>(
         let kept = kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         kept.as_ref().map(|bin| {
             let mut copy = bin.duplicate(storage);
-            copy.merge_writes = bin.merge_writes.clone();
+            copy.merge_writes = bin.merge_writes.par_clone();
             copy
         })
     };
@@ -773,7 +773,7 @@ fn prepare_base<'link>(
             || bin.outsecs.alloc_size() >= 7 << 28)
     {
         let mut copy = bin.duplicate(storage);
-        copy.merge_writes = bin.merge_writes.clone();
+        copy.merge_writes = bin.merge_writes.par_clone();
         *kept.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(copy);
     }
     prepare_shape(diagnostics, inputs, options, resolution, deletions, hints, (bin, scan_res?), dynamic_options)

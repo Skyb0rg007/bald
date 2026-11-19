@@ -339,6 +339,19 @@ pub struct MergeWritePlan<'link> {
 }
 
 impl<'link> MergeWritePlan<'link> {
+    /// `clone`, copying each group's writes on the pool: a debug link's
+    /// string tables hold hundreds of millions (TensorFlow debug: 96 ms
+    /// on one thread).
+    pub fn par_clone(&self) -> Self {
+        use rayon::prelude::*;
+        let groups = self.groups.iter().map(|group| MergeWriteGroup {
+            outsec: group.outsec,
+            writes: group.writes.par_iter().copied().collect(),
+            contiguous: group.contiguous,
+        });
+        Self { groups: groups.collect() }
+    }
+
     #[inline]
     pub fn groups(&self) -> &[MergeWriteGroup<'link>] {
         &self.groups
