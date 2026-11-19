@@ -215,7 +215,15 @@ pub fn finish<'link>(inputs: FinishInputs<'_, 'link>) -> Result<Layout<'link>> {
         })
         .collect::<Result<_>>()?;
 
-    let defined = resolution.lookup(entry).and_then(|g| g.value());
+    // GNU ld roots the entry like a -u name; one only that root names is
+    // still missing, and the image falls back as for no symbol at all.
+    let defined = resolution
+        .lookup(entry)
+        .filter(|g| {
+            !(matches!(g.def, Definition::WeakUndef)
+                && g.strong_ref() == Some(bald_resolve_types::StrongReference::Forced))
+        })
+        .and_then(|g| g.value());
     let entry_addr = match defined {
         Some(addr) if thumb_entry => addr | 1,
         Some(addr) => addr,

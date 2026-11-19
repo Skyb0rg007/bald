@@ -604,6 +604,16 @@ fn finish_parse<'arg>(diagnostics: &Diagnostics, mut state: ParseState<'arg>, pe
     let FinalizedPaths { auxiliary_files: aux_files, separate_debug_file, time_trace } =
         finalize_state(diagnostics, &mut state)?;
     state.finish_map_file(pe_gnu);
+    // GNU ld's lang_end lists the entry as an undefined -u name, except in
+    // -r output and for an implicit entry of -shared output.
+    let elf_gnu = !state.common.lld && !pe_gnu && !state.pe.lld_link && !state.macho.ld64_syntax;
+    let entry_listed = state.common.entry_explicit || state.common.entry_from_script || !state.common.shared;
+    if elf_gnu && entry_listed && !state.common.relocatable {
+        let name = state.common.entry_native.as_deref().unwrap_or(state.common.entry.as_bytes()).to_vec();
+        if !name.is_empty() && !state.elf_dynamic.undefined.iter().any(|known| known.as_bytes() == name) {
+            state.elf_dynamic.undefined.push(name.into());
+        }
+    }
     let no_standard_libraries = state.common.information.no_standard_libraries;
     let standard_library_dirs = !no_standard_libraries && !state.common.lld && !pe_gnu;
     let ParseState {

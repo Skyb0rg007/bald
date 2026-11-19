@@ -338,7 +338,7 @@ fn groups_must_be_balanced_brackets() {
 #[test]
 fn joined_short_options_take_their_values() {
     let a = ok(&["-usym", "-R/no/such/dir", "a.o"]);
-    assert_eq!(a.elf.dynamic.undefined, ["sym"]);
+    assert_eq!(a.elf.dynamic.undefined, ["sym", "_start"]);
     assert_eq!(a.common.rpath, ["/no/such/dir"]);
     // An existing file is --just-symbols, joined or not.
     let file = std::env::current_exe().unwrap();
@@ -1198,7 +1198,7 @@ fn single_dash_spellings_follow_gnu_ld() {
         error.contains("GNU ld reads this as -u ndefined-version") && error.contains("--undefined-version"),
         "{error}"
     );
-    assert_eq!(ok(&["-undefined", "sym", "-lc", "a.o"]).elf.dynamic.undefined, ["sym"]);
+    assert_eq!(ok(&["-undefined", "sym", "-lc", "a.o"]).elf.dynamic.undefined, ["sym", "_start"]);
 }
 
 /// `-output=x` with one dash is `-o utput=x` in ld, as `-omagic` is.
@@ -1261,7 +1261,8 @@ fn short_aliases_and_last_wins_modes_follow_the_reference_linkers() {
 #[test]
 fn bare_undefined_keeps_macho_treatments_and_gnu_symbol_roots() {
     let gnu = ok(&["-undefined", "foo", "input.o"]);
-    assert_eq!(gnu.elf.dynamic.undefined, ["foo"]);
+    // GNU ld roots the entry like a -u name too.
+    assert_eq!(gnu.elf.dynamic.undefined, ["foo", "_start"]);
     let macho = ok(&["-undefined", "dynamic_lookup", "input.o"]);
     assert!(macho.macho.undefined.dynamic());
     let macho = ok(&["-undefined", "error", "-demangle", "input.o"]);
