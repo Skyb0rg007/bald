@@ -127,7 +127,9 @@ pub fn place_with_roots<'a>(
         placements[input.object().index()][input.section().index()] = placement;
     }
 
-    plan.traditional_import = traditional_import(objects, &plan.out_index, &mut plan.outsecs, &mut plan.placements)?;
+    let word = gnu_idata.is_some().then_some(import_word);
+    plan.traditional_import =
+        traditional_import(objects, &plan.out_index, &mut plan.outsecs, &mut plan.placements, word)?;
     Ok(plan)
 }
 
@@ -142,6 +144,7 @@ pub fn traditional_import(
     out_index: &FxHashMap<&[u8], OutputSectionId>,
     outsecs: &mut [OutSec],
     placements: &mut [Vec<Placement>],
+    gnu_word: Option<u64>,
 ) -> Result<Option<TraditionalImportPlan>> {
     let Some(&idata_out) = out_index.get(b".idata".as_slice()) else {
         return Ok(None);
@@ -185,7 +188,16 @@ pub fn traditional_import(
             // Shift by an aligned amount, rather than aligning the end of
             // the new descriptor: every following chunk was already aligned.
             // Only twenty of these bytes belong to the import directory.
-            let inserted = align_up(20, outsecs[idata_out.index()].align);
+            let align = outsecs[idata_out.index()].align;
+            // GNU's script aligns the lookup table once, after its LONG(0)s:
+            // the move is from the word boundary already taken to that one.
+            let inserted = match gnu_word {
+                Some(word) => {
+                    let moved = align_up(descriptors_end + 20, word) - align_up(descriptors_end, word);
+                    if moved.is_multiple_of(align) { moved } else { align_up(moved, align) }
+                }
+                None => align_up(20, align),
+            };
             for (oi, object) in objects.iter().enumerate() {
                 for (si, _) in object.sections.iter().enumerate() {
                     let placement = &mut placements[oi][si];

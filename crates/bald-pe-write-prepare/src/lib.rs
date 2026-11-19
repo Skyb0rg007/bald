@@ -79,6 +79,29 @@ pub struct Prepared<'a> {
     pub reserves: Vec<(u64, u64)>,
 }
 impl Prepared<'_> {
+    /// The outputs GNU ld's SizeOfInitializedData leaves out: bfd counts
+    /// SEC_DATA, which an input section or a table the linker builds gives
+    /// an output, and script data statements (`LONG`) alone do not, except
+    /// in `.idata`, which GNU ld 2.44 counts even holding only its terminator,
+    /// and the `.reloc` it builds.
+    pub fn statement_only(&self) -> Vec<bool> {
+        let counted = |out: &OutSec| matches!(out.name.as_slice(), b".idata" | b".reloc");
+        let mut only: Vec<bool> = self.outsecs.iter().map(|out| self.gnu_ld && !counted(out)).collect();
+        let fed = self.placements.iter().flatten().filter(|p| !p.dropped).map(|p| p.out);
+        let tables = [self.edata_idx, self.debug_plan.as_ref().map(|d| d.out), self.common_out, self.text_idx];
+        let imports = [self.idata_section.map(IdataSection::id)]
+            .into_iter()
+            .chain([self.traditional_import.filter(|i| i.iat_size != 0).map(|i| i.out)]);
+        let built = [self.runtime_pseudo_reloc.filter(|t| t.2 != 0).map(|t| t.0), self.script_reloc.map(|t| t.0)]
+            .into_iter()
+            .chain(self.delay_layout.iter().flat_map(|d| [Some(d.data), Some(d.writable)]));
+        for out in fed.chain(tables.into_iter().chain(imports).chain(built).flatten()) {
+            if let Some(slot) = only.get_mut(self.canonical(out).index()) {
+                *slot = false;
+            }
+        }
+        only
+    }
     /// Eligibility for native metadata reservations before final output merges.
     #[inline]
     pub fn native_candidate(&self, opts: &bald_pe_write_plan::PeOptions, objects: &[CoffObject<'_>]) -> bool {

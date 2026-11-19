@@ -143,6 +143,9 @@ pub fn plan<'a>(
     // A PE32 image's lookup and address entries are 4 bytes.
     let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
     let delay = import::delay::plan_with_guard(&delayed, machine == IMAGE_FILE_MACHINE_ARM64, i386, guard_cf)?;
+    if gnu_ld && needed.is_empty() {
+        sections.adopt_script_null_import();
+    }
     let mut idata = if gnu_ld && (!needed.is_empty() || sections.traditional_import.is_none()) {
         import::plan_gnu(&needed, if i386 { 4 } else { 8 })?
     } else {

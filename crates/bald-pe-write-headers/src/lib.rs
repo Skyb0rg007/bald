@@ -23,6 +23,9 @@ pub struct HeaderInputs<'a> {
     pub dos_stub: Option<&'a [u8]>,
     pub output_sections: &'a [OutSec],
     pub section_order: &'a [OutputSectionId],
+    /// GNU ld: outputs only script data statements fill, which
+    /// SizeOfInitializedData leaves out (`Prepared::statement_only`).
+    pub statement_only: &'a [bool],
     /// The output that inherited `.text`, including /MERGE renames.
     pub text_section: Option<OutputSectionId>,
     pub entry_rva: u64,
@@ -172,6 +175,7 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         dos_stub,
         output_sections: outsecs,
         section_order: order,
+        statement_only,
         text_section,
         entry_rva,
         image_end,
@@ -216,7 +220,8 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
     let encoded_headers_size = u32_field(headers_size, "headers size")?;
     let encoded_reloc = encoded_directory([reloc_rva, reloc_size], "base relocation")?;
     let encoded_import = encoded_directory([import_dirs[0], import_dirs[1]], "import")?;
-    let encoded_iat = if import_dirs[1] == 0 {
+    // GNU ld and lld leave an empty IAT out of the directory.
+    let encoded_iat = if import_dirs[1] == 0 || import_dirs[3] == 0 {
         [0, 0]
     } else {
         [u32_field(import_dirs[2], "IAT directory RVA")?, u32_field(import_dirs[3], "IAT directory size")?]
@@ -275,6 +280,8 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         } else if opts.gnu_ld
             && (os.name.starts_with(b".debug") || os.name.starts_with(b".zdebug") || os.name.starts_with(b".stab"))
         {
+            None
+        } else if opts.gnu_ld && statement_only.get(index.index()).copied().unwrap_or(false) {
             None
         } else {
             Some(&mut size_init)
@@ -650,6 +657,7 @@ mod tests {
             options,
             output_sections,
             section_order,
+            statement_only: &[],
             text_section: output_sections
                 .iter()
                 .position(|section| section.name == b".text")

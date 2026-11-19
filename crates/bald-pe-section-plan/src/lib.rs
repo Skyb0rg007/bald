@@ -25,6 +25,20 @@ pub struct SectionPlan<'a> {
     pub deferred_merges: Vec<(&'a [u8], &'a [u8])>,
 }
 
+impl SectionPlan<'_> {
+    /// GNU ld: an image that imports nothing has as its import table a
+    /// script's own `.idata`, holding only the null descriptor it writes.
+    pub fn adopt_script_null_import(&mut self) {
+        if self.traditional_import.is_none()
+            && let Some(&out) = self.out_index.get(b".idata".as_slice())
+            && self.outsecs[out.index()].size >= 20
+        {
+            self.traditional_import =
+                Some(TraditionalImportPlan { out, dir_off: 0, dir_size: 20, iat_off: 0, iat_size: 0 });
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct CallGraphOptions<'a> {
     pub enabled: bool,

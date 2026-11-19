@@ -213,7 +213,8 @@ fn link_output<'a>(
         bald_pe_write_prepare::synthetics::order_gnu_sections(&prepared.outsecs, &mut prepared.order);
     }
     let scripted_reloc = bald_pe_script_synthetic::reloc_needed(opts);
-    if scripted_reloc {
+    // GNU ld drops a script's .reloc that no base relocation fills.
+    if scripted_reloc && reloc_size > 0 {
         bald_pe_script_synthetic::reserve_reloc(&mut prepared, reloc_size);
     }
     script::place(&mut prepared, objects, opts)?;
@@ -411,6 +412,7 @@ fn link_output<'a>(
             dos_stub: opts.dos_stub.as_deref(),
             output_sections: &prepared.outsecs,
             section_order: &prepared.order,
+            statement_only: &prepared.statement_only(),
             text_section: prepared.header_text_section(),
             entry_rva,
             image_end: reloc_layout.image_end,

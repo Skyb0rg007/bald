@@ -49,6 +49,7 @@ fn code_and_initialized_sizes(sections: &[OutSec]) -> (u32, u32) {
         dos_stub: None,
         output_sections: sections,
         section_order: &order,
+        statement_only: &[],
         text_section: Some(order[0]),
         entry_rva: 0x1000,
         image_end: 0x1000 * (sections.len() as u64 + 1),

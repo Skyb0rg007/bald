@@ -230,6 +230,7 @@ pub fn apply<'a>(
             &plan.out_index,
             &mut plan.outsecs,
             &mut plan.placements,
+            None,
         )?;
         return Ok(());
     }

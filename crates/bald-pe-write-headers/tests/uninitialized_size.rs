@@ -50,6 +50,7 @@ fn uninitialized_size(gnu_ld: bool) -> u32 {
         dos_stub: None,
         output_sections: &sections,
         section_order: &order,
+        statement_only: &[],
         text_section: Some(order[0]),
         entry_rva: 0x1000,
         image_end: 0x4000,
