@@ -156,6 +156,7 @@ struct ParallelWriteResult {
     boundary_chunk: usize,
     tail_chunk: usize,
     hash_id: bool,
+    rooms: Vec<(u64, u64)>,
 }
 
 fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWriteResult> {
@@ -489,6 +490,7 @@ fn write_parallel(request: ParallelWriteRequest<'_, '_>) -> Result<ParallelWrite
         boundary_chunk,
         tail_chunk,
         hash_id,
+        rooms,
     })
 }
 
@@ -500,6 +502,8 @@ struct BuildIdRequest<'a, 'link> {
     tail_partials: &'a Option<Vec<DigestPartial>>,
     boundary_chunk: usize,
     tail_chunk: usize,
+    /// The chunks that are room a full link leaves as zeros.
+    zero_chunks: &'a [usize],
     retain: Option<&'a std::sync::OnceLock<bald_output_patch::RetainedBuildId>>,
     /// Where the cache needs the finished output's digest (see `digests`).
     digests: Option<&'a OutputDigests>,
@@ -517,6 +521,7 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
         tail_partials,
         boundary_chunk,
         tail_chunk,
+        zero_chunks,
         retain,
         digests,
         snapshot,
@@ -568,7 +573,7 @@ fn write_build_id(request: BuildIdRequest<'_, '_>) {
                     debug_assert_eq!(partials.len(), chunks);
                     partials
                 }
-                _ => digest_partials(out, 0, chunks),
+                _ => bald_output_digest::digest_partials_but(out, zero_chunks),
             };
             let digest = digest_finish(&partials, out.len());
             // A later step that rewrites the image settles its own ID.
@@ -889,8 +894,15 @@ fn write_inner(
             population,
         })
     });
-    let ParallelWriteResult { discarded_content, content_partials, tail_partials, boundary_chunk, tail_chunk, hash_id } =
-        written?;
+    let ParallelWriteResult {
+        discarded_content,
+        content_partials,
+        tail_partials,
+        boundary_chunk,
+        tail_chunk,
+        hash_id,
+        rooms,
+    } = written?;
 
     if let Some(shrink) = shrink {
         shrink.join().map_err(|_| anyhow::anyhow!("output truncation panicked"))??;
@@ -948,6 +960,7 @@ fn write_inner(
         tail_partials: &tail_partials,
         boundary_chunk,
         tail_chunk,
+        zero_chunks: &bald_output_digest::whole_chunks(&rooms, usize::MAX),
         // Rehash any post-link rewrite from this state to cover final bytes.
         retain: retained_build_id.filter(|_| tail_follows || !final_bytes),
         digests: cache::output_digests(cache.read())

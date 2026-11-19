@@ -191,6 +191,20 @@ pub fn digest_partials(data: &[u8], from: usize, to: usize) -> Vec<DigestPartial
     digest_partials_from(&data[lo..hi], from)
 }
 
+/// Every chunk's partial, those of `zeros` (ascending; the file holds zeros
+/// there) without reading them: the 200 MiB of room in a 700 MiB image are
+/// holes, and hashing them through the mapping faulted each page in.
+pub fn digest_partials_but(data: &[u8], zeros: &[usize]) -> Vec<DigestPartial> {
+    let partial = |(k, chunk): (usize, &[u8])| {
+        if chunk.len() == DIGEST_CHUNK && zeros.binary_search(&k).is_ok() {
+            digest_zero_chunk(k)
+        } else {
+            digest_chunk_partial(k, chunk)
+        }
+    };
+    data.par_chunks(DIGEST_CHUNK).enumerate().map(partial).collect()
+}
+
 pub fn digest_partials_from(data: &[u8], first_chunk: usize) -> Vec<DigestPartial> {
     data.par_chunks(DIGEST_CHUNK).enumerate().map(|(k, chunk)| digest_chunk_partial(first_chunk + k, chunk)).collect()
 }
