@@ -35,6 +35,8 @@ pub struct Prepared<'a> {
     pub sect_align: u64,
     pub arm64: bool,
     pub i386: bool,
+    /// The image carries no base relocations (`--disable-reloc-section`).
+    pub fixed: bool,
     pub thunk_size: u64,
     pub thunk_offsets: Vec<u64>,
     pub outsecs: Vec<OutSec>,
@@ -141,6 +143,7 @@ pub struct PrepareOptions<'a> {
     pub one_hop_alternates: bool,
     /// GNU ld's PE personality, rather than either LLD frontend.
     pub gnu_ld: bool,
+    pub fixed: bool,
     pub demangle: bool,
     pub mingw_driver: bool,
     pub safe_seh: bool,
@@ -414,6 +417,7 @@ pub fn prepare_timed<'a>(
         sect_align,
         arm64,
         i386: opts.validation.machine == bald_coff_types::IMAGE_FILE_MACHINE_I386,
+        fixed: opts.fixed,
         thunk_size,
         thunk_offsets,
         outsecs,

@@ -75,6 +75,7 @@ fn link_output<'a>(
         reuse: opts.replan.as_deref(),
         one_hop_alternates: !opts.gnu_ld,
         gnu_ld: opts.gnu_ld,
+        fixed: opts.fixed,
         demangle: opts.map_demangle,
         mingw_driver: opts.mingw_driver,
         safe_seh: opts.safe_seh,

@@ -114,14 +114,20 @@ fn place_sections_impl<const EXPLICIT: bool>(
             })
             .count()
     };
-    let nsec_hint = section_count
-        .checked_add(if prepared.reserves.is_empty() { 1 } else { 6 })
-        .context("PE section count overflows usize")?;
+    // GNU ld sizes the headers exactly, with a slot for .reloc unless
+    // relocations are disabled, and PE32's 224-byte optional header.
+    let spare = match (prepared.reserves.is_empty(), prepared.gnu_ld && prepared.fixed) {
+        (false, _) => 6,
+        (true, true) => 0,
+        (true, false) => 1,
+    };
+    let optional_header = if prepared.gnu_ld && prepared.i386 { 224 } else { 240 };
+    let nsec_hint = section_count.checked_add(spare).context("PE section count overflows usize")?;
     let section_headers = u64::try_from(nsec_hint)
         .map_err(|e| int_context(e, "PE section count exceeds u64"))?
         .checked_mul(40)
         .context("PE section-header size overflows u64")?;
-    let headers_size = u64::try_from(pe_offset + 4 + 20 + 240)
+    let headers_size = u64::try_from(pe_offset + 4 + 20 + optional_header)
         .map_err(|e| int_context(e, "PE fixed-header size exceeds u64"))?
         .checked_add(section_headers)
         .context("PE header size overflows u64")?;

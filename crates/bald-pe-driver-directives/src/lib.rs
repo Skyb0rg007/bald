@@ -20,11 +20,15 @@ pub fn validate(
                     .iter()
                     .filter(|source| !source.value.0.is_empty() && !bald_coff_directives::gnu_supported(source))
                 {
-                    diagnostics.warn(format_args!(
-                        "unrecognized .drectve {} in {}",
-                        String::from_utf8_lossy(source.raw_tail),
-                        object.name
-                    ));
+                    // GNU ld quotes the option up to the next one, trailing
+                    // blanks included; the section's NUL padding ends it.
+                    let tail = source.raw_tail;
+                    let tail = &tail[..tail.iter().position(|&b| b == 0).unwrap_or(tail.len())];
+                    let end = (1..tail.len())
+                        .find(|&at| tail[at] == b'-' && tail[at - 1].is_ascii_whitespace())
+                        .unwrap_or(tail.len());
+                    let text = &tail[..end];
+                    diagnostics.warn(format_args!(".drectve `{}' unrecognized", String::from_utf8_lossy(text)));
                 }
             }
             continue;

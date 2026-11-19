@@ -319,9 +319,18 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
         // its 4-paragraph header and relocation table offset, so DOS loads
         // the stub's code at CS:0 rather than running the header.
         let stub = if opts.gnu_ld { DOS_STUB } else { LLD_DOS_STUB };
-        let dos_size = 64 + stub.len();
-        put16(file, 2, (dos_size % 512) as u16);
-        put16(file, 4, dos_size.div_ceil(512) as u16);
+        if opts.gnu_ld {
+            // bfd's fixed fields (peXXigen.c): 0x90 bytes in the last of 3
+            // pages, the largest extra allocation, and SP 0xb8.
+            put16(file, 2, 0x90);
+            put16(file, 4, 3);
+            put16(file, 0x0c, 0xffff);
+            put16(file, 0x10, 0xb8);
+        } else {
+            let dos_size = 64 + stub.len();
+            put16(file, 2, (dos_size % 512) as u16);
+            put16(file, 4, dos_size.div_ceil(512) as u16);
+        }
         put16(file, 8, 4);
         put16(file, 0x18, 64);
         file[64..64 + stub.len()].copy_from_slice(stub);
