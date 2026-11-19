@@ -1,5 +1,6 @@
 #![cfg(not(windows))]
 use bald_test_support_base::elf_core::{TestDir, elf_x86_64_host, output_ok, run};
+use bald_test_support_base::elf_tools::available;
 use bald_test_support_elf::elf_harness::{touch_future, write_file};
 use std::path::Path;
 use std::process::Command;
@@ -109,7 +110,11 @@ assert checked >= 65, checked
             &retained,
         );
         if aarch64 {
-            assert_eq!(Command::new("qemu-aarch64-static").arg(&optimized).status().unwrap().code(), Some(42));
+            if let Some(qemu) = ["qemu-aarch64-static", "qemu-aarch64"].into_iter().find(|name| available(name)) {
+                assert_eq!(Command::new(qemu).arg(&optimized).status().unwrap().code(), Some(42));
+            } else {
+                eprintln!("skipping: AArch64 branch-chain execution requires qemu-aarch64");
+            }
         } else {
             assert_eq!(run(&optimized).status.code(), Some(42));
         }

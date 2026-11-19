@@ -5,12 +5,26 @@
 //! and compared with the same objects linked by GNU ld 2.42/2.44 and LLD 23.
 
 use bald_test_support_base::bald_executable;
+use bald_test_support_base::cross::sysroot_path;
+use bald_test_support_base::elf_tools::available;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const X86_LOADER: &str = "/lib64/ld-linux-x86-64.so.2";
 const A64_LOADER: &str = "/lib/ld-linux-aarch64.so.1";
 const A64_SYSROOT: &str = "/usr/aarch64-linux-gnu";
+
+fn aarch64_runtime() -> Option<(&'static str, PathBuf)> {
+    let sysroot = sysroot_path(A64_SYSROOT);
+    let qemu = ["qemu-aarch64-static", "qemu-aarch64"].into_iter().find(|name| available(name));
+    if let Some(qemu) = qemu
+        && sysroot.join(A64_LOADER.trim_start_matches('/')).is_file()
+    {
+        return Some((qemu, sysroot));
+    }
+    eprintln!("skipping: AArch64 loader tests require qemu-aarch64 and an AArch64 glibc sysroot");
+    None
+}
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("bald-audit34-loadersem-{name}-{}", std::process::id()));
@@ -49,10 +63,10 @@ fn linked(dir: &Path, personality: &str, args: &[&str]) {
 
 /// Runs `image` (natively, or under qemu-aarch64 with the cross sysroot)
 /// with `LD_LIBRARY_PATH=dir`; returns the exit code (`None` on a signal).
-fn run(dir: &Path, image: &str, aarch64: bool) -> Option<i32> {
-    let mut command = if aarch64 {
-        let mut command = Command::new("qemu-aarch64-static");
-        command.args(["-L", A64_SYSROOT, "-E", &format!("LD_LIBRARY_PATH={}", dir.display())]);
+fn run(dir: &Path, image: &str, emulator: Option<(&str, &Path)>) -> Option<i32> {
+    let mut command = if let Some((qemu, sysroot)) = emulator {
+        let mut command = Command::new(qemu);
+        command.arg("-L").arg(sysroot).args(["-E", &format!("LD_LIBRARY_PATH={}", dir.display())]);
         command.arg(dir.join(image));
         command
     } else {
@@ -101,7 +115,7 @@ fn a34_loadersem_01_irelative_written_without_jump_slots() {
             );
             for mode in ["-no-pie", "-pie"] {
                 linked(&dir, personality, &[mode, "a.o", "libo.so", "-dynamic-linker", X86_LOADER, "-o", "a.out"]);
-                assert_eq!(run(&dir, "a.out", false), Some(2), "{personality} {mode} {binding}: resolver not applied");
+                assert_eq!(run(&dir, "a.out", None), Some(2), "{personality} {mode} {binding}: resolver not applied");
             }
         }
         // A library whose only PLT entry is its own local IFUNC.
@@ -119,8 +133,9 @@ fn a34_loadersem_01_irelative_written_without_jump_slots() {
             ".globl _start\n_start: call kf@PLT\n mov %eax, %edi\n mov $60, %eax\n syscall\n",
         );
         linked(&dir, personality, &["m.o", "libk.so", "-dynamic-linker", X86_LOADER, "-o", "m.out"]);
-        assert_eq!(run(&dir, "m.out", false), Some(2), "{personality} -shared: library IFUNC not applied");
+        assert_eq!(run(&dir, "m.out", None), Some(2), "{personality} -shared: library IFUNC not applied");
     }
+    let Some((qemu, sysroot)) = aarch64_runtime() else { return };
     // AArch64, same shape.
     assemble(&dir, "aarch64-linux-gnu", "ao", ".globl other\n.type other,%function\nother: ret\n");
     assemble(
@@ -137,7 +152,11 @@ fn a34_loadersem_01_irelative_written_without_jump_slots() {
                 personality,
                 &["-m", "aarch64linux", mode, "aa.o", "libao.so", "-dynamic-linker", A64_LOADER, "-o", "aa.out"],
             );
-            assert_eq!(run(&dir, "aa.out", true), Some(2), "aarch64 {personality} {mode}: resolver not applied");
+            assert_eq!(
+                run(&dir, "aa.out", Some((qemu, &sysroot))),
+                Some(2),
+                "aarch64 {personality} {mode}: resolver not applied"
+            );
         }
     }
 }
@@ -160,6 +179,7 @@ fn a34_loadersem_01_irelative_written_without_jump_slots() {
 /// then settles the weak reference to zero.
 #[test]
 fn a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak() {
+    let Some((qemu, sysroot)) = aarch64_runtime() else { return };
     let dir = scratch("nodynweak");
     assemble(&dir, "aarch64-linux-gnu", "o", ".globl other\n.type other,%function\nother: ret\n");
     assemble(&dir, "aarch64-linux-gnu", "p", ".globl wk\n.type wk,%function\nwk: mov w0, #5\n ret\n");
@@ -187,8 +207,10 @@ fn a34_loadersem_02_aarch64_ignores_nodynamic_undefined_weak() {
             "a.out",
         ],
     );
-    let out = Command::new("qemu-aarch64-static")
-        .args(["-L", A64_SYSROOT, "-E", &format!("LD_LIBRARY_PATH={}", dir.display()), "-E", "LD_PRELOAD=libp.so"])
+    let out = Command::new(qemu)
+        .arg("-L")
+        .arg(sysroot)
+        .args(["-E", &format!("LD_LIBRARY_PATH={}", dir.display()), "-E", "LD_PRELOAD=libp.so"])
         .arg(dir.join("a.out"))
         .output()
         .unwrap();

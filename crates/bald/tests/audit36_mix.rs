@@ -6,7 +6,7 @@ use bald_test_support_base::bald_executable;
 use bald_test_support_lld::{Flavor, reference_lld_path};
 use bald_test_support_pe::pe::{P, has, pe_command, run};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 /// A directory holding a symlink named `name` to bald.
 fn bald_as(t: &P, name: &str) -> PathBuf {
@@ -39,6 +39,17 @@ fn exit_code(image: &Path) -> Option<Option<i32>> {
     Some(pe_command(image)?.output().unwrap().status.code())
 }
 
+fn link_mingw(linker: &Path, image: &Path, inputs: &[&Path]) -> Output {
+    Command::new(linker)
+        .args(["-m", "i386pep", "--entry", "mainCRTStartup", "--subsystem", "console"])
+        .args(inputs)
+        .arg("-o")
+        .arg(image)
+        .env("BALD_CACHE", "0")
+        .output()
+        .unwrap()
+}
+
 /// Severity: rejection. Input: compiler-generated (clang++ `-O0`/`-O1` for
 /// `x86_64-w64-mingw32` and `x86_64-pc-windows-msvc`: a native object and an
 /// `-flto` object that both use one header inline function and both read an
@@ -50,7 +61,7 @@ fn exit_code(image: &Path) -> Option<Option<i32>> {
 /// LLD 23 selects COFF COMDATs against the objects LTO actually produces, so
 /// the codegen-only `.refptr.counter` / `__real@...` sections of the native
 /// object and of the LTO object are ordinary `IMAGE_COMDAT_SELECT_ANY`
-/// duplicates; every order links (exit 12 / 5). Once a shared inline COMDAT
+/// duplicates; every order links (exit 17 / 7). Once a shared inline COMDAT
 /// makes bald run its pre-codegen native/IR COMDAT selection
 /// (`bald-pe-driver-lto/src/comdat.rs`), the selection also decides these
 /// sections between the native object and the per-module *probe* codegen,
@@ -87,24 +98,20 @@ fn lld_lto_codegen_only_comdats_shared_with_a_native_object_link() {
     };
     let a = cxx(&t, mingw, "a.cpp", &user("get_a"), &["-O0"]);
     let b = cxx(&t, mingw, "b.cpp", &user("get_b"), &["-O0", "-flto"]);
-    let main = "int get_a(); int get_b();\nint counter = 5;\nint main() { return get_a() + get_b() + 5; }\n";
+    let main = "int get_a(); int get_b();\nint counter = 5;\n\
+                extern \"C\" __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
+                extern \"C\" void mainCRTStartup() { ExitProcess(get_a() + get_b() + 5); }\n";
     let m = cxx(&t, mingw, "m.cpp", main, &["-O0"]);
     let ml = cxx(&t, mingw, "ml.cpp", main, &["-O0", "-flto"]);
+    let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
     let bald = bald_as(&t, "ld.lld");
-    for (label, inputs) in [("native first", [&m, &a, &b]), ("bitcode first", [&ml, &b, &a])] {
+    for (label, inputs) in
+        [("native first", [m.as_path(), &a, &b, &kernel32]), ("bitcode first", [ml.as_path(), &b, &a, &kernel32])]
+    {
         let mut codes = Vec::new();
         for (linker, who) in [(&ld_lld, "ref"), (&bald, "bald")] {
             let image = t.path(&format!("mingw-{}-{who}.exe", label.replace(' ', "-")));
-            let output = Command::new("clang++")
-                .arg(format!("--target={mingw}"))
-                .arg("-fuse-ld=lld")
-                .arg(format!("--ld-path={}", linker.display()))
-                .args(inputs)
-                .arg("-o")
-                .arg(&image)
-                .env("BALD_CACHE", "0")
-                .output()
-                .unwrap();
+            let output = link_mingw(linker, &image, &inputs);
             assert!(
                 output.status.success(),
                 "MinGW {label}: {who} refuses a .refptr COMDAT shared by native and LTO code: {}",
@@ -135,7 +142,6 @@ fn lld_lto_codegen_only_comdats_shared_with_a_native_object_link() {
          extern \"C\" void mainCRTStartup() { ExitProcess((unsigned)(get_a(1.0) + get_b(1.0))); }\n",
         &["-O1"],
     );
-    let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
     let bald = bald_as(&t, "lld-link");
     let mut codes = Vec::new();
     for (linker, who) in [(&lld_link, "ref"), (&bald, "bald")] {
@@ -300,8 +306,15 @@ fn lld_lto_strong_override_of_a_native_function_section_weak_default_links() {
     let w = cxx(&t, msvc, "w.cpp", &weak, &["-O1", "-ffunction-sections"]);
     let kernel32 = t.import_lib("kernel32", &["ExitProcess"]).unwrap();
     let mingw = "x86_64-w64-mingw32";
-    let mingw_main =
-        cxx(&t, mingw, "mm.cpp", "extern \"C\" int hook();\nint main() { return 40 + hook(); }\n", &["-O1"]);
+    let mingw_main = cxx(
+        &t,
+        mingw,
+        "mm.cpp",
+        "extern \"C\" int hook();\n\
+         extern \"C\" __declspec(dllimport) void __stdcall ExitProcess(unsigned);\n\
+         extern \"C\" void mainCRTStartup() { ExitProcess(40 + hook()); }\n",
+        &["-O1"],
+    );
     let mingw_w = cxx(&t, mingw, "mw.cpp", &weak, &["-O1", "-ffunction-sections"]);
     let lld_link_bald = bald_as(&t, "lld-link");
     let ld_lld_bald = bald_as(&t, "ld.lld");
@@ -331,16 +344,7 @@ fn lld_lto_strong_override_of_a_native_function_section_weak_default_links() {
         let mut codes = Vec::new();
         for (linker, who) in [(&ld_lld, "ref"), (&ld_lld_bald, "bald")] {
             let image = t.path(&format!("mingw-{label}.{who}.exe"));
-            let output = Command::new("clang++")
-                .arg(format!("--target={mingw}"))
-                .arg("-fuse-ld=lld")
-                .arg(format!("--ld-path={}", linker.display()))
-                .args([&mingw_main, &mingw_w, &s])
-                .arg("-o")
-                .arg(&image)
-                .env("BALD_CACHE", "0")
-                .output()
-                .unwrap();
+            let output = link_mingw(linker, &image, &[&mingw_main, &mingw_w, &s, &kernel32]);
             assert!(
                 output.status.success(),
                 "MinGW {mode}: {who} refuses a native function-section weak default beside a bitcode override: {}",
