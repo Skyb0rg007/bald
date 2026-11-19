@@ -668,6 +668,22 @@ pub fn first_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
 /// Preserve the precomputed first-mention ranks when available.
 #[inline]
 pub fn ranked_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
+    let ranks = &resolution.lld_symbol_ranks;
+    if ranks.len() >= 1 << 16 {
+        use rayon::prelude::*;
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        // Millions of globals: invert in parallel. Each rank's last index
+        // wins, as in the serial loop below: one more than it, or 0.
+        let len = resolution.globals.len();
+        let slots: Vec<AtomicUsize> = (0..len).into_par_iter().map(|_| AtomicUsize::new(0)).collect();
+        ranks.par_iter().enumerate().filter(|&(_, &rank)| rank < len).for_each(|(index, &rank)| {
+            slots[rank].fetch_max(index + 1, Relaxed);
+        });
+        let mut ordered: Vec<usize> =
+            slots.into_par_iter().map(AtomicUsize::into_inner).filter(|&at| at != 0).map(|at| at - 1).collect();
+        ordered.par_extend(ranks.par_iter().enumerate().filter(|&(_, &rank)| rank >= len).map(|(index, _)| index));
+        return ordered;
+    }
     let mut ordered = vec![usize::MAX; resolution.globals.len()];
     let mut tail = Vec::new();
     for (index, &rank) in resolution.lld_symbol_ranks.iter().enumerate() {
