@@ -225,6 +225,9 @@ pub fn prescan_merge_with<'link>(
     }
 }
 
+/// The most merge input the grouped scan takes (ClickHouse release: 127 MB).
+const GROUPED_MAX_BYTES: u64 = 512 << 20;
+
 /// The grouped route (`bald_layout_bin_merge_grouped`) for a giant uncached
 /// link the per-section route would dedup by 128-bit hash: the same output,
 /// scanned and deduplicated a group of sections at a time. `None` where the
@@ -241,6 +244,12 @@ fn prescan_grouped<'link>(
         return Ok(None);
     }
     let bytes: u64 = merge_inputs.iter().map(|s| files[s.file().index()].sections[s.section().index()].sh_size).sum();
+    // Per-fragment records cost 32 bytes each. On a debug link's string
+    // tables (ClickHouse debug: 3.8 GB) faulting them in made the link 5%
+    // slower than the per-section route.
+    if bytes >= GROUPED_MAX_BYTES {
+        return Ok(None);
+    }
     let mbind = files.iter().any(|file| file.section_features.has_gnu_mbind());
     // The per-section route's regime: large shards with second hashes, and
     // no whole-section aliasing.
