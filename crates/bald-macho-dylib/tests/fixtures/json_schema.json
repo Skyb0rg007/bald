@@ -2173,7 +2173,7 @@
         "target": "arm64-macos"
       },
       {
-        "target": "arm64e.x1-macos",
+        "target": "bald_unknown_arch-macos",
         "min_deployment": "abc"
       }
     ],
