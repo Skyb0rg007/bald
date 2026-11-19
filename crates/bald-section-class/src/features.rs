@@ -24,6 +24,8 @@ impl NameFacts {
     #[inline]
     pub fn observe(&mut self, header: &Shdr, name: &[u8]) {
         self.0 |= u8::from(header.sh_flags & bald_elf_types::SHF_TLS != 0) << 5;
+        // SHF_ARM_PURECODE / SHF_AARCH64_PURECODE share this bit.
+        self.0 |= u8::from(header.sh_flags & 0x2000_0000 != 0) << 6;
         let group = name_group(name);
         self.0 |= group;
         if group != 0 && header.sh_flags & (SHF_ALLOC | SHF_LINK_ORDER) == SHF_ALLOC {
@@ -37,6 +39,12 @@ impl NameFacts {
     #[inline]
     pub fn has_tls(self) -> bool {
         self.0 & 32 != 0
+    }
+
+    /// A section is execute-only (`SHF_ARM_PURECODE`, `SHF_AARCH64_PURECODE`).
+    #[inline]
+    pub fn has_purecode(self) -> bool {
+        self.0 & 64 != 0
     }
 }
 

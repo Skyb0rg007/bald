@@ -24,6 +24,17 @@ impl SymbolFeatures {
         self.0 = (self.0 & !12) | 8 | (u8::from(present) << 2);
         self
     }
+    /// Published with [`SymbolFeatures::with_tls_sections`] by the complete parser.
+    #[inline]
+    pub fn with_purecode_sections(mut self, present: bool) -> Self {
+        self.0 = (self.0 & !128) | (u8::from(present) << 7);
+        self
+    }
+    /// Whether any section is execute-only, once the complete parser walked them.
+    #[inline]
+    pub fn purecode_sections(self) -> Option<bool> {
+        (self.0 & 8 != 0).then_some(self.0 & 128 != 0)
+    }
     #[inline]
     pub fn tls_sections(self) -> Option<bool> {
         (self.0 & 8 != 0).then_some(self.0 & 4 != 0)

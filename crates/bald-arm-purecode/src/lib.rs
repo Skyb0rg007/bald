@@ -10,6 +10,17 @@ pub fn merge(files: &[FileRef], placements: &[&mut [Placement]], output: &mut [O
         return;
     }
     use rayon::prelude::*;
+    // With no execute-only input section, no output can carry the flag and
+    // every intersection would clear a clear bit. The parser recorded the
+    // fact; synthetic objects without it answer from their few headers.
+    let purecode = |file: &FileRef| {
+        file.symbol_features
+            .purecode_sections()
+            .unwrap_or_else(|| file.sections.iter().any(|section| section.sh_flags & 0x2000_0000 != 0))
+    };
+    if !files.par_iter().any(|file| purecode(file)) {
+        return;
+    }
     // Millions of input sections: intersect per worker, then combine.
     let pure = (files.par_iter().zip(placements))
         .fold(
