@@ -6,6 +6,7 @@ use anyhow::{Result, bail};
 use rayon::prelude::*;
 
 use bald_elf_abi::Sym;
+use bald_elf_types::SHF_ALLOC;
 use bald_input_storage::par_collect_ok;
 use bald_input_types::{FileRef, GlobalId, InputSectionId, InputSymbolId, ObjectFile, SectionId, SymbolId};
 use bald_layout_merge_types::{FragMap, OutputSection};
@@ -72,6 +73,14 @@ pub fn relocation_globals(
         }
         for (shndx, p) in placements[fi].iter().enumerate() {
             if p.out_sec == DROPPED {
+                continue;
+            }
+            // lld and GNU ld keep an unresolved name only for a reference
+            // from loaded code or data: a debug section's (or another
+            // unallocated section's) relocation alone drops it. Under
+            // --emit-relocs and the like (no filter) those relocations are
+            // kept in the output, and with them their symbols.
+            if filter.is_some() && obj.sections.get(shndx).is_none_or(|s| s.sh_flags & SHF_ALLOC == 0) {
                 continue;
             }
             for rela in obj.relas_for(shndx)? {
