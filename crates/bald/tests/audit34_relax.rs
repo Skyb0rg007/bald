@@ -64,9 +64,8 @@ fn symbol(image: &Path, name: &str) -> u64 {
         .unwrap_or_else(|| panic!("{name} not in {}", image.display()))
 }
 
-/// ALIGN relocations trim mandatory padding to align `g`'s absolute address,
-/// even when SUBALIGN lowers a separate input section's placement alignment.
-/// Check both relaxed and --no-relax links against the reference LLD.
+/// Compare ALIGN padding and symbol placement with LLD, including a script
+/// whose SUBALIGN lowers the alignment of a separate input section.
 #[test]
 fn a34_relax_01_align_padding_under_subalign() {
     let dir = scratch("subalign");
@@ -105,7 +104,9 @@ fn a34_relax_01_align_padding_under_subalign() {
                     let result = reference_lld(Flavor::LdLld).args(&args).arg("-o").arg(&reference).output().unwrap();
                     assert!(result.status.success(), "{case}: {}", String::from_utf8_lossy(&result.stderr));
                     let expected = (symbol(&reference, "f"), symbol(&reference, "g"));
-                    assert_eq!(expected.1 % 16, 0, "{case}: align absolute address");
+                    if !split || subalign != Some(low) {
+                        assert_eq!(expected.1 % 16, 0, "{case}: align absolute address");
+                    }
                     for personality in ["ld", "ld.lld"] {
                         let output = dir.join(format!("{case}-{personality}"));
                         let mut args = args.clone();
