@@ -322,12 +322,17 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     })?;
     let data_in_code = data_in_code(objects, placements, out)?;
     let dic_cmd_size = if data_in_code.is_empty() { 0 } else { 16 };
-    let sizeofcmds = [seg_cmd_size, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, DYSYMTAB_CMD_SIZE, lo_size, dic_cmd_size]
-        .into_iter()
-        .try_fold(0u32, |total, size| total.checked_add(size).context("Mach-O -r load-command region exceeds u32"))?;
+    let hints = optimization_hints(objects, placements, out);
+    let loh_cmd_size = if hints.is_empty() { 0 } else { 16 };
+    let sizeofcmds =
+        [seg_cmd_size, BUILD_VERSION_CMD_SIZE, SYMTAB_CMD_SIZE, DYSYMTAB_CMD_SIZE, lo_size, dic_cmd_size, loh_cmd_size]
+            .into_iter()
+            .try_fold(0u32, |total, size| {
+                total.checked_add(size).context("Mach-O -r load-command region exceeds u32")
+            })?;
     let linker_option_count = u32::try_from(linker_options.len())
         .map_err(|e| int_context(e, "Mach-O -r linker-option command count exceeds u32"))?;
-    let ncmds = (4u32 + u32::from(dic_cmd_size != 0))
+    let ncmds = (4u32 + u32::from(dic_cmd_size != 0) + u32::from(loh_cmd_size != 0))
         .checked_add(linker_option_count)
         .context("Mach-O -r load-command count exceeds u32")?;
 
@@ -364,6 +369,8 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
     }
     let dic_off = file_offset(cursor)?;
     cursor = cursor.checked_add(data_in_code.len() as u64).context("Mach-O -r data-in-code table exceeds u64")?;
+    let loh_off = file_offset(cursor)?;
+    cursor = cursor.checked_add(hints.len() as u64).context("Mach-O -r optimization hints exceed u64")?;
     let symoff = checked_align_up(cursor, 8, "-r symbol table start")?;
     let symbol_count = u32::try_from(syms.len()).map_err(|e| int_context(e, "Mach-O -r symbol count exceeds u32"))?;
     let symbol_bytes = u64::from(symbol_count).checked_mul(16).context("Mach-O -r symbol table size exceeds u64")?;
@@ -487,6 +494,13 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         let start = dic_off as usize;
         buf[start..start + data_in_code.len()].copy_from_slice(&data_in_code);
     }
+    if loh_cmd_size != 0 {
+        let size = hints.len() as u32;
+        for word in [bald_macho_types::LC_LINKER_OPTIMIZATION_HINT, 16, loh_off, size] {
+            bald_macho_core::put(&mut buf, &mut off, &word.to_le_bytes());
+        }
+        buf[loh_off as usize..loh_off as usize + hints.len()].copy_from_slice(&hints);
+    }
     debug_assert_eq!(off, 32 + sizeofcmds as usize);
 
     // Contents, relocations, symbols, strings.
@@ -526,6 +540,39 @@ pub fn build_output(spec: OutputSpec<'_>) -> Result<Vec<u8>> {
         .copy_from_slice(&strtab.bytes);
 
     Ok(buf)
+}
+
+/// The inputs' linker optimization hints, their addresses moved to where
+/// their sections went, for the final link to apply as ld64's `-r` keeps
+/// them. A hint naming a dropped section's instruction is dropped.
+fn optimization_hints(
+    objects: &[MachoObject<'_>],
+    placements: &bald_macho_core::MachoPlacements,
+    out: &[OutSect],
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (oi, object) in objects.iter().enumerate() {
+        let moved = |address: u64| {
+            let (si, section) = (object.sections.iter().enumerate())
+                .find(|(_, section)| address >= section.addr && address - section.addr < section.size)?;
+            let place = placements.get(bald_macho_ids::AtomId::from_indices_unchecked(oi, si))?;
+            out[place.out_sec.index()].addr.checked_add(place.offset)?.checked_add(address - section.addr)
+        };
+        for hint in &object.optimization_hints {
+            // ADRP_ADD_LDR, ADRP_LDR_GOT_LDR, ADRP_ADD_STR and ADRP_LDR_GOT_STR
+            // name three instructions; the others two.
+            let count = if matches!(hint.kind, 3..=6) { 3 } else { 2 };
+            let Some(args) = hint.args[..count].iter().map(|&address| moved(address)).collect::<Option<Vec<u64>>>()
+            else {
+                continue;
+            };
+            bald_binary_write::write_uleb128(&mut bytes, u64::from(hint.kind));
+            bald_binary_write::write_uleb128(&mut bytes, count as u64);
+            args.into_iter().for_each(|address| bald_binary_write::write_uleb128(&mut bytes, address));
+        }
+    }
+    bytes.resize(bytes.len().next_multiple_of(8), 0);
+    bytes
 }
 
 // MH_OBJECT data-in-code offsets live in the object's section-address space,

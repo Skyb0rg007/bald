@@ -22,10 +22,7 @@
 //! `BRANCH26`, where the value lives in instruction immediate bits — are
 //! rejected because this path does not implement those section-based encodings.
 //!
-//! Partial output drops `LC_LINKER_OPTIMIZATION_HINT`.
-//! Dropping optimization hints can prevent instruction optimizations at the
-//! subsequent final link. Bald's arm64 final linker does consume these hints
-//! when they are present. Data-in-code and DWARF metadata are preserved.
+//! Linker optimization hints, data-in-code and DWARF metadata are preserved.
 //!
 //! Identical C string literals are coalesced, which `S_CSTRING_LITERALS`
 //! permits by definition. What is not coalesced is ordinary `__const` data:

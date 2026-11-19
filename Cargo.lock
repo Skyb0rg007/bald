@@ -10061,6 +10061,7 @@ name = "bald-macho-rel-support"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "bald-binary-write",
  "bald-eh-frame-read",
  "bald-error",
  "bald-macho-core",
