@@ -170,23 +170,20 @@ pub fn zeroed(files: &[FileRef<'_>], layout: &Layout<'_>, cache: &std::path::Pat
     use bald_elf_types::{SHF_TLS, SHT_NOBITS};
     let sections = &layout.sections;
     let owners = owners(files, layout);
-    let mut placed = Vec::new();
-    for (file, object) in files.iter().enumerate() {
+    // (On every core: a link of DuckDB has two million sections to ask.)
+    let of = |(file, object): (usize, &FileRef<'_>)| {
         // An object with no local symbol is told by nothing here.
-        let Some(&owner) = owners.get(file).filter(|&&owner| owner != u32::MAX) else {
-            continue;
+        let owner = owners.get(file).copied().filter(|&owner| owner != u32::MAX);
+        let placed = move |(section, _): (usize, _)| {
+            let place = sections.placements.get(file)?.get(section)?;
+            let (out, size) = (place.out_sec.output_section()?.index(), object.section_geometry(section).0);
+            (size != 0).then_some((owner?, section as u32, sections.outsecs[out].addr + place.offset, size))
         };
-        for (section, header) in object.sections.iter().enumerate() {
-            let zeroed = header.sh_type == SHT_NOBITS && header.sh_flags & (SHF_ALLOC | SHF_TLS) == SHF_ALLOC;
-            let place = sections.placements.get(file).and_then(|placements| placements.get(section));
-            let out = place
-                .filter(|_| zeroed)
-                .and_then(|place| Some((place.out_sec.output_section()?.index(), place.offset)));
-            let size = object.section_geometry(section).0;
-            if let Some((out, offset)) = out.filter(|_| size != 0) {
-                placed.push((owner, section as u32, sections.outsecs[out].addr + offset, size));
-            }
-        }
-    }
+        let headers = object.sections.iter().enumerate().filter(move |(_, header)| {
+            owner.is_some() && header.sh_type == SHT_NOBITS && header.sh_flags & (SHF_ALLOC | SHF_TLS) == SHF_ALLOC
+        });
+        headers.filter_map(placed).collect::<Vec<_>>()
+    };
+    let placed: Vec<_> = files.par_iter().enumerate().flat_map_iter(of).collect();
     bald_elf_replace_zeroed::write(cache, generation, &placed);
 }
