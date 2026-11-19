@@ -42,9 +42,15 @@ pub fn check(context: &RelocContext<'_>, jobs: &[(ObjectId, InputSectionId, Plac
             if let Some(Def::Section { obj, sect, .. }) = definition
                 && context.objects[obj.index()].sections[sect.index()].sect_type() == S_THREAD_LOCAL_VARIABLES
             {
+                // A GOT load of a local definition takes no slot, so this
+                // is where it meets the variable: worded as lld's GOT_LOAD.
+                use bald_macho_types::{ARM64_RELOC_GOT_LOAD_PAGE21, ARM64_RELOC_GOT_LOAD_PAGEOFF12};
+                let got = arch == Arch::Arm64
+                    && matches!(relocation.r_type(), ARM64_RELOC_GOT_LOAD_PAGE21 | ARM64_RELOC_GOT_LOAD_PAGEOFF12);
                 bail!(
-                    "{}: non-TLV relocation requires that symbol {} not be thread-local",
+                    "{}: {} relocation requires that symbol {} not be thread-local",
                     object.name,
+                    if got { "GOT" } else { "non-TLV" },
                     String::from_utf8_lossy(object.sym_name(symbol))
                 );
             }
