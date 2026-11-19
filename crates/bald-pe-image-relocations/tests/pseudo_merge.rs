@@ -27,6 +27,7 @@ fn fixture() -> Prepared<'static> {
         sect_align: Default::default(),
         arm64: Default::default(),
         i386: Default::default(),
+        fixed: false,
         thunk_size: Default::default(),
         thunk_offsets: Default::default(),
         outsecs: Default::default(),
