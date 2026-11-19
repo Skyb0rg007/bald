@@ -588,6 +588,16 @@ pub fn emit(
                 }
             }
         }
+        // A body no output symbol names (a weak copy another one's
+        // definition won) keeps its own object's name, as in wasm-ld.
+        for (position, &(oi, ci)) in functions.iter().enumerate() {
+            let slot = &mut function_names[counts[0] as usize + position];
+            if slot.is_none() {
+                let index = (objects[oi].imports.len() + ci) as u32;
+                let symbols = objects[oi].symbols.iter();
+                *slot = symbols.filter(|s| s.kind == 0 && s.index == index && !s.undefined()).map(|s| s.name).next();
+            }
+        }
         for (&r, &index) in &got {
             global_names[index as usize].get_or_insert(objects[r.0].symbols[r.1].name);
         }
