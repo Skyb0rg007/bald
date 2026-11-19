@@ -1378,6 +1378,8 @@ dependencies = [
  "bald-input-probe-digests",
  "bald-performance-policy",
  "bald-rayon",
+ "bald-rustc-unit-name",
+ "rustc-hash",
 ]
 
 [[package]]
@@ -1784,6 +1786,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bald-input-groups"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "bald-elf-abi",
+ "bald-elf-types",
+ "bald-error",
+ "bald-input-storage",
+ "bald-input-types",
+ "bald-section-class",
+]
+
+[[package]]
 name = "bald-input-io"
 version = "1.0.0"
 dependencies = [
@@ -1885,6 +1900,7 @@ dependencies = [
  "bald-input-elf32",
  "bald-input-facts",
  "bald-input-fingerprint",
+ "bald-input-groups",
  "bald-input-name",
  "bald-input-origin",
  "bald-input-policy",
@@ -2406,15 +2422,6 @@ dependencies = [
  "bald-response",
  "libc",
  "tempfile",
-]
-
-[[package]]
-name = "bald-locale-fnmatch"
-version = "1.0.0"
-dependencies = [
- "anyhow",
- "bald-execution",
- "libc",
 ]
 
 [[package]]
@@ -3318,11 +3325,9 @@ dependencies = [
 name = "bald-script-file-match"
 version = "1.0.0"
 dependencies = [
- "bald-input-cache-notes",
  "bald-input-file-name",
  "bald-input-origin",
  "bald-symbol-pattern",
- "libc",
 ]
 
 [[package]]
@@ -3672,7 +3677,6 @@ version = "1.0.0"
 dependencies = [
  "aho-corasick",
  "bald-llvm-glob",
- "bald-locale-fnmatch",
  "memchr",
  "rustc-hash",
 ]
