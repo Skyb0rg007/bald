@@ -359,7 +359,9 @@ pub fn collect(
         }));
     }
     if !resolution.defsym_aliases.is_empty() {
-        naked_dynamic_imports.retain(|id| matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. }));
+        naked_dynamic_imports.retain(|id| {
+            matches!(resolution.globals[id.index()].def, Definition::Dynamic { .. } | Definition::WeakUndef)
+        });
     }
     let x86 = matches!(scan_options.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86);
     if x86 && !scan_options.prepare.lld_exports && scan_options.prepare.dynamic_undefined_weak == Some(true) {

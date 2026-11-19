@@ -31,8 +31,7 @@ pub fn direct_zero(
         }
     });
 }
-/// Under -z nodynamic-undefined-weak, discarded providers leave no loader records/PLT.
-/// Existing GOT slots retain their locally bound zero.
+/// Under -z nodynamic-undefined-weak, discarded providers leave no loader records/PLT; GOT slots keep zero.
 pub fn localize(
     resolution: &Resolution<'_>,
     selection: &mut DynamicSelection,

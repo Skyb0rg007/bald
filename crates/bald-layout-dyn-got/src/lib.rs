@@ -22,8 +22,14 @@ pub struct IfuncRouting {
 impl IfuncRouting {
     /// `has_plt`: the image has PLT entries, and so the `.got.plt` that
     /// DT_JMPREL comes with; without them the records go in `.rel[a].dyn`,
-    /// which a loader always reads.
-    pub fn new(has_dynamic_info: bool, shared: bool, has_dsos: bool, has_plt: bool, arch: Arch, android: bool) -> Self {
+    /// which a loader always reads. LLD keeps them there on every target
+    /// (its `relaIplt` is `.rela.dyn`) unless Android packing is on.
+    pub fn new(
+        has_dynamic_info: bool,
+        (shared, has_dsos, has_plt): (bool, bool, bool),
+        arch: Arch,
+        (lld, android): (bool, bool),
+    ) -> Self {
         // ARM's loader resolves nothing but JUMP_SLOT and TLS_DESC lazily,
         // glibc's LoongArch loader accepts only JUMP_SLOT in the lazily bound
         // table ("unexpected PLT reloc type 0x0c"), and its PowerPC ones bind
@@ -35,6 +41,7 @@ impl IfuncRouting {
         let jmprel = loader_present
             && (android
                 || has_plt
+                    && !lld
                     && !matches!(arch, Arch::Arm | Arch::ArmBe | Arch::Sparc64 | Arch::Ppc32)
                     && !arch.is_ppc64()
                     && !arch.is_loongarch());
@@ -125,18 +132,18 @@ pub fn configure_got_section(
     outsecs: &mut OutSecs,
     got: &GotTable,
     resolution: &Resolution,
-    dynamic: bool,
     toc_base: bool,
     force: bool,
 ) -> Option<OutputSectionId> {
     // ppc64 code names `.TOC.` (`.got` + 0x8000) wherever it sets up r2, and
     // TOC-relative references reach from there, so a link with either has a
-    // GOT, writable to sit with `.toc`.
+    // GOT. GNU ld and lld make it writable even in a static executable,
+    // where RELRO then covers it.
     let toc = toc_base || resolution.lookup(b".TOC.").is_some();
     if got.entries.is_empty() && resolution.lookup(b"_GLOBAL_OFFSET_TABLE_").is_none() && !toc && !force {
         return None;
     }
-    let flags = if dynamic || toc { SHF_ALLOC | SHF_WRITE } else { SHF_ALLOC };
+    let flags = SHF_ALLOC | SHF_WRITE;
     let index = outsecs.get_payload_sec(b".got", flags, SHT_PROGBITS);
     let section = &mut outsecs.secs[index];
     section.flags |= flags;

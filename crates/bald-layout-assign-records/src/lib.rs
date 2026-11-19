@@ -326,8 +326,8 @@ pub fn symtab_record_unless(
     if local {
         symbol.st_info = (STB_LOCAL << 4) | (symbol.st_info & 0xf);
     }
+    // LLD truncates every versioned name, an import's included.
     let name = if lld
-        && symbol.st_shndx != SHN_UNDEF
         && let Some(at) = bald_byte_search::find(b'@', name)
         && !keep_name()
     {

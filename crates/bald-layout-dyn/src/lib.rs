@@ -434,13 +434,15 @@ pub fn build_dynamic_shape(
     }
     let ifunc_routing = IfuncRouting::new(
         dynamic.metadata().is_some(),
-        opts.output.shared,
-        !dsos.is_empty(),
-        dynamic.metadata().is_some_and(|metadata| !metadata.plt_syms.is_empty())
-            || !opts.output.bind_now
-                && bald_tlsdesc::count(&got, opts.output.arch, opts.output.lld, opts.output.shared) != 0,
+        (
+            opts.output.shared,
+            !dsos.is_empty(),
+            dynamic.metadata().is_some_and(|metadata| !metadata.plt_syms.is_empty())
+                || !opts.output.bind_now
+                    && bald_tlsdesc::count(&got, opts.output.arch, opts.output.lld, opts.output.shared) != 0,
+        ),
         opts.output.arch,
-        opts.output.lld && opts.output.android_packed_relocs,
+        (opts.output.lld, opts.output.lld && opts.output.android_packed_relocs),
     );
     let mut dyn_info = dynamic
         .into_metadata()
@@ -532,13 +534,6 @@ pub fn build_dynamic_shape(
         )?;
         outsecs.secs[section].size += words * opts.output.arch.reloc_entry_size();
     }
-    let writable = dyn_info.is_some()
-        || opts.output.arch.is_arm()
-        || opts.output.arch.is_aarch64()
-        || opts.output.arch.is_loongarch()
-        || opts.output.arch == bald_elf_types::Arch::Sparc64
-        || opts.output.placed_sections
-        || matches!(opts.script, Some(s) if !opts.output.lld || s.insert().is_none());
     // LLD keeps empty address-GOT alignment; GNU drops it like the TLS-only GOT.
     let got_sec = if (!opts.output.lld || got.no_relaxable_addresses)
         && bald_layout_dyn_got::tls_only_empty_got(
@@ -554,7 +549,6 @@ pub fn build_dynamic_shape(
             outsecs,
             &got,
             access.get(),
-            writable,
             toc_base,
             !opts.output.lld && dyn_info.is_some() && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
         )
