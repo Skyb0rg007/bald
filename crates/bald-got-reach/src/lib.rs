@@ -210,6 +210,13 @@ fn file_far_targets(
                     layout.target.lld,
                 );
                 let absolute = flags.map_or_else(|| symbol.is_abs(), absolute_global);
+                // A PIC image never relaxes an ALU use to an immediate, so the
+                // scan gave it a slot already, wherever its target lands.
+                // Counting it far laid the whole link out again only to
+                // reorder its slots (ClickHouse debug: 1,508 targets).
+                if pic && matches!(kind, GotUse::RelaxAluToImmediate | GotUse::RelaxAlu32ToImmediate) {
+                    continue;
+                }
                 if kind == GotUse::Slot
                     || absolute && !matches!(kind, GotUse::RelaxAluToImmediate | GotUse::RelaxAlu32ToImmediate)
                 {
