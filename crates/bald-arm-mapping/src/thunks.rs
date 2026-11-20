@@ -6,9 +6,39 @@ use bald_input_storage::LinkStorage;
 use bald_input_types::{FileRef, GlobalId};
 use bald_layout_types::Layout;
 use bald_resolve_types::{Definition, Resolution};
-use rustc_hash::FxHashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
-pub(super) type Targets<'link> = FxHashMap<u64, Option<&'link [u8]>>;
+/// Veneer target addresses, sorted, each with the name its veneer takes.
+pub(super) struct Targets<'link> {
+    keys: Vec<u64>,
+    names: Vec<Option<&'link [u8]>>,
+}
+
+impl<'link> Targets<'link> {
+    pub(super) fn new(mut keys: Vec<u64>) -> Self {
+        use rayon::prelude::*;
+        if keys.len() >= 1 << 14 {
+            keys.par_sort_unstable();
+        } else {
+            keys.sort_unstable();
+        }
+        keys.dedup();
+        let names = vec![None; keys.len()];
+        Self { keys, names }
+    }
+    fn slot(&self, address: u64) -> Option<usize> {
+        self.keys.binary_search(&address).ok()
+    }
+    pub(super) fn get(&self, address: &u64) -> Option<&Option<&'link [u8]>> {
+        self.slot(*address).map(|slot| &self.names[slot])
+    }
+    pub(super) fn get_mut(&mut self, address: &u64) -> Option<&mut Option<&'link [u8]>> {
+        self.slot(*address).map(|slot| &mut self.names[slot])
+    }
+    fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+}
 
 #[cold]
 pub(super) fn symbols<'link>(
@@ -22,12 +52,14 @@ pub(super) fn symbols<'link>(
     if layout.relocations.veneers.is_empty() {
         return Vec::new();
     }
-    let mut targets = Targets::default();
-    for veneer in &layout.relocations.veneers {
-        if let ThunkTarget::Branch { dest, .. } = ThunkTarget::decode(veneer.target) {
-            targets.insert(dest & !1, None);
-        }
-    }
+    let mut targets = Targets::new(
+        (layout.relocations.veneers.iter())
+            .filter_map(|veneer| match ThunkTarget::decode(veneer.target) {
+                ThunkTarget::Branch { dest, .. } => Some(dest & !1),
+                ThunkTarget::TlsDesc => None,
+            })
+            .collect(),
+    );
     if !targets.is_empty() {
         target_names(&mut targets, layout, files, resolution);
     }
@@ -111,21 +143,21 @@ pub(super) fn target_names<'link>(
     const FILTER_BITS: u32 = 22;
     let bit = |address: u64| (address.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - FILTER_BITS)) as usize;
     let mut filter = vec![0u64; 1 << (FILTER_BITS - 6)];
-    for &address in targets.keys() {
+    for &address in &targets.keys {
         filter[bit(address) >> 6] |= 1 << (bit(address) & 63);
     }
-    let target =
-        |address: u64| filter[bit(address) >> 6] & (1 << (bit(address) & 63)) != 0 && targets.contains_key(&address);
-    // Millions of symbols, few targets: find each match in parallel, then
-    // name targets in symbol order, globals before locals, as before.
-    let globals: Vec<(u64, &'link [u8], bool)> = (resolution.globals.par_iter().enumerate())
+    let slot = |address: u64| {
+        (filter[bit(address) >> 6] & (1 << (bit(address) & 63)) != 0).then(|| targets.slot(address)).flatten()
+    };
+    // Millions of symbols, few targets: find each match in parallel. A
+    // target takes the first name in symbol order: function globals, then
+    // function locals by file, then other globals. Each candidate's rank
+    // says where it is in that order, and the least rank names its target.
+    let globals: Vec<(usize, u64, &'link [u8])> = (resolution.globals.par_iter().enumerate())
         .filter_map(|(index, global)| {
             // The few target addresses rule out nearly every global before
             // its (scattered) input symbol is read for its type.
-            let address = global.value()? & !1;
-            if !target(address) {
-                return None;
-            }
+            let slot = slot(global.value()? & !1)?;
             let kind = match global.def {
                 Definition::Section(origin) => files[origin.file.index()].symbols[origin.sym.index()].sym_type(),
                 Definition::Absolute { sym_type, .. } => sym_type,
@@ -140,36 +172,37 @@ pub(super) fn target_names<'link>(
             };
             // Both oracles name a veneer after any typed or untyped target,
             // a function one taking precedence.
+            let class = if function(kind) { 0 } else { 2 };
             matches!(kind, STT_NOTYPE | STT_OBJECT | STT_FUNC | STT_GNU_IFUNC).then_some((
-                address,
+                slot,
+                (class << 62) | index as u64,
                 global.name(),
-                function(kind),
             ))
         })
         .collect();
-    let (functions, others): (Vec<_>, Vec<_>) = globals.into_iter().partition(|&(_, _, function)| function);
-    let strip = |(address, name, _): (u64, &'link [u8], bool)| (address, name);
     // Original input locals remain available even under -x or a retain file.
-    let locals: Vec<Vec<(u64, &'link [u8])>> = (files.par_iter().enumerate())
+    let locals: Vec<Vec<(usize, u64, &'link [u8])>> = (files.par_iter().enumerate())
         .map(|(file, object)| {
             (object.symbols[..object.first_global].iter().enumerate())
                 .filter_map(|(index, symbol)| {
-                    let address = layout.symbols.values[file][index].resolved_value() & !1;
-                    (target(address)
-                        && function(symbol.sym_type())
+                    let slot = slot(layout.symbols.values[file][index].resolved_value() & !1)?;
+                    (function(symbol.sym_type())
                         && layout.symbols.symbol_flags[file][index] & bald_input_types::symbol_flags::DISCARDED == 0)
-                        .then(|| (address, object.sym_name(symbol)))
+                        .then(|| (slot, (1 << 62) | ((file as u64) << 32) | index as u64, object.sym_name(symbol)))
                 })
                 .collect()
         })
         .collect();
-    let named =
-        functions.into_iter().map(strip).chain(locals.into_iter().flatten()).chain(others.into_iter().map(strip));
-    for (address, name) in named {
-        if let Some(slot) = targets.get_mut(&address) {
-            slot.get_or_insert(name);
-        }
-    }
+    let candidates = || globals.par_iter().chain(locals.par_iter().flatten());
+    let best: Vec<AtomicU64> = (0..targets.keys.len()).into_par_iter().map(|_| AtomicU64::new(u64::MAX)).collect();
+    candidates().for_each(|&(slot, rank, _)| {
+        best[slot].fetch_min(rank, Ordering::Relaxed);
+    });
+    let names = bald_parallel_write::SharedMut::new(&mut targets.names);
+    candidates().filter(|&&(slot, rank, _)| best[slot].load(Ordering::Relaxed) == rank).for_each(|&(slot, _, name)| {
+        // SAFETY: ranks are distinct, so one candidate wins each slot.
+        unsafe { names.write(slot, Some(name)) };
+    });
     if let Some(dynamic) = &layout.dynamic.info
         && let Some(plt) = dynamic.layout.plt.entries()
     {

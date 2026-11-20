@@ -28,14 +28,12 @@ pub(super) fn symbols<'link>(
     }
     let outsecs = &layout.sections.outsecs;
     let indices = bald_layout_segments::header_indices(outsecs, &layout.sections.order);
-    let mut targets = super::thunks::Targets::default();
-    let mut pads = Vec::new();
-    for veneer in &layout.relocations.veneers {
-        targets.insert(veneer.target & !1, None);
-        if veneer.target & 1 != 0 {
-            pads.push((veneer.address, veneer.target & !1));
-        }
-    }
+    use rayon::prelude::*;
+    let veneers = &layout.relocations.veneers;
+    let mut targets = super::thunks::Targets::new(veneers.par_iter().map(|veneer| veneer.target & !1).collect());
+    let pads: Vec<_> = (veneers.iter().filter(|veneer| veneer.target & 1 != 0))
+        .map(|veneer| (veneer.address, veneer.target & !1))
+        .collect();
     super::thunks::target_names(&mut targets, layout, files, resolution);
     // A range veneer targets the pad, but keeps its function's spelling.
     for (address, target) in pads {
@@ -44,7 +42,6 @@ pub(super) fn symbols<'link>(
             *slot = name;
         }
     }
-    use rayon::prelude::*;
     // Millions of veneers: name chunks in parallel; each is its own run of
     // symbols, in veneer order, so they need no joining.
     (layout.relocations.veneers.par_chunks(1 << 13))

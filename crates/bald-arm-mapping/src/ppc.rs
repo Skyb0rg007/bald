@@ -75,11 +75,11 @@ pub(super) fn symbols<'link>(
         }
     }
     if !layout.relocations.veneers.is_empty() {
-        let mut targets = super::thunks::Targets::default();
-        for veneer in &layout.relocations.veneers {
-            let target = if ppc32 { veneer.target } else { bald_elf_ppc64::thunk_parts(veneer.target).0 };
-            targets.insert(target, None);
-        }
+        let mut targets = super::thunks::Targets::new(
+            (layout.relocations.veneers.iter())
+                .map(|veneer| if ppc32 { veneer.target } else { bald_elf_ppc64::thunk_parts(veneer.target).0 })
+                .collect(),
+        );
         super::thunks::target_names(&mut targets, layout, files, resolution);
         // TOC callers branch to a function's local entry, past the prologue.
         // Only PPC64 veneer links need this additional sparse-name pass.
