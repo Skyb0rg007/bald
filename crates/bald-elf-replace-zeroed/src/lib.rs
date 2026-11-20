@@ -13,12 +13,17 @@ use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-const MAGIC: &[u8; 8] = b"BALDZER1";
+const MAGIC: &[u8; 8] = b"BALDZER2";
 const ENTRY: usize = 24;
 
 /// One zero-filled section: the object (by the first of its local symbols'
 /// `.symtab` entries), the section's index in it, its address and its size.
 pub type Placed = (u32, u32, u64, u64);
+
+/// Set in the index of a thread-local section, whose address is its place
+/// in the template every thread's block is made from: sections after the
+/// template in memory have the same addresses.
+pub const THREAD_LOCAL: u32 = 1 << 31;
 
 fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".elf-zeroed")

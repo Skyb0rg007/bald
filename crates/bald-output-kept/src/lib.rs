@@ -174,14 +174,17 @@ pub fn zeroed(files: &[FileRef<'_>], layout: &Layout<'_>, cache: &std::path::Pat
     let of = |(file, object): (usize, &FileRef<'_>)| {
         // An object with no local symbol is told by nothing here.
         let owner = owners.get(file).copied().filter(|&owner| owner != u32::MAX);
-        let placed = move |(section, _): (usize, _)| {
+        let placed = move |(section, tagged): (usize, u32)| {
             let place = sections.placements.get(file)?.get(section)?;
             let (out, size) = (place.out_sec.output_section()?.index(), object.section_geometry(section).0);
-            (size != 0).then_some((owner?, section as u32, sections.outsecs[out].addr + place.offset, size))
+            (size != 0).then_some((owner?, tagged, sections.outsecs[out].addr + place.offset, size))
         };
+        // (A thread-local one is where it is in each thread's block.)
+        let tag = |flags: u64| if flags & SHF_TLS != 0 { bald_elf_replace_zeroed::THREAD_LOCAL } else { 0 };
         let headers = object.sections.iter().enumerate().filter(move |(_, header)| {
-            owner.is_some() && header.sh_type == SHT_NOBITS && header.sh_flags & (SHF_ALLOC | SHF_TLS) == SHF_ALLOC
+            owner.is_some() && header.sh_type == SHT_NOBITS && header.sh_flags & SHF_ALLOC != 0
         });
+        let headers = headers.map(|(section, header)| (section, section as u32 | tag(header.sh_flags)));
         headers.filter_map(placed).collect::<Vec<_>>()
     };
     let placed: Vec<_> = files.par_iter().enumerate().flat_map_iter(of).collect();

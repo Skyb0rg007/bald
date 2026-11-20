@@ -3721,10 +3721,11 @@ fn a_shared_library_is_re_placed_with_its_exports_interposable() {
         let observed = snapshot(&t);
         assert_loads_like(&observed.path().join("libuse.so"), &t.path("fresh.so"));
     }
-    // Its thread-locals are found by module and offset: a full link's.
+    // Its thread-locals are found by module and offset, where the loader
+    // is told they are: one more is a full link's to tell it of.
     t.obj("lib.c", &lib(50, "__thread int each = 1; int added(int x) { return each + x; }", 9), &pic);
     let log = relink(&t, "libuse.so");
-    assert!(log.contains("a shared library's thread-local data needs a full link"), "{log}");
+    assert!(log.contains("a changed object's thread-local data changes each thread's block"), "{log}");
     assert_eq!(runs(&t), "64 130 4\n1001 2004 4\n", "{log}");
 }
 
@@ -4946,14 +4947,19 @@ fn a_shared_librarys_code_reads_thread_locals_through_the_slots_its_link_made() 
         FLAGS,
     );
     let hidden = "__attribute__((visibility(\"hidden\")))";
-    t.obj(
-        "value.c",
-        &format!(
-            "__thread int counter = 500;\n__thread int spare = 9000;\n{hidden} __thread int quiet = 70;\n\
-                  __thread int early = 3000;\nint own(void) {{ return counter + quiet + early + spare; }}\n"
-        ),
-        &pic,
-    );
+    // The object that has the thread-locals: its data stays where it is
+    // while it is of the same shape, as each thread's block must. (It reads
+    // the one another object reads by its offset as that object does: a GNU
+    // link makes every access to such a variable one by its offset, which
+    // no patch does.)
+    let value = |counter: i32, add: i32, more: &str| {
+        format!(
+            "__thread int counter = {counter};\n__thread int spare = 9000;\n{hidden} __thread int quiet = 70;\n\
+             __thread int early __attribute__((tls_model(\"initial-exec\"))) = 3000;\n\
+             {more}int own(void) {{ return counter + quiet + early + spare + {add}; }}\n"
+        )
+    };
+    t.obj("value.c", &value(500, 0, ""), &pic);
     // Each of the first's calls counts: the variable is the thread's.
     let first = |add: i32, reads: &str| {
         format!(
@@ -5001,14 +5007,82 @@ fn a_shared_librarys_code_reads_thread_locals_through_the_slots_its_link_made() 
         ("first.c", first(20, "counter++ + quiet + spare"), "replace", "9591 3202 9594 124\n"),
         // And one fewer.
         ("first.c", first(30, "counter++ + spare"), "full", "9531 3202 9534 124\n"),
+        // The code of the object that has them, and what one starts as.
+        ("value.c", value(500, 7, ""), "replace", "9531 3202 9534 124\n"),
+        ("value.c", value(600, 7, ""), "patched", "9631 3202 9634 124\n"),
+        // Another thread-local is another block for every thread.
+        ("value.c", value(600, 7, "__thread int more = 4;\n"), "full", "9631 3202 9634 124\n"),
+        ("value.c", value(600, 8, "__thread int more = 4;\n"), "patched", "9631 3202 9634 124\n"),
     ];
     for (file, source, verdict, says) in edits {
         t.obj(file, &source, if file == "third.c" { &optimized } else { &pic });
         let log = relink(&t, "libuse.so");
+        // (An edit of data alone is patched where the data is.)
+        let verdict = if verdict == "patched" && route(&log) != "full" { route(&log) } else { verdict };
         assert_eq!(route(&log), verdict, "{says}: {log}");
         assert_eq!(stdout(&t.path("program"), &[]), says, "{log}");
         relink(&t, "fresh.so");
         assert_loads_like(&t.path("libuse.so"), &t.path("fresh.so"));
+    }
+}
+
+/// An object compiled without a section for each variable has its
+/// zero-filled thread-locals in one, which the image's symbols show only
+/// the named parts of: the link notes where the whole of it is, so an edit
+/// of the object's code finds its thread-local data where it was. (No
+/// thread's block is laid out again for it: a shared library's cannot be
+/// by a patch, and so the edit linked in full; an executable's was, with
+/// every object that has thread-local data.)
+#[test]
+fn zero_filled_thread_locals_in_one_section_stay_where_they_are() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let unit = |add: i32| {
+        format!(
+            "static __thread long tally;\nstatic __thread char started;\n__thread long shown[4];\n\
+             int bump(int x) {{\n  if (!started) {{ started = 1; tally = 5; }}\n\
+               tally += x; shown[1] += tally;\n  return (int)shown[1] + {add};\n}}\n"
+        )
+    };
+    let main = "#include <stdio.h>\nint bump(int);\nextern __thread long shown[4];\n\
+                int main(void) { int a = bump(1), b = bump(2); printf(\"%d %d %ld\\n\", a, b, shown[1]); return 0; }\n";
+    for shared in [true, false] {
+        let mut t = TestDir::new();
+        let pic: &[&str] = if shared { &["-O1", "-fPIC"] } else { &["-O1", "-fPIE"] };
+        let main = t.obj("main.c", main, pic);
+        t.obj("unit.c", &unit(10), pic);
+        let relink = |t: &TestDir, image: &str| {
+            let mut command = driver(t, "cc");
+            command.args(["-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]).arg(t.path(image));
+            if shared {
+                command.arg("-shared").arg(t.path("unit.o"));
+            } else {
+                command.arg("-pie").arg(&main).arg(t.path("unit.o"));
+            }
+            let cache = if image.starts_with("fresh") { "0".into() } else { t.path("cache") };
+            let out = command.env("BALD_CACHE", cache).output().unwrap();
+            assert_success(&out);
+            String::from_utf8_lossy(&out.stderr).into_owned()
+        };
+        let image = if shared { "libunit.so" } else { "program" };
+        assert_eq!(route(&relink(&t, image)), "full");
+        if shared {
+            let mut program = driver(&t, "cc");
+            program.arg("-o").arg(t.path("program")).arg(&main).arg(t.path("libunit.so"));
+            program.args(["-Wl,-rpath,$ORIGIN", "-Wl,--no-fork"]);
+            output_ok(&mut program, "program");
+        }
+        assert_eq!(stdout(&t.path("program"), &[]), "16 24 14\n");
+        for (add, says) in [(1000, "1006 1014 14\n"), (20, "26 34 14\n")] {
+            t.obj("unit.c", &unit(add), pic);
+            let log = relink(&t, image);
+            assert_eq!(route(&log), "replace", "shared {shared}: {log}");
+            assert!(!log.contains("thread-local"), "shared {shared}: {log}");
+            assert_eq!(stdout(&t.path("program"), &[]), says, "shared {shared}: {log}");
+            relink(&t, "fresh");
+            assert_loads_like(&t.path(image), &t.path("fresh"));
+        }
     }
 }
 

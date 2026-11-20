@@ -306,7 +306,11 @@ pub fn from_cache(
     // that a `.bss` of several variables still fits where it was.
     let noted = bald_elf_replace_zeroed::of(&loaded.generation).zip(owner);
     let noted = noted.and_then(|(zeroed, owner)| zeroed.get(&owner).cloned()).unwrap_or_default();
+    // (Thread-local ones apart: their addresses are the template's.)
+    let (blocks, noted): (Vec<_>, Vec<_>) =
+        noted.into_iter().partition(|&(section, ..)| section & bald_elf_replace_zeroed::THREAD_LOCAL != 0);
     old.ranges.extend(noted.iter().map(|&(_, at, size)| (at, size, false)));
+    old.tls.extend(blocks.iter().map(|&(_, at, size)| (at, size)));
     // Each global is looked for in the ranges: sorted once, where they are
     // apart, for an object of thousands of sections and as many names (a
     // unity build's: 55 ms of a 400 ms patch went to looking through them
@@ -336,6 +340,7 @@ pub fn from_cache(
             // Thread-local zero-filled data's addresses are the template's,
             // which the sections after it in memory share.
             match tls {
+                Some(_) if blocks.iter().any(|&(_, at, size)| at <= symbol.value && symbol.value - at < size) => {}
                 Some(_) => old.tls.push((symbol.value, symbol.size.max(1))),
                 None if noted.iter().any(|&(_, at, size)| at <= symbol.value && symbol.value - at < size) => {}
                 None => old.ranges.push((symbol.value, symbol.size.max(1), false)),
