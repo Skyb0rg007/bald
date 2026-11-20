@@ -81,7 +81,8 @@ impl Tombstones {
     }
 }
 
-fn absolute_width(arch: Arch, rtype: u32) -> Option<usize> {
+/// The width of an absolute data relocation `rtype` on `arch`, if it is one.
+pub fn absolute_width(arch: Arch, rtype: u32) -> Option<usize> {
     use bald_elf_types::{
         R_386_32, R_AARCH64_ABS32, R_AARCH64_ABS64, R_ARM_ABS32, R_RISCV_32, R_RISCV_64, R_X86_64_32, R_X86_64_32S,
         R_X86_64_64,

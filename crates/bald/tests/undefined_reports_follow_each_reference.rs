@@ -64,3 +64,35 @@ fn undefined_reports_and_missing_libraries_follow_each_reference() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// With line tables both references name the source line: GNU ld the full
+/// path (`dir/u.c:2:(.text+...)`), ld.lld the table's name, then the path
+/// under the directory DWARF 5 lists (`u.c:2 (dir/u.c:2)`).
+#[test]
+fn undefined_reports_name_source_lines_from_dwarf() {
+    let dir = std::env::temp_dir().join(format!("bald-undefined-lines-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("u.c"), "void missing(void);\nvoid helper(void) { missing(); }\n").unwrap();
+    std::fs::write(dir.join("s.s"), ".globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n").unwrap();
+    let compiled =
+        Command::new("gcc").current_dir(&dir).args(["-g", "-gdwarf-5", "-O0", "-c", "u.c", "-o", "u.o"]).status();
+    assert!(compiled.unwrap().success());
+    assert!(Command::new("as").current_dir(&dir).args(["s.s", "-o", "s.o"]).status().unwrap().success());
+    let stderr = |personality: &str| {
+        let out = Command::new(bald_executable())
+            .env("BALD_CACHE", "0")
+            .current_dir(&dir)
+            .args([personality, "s.o", "u.o", "-o", "out"])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let path = dir.join("u.c");
+    let path = path.display();
+    let gnu = stderr("--personality=gnu");
+    assert!(gnu.contains(&format!("u.o: in function `helper':\n{path}:2:(.text+0x")), "{gnu}");
+    let lld = stderr("--personality=lld");
+    assert!(lld.contains(&format!(">>> referenced by u.c:2 ({path}:2)\n>>>               u.o:(helper)")), "{lld}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

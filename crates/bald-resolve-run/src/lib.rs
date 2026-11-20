@@ -208,6 +208,7 @@ fn diagnose_undefined<'link>(
     let mut warnings = Vec::new();
     let mut reports = Vec::new();
     let mut gnu_pending = Vec::new();
+    let lines = bald_undefined_references::lines::LineCache::default();
     for (index, reference, visibility) in candidates {
         let global = &globals[index.index()];
         // A --defsym alias may have defined this name after classification.
@@ -286,7 +287,9 @@ fn diagnose_undefined<'link>(
             (true, StrongReference::File(_), Some(sites)) => format!(
                 "undefined symbol: {}{}",
                 diagnostics.symbol(global.name()),
-                bald_undefined_references::lld_references(inputs.files, sites, |name| diagnostics.symbol(name).into())
+                bald_undefined_references::lld_references(inputs.files, (sites, &lines), |name| {
+                    diagnostics.symbol(name).into()
+                })
             ),
             (false, StrongReference::File(_), Some(sites)) => {
                 let bucket = match inputs.undef_action {
@@ -320,8 +323,13 @@ fn diagnose_undefined<'link>(
         let symbol = |name: &[u8]| diagnostics.symbol(name).into_owned();
         let name = symbol(globals[index.index()].name());
         let line = (site, ordinal);
-        let text =
-            bald_undefined_references::gnu_reference(inputs.files, line, (&name, bucket == 1), symbol, &mut last);
+        let text = bald_undefined_references::gnu_reference(
+            (inputs.files, &lines),
+            line,
+            (&name, bucket == 1),
+            symbol,
+            &mut last,
+        );
         [&mut *errors, &mut warnings, &mut reports][bucket].push(text);
     }
     for text in warnings {
@@ -764,7 +772,8 @@ pub fn diagnose_live_undefined<'link>(
         if inputs_ld_lld {
             errors.sort();
         }
-        bail!("{}", diagnostics.apply_error_limit(errors).join("\n"));
+        // lld parts multi-line messages with a blank line.
+        bail!("{}", diagnostics.apply_error_limit(errors).join(if inputs_ld_lld { "\n\n" } else { "\n" }));
     }
     Ok(())
 }

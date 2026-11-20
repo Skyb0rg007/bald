@@ -4,6 +4,8 @@ use bald_input_types::{FileRef, GlobalId};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+pub mod lines;
+
 pub struct Inputs<'a, 'link> {
     pub files: &'a [FileRef<'link>],
     pub file_globals: &'a [&'link mut [GlobalId]],
@@ -27,7 +29,11 @@ pub struct Locations {
 /// `>>> referenced by` lines for `locations`, as lld's reportUndefinedSymbol
 /// writes them: each site's file and enclosing symbol (getObjMsg), or the
 /// section and offset when none encloses it, then the remainder's count.
-pub fn lld_references(files: &[FileRef<'_>], locations: &Locations, symbol: impl Fn(&[u8]) -> String) -> String {
+pub fn lld_references(
+    files: &[FileRef<'_>],
+    (locations, lines): (&Locations, &lines::LineCache),
+    symbol: impl Fn(&[u8]) -> String,
+) -> String {
     let mut text = String::new();
     for &(file, section, offset) in &locations.sites {
         let object = &files[file];
@@ -48,11 +54,20 @@ pub fn lld_references(files: &[FileRef<'_>], locations: &Locations, symbol: impl
                 format!("{section_name}+0x{offset:x}")
             }
         };
-        // getSrcMsg: the source file, here the STT_FILE name, then the object.
-        let source = object.symbols.iter().find(|sym| sym.sym_type() == bald_elf_types::STT_FILE);
+        // getSrcMsg: the line table's file and line, else the STT_FILE name;
+        // then the object.
         text.push_str("\n>>> referenced by ");
-        if let Some(source) = source.map(|sym| object.sym_name(sym)).filter(|name| !name.is_empty()) {
-            text.push_str(&format!("{}\n>>>               ", String::from_utf8_lossy(source)));
+        if let Some(found) = lines.find(files, (file, section, offset)) {
+            text.push_str(&format!("{}:{}", found.name, found.line));
+            if let Some(full) = found.full.filter(|full| *full != found.name) {
+                text.push_str(&format!(" ({full}:{})", found.line));
+            }
+            text.push_str("\n>>>               ");
+        } else {
+            let source = object.symbols.iter().find(|sym| sym.sym_type() == bald_elf_types::STT_FILE);
+            if let Some(source) = source.map(|sym| object.sym_name(sym)).filter(|name| !name.is_empty()) {
+                text.push_str(&format!("{}\n>>>               ", String::from_utf8_lossy(source)));
+            }
         }
         text.push_str(&format!("{name}:({place})"));
         if member.is_some() {
@@ -70,7 +85,7 @@ pub fn lld_references(files: &[FileRef<'_>], locations: &Locations, symbol: impl
 /// after an `in function` line whenever the function changes from `last`,
 /// and at the sixth that more follow.
 pub fn gnu_reference(
-    files: &[FileRef<'_>],
+    (files, lines): (&[FileRef<'_>], &lines::LineCache),
     (site, ordinal): ((usize, usize, u64), usize),
     (name, warning): (&str, bool),
     symbol: impl Fn(&[u8]) -> String,
@@ -78,7 +93,13 @@ pub fn gnu_reference(
 ) -> String {
     let (file, section, offset) = site;
     let object = &files[file];
-    let place = gnu_place(object, section, offset);
+    let place = match lines.find(files, site) {
+        Some(found) if found.line != 0 => {
+            let section_name = String::from_utf8_lossy(object.section_name(&object.sections[section]));
+            format!("{}:{}:({section_name}+0x{offset:x})", found.gnu, found.line)
+        }
+        _ => gnu_place(object, section, offset),
+    };
     if ordinal >= 5 {
         return format!("{}:{place}: more undefined references to `{name}' follow", object.name);
     }

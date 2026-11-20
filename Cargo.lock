@@ -17639,9 +17639,11 @@ dependencies = [
  "bald-input-types",
  "bald-layout-bin-names",
  "bald-layout-script-flags",
+ "bald-output-debug-relocs",
  "bald-rayon",
  "bald-resolve-types",
  "bald-script-sections",
+ "gimli",
  "rustc-hash",
 ]
 
