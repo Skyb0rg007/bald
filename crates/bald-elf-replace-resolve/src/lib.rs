@@ -109,6 +109,29 @@ pub fn resolve(
     } else {
         exported_thread_locals(image, objects, machine)
     };
+    // The protected exports whose addresses a GNU link of a shared library
+    // has the loader give, in the slots and words that hold them. An object
+    // that took one's address may have been the last to: a full link then
+    // tells the loader nothing of it, and an object that still takes it is
+    // a full link's below.
+    if let (false, Some(_), Some(table)) = (options.lld, &options.shared, image.dynsym) {
+        let strings = image.elf.bytes(image.elf.sections[table].link as usize).unwrap_or_default();
+        let symbols = image.elf.bytes(table).unwrap_or_default();
+        // (Each bound entry's symbol alone is read: a library has a hundred thousand.)
+        let given = |rela: &bald_elf_replace_elf::Rela| {
+            let symbol = Symbol::read(symbols, rela.sym as usize * bald_elf_replace_elf::SYMBOL_SIZE)?;
+            let protected = rela.sym != 0 && symbol.in_section() && symbol.visibility() == 3;
+            bald_elf_replace_elf::string(strings, symbol.name).filter(|_| protected).map(identity)
+        };
+        let kinds = machine.kinds();
+        let bound =
+            (image.dynamic_relocations().iter()).filter(|rela| [kinds.symbolic, kinds.glob_dat].contains(&rela.kind));
+        let given: FxHashSet<(u32, u64, u64)> = bound.filter_map(given).collect();
+        let took = |old: &Old| old.present.is_none() && old.addressed.iter().any(|name| given.contains(name));
+        if !given.is_empty() && objects.iter().any(|(_, old)| took(old)) {
+            return Err("an edited object took the address of a protected export, which the loader gave".into());
+        }
+    }
     // The slots a shared library's link made for its thread-local accesses.
     let thread_slots = std::cell::OnceCell::new();
     let mut refills = bald_elf_replace_tls::Refills::default();

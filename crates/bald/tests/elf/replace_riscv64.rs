@@ -555,3 +555,38 @@ fn a_riscv_shared_library_code_reads_thread_locals_through_the_slots_its_link_ma
         }
     }
 }
+
+/// A GNU link of a shared library has the loader give the address of a
+/// protected export, in the slot that holds it. An object that stops
+/// taking the address may have been the last to: a full link then has no
+/// such slot, and nothing for the loader to bind in it, so the edit links
+/// in full, as one that still takes the address does.
+#[test]
+fn an_edit_that_stops_taking_a_protected_exports_address_links_in_full() {
+    if !cross() {
+        return;
+    }
+    let pic = ["-O1", "-fPIC", "-ffunction-sections"];
+    let t = TestDir::new();
+    let hub = |takes: bool, add: i32| {
+        let taken = if takes { "int (*taken(void))(int) { return shown; }\n" } else { "" };
+        format!("int shown(int);\n{taken}int through(int x) {{ return shown(x) + {add}; }}\n")
+    };
+    let shown = "__attribute__((visibility(\"protected\"))) int shown(int x) { return x * 2; }\n";
+    let inputs = [compile(&t, "shown.c", shown, &pic), compile(&t, "hub.c", &hub(true, 1), &pic)];
+    assert!(!replaced(&link(&t, false, "libuse.so", &["-shared"], &inputs)));
+    for (takes, add, patched, why) in [
+        // (A constant alone is patched where it is, whatever reads it.)
+        (true, 20, true, ""),
+        (false, 20, false, "an edited object took the address of a protected export"),
+        (false, 300, true, ""),
+        (true, 300, false, "a full link has the loader give the address of shown"),
+    ] {
+        compile(&t, "hub.c", &hub(takes, add), &pic);
+        let log = link(&t, false, "libuse.so", &["-shared"], &inputs);
+        assert_eq!(replaced(&log) || log.contains("patch-link"), patched, "{takes} {add}: {log}");
+        assert!(log.contains(why), "{takes} {add}: {log}");
+        link(&t, false, "fresh", &["-shared"], &inputs);
+        assert_loads_like(&t.path("libuse.so"), &t.path("fresh"));
+    }
+}

@@ -28,6 +28,8 @@ pub struct Pinned {
 #[derive(Default)]
 pub struct Old {
     pub gnu_calls: Vec<(u32, u64, u64)>,
+    /// The globals whose addresses its placed code took, as the cache has their names.
+    pub addressed: Vec<(u32, u64, u64)>,
     /// Its loaded sections: address, size, executable.
     pub ranges: Vec<(u64, u64, bool)>,
     pub globals: FxHashMap<Vec<u8>, Pinned>,
