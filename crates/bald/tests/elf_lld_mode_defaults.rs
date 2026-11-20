@@ -142,7 +142,7 @@ fn lld_ignores_gnu_only_z_keywords() {
     let dynamic = readelf_stdout(&["-dW"], &t.path("image"));
     assert!(dynamic.contains("NODUMP"), "{dynamic}");
     let stderr = success(&link(&t, true, &[&object], &flags));
-    assert!(stderr.contains("-z nodump ignored") && stderr.contains("-z loadfltr ignored"), "{stderr}");
+    assert!(stderr.contains("unknown -z value: nodump") && stderr.contains("unknown -z value: loadfltr"), "{stderr}");
     let dynamic = readelf_stdout(&["-dW"], &t.path("image"));
     assert!(!dynamic.contains("NODUMP") && !dynamic.contains("LOADFLTR"), "{dynamic}");
 }

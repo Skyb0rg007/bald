@@ -80,7 +80,13 @@ pub fn parse_orphan_handling(mode: &str, lld: bool) -> Result<OrphanHandling> {
     })
 }
 pub fn handle_z(diagnostics: &Diagnostics, kw: &str, z: &mut ZOptions, lld: bool) -> Result<()> {
-    handle_z_with_warning(kw, z, lld, |kw| diagnostics.warn(format_args!("-z {kw} ignored")))
+    handle_z_with_warning(kw, z, lld, |kw| {
+        if lld {
+            diagnostics.warn(format_args!("unknown -z value: {kw}"));
+        } else {
+            diagnostics.warn(format_args!("-z {kw} ignored"));
+        }
+    })
 }
 /// Let the driver defer ignored GNU options until all warning-policy flags settle.
 pub fn handle_z_with_warning(kw: &str, z: &mut ZOptions, lld: bool, mut ignored: impl FnMut(&str)) -> Result<()> {

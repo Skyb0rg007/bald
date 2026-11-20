@@ -41,11 +41,8 @@ pub fn complete_link(
         .with_kind(ErrorKind::Environment)?;
     }
     if args.common.fatal_warnings && diagnostics.fatal_warnings() > 0 {
-        let warnings = diagnostics.fatal_warnings();
-        return Err(bald_error::message(
-            ErrorKind::MalformedInput,
-            format!("{warnings} warning(s) treated as errors (--fatal-warnings)"),
-        ));
+        // The warnings were the report: GNU ld and lld add no summary.
+        return Err(bald_error::message(ErrorKind::MalformedInput, String::new()));
     }
     // Rename the finished outputs into place before anything reads them by
     // name, and before the build system is told the link is done.

@@ -139,6 +139,10 @@ fn report_error(name: &str, color: bool, error: &bald_error::Error) {
     use std::io::Write;
     let kind = bald_error::kind(error);
     let bytes = error.display_bytes().unwrap_or_else(|| format!("{error:#}").into_bytes());
+    // An empty message: the diagnostics already reported the failure.
+    if bytes.is_empty() {
+        return;
+    }
     let mut stderr = std::io::stderr().lock();
     if color {
         let _ = write!(stderr, "{name}: \x1b[1;31merror[{}]:\x1b[0m ", kind.code());

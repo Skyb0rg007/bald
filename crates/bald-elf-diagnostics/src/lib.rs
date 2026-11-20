@@ -480,11 +480,8 @@ pub fn partial_warnings(
         report_link_warnings(files, warnings, resolution, entry, args.elf.layout.gc_sections, diagnostics)?;
     }
     if args.common.fatal_warnings && diagnostics.fatal_warnings() > 0 {
-        return Err(bald_error::message(
-            bald_error::ErrorKind::MalformedInput,
-            format!("{} warning(s) treated as errors (--fatal-warnings)", diagnostics.fatal_warnings()),
-        )
-        .into());
+        // The warnings were the report: GNU ld and lld add no summary.
+        return Err(bald_error::message(bald_error::ErrorKind::MalformedInput, String::new()).into());
     }
     Ok(())
 }

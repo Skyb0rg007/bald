@@ -378,7 +378,7 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
     }
     if (lld && bald_args_values::lld_ignores_z(value)) || (!lld && value == "nognustack") {
         if lld {
-            diagnostics.warn(format_args!("-z {value} ignored"));
+            diagnostics.warn(format_args!("unknown -z value: {value}"));
         } else {
             state.warnings.push(format!("-z {value} ignored"));
         }
@@ -407,7 +407,7 @@ fn z_option(diagnostics: &bald_args_diagnostics::Diagnostics, value: &str, state
     }
     bald_args_values::handle_z_with_warning(value, &mut link.z, lld, |value| {
         if lld {
-            diagnostics.warn(format_args!("-z {value} ignored"));
+            diagnostics.warn(format_args!("unknown -z value: {value}"));
         } else {
             state.warnings.push(format!("-z {value} ignored"));
         }

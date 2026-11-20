@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 pub struct Diagnostics {
     warnings: AtomicU64,
     fatal_warning_baseline: AtomicU64,
+    /// lld's `--fatal-warnings` (`/WX`): warnings are reported as errors.
+    fatal: AtomicBool,
     recoverable_errors: AtomicBool,
     retained: Mutex<Option<Vec<String>>>,
     color: AtomicBool,
@@ -22,6 +24,7 @@ impl Default for Diagnostics {
         Self {
             warnings: AtomicU64::new(0),
             fatal_warning_baseline: AtomicU64::new(0),
+            fatal: AtomicBool::new(false),
             recoverable_errors: AtomicBool::new(false),
             retained: Mutex::new(None),
             color: AtomicBool::new(false),
@@ -68,6 +71,8 @@ impl Diagnostics {
         {
             messages.push(if warning { what.to_string() } else { format!("{RECOVERED_ERROR}{what}") });
         }
+        // lld prints a warning `--fatal-warnings` made an error as one.
+        let warning = warning && !self.fatal.load(Ordering::Relaxed);
         let prefix = match (warning, self.color.load(Ordering::Relaxed)) {
             (true, true) => "bald: \x1b[1;35mwarning:\x1b[0m ",
             (true, false) => "bald: warning: ",
@@ -126,6 +131,12 @@ impl Diagnostics {
     }
 
     /// GNU enables fatal warnings from this point in the command line.
+    /// ld.lld's `--fatal-warnings` and lld-link's `/WX`: report each warning
+    /// as an error, as lld does; GNU ld keeps calling them warnings.
+    pub fn report_warnings_as_errors(&self) {
+        self.fatal.store(true, Ordering::Relaxed);
+    }
+
     pub fn begin_fatal_warnings(&self) {
         self.fatal_warning_baseline.store(self.warnings(), Ordering::Relaxed);
     }

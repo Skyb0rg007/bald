@@ -89,8 +89,8 @@ fn lld_warns_and_ignores_memory_sealing_like_the_pinned_reference() {
             .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         let warnings = String::from_utf8_lossy(&out.stderr);
-        let expected = if reference { "unknown -z value: memory-seal" } else { "-z memory-seal ignored" };
-        assert!(warnings.contains(expected), "{warnings}");
+        // bald run as ld.lld words it as ld.lld does.
+        assert!(warnings.contains("unknown -z value: memory-seal"), "{reference}: {warnings}");
         let out = Command::new("llvm-readelf").arg("-SW").arg(t.path("ignored.so")).output().unwrap();
         assert!(!String::from_utf8_lossy(&out.stdout).contains(".note.gnu.property"));
     }

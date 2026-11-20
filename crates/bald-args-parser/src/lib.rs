@@ -350,8 +350,12 @@ pub fn parse_options<'arg, I: Iterator<Item = &'arg str> + Clone>(
         state.pe.build_id = mingw_build_id
             .finish(!state.common.strip_all && !state.common.strip_debug || state.pe.pdb.is_some(), diagnostics);
     }
+    if state.common.fatal_warnings && (lld || driver == Driver::Coff) {
+        diagnostics.report_warnings_as_errors();
+    }
     if driver == Driver::Coff && state.common.fatal_warnings && diagnostics.warnings() != 0 {
-        bail!("warnings being treated as errors");
+        // lld-link reported each warning as an error and adds nothing more.
+        bail!("");
     }
     if empty_input && state.pe.lld_link {
         state.input.inputs.retain(|input| {
