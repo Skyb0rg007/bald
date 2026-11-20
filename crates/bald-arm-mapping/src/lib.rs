@@ -47,7 +47,7 @@ pub fn map_stubs<'link>(
             wide::symbols(layout, storage, files, resolution)
         };
         if !layout.target.arch.is_aarch64() {
-            symbols.extend(ppc::symbols(layout, storage, files, resolution));
+            symbols.push(ppc::symbols(layout, storage, files, resolution));
         }
         append_symbols(layout, storage, symbols);
         return;
@@ -131,20 +131,22 @@ pub fn map_stubs<'link>(
         };
         symbols.push((symbol, name));
     }
-    append_symbols(layout, storage, symbols);
+    append_symbols(layout, storage, vec![symbols]);
 }
 
 fn append_symbols<'link>(
     layout: &mut Layout<'link>,
     storage: &'link bald_input_storage::LinkStorage,
-    symbols: Vec<(bald_elf_abi::Sym, &'link [u8])>,
+    chunks: Vec<Vec<(bald_elf_abi::Sym, &'link [u8])>>,
 ) {
-    if symbols.is_empty() {
+    let mut chunks = chunks;
+    chunks.retain(|chunk| !chunk.is_empty());
+    if chunks.is_empty() {
         return;
     }
     let symtab = &layout.symbols.symtab;
     let first_global = 1 + symtab.local_chunks.iter().map(|c| c.len()).sum::<usize>() as u64;
-    let added = symbols.len() as u64;
+    let added = chunks.iter().map(Vec::len).sum::<usize>() as u64;
     for table in &mut layout.relocations.emit_relocs {
         for rela in &mut table.entries {
             let sym = u64::from(rela.sym());
@@ -154,9 +156,11 @@ fn append_symbols<'link>(
         }
     }
     let symtab = &mut layout.symbols.symtab;
-    if symtab.local_idxs.len() == symtab.local_chunks.len() && !symtab.local_idxs.is_empty() {
-        symtab.local_idxs.push(&[]);
+    for symbols in chunks {
+        if symtab.local_idxs.len() == symtab.local_chunks.len() && !symtab.local_idxs.is_empty() {
+            symtab.local_idxs.push(&[]);
+        }
+        // SAFETY: metadata teardown drops owned containers without reading borrowed input.
+        symtab.local_chunks.push(unsafe { storage.retain_borrowed(symbols) }.as_slice());
     }
-    // SAFETY: metadata teardown drops owned containers without reading borrowed input.
-    symtab.local_chunks.push(unsafe { storage.retain_borrowed(symbols) }.as_slice());
 }

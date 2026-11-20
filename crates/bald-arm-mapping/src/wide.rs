@@ -6,16 +6,13 @@ use bald_input_types::{FileRef, GlobalId};
 use bald_layout_types::Layout;
 use bald_resolve_types::Resolution;
 
-/// One chunk's names and the records naming ranges of them.
-type Part = (Vec<u8>, Vec<(Sym, std::ops::Range<usize>)>);
-
 #[cold]
 pub(super) fn symbols<'link>(
     layout: &Layout<'link>,
     storage: &'link LinkStorage,
     files: &[FileRef<'link>],
     resolution: &Resolution<'link>,
-) -> Vec<(Sym, &'link [u8])> {
+) -> Vec<Vec<(Sym, &'link [u8])>> {
     let aarch64 = layout.target.arch.is_aarch64();
     if aarch64 && layout.relocations.veneers.is_empty()
         || !aarch64 && layout.dynamic.info.as_ref().is_none_or(|d| d.metadata.plt_syms.is_empty())
@@ -23,11 +20,11 @@ pub(super) fn symbols<'link>(
         return Vec::new();
     }
     if !aarch64 {
-        return if layout.target.lld {
+        return vec![if layout.target.lld {
             ppc_symbols::<true>(layout, storage, resolution)
         } else {
             ppc_symbols::<false>(layout, storage, resolution)
-        };
+        }];
     }
     let outsecs = &layout.sections.outsecs;
     let indices = bald_layout_segments::header_indices(outsecs, &layout.sections.order);
@@ -48,8 +45,9 @@ pub(super) fn symbols<'link>(
         }
     }
     use rayon::prelude::*;
-    // Millions of veneers: name chunks in parallel, then join them in order.
-    let parts: Vec<Part> = (layout.relocations.veneers.par_chunks(1 << 13))
+    // Millions of veneers: name chunks in parallel; each is its own run of
+    // symbols, in veneer order, so they need no joining.
+    (layout.relocations.veneers.par_chunks(1 << 13))
         .map(|veneers| {
             let mut strings = Vec::new();
             let mut records = Vec::new();
@@ -123,18 +121,10 @@ pub(super) fn symbols<'link>(
                     push(section, address + data, 0, 0, b"$d");
                 }
             }
-            (strings, records)
+            let strings = storage.retain(strings);
+            records.into_iter().map(|(symbol, name)| (symbol, &strings[name])).collect()
         })
-        .collect();
-    let mut strings = Vec::with_capacity(parts.iter().map(|(strings, _)| strings.len()).sum());
-    let mut records = Vec::with_capacity(parts.iter().map(|(_, records)| records.len()).sum());
-    for (part, part_records) in parts {
-        let base = strings.len();
-        strings.extend_from_slice(&part);
-        records.extend(part_records.into_iter().map(|(symbol, name)| (symbol, base + name.start..base + name.end)));
-    }
-    let strings = storage.retain(strings);
-    records.into_iter().map(|(symbol, name)| (symbol, &strings[name])).collect()
+        .collect()
 }
 
 fn ppc_symbols<'link, const LLD: bool>(

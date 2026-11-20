@@ -518,14 +518,15 @@ fn aarch64_target_raw(
     sym: usize,
     addend: i64,
 ) -> Option<u64> {
+    let value = symbol_value(layout, obj, file_idx, sym);
     if let Some(shared_plt) = layout.shared_plt
         && sym >= obj.first_global
-        && symbol_value(layout, obj, file_idx, sym).is_some()
+        && value.is_some()
         && let Some(entry) = shared_plt.entry(layout.outsecs, file_idx, sym - obj.first_global)
     {
         return Some(entry.wrapping_add_signed(addend));
     }
-    let value = symbol_value(layout, obj, file_idx, sym)?;
+    let value = value?;
     if value == 0
         && sym >= obj.first_global
         && obj.sections.get(section)?.sh_flags & SHF_EXECINSTR != 0
