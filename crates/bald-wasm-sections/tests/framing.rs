@@ -22,7 +22,7 @@ fn compare(bytes: &[u8]) {
         items
             .map(|s| {
                 let s = s?;
-                Ok((s.id, s.data.to_vec(), s.offset))
+                Ok((s.id(), s.data().to_vec(), s.offset()))
             })
             .collect::<anyhow::Result<Vec<_>>>()
     });
@@ -111,11 +111,11 @@ fn section_order_counts_and_scalar_boundaries() {
 #[test]
 fn custom_payloads_are_borrowed_and_errors_are_terminal() {
     let bytes = fixture(2);
-    let custom = Sections::new(&bytes).unwrap().next().unwrap().unwrap().custom.unwrap();
-    assert_eq!(custom.name, "x");
-    assert_eq!(custom.data, &[0xff]);
-    assert!(custom.data.as_ptr() >= bytes.as_ptr());
-    assert!(custom.data.as_ptr() < bytes.as_ptr().wrapping_add(bytes.len()));
+    let custom = Sections::new(&bytes).unwrap().next().unwrap().unwrap().custom().unwrap();
+    assert_eq!(custom.name(), "x");
+    assert_eq!(custom.data(), &[0xff]);
+    assert!(custom.data().as_ptr() >= bytes.as_ptr());
+    assert!(custom.data().as_ptr() < bytes.as_ptr().wrapping_add(bytes.len()));
     let mut bad = Sections::new(b"\0asm\x01\0\0\0\x0c\x01\x01").unwrap();
     assert!(bad.next().unwrap().is_ok());
     assert!(bad.next().unwrap().is_err());
@@ -135,7 +135,7 @@ fn opaque_bodies_do_not_invoke_program_validation() {
             .unwrap()
             .filter_map(|s| {
                 let s = s.unwrap();
-                (s.id == 10).then(|| s.count.unwrap())
+                (s.id() == 10).then(|| s.count().unwrap())
             })
             .sum::<u32>(),
         2

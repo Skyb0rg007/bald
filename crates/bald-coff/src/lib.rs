@@ -444,7 +444,7 @@ impl<'a> CoffObject<'a> {
     /// COFF linker options in input order, with Windows quoting undone.
     pub fn directives(&self) -> impl ExactSizeIterator<Item = (&[u8], Option<&[u8]>)> + '_ {
         (self.directives[self.directive_start..].iter())
-            .map(|directive| (&*directive.value.0, directive.value.1.as_deref()))
+            .map(|directive| (directive.value().0.as_ref(), directive.value().1.as_deref()))
     }
 
     pub fn directive_sources(&self) -> impl Iterator<Item = &Directive<'a>> {
@@ -459,8 +459,8 @@ impl<'a> CoffObject<'a> {
     pub fn export_directives(&self, gnu: bool) -> impl Iterator<Item = &[u8]> {
         let sources = if gnu { &self.directives[..] } else { &self.directives[self.directive_start..] };
         sources.iter().filter_map(move |directive| {
-            let (name, value) = &directive.value;
-            (name.eq_ignore_ascii_case(b"export") && (!gnu || !directive.gnu_export))
+            let (name, value) = directive.value();
+            (name.eq_ignore_ascii_case(b"export") && (!gnu || !directive.gnu_export()))
                 .then_some(value.as_deref())
                 .flatten()
         })

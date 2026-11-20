@@ -8,7 +8,7 @@ fn bald(bytes: &[u8]) -> usize {
         .unwrap()
         .map(|s| {
             let s = s.unwrap();
-            s.offset + s.data.len() + s.id as usize
+            s.offset() + s.data().len() + s.id() as usize
         })
         .sum()
 }

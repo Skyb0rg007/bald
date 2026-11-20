@@ -24,11 +24,7 @@ fn main() {
             _ => (i - 1, i),
         };
         for repeat in 0..if case == "duplicates" { 8 } else { 1 } {
-            edges.push(Edge {
-                from: id(from),
-                to: id(to),
-                weight: if case == "zero" { 0 } else { (i + repeat) as u64 + 1 },
-            });
+            edges.push(Edge::new(id(from), id(to), if case == "zero" { 0 } else { (i + repeat) as u64 + 1 }));
         }
     }
     let output = cdsort::sort(&sizes, &edges);

@@ -34,16 +34,16 @@ fn main() {
             "self" | "huge" => i,
             _ => i - 1,
         };
-        edges.push(Edge {
-            from: NodeId::from_usize_unchecked(from),
-            to: NodeId::from_usize_unchecked(i),
-            weight: match shape {
+        edges.push(Edge::new(
+            NodeId::from_usize_unchecked(from),
+            NodeId::from_usize_unchecked(i),
+            match shape {
                 "zeros" => 0,
                 "self" => state,
                 "huge" => (1u64 << 53) + state % 64,
                 _ => i as u64 + 1,
             },
-        });
+        ));
     }
     let output = sort(&sizes, &edges);
     let mut touched = vec![false; count];

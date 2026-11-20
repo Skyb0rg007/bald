@@ -6,19 +6,60 @@ use bald_wasm_binary::binary::Reader;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Custom<'a> {
-    pub name: &'a str,
-    pub data: &'a [u8],
+    name: &'a str,
+    data: &'a [u8],
+}
+
+impl<'a> Custom<'a> {
+    #[inline]
+    pub const fn name(&self) -> &'a str {
+        self.name
+    }
+
+    /// The custom payload after the name.
+    #[inline]
+    pub const fn data(&self) -> &'a [u8] {
+        self.data
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Section<'a> {
-    pub id: u8,
+    id: u8,
+    offset: usize,
+    data: &'a [u8],
+    count: Option<u32>,
+    custom: Option<Custom<'a>>,
+}
+
+impl<'a> Section<'a> {
+    #[inline]
+    pub const fn id(&self) -> u8 {
+        self.id
+    }
+
     /// Absolute offset of the payload, including its count or custom name.
-    pub offset: usize,
-    pub data: &'a [u8],
+    #[inline]
+    pub const fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// The complete section payload.
+    #[inline]
+    pub const fn data(&self) -> &'a [u8] {
+        self.data
+    }
+
     /// Vector count, or the scalar value for start/data-count sections.
-    pub count: Option<u32>,
-    pub custom: Option<Custom<'a>>,
+    #[inline]
+    pub const fn count(&self) -> Option<u32> {
+        self.count
+    }
+
+    #[inline]
+    pub const fn custom(&self) -> Option<Custom<'a>> {
+        self.custom
+    }
 }
 
 pub struct Sections<'a> {

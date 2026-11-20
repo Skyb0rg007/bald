@@ -93,7 +93,7 @@ pub fn order(
                             id
                         })
                     };
-                    edges.push(Edge { from: node(from), to: node(to), weight });
+                    edges.push(Edge::new(node(from), node(to), weight));
                 }
             }
         }
@@ -104,7 +104,9 @@ pub fn order(
         let mut combined: Vec<Edge> = Vec::with_capacity(edges.len());
         for edge in edges {
             let at = *slots.entry((edge.from, edge.to)).or_insert_with(|| {
-                combined.push(Edge { weight: 0, ..edge });
+                let mut combined_edge = edge;
+                combined_edge.weight = 0;
+                combined.push(combined_edge);
                 combined.len() - 1
             });
             combined[at].weight = combined[at].weight.saturating_add(edge.weight);

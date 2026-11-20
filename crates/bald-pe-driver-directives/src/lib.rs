@@ -18,11 +18,11 @@ pub fn validate(
                 bald_coff_directives::append_sources(bytes, &mut sources);
                 for source in sources
                     .iter()
-                    .filter(|source| !source.value.0.is_empty() && !bald_coff_directives::gnu_supported(source))
+                    .filter(|source| !source.value().0.is_empty() && !bald_coff_directives::gnu_supported(source))
                 {
                     // GNU ld quotes the option up to the next one, trailing
                     // blanks included; the section's NUL padding ends it.
-                    let tail = source.raw_tail;
+                    let tail = source.raw_tail();
                     let tail = &tail[..tail.iter().position(|&b| b == 0).unwrap_or(tail.len())];
                     let end = (1..tail.len())
                         .find(|&at| tail[at] == b'-' && tail[at - 1].is_ascii_whitespace())

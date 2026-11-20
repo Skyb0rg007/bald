@@ -94,7 +94,7 @@ pub(super) fn order(
     for edge in named {
         add(globals.get(edge.caller.as_bytes()).copied(), globals.get(edge.callee.as_bytes()).copied(), edge.weight);
     }
-    let mut edges: Vec<_> = weights.into_iter().map(|((from, to), weight)| Edge { from, to, weight }).collect();
+    let mut edges: Vec<_> = weights.into_iter().map(|((from, to), weight)| Edge::new(from, to, weight)).collect();
     edges.sort_unstable_by_key(|e| (e.from, e.to));
     let mut ranks = vec![usize::MAX; sizes.len()];
     let sorted = bald_call_graph_sort::sort(&sizes, &edges);

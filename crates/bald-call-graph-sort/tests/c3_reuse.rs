@@ -33,7 +33,7 @@ fn survivor_reuse_preserves_order_for_random_profiles() {
                     1 => u64::MAX,
                     _ => next() % 32,
                 };
-                edges.push(Edge { from, to, weight });
+                edges.push(Edge::new(from, to, weight));
             }
             assert_eq!(sort(&sizes, &edges), reference::sort(&sizes, &edges), "nodes={count} case={case}");
         }

@@ -9,10 +9,36 @@ pub type Directive<'a> = (Cow<'a, [u8]>, Option<Cow<'a, [u8]>>);
 /// A parsed option with its producer syntax retained for GNU compatibility.
 #[derive(Clone)]
 pub struct SourceDirective<'a> {
-    pub value: Directive<'a>,
-    pub gnu_export: bool,
-    pub source_section: u32,
-    pub raw_tail: &'a [u8],
+    value: Directive<'a>,
+    gnu_export: bool,
+    source_section: u32,
+    raw_tail: &'a [u8],
+}
+
+impl<'a> SourceDirective<'a> {
+    /// The parsed option name and optional value.
+    #[inline]
+    pub const fn value(&self) -> &Directive<'a> {
+        &self.value
+    }
+
+    /// Whether the export uses GNU's exact lowercase dash spelling.
+    #[inline]
+    pub const fn gnu_export(&self) -> bool {
+        self.gnu_export
+    }
+
+    /// The source section identifier supplied to `append_section`.
+    #[inline]
+    pub const fn source_section(&self) -> u32 {
+        self.source_section
+    }
+
+    /// The original section bytes from this option's start to the section's end.
+    #[inline]
+    pub const fn raw_tail(&self) -> &'a [u8] {
+        self.raw_tail
+    }
 }
 
 /// Cache the allocation-free common case; multiple sections use a lazy scan.

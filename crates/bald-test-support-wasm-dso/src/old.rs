@@ -53,10 +53,10 @@ impl Library {
         let mut code_bodies = 0usize;
         for section in Sections::new(bytes)? {
             let section = section?;
-            ensure!(section.id <= 13, "unsupported shared-library section");
-            let reader = BinaryReader::new(section.data, section.offset as u64);
-            match section.id {
-                1 => types.read(section.data)?,
+            ensure!(section.id() <= 13, "unsupported shared-library section");
+            let reader = BinaryReader::new(section.data(), section.offset() as u64);
+            match section.id() {
+                1 => types.read(section.data())?,
                 2 => {
                     let reader = wasmparser::ImportSectionReader::new(reader)?;
                     for import in reader.into_imports() {
@@ -108,17 +108,17 @@ impl Library {
                         tables += 1;
                     }
                 }
-                10 => code_bodies = section.count.unwrap() as usize,
+                10 => code_bodies = section.count().unwrap() as usize,
                 7 => {
                     let reader = wasmparser::ExportSectionReader::new(reader)?;
                     for e in reader {
                         exports.push(e?);
                     }
                 }
-                0 if section.custom.is_some_and(|s| s.name == "dylink.0") => {
+                0 if section.custom().is_some_and(|s| s.name() == "dylink.0") => {
                     ensure!(!found, "duplicate dylink.0 section");
                     found = true;
-                    let mut r = Reader::new(section.custom.unwrap().data);
+                    let mut r = Reader::new(section.custom().unwrap().data());
                     let mut seen = std::collections::BTreeSet::new();
                     while !r.done() {
                         let kind = r.byte()?;

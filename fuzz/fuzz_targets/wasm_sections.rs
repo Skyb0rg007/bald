@@ -19,7 +19,7 @@ fn compare(bytes: &[u8]) {
     }
     let actual = bald_wasm_sections::Sections::new(bytes).and_then(|sections| {
         sections
-            .map(|section| section.map(|s| (s.id, s.offset, s.offset + s.data.len())))
+            .map(|section| section.map(|s| (s.id(), s.offset(), s.offset() + s.data().len())))
             .collect::<Result<Vec<_>, _>>()
     });
     assert_eq!(actual.is_ok(), valid);

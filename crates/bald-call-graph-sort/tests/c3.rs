@@ -14,7 +14,7 @@ fn ids(values: &[usize]) -> Vec<NodeId> {
 #[test]
 fn a_hot_chain_comes_out_in_call_order() {
     let sizes = [100, 100, 100, 100];
-    let edges = [Edge { from: node(1), to: node(2), weight: 50 }, Edge { from: node(0), to: node(1), weight: 100 }];
+    let edges = [Edge::new(node(1), node(2), 50), Edge::new(node(0), node(1), 100)];
     assert_eq!(sort(&sizes, &edges), ids(&[0, 1, 2]));
 }
 
@@ -23,7 +23,7 @@ fn a_hot_chain_comes_out_in_call_order() {
 #[test]
 fn untouched_sections_are_left_out() {
     let sizes = [10, 10, 10];
-    let edges = [Edge { from: node(0), to: node(1), weight: 5 }];
+    let edges = [Edge::new(node(0), node(1), 5)];
     let order = sort(&sizes, &edges);
     assert!(!order.contains(&node(2)), "{order:?}");
     assert_eq!(order, ids(&[0, 1]));
@@ -34,7 +34,7 @@ fn untouched_sections_are_left_out() {
 #[test]
 fn the_denser_chain_leads() {
     let sizes = [100, 100, 100, 100];
-    let edges = [Edge { from: node(0), to: node(1), weight: 5 }, Edge { from: node(2), to: node(3), weight: 5000 }];
+    let edges = [Edge::new(node(0), node(1), 5), Edge::new(node(2), node(3), 5000)];
     assert_eq!(sort(&sizes, &edges), ids(&[2, 3, 0, 1]));
 }
 
@@ -43,7 +43,7 @@ fn the_denser_chain_leads() {
 #[test]
 fn clusters_stop_at_the_size_limit() {
     let sizes = [MAX_CLUSTER_SIZE, MAX_CLUSTER_SIZE];
-    let edges = [Edge { from: node(0), to: node(1), weight: 1000 }];
+    let edges = [Edge::new(node(0), node(1), 1000)];
     let order = sort(&sizes, &edges);
     assert_eq!(order.len(), 2);
     // Both are still ordered, just not merged into one cluster.
@@ -55,7 +55,7 @@ fn clusters_stop_at_the_size_limit() {
 #[test]
 fn the_heaviest_caller_takes_the_callee() {
     let sizes = [100, 100, 100];
-    let edges = [Edge { from: node(0), to: node(2), weight: 10 }, Edge { from: node(1), to: node(2), weight: 1000 }];
+    let edges = [Edge::new(node(0), node(2), 10), Edge::new(node(1), node(2), 1000)];
     let order = sort(&sizes, &edges);
     let at = |n: usize| order.iter().position(|&x| x == node(n)).unwrap();
     assert_eq!(at(2), at(1) + 1, "{order:?}");
@@ -66,24 +66,21 @@ fn the_heaviest_caller_takes_the_callee() {
 #[test]
 fn a_self_edge_is_ignored() {
     let sizes = [100, 100];
-    let edges = [Edge { from: node(0), to: node(0), weight: 10_000 }, Edge { from: node(0), to: node(1), weight: 10 }];
+    let edges = [Edge::new(node(0), node(0), 10_000), Edge::new(node(0), node(1), 10)];
     assert_eq!(sort(&sizes, &edges), ids(&[0, 1]));
 }
 
 #[test]
 fn maximum_profile_weights_do_not_overflow() {
     let nodes = ids(&[0, 1, 2]);
-    let edges = [
-        Edge { from: nodes[0], to: nodes[1], weight: u64::MAX },
-        Edge { from: nodes[1], to: nodes[2], weight: u64::MAX },
-    ];
+    let edges = [Edge::new(nodes[0], nodes[1], u64::MAX), Edge::new(nodes[1], nodes[2], u64::MAX)];
     assert_eq!(sort(&[16, 16, 16], &edges), nodes);
 }
 
 #[test]
 fn macho_page_cap_preserves_the_default_and_splits_long_chains() {
     let sizes = vec![12; 2000];
-    let edges: Vec<_> = (0..1999).map(|i| Edge { from: node(i), to: node(i + 1), weight: i as u64 + 10 }).collect();
+    let edges: Vec<_> = (0..1999).map(|i| Edge::new(node(i), node(i + 1), i as u64 + 10)).collect();
     assert_eq!(sort(&sizes, &edges)[0], node(0));
     assert_eq!(sort_with_size(&sizes, &edges, 16384)[0], node(635));
 }

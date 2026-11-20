@@ -44,17 +44,17 @@ fn commands(data: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 /// GNU's parser retains exports emitted before a corrupt attribute tail.
 pub fn exports(object: &CoffObject<'_>) -> Result<Vec<ExportRequest>> {
     let mut result = Vec::new();
-    let mut sources = object.directive_sources().filter(|d| !d.value.0.is_empty()).peekable();
+    let mut sources = object.directive_sources().filter(|d| !d.value().0.is_empty()).peekable();
     while let Some(source) = sources.next() {
-        if !source.value.0.eq_ignore_ascii_case(b"export") {
+        if !source.value().0.eq_ignore_ascii_case(b"export") {
             continue;
         }
-        if !source.gnu_export {
+        if !source.gnu_export() {
             continue;
         }
-        let mut raw = source.raw_tail;
-        if let Some(next) = sources.peek().filter(|next| next.source_section == source.source_section) {
-            let offset = next.raw_tail.as_ptr().addr().wrapping_sub(raw.as_ptr().addr());
+        let mut raw = source.raw_tail();
+        if let Some(next) = sources.peek().filter(|next| next.source_section() == source.source_section()) {
+            let offset = next.raw_tail().as_ptr().addr().wrapping_sub(raw.as_ptr().addr());
             if offset < raw.len() {
                 raw = &raw[..offset];
             }

@@ -151,7 +151,7 @@ pub fn bridge(mut spans: Vec<BridgeSpan<'_>>, offsets: &[u64], output: &mut [u8]
         let Some(record) = last_record_span(&span.data, span.big)? else {
             continue;
         };
-        let (last, end, format, big) = (record.offset as u64, record.end as u64, record.format, span.big);
+        let (last, end, format, big) = (record.offset() as u64, record.end() as u64, record.format(), span.big);
         if start + end == next {
             continue;
         }

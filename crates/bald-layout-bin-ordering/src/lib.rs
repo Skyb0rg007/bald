@@ -273,7 +273,7 @@ pub fn apply_call_graph_order(
             for edge in &edges {
                 let from = node_of(edge.from, &mut index);
                 let to = node_of(edge.to, &mut index);
-                graph.push(cgsort::Edge { from, to, weight: edge.weight });
+                graph.push(cgsort::Edge::new(from, to, edge.weight));
             }
             let node_order = match profile_sort {
                 CallGraphProfileSort::Cdsort => cgsort::cdsort::sort(&sizes, &graph),

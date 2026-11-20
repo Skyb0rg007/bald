@@ -48,10 +48,10 @@ impl Library {
         let mut code_bodies = 0usize;
         for section in Sections::new(bytes)? {
             let section = section?;
-            ensure!(section.id <= 13, "unsupported shared-library section");
-            let mut reader = Reader::new(section.data);
-            match section.id {
-                1 => types.read(section.data)?,
+            ensure!(section.id() <= 13, "unsupported shared-library section");
+            let mut reader = Reader::new(section.data());
+            match section.id() {
+                1 => types.read(section.data())?,
                 2 => interface::imports(&mut reader, |import| {
                     match import {
                         Import::Func(ty) => functions.push(ty),
@@ -97,7 +97,7 @@ impl Library {
                         tables += 1;
                     }
                 }
-                10 => code_bodies = section.count.unwrap() as usize,
+                10 => code_bodies = section.count().unwrap() as usize,
                 7 => {
                     for _ in 0..reader.u32()? {
                         exports.push(interface::Export {
@@ -107,10 +107,10 @@ impl Library {
                         });
                     }
                 }
-                0 if section.custom.is_some_and(|s| s.name == "dylink.0") => {
+                0 if section.custom().is_some_and(|s| s.name() == "dylink.0") => {
                     ensure!(!found, "duplicate dylink.0 section");
                     found = true;
-                    let mut r = Reader::new(section.custom.unwrap().data);
+                    let mut r = Reader::new(section.custom().unwrap().data());
                     let mut seen = BTreeSet::new();
                     while !r.done() {
                         let kind = r.byte()?;
@@ -151,7 +151,7 @@ impl Library {
                 }
                 _ => {}
             }
-            if matches!(section.id, 2..=7 | 13) {
+            if matches!(section.id(), 2..=7 | 13) {
                 reader.finish()?;
             }
         }

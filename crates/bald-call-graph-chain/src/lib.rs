@@ -74,7 +74,7 @@ pub fn order_with_size(sizes: &[u64], edges: &[Edge], max_cluster_size: u64) -> 
 mod tests {
     use super::*;
     fn edge(from: usize, to: usize, weight: u64) -> Edge {
-        Edge { from: NodeId::from_usize_unchecked(from), to: NodeId::from_usize_unchecked(to), weight }
+        Edge::new(NodeId::from_usize_unchecked(from), NodeId::from_usize_unchecked(to), weight)
     }
     #[test]
     fn permuted_monotone_chains_match_full_c3() {

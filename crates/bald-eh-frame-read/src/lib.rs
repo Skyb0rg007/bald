@@ -224,9 +224,26 @@ impl Records<'_> {
 /// Framing needed when folding inter-input padding into the last record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RecordSpan {
-    pub offset: usize,
-    pub end: usize,
-    pub format: Format,
+    offset: usize,
+    end: usize,
+    format: Format,
+}
+
+impl RecordSpan {
+    #[inline]
+    pub const fn offset(self) -> usize {
+        self.offset
+    }
+
+    #[inline]
+    pub const fn end(self) -> usize {
+        self.end
+    }
+
+    #[inline]
+    pub const fn format(self) -> Format {
+        self.format
+    }
 }
 
 /// Find the last record without decoding every CIE/FDE identifier or copying

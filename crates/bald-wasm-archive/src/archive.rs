@@ -38,12 +38,12 @@ impl<'a> Lazy<'a> {
         let mut definitions = Vec::new();
         let mut found = false;
         for payload in Sections::new(bytes).with_context(|| member(name).into_owned())? {
-            if let Some(s) = payload.with_context(|| member(name).into_owned())?.custom {
-                if s.name != "linking" {
+            if let Some(s) = payload.with_context(|| member(name).into_owned())?.custom() {
+                if s.name() != "linking" {
                     continue;
                 }
                 found = true;
-                let mut reader = Reader::new(s.data);
+                let mut reader = Reader::new(s.data());
                 ensure!(reader.u32()? == 2, "unsupported linking metadata version");
                 while !reader.done() {
                     let id = reader.byte()?;

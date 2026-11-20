@@ -19,14 +19,16 @@ fn complete_cache_directed_orders_match_frozen_reference() {
                 })
                 .collect();
             let edges: Vec<_> = (0..n * 4)
-                .map(|_| Edge {
-                    from: NodeId::from_usize_unchecked(random() as usize % n),
-                    to: NodeId::from_usize_unchecked(random() as usize % n),
-                    weight: match random() % 5 {
-                        0 => 0,
-                        1 => u64::MAX,
-                        _ => random() % 65536,
-                    },
+                .map(|_| {
+                    Edge::new(
+                        NodeId::from_usize_unchecked(random() as usize % n),
+                        NodeId::from_usize_unchecked(random() as usize % n),
+                        match random() % 5 {
+                            0 => 0,
+                            1 => u64::MAX,
+                            _ => random() % 65536,
+                        },
+                    )
                 })
                 .collect();
             assert_eq!(cdsort::sort(&sizes, &edges), cdsort_reference::sort(&sizes, &edges), "nodes={n} case={case}");
@@ -44,11 +46,11 @@ fn forward_reverse_and_duplicate_chains_preserve_merge_order() {
                 for i in 1..n {
                     for j in 0..duplicates {
                         let (from, to) = if reverse { (i, i - 1) } else { (i - 1, i) };
-                        edges.push(Edge {
-                            from: NodeId::from_usize_unchecked(from),
-                            to: NodeId::from_usize_unchecked(to),
-                            weight: (i + j) as u64 + 1,
-                        });
+                        edges.push(Edge::new(
+                            NodeId::from_usize_unchecked(from),
+                            NodeId::from_usize_unchecked(to),
+                            (i + j) as u64 + 1,
+                        ));
                     }
                 }
                 assert_eq!(cdsort::sort(&sizes, &edges), cdsort_reference::sort(&sizes, &edges));
@@ -60,11 +62,8 @@ fn forward_reverse_and_duplicate_chains_preserve_merge_order() {
 #[test]
 fn self_only_profiles_preserve_first_encounter_order_and_ignore_zero_edges() {
     let sizes = [1, 1, u64::MAX, 1, 1, 17, 1, 0];
-    let edge = |from, to, weight| Edge {
-        from: NodeId::from_usize_unchecked(from),
-        to: NodeId::from_usize_unchecked(to),
-        weight,
-    };
+    let edge =
+        |from, to, weight| Edge::new(NodeId::from_usize_unchecked(from), NodeId::from_usize_unchecked(to), weight);
     let edges = [edge(7, 7, 100), edge(0, 1, 0), edge(2, 2, 9), edge(7, 7, 1), edge(5, 5, 50), edge(2, 2, 3)];
     let actual = cdsort::sort(&sizes, &edges);
     assert_eq!(actual, cdsort_reference::sort(&sizes, &edges));
@@ -78,11 +77,11 @@ fn high_degree_reverse_and_duplicate_calls_keep_reference_edge_order() {
         let mut edges = Vec::new();
         for to in 1..n {
             for (from, to) in [(0, to), (to, 0), (to - 1, to), (0, to)] {
-                edges.push(Edge {
-                    from: NodeId::from_usize_unchecked(from),
-                    to: NodeId::from_usize_unchecked(to),
-                    weight: (from + to) as u64 + 1,
-                });
+                edges.push(Edge::new(
+                    NodeId::from_usize_unchecked(from),
+                    NodeId::from_usize_unchecked(to),
+                    (from + to) as u64 + 1,
+                ));
             }
         }
         assert_eq!(cdsort::sort(&sizes, &edges), cdsort_reference::sort(&sizes, &edges));

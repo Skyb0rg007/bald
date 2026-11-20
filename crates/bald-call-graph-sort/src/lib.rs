@@ -21,10 +21,18 @@ use std::num::NonZeroU64;
 
 /// One call, with its measured count.
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct Edge {
     pub from: NodeId,
     pub to: NodeId,
     pub weight: u64,
+}
+
+impl Edge {
+    #[inline]
+    pub const fn new(from: NodeId, to: NodeId, weight: u64) -> Self {
+        Self { from, to, weight }
+    }
 }
 
 const _: [(); 16] = [(); std::mem::size_of::<Edge>()];

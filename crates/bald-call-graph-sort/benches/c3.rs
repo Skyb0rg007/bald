@@ -11,10 +11,12 @@ fn main() {
     let sizes: Vec<_> = (0..n).map(|i| if case == "chain" { 1 } else { 16 + (i * 37 % 512) as u64 }).collect();
     let edges: Vec<_> = (1..n)
         .filter(|i| case != "sparse" || i % 100 == 0)
-        .map(|i| Edge {
-            from: id(if case == "mixed" { (i * 7919 % n) % i } else { i - 1 }),
-            to: id(i),
-            weight: if case == "isolated" { 0 } else { i as u64 + 1 },
+        .map(|i| {
+            Edge::new(
+                id(if case == "mixed" { (i * 7919 % n) % i } else { i - 1 }),
+                id(i),
+                if case == "isolated" { 0 } else { i as u64 + 1 },
+            )
         })
         .collect();
     // A deterministic output fingerprint lets the paired runner verify exact order.
