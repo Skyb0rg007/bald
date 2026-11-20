@@ -13,6 +13,7 @@ pub struct ResolveOptions<'a> {
     pub lto_undefined: &'a [bald_script_name::Name],
     pub explicit_undefined: &'a [bald_script_name::Name],
     pub lto_ir: Option<&'a bald_lto_abi::IrFacts>,
+    pub has_lto: bool,
     pub lazy_definitions: &'a [&'a [u8]],
     pub lazy_default_versions: &'a [&'a [u8]],
     pub shared: bool,
@@ -187,6 +188,7 @@ pub fn run<'link>(
             bald_resolve_run::ResolveInputs {
                 storage: input_context.storage(),
                 lto_ir: resolve.lto_ir,
+                has_lto: resolve.has_lto,
                 lazy_definitions: resolve.lazy_definitions,
                 excluded_libraries: resolve.archive_visibility.map_or(&[], |policy| policy.libraries),
                 excluded_lto: resolve.archive_visibility.map(|policy| policy.lto_symbols),

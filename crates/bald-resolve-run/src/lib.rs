@@ -20,6 +20,7 @@ pub struct ResolveInputs<'a, 'link> {
     pub version_script: Option<&'a bald_version_script::VersionScript>,
     pub storage: &'link LinkStorage,
     pub lto_ir: Option<&'a bald_lto_abi::IrFacts>,
+    pub has_lto: bool,
     pub excluded_libraries: &'a [String],
     pub excluded_lto: Option<&'a rustc_hash::FxHashSet<Vec<u8>>>,
     pub lazy_definitions: &'a [&'a [u8]],
@@ -353,6 +354,7 @@ pub fn resolve_finish<'link>(
     let ResolveInputs {
         storage,
         lto_ir,
+        has_lto,
         excluded_libraries,
         excluded_lto,
         files,
@@ -468,6 +470,62 @@ pub fn resolve_finish<'link>(
         || script_symbols.iter().any(|(name, ..)| name.contains(&b'@'))
         || files.iter().any(|file| file.versioned_globals)
         || symbols.ld_lld && !lazy_default_versions.is_empty();
+    // Sparse guard probes are sufficient only after ordinary input selection.
+    // Keep DSO demand and later command/linker definitions conservative.
+    let assigned_symbols = std::cell::OnceCell::<rustc_hash::FxHashSet<&[u8]>>::new();
+    let refined_reads = script_layout
+        .filter(|_| {
+            !symbols.ld_lld
+                && !script_reads.provides.is_empty()
+                && !may_version
+                && !has_lto
+                && lto_ir.is_none()
+                && lazy_definitions.is_empty()
+                && lazy_default_versions.is_empty()
+                && dsos.is_empty()
+                && needed.is_empty()
+                && defsyms.is_empty()
+                && defsym_aliases.is_empty()
+                && just_symbols.0.is_empty()
+                && version_nodes.is_empty()
+                && wrap.is_empty()
+                && !standard_symbols
+                && !phys_start_stop
+        })
+        .and_then(|script| {
+            bald_script_gc_roots::without_absent(script, script_reads, &|name| {
+                // Reserved families can be synthesized after this table probe.
+                !name.starts_with(b"_")
+                    && !bald_resolve_types::STANDARD_LINKER_SYMBOLS.contains(&name)
+                    && bald_resolve_types::lookup_gidx(&shards, name_hash_keys, name).is_none()
+                    && !assigned_symbols
+                        .get_or_init(|| {
+                            let numeric_cli = bald_script_gc_roots::cli::numeric_names(script);
+                            let mut remaining = rustc_hash::FxHashMap::<&[u8], usize>::default();
+                            for assignment in script.symbol_assignments() {
+                                let name = assignment.name.as_bytes();
+                                if numeric_cli.contains(name) {
+                                    *remaining.entry(name).or_default() += 1;
+                                }
+                            }
+                            script_symbols
+                                .iter()
+                                .filter_map(|(name, ..)| {
+                                    if let Some(count) = remaining.get_mut(*name)
+                                        && *count != 0
+                                    {
+                                        *count -= 1;
+                                        None
+                                    } else {
+                                        Some(*name)
+                                    }
+                                })
+                                .collect()
+                        })
+                        .contains(name)
+            })
+        });
+    let script_reads = refined_reads.as_ref().unwrap_or(script_reads);
     let injected = bald_resolve_defsym::explicit::inject(
         &mut shards,
         &mut globals,

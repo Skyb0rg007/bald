@@ -8341,3 +8341,85 @@ fn gnu_dead_conditional_arms_do_not_activate_provides() {
     let demanded = link_ok(&t, "object-demand", &script, &["--personality=gnu", "--no-fork"]);
     assert_eq!((sym(&demanded, "s2"), sym(&demanded, "s3")), (3, 0x100));
 }
+
+/// Input resolution can prove a nested DEFINED guard false, without losing
+/// ordered numeric command definitions, real object demand, or LLD's eager rule.
+/// Reduced from exact-script seed273230.
+#[test]
+fn gnu_absent_defined_guard_does_not_activate_a_provide() {
+    if !x86_64_host() {
+        return;
+    }
+    let Some(reference) = system_ld() else { return };
+    let entry = ".text\n.globl _start\n_start: ret\n.section .note.GNU-stack,\"\",@progbits\n";
+    let script = "SECTIONS { .text 0x400000 : { *(.text) } .marker : { known = ABSOLUTE(.); } \
+                  PROVIDE(unused = 3); result = DEFINED(known) ? MIN(DEFINED(nosuch) ? unused : 0, 1) : 9; \
+                  .data : { *(.data) } }";
+    let definition = ".globl nosuch\n.set nosuch, 1\n.section .note.GNU-stack,\"\",@progbits\n";
+    let demand = ".data\n.quad unused\n.section .note.GNU-stack,\"\",@progbits\n";
+    enum Definition {
+        Cli(u64),
+        Positional,
+        Outer,
+    }
+    let compare =
+        |name: &str, source: &str, before: &[Definition], after: &[Definition], provided: Option<u64>, result: u64| {
+            let mut t = TestDir::new();
+            t.compile("entry.s", entry, &[]);
+            if !source.is_empty() {
+                t.compile("control.s", source, &[]);
+            }
+            let path = write_file(&t, &format!("{name}.ld"), script).canonicalize().unwrap();
+            let positional = write_file(&t, "positional.ld", "nosuch = 1;\n").canonicalize().unwrap();
+            let outer = write_file(&t, "outer.ld", "nosuch = 1; ASSERT(1, \"ok\");\n").canonicalize().unwrap();
+            let expand = |definitions: &[Definition]| {
+                definitions
+                    .iter()
+                    .map(|definition| match definition {
+                        Definition::Cli(value) => format!("--defsym=nosuch={value}"),
+                        Definition::Positional => positional.to_str().unwrap().to_owned(),
+                        Definition::Outer => outer.to_str().unwrap().to_owned(),
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let mut ordered = expand(before);
+            ordered.extend(["-T".to_owned(), path.to_str().unwrap().to_owned()]);
+            ordered.extend(expand(after));
+            let mut flags = vec!["--personality=gnu", "--no-fork"];
+            flags.extend(ordered.iter().map(String::as_str));
+            let (exe, output) = t.link(&flags);
+            assert_success(&output);
+            let expected = t.path("reference");
+            let output = std::process::Command::new(reference)
+                .args(&ordered)
+                .args(&t.objects)
+                .arg("-o")
+                .arg(&expected)
+                .output()
+                .unwrap();
+            assert_success(&output);
+            for image in [&exe, &expected] {
+                assert_eq!(symbol_value(image, "unused"), provided, "{name}: {}", image.display());
+                assert_eq!(sym(image, "result"), result, "{name}: {}", image.display());
+            }
+        };
+    for (name, source, before, after, provided, result) in [
+        ("absent-guard", "", &[][..], &[][..], None, 0),
+        ("input-guard", definition, &[][..], &[][..], Some(3), 1),
+        ("defsym-before-script", "", &[Definition::Cli(1)][..], &[][..], Some(3), 1),
+        ("input-demand", demand, &[][..], &[][..], Some(3), 0),
+        ("defsym-after-script", "", &[][..], &[Definition::Cli(1)][..], None, 0),
+        ("positional-before-script", "", &[Definition::Positional][..], &[][..], Some(3), 1),
+        ("positional-after-script", "", &[][..], &[Definition::Positional][..], None, 0),
+        ("outer-before-script", "", &[Definition::Outer][..], &[][..], Some(3), 1),
+        ("outer-after-script", "", &[][..], &[Definition::Outer][..], None, 0),
+        ("duplicate-after-script", "", &[][..], &[Definition::Cli(1), Definition::Cli(2)][..], None, 0),
+        ("definitions-both-sides", "", &[Definition::Cli(0)][..], &[Definition::Cli(1)][..], Some(3), 1),
+    ] {
+        compare(name, source, before, after, provided, result);
+    }
+    let mut t = TestDir::new();
+    t.compile("entry.s", entry, &[]);
+    let eager = link_ok(&t, "lld-absent-guard", script, &["--personality=lld", "--no-fork"]);
+    assert_eq!((sym(&eager, "unused"), sym(&eager, "result")), (3, 0));
+}

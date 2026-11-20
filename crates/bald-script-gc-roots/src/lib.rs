@@ -7,6 +7,7 @@ use bald_script_name::Name;
 use bald_script_sections::{Command, SecCommand, Sections};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
+pub mod cli;
 mod conditional;
 
 /// LLD roots values of active script definitions, while GNU follows actual
@@ -210,17 +211,47 @@ pub struct ScriptReads<'a> {
     /// Read by a `PROVIDE(name = ...)`, which only counts once that
     /// `PROVIDE` is itself taken up.
     pub provides: Vec<(&'a [u8], Vec<&'a [u8]>)>,
+    source_always: usize,
+    refinable: bool,
 }
 
 /// The names a script's expressions read, apart by whether a `PROVIDE`'s
 /// expression reads them. `DEFINED()` is not a read.
 pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
+    collect_reads(sections, None)
+}
+
+/// Refine only definitely absent input names, preserving caller-added roots.
+/// The caller must exclude names a later linker phase could still define.
+pub fn without_absent<'a>(
+    sections: &'a Sections,
+    before: &ScriptReads<'a>,
+    absent: &dyn Fn(&[u8]) -> bool,
+) -> Option<ScriptReads<'a>> {
+    if sections.lld || before.provides.is_empty() || !before.refinable {
+        return None;
+    }
+    let changed = std::cell::Cell::new(false);
+    let observe = |name: &[u8]| {
+        let absent = absent(name);
+        changed.set(changed.get() || absent);
+        absent
+    };
+    let mut reads = collect_reads(sections, Some(&observe));
+    if !changed.get() {
+        return None;
+    }
+    reads.always.extend_from_slice(before.always.get(before.source_always..)?);
+    Some(reads)
+}
+
+fn collect_reads<'a>(sections: &'a Sections, absent: Option<&dyn Fn(&[u8]) -> bool>) -> ScriptReads<'a> {
     fn assignment<'a>(
         lld: bool,
         a: &'a bald_script_expr::Assign,
         reads: &mut ScriptReads<'a>,
         provided: &mut FxHashSet<&'a [u8]>,
-        selected: &Option<conditional::Reads<'a>>,
+        selected: &Option<conditional::Reads<'a, '_>>,
     ) {
         if a.provide && !a.is_dot() {
             // GNU takes the first PROVIDE of a demanded name. Later
@@ -236,7 +267,7 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
         }
     }
     let mut reads = ScriptReads::default();
-    let mut selected = conditional::Reads::new(sections);
+    let mut selected = conditional::Reads::new(sections, absent);
     let mut provided = FxHashSet::default();
     // LLD evaluates PHDR AT after script symbols exist; FLAGS is an earlier
     // parser-time expression and must not activate otherwise-unused PROVIDEs.
@@ -286,5 +317,7 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
             Command::Discard(_) => {}
         }
     }
+    reads.refinable = selected.as_ref().is_some_and(|selected| selected.unknown_defined.get());
+    reads.source_always = reads.always.len();
     reads
 }

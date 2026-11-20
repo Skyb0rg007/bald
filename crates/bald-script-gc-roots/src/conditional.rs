@@ -3,13 +3,16 @@ use bald_script_expr::{Assign, Expr};
 use bald_script_sections::Sections;
 use rustc_hash::FxHashSet;
 
-pub(super) struct Reads<'a> {
+pub(super) struct Reads<'a, 'facts> {
     earlier: FxHashSet<&'a [u8]>,
     source_order: bool,
+    absent: Option<&'facts dyn Fn(&[u8]) -> bool>,
+    assigned: FxHashSet<&'a [u8]>,
+    pub(super) unknown_defined: std::cell::Cell<bool>,
 }
 
-impl<'a> Reads<'a> {
-    pub(super) fn new(sections: &'a Sections) -> Option<Self> {
+impl<'a, 'facts> Reads<'a, 'facts> {
+    pub(super) fn new(sections: &'a Sections, absent: Option<&'facts dyn Fn(&[u8]) -> bool>) -> Option<Self> {
         if sections.lld || !sections.symbol_assignments().any(|a| a.provide) {
             return None;
         }
@@ -21,6 +24,16 @@ impl<'a> Reads<'a> {
         });
         conditional.get().then(|| Self {
             earlier: FxHashSet::default(),
+            absent,
+            unknown_defined: std::cell::Cell::new(false),
+            assigned: absent.map_or_else(FxHashSet::default, |_| {
+                let numeric_cli = crate::cli::numeric_names(sections);
+                sections
+                    .symbol_assignments()
+                    .map(|assignment| assignment.name.as_bytes())
+                    .filter(|name| !numeric_cli.contains(name))
+                    .collect()
+            }),
             source_order: sections.inserts.is_empty() && !sections.match_source_order,
         })
     }
@@ -55,7 +68,17 @@ impl<'a> Reads<'a> {
     fn condition(&self, expression: &Expr) -> Option<bool> {
         match expression {
             Expr::Num(value) => Some(*value != 0),
-            Expr::Defined(name) => self.earlier.contains(name.as_bytes()).then_some(true),
+            Expr::Defined(name) => {
+                if self.earlier.contains(name.as_bytes()) {
+                    Some(true)
+                } else {
+                    self.unknown_defined.set(true);
+                    (self.source_order
+                        && !self.assigned.contains(name.as_bytes())
+                        && self.absent.is_some_and(|absent| absent(name.as_bytes())))
+                    .then_some(false)
+                }
+            }
             Expr::LogicalNot(inner) => self.condition(inner).map(|value| !value),
             _ => None,
         }
@@ -102,7 +125,7 @@ impl<'a> Reads<'a> {
     }
 }
 
-pub(super) fn collect<'a>(expression: &'a Expr, lld: bool, selected: &Option<Reads<'a>>, out: &mut Vec<&'a [u8]>) {
+pub(super) fn collect<'a>(expression: &'a Expr, lld: bool, selected: &Option<Reads<'a, '_>>, out: &mut Vec<&'a [u8]>) {
     match selected {
         Some(selected) => selected.collect(expression, out),
         None => expression.extraction_refs(out, lld),

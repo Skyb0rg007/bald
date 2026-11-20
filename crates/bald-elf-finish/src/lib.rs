@@ -4,15 +4,14 @@ use bald_elf_diagnostics::{SharedObjectOptions, partial_warnings};
 use bald_elf_driver_state::PreparedLink;
 use bald_elf_finish_resolution::{post_resolution, resolution};
 use bald_elf_link_options::{LinkOptionsInputs, build as build_link_options};
-use bald_elf_memory as memory;
 use bald_elf_post::post_process_debug;
 use bald_error::implementation::integer_context as int_context;
 use bald_layout_common_storage::requires_all_storage;
 use bald_layout_dyn_common::binding::BindingPolicy;
 use bald_layout_orphan_diagnostics::report_relocatable as report_orphans;
-use bald_output as output;
 use bald_output_policy::memory::PRODUCTION;
 use bald_process_lifetime::{LinkLifetime, ProcessLifetime};
+use {bald_elf_memory as memory, bald_output as output};
 use {bald_resolve_comdat::dedup_comdats, bald_resolve_shards::resolve_phase1};
 mod gc_report;
 pub fn finish_link_expanded<'link>(
@@ -234,6 +233,7 @@ pub fn finish_link_expanded<'link>(
                 lto_undefined: &lto_undefined,
                 explicit_undefined: &args.elf.dynamic.undefined,
                 lto_ir: lto_ir.as_deref(),
+                has_lto: lto.is_some(),
                 lazy_definitions: &lazy_definitions,
                 lazy_default_versions: &lazy_default_versions,
                 synthetic: bald_layout_bin_names::SyntheticPolicy::new(
