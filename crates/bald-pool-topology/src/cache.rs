@@ -23,6 +23,58 @@ pub fn shared_last_level_bytes() -> Option<usize> {
     }
 }
 
+/// Whether `bytes` exceeds the unified last-level cache of every CPU in the
+/// inherited (or current) mask, across cache domains; `false` when none is
+/// known. It stops at the first CPU whose cache is large enough.
+pub fn exceeds_every_last_level(bytes: usize) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let cpus = match crate::inherited_cpus() {
+            Some(cpus) => cpus.to_vec(),
+            None => match crate::CpuMask::current() {
+                Some(mask) => (0..libc::CPU_SETSIZE as usize).filter(|&cpu| mask.contains(cpu)).collect(),
+                None => return false,
+            },
+        };
+        let root = std::path::Path::new("/sys/devices/system/cpu");
+        let mut known = false;
+        for cpu in cpus {
+            if let Some(cache) = last_level_bytes(&root.join(format!("cpu{cpu}/cache"))) {
+                if bytes <= cache {
+                    return false;
+                }
+                known = true;
+            }
+        }
+        known
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = bytes;
+        false
+    }
+}
+
+/// The highest-level unified cache's size under one CPU's `cache` directory.
+#[cfg(target_os = "linux")]
+fn last_level_bytes(root: &std::path::Path) -> Option<usize> {
+    let mut best: Option<(u32, usize)> = None;
+    for entry in std::fs::read_dir(root).ok()? {
+        let path = entry.ok()?.path();
+        if !path.file_name()?.to_str()?.starts_with("index")
+            || std::fs::read_to_string(path.join("type")).ok()?.trim() != "Unified"
+        {
+            continue;
+        }
+        let level: u32 = std::fs::read_to_string(path.join("level")).ok()?.trim().parse().ok()?;
+        let bytes = size_bytes(&std::fs::read_to_string(path.join("size")).ok()?)?;
+        if level >= 3 && best.is_none_or(|(prior, _)| level > prior) {
+            best = Some((level, bytes));
+        }
+    }
+    best.map(|(_, bytes)| bytes)
+}
+
 #[cfg(target_os = "linux")]
 fn size_bytes(text: &str) -> Option<usize> {
     let text = text.trim();
@@ -61,7 +113,7 @@ fn read_shared_cache(root: &std::path::Path, cpus: &[usize]) -> Option<usize> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    use super::{read_shared_cache, size_bytes};
+    use super::{last_level_bytes, read_shared_cache, size_bytes};
 
     #[test]
     fn cache_units_and_unknown_or_overflowing_sizes() {
@@ -92,5 +144,24 @@ mod tests {
         assert_eq!(read_shared_cache(root, &[0, 3]), None);
         std::fs::remove_file(cache.join("size")).unwrap();
         assert_eq!(read_shared_cache(root, &[0, 3]), None);
+    }
+
+    #[test]
+    fn one_cpus_last_level_is_its_highest_unified_cache() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        for (index, level, kind, size) in
+            [("index0", "1", "Data", "32K"), ("index2", "2", "Unified", "1024K"), ("index3", "3", "Unified", "32768K")]
+        {
+            let cache = root.join(index);
+            std::fs::create_dir(&cache).unwrap();
+            for (name, value) in [("level", level), ("type", kind), ("size", size)] {
+                std::fs::write(cache.join(name), value).unwrap();
+            }
+        }
+        assert_eq!(last_level_bytes(root), Some(32 << 20));
+        std::fs::remove_dir_all(root.join("index3")).unwrap();
+        // Without a level-3 cache there is no last-level size to compare.
+        assert_eq!(last_level_bytes(root), None);
     }
 }
