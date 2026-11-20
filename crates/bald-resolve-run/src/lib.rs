@@ -193,19 +193,21 @@ fn diagnose_undefined<'link>(
         candidate[index.index()] =
             if reference.is_none() && global.lost_copy == bald_resolve_types::LostCopy::Weak { 2 } else { 1 };
     }
-    let (referenced, discarded_references) = bald_undefined_references::collect(bald_undefined_references::Inputs {
-        files: inputs.files,
-        file_globals,
-        globals,
-        discarded: inputs.discarded,
-        candidate: &candidate,
-        script: inputs.script,
-        ld_lld: inputs.ld_lld,
-        need_dead: candidates.iter().any(|&(_, _, visibility)| visibility != 0),
-        debug: inputs.debug,
-    });
+    let (referenced, discarded_references, locations) =
+        bald_undefined_references::collect(bald_undefined_references::Inputs {
+            files: inputs.files,
+            file_globals,
+            globals,
+            discarded: inputs.discarded,
+            candidate: &candidate,
+            script: inputs.script,
+            ld_lld: inputs.ld_lld,
+            need_dead: candidates.iter().any(|&(_, _, visibility)| visibility != 0),
+            debug: inputs.debug,
+        });
     let mut warnings = Vec::new();
     let mut reports = Vec::new();
+    let mut gnu_pending = Vec::new();
     for (index, reference, visibility) in candidates {
         let global = &globals[index.index()];
         // A --defsym alias may have defined this name after classification.
@@ -280,8 +282,27 @@ fn diagnose_undefined<'link>(
         if ignored && !unwaivable {
             continue;
         }
-        let text =
-            format!("undefined symbol: {}\n>>> referenced by {}", diagnostics.symbol(global.name()), referenced_by);
+        let text = match (inputs.ld_lld, reference, locations.get(&index)) {
+            (true, StrongReference::File(_), Some(sites)) => format!(
+                "undefined symbol: {}{}",
+                diagnostics.symbol(global.name()),
+                bald_undefined_references::lld_references(inputs.files, sites, |name| diagnostics.symbol(name).into())
+            ),
+            (false, StrongReference::File(_), Some(sites)) => {
+                let bucket = match inputs.undef_action {
+                    _ if unwaivable => 0,
+                    UndefAction::Fail => 0,
+                    UndefAction::Warn => 1,
+                    UndefAction::ReportOnly => 2,
+                };
+                // Every reference GNU ld prints, the sixth saying more follow.
+                gnu_pending.extend(sites.sites.iter().enumerate().map(|(n, &site)| (site, n, index, bucket)));
+                continue;
+            }
+            _ => {
+                format!("undefined symbol: {}\n>>> referenced by {}", diagnostics.symbol(global.name()), referenced_by)
+            }
+        };
         match inputs.undef_action {
             _ if unwaivable => errors.push(text),
             UndefAction::Fail => errors.push(text),
@@ -290,16 +311,29 @@ fn diagnose_undefined<'link>(
         }
     }
     warnings.sort();
+    reports.sort();
+    // GNU ld reports in reference order, with an `in function` line only
+    // when the function changes from the last reference it reported.
+    gnu_pending.sort_unstable_by_key(|&(site, ordinal, ..)| (site, ordinal));
+    let mut last = None;
+    for (site, ordinal, index, bucket) in gnu_pending {
+        let symbol = |name: &[u8]| diagnostics.symbol(name).into_owned();
+        let name = symbol(globals[index.index()].name());
+        let line = (site, ordinal);
+        let text =
+            bald_undefined_references::gnu_reference(inputs.files, line, (&name, bucket == 1), symbol, &mut last);
+        [&mut *errors, &mut warnings, &mut reports][bucket].push(text);
+    }
     for text in warnings {
         diagnostics.warn(format_args!("{text}"));
     }
-    reports.sort();
     for text in reports {
         if inputs.ld_lld {
             diagnostics.warn(format_args!("{text}"));
             continue;
         }
-        diagnostics.recovered_error(format_args!("{text} (--noinhibit-exec: writing the output anyway)"));
+        // GNU ld reports it as it would an error, and writes the output.
+        diagnostics.recovered_error(format_args!("{text}"));
     }
 }
 /// Merge shards, rebase file indices, install explicit definitions and classify imports.
@@ -715,6 +749,7 @@ pub fn diagnose_live_undefined<'link>(
         })
         .collect();
     let mut errors = Vec::new();
+    let inputs_ld_lld = inputs.ld_lld;
     diagnose_undefined(
         diagnostics,
         candidates,
@@ -725,7 +760,10 @@ pub fn diagnose_live_undefined<'link>(
         &mut errors,
     );
     if !errors.is_empty() {
-        errors.sort();
+        // GNU's are already in reference order.
+        if inputs_ld_lld {
+            errors.sort();
+        }
         bail!("{}", diagnostics.apply_error_limit(errors).join("\n"));
     }
     Ok(())

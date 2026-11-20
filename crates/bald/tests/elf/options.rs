@@ -227,7 +227,7 @@ fn undefined_option_does_not_excuse_a_real_reference() {
     let (_, out) = t.link(&["-u", "s1"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{stderr}");
-    assert!(stderr.contains("undefined symbol: s1\n>>> referenced by"), "{stderr}");
+    assert!(stderr.contains("undefined reference to `s1'"), "{stderr}");
     // Alone, a -u name may stay undefined.
     let mut alone = TestDir::new();
     alone.compile("a.s", ".globl _start\n_start: ret\n", &[]);

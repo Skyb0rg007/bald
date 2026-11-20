@@ -108,7 +108,7 @@ fn unresolved_versioned_references_are_errors_even_when_weak() {
     assert!(error.contains("undefined symbol: foo@VER_NOPE"), "{error}");
     let strong = library.replace(" __attribute__((weak))", "");
     let error = link_versioned(&t, "strong.c", &strong, "", &[]).unwrap_err();
-    assert!(error.contains("undefined symbol: foo@VER_NOPE"), "{error}");
+    assert!(error.contains("undefined reference to `foo@VER_NOPE'"), "{error}");
     let main = t.path("main.c");
     std::fs::write(&main, format!("{reference}int main(void) {{ return foo_ref ? foo_ref() : 7; }}\n")).unwrap();
     let output = with_bald("cc", &t).arg("-o").arg(t.path("main")).arg(&main).output().unwrap();
@@ -333,7 +333,7 @@ fn relocatable_links_keep_unprovided_versioned_references() {
         &["-nostdlib", "-Wl,--unresolved-symbols=ignore-all"],
     )
     .unwrap_err();
-    assert!(error.contains("undefined symbol: memcpy@GLIBC_NOPE"), "{error}");
+    assert!(error.contains("undefined reference to `memcpy@GLIBC_NOPE'"), "{error}");
 }
 
 #[test]

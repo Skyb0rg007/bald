@@ -16,7 +16,115 @@ pub struct Inputs<'a, 'link> {
     pub debug: bald_layout_bin_names::DebugOutput,
 }
 
-pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet<GlobalId>) {
+/// Where an undefined symbol is referenced, as ld.lld lists it: the first
+/// three (file, section, offset) sites in input order and how many in all.
+#[derive(Default)]
+pub struct Locations {
+    pub sites: Vec<(usize, usize, u64)>,
+    pub count: usize,
+}
+
+/// `>>> referenced by` lines for `locations`, as lld's reportUndefinedSymbol
+/// writes them: each site's file and enclosing symbol (getObjMsg), or the
+/// section and offset when none encloses it, then the remainder's count.
+pub fn lld_references(files: &[FileRef<'_>], locations: &Locations, symbol: impl Fn(&[u8]) -> String) -> String {
+    let mut text = String::new();
+    for &(file, section, offset) in &locations.sites {
+        let object = &files[file];
+        let (archive, member) = object.origin.file_names(object.name);
+        let name = member.unwrap_or(archive);
+        let name = name.rsplit('/').next().unwrap_or(name);
+        let enclosing = object.symbols.iter().enumerate().find(|&(index, sym)| {
+            sym.sym_type() != bald_elf_types::STT_SECTION
+                && sym.sym_type() != bald_elf_types::STT_FILE
+                && object.sym_real_section(index).is_some_and(|id| id.index() == section)
+                && sym.st_value <= offset
+                && offset < sym.st_value.saturating_add(sym.st_size)
+        });
+        let place = match enclosing {
+            Some((_, sym)) => symbol(object.sym_name(sym)),
+            None => {
+                let section_name = String::from_utf8_lossy(object.section_name(&object.sections[section]));
+                format!("{section_name}+0x{offset:x}")
+            }
+        };
+        // getSrcMsg: the source file, here the STT_FILE name, then the object.
+        let source = object.symbols.iter().find(|sym| sym.sym_type() == bald_elf_types::STT_FILE);
+        text.push_str("\n>>> referenced by ");
+        if let Some(source) = source.map(|sym| object.sym_name(sym)).filter(|name| !name.is_empty()) {
+            text.push_str(&format!("{}\n>>>               ", String::from_utf8_lossy(source)));
+        }
+        text.push_str(&format!("{name}:({place})"));
+        if member.is_some() {
+            text.push_str(&format!(" in archive {archive}"));
+        }
+    }
+    if locations.count > locations.sites.len() {
+        text.push_str(&format!("\n>>> referenced {} more times", locations.count - locations.sites.len()));
+    }
+    text
+}
+
+/// One line of GNU ld's report, as ldmain.c's undefined_symbol prints the
+/// `ordinal`th reference (0-based) to `name` at `site`: up to the fifth,
+/// after an `in function` line whenever the function changes from `last`,
+/// and at the sixth that more follow.
+pub fn gnu_reference(
+    files: &[FileRef<'_>],
+    (site, ordinal): ((usize, usize, u64), usize),
+    (name, warning): (&str, bool),
+    symbol: impl Fn(&[u8]) -> String,
+    last: &mut Option<(usize, Vec<u8>)>,
+) -> String {
+    let (file, section, offset) = site;
+    let object = &files[file];
+    let place = gnu_place(object, section, offset);
+    if ordinal >= 5 {
+        return format!("{}:{place}: more undefined references to `{name}' follow", object.name);
+    }
+    // bfd's nearest-line search without line tables: the last function or
+    // untyped symbol at or before the offset.
+    let function = object
+        .symbols
+        .iter()
+        .enumerate()
+        .filter(|&(index, sym)| {
+            matches!(sym.sym_type(), bald_elf_types::STT_FUNC | bald_elf_types::STT_NOTYPE)
+                && object.sym_real_section(index).is_some_and(|id| id.index() == section)
+                && sym.st_value <= offset
+                && !object.sym_name(sym).is_empty()
+        })
+        .max_by_key(|&(_, sym)| sym.st_value)
+        .map(|(_, sym)| object.sym_name(sym));
+    let mut text = String::new();
+    if let Some(function) = function {
+        if last.as_ref().is_none_or(|(at, known)| (*at, known.as_slice()) != (file, function)) {
+            text.push_str(&format!("{}: in function `{}':\n", object.name, symbol(function)));
+            *last = Some((file, function.to_vec()));
+        }
+        text.push_str(&place);
+    } else {
+        // Without an enclosing function the place names its object.
+        text.push_str(&format!("{}:{place}", object.name));
+    }
+    let what = if warning { "warning: undefined reference" } else { "undefined reference" };
+    text.push_str(&format!(": {what} to `{name}'"));
+    text
+}
+
+/// bfd's `%H` place without line tables: the STT_FILE name, if any, then
+/// the section and offset.
+fn gnu_place(object: &FileRef<'_>, section: usize, offset: u64) -> String {
+    let source = object.symbols.iter().find(|sym| sym.sym_type() == bald_elf_types::STT_FILE);
+    let source = source.map(|sym| String::from_utf8_lossy(object.sym_name(sym))).filter(|name| !name.is_empty());
+    let section_name = String::from_utf8_lossy(object.section_name(&object.sections[section]));
+    let prefix = source.map_or_else(String::new, |source| format!("{source}:"));
+    format!("{prefix}({section_name}+0x{offset:x})")
+}
+
+pub type References = (FxHashMap<GlobalId, usize>, FxHashSet<GlobalId>, FxHashMap<GlobalId, Locations>);
+
+pub fn collect(inputs: Inputs<'_, '_>) -> References {
     // Discarded references only excuse a hidden or protected candidate, and
     // only non-allocated sections (debug information above all) hold most
     // relocations of a debug link. Skip those unless one can matter.
@@ -33,7 +141,8 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
             .and_then(Option::as_ref)
             .is_some_and(|mask| mask.get(target.section().index()).copied().unwrap_or(false))
     };
-    let per_file: Vec<(Vec<GlobalId>, Vec<GlobalId>)> = inputs
+    type PerFile = (Vec<(GlobalId, usize, u64)>, Vec<GlobalId>);
+    let per_file: Vec<PerFile> = inputs
         .files
         .par_iter()
         .enumerate()
@@ -133,7 +242,7 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
                         if dead || dead_record {
                             dead_refs.push(global);
                         } else {
-                            live.push(global);
+                            live.push((global, section, relocation.r_offset));
                         }
                     }
                 }
@@ -144,11 +253,19 @@ pub fn collect(inputs: Inputs<'_, '_>) -> (FxHashMap<GlobalId, usize>, FxHashSet
     // Each referenced candidate's first referencing file.
     let mut referenced: FxHashMap<GlobalId, usize> = FxHashMap::default();
     let mut discarded_references: FxHashSet<GlobalId> = FxHashSet::default();
+    let mut locations: FxHashMap<GlobalId, Locations> = FxHashMap::default();
     for (file, (live, dead_refs)) in per_file.into_iter().enumerate() {
-        for global in live {
+        for (global, section, offset) in live {
             referenced.entry(global).or_insert(file);
+            // In input order, as single-threaded lld and GNU ld list them:
+            // lld three references, GNU ld five, then names a sixth.
+            let entry = locations.entry(global).or_default();
+            if entry.sites.len() < if inputs.ld_lld { 3 } else { 6 } {
+                entry.sites.push((file, section, offset));
+            }
+            entry.count += 1;
         }
         discarded_references.extend(dead_refs);
     }
-    (referenced, discarded_references)
+    (referenced, discarded_references, locations)
 }

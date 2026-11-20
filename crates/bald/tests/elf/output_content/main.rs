@@ -489,7 +489,7 @@ fn discard_section_drops_named_input_sections() {
     let user = t.obj("user.c", "int extra_fn(void);\nint use_extra(void) { return extra_fn(); }\n", &["-O1"]);
     let out = gcc(&t, &["-Wl,--discard-section=.extra"], &[&a, &user], &t.path("x"));
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success() && stderr.contains("undefined symbol: extra_fn"), "{stderr}");
+    assert!(!out.status.success() && stderr.contains("undefined reference to `extra_fn'"), "{stderr}");
     // A local reference into one would be a null pointer, so it is refused.
     let local = t.obj(
         "local.c",

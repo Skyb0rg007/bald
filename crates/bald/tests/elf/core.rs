@@ -582,7 +582,7 @@ fn undefined_symbol_is_an_error() {
     let (_, out) = t.link(&[]);
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("undefined symbol") && stderr.contains("nowhere"), "unexpected error output: {stderr}");
+    assert!(stderr.contains("undefined reference") && stderr.contains("nowhere"), "unexpected error output: {stderr}");
 }
 
 #[test]

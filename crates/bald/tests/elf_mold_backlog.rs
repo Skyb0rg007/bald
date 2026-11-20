@@ -302,7 +302,8 @@ fn warnings_do_not_prevent_a_shared_librarys_undefined_data_binding_at_runtime()
                 .arg(&library),
             "link warned shared reference",
         );
-        assert!(String::from_utf8_lossy(&output.stderr).contains("undefined symbol: hook"));
+        let expected = if lld { "undefined symbol: hook" } else { "warning: undefined reference to `hook'" };
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
         assert!(
             readelf_stdout(&["-rW"], &library).lines().any(|line| line.contains("GLOB_DAT") && line.contains("hook"))
         );

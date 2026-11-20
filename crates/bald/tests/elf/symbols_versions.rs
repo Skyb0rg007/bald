@@ -3560,7 +3560,10 @@ fn ld_lld_ignores_undefined_symbols_named_only_by_r_none() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.success(), ok, "{}: {stderr}", linker.display());
         if !ok {
-            assert!(stderr.contains("undefined symbol: nosuch"), "{stderr}");
+            // ld.lld's words, or GNU ld's from the GNU-named run.
+            let reported =
+                stderr.contains("undefined symbol: nosuch") || stderr.contains("undefined reference to `nosuch'");
+            assert!(reported, "{stderr}");
         }
     }
 }

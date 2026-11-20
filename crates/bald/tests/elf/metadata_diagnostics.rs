@@ -164,7 +164,7 @@ fn unresolved_reference_reporting_follows_the_flags() {
 
     let (exe, out) = t.link(&["--warn-unresolved-symbols"]);
     assert_success(&out);
-    assert_stderr_has(&out, "warning: undefined symbol: missing");
+    assert_stderr_has(&out, "warning: undefined reference to `missing'");
     assert!(exe.exists());
 
     let (exe, out) = t.link(&["--warn-unresolved-symbols", "--fatal-warnings"]);
@@ -173,7 +173,8 @@ fn unresolved_reference_reporting_follows_the_flags() {
 
     let (exe, out) = t.link(&["--noinhibit-exec"]);
     assert_success(&out);
-    assert_stderr_has(&out, "error: undefined symbol: missing");
+    assert_stderr_has(&out, "u.o: in function `_start':");
+    assert_stderr_has(&out, "(.text+0x1): undefined reference to `missing'");
     assert!(exe.exists(), "--noinhibit-exec keeps the output");
 }
 
@@ -1167,7 +1168,7 @@ fn error_limit_trims_the_list_and_says_so() {
         let (_, out) = t.link(args);
         assert!(!out.status.success());
         let text = String::from_utf8_lossy(&out.stderr).into_owned();
-        (text.lines().filter(|l| l.contains("undefined symbol")).count(), text)
+        (text.lines().filter(|l| l.contains("undefined reference to")).count(), text)
     };
     let (default, text) = count(&[]);
     assert_eq!(default, 20, "{text}");
