@@ -12,7 +12,7 @@
 //! the search goes on. Object probes read only ELF headers; library scripts
 //! are scanned for target directives.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use bald_args_common::{Input, InputKind};
 use bald_input_cache_state as cache;
 use bald_input_load::InputContext;
@@ -424,7 +424,7 @@ impl<'a> LibrarySearch<'a> {
         if let Some(defaults) = self.defaults(context) {
             return defaults.find_native(context, name, static_mode);
         }
-        bail!("cannot find -l{display_name}")
+        Err(missing_library(context, &display_name))
     }
     fn find_here(&self, input_context: &InputContext<'_>, name: &str, static_mode: bool) -> Result<PathBuf> {
         // Names a directory's listing proves absent are noted together
@@ -448,7 +448,7 @@ impl<'a> LibrarySearch<'a> {
                     return Ok(path);
                 }
             }
-            bail!("cannot find -l{name}");
+            return Err(missing_library(input_context, name));
         }
         let (shared, archive) = (format!("lib{name}.so"), format!("lib{name}.a"));
         for index in 0..self.dirs.len() {
@@ -459,12 +459,19 @@ impl<'a> LibrarySearch<'a> {
                 return Ok(a);
             }
         }
-        bail!(
-            "cannot find -l{name} (searched {} director{})",
-            self.dirs.len(),
-            if self.dirs.len() == 1 { "y" } else { "ies" }
-        );
+        Err(missing_library(input_context, name))
     }
+}
+
+/// An absent `-l` library, in each reference's words: a missing file, not
+/// a malformed input.
+fn missing_library(input_context: &InputContext<'_>, name: &str) -> anyhow::Error {
+    let text = if input_context.lld() {
+        format!("unable to find library -l{name}")
+    } else {
+        format!("cannot find -l{name}: No such file or directory")
+    };
+    bald_error::message(bald_error::ErrorKind::Environment, text).into()
 }
 
 /// The target `-l` libraries must suit: the first directly named ELF

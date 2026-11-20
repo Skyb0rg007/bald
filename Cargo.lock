@@ -4823,6 +4823,7 @@ dependencies = [
  "bald-ar",
  "bald-args-common",
  "bald-elf-types",
+ "bald-error",
  "bald-input-cache-state",
  "bald-input-file-name",
  "bald-input-load",

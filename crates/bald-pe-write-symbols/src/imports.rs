@@ -138,7 +138,9 @@ pub fn plan<'a>(
             std::ptr::from_ref(a).addr().cmp(&std::ptr::from_ref(b).addr())
         }
     }) {
-        bail!("cannot delay-load data symbol {} from {}", invalid.symbol, invalid.dll);
+        let import = available[invalid.symbol.as_slice()];
+        let (dll, name, lib) = (&import.dll, &import.name, &import.library);
+        bail!("cannot delay-load {lib}({dll}) due to import of data: __declspec(dllimport) {name}");
     }
     // A PE32 image's lookup and address entries are 4 bytes.
     let i386 = machine == bald_coff_types::IMAGE_FILE_MACHINE_I386;
