@@ -110,6 +110,11 @@ pub fn hashed(hash: &[u8], symbols: &[u8], names: &[u8], name: &[u8]) -> Option<
 /// calls' relocations. One link is all a process makes.
 pub static KEEPS_CALLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether the patch is a shared library's.
+pub fn shared() -> bool {
+    KEEPS_CALLS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn u16_at(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?))
 }

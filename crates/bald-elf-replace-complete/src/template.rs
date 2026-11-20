@@ -98,6 +98,11 @@ pub fn objects<'a>(
             }
         }
     }
+    // Not what a shared library exports for any module to define: every
+    // object reads such a variable where the loader says it is, by name.
+    if bald_elf_replace_elf::shared() {
+        names.retain(|name| !bald_elf_replace_tls::by_name(image, name));
+    }
     let users = tables.users(&names).ok_or("an input that may read thread-local data is unreadable")?;
     if changed.len() + users.len() > 2 * MOST {
         return Err(format!("more than {} objects read thread-local data, which a full link places sooner", 2 * MOST));

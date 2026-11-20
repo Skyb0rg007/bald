@@ -177,6 +177,7 @@ fn rela_dyn(
     let kinds = image.machine.ok_or("the image's machine is not re-placed")?.kinds();
     let unread = |r: &Rela| {
         plan.template.is_some()
+            && !bald_elf_replace_elf::shared()
             && r.kind == kinds.thread_offset
             && symbols.get(r.sym as usize).is_some_and(|symbol| r.sym != 0 && symbol.shndx != 0)
             && !plan.thread_slots.contains(&r.offset)

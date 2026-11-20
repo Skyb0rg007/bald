@@ -138,6 +138,15 @@ impl Slots<'_> {
     }
 }
 
+/// Whether the image exports the thread-local called `name` for any
+/// module to define: at default visibility, by the table the loader finds
+/// a name in. Every access to such a variable is by its name.
+pub fn by_name(image: &Image<'_>, name: &[u8]) -> bool {
+    let symbols = image.dynsym.and_then(|table| image.elf.symbols(table)).unwrap_or_default();
+    let found = image.exported(name).flatten().and_then(|index| symbols.get(index));
+    found.is_some_and(|symbol| symbol.kind() == STT_TLS && symbol.visibility() == 0 && symbol.in_section())
+}
+
 /// How a machine's loader is told of thread-locals: the relocation types
 /// of a pair's module and offset words (AArch64 tells both in one, a
 /// descriptor's), that of an offset from the thread pointer, and what the
