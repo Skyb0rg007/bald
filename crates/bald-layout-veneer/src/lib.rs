@@ -360,8 +360,8 @@ fn plan_spaced(
     let mut unwind = Vec::new();
     let mut sections = Vec::new();
     let bins = bald_veneer_bins::Bins::new(&by_file, &bases, &outputs, layout.outsecs);
-    let inputs_ends = layout.inputs_ends(files, &outputs);
-    for (output, inputs_end) in outputs.into_iter().zip(inputs_ends) {
+    let (inputs_ends, indices) = bald_veneer_boundaries::inputs_ends(layout, files, &outputs);
+    for ((output, inputs_end), index) in outputs.into_iter().zip(inputs_ends).zip(indices) {
         let osec = &layout.outsecs[output];
         let mut section = IslandSection {
             alignment: osec.align.max(1),
@@ -377,7 +377,7 @@ fn plan_spaced(
         // An island at an input's end goes past the stubs a group opens there.
         let past_stubs = |end: u64| stubs.clone().find(|&&(_, start, _)| start == end).map_or(end, |&(_, _, to)| to);
         let past_stubs = &past_stubs;
-        let mut boundaries = BoundarySearch::new(layout, output, end, range);
+        let mut boundaries = BoundarySearch::new(layout, output, end, range).with_index(index);
         if layout.outsecs[output].script_index().is_some() {
             boundaries = boundaries.with_ends(layout.placements.iter().zip(files).flat_map(|(placed, file)| {
                 placed.iter().enumerate().filter_map(move |(i, p)| {

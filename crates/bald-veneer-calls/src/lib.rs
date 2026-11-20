@@ -80,29 +80,6 @@ impl VeneerLayout<'_, '_> {
             .map(|(offset, file, index)| (file, index, position - offset))
     }
 
-    /// `inputs_end` of each of `outputs`, in one pass over the placements
-    /// rather than one per output (Chrome debug arm64: 27 + 11 ms).
-    pub fn inputs_ends(&self, files: &[FileRef], outputs: &[OutputSectionId]) -> Vec<u64> {
-        let slot = |output: OutputSectionId| outputs.iter().position(|&o| o == output);
-        let ends = (self.placements.par_iter().zip(files))
-            .fold(
-                || vec![None::<u64>; outputs.len()],
-                |mut ends, (placements, file)| {
-                    for (index, placement) in placements.iter().enumerate() {
-                        let Some(at) = placement.out_sec.output_section().and_then(slot) else { continue };
-                        let size = file.section_geometry(index).0;
-                        if size != 0 {
-                            let end = placement.offset + size;
-                            ends[at] = Some(ends[at].map_or(end, |e: u64| e.max(end)));
-                        }
-                    }
-                    ends
-                },
-            )
-            .reduce(|| vec![None; outputs.len()], |a, b| a.iter().zip(&b).map(|(&x, &y)| x.max(y)).collect());
-        ends.iter().zip(outputs).map(|(end, &output)| end.unwrap_or(self.outsecs[output].size)).collect()
-    }
-
     /// Where the last input section of `output` ends (or the section, with
     /// none): a group after it goes there, ahead of what a script's trailing
     /// commands add (`. = ALIGN(8); _etext = .`), as GNU ld places its stubs.

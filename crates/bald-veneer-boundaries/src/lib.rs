@@ -1,4 +1,5 @@
 //! Repeated exact boundary queries over immutable, possibly folded placements.
+use bald_input_types::FileRef;
 use bald_layout_merge_types::OutputSectionId;
 use bald_layout_placement::Placement;
 use bald_veneer_calls::VeneerLayout;
@@ -92,6 +93,57 @@ struct Index<'a> {
     parts: Vec<Part<'a>>,
     maxima: [Option<u64>; 64],
 }
+impl<'a> Index<'a> {
+    fn of(parts: Vec<Part<'a>>) -> Self {
+        let mut maxima = [None; 64];
+        for part in &parts {
+            for (all, value) in maxima.iter_mut().zip(&part.maxima) {
+                *all = (*all).max(*value);
+            }
+        }
+        Index { parts, maxima }
+    }
+}
+/// One output's boundary index, built beside its inputs' end.
+pub struct Prebuilt<'a>(Index<'a>);
+
+/// Where the last nonempty input of each of `outputs` ends (the output's
+/// size when it has none), and each output's boundary index: one pass over
+/// the placements serves both (Chrome debug arm64: 41M placements).
+pub fn inputs_ends<'view>(
+    layout: VeneerLayout<'view, '_>,
+    files: &[FileRef<'_>],
+    outputs: &[OutputSectionId],
+) -> (Vec<u64>, Vec<Prebuilt<'view>>) {
+    let slot = |output: OutputSectionId| outputs.iter().position(|&o| o == output);
+    let fresh = || (vec![None::<u64>; outputs.len()], outputs.iter().map(|_| Part::new()).collect::<Vec<_>>());
+    let folds: Vec<(Vec<Option<u64>>, Vec<Part<'view>>)> = (layout.placements.par_iter().zip(files))
+        .fold(fresh, |(mut ends, mut parts), (placements, file)| {
+            for (part, &output) in parts.iter_mut().zip(outputs) {
+                part.add(placements, output);
+            }
+            for (index, placement) in placements.iter().enumerate() {
+                let Some(at) = placement.out_sec.output_section().and_then(slot) else { continue };
+                let size = file.section_geometry(index).0;
+                if size != 0 {
+                    let end = placement.offset + size;
+                    ends[at] = Some(ends[at].map_or(end, |e: u64| e.max(end)));
+                }
+            }
+            (ends, parts)
+        })
+        .collect();
+    let mut ends = vec![None; outputs.len()];
+    let mut parts: Vec<Vec<Part<'view>>> = outputs.iter().map(|_| Vec::with_capacity(folds.len())).collect();
+    for (fold_ends, fold_parts) in folds {
+        for ((end, fold_end), (all, part)) in ends.iter_mut().zip(fold_ends).zip(parts.iter_mut().zip(fold_parts)) {
+            *end = (*end).max(fold_end);
+            all.push(part);
+        }
+    }
+    let ends = ends.iter().zip(outputs).map(|(end, &output)| end.unwrap_or(layout.outsecs[output].size)).collect();
+    (ends, parts.into_iter().map(|parts| Prebuilt(Index::of(parts))).collect())
+}
 
 /// Cache exact chunk summaries by address bucket. Query earlier maxima and
 /// only the bucket containing the limit, with an exact out-of-domain fallback.
@@ -119,6 +171,13 @@ impl<'view, 'link> BoundarySearch<'view, 'link> {
         self.ends.dedup();
         self
     }
+    /// Use an index [`inputs_ends`] built for this output.
+    pub fn with_index(self, index: Prebuilt<'view>) -> Self {
+        if self.enabled {
+            let _ = self.chunks.set(index.0);
+        }
+        self
+    }
     fn build(&self) -> Index<'view> {
         let output = self.output;
         let parts: Vec<Part<'view>> = self
@@ -134,13 +193,7 @@ impl<'view, 'link> BoundarySearch<'view, 'link> {
             )
             .map(|part| *part)
             .collect();
-        let mut maxima = [None; 64];
-        for part in &parts {
-            for (all, value) in maxima.iter_mut().zip(&part.maxima) {
-                *all = (*all).max(*value);
-            }
-        }
-        Index { parts, maxima }
+        Index::of(parts)
     }
     pub fn below(&self, limit: u64) -> Option<u64> {
         // Empty orphan inputs can sit after a script's trailing assignments.
