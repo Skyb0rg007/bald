@@ -48,6 +48,8 @@ pub struct Old {
     /// and its accesses through the loader (`bald_elf_replace_tls::uses`), as recorded.
     pub tls_shape: Option<u64>,
     pub tls_uses: Option<u64>,
+    /// The accesses themselves, where the cache has them (`bald_elf_replace_tls::used`).
+    pub tls_read: Option<Vec<bald_elf_replace_tls::Used>>,
     /// Its loaded note sections' hash, likewise.
     pub notes: Option<u64>,
     /// For an object laid out again though nothing in it changed: where
@@ -202,7 +204,10 @@ pub struct Plan {
     /// The image's slots for exported thread-locals that the objects read.
     pub thread_slots: FxHashSet<u64>,
     /// A shared library's own slots that a template laid out afresh refills.
-    pub thread_own: Vec<bald_elf_replace_tls::Refilled>,
+    pub thread_own: Vec<bald_elf_replace_tls::Own>,
+    /// Each object's accesses to thread-locals through the loader
+    /// (`bald_elf_replace_tls::uses`, and the accesses it is of).
+    pub thread_uses: Vec<(u64, Vec<bald_elf_replace_tls::Used>)>,
     /// `Options::unfold`, for the layout.
     pub unfold: FxHashSet<Vec<u8>>,
     pub globals: FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
@@ -401,6 +406,7 @@ pub fn plan(
         thread_local: FxHashMap::default(),
         thread_slots: FxHashSet::default(),
         thread_own: Vec::new(),
+        thread_uses: Vec::new(),
         unfold: options.unfold.clone(),
         globals: FxHashMap::default(),
         preemptible: FxHashMap::default(),

@@ -44,39 +44,70 @@ pub struct Slots<'a> {
     pub own: [Vec<u64>; 2],
 }
 
-/// A slot of the library's own that is filled anew: its address, whether
-/// it is a pair, and the variable's offset in the block laid out afresh.
-pub type Refilled = (u64, bool, u64);
+/// A slot of the library's own as a block laid out afresh leaves it: its
+/// address, whether it is a pair, and the variable's offset in the block;
+/// or one the patch makes, for a variable no slot of the link's was left
+/// for; or one of the link's that nothing reads any more, which goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Own {
+    pub slot: u64,
+    pub pair: bool,
+    pub at: u64,
+    pub made: bool,
+    pub gone: bool,
+}
 
-/// What tells the loader of a refilled slot, in place of the relocation at
-/// its address, or else the word after its module's and what that holds.
-pub fn refill(machine: Machine, (slot, pair, at): Refilled) -> (Option<Rela>, Option<(u64, u64)>) {
+/// What tells the loader of such a slot: the relocations at its address,
+/// in place of any the image has there, and for a pair whose offset is a
+/// word, that word's address and what it holds.
+pub fn refill(machine: Machine, own: Own) -> (Vec<Rela>, Option<(u64, u64)>) {
     let (module, second, thread_offset, bias) = told(machine);
-    let told = |kind: u32| (Some(Rela { offset: slot, sym: 0, kind, addend: at as i64 }), None);
-    match (pair, second) {
-        (false, _) => told(thread_offset),
-        (true, None) => told(module),
-        (true, Some(_)) => (None, Some((slot + 8, at.wrapping_sub(bias)))),
+    let told = |kind: u32, addend: u64| vec![Rela { offset: own.slot, sym: 0, kind, addend: addend as i64 }];
+    match (own.pair, second) {
+        _ if own.gone => (Vec::new(), None),
+        (false, _) => (told(thread_offset, own.at), None),
+        (true, None) => (told(module, own.at), None),
+        (true, Some(_)) => {
+            (if own.made { told(module, 0) } else { Vec::new() }, Some((own.slot + 8, own.at.wrapping_sub(bias))))
+        }
     }
 }
 
-/// Tell the loader where each refilled slot's variable is now: in
-/// `records`, the table a patch writes whole, or else among the image's
-/// procedure linkage relocations, where a GNU link of AArch64 has a
-/// descriptor's, by writing the addend there.
-pub fn retell(image: &Image<'_>, own: &[Refilled], records: &mut [Rela], writes: &mut Writes) -> Result<(), String> {
+/// Tell the loader where each such slot's variable is now, in `records`,
+/// the table a patch writes whole: a slot that goes loses its record, one
+/// refilled has its addend changed, one made gets a record. A slot the
+/// image tells of elsewhere (a GNU link of AArch64 has a descriptor among
+/// its procedure linkage relocations) has its addend written there, and
+/// cannot go.
+pub fn retell(image: &Image<'_>, own: &[Own], records: &mut Vec<Rela>, writes: &mut Writes) -> Result<(), String> {
     let machine = image.machine.ok_or("the image's machine is not re-placed")?;
     let lazy =
         image.elf.find(b".rela.plt").map(|i| (image.elf.sections[i].offset, image.elf.bytes(i).unwrap_or_default()));
-    for told in own.iter().filter_map(|&own| refill(machine, own).0) {
-        let same = |record: &Rela| record.offset == told.offset && record.kind == told.kind && record.sym == 0;
-        if let Some(record) = records.iter_mut().find(|record| same(record)) {
+    let (module, _, thread_offset, _) = self::told(machine);
+    for &own in own {
+        let kind = if own.pair { module } else { thread_offset };
+        let same = |record: &Rela| record.offset == own.slot && record.kind == kind && record.sym == 0;
+        let told = refill(machine, own).0;
+        let before = records.len();
+        if own.made {
+            records.extend(told);
+            continue;
+        }
+        if own.gone {
+            records.retain(|record| !same(record));
+        } else if let (Some(told), Some(record)) = (told.first(), records.iter_mut().find(|record| same(record))) {
             record.addend = told.addend;
             continue;
         }
+        let Some(told) = told.first().filter(|_| !own.gone) else {
+            if own.gone && records.len() == before {
+                return Err("a thread-local slot that goes is told to the loader elsewhere".into());
+            }
+            continue;
+        };
         let (offset, table) = lazy.ok_or("a refilled thread-local slot has no relocation")?;
-        let records = table.as_chunks::<RELA_SIZE>().0.iter().map(|record| Rela::read(record, 0));
-        let at = records.into_iter().position(|record| record.is_some_and(|record| same(&record)));
+        let entries = table.as_chunks::<RELA_SIZE>().0.iter().map(|record| Rela::read(record, 0));
+        let at = entries.into_iter().position(|record| record.is_some_and(|record| same(&record)));
         let at = at.ok_or("a refilled thread-local slot has no relocation")?;
         writes.put(offset + (at * RELA_SIZE + 16) as u64, told.addend.to_le_bytes().to_vec());
     }
@@ -84,40 +115,58 @@ pub fn retell(image: &Image<'_>, own: &[Refilled], records: &mut [Rela], writes:
 }
 
 /// The library's own slots as a template laid out afresh has them. Every
-/// object that reads a thread-local is laid out again with it, and each
-/// of its accesses to a variable of the library's own takes the next of
-/// the link's slots of its kind, filled with where the variable is now:
-/// the objects' accesses are the ones the link had ([`uses`]), so a link
-/// in full has as many slots, of the same offsets.
+/// object that reads a variable of the library's own is laid out again
+/// with it, and each of its accesses to one takes the next of the link's
+/// slots of its kind, filled with where the variable is now; then a slot
+/// the patch makes. What is left of the link's goes. A link in full has a
+/// slot for each such variable some object reads each way: these.
 #[derive(Default)]
 pub struct Refills {
     given: [FxHashMap<Option<u64>, u64>; 2],
-    pub filled: Vec<Refilled>,
+    pub filled: Vec<Own>,
 }
 
 impl Refills {
     /// The slot for an access of `kind` to what is at offset `at` of the
-    /// block (the block itself, for a local-dynamic access).
-    pub fn take(&mut self, slots: &Slots<'_>, kind: ThreadUse, at: Option<u64>) -> Option<u64> {
-        let (which, key) = match kind {
-            ThreadUse::GeneralDynamic => (0, Some(at?)),
-            ThreadUse::InitialExec => (1, Some(at?)),
-            ThreadUse::LocalDynamic => (0, None),
-            ThreadUse::LocalExec => return None,
+    /// block (the block itself, for a local-dynamic access); `more` takes
+    /// room for a slot of so many bytes.
+    pub fn take(
+        &mut self,
+        slots: &Slots<'_>,
+        kind: ThreadUse,
+        at: Option<u64>,
+        more: &mut dyn FnMut(u64) -> Result<u64, String>,
+    ) -> Result<Option<u64>, String> {
+        let (which, key) = match (kind, at) {
+            (ThreadUse::GeneralDynamic, Some(at)) => (0, Some(at)),
+            (ThreadUse::InitialExec, Some(at)) => (1, Some(at)),
+            (ThreadUse::LocalDynamic, _) => (0, None),
+            _ => return Ok(None),
         };
         if let Some(&slot) = self.given[which].get(&key) {
-            return Some(slot);
+            return Ok(Some(slot));
         }
-        let slot = *slots.own[which].get(self.given[which].len())?;
+        // A GNU link reads by its offset what any object reads so: one
+        // variable read both ways is a full link's to settle.
+        if key.is_some() && self.given[1 - which].contains_key(&key) {
+            return Err("a thread-local of the library's own is read two ways".into());
+        }
+        let (slot, made) = match slots.own[which].get(self.given[which].len()) {
+            Some(&slot) => (slot, false),
+            None => (more(if which == 0 { 16 } else { 8 })?, true),
+        };
         self.given[which].insert(key, slot);
-        self.filled.push((slot, which == 0, key.unwrap_or(0)));
-        Some(slot)
+        self.filled.push(Own { slot, pair: which == 0, at: key.unwrap_or(0), made, gone: false });
+        Ok(Some(slot))
     }
 
-    /// Whether every slot of the library's own was taken: one left is one
-    /// a link in full does not have.
-    pub fn all(&self, slots: &Slots<'_>) -> bool {
-        (0..2).all(|which| self.given[which].len() == slots.own[which].len())
+    /// Every such slot, with those of the link's that nothing took.
+    pub fn done(mut self, slots: &Slots<'_>) -> Vec<Own> {
+        for which in 0..2 {
+            let left = slots.own[which].iter().skip(self.given[which].len());
+            self.filled.extend(left.map(|&slot| Own { slot, pair: which == 0, at: 0, made: false, gone: true }));
+        }
+        self.filled
     }
 }
 
@@ -141,7 +190,7 @@ impl Slots<'_> {
 /// Whether the image exports the thread-local called `name` for any
 /// module to define: at default visibility, by the table the loader finds
 /// a name in. Every access to such a variable is by its name.
-pub fn by_name(image: &Image<'_>, name: &[u8]) -> bool {
+pub fn interposable(image: &Image<'_>, name: &[u8]) -> bool {
     let symbols = image.dynsym.and_then(|table| image.elf.symbols(table)).unwrap_or_default();
     let found = image.exported(name).flatten().and_then(|index| symbols.get(index));
     found.is_some_and(|symbol| symbol.kind() == STT_TLS && symbol.visibility() == 0 && symbol.in_section())
@@ -174,8 +223,11 @@ pub fn slots<'a>(image: &Image<'a>, linked: &dyn Fn(u64) -> bool) -> Slots<'a> {
     slots.named =
         symbols.iter().filter(thread_local).filter_map(|symbol| image.elf.symbol_name(table, *symbol)).collect();
     let kinds = [module, second.unwrap_or(module), thread_offset];
-    let told: Vec<&Rela> =
-        image.dynamic_relocations().iter().filter(|rela| kinds.contains(&rela.kind) && linked(rela.offset)).collect();
+    // (One a patch made for a variable of the library's own is the image's
+    // too, as no other slot of a patch is: see [`Refills`].)
+    let told: Vec<&Rela> = (image.dynamic_relocations().iter())
+        .filter(|rela| kinds.contains(&rela.kind) && (linked(rela.offset) || rela.sym == 0))
+        .collect();
     let at: FxHashMap<u64, &Rela> = told.iter().map(|rela| (rela.offset, *rela)).collect();
     let word = |at: u64| image.elf.offset_of(at).and_then(|offset| u64_at(image.elf.data, offset as usize));
     for rela in told {
@@ -215,19 +267,36 @@ pub fn slots<'a>(image: &Image<'a>, linked: &dyn Fn(u64) -> bool) -> Slots<'a> {
             _ => {}
         }
     }
+    // The link's first, to be taken first: one of them may be told to the
+    // loader where a patch can change what it tells, but not take it away.
+    slots.own.iter_mut().for_each(|own| own.sort_by_key(|&slot| !linked(slot)));
     slots
 }
+
+/// One access, as [`used`] makes it: its kind, and the variable's name as
+/// the cache has names, or a local symbol's index.
+pub type Used = (u8, (u32, u64, u64));
 
 /// One access for [`uses`]: its kind and the name it reads, as the cache
 /// has the name (`named`, if the object's symbol for it is not a local
 /// one), or else the local symbol's index in the object. The library's own
 /// module is every local-dynamic access's.
-pub fn used(kind: ThreadUse, named: Option<(u32, u64, u64)>, symbol: u32) -> (u8, (u32, u64, u64)) {
+pub fn used(kind: ThreadUse, named: Option<(u32, u64, u64)>, symbol: u32) -> Used {
     match named {
         _ if kind == ThreadUse::LocalDynamic => (kind as u8, Default::default()),
         Some(named) => (kind as u8, named),
         None => (kind as u8 | LOCAL, (0, u64::from(symbol), 0)),
     }
+}
+
+/// The accesses among `uses` to the variables `named`, in order and once
+/// each: those the loader binds by name, through slots of their names.
+pub fn by_name(uses: &[Used], named: &FxHashSet<(u32, u64, u64)>) -> Vec<Used> {
+    let mut bound: Vec<_> =
+        uses.iter().copied().filter(|(kind, name)| kind & LOCAL == 0 && named.contains(name)).collect();
+    bound.sort_unstable();
+    bound.dedup();
+    bound
 }
 
 /// Marks an access to a variable only its object names: a link makes a
@@ -240,7 +309,7 @@ const LOCAL: u8 = 0x40;
 /// two hashes of it, as the cache has a name), in no order and once each.
 /// A link makes a slot for each access some object has, so an edit that
 /// leaves an object's the same leaves the link's slots the same.
-pub fn uses(mut all: Vec<(u8, (u32, u64, u64))>) -> u64 {
+pub fn uses(mut all: Vec<Used>) -> u64 {
     all.sort_unstable();
     all.dedup();
     // Each kind's local variables, counted: a symbol's index is the edit's to change.

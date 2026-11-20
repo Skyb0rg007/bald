@@ -100,6 +100,7 @@ pub fn from_state(state: &State, key: &str) -> Option<Old> {
         present: (record.present.as_ref()).map(|present| present.iter().map(|&(i, a)| (i as usize, a)).collect()),
         tls_shape: Some(record.tls_shape),
         tls_uses: Some(record.tls_uses),
+        tls_read: Some(record.tls_read.clone()),
         notes: Some(record.notes),
         ..Old::default()
     };
@@ -170,7 +171,8 @@ pub fn from_cache(
                 uses.push(bald_elf_replace_tls::used(kind, global.map(|meta| (meta.len, meta.h, meta.c)), symbol));
             }
         }
-        old.tls_uses = Some(bald_elf_replace_tls::uses(uses));
+        old.tls_uses = Some(bald_elf_replace_tls::uses(uses.clone()));
+        old.tls_read = Some(uses);
         old.addressed.sort_unstable();
         old.addressed.dedup();
     }

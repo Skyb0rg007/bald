@@ -523,6 +523,9 @@ fn a_riscv_shared_library_code_reads_thread_locals_through_the_slots_its_link_ma
         let _ = std::fs::remove_file(t.path("cache"));
         assert!(!replaced(&link(&t, lld, "libuse.so", &["-shared"], &inputs)));
         assert_eq!(run(&t, "program").1, "581 3022 584 79\n");
+        let extra = "static __thread int extra = 4;\nint reads_extra(void) { return extra++; }\n\
+                     static __thread int direct __attribute__((tls_model(\"initial-exec\"))) = 1;\n\
+                     int reads_direct(void) { return direct; }\n";
         let edits = [
             // The same accesses, twice over, and the other objects'.
             ("first.c", first(100, "counter++ + quiet"), true, "671 3022 674 79\n"),
@@ -543,6 +546,11 @@ fn a_riscv_shared_library_code_reads_thread_locals_through_the_slots_its_link_ma
             ("value.c", value(600, 8, "__thread long more[3] = {4};\n"), true, "9631 3202 9634 124\n"),
             ("value.c", value(700, 8, "__thread long more[3] = {4};\n"), true, "9731 3202 9734 124\n"),
             ("value.c", value(700, 9, ""), true, "9731 3202 9734 124\n"),
+            // Thread-locals only the object names, read through slots the link
+            // made none for: the patch makes them, and drops them with their readers.
+            ("value.c", value(700, 9, extra), true, "9731 3202 9734 124\n"),
+            ("value.c", value(700, 10, extra), true, "9731 3202 9734 124\n"),
+            ("value.c", value(700, 11, ""), true, "9731 3202 9734 124\n"),
         ];
         for (file, source, patched, says) in edits {
             compile(&t, file, &source, if file == "third.c" { &optimized } else { &pic });

@@ -203,7 +203,11 @@ pub fn apply(
         }
     }
     for &own in &plan.thread_own {
-        if let (_, Some((at, word))) = bald_elf_replace_tls::refill(machine, own) {
+        let word = bald_elf_replace_tls::refill(machine, own).1;
+        if own.made {
+            put(writes, own.slot, &[0; 16][..if word.is_some() || !own.pair { 8 } else { 16 }])?;
+        }
+        if let Some((at, word)) = word {
             put(writes, at, &word.to_le_bytes())?;
         }
     }
@@ -307,8 +311,8 @@ pub fn record(
     );
     bald_elf_replace_state::Object {
         tls_shape: bald_elf_replace_tls::shape(object),
-        // (A patch is made only where they are what they were.)
-        tls_uses: changed.old.tls_uses.unwrap_or_else(|| bald_elf_replace_tls::uses(Vec::new())),
+        tls_uses: plan.thread_uses.get(k).map_or_else(|| bald_elf_replace_tls::uses(Vec::new()), |uses| uses.0),
+        tls_read: plan.thread_uses.get(k).map(|uses| uses.1.clone()).unwrap_or_default(),
         quiet: bald_elf_replace_quiet::signature(object.elf.data).map_or(0, |signature| signature.hash),
         placed: (laid.address.iter().enumerate())
             .filter_map(|(index, address)| Some((u32::try_from(index).ok()?, (*address)?)))

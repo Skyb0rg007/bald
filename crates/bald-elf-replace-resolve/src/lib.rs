@@ -135,6 +135,8 @@ pub fn resolve(
     // The slots a shared library's link made for its thread-local accesses.
     let thread_slots = std::cell::OnceCell::new();
     let mut refills = bald_elf_replace_tls::Refills::default();
+    let named = std::cell::OnceCell::new();
+    plan.thread_uses.clear();
     for (k, (object, old)) in objects.iter().enumerate() {
         let mut thread_uses = Vec::new();
         let mut calls = if old.present.is_some() { old.gnu_calls.clone() } else { Vec::new() };
@@ -203,7 +205,9 @@ pub fn resolve(
                     let slot = if plan.template.is_none() || bound || kind == ThreadUse::LocalExec {
                         made.of(kind, global.then_some(name.as_slice()), at)
                     } else {
-                        refills.take(made, kind, at)
+                        // (Room for one the link made none for is the patch's.)
+                        let area = if areas.relro.end != 0 { &mut areas.relro } else { &mut areas.data };
+                        refills.take(made, kind, at, &mut |bytes| area.take(bytes, 8))?
                     };
                     // (One name read two ways has a slot of each kind.)
                     let Some(slot) = slot.filter(|&slot| target.got.is_none_or(|got| got == slot)) else {
@@ -349,9 +353,21 @@ pub fn resolve(
         // object whose accesses are other ones has a link in full make
         // other slots, or fewer.
         let none = || bald_elf_replace_tls::uses(Vec::new());
-        if options.shared.is_some() && old.tls_uses.unwrap_or_else(none) != bald_elf_replace_tls::uses(thread_uses) {
+        let now = bald_elf_replace_tls::uses(thread_uses.clone());
+        let was = old.tls_uses.unwrap_or_else(none);
+        // Where the block is laid out afresh, the slots of the library's
+        // own follow what reads them now (`Refills`); those the loader
+        // binds by name are the link's, read as the object read them.
+        let bound = || {
+            let made = thread_slots.get_or_init(|| bald_elf_replace_tls::slots(image, &linked));
+            let named = named.get_or_init(|| made.named.iter().map(|name| identity(name)).collect());
+            let read = old.tls_read.as_ref().filter(|_| plan.template.is_some())?;
+            Some(bald_elf_replace_tls::by_name(read, named) == bald_elf_replace_tls::by_name(&thread_uses, named))
+        };
+        if options.shared.is_some() && was != now && bound() != Some(true) {
             return Err("an edit changes which thread-locals a shared library's code reads through the loader".into());
         }
+        plan.thread_uses.push((if options.shared.is_some() { now } else { was }, thread_uses));
         calls.sort_unstable();
         calls.dedup();
         if call_metadata && old.gnu_calls != calls {
@@ -367,10 +383,7 @@ pub fn resolve(
     }
     plan.gnu_call_deltas = options.hidden_call_targets.changes(&call_deltas)?;
     if options.shared.is_some() && plan.template.is_some() {
-        if !refills.all(thread_slots.get_or_init(|| bald_elf_replace_tls::slots(image, &linked))) {
-            return Err("a thread-local block laid out afresh leaves a slot of the library's unread".into());
-        }
-        plan.thread_own = refills.filled;
+        plan.thread_own = refills.done(thread_slots.get_or_init(|| bald_elf_replace_tls::slots(image, &linked)));
     }
     Ok(())
 }

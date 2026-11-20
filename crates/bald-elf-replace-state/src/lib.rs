@@ -101,6 +101,9 @@ pub struct Object {
     /// (`bald_elf_replace_tls::uses`): the slots a shared library's link
     /// made for it. 0 where nothing told them.
     pub tls_uses: u64,
+    /// The accesses themselves (`bald_elf_replace_tls::used`): which of
+    /// them are by a name the loader binds is the image's to say.
+    pub tls_read: Vec<(u8, (u32, u64, u64))>,
     /// A hash of its loaded note sections (`bald_input_fingerprint::notes`).
     pub notes: u64,
     /// For an object a patch laid out again: what an edit that only
@@ -218,7 +221,7 @@ impl State {
     }
 }
 
-const MAGIC: &[u8; 8] = b"BALDERP\x1c";
+const MAGIC: &[u8; 8] = b"BALDERP\x1d";
 /// The encoding ends with a checksum of all that precedes it: a patch
 /// calls and loads through the addresses the state names, so one damaged
 /// on disk (a zeroed byte moved a function 256 KiB) takes a full link.
@@ -452,6 +455,10 @@ impl State {
             }
             w.u64(object.tls_shape);
             w.u64(object.tls_uses);
+            w.u64(object.tls_read.len() as u64);
+            for &(kind, (len, hash, check)) in &object.tls_read {
+                [u64::from(kind), u64::from(len), hash, check].into_iter().for_each(|word| w.u64(word));
+            }
             w.u64(object.quiet);
             w.u64(object.placed.len() as u64);
             for &(index, address) in &object.placed {
@@ -562,6 +569,10 @@ impl State {
             }
             object.tls_shape = r.u64()?;
             object.tls_uses = r.u64()?;
+            for _ in 0..r.count()? {
+                let (kind, len) = (u8::try_from(r.u64()?).ok()?, u32::try_from(r.u64()?).ok()?);
+                object.tls_read.push((kind, (len, r.u64()?, r.u64()?)));
+            }
             object.quiet = r.u64()?;
             for _ in 0..r.count()? {
                 object.placed.push((u32::try_from(r.u64()?).ok()?, r.u64()?));
@@ -672,6 +683,7 @@ mod tests {
                 present: Some(vec![(3, 0x9000)]),
                 tls_shape: 7,
                 tls_uses: 8,
+                tls_read: vec![(1, (5, 6, 7)), (0x42, (0, 3, 0))],
                 quiet: 11,
                 placed: vec![(4, 0x9100)],
                 notes: 9,
