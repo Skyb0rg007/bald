@@ -250,12 +250,12 @@ fn diagnose_undefined<'link>(
             // lld: "undefined hidden symbol: p" and who refers to it; GNU ld:
             // "hidden symbol `p' isn't defined".
             let (kind, name) = (visibility_name(visibility), diagnostics.symbol(global.name()));
-            let text = match reference {
-                StrongReference::File(file) if inputs.ld_lld => {
-                    format!("undefined {kind} symbol: {name}\n>>> referenced by {}", inputs.files[file.index()].name)
-                }
-                _ if inputs.ld_lld => format!("undefined {kind} symbol: {name}"),
-                _ => format!("{kind} symbol `{name}' isn't defined"),
+            let text = if !inputs.ld_lld {
+                format!("{kind} symbol `{name}' isn't defined")
+            } else if let StrongReference::File(file) = reference {
+                format!("undefined {kind} symbol: {name}\n>>> referenced by {}", inputs.files[file.index()].name)
+            } else {
+                format!("undefined {kind} symbol: {name}")
             };
             if inputs.ld_lld && inputs.undef_action == UndefAction::ReportOnly {
                 warnings.push(text);

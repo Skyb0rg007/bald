@@ -121,6 +121,20 @@ impl Definition {
             | Self::DiscardedCommon { .. } => None,
         }
     }
+    /// The ELF type a shared-library definition was imported with.
+    #[inline]
+    pub const fn dynamic_type(&self) -> Option<u8> {
+        match *self {
+            Self::Dynamic { sym_type, .. } => Some(sym_type),
+            Self::Section(_)
+            | Self::Common { .. }
+            | Self::LinkerDefined
+            | Self::Absolute { .. }
+            | Self::WeakUndef
+            | Self::DeferredUndef
+            | Self::DiscardedCommon { .. } => None,
+        }
+    }
 }
 
 // Resolution stores one definition per global symbol, so keep the typed

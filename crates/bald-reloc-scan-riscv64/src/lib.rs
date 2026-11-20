@@ -468,7 +468,12 @@ impl<const RV32: bool, const PIC: bool, const IMPORTS: bool> Riscv<'_, RV32, PIC
                     .filter(|dso| dso.has_ifunc_definitions)
                     .and_then(|dso| dso.definition(global.name()))
                     .is_some_and(|symbol| symbol.sym_type == STT_GNU_IFUNC),
-                _ => false,
+                Definition::Common { .. }
+                | Definition::LinkerDefined
+                | Definition::Absolute { .. }
+                | Definition::WeakUndef
+                | Definition::DeferredUndef
+                | Definition::DiscardedCommon { .. } => false,
             }
         })
     }
