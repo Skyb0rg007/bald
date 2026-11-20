@@ -273,10 +273,8 @@ where
     (syms, origins, n_locals)
 }
 
-// Callers already need the effective section and its placement for dropped,
-// merge, or symtab handling. Passing that matched pair through keeps this hot
-// helper from decoding the section index and indexing the placement table a
-// second time for every defined symbol.
+// Callers pass the matched section and placement already needed for dropped, merge, or symtab handling.
+// This avoids decoding the section index and indexing the placement table twice for every defined symbol.
 pub fn section_sym_value(
     obj: &ObjectFile,
     origin: InputSymbolId,
