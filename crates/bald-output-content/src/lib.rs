@@ -189,7 +189,8 @@ fn early_chunks(copy: &CopyRequest<'_, '_>) -> Option<digest::EarlyChunks> {
                         .flatten()
                         .map(|fragments| range(fragments.outsec, 0, outsecs[fragments.outsec].size)),
                 )
-                .chain(layout.linker_contents.iter().map(|&(id, from, to)| range(id, from, to))),
+                .chain(layout.linker_contents.iter().map(|&(id, from, to)| range(id, from, to)))
+                .chain(bald_output_code_fill::stub_spans(layout.stubs).map(|(at, end)| (at as u64, end as u64))),
         },
     ))
 }

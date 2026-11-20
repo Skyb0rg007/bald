@@ -137,15 +137,7 @@ pub fn write_code_fill(out: &mut [u8], files: &[FileRef], layout: CodeFillLayout
         bald_bucket_sort::sort_by_position(&mut pieces, |&(at, _, _)| at.get());
         jumbled_fills = jumbled_gaps(&pieces, layout.outsecs);
     }
-    let stubs = layout.stubs.veneers.iter().filter_map(|veneer| {
-        let at = bald_output_synthetic::veneer_offset(layout.outsecs, veneer)?;
-        Some((at, at + layout.stubs.veneer_len(veneer) as usize))
-    });
-    let patches = layout.stubs.patches.iter().filter_map(|patch| {
-        let at = bald_output_synthetic::offset_in(layout.outsecs, patch.section, patch.stub)?;
-        Some((at, at + layout.stubs.patch_len(patch) as usize))
-    });
-    let mut veneer_spans: Vec<(usize, usize)> = stubs.chain(patches).collect();
+    let mut veneer_spans: Vec<(usize, usize)> = stub_spans(layout.stubs).collect();
     // A linker-made section a script pattern put inside an executable one
     // (`.plt` in `.text`) is no gap either: its own writer fills it.
     let mut by_offset: Vec<&OutputSection> =
@@ -450,6 +442,20 @@ impl FileFill {
             }
         }
     }
+}
+
+/// The file ranges of range-extension veneers and erratum patch stubs:
+/// their writer's bytes inside executable sections, not padding.
+pub fn stub_spans(stubs: bald_output_synthetic::VeneerLayout<'_>) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let veneers = stubs.veneers.iter().filter_map(move |veneer| {
+        let at = bald_output_synthetic::veneer_offset(stubs.outsecs, veneer)?;
+        Some((at, at + stubs.veneer_len(veneer) as usize))
+    });
+    let patches = stubs.patches.iter().filter_map(move |patch| {
+        let at = bald_output_synthetic::offset_in(stubs.outsecs, patch.section, patch.stub)?;
+        Some((at, at + stubs.patch_len(patch) as usize))
+    });
+    veneers.chain(patches)
 }
 
 #[cfg(test)]

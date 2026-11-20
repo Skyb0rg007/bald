@@ -7,12 +7,11 @@
 //! executable, one for code fill. Whichever writer brings the count to zero
 //! hashes the chunk and drops its pages while other pieces still run, rather
 //! than leaving the whole content to a digest pass after the copy.
-use std::sync::atomic::{AtomicI32, Ordering};
-
 use bald_elf_types::SHF_EXECINSTR;
 use bald_layout_merge_types::OutputSection;
 use bald_output_digest::DIGEST_CHUNK;
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::EarlyDigest;
 use crate::digest::{EarlyChunks, hash_and_discard_chunks};
