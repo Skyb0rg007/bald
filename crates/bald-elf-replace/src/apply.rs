@@ -58,6 +58,7 @@ pub fn apply(
     let machine = image.machine.ok_or("the image's machine is not re-placed")?;
     let context = Context {
         pie: options.pie,
+        shared: options.shared.is_some(),
         relax: options.relax,
         lld: options.lld,
         thread_pointer: bald_elf_replace_tls::thread_pointer(

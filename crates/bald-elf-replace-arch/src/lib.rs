@@ -2,7 +2,7 @@
 //! the relocation types it reads and writes, the stubs and branches it
 //! adds, and where the thread pointer is.
 
-use bald_elf_replace_reloc::{Context, Dynamic, Paired, Resolved, Target};
+use bald_elf_replace_reloc::{Context, Dynamic, Paired, Resolved, Target, ThreadUse};
 use bald_elf_replace_reloc_aarch64::code;
 use bald_elf_replace_reloc_riscv64::code as riscv;
 use bald_elf_types::{
@@ -14,22 +14,6 @@ use bald_elf_types::{
     R_X86_64_PC64, R_X86_64_PLT32, R_X86_64_RELATIVE, R_X86_64_REX_GOTPCRELX, R_X86_64_TLSGD, R_X86_64_TLSLD,
     R_X86_64_TPOFF32, R_X86_64_TPOFF64,
 };
-
-/// How a shared library's code reaches a thread-local (`Machine::thread_use`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ThreadUse {
-    /// By an offset from the thread pointer the code holds: no library's.
-    LocalExec,
-    /// Through a pair of slots the loader fills with the variable's module
-    /// and its offset there.
-    GeneralDynamic,
-    /// Through a slot the loader fills with its offset from the thread
-    /// pointer.
-    InitialExec,
-    /// Through the pair that holds the library's own module, for the
-    /// variables the library alone names.
-    LocalDynamic,
-}
 
 /// AArch64's thread control block, which the thread pointer names: the
 /// executable's thread-local block follows it.
@@ -361,15 +345,18 @@ impl Machine {
     }
 
     /// How a relocation of type `kind` in a shared library reaches a
-    /// thread-local, where a patch of one follows it: on x86-64. Its
-    /// `DTPOFF` types, a variable's offset in the library's own block, take
-    /// no slot.
+    /// thread-local, where a patch of one follows it. x86-64's `DTPOFF`
+    /// types, a variable's offset in the library's own block, take no
+    /// slot. An AArch64 access by `__tls_get_addr` and a RISC-V one by a
+    /// descriptor are not followed: the patch that meets one is refused.
     pub fn thread_use(self, kind: u32) -> Option<ThreadUse> {
         match (self, kind) {
             (Machine::X86_64, R_X86_64_TLSGD) => Some(ThreadUse::GeneralDynamic),
             (Machine::X86_64, R_X86_64_GOTTPOFF) => Some(ThreadUse::InitialExec),
             (Machine::X86_64, R_X86_64_TLSLD) => Some(ThreadUse::LocalDynamic),
             (Machine::X86_64, R_X86_64_TPOFF32 | R_X86_64_TPOFF64) => Some(ThreadUse::LocalExec),
+            (Machine::Aarch64, kind) => bald_elf_replace_reloc_aarch64::thread_use(kind),
+            (Machine::Riscv64, kind) => bald_elf_replace_reloc_riscv64::thread_use(kind),
             _ => None,
         }
     }

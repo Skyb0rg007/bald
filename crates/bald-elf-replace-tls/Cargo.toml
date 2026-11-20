@@ -12,6 +12,7 @@ bald-elf-replace-image = { path = "../bald-elf-replace-image" }
 bald-elf-replace-object = { path = "../bald-elf-replace-object" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-replace-arch = { path = "../bald-elf-replace-arch" }
+bald-elf-replace-reloc = { path = "../bald-elf-replace-reloc" }
 bald-elf-replace-elf = { path = "../bald-elf-replace-elf" }
 rustc-hash.workspace = true
 

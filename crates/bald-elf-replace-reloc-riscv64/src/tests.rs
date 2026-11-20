@@ -17,7 +17,7 @@ fn read(code: &[u8]) -> Vec<u32> {
 }
 
 fn context(pie: bool, thread_pointer: Option<u64>) -> Context {
-    Context { pie, relax: true, lld: false, thread_pointer }
+    Context { pie, shared: false, relax: true, lld: false, thread_pointer }
 }
 
 fn at(address: u64) -> Target {

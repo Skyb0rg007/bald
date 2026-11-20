@@ -5,7 +5,7 @@
 pub mod code;
 
 use bald_aarch64_encoding::NOP;
-use bald_elf_replace_reloc::{Context, Dynamic, Target};
+use bald_elf_replace_reloc::{Context, Dynamic, Target, ThreadUse};
 use bald_elf_types::{
     R_AARCH64_ABS16, R_AARCH64_ABS32, R_AARCH64_ABS64, R_AARCH64_ADD_ABS_LO12_NC, R_AARCH64_ADR_GOT_PAGE,
     R_AARCH64_ADR_PREL_LO21, R_AARCH64_ADR_PREL_PG_HI21, R_AARCH64_ADR_PREL_PG_HI21_NC, R_AARCH64_CALL26,
@@ -44,6 +44,19 @@ pub fn is_initial_exec(kind: u32) -> bool {
 /// A general-dynamic access, by a descriptor or by `__tls_get_addr`.
 pub fn is_general_dynamic(kind: u32) -> bool {
     matches!(kind, R_AARCH64_TLSGD_ADR_PREL21..=R_AARCH64_TLSGD_MOVW_G0_NC | TLSDESC_FIRST..=R_AARCH64_TLSDESC_CALL)
+}
+
+/// How a relocation of type `kind` in a shared library reaches a
+/// thread-local: by a descriptor, whose two words are the pair a patch
+/// reads, or by an offset the loader puts in a slot. An access by
+/// `__tls_get_addr` is not followed.
+pub fn thread_use(kind: u32) -> Option<ThreadUse> {
+    match kind {
+        TLSDESC_FIRST..=R_AARCH64_TLSDESC_CALL => Some(ThreadUse::GeneralDynamic),
+        kind if is_initial_exec(kind) => Some(ThreadUse::InitialExec),
+        kind if is_local_exec(kind) => Some(ThreadUse::LocalExec),
+        _ => None,
+    }
 }
 
 fn is_local_exec(kind: u32) -> bool {
@@ -89,6 +102,15 @@ pub fn apply(
     let place = base.wrapping_add(offset) as i64;
     let s = target.address as i64;
     let thread_pointer = || context.thread_pointer.ok_or("a thread-local access in an image without TLS");
+    // A shared library's descriptor sequence is kept, pointed at its pair.
+    let kept = context.shared
+        && matches!(
+            kind,
+            R_AARCH64_TLSDESC_ADR_PAGE21
+                | R_AARCH64_TLSDESC_LD64_LO12
+                | R_AARCH64_TLSDESC_ADD_LO12
+                | R_AARCH64_TLSDESC_CALL
+        );
     let run = |section: &mut [u8], addend: i64, thread_pointer: u64, got_slot: Option<u64>| {
         let input = ApplyInput {
             offset: at,
@@ -97,7 +119,7 @@ pub fn apply(
             addend,
             place,
             thread_pointer: thread_pointer as i64,
-            shared: false,
+            shared: kept,
             got_slot,
             got_addr: 0,
         };
@@ -176,6 +198,17 @@ pub fn apply(
                 return Err("a thread-local GOT load with an addend needs a full link".into());
             }
             run(section, 0, 0, target.got).map(|()| None)
+        }
+        // And a descriptor names the pair the loader fills for the variable.
+        _ if kept => {
+            if addend != 0 {
+                return Err("a thread-local descriptor with an addend needs a full link".into());
+            }
+            let pair = target.got.ok_or("a thread-local descriptor has no pair")?;
+            run(section, 0, 0, Some(pair)).map(|()| None)
+        }
+        kind if context.shared && thread_use(kind).is_some() && target.got.is_none() => {
+            Err("a shared library's thread-local access has no slot".into())
         }
         kind if (is_initial_exec(kind) || is_local_exec(kind) || is_general_dynamic(kind))
             && (target.import.is_some() || target.weak_undefined || target.got.is_some()) =>

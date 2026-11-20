@@ -70,6 +70,7 @@ pub fn resolve(
     let (image_globals, imports) = (&image_globals, &imports);
     let context = Context {
         pie: options.pie,
+        shared: options.shared.is_some(),
         relax: options.relax,
         lld: options.lld,
         thread_pointer: bald_elf_replace_tls::thread_pointer(

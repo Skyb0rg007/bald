@@ -7,7 +7,7 @@ pub mod code;
 
 use bald_binary_read::leb128::read_uleb128;
 use bald_binary_write::write_uleb128_fixed;
-use bald_elf_replace_reloc::{Context, Dynamic, Paired, Resolved, Target};
+use bald_elf_replace_reloc::{Context, Dynamic, Paired, Resolved, Target, ThreadUse};
 use bald_elf_types::{
     R_RISCV_32, R_RISCV_32_PCREL, R_RISCV_64, R_RISCV_ADD8, R_RISCV_ADD16, R_RISCV_ADD32, R_RISCV_ADD64, R_RISCV_ALIGN,
     R_RISCV_BRANCH, R_RISCV_CALL, R_RISCV_CALL_PLT, R_RISCV_GOT_HI20, R_RISCV_GOT32_PCREL, R_RISCV_HI20, R_RISCV_JAL,
@@ -52,6 +52,21 @@ pub fn takes_slot(kind: u32) -> bool {
 /// A general-dynamic access, by `__tls_get_addr` or by a descriptor.
 pub fn is_general_dynamic(kind: u32) -> bool {
     matches!(kind, R_RISCV_TLS_GD_HI20 | R_RISCV_TLSDESC_HI20..=R_RISCV_TLSDESC_CALL)
+}
+
+/// How a relocation of type `kind` in a shared library reaches a
+/// thread-local: through the pair `__tls_get_addr` is given, or by an
+/// offset the loader puts in a slot. An access by a descriptor is not
+/// followed.
+pub fn thread_use(kind: u32) -> Option<ThreadUse> {
+    match kind {
+        R_RISCV_TLS_GD_HI20 => Some(ThreadUse::GeneralDynamic),
+        R_RISCV_TLS_GOT_HI20 => Some(ThreadUse::InitialExec),
+        R_RISCV_TPREL_HI20 | R_RISCV_TPREL_LO12_I | R_RISCV_TPREL_LO12_S | R_RISCV_TPREL_ADD => {
+            Some(ThreadUse::LocalExec)
+        }
+        _ => None,
+    }
 }
 
 /// A label set, added or subtracted in a field: with another relocation
@@ -134,6 +149,13 @@ fn high(kind: u32, place: u64, addend: i64, target: &Target, context: &Context) 
                 return Err("a GOT load with an addend needs a full link".into());
             }
             target.got.ok_or("a GOT load has no slot")? as i64
+        }
+        // A shared library hands `__tls_get_addr` the pair the loader fills.
+        R_RISCV_TLS_GD_HI20 if context.shared => {
+            if addend != 0 {
+                return Err("a thread-local pair with an addend needs a full link".into());
+            }
+            target.got.ok_or("a thread-local access has no pair")? as i64
         }
         _ => return Ok(None),
     };
@@ -258,8 +280,9 @@ pub fn apply(
                 write32(section, at + 4, patch_lo12_i(second, distance))?;
             }
         }
-        R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 => {
-            let value = high(kind, place, addend, target, context)?.ok_or("not a high part")?;
+        R_RISCV_PCREL_HI20 | R_RISCV_GOT_HI20 | R_RISCV_TLS_GOT_HI20 | R_RISCV_TLS_GD_HI20 => {
+            let value =
+                high(kind, place, addend, target, context)?.ok_or("a general-dynamic access needs a full link")?;
             let instruction = read32(section, at)?;
             write32(section, at, patch_hi20(instruction, value))?;
         }

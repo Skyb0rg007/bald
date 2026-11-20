@@ -62,8 +62,27 @@ pub enum Dynamic {
     Symbolic(u32, i64),
 }
 
+/// How a shared library's code reaches a thread-local (`bald_elf_replace_arch::Machine::thread_use`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ThreadUse {
+    /// By an offset from the thread pointer the code holds: no library's.
+    LocalExec,
+    /// Through a pair of slots the loader fills with the variable's module
+    /// and its offset there.
+    GeneralDynamic,
+    /// Through a slot the loader fills with its offset from the thread
+    /// pointer.
+    InitialExec,
+    /// Through the pair that holds the library's own module, for the
+    /// variables the library alone names.
+    LocalDynamic,
+}
+
 pub struct Context {
     pub pie: bool,
+    /// The image is a shared library: its code reaches thread-locals
+    /// through the slots its link made, which a patch keeps it reading.
+    pub shared: bool,
     /// The link relaxes GOT loads of names it defines (`--relax`).
     pub relax: bool,
     pub lld: bool,
@@ -355,7 +374,7 @@ mod tests {
         // call *f@GOTPCREL(%rip)
         let mut code = vec![0xff, 0x15, 0, 0, 0, 0];
         let target = Target { address: 0x2000, relaxable: true, ..Target::default() };
-        let context = Context { thread_pointer: None, pie: true, relax: true, lld: false };
+        let context = Context { thread_pointer: None, pie: true, shared: false, relax: true, lld: false };
         let applied = apply(&mut code, 0x1000, true, (R_X86_64_GOTPCREL, 2, -4), &target, &context);
         assert_eq!(applied, Ok(None));
         let rel = 0x2000i64 - 4 - 0x1002;
@@ -367,7 +386,7 @@ mod tests {
     fn absolute_pointers_in_a_pie_need_relative_relocations() {
         let mut data = vec![0; 8];
         let target = Target { address: 0x3000, ..Target::default() };
-        let context = Context { thread_pointer: None, pie: true, relax: true, lld: false };
+        let context = Context { thread_pointer: None, pie: true, shared: false, relax: true, lld: false };
         let applied = apply(&mut data, 0x5000, false, (R_X86_64_64, 0, 8), &target, &context);
         assert_eq!(applied, Ok(Some(Dynamic::Relative(0x3008))));
     }

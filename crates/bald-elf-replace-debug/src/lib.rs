@@ -104,7 +104,7 @@ pub fn relocate(
     let riscv = object.elf.header.machine == EM_RISCV;
     // RISC-V leaves the distance between two labels to the link, as one
     // label set or added and the other subtracted in the same field.
-    let context = Context { pie: false, relax: false, lld, thread_pointer: None };
+    let context = Context { pie: false, shared: false, relax: false, lld, thread_pointer: None };
     let (mut paired, mut dead_set) = (Paired::default(), None);
     for rela in &relocations {
         let at = usize::try_from(rela.offset).map_err(|_| "bad debug relocation")?;

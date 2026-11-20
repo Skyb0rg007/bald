@@ -406,16 +406,6 @@ fn place(
         }
         bald_elf_replace_imports::defined(&hidden, &changed)?;
         visibility.kept(&parsed, keys, &changed, &shelf, &tables, attempt.exports.is_some() || !attempt.gc)?;
-        // A shared library's thread-locals are found through the loader: x86-64
-        // code reads the slots its link made (`resolve`); no patch places such data.
-        let followed = parsed.elf.header.machine == bald_elf_types::EM_X86_64;
-        let reads = |c: &Changed<'_>| {
-            !followed && c.object.symbols.iter().any(|s| s.kind() == bald_elf_types::STT_TLS)
-                || c.object.elf.sections.iter().any(|s| s.flags & bald_elf_types::SHF_TLS != 0)
-        };
-        if attempt.shared && changed.iter().any(reads) {
-            return Err("a shared library's thread-local data needs a full link".into());
-        }
         // The section's name is not among what the cache keeps of it.
         let thread_local = |c: &Changed<'_>| {
             c.old.present.is_none() && c.object.elf.sections.iter().any(|s| s.flags & bald_elf_types::SHF_TLS != 0)
@@ -554,8 +544,12 @@ fn place(
             Err(Refused::Moves(names)) => names,
             // The template is laid out afresh, with every object that has
             // or reads thread-local data; in the link's order, which one
-            // that sorts or shuffles its sections does not keep.
-            Err(Refused::Template) if template.is_some() || attempt.named_order || attempt.shuffled => {
+            // that sorts or shuffles its sections does not keep. Not a
+            // shared library's: the loader is told where each variable is,
+            // in the slots the link made, and a patch leaves those as they are.
+            Err(Refused::Template)
+                if template.is_some() || attempt.named_order || attempt.shuffled || attempt.shared =>
+            {
                 return Err("a changed object's thread-local data changes each thread's block".into());
             }
             Err(Refused::Template) => {

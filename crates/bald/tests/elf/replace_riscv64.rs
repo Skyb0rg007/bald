@@ -450,3 +450,104 @@ fn a_riscv64_function_with_no_room_for_a_jump_moves_with_its_callers() {
     compile(&t, "unit.c", "int tiny(int x) { return x * 3 + 1; }\n", &flags);
     assert_eq!(relink(&t, false, &linked, &inputs), (Some(0), "10 13\n".to_owned()));
 }
+
+/// A shared library's code reaches a thread-local through what the loader
+/// fills: the pair `__tls_get_addr` is given,
+/// or a slot that holds its offset from the thread pointer. An edit that reads the ones the link made
+/// slots for is re-placed; one that needs another, or leaves one unread,
+/// links in full.
+#[test]
+fn a_riscv_shared_library_code_reads_thread_locals_through_the_slots_its_link_made() {
+    if !cross() {
+        return;
+    }
+    let pic = ["-O0", "-fPIC", "-ffunction-sections", "-fdata-sections"];
+    let optimized = [&pic[..], &["-O2"]].concat();
+    let t = TestDir::new();
+    let main = compile(
+        &t,
+        "main.c",
+        "#include <stdio.h>\n#include <dlfcn.h>\n\
+         int main(void) {\n\
+           void *library = dlopen(\"libuse.so\", RTLD_NOW);\n\
+           if (!library) return 1;\n\
+           int (*first)(int) = dlsym(library, \"first\");\n\
+           int (*second)(int) = dlsym(library, \"second\");\n\
+           int (*third)(int) = dlsym(library, \"third\");\n\
+           if (!first || !second || !third) return 2;\n\
+           int a = first(1), b = second(2), c = first(3), d = third(4);\n\
+           if (dlclose(library)) return 3;\n\
+           printf(\"%d %d %d %d\\n\", a, b, c, d); return 0;\n}\n",
+        &["-O0"],
+    );
+    let mut program = Command::new(GCC);
+    program.arg("-o").arg(t.path("program")).arg(&main).arg("-ldl");
+    assert_success(&program.output().unwrap());
+    let hidden = "__attribute__((visibility(\"hidden\")))";
+    // The object that has the thread-locals: its data stays where it is
+    // while it is of the same shape, as each thread's block must. (It reads
+    // the one another object reads by its offset as that object does: a GNU
+    // link makes every access to such a variable one by its offset, which
+    // no patch does.)
+    let value = |counter: i32, add: i32, more: &str| {
+        format!(
+            "__thread int counter = {counter};\n__thread int spare = 9000;\n{hidden} __thread int quiet = 70;\n\
+             __thread int early __attribute__((tls_model(\"initial-exec\"))) = 3000;\n\
+             {more}int own(void) {{ return counter + quiet + early + spare + {add}; }}\n"
+        )
+    };
+    let first = |add: i32, reads: &str| {
+        format!(
+            "extern __thread int counter, spare;\nextern {hidden} __thread int quiet;\n\
+             int first(int x) {{ return x + {add} + {reads}; }}\n"
+        )
+    };
+    let second = |add: i32| {
+        format!(
+            "extern __thread int early __attribute__((tls_model(\"initial-exec\")));\n\
+             int second(int x) {{ return x + {add} + early; }}\n"
+        )
+    };
+    // The hidden one is the library's own: told to the loader by where it
+    // is in the library's block, not by a name.
+    let third =
+        |add: i32| format!("extern {hidden} __thread int quiet;\nint third(int x) {{ return x + {add} + quiet; }}\n");
+    for lld in [false, true] {
+        let inputs = [
+            compile(&t, "value.c", &value(500, 0, ""), &pic),
+            compile(&t, "first.c", &first(10, "counter++ + quiet"), &pic),
+            compile(&t, "second.c", &second(20), &pic),
+            compile(&t, "third.c", &third(5), &optimized),
+        ];
+        let _ = std::fs::remove_file(t.path("cache"));
+        assert!(!replaced(&link(&t, lld, "libuse.so", &["-shared"], &inputs)));
+        assert_eq!(run(&t, "program").1, "581 3022 584 79\n");
+        let edits = [
+            // The same accesses, twice over, and the other objects'.
+            ("first.c", first(100, "counter++ + quiet"), true, "671 3022 674 79\n"),
+            ("second.c", second(200), true, "671 3202 674 79\n"),
+            ("third.c", third(50), true, "671 3202 674 124\n"),
+            ("first.c", first(1000, "quiet + counter++"), true, "1571 3202 1574 124\n"),
+            // One more thread-local read through a pair, which no object read so.
+            ("first.c", first(10, "counter++ + quiet + spare"), false, "9581 3202 9584 124\n"),
+            ("first.c", first(20, "counter++ + quiet + spare"), true, "9591 3202 9594 124\n"),
+            // And one fewer.
+            ("first.c", first(30, "counter++ + spare"), false, "9531 3202 9534 124\n"),
+            // The code of the object that has them, and what one starts as.
+            ("value.c", value(500, 7, ""), true, "9531 3202 9534 124\n"),
+            ("value.c", value(600, 7, ""), true, "9631 3202 9634 124\n"),
+            // Another thread-local is another block for every thread.
+            ("value.c", value(600, 7, "__thread int more = 4;\n"), false, "9631 3202 9634 124\n"),
+            ("value.c", value(600, 8, "__thread int more = 4;\n"), true, "9631 3202 9634 124\n"),
+        ];
+        for (file, source, patched, says) in edits {
+            compile(&t, file, &source, if file == "third.c" { &optimized } else { &pic });
+            let log = link(&t, lld, "libuse.so", &["-shared"], &inputs);
+            // (An edit that moves nothing is patched where it is.)
+            assert_eq!(replaced(&log) || log.contains("patch-link"), patched, "lld {lld}, {says}: {log}");
+            assert_eq!(run(&t, "program").1, says, "lld {lld}: {log}");
+            link(&t, lld, "fresh", &["-shared"], &inputs);
+            assert_loads_like(&t.path("libuse.so"), &t.path("fresh"));
+        }
+    }
+}

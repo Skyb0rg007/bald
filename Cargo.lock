@@ -3550,6 +3550,7 @@ dependencies = [
  "bald-elf-replace-elf",
  "bald-elf-replace-image",
  "bald-elf-replace-object",
+ "bald-elf-replace-reloc",
  "bald-elf-types",
  "bald-input-fingerprint",
  "rustc-hash",

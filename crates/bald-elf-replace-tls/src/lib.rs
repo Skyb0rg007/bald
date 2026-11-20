@@ -1,10 +1,14 @@
 //! Where a re-placing patch puts a changed object's thread-local sections.
 
-use bald_elf_replace_arch::{Machine, ThreadUse};
+use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::{Rela, Symbol, u64_at};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
-use bald_elf_types::{R_X86_64_DTPMOD64, R_X86_64_DTPOFF64, R_X86_64_TPOFF64, SHT_NOBITS, STT_TLS};
+use bald_elf_replace_reloc::ThreadUse;
+use bald_elf_types::{
+    R_AARCH64_TLS_TPREL64, R_AARCH64_TLSDESC, R_RISCV_TLS_DTPMOD64, R_RISCV_TLS_DTPREL64, R_RISCV_TLS_TPREL64,
+    R_X86_64_DTPMOD64, R_X86_64_DTPOFF64, R_X86_64_TPOFF64, SHT_NOBITS, STT_TLS,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 /// An object's thread-local sections, each by its type, size and alignment.
@@ -54,43 +58,63 @@ impl Slots<'_> {
     }
 }
 
-/// The [`Slots`] of an x86-64 image among those `linked` takes: the ones
-/// its link made, not an earlier patch.
+/// How a machine's loader is told of thread-locals: the relocation types
+/// of a pair's module and offset words (AArch64 tells both in one, a
+/// descriptor's), that of an offset from the thread pointer, and what the
+/// offset word of a pair for the library's own variable stores less than
+/// the offset (RISC-V counts from 0x800 into a block).
+fn told(machine: Machine) -> (u32, Option<u32>, u32, u64) {
+    match machine {
+        Machine::X86_64 => (R_X86_64_DTPMOD64, Some(R_X86_64_DTPOFF64), R_X86_64_TPOFF64, 0),
+        Machine::Aarch64 => (R_AARCH64_TLSDESC, None, R_AARCH64_TLS_TPREL64, 0),
+        Machine::Riscv64 => (R_RISCV_TLS_DTPMOD64, Some(R_RISCV_TLS_DTPREL64), R_RISCV_TLS_TPREL64, 0x800),
+    }
+}
+
+/// The [`Slots`] of an image among those `linked` takes: the ones its
+/// link made, not an earlier patch.
 pub fn slots<'a>(image: &Image<'a>, linked: &dyn Fn(u64) -> bool) -> Slots<'a> {
     let mut slots = Slots::default();
-    let (Some(Machine::X86_64), Some(table)) = (image.machine, image.dynsym) else {
+    let (Some(machine), Some(table)) = (image.machine, image.dynsym) else {
         return slots;
     };
+    let (module, second, thread_offset, bias) = told(machine);
     let symbols = image.elf.symbols(table).unwrap_or_default();
     let named = |sym: u32| symbols.get(sym as usize).and_then(|symbol| image.elf.symbol_name(table, *symbol));
     let thread_local = |symbol: &&Symbol| symbol.kind() == STT_TLS;
     slots.named =
         symbols.iter().filter(thread_local).filter_map(|symbol| image.elf.symbol_name(table, *symbol)).collect();
-    let kinds = [R_X86_64_DTPMOD64, R_X86_64_DTPOFF64, R_X86_64_TPOFF64];
+    let kinds = [module, second.unwrap_or(module), thread_offset];
     let told: Vec<&Rela> =
         image.dynamic_relocations().iter().filter(|rela| kinds.contains(&rela.kind) && linked(rela.offset)).collect();
     let at: FxHashMap<u64, &Rela> = told.iter().map(|rela| (rela.offset, *rela)).collect();
     let word = |at: u64| image.elf.offset_of(at).and_then(|offset| u64_at(image.elf.data, offset as usize));
     for rela in told {
         let name = Some(rela.sym).filter(|&sym| sym != 0).and_then(named);
-        match (rela.kind, name, at.get(&(rela.offset + 8))) {
-            (R_X86_64_DTPMOD64, Some(name), Some(offset))
-                if offset.kind == R_X86_64_DTPOFF64 && offset.sym == rela.sym && offset.addend == 0 =>
+        let own = |slots: &mut FxHashMap<u64, u64>, offset: u64| {
+            let slot = slots.entry(offset).or_insert(rela.offset);
+            *slot = rela.offset.min(*slot);
+        };
+        match (name, second, at.get(&(rela.offset + 8))) {
+            _ if rela.kind == thread_offset => match name {
+                Some(name) if rela.addend == 0 => drop(slots.offsets.entry(name).or_insert(rela.offset)),
+                None if rela.sym == 0 => own(&mut slots.own_offsets, rela.addend as u64),
+                _ => {}
+            },
+            _ if rela.kind != module => {}
+            // A descriptor: the variable's name, or its offset as the addend.
+            (Some(name), None, _) if rela.addend == 0 => drop(slots.pairs.entry(name).or_insert(rela.offset)),
+            (None, None, _) if rela.sym == 0 => own(&mut slots.own_pairs, rela.addend as u64),
+            (Some(name), Some(second), Some(offset))
+                if offset.kind == second && offset.sym == rela.sym && offset.addend == 0 =>
             {
                 slots.pairs.entry(name).or_insert(rela.offset);
             }
-            (R_X86_64_DTPMOD64, None, None) if rela.sym == 0 => {
+            // The library's own: its module, and the offset as a word.
+            (None, Some(_), None) if rela.sym == 0 => {
                 if let Some(offset) = word(rela.offset + 8) {
-                    let pair = slots.own_pairs.entry(offset).or_insert(rela.offset);
-                    *pair = rela.offset.min(*pair);
+                    own(&mut slots.own_pairs, offset.wrapping_add(bias));
                 }
-            }
-            (R_X86_64_TPOFF64, Some(name), _) if rela.addend == 0 => {
-                slots.offsets.entry(name).or_insert(rela.offset);
-            }
-            (R_X86_64_TPOFF64, None, _) if rela.sym == 0 => {
-                let slot = slots.own_offsets.entry(rela.addend as u64).or_insert(rela.offset);
-                *slot = rela.offset.min(*slot);
             }
             _ => {}
         }
@@ -226,11 +250,11 @@ pub struct Rebuilt {
 /// out afresh: what the image's machine, and its linker (`lld`), make it.
 ///
 /// In a `shared` library no access is by an offset from the thread
-/// pointer: what its x86-64 code measures from is the library's own block,
-/// from its start.
+/// pointer: what its code measures from (x86-64's local-dynamic accesses)
+/// is the library's own block, from its start.
 pub fn thread_pointer(image: &Image<'_>, template: Option<Rebuilt>, lld: bool, shared: bool) -> Option<u64> {
     let machine = image.machine?;
-    if shared && machine == Machine::X86_64 {
+    if shared {
         return image.tls.map(|tls| tls.start);
     }
     match template {

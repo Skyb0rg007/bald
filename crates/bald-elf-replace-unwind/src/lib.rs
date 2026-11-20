@@ -29,7 +29,7 @@ fn relocated(
     base: u64,
 ) -> Result<Vec<u8>, String> {
     let machine = image.machine.ok_or("the image's machine is not re-placed")?;
-    let context = Context { pie: image.pie, relax: false, lld: false, thread_pointer: None };
+    let context = Context { pie: image.pie, shared: false, relax: false, lld: false, thread_pointer: None };
     let mut bytes = selected.bytes.clone();
     let target_of = |rela: &Rela| {
         let target = laid.targets.get(rela.sym as usize).copied().flatten();
