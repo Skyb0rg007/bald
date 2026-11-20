@@ -5,7 +5,7 @@ use bald_elf_types::{R_RISCV_SET32, R_RISCV_SUB32};
 #[test]
 fn set_sub_pairs_retain_differences_across_signed_and_word_boundaries() {
     for lld in [false, true] {
-        let context = Context { pie: false, relax: false, lld, thread_pointer: None };
+        let context = Context { pie: false, shared: false, relax: false, lld, thread_pointer: None };
         for (high, low, expected) in
             [(0x80001004, 0x80001000, 4u32), (0x180001004, 0x180001000, 4), (0, 1, u32::MAX), (u64::MAX, 0, u32::MAX)]
         {
