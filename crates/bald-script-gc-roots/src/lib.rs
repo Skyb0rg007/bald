@@ -261,7 +261,21 @@ pub fn script_reads(sections: &Sections) -> ScriptReads<'_> {
                 }
                 for c in &os.body {
                     match c {
-                        SecCommand::Assign(a) => assignment(sections.lld, a, &mut reads, &mut provided, &selected),
+                        SecCommand::Assign(a) => {
+                            assignment(sections.lld, a, &mut reads, &mut provided, &selected);
+                            // Conditional and reordered descriptions may never
+                            // contribute this definition to GNU's script walk.
+                            if let Some(selected) = &mut selected
+                                && os.only_if_write.is_none()
+                                && !os.overwrite
+                                && !os.ordering_fragment
+                                && os.overlay.is_none()
+                                && !os.class_reference
+                                && !os.special
+                            {
+                                selected.observe(a);
+                            }
+                        }
                         SecCommand::Data(d) => {
                             conditional::collect(&d.expr, sections.lld, &selected, &mut reads.always)
                         }

@@ -8298,6 +8298,12 @@ fn gnu_dead_conditional_arms_do_not_activate_provides() {
     for (name, before, expression, after, provided, value) in [
         ("nested", "s1 = 1;", nested, "", None, 0x101),
         ("zero-defined", "s1 = 0;", nested, "", None, 0x101),
+        ("body-dot", ".marker : { s1 = .; }", nested, "", None, 0x1002),
+        ("body-absolute", ".marker : { s1 = ABSOLUTE(.); }", nested, "", None, 0x1101),
+        ("body-alias", ".marker : { known = .; s1 = known; }", nested, "", None, 0x1002),
+        ("body-max", ".marker : { s1 = MAX(MAX(., MIN(., .)), 1); }", nested, "", None, 0x1002),
+        ("body-late", "", nested, ".marker : { s1 = .; }", Some(3), 0x100),
+        ("body-provided", ".marker : { PROVIDE(s1 = 1); }", nested, "", Some(3), 0x100),
         ("not-defined", "s1 = 1;", "!DEFINED(s1) ? s2 : 1", "", None, 0x101),
         ("true", "", "1 ? 1 : s2", "", None, 0x101),
         ("false", "", "0 ? s2 : 1", "", None, 0x101),

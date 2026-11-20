@@ -26,15 +26,28 @@ impl<'a> Reads<'a> {
     }
 
     pub(super) fn observe(&mut self, assignment: &'a Assign) {
-        // Only earlier top-level literal definitions are certain here. Do not
-        // infer facts from PROVIDE, self-reads, section bodies or replayed order.
+        // Ordinary earlier assignments built only from already-defined values
+        // define their name regardless of the final layout address. PROVIDE
+        // activation, unknown inputs and replayed order remain uncertain.
         if self.source_order
             && !assignment.provide
             && !assignment.is_dot()
             && !assignment.overlay_boundary
-            && matches!(assignment.expr, Expr::Num(_))
+            && self.known_expression(&assignment.expr)
         {
             self.earlier.insert(assignment.name.as_bytes());
+        }
+    }
+
+    #[expect(clippy::wildcard_enum_match_arm)]
+    fn known_expression(&self, expression: &Expr) -> bool {
+        match expression {
+            Expr::Num(_) | Expr::Dot => true,
+            Expr::Sym(name) => self.earlier.contains(name.as_bytes()),
+            Expr::Absolute(_) | Expr::Align(..) | Expr::Max(..) | Expr::Min(..) => {
+                expression.children().all(|child| self.known_expression(child))
+            }
+            _ => false,
         }
     }
 
