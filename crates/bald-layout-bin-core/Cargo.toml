@@ -11,7 +11,6 @@ bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-error = { path = "../bald-error" }
 bald-layout-input-placement = { path = "../bald-layout-input-placement" }
 bald-layout-partial-sections = { path = "../bald-layout-partial-sections" }
-bald-gc-edges = { path = "../bald-gc-edges" }
 bald-input-policy = { path = "../bald-input-policy" }
 bald-layout-orphan-diagnostics = { path = "../bald-layout-orphan-diagnostics" }
 bald-layout-mbind = { path = "../bald-layout-mbind" }
@@ -33,7 +32,6 @@ bald-input-storage = { path = "../bald-input-storage" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
 bald-layout-bin-merge-dedup = { path = "../bald-layout-bin-merge-dedup" }
-bald-layout-bin-merge-finish = { path = "../bald-layout-bin-merge-finish" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 bald-layout-bin-merge-scan = { path = "../bald-layout-bin-merge-scan" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }

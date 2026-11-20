@@ -12,7 +12,6 @@ bald-resolve-dso-types = { path = "../bald-resolve-dso-types" }
 bald-layout-options = { path = "../bald-layout-options" }
 bald-gc-edges = { path = "../bald-gc-edges" }
 bald-elf-lto-diagnostics = { path = "../bald-elf-lto-diagnostics" }
-bald-layout-script-constraints = { path = "../bald-layout-script-constraints" }
 bald-elf-reserved-symbols = { path = "../bald-elf-reserved-symbols" }
 bald-gc-state = { path = "../bald-gc-state" }
 bald-elf-script-constraints = { path = "../bald-elf-script-constraints" }
@@ -39,7 +38,6 @@ bald-script-expr = { path = "../bald-script-expr" }
 anyhow.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 bald-elf-types = { path = "../bald-elf-types" }
-bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-elf-reports = { path = "../bald-elf-reports" }
 bald-gc-mark = { path = "../bald-gc-mark" }
 bald-gc-pre = { path = "../bald-gc-pre" }

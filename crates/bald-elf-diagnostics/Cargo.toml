@@ -25,7 +25,6 @@ bald-elf-abi = { path = "../bald-elf-abi" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-driver-inputs = { path = "../bald-elf-driver-inputs" }
 bald-layout-dyn-common = { path = "../bald-layout-dyn-common" }
-bald-elf-reports = { path = "../bald-elf-reports" }
 bald-input-types = { path = "../bald-input-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }

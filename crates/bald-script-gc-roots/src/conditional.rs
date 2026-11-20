@@ -3,16 +3,19 @@ use bald_script_expr::{Assign, Expr};
 use bald_script_sections::Sections;
 use rustc_hash::FxHashSet;
 
+/// Whether a symbol is known to have no definition before layout.
+pub(super) type Absent<'facts> = Option<&'facts dyn Fn(&[u8]) -> bool>;
+
 pub(super) struct Reads<'a, 'facts> {
     earlier: FxHashSet<&'a [u8]>,
     source_order: bool,
-    absent: Option<&'facts dyn Fn(&[u8]) -> bool>,
+    absent: Absent<'facts>,
     assigned: FxHashSet<&'a [u8]>,
     pub(super) unknown_defined: std::cell::Cell<bool>,
 }
 
 impl<'a, 'facts> Reads<'a, 'facts> {
-    pub(super) fn new(sections: &'a Sections, absent: Option<&'facts dyn Fn(&[u8]) -> bool>) -> Option<Self> {
+    pub(super) fn new(sections: &'a Sections, absent: Absent<'facts>) -> Option<Self> {
         if sections.lld || !sections.symbol_assignments().any(|a| a.provide) {
             return None;
         }

@@ -30,7 +30,6 @@ bald-output-unmap = { path = "../bald-output-unmap" }
 bald-cache-metadata-types = { path = "../bald-cache-metadata-types" }
 bald-layout-placement = { path = "../bald-layout-placement" }
 bald-output-policy = { path = "../bald-output-policy" }
-bald-output-binary = { path = "../bald-output-binary" }
 bald-arithmetic = { path = "../bald-arithmetic" }
 bald-resolve-types = { path = "../bald-resolve-types" }
 anyhow.workspace = true
@@ -62,6 +61,8 @@ bald-output-prepare = { path = "../bald-output-prepare" }
 bald-output-tail = { path = "../bald-output-tail" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 
+[dev-dependencies]
+bald-output-binary = { path = "../bald-output-binary" }
 [lints]
 workspace = true
 

@@ -8,6 +8,8 @@ edition.workspace = true
 
 [dependencies]
 libc.workspace = true
+
+[target.'cfg(not(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu")))'.dependencies]
 memchr.workspace = true
 
 [lints]

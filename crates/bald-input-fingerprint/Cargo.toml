@@ -9,7 +9,6 @@ edition.workspace = true
 [dependencies]
 bald-input-patch-spans = { path = "../bald-input-patch-spans" }
 bald-input-window-proof = { path = "../bald-input-window-proof" }
-bald-eh-frame = { path = "../bald-eh-frame" }
 bald-elf-ppc64 = { path = "../bald-elf-ppc64" }
 bald-elf-x86-64 = { path = "../bald-elf-x86-64" }
 bald-elf-types = { path = "../bald-elf-types" }

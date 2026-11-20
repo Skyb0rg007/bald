@@ -245,7 +245,7 @@ pub fn without_absent<'a>(
     Some(reads)
 }
 
-fn collect_reads<'a>(sections: &'a Sections, absent: Option<&dyn Fn(&[u8]) -> bool>) -> ScriptReads<'a> {
+fn collect_reads<'a>(sections: &'a Sections, absent: conditional::Absent<'_>) -> ScriptReads<'a> {
     fn assignment<'a>(
         lld: bool,
         a: &'a bald_script_expr::Assign,

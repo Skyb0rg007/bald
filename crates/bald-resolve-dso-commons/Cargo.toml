@@ -8,7 +8,6 @@ edition.workspace = true
 
 [dependencies]
 bald-lto-abi = { path = "../bald-lto-abi" }
-bald-resolve-tls = { path = "../bald-resolve-tls" }
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }
 rayon.workspace = true
 bald-dso-selection-policy = { path = "../bald-dso-selection-policy" }

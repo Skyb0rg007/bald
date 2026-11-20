@@ -2,6 +2,10 @@
 #[cfg(all(target_os = "linux", target_env = "gnu", not(target_feature = "crt-static")))]
 mod allocator;
 
+// The binary calls no bald-lib item; the dependency carries the `lto` feature
+// to bald-lto and bald-wasm-lib.
+use bald_lib as _;
+
 #[global_allocator]
 static GLOBAL: bald_bumpalloc::Bump = bald_bumpalloc::Bump;
 

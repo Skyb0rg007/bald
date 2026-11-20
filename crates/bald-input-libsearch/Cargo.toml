@@ -9,7 +9,6 @@ edition.workspace = true
 [dependencies]
 bald-error = { path = "../bald-error" }
 bald-script-parse = { path = "../bald-script-parse" }
-bald-input-probe = { path = "../bald-input-probe" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-elf-types = { path = "../bald-elf-types" }

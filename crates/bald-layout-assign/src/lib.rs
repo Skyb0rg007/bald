@@ -753,10 +753,10 @@ pub fn assign_addresses<'link>(
     if options.unique_locals {
         number_locals(storage, &mut local_chunks);
     }
-    if prep.emit_symtab {
-        if let Some(retain) = &retain_set {
-            metadata_locals.retain(|(_, name)| retain.contains(name));
-        }
+    if prep.emit_symtab
+        && let Some(retain) = &retain_set
+    {
+        metadata_locals.retain(|(_, name)| retain.contains(name));
     }
     // End the last FILE scope before the linker's locals and demoted globals,
     // when there is one (GNU ld: only after some FILE symbol); a file's FILE
@@ -781,12 +781,10 @@ pub fn assign_addresses<'link>(
         local_chunks.push(unsafe { storage.retain_borrowed(boundary) }.as_slice());
         local_idxs.push(&[]);
     }
-    if prep.emit_symtab {
-        if !metadata_locals.is_empty() {
-            // SAFETY: names are static literals and retained records live with the link.
-            local_chunks.push(unsafe { storage.retain_borrowed(metadata_locals) }.as_slice());
-            local_idxs.push(&[]);
-        }
+    if prep.emit_symtab && !metadata_locals.is_empty() {
+        // SAFETY: names are static literals and retained records live with the link.
+        local_chunks.push(unsafe { storage.retain_borrowed(metadata_locals) }.as_slice());
+        local_idxs.push(&[]);
     }
     let mut global_syms = global_syms;
     if prep.emit_symtab && options.sections.arch == bald_elf_types::Arch::Sparc64 {

@@ -25,7 +25,8 @@ fn invalid_headers_are_rejected_for_each_class_and_endianness() {
     for (class, be) in [(1, false), (1, true), (2, true)] {
         let (shoff, ehsize) = if class == 1 { (32..36, 40..42) } else { (40..48, 52..54) };
         let overlapping = if be { shoff.end - 1 } else { shoff.start };
-        let corruptions: [(&str, &dyn Fn(&mut [u8])); 4] = [
+        type Corrupt<'a> = (&'a str, &'a dyn Fn(&mut [u8]));
+        let corruptions: [Corrupt; 4] = [
             ("identification version", &|data: &mut [u8]| data[6] = 0),
             ("header version", &|data: &mut [u8]| data[20..24].fill(0)),
             ("header size", &|data: &mut [u8]| data[ehsize.clone()].fill(0)),

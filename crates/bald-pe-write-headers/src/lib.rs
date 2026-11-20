@@ -278,10 +278,11 @@ fn write_headers_inner(file: &mut [u8], inputs: &HeaderInputs<'_>) -> Diagnostic
             // LLD's writeHeader never sets SizeOfUninitializedData.
             opts.gnu_ld.then_some(&mut size_uninit)
         } else if opts.gnu_ld
-            && (os.name.starts_with(b".debug") || os.name.starts_with(b".zdebug") || os.name.starts_with(b".stab"))
+            && (os.name.starts_with(b".debug")
+                || os.name.starts_with(b".zdebug")
+                || os.name.starts_with(b".stab")
+                || statement_only.get(index.index()).copied().unwrap_or(false))
         {
-            None
-        } else if opts.gnu_ld && statement_only.get(index.index()).copied().unwrap_or(false) {
             None
         } else {
             Some(&mut size_init)

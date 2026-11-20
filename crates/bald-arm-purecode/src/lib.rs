@@ -18,7 +18,7 @@ pub fn merge(files: &[FileRef], placements: &[&mut [Placement]], output: &mut [O
             .purecode_sections()
             .unwrap_or_else(|| file.sections.iter().any(|section| section.sh_flags & 0x2000_0000 != 0))
     };
-    if !files.par_iter().any(|file| purecode(file)) {
+    if !files.par_iter().any(purecode) {
         return;
     }
     // Millions of input sections: intersect per worker, then combine.

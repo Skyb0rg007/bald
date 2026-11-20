@@ -14,7 +14,6 @@ anyhow.workspace = true
 bytemuck.workspace = true
 bald-error = { path = "../bald-error" }
 bald-elf-types = { path = "../bald-elf-types" }
-bald-input-types = { path = "../bald-input-types" }
 bald-input-storage = { path = "../bald-input-storage" }
 bald-id = { path = "../bald-id" }
 bald-merge-radix = { path = "../bald-merge-radix" }

@@ -9,7 +9,6 @@ edition.workspace = true
 [dependencies]
 bald-layout-script-empty = { path = "../bald-layout-script-empty" }
 bald-error = { path = "../bald-error" }
-bald-layout-segments = { path = "../bald-layout-segments" }
 bald-elf-arm = { path = "../bald-elf-arm" }
 bald-address-domains = { path = "../bald-address-domains" }
 bald-output-section-bits = { path = "../bald-output-section-bits" }

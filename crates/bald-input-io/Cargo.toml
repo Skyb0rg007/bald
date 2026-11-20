@@ -6,7 +6,7 @@ description.workspace = true
 version = "1.0.0"
 edition.workspace = true
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 bald-chroot = { path = "../bald-chroot" }
 rayon.workspace = true
 

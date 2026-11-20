@@ -8,9 +8,7 @@ edition.workspace = true
 
 [dependencies]
 bald-resolve-extract-seed-inputs = { path = "../bald-resolve-extract-seed-inputs" }
-bald-resolve-load-order = { path = "../bald-resolve-load-order" }
 bald-resolve-extract-shadows = { path = "../bald-resolve-extract-shadows" }
-bald-resolve-extract-seeds = { path = "../bald-resolve-extract-seeds" }
 bald-script-name = { path = "../bald-script-name" }
 bald-resolve-map-walk = { path = "../bald-resolve-map-walk" }
 bald-resolve-group-passes = { path = "../bald-resolve-group-passes" }

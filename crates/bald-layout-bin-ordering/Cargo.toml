@@ -14,7 +14,6 @@ bald-script-sections = { path = "../bald-script-sections" }
 bald-layout-default-names = { path = "../bald-layout-default-names" }
 bald-layout-script-input-order = { path = "../bald-layout-script-input-order" }
 bald-layout-script-order = { path = "../bald-layout-script-order" }
-bald-layout-bin-classify = { path = "../bald-layout-bin-classify" }
 bald-elf-types = { path = "../bald-elf-types" }
 rayon.workspace = true
 bald-args-diagnostics = { path = "../bald-args-diagnostics" }

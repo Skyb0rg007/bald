@@ -20,7 +20,6 @@ bald-layout-types = { path = "../bald-layout-types" }
 bald-layout-script-types = { path = "../bald-layout-script-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
 bald-input-storage = { path = "../bald-input-storage" }
-bald-layout-script-state = { path = "../bald-layout-script-state" }
 bald-script-sections = { path = "../bald-script-sections" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-elf-abi = { path = "../bald-elf-abi" }

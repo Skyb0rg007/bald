@@ -8,7 +8,6 @@ edition.workspace = true
 
 [dependencies]
 bald-layout-bin-merge-names = { path = "../bald-layout-bin-merge-names" }
-bald-gc-edges = { path = "../bald-gc-edges" }
 bald-layout-mbind = { path = "../bald-layout-mbind" }
 bald-layout-bin-names = { path = "../bald-layout-bin-names" }
 bald-layout-section-init = { path = "../bald-layout-section-init" }

@@ -602,6 +602,16 @@ fn unwrap_results<T>(tmp: Vec<Result<T>>) -> Result<Vec<T>> {
     Ok(out)
 }
 
+/// The bytes a GNU-indexed thin archive's missing member stands for until
+/// it is extracted: GNU ld opens a thin member only then, and fails there.
+/// Compared by content, as member bytes may be copied to realign them.
+pub static MISSING_THIN_MEMBER: [u8; 32] = *b"\0bald: missing thin member \0\0\0\0\0";
+
+/// Whether `data` is [`MISSING_THIN_MEMBER`].
+pub fn is_missing_thin_member(data: &[u8]) -> bool {
+    data.len() == MISSING_THIN_MEMBER.len() && data == MISSING_THIN_MEMBER
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -806,14 +816,4 @@ mod tests {
         drop(seed);
         assert!(weak.upgrade().is_none());
     }
-}
-
-/// The bytes a GNU-indexed thin archive's missing member stands for until
-/// it is extracted: GNU ld opens a thin member only then, and fails there.
-/// Compared by content, as member bytes may be copied to realign them.
-pub static MISSING_THIN_MEMBER: [u8; 32] = *b"\0bald: missing thin member \0\0\0\0\0";
-
-/// Whether `data` is [`MISSING_THIN_MEMBER`].
-pub fn is_missing_thin_member(data: &[u8]) -> bool {
-    data.len() == MISSING_THIN_MEMBER.len() && data == MISSING_THIN_MEMBER
 }
