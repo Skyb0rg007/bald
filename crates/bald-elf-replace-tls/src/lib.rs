@@ -123,11 +123,21 @@ pub fn slots<'a>(image: &Image<'a>, linked: &dyn Fn(u64) -> bool) -> Slots<'a> {
 }
 
 /// One access for [`uses`]: its kind and the name it reads, as the cache
-/// has the name (`named`, if the name is one the loader may bind). The
-/// library's own module is every local-dynamic access's.
-pub fn used(kind: ThreadUse, named: Option<(u32, u64, u64)>) -> (u8, (u32, u64, u64)) {
-    (kind as u8, named.filter(|_| kind != ThreadUse::LocalDynamic).unwrap_or_default())
+/// has the name (`named`, if the object's symbol for it is not a local
+/// one), or else the local symbol's index in the object. The library's own
+/// module is every local-dynamic access's.
+pub fn used(kind: ThreadUse, named: Option<(u32, u64, u64)>, symbol: u32) -> (u8, (u32, u64, u64)) {
+    match named {
+        _ if kind == ThreadUse::LocalDynamic => (kind as u8, Default::default()),
+        Some(named) => (kind as u8, named),
+        None => (kind as u8 | LOCAL, (0, u64::from(symbol), 0)),
+    }
 }
+
+/// Marks an access to a variable only its object names: a link makes a
+/// slot for each such variable an object reads, so how many it reads each
+/// way is what its slots are, whichever its symbols for them are.
+const LOCAL: u8 = 0x40;
 
 /// What tells one object's accesses to thread-locals through the loader
 /// from another's: each one's kind, and the name it reads (its length and
@@ -137,6 +147,12 @@ pub fn used(kind: ThreadUse, named: Option<(u32, u64, u64)>) -> (u8, (u32, u64, 
 pub fn uses(mut all: Vec<(u8, (u32, u64, u64))>) -> u64 {
     all.sort_unstable();
     all.dedup();
+    // Each kind's local variables, counted: a symbol's index is the edit's to change.
+    let (local, mut all): (Vec<_>, Vec<_>) = all.into_iter().partition(|&(kind, _)| kind & LOCAL != 0);
+    for kind in [ThreadUse::GeneralDynamic, ThreadUse::InitialExec, ThreadUse::LocalExec] {
+        let count = local.iter().filter(|&&(of, _)| of == kind as u8 | LOCAL).count();
+        all.extend((count != 0).then_some((kind as u8 | LOCAL, (count as u32, 0, 0))));
+    }
     let mix = |hash: u64, word: u64| (hash ^ word).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(29);
     all.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &(kind, (len, h, c))| {
         [u64::from(kind), u64::from(len), h, c].into_iter().fold(hash, mix)

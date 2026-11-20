@@ -164,7 +164,7 @@ pub fn from_cache(
                 let Some(kind) = machine.thread_use(kind) else { continue };
                 let symbol = u32::from_le_bytes(row[12..16].try_into().expect("relocation symbol"));
                 let global = symbol.checked_sub(entry.first_global).and_then(|i| entry.meta.get(i as usize));
-                uses.push(bald_elf_replace_tls::used(kind, global.map(|meta| (meta.len, meta.h, meta.c))));
+                uses.push(bald_elf_replace_tls::used(kind, global.map(|meta| (meta.len, meta.h, meta.c)), symbol));
             }
         }
         old.tls_uses = Some(bald_elf_replace_tls::uses(uses));

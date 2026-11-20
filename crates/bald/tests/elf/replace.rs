@@ -5026,6 +5026,48 @@ fn a_shared_librarys_code_reads_thread_locals_through_the_slots_its_link_made() 
     }
 }
 
+/// A link makes a slot for each thread-local that only its object names
+/// and reads through the loader. An edit that reads one fewer leaves a
+/// slot, and what tells the loader to fill it, that a full link would not
+/// have; so it links in full, though every slot the edit reads is there.
+#[test]
+fn a_local_thread_local_no_longer_read_through_the_loader_takes_a_full_link() {
+    if !elf_x86_64_host() {
+        return;
+    }
+    let pic = ["-O0", "-fPIC"];
+    let unit = |both: bool, add: i32| {
+        let reads = if both { "one + two" } else { "one" };
+        format!(
+            "static __thread long one = 1;\n__attribute__((used)) static __thread long two = 2;\n\
+             int reads(int x) {{ return (int)({reads}) + x + {add}; }}\n"
+        )
+    };
+    let mut t = TestDir::new();
+    t.obj("unit.c", &unit(true, 0), &pic);
+    let relink = |t: &TestDir, image: &str| {
+        let mut command = driver(t, "cc");
+        command.args(["-shared", "-Wl,--incremental", "-Wl,--stats", "-Wl,--no-fork", "-o"]);
+        let cache = if image == "libuse.so" { t.path("cache") } else { "0".into() };
+        let out = command.arg(t.path(image)).arg(t.path("unit.o")).env("BALD_CACHE", cache).output().unwrap();
+        assert_success(&out);
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    assert_eq!(route(&relink(&t, "libuse.so")), "full");
+    for (both, add, patched) in [(true, 100, true), (false, 100, false), (false, 2000, true), (true, 2000, false)] {
+        t.obj("unit.c", &unit(both, add), &pic);
+        let log = relink(&t, "libuse.so");
+        assert_eq!(route(&log) != "full", patched, "{both} {add}: {log}");
+        if !patched {
+            // (One fewer is a slot too many; one more has no slot.)
+            let why = if both { "the link made no slot" } else { "an edit changes which thread-locals" };
+            assert!(log.contains(why), "{log}");
+        }
+        relink(&t, "fresh.so");
+        assert_loads_like(&t.path("libuse.so"), &t.path("fresh.so"));
+    }
+}
+
 /// An object compiled without a section for each variable has its
 /// zero-filled thread-locals in one, which the image's symbols show only
 /// the named parts of: the link notes where the whole of it is, so an edit

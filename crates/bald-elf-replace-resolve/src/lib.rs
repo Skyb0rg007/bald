@@ -181,7 +181,7 @@ pub fn resolve(
                         return Err(format!("the link made no slot for this access to the thread-local {name}"));
                     };
                     target.got = Some(slot);
-                    thread_uses.push(bald_elf_replace_tls::used(kind, global.then(|| identity(&name))));
+                    thread_uses.push(bald_elf_replace_tls::used(kind, global.then(|| identity(&name)), rela.sym));
                     continue;
                 }
                 if call_metadata
