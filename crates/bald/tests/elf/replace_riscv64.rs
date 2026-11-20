@@ -485,15 +485,16 @@ fn a_riscv_shared_library_code_reads_thread_locals_through_the_slots_its_link_ma
     assert_success(&program.output().unwrap());
     let hidden = "__attribute__((visibility(\"hidden\")))";
     // The object that has the thread-locals: its data stays where it is
-    // while it is of the same shape, as each thread's block must. (It reads
+    // while it is of the same shape; of another, every thread's block is
+    // laid out again, and the loader told where each variable is. (It reads
     // the one another object reads by its offset as that object does: a GNU
     // link makes every access to such a variable one by its offset, which
     // no patch does.)
     let value = |counter: i32, add: i32, more: &str| {
         format!(
-            "__thread int counter = {counter};\n__thread int spare = 9000;\n{hidden} __thread int quiet = 70;\n\
+            "{more}__thread int counter = {counter};\n__thread int spare = 9000;\n{hidden} __thread int quiet = 70;\n\
              __thread int early __attribute__((tls_model(\"initial-exec\"))) = 3000;\n\
-             {more}int own(void) {{ return counter + quiet + early + spare + {add}; }}\n"
+             int own(void) {{ return counter + quiet + early + spare + {add}; }}\n"
         )
     };
     let first = |add: i32, reads: &str| {
@@ -536,9 +537,12 @@ fn a_riscv_shared_library_code_reads_thread_locals_through_the_slots_its_link_ma
             // The code of the object that has them, and what one starts as.
             ("value.c", value(500, 7, ""), true, "9531 3202 9534 124\n"),
             ("value.c", value(600, 7, ""), true, "9631 3202 9634 124\n"),
-            // Another thread-local is another block for every thread.
-            ("value.c", value(600, 7, "__thread int more = 4;\n"), false, "9631 3202 9634 124\n"),
-            ("value.c", value(600, 8, "__thread int more = 4;\n"), true, "9631 3202 9634 124\n"),
+            // Another thread-local, before the others, moves each of them in
+            // every thread's block; so does one that grows, and one that goes.
+            ("value.c", value(600, 7, "__thread int more = 4;\n"), true, "9631 3202 9634 124\n"),
+            ("value.c", value(600, 8, "__thread long more[3] = {4};\n"), true, "9631 3202 9634 124\n"),
+            ("value.c", value(700, 8, "__thread long more[3] = {4};\n"), true, "9731 3202 9734 124\n"),
+            ("value.c", value(700, 9, ""), true, "9731 3202 9734 124\n"),
         ];
         for (file, source, patched, says) in edits {
             compile(&t, file, &source, if file == "third.c" { &optimized } else { &pic });

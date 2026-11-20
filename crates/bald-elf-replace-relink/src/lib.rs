@@ -544,12 +544,10 @@ fn place(
             Err(Refused::Moves(names)) => names,
             // The template is laid out afresh, with every object that has
             // or reads thread-local data; in the link's order, which one
-            // that sorts or shuffles its sections does not keep. Not a
-            // shared library's: the loader is told where each variable is,
-            // in the slots the link made, and a patch leaves those as they are.
-            Err(Refused::Template)
-                if template.is_some() || attempt.named_order || attempt.shuffled || attempt.shared =>
-            {
+            // that sorts or shuffles its sections does not keep. (A shared
+            // library's too: the slots that tell the loader where its own
+            // variables are get filled anew, `bald_elf_replace_tls::Refills`.)
+            Err(Refused::Template) if template.is_some() || attempt.named_order || attempt.shuffled => {
                 return Err("a changed object's thread-local data changes each thread's block".into());
             }
             Err(Refused::Template) => {

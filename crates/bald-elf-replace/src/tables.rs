@@ -183,6 +183,7 @@ fn rela_dyn(
     };
     let kept = |r: &Rela| !in_old(r.offset) && !unimported(r.sym) && !unread(r);
     let mut records: Vec<Rela> = current.into_iter().filter(kept).collect();
+    bald_elf_replace_tls::retell(image, &plan.thread_own, &mut records, writes)?;
     records.extend_from_slice(&new);
     // Each names its symbol where the patch put it: an export among the
     // others again, an import the patch adds after the image's.

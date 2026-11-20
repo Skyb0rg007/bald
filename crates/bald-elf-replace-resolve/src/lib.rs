@@ -7,7 +7,7 @@ use bald_elf_replace_elf::Symbol;
 use bald_elf_replace_image::{Image, Import};
 use bald_elf_replace_object::Object;
 use bald_elf_replace_plan::{Areas, Old, Options, Plan, Slot};
-use bald_elf_replace_reloc::{Context, Target};
+use bald_elf_replace_reloc::{Context, Target, ThreadUse};
 use bald_elf_types::{SHF_EXECINSTR, SHN_ABS, SHN_COMMON, SHN_UNDEF, STB_LOCAL, STB_WEAK, STT_GNU_IFUNC, STT_SECTION};
 use rayon::slice::ParallelSliceMut as _;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -111,6 +111,7 @@ pub fn resolve(
     };
     // The slots a shared library's link made for its thread-local accesses.
     let thread_slots = std::cell::OnceCell::new();
+    let mut refills = bald_elf_replace_tls::Refills::default();
     for (k, (object, old)) in objects.iter().enumerate() {
         let mut thread_uses = Vec::new();
         let mut calls = if old.present.is_some() { old.gnu_calls.clone() } else { Vec::new() };
@@ -171,16 +172,23 @@ pub fn resolve(
                 if let (Some(kind), true) = (machine.thread_use(rela.kind), options.shared.is_some()) {
                     let made = thread_slots.get_or_init(|| bald_elf_replace_tls::slots(image, &linked));
                     let global = object.symbols[index].binding() != STB_LOCAL;
-                    // (The library's own variable is told by where it is.)
-                    let own = image.tls.filter(|_| target.import.is_none() && !target.weak_undefined);
-                    let at = own.and_then(|tls| target.address.checked_sub(tls.start));
-                    let slot = made.of(kind, global.then_some(name.as_slice()), at);
+                    // (The library's own variable is told by where it is
+                    // in its block, the image's or the one laid out afresh.)
+                    let own = context.thread_pointer.filter(|_| target.import.is_none() && !target.weak_undefined);
+                    let at = own.and_then(|start| target.address.checked_sub(start));
+                    let bound = global && made.named.contains(name.as_slice()) && kind != ThreadUse::LocalDynamic;
+                    let slot = if plan.template.is_none() || bound || kind == ThreadUse::LocalExec {
+                        made.of(kind, global.then_some(name.as_slice()), at)
+                    } else {
+                        refills.take(made, kind, at)
+                    };
                     // (One name read two ways has a slot of each kind.)
                     let Some(slot) = slot.filter(|&slot| target.got.is_none_or(|got| got == slot)) else {
                         let name = String::from_utf8_lossy(&name);
                         return Err(format!("the link made no slot for this access to the thread-local {name}"));
                     };
                     target.got = Some(slot);
+                    plan.thread_slots.insert(slot);
                     thread_uses.push(bald_elf_replace_tls::used(kind, global.then(|| identity(&name)), rela.sym));
                     continue;
                 }
@@ -335,6 +343,12 @@ pub fn resolve(
         plan.owned.push((plan.stubs.len(), plan.slots.len()));
     }
     plan.gnu_call_deltas = options.hidden_call_targets.changes(&call_deltas)?;
+    if options.shared.is_some() && plan.template.is_some() {
+        if !refills.all(thread_slots.get_or_init(|| bald_elf_replace_tls::slots(image, &linked))) {
+            return Err("a thread-local block laid out afresh leaves a slot of the library's unread".into());
+        }
+        plan.thread_own = refills.filled;
+    }
     Ok(())
 }
 /// The thread-locals among the objects' names that the image defines and

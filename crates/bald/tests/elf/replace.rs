@@ -3725,7 +3725,7 @@ fn a_shared_library_is_re_placed_with_its_exports_interposable() {
     // is told they are: one more is a full link's to tell it of.
     t.obj("lib.c", &lib(50, "__thread int each = 1; int added(int x) { return each + x; }", 9), &pic);
     let log = relink(&t, "libuse.so");
-    assert!(log.contains("a changed object's thread-local data changes each thread's block"), "{log}");
+    assert!(log.contains("the image has no thread-local segment to lay out again"), "{log}");
     assert_eq!(runs(&t), "64 130 4\n1001 2004 4\n", "{log}");
 }
 
@@ -4948,15 +4948,16 @@ fn a_shared_librarys_code_reads_thread_locals_through_the_slots_its_link_made() 
     );
     let hidden = "__attribute__((visibility(\"hidden\")))";
     // The object that has the thread-locals: its data stays where it is
-    // while it is of the same shape, as each thread's block must. (It reads
+    // while it is of the same shape; of another, every thread's block is
+    // laid out again, and the loader told where each variable is. (It reads
     // the one another object reads by its offset as that object does: a GNU
     // link makes every access to such a variable one by its offset, which
     // no patch does.)
     let value = |counter: i32, add: i32, more: &str| {
         format!(
-            "__thread int counter = {counter};\n__thread int spare = 9000;\n{hidden} __thread int quiet = 70;\n\
+            "{more}__thread int counter = {counter};\n__thread int spare = 9000;\n{hidden} __thread int quiet = 70;\n\
              __thread int early __attribute__((tls_model(\"initial-exec\"))) = 3000;\n\
-             {more}int own(void) {{ return counter + quiet + early + spare + {add}; }}\n"
+             int own(void) {{ return counter + quiet + early + spare + {add}; }}\n"
         )
     };
     t.obj("value.c", &value(500, 0, ""), &pic);
@@ -5010,9 +5011,12 @@ fn a_shared_librarys_code_reads_thread_locals_through_the_slots_its_link_made() 
         // The code of the object that has them, and what one starts as.
         ("value.c", value(500, 7, ""), "replace", "9531 3202 9534 124\n"),
         ("value.c", value(600, 7, ""), "patched", "9631 3202 9634 124\n"),
-        // Another thread-local is another block for every thread.
-        ("value.c", value(600, 7, "__thread int more = 4;\n"), "full", "9631 3202 9634 124\n"),
-        ("value.c", value(600, 8, "__thread int more = 4;\n"), "patched", "9631 3202 9634 124\n"),
+        // Another thread-local, before the others, moves each of them in
+        // every thread's block; so does one that grows, and one that goes.
+        ("value.c", value(600, 7, "__thread int more = 4;\n"), "replace", "9631 3202 9634 124\n"),
+        ("value.c", value(600, 8, "__thread long more[3] = {4};\n"), "replace", "9631 3202 9634 124\n"),
+        ("value.c", value(700, 8, "__thread long more[3] = {4};\n"), "patched", "9731 3202 9734 124\n"),
+        ("value.c", value(700, 9, ""), "replace", "9731 3202 9734 124\n"),
     ];
     for (file, source, verdict, says) in edits {
         t.obj(file, &source, if file == "third.c" { &optimized } else { &pic });

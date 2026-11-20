@@ -202,6 +202,11 @@ pub fn apply(
             }
         }
     }
+    for &own in &plan.thread_own {
+        if let (_, Some((at, word))) = bald_elf_replace_tls::refill(machine, own) {
+            put(writes, at, &word.to_le_bytes())?;
+        }
+    }
     for &(at, slot) in &plan.stubs {
         put(writes, at, &machine.stub(at, slot)?)?;
     }

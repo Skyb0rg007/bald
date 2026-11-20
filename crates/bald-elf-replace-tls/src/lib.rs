@@ -1,7 +1,7 @@
 //! Where a re-placing patch puts a changed object's thread-local sections.
 
 use bald_elf_replace_arch::Machine;
-use bald_elf_replace_elf::{Rela, Symbol, u64_at};
+use bald_elf_replace_elf::{RELA_SIZE, Rela, Symbol, Writes, u64_at};
 use bald_elf_replace_image::Image;
 use bald_elf_replace_object::Object;
 use bald_elf_replace_reloc::ThreadUse;
@@ -39,6 +39,86 @@ pub struct Slots<'a> {
     /// (a GNU link reads initial-exec what any object reads so), not by a
     /// patch.
     pub named: FxHashSet<&'a [u8]>,
+    /// Every pair, and every offset slot, of the library's own: what a
+    /// template laid out afresh fills anew ([`Refills`]).
+    pub own: [Vec<u64>; 2],
+}
+
+/// A slot of the library's own that is filled anew: its address, whether
+/// it is a pair, and the variable's offset in the block laid out afresh.
+pub type Refilled = (u64, bool, u64);
+
+/// What tells the loader of a refilled slot, in place of the relocation at
+/// its address, or else the word after its module's and what that holds.
+pub fn refill(machine: Machine, (slot, pair, at): Refilled) -> (Option<Rela>, Option<(u64, u64)>) {
+    let (module, second, thread_offset, bias) = told(machine);
+    let told = |kind: u32| (Some(Rela { offset: slot, sym: 0, kind, addend: at as i64 }), None);
+    match (pair, second) {
+        (false, _) => told(thread_offset),
+        (true, None) => told(module),
+        (true, Some(_)) => (None, Some((slot + 8, at.wrapping_sub(bias)))),
+    }
+}
+
+/// Tell the loader where each refilled slot's variable is now: in
+/// `records`, the table a patch writes whole, or else among the image's
+/// procedure linkage relocations, where a GNU link of AArch64 has a
+/// descriptor's, by writing the addend there.
+pub fn retell(image: &Image<'_>, own: &[Refilled], records: &mut [Rela], writes: &mut Writes) -> Result<(), String> {
+    let machine = image.machine.ok_or("the image's machine is not re-placed")?;
+    let lazy =
+        image.elf.find(b".rela.plt").map(|i| (image.elf.sections[i].offset, image.elf.bytes(i).unwrap_or_default()));
+    for told in own.iter().filter_map(|&own| refill(machine, own).0) {
+        let same = |record: &Rela| record.offset == told.offset && record.kind == told.kind && record.sym == 0;
+        if let Some(record) = records.iter_mut().find(|record| same(record)) {
+            record.addend = told.addend;
+            continue;
+        }
+        let (offset, table) = lazy.ok_or("a refilled thread-local slot has no relocation")?;
+        let records = table.as_chunks::<RELA_SIZE>().0.iter().map(|record| Rela::read(record, 0));
+        let at = records.into_iter().position(|record| record.is_some_and(|record| same(&record)));
+        let at = at.ok_or("a refilled thread-local slot has no relocation")?;
+        writes.put(offset + (at * RELA_SIZE + 16) as u64, told.addend.to_le_bytes().to_vec());
+    }
+    Ok(())
+}
+
+/// The library's own slots as a template laid out afresh has them. Every
+/// object that reads a thread-local is laid out again with it, and each
+/// of its accesses to a variable of the library's own takes the next of
+/// the link's slots of its kind, filled with where the variable is now:
+/// the objects' accesses are the ones the link had ([`uses`]), so a link
+/// in full has as many slots, of the same offsets.
+#[derive(Default)]
+pub struct Refills {
+    given: [FxHashMap<Option<u64>, u64>; 2],
+    pub filled: Vec<Refilled>,
+}
+
+impl Refills {
+    /// The slot for an access of `kind` to what is at offset `at` of the
+    /// block (the block itself, for a local-dynamic access).
+    pub fn take(&mut self, slots: &Slots<'_>, kind: ThreadUse, at: Option<u64>) -> Option<u64> {
+        let (which, key) = match kind {
+            ThreadUse::GeneralDynamic => (0, Some(at?)),
+            ThreadUse::InitialExec => (1, Some(at?)),
+            ThreadUse::LocalDynamic => (0, None),
+            ThreadUse::LocalExec => return None,
+        };
+        if let Some(&slot) = self.given[which].get(&key) {
+            return Some(slot);
+        }
+        let slot = *slots.own[which].get(self.given[which].len())?;
+        self.given[which].insert(key, slot);
+        self.filled.push((slot, which == 0, key.unwrap_or(0)));
+        Some(slot)
+    }
+
+    /// Whether every slot of the library's own was taken: one left is one
+    /// a link in full does not have.
+    pub fn all(&self, slots: &Slots<'_>) -> bool {
+        (0..2).all(|which| self.given[which].len() == slots.own[which].len())
+    }
 }
 
 impl Slots<'_> {
@@ -98,13 +178,19 @@ pub fn slots<'a>(image: &Image<'a>, linked: &dyn Fn(u64) -> bool) -> Slots<'a> {
         match (name, second, at.get(&(rela.offset + 8))) {
             _ if rela.kind == thread_offset => match name {
                 Some(name) if rela.addend == 0 => drop(slots.offsets.entry(name).or_insert(rela.offset)),
-                None if rela.sym == 0 => own(&mut slots.own_offsets, rela.addend as u64),
+                None if rela.sym == 0 => {
+                    own(&mut slots.own_offsets, rela.addend as u64);
+                    slots.own[1].push(rela.offset);
+                }
                 _ => {}
             },
             _ if rela.kind != module => {}
             // A descriptor: the variable's name, or its offset as the addend.
             (Some(name), None, _) if rela.addend == 0 => drop(slots.pairs.entry(name).or_insert(rela.offset)),
-            (None, None, _) if rela.sym == 0 => own(&mut slots.own_pairs, rela.addend as u64),
+            (None, None, _) if rela.sym == 0 => {
+                own(&mut slots.own_pairs, rela.addend as u64);
+                slots.own[0].push(rela.offset);
+            }
             (Some(name), Some(second), Some(offset))
                 if offset.kind == second && offset.sym == rela.sym && offset.addend == 0 =>
             {
@@ -114,6 +200,7 @@ pub fn slots<'a>(image: &Image<'a>, linked: &dyn Fn(u64) -> bool) -> Slots<'a> {
             (None, Some(_), None) if rela.sym == 0 => {
                 if let Some(offset) = word(rela.offset + 8) {
                     own(&mut slots.own_pairs, offset.wrapping_add(bias));
+                    slots.own[0].push(rela.offset);
                 }
             }
             _ => {}
@@ -271,7 +358,7 @@ pub struct Rebuilt {
 pub fn thread_pointer(image: &Image<'_>, template: Option<Rebuilt>, lld: bool, shared: bool) -> Option<u64> {
     let machine = image.machine?;
     if shared {
-        return image.tls.map(|tls| tls.start);
+        return template.map(|template| template.start).or(image.tls.map(|tls| tls.start));
     }
     match template {
         Some(template) => Some(machine.thread_pointer(lld, template.start, template.size, template.align)),

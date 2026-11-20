@@ -199,6 +199,8 @@ pub struct Plan {
     pub thread_local: FxHashMap<(usize, usize), u64>,
     /// The image's slots for exported thread-locals that the objects read.
     pub thread_slots: FxHashSet<u64>,
+    /// A shared library's own slots that a template laid out afresh refills.
+    pub thread_own: Vec<bald_elf_replace_tls::Refilled>,
     /// `Options::unfold`, for the layout.
     pub unfold: FxHashSet<Vec<u8>>,
     pub globals: FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
@@ -396,6 +398,7 @@ pub fn plan(
         template: None,
         thread_local: FxHashMap::default(),
         thread_slots: FxHashSet::default(),
+        thread_own: Vec::new(),
         unfold: options.unfold.clone(),
         globals: FxHashMap::default(),
         preemptible: FxHashMap::default(),
