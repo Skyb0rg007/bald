@@ -66,6 +66,7 @@ impl<'a> Insertions<'a> {
         &mut self,
         storage: &'a LinkStorage,
         dsos: &[bald_dynamic::SharedObject<'a>],
+        files: &[bald_input_types::FileRef<'_>],
         resolution: &bald_resolve_types::Resolution<'_>,
     ) {
         if self.parts.is_empty() && self.deferred.is_empty() {
@@ -73,9 +74,11 @@ impl<'a> Insertions<'a> {
         }
         // lld's insertion ranks order resolvers only for IFUNCs the output
         // defines (IRELATIVE): one resolver may call another. Imported
-        // IFUNCs keep input order and bind after every other import.
-        let _ = (dsos, resolution);
-        if !storage.has_ifunc_definitions() {
+        // IFUNCs keep input order and bind after every other import. The
+        // storage flag also counts archive members that never load, and
+        // LTO inputs only show their types once compiled: ask the
+        // resolution which definitions the output really has.
+        if !storage.has_ifunc_definitions() || !defines_global_ifunc(files, resolution) {
             *self = Self::default();
             return;
         }
@@ -120,6 +123,30 @@ impl<'a> Insertions<'a> {
             Part::Names(range, _) => self.names[range.start].0,
         });
     }
+}
+
+/// Whether a global binds to an IFUNC definition the output contains.
+fn defines_global_ifunc(
+    files: &[bald_input_types::FileRef<'_>],
+    resolution: &bald_resolve_types::Resolution<'_>,
+) -> bool {
+    use bald_resolve_types::Definition;
+    use rayon::prelude::*;
+    resolution.globals.par_iter().with_min_len(1 << 14).enumerate().any(|(index, global)| match global.def {
+        Definition::Section(origin) => files
+            .get(origin.file.index())
+            .and_then(|file| file.symbols.get(origin.sym.index()))
+            .is_some_and(|symbol| symbol.sym_type() == bald_elf_types::STT_GNU_IFUNC),
+        Definition::LinkerDefined => resolution
+            .script_symbol(bald_input_types::GlobalId::from_usize_unchecked(index))
+            .is_some_and(|symbol| symbol.sym_type == bald_elf_types::STT_GNU_IFUNC),
+        Definition::Common { .. }
+        | Definition::Absolute { .. }
+        | Definition::WeakUndef
+        | Definition::DeferredUndef
+        | Definition::Dynamic { .. }
+        | Definition::DiscardedCommon { .. } => false,
+    })
 }
 
 /// How many names `source_names` gives `source`.

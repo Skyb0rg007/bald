@@ -25,7 +25,9 @@ output. Behaviour compatibility and determinism are.
    - IRELATIVE (ifunc resolver) order. Resolvers can call back into the
      program, so a resolver must find what it calls already bound. Resolvers
      the output defines follow LLD's symbol insertion order, since one may call
-     another. Imported IFUNCs bind after every other import;
+     another. Bald computes that order only when a global binds to an IFUNC
+     definition the output contains (an unloaded archive member's IFUNC does
+     not count). Imported IFUNCs bind after every other import;
    - symbol interposition and lookup order;
    - section placement order within output sections. It sets code locality, and
      `--symbol-ordering-file`, `--call-graph-ordering-file`, linker scripts and
