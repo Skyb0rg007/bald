@@ -1,0 +1,19 @@
+[package]
+name = "bald-veneer-moves"
+include.workspace = true
+license.workspace = true
+description.workspace = true
+version = "1.0.0"
+edition.workspace = true
+
+[dependencies]
+bald-elf-types = { path = "../bald-elf-types" }
+bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-veneer-pads = { path = "../bald-veneer-pads" }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+bald-address-domains = { path = "../bald-address-domains" }
+bald-output-section-bits = { path = "../bald-output-section-bits" }

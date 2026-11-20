@@ -7,6 +7,7 @@ use bald_reloc_scan_ppc64::calls::{thunk_slots, thunk_slots_bound};
 use bald_veneer_bins::{Call, FileWalk, Origin, call_chunks};
 use bald_veneer_boundaries::BoundarySearch;
 use bald_veneer_calls::{VeneerLayout, aarch64_target, file_calls, group_bytes, in_range, shares_addresses};
+use bald_veneer_moves::Moves;
 use bald_veneer_pads::{PAD_SIZE, PAD_TAG, Pads};
 use bald_veneer_routes::{calls::CallRoutes, first_use_targets, merge_keys};
 use rayon::prelude::*;
@@ -682,10 +683,14 @@ fn far_parts(
     files: &[FileRef],
     layout: VeneerLayout<'_, '_>,
     range: i64,
-    plan: &Plan,
+    (plan, islands): (&Plan, &Islands),
     bases: &[usize],
 ) -> anyhow::Result<Option<Vec<Buckets>>> {
     let far = plan.far.as_deref().unwrap_or_default();
+    // Inputs after a script anchor move as the script says, not by islands.
+    let anchored = islands.sections.iter().any(|section| section.anchors.iter().any(Option::is_some));
+    let spans = islands.sections.iter().map(|section| (section.output, section.spans(islands.stride).collect()));
+    let moves = (!anchored).then(|| Moves::new(&plan.addresses, layout.outsecs, spans, &islands.pads)).flatten();
     if far.len() != files.len() {
         return Err(bald_error::internal("aarch64 thunk plan lost its branch relocation counts"));
     }
@@ -701,17 +706,32 @@ fn far_parts(
                     let Origin::Known { shndx, at, sym, addend } = planned_call.origin else {
                         return Err(bald_error::internal("aarch64 thunk plan kept a branch of unknown origin"));
                     };
-                    let placement = layout.placements[file_idx]
-                        .get(shndx as usize)
-                        .filter(|p| p.out_sec.output_section() == Some(planned_call.out_sec));
-                    let target = aarch64_target(layout, obj, file_idx, shndx as usize, sym.index(), addend.into());
-                    let (Some(placement), Some(target)) = (placement, target) else {
-                        return Err(bald_error::internal(
-                            "aarch64 branch changed its section or symbol during thunk layout",
-                        ));
+                    let found = || -> anyhow::Result<(u64, u64)> {
+                        let placement = layout.placements[file_idx]
+                            .get(shndx as usize)
+                            .filter(|p| p.out_sec.output_section() == Some(planned_call.out_sec));
+                        let target = aarch64_target(layout, obj, file_idx, shndx as usize, sym.index(), addend.into());
+                        let (Some(placement), Some(target)) = (placement, target) else {
+                            return Err(bald_error::internal(
+                                "aarch64 branch changed its section or symbol during thunk layout",
+                            ));
+                        };
+                        let osec = &layout.outsecs[planned_call.out_sec];
+                        Ok((osec.addr + placement.offset + u64::from(at), target))
                     };
-                    let osec = &layout.outsecs[planned_call.out_sec];
-                    let call = Call { site: osec.addr + placement.offset + u64::from(at), target, ..*planned_call };
+                    // Moved from the plan where the output's layout is known
+                    // exactly; found again from its relocation otherwise.
+                    let moved = moves.as_ref().map(|moves| {
+                        (moves.site(planned_call.out_sec, planned_call.site), moves.target(planned_call.target))
+                    });
+                    let (site, target) = match moved {
+                        Some((Some(site), Some(target))) => (site, target),
+                        _ => found()?,
+                    };
+                    debug_assert!(moved.is_none_or(|moved| moved.0.is_none()
+                        || moved.1.is_none()
+                        || found().ok() == Some((site, target))));
+                    let call = Call { site, target, ..*planned_call };
                     if call.in_reach(range) {
                         continue;
                     }
@@ -747,7 +767,7 @@ pub fn route(
         return Err(bald_error::internal("aarch64 thunk plan lost its branch relocation counts"));
     }
     let parts = match far_bases(plan, layout, islands, range) {
-        Some(far_bases) => far_parts(files, layout, range, plan, &far_bases)?,
+        Some(far_bases) => far_parts(files, layout, range, (plan, islands), &far_bases)?,
         None => walk_parts(files, layout, range, plan)?,
     };
     let Some(mut parts) = parts else {

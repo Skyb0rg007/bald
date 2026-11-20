@@ -18,6 +18,7 @@ bald-veneer-bins = { path = "../bald-veneer-bins" }
 bald-veneer-calls = { path = "../bald-veneer-calls" }
 bald-veneer-boundaries = { path = "../bald-veneer-boundaries" }
 bald-veneer-pads = { path = "../bald-veneer-pads" }
+bald-veneer-moves = { path = "../bald-veneer-moves" }
 bald-parallel-write = { path = "../bald-parallel-write" }
 anyhow.workspace = true
 bald-error = { path = "../bald-error" }

@@ -7836,6 +7836,7 @@ dependencies = [
  "bald-veneer-bins",
  "bald-veneer-boundaries",
  "bald-veneer-calls",
+ "bald-veneer-moves",
  "bald-veneer-pads",
  "bald-veneer-ranges",
  "bald-veneer-routes",
@@ -17690,6 +17691,17 @@ dependencies = [
  "bald-reloc-scan-ppc32",
  "bald-resolve-types",
  "bald-veneer-bins",
+]
+
+[[package]]
+name = "bald-veneer-moves"
+version = "1.0.0"
+dependencies = [
+ "bald-address-domains",
+ "bald-elf-types",
+ "bald-layout-merge-types",
+ "bald-output-section-bits",
+ "bald-veneer-pads",
 ]
 
 [[package]]
