@@ -549,7 +549,11 @@ pub fn build_dynamic_shape(
             outsecs,
             &got,
             access.get(),
-            toc_base,
+            (
+                toc_base,
+                !opts.output.lld
+                    && matches!(opts.output.arch, bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::X86),
+            ),
             !opts.output.lld && dyn_info.is_some() && (opts.output.arch.is_aarch64() || opts.output.arch.is_riscv()),
         )
     };

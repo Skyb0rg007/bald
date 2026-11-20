@@ -107,6 +107,8 @@ pub(super) fn symbols<'link>(
                 name.extend_from_slice(prefix.as_bytes());
                 match targets.get(&target).and_then(|name| *name) {
                     Some(target_name) => name.extend_from_slice(target_name),
+                    // lld names a section symbol's thunk with its empty name.
+                    None if layout.target.lld => {}
                     None => {
                         use std::io::Write as _;
                         let _ = write!(name, "0x{target:x}");

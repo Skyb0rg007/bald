@@ -72,6 +72,8 @@ pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
         // GNU anchors all non-TLS NOBITS orphans after default .bss, then
         // preserves encounter order across read-only and writable orphans.
         1
+    } else if !lld && s.flags & SHF_ALLOC == 0 {
+        bald_gnu_default_order::nonalloc_tie(&s.name)
     } else if !lld && rank == 27 {
         match s.name.as_ref() {
             b".rodata" => 0,

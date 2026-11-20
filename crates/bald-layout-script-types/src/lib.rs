@@ -587,7 +587,13 @@ impl EhFrames {
         {
             return Some(outsecs[eh_sec].addr + self.relocation_offset(section, offset)?);
         }
-        let out_off = self.frags.get(at).map_or(self.size.saturating_sub(4), |f| f.out_off);
+        let out_off = match self.frags.get(at) {
+            Some(frag) => frag.out_off,
+            // lld writes no terminator: a label past every kept record (crtend's
+            // `__FRAME_END__`) is at the section's start, as its EhInputSection is.
+            None if self.input == bald_eh_frame_policy::Input::Lld => return Some(outsecs[eh_sec].addr),
+            None => self.size.saturating_sub(4),
+        };
         Some(outsecs[eh_sec].addr + self.base + out_off)
     }
     pub fn rewrite_record(&self, offset: u64) -> Option<&bald_eh_frame_rewrite::Record> {

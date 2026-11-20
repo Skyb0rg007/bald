@@ -11,6 +11,7 @@ bald-layout-insert-contract = { path = "../bald-layout-insert-contract" }
 bald-layout-default-names = { path = "../bald-layout-default-names" }
 bald-elf-types = { path = "../bald-elf-types" }
 bald-layout-merge-types = { path = "../bald-layout-merge-types" }
+bald-gnu-default-order = { path = "../bald-gnu-default-order" }
 
 [lints]
 workspace = true

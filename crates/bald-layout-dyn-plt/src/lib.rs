@@ -84,7 +84,8 @@ pub fn configure_plt_relocations(
     // SPARC's loader binds a symbol by rewriting its PLT entry's code, so its
     // `.plt` is writable.
     let sparc = arch == Arch::Sparc64;
-    let plt_flags = SHF_ALLOC | SHF_EXECINSTR | if sparc { SHF_WRITE } else { 0 };
+    let plt_flags =
+        SHF_ALLOC | SHF_EXECINSTR | if sparc { SHF_WRITE } else { 0 } | aarch64_purecode(arch, metadata.lld);
     // PowerPC's names are GNU ld's (ppc64, and ppc32's secure PLT): the
     // call stubs and lazy-binding resolver are `.glink`, which ld's scripts
     // put in `.text`, and `.plt` is the psABI's table of loader-filled
@@ -102,6 +103,13 @@ pub fn configure_plt_relocations(
         let id = outsecs.get_payload_sec(b".plt", plt_flags, SHT_PROGBITS);
         outsecs.secs[id].size = 16 + plt_count * 16;
         outsecs.secs[id].set_generated_alignment(16);
+        outsecs.secs[id].entsize = if metadata.lld {
+            0
+        } else if arch == Arch::X86 {
+            4
+        } else {
+            16
+        };
         id
     });
     let code_name = if split_ibt { b".plt.sec".as_slice() } else { code_name };
@@ -147,6 +155,12 @@ pub fn configure_plt_relocations(
     };
     section.size = header_size - stub + plt_count * entry_size;
     section.set_generated_alignment(payload_alignment);
+    // GNU's x86 backends record each PLT's entry size (i386's lazy one as 4,
+    // as UnixWare did) and the GOT word.
+    let gnu_x86 = x86 && !metadata.lld;
+    if gnu_x86 {
+        section.entsize = if arch == Arch::X86 && !split_ibt { 4 } else { entry_size };
+    }
     section.size += u64::from(matches!(arch, Arch::Ppc64 | Arch::Ppc64Be))
         * (bald_elf_ppc64::plt_notoc_shift(plt_count)
             + if protection.ppc64_power10_stubs && metadata.canonical_plts.iter().next().is_none() { 0 } else { 32 });
@@ -187,6 +201,9 @@ pub fn configure_plt_relocations(
         _ => (arch.got_plt_reserved() + plt_count) * word,
     };
     section.set_generated_alignment(payload_alignment);
+    if gnu_x86 {
+        section.entsize = word;
+    }
     PltLayout {
         relocations: Some(rela_plt),
         sections: Some(PltSections {
@@ -232,4 +249,10 @@ pub fn configure_reserved_got_plt(
     section.size = arch.got_plt_reserved() * arch.word_size();
     section.set_generated_alignment(payload_alignment);
     Some(id)
+}
+
+/// lld marks AArch64's `.plt` and `.iplt` SHF_AARCH64_PURECODE: their
+/// entries only load from `.got.plt`.
+pub fn aarch64_purecode(arch: Arch, lld: bool) -> u64 {
+    if lld && arch.is_aarch64() { 0x2000_0000 } else { 0 }
 }

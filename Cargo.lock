@@ -6173,6 +6173,7 @@ name = "bald-layout-builtin-order"
 version = "1.0.0"
 dependencies = [
  "bald-elf-types",
+ "bald-gnu-default-order",
  "bald-layout-default-names",
  "bald-layout-insert-contract",
  "bald-layout-merge-types",

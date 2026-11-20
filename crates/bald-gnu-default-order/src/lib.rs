@@ -95,6 +95,14 @@ const STATEMENTS: &[&[u8]] = &[
     b".debug_sup",
     b".gnu.attributes",
 ];
+/// Where GNU ld 2.44 puts a non-alloc output section no script names: its
+/// statement's order, and an orphan after `.comment`, which ldelf.c holds
+/// for them, ahead of the debug sections.
+pub fn nonalloc_tie(name: &[u8]) -> u8 {
+    let position = |wanted: &[u8]| STATEMENTS.iter().position(|statement| *statement == wanted);
+    let index = position(name).map_or_else(|| 2 * position(b".comment").unwrap_or(0) + 1, |index| 2 * index);
+    u8::try_from(index).unwrap_or(u8::MAX)
+}
 /// Virtual descriptions used when a positional INSERT moves the default prefix.
 pub fn statements() -> &'static [&'static [u8]] {
     STATEMENTS

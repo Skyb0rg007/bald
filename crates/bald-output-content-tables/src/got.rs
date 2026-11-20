@@ -158,18 +158,18 @@ pub fn write(output: &mut [u8], resolution: &Resolution, layout: GotLayout<'_, '
     // address of `_DYNAMIC` (see `GotTable::new`). GNU ld does the same on
     // SPARC, where glibc's static PIE start-up reads it, and ppc32 reserves
     // GOT[0] for it for the same reason.
-    if matches!(
-        layout.arch,
-        Arch::Aarch64
-            | Arch::Aarch64Be
-            | Arch::S390x
-            | Arch::Sparc64
-            | Arch::Ppc32
-            | Arch::Riscv64
-            | Arch::Riscv64Be
-            | Arch::Riscv32
-            | Arch::Riscv32Be
-    ) && section_size >= word
+    if (matches!(layout.arch, Arch::Aarch64 | Arch::Aarch64Be) && !layout.lld
+        || matches!(
+            layout.arch,
+            Arch::S390x
+                | Arch::Sparc64
+                | Arch::Ppc32
+                | Arch::Riscv64
+                | Arch::Riscv64Be
+                | Arch::Riscv32
+                | Arch::Riscv32Be
+        ))
+        && section_size >= word
         || (layout.arch.is_arm() || layout.arch.is_loongarch())
             && !layout.arm_plt
             && layout.got.entries.first().map_or(layout.got.size, |entry| entry.1) >= layout.got.word

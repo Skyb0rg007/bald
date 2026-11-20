@@ -652,6 +652,7 @@ pub fn assign_addresses<'link>(
         retain: retain_set.as_ref(),
         folded,
         lazy_locals: options.lazy_local_values,
+        removed: std::sync::OnceLock::new(),
     };
     let localize_hidden = options.sections.shared || options.localize_hidden && layout.synthetic.dyn_info.is_some();
     // GNU exports synthesized bounds even with hidden/internal visibility.

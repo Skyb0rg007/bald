@@ -63,12 +63,12 @@ pub fn collect(
     } = pre;
     let mut got = GotTable::new(scan_options.arch);
     got.no_relaxable_addresses = true;
-    let reserved = if !scan_options.prepare.lld_exports && scan_options.arch.is_arm() {
-        3
-    } else if !scan_options.prepare.lld_exports && scan_options.arch.is_loongarch() {
-        1
-    } else {
-        scan_options.arch.got_reserved()
+    let (gnu, arch) = (!scan_options.prepare.lld_exports, scan_options.arch);
+    let reserved = match () {
+        _ if gnu && arch.is_arm() => 3,
+        _ if gnu && arch.is_loongarch() => 1,
+        _ if !gnu && arch.is_aarch64() => 0,
+        _ => arch.got_reserved(),
     };
     got.size = reserved * got.word;
     let mut iplt = IpltTable::default();

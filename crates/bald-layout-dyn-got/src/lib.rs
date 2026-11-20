@@ -77,8 +77,9 @@ pub fn configure_ifunc_sections(
     // from the regular PLT's `.glink` payload and its independent sizing.
     let script_iplt = arch.is_ppc64() && !lld || replacing_script && matches!(arch, Arch::Ppc64 | Arch::Ppc64Be);
     let name = if script_iplt { b".text.iplt".as_slice() } else { b".iplt".as_slice() };
-    let iplt_section = outsecs.get_payload_sec(name, SHF_ALLOC | SHF_EXECINSTR, SHT_PROGBITS);
-    outsecs.secs[iplt_section].flags |= SHF_ALLOC | SHF_EXECINSTR;
+    let flags = SHF_ALLOC | SHF_EXECINSTR | if lld && arch.is_aarch64() { 0x2000_0000 } else { 0 };
+    let iplt_section = outsecs.get_payload_sec(name, flags, SHT_PROGBITS);
+    outsecs.secs[iplt_section].flags |= flags;
 
     // ppc64 has an address stub and two call stubs per IFUNC.
     outsecs.secs[iplt_section].size = match arch {
@@ -132,7 +133,7 @@ pub fn configure_got_section(
     outsecs: &mut OutSecs,
     got: &GotTable,
     resolution: &Resolution,
-    toc_base: bool,
+    (toc_base, gnu_x86): (bool, bool),
     force: bool,
 ) -> Option<OutputSectionId> {
     // ppc64 code names `.TOC.` (`.got` + 0x8000) wherever it sets up r2, and
@@ -154,6 +155,9 @@ pub fn configure_got_section(
     }
     let payload_alignment = got.word;
     section.size = got.size;
+    if gnu_x86 && got.size != 0 {
+        section.entsize = got.word;
+    }
     section.set_generated_alignment(payload_alignment);
     Some(index)
 }

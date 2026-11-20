@@ -51,9 +51,27 @@ pub struct FileSymbolContext<'a, 'link, 'retain> {
     /// A thunk-planning layout values eligible locals on demand instead
     /// (`bald_layout_local_value`); debug builds still assign and compare.
     pub lazy_locals: bool,
+    /// GNU: the outputs left out of the image, filled on first use.
+    pub removed: std::sync::OnceLock<Vec<bool>>,
 }
 
 impl<'a, 'link> FileSymbolContext<'a, 'link, '_> {
+    /// GNU ld drops a local whose output section it removed as empty
+    /// (crtbegin's `__TMC_LIST__` in `.tm_clone_table`); a global moves to a
+    /// neighbour (`_bfd_nearby_section`). lld keeps both.
+    fn in_removed_output(&self, placement: &Placement) -> bool {
+        let Some(out) = placement.out_sec.output_section().filter(|_| !self.prep.lld) else {
+            return false;
+        };
+        let removed = self.removed.get_or_init(|| {
+            let mut removed = vec![true; self.layout.sections.outsecs.len()];
+            for id in &self.layout.sections.order {
+                removed[id.index()] = false;
+            }
+            removed
+        });
+        removed.get(out.index()).copied().unwrap_or(false)
+    }
     fn local_layout(&self) -> bald_layout_local_value::LocalLayout<'a, 'link> {
         bald_layout_local_value::LocalLayout {
             placements: &self.layout.sections.placements,
@@ -215,21 +233,25 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
             | (u8::from(discarded_merge || placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED))
                 * DISCARDED)
             | (u8::from(symbol_type == STT_TLS && !undefined) * TLS);
+    // A label in a rebuilt `.eh_frame` (crtend's `__FRAME_END__`) keeps its
+    // place there, as GNU ld and lld list it; one in a dropped record goes.
+    let eh_label =
+        placed.filter(|(_, placement)| !undefined && placement.out_sec == EH_FRAME_SEC).and_then(|(section, _)| {
+            let id = InputSectionId::new(FileId::from_usize_unchecked(file_index), section);
+            context.layout.eh_frame_label(id, symbol.st_value)
+        });
     let dropped = discarded_merge
-        || placed.is_some_and(|(_, placement)| placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC);
-    if !undefined
-        && let Some((section, placement)) = placed
-        && placement.out_sec == EH_FRAME_SEC
-        && let Some(address) = context
-            .layout
-            .eh_frame_label(InputSectionId::new(FileId::from_usize_unchecked(file_index), section), symbol.st_value)
-    {
+        || placed.is_some_and(|(_, placement)| {
+            placement.out_sec == DROPPED || placement.out_sec == EH_FRAME_SEC && eh_label.is_none()
+        });
+    let removed = symbol_type != STT_SECTION && placed.is_some_and(|(_, p)| context.in_removed_output(p));
+    if let Some(address) = eh_label {
         *value_slot = SymbolValue::resolved(address);
     }
     // GNU records the resolver; a directly referenced lld IFUNC records its stub.
     let mut record_value = None;
     let mut canonical_ifunc = false;
-    if !undefined && !dropped {
+    if !undefined && !dropped && eh_label.is_none() {
         let value = if !CURSOR
             && context.deletions.is_empty()
             && !symbol.is_abs()
@@ -299,7 +321,13 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
                 == bald_layout_local_value::value(context.local_layout(), file_index, object, index)
     );
     merge_slot.write(flags | (u8::from(WIDE && value_slot.resolved_value() >= SMALL_ADDRESS_LIMIT) * WIDE_ADDRESS));
-    if !context.prep.emit_symtab || context.discard_locals || symbol_type == STT_SECTION || undefined || dropped {
+    if !context.prep.emit_symtab
+        || context.discard_locals
+        || symbol_type == STT_SECTION
+        || undefined
+        || dropped
+        || removed
+    {
         return None;
     }
     let name_tail = object.sym_name_tail(symbol);
@@ -327,6 +355,8 @@ fn visit_local<'a, 'link, const CURSOR: bool, const IFUNCS: bool, const WIDE: bo
         symbol_section(if placement.out_sec == MERGE_SEC {
             let fragment = &merge[placement.merge_map().index()];
             context.prep.sec_shndx[fragment.outsec.index()]
+        } else if placement.out_sec == EH_FRAME_SEC {
+            context.prep.sec_shndx[context.layout.synthetic.eh_sec?.index()]
         } else {
             context.prep.sec_shndx[placement.out_sec.output_index()]
         })
