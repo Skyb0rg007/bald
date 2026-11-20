@@ -594,30 +594,121 @@ pub fn load_config(
     Ok([def.rva, u64::from(size)])
 }
 
-/// The first CFG field the load configuration is too small to contain, as LLD warns.
-pub fn config_warning(file: &[u8], opts: &PeOptions, prepared: &Prepared<'_>, config: Option<&Def>) -> Option<String> {
+/// lld-link's checkLoadConfig: the structure's alignment, then each CFG
+/// field `/guard:cf` needs, in order, until one the structure is too small
+/// to contain; a field differing from the linker's table or count is not
+/// set correctly.
+pub fn config_warning(
+    file: &[u8],
+    (objects, symbols): (&[CoffObject<'_>], &Symbols<'_>),
+    opts: &PeOptions,
+    prepared: &Prepared<'_>,
+    config: Option<&Def>,
+) -> Vec<String> {
+    let Some(def) = config.filter(|_| !opts.gnu_ld) else { return Vec::new() };
+    let mut warnings = Vec::new();
+    let expected = if prepared.i386 { 4 } else { 8 };
+    let chunk_align = def.source().and_then(|(object, symbol)| {
+        let object = objects.get(object)?;
+        let section = usize::try_from(object.symbols.get(symbol)?.section_number).ok()?.checked_sub(1)?;
+        Some(bald_coff_types::align_of_characteristics(object.sections.get(section)?.characteristics))
+    });
+    if let Some(align) = chunk_align.filter(|&align| align < expected) {
+        warnings.push(format!(
+            "'_load_config_used' is misaligned (expected alignment to be {expected} bytes, got {align} instead)"
+        ));
+    } else if def.rva % expected != 0 {
+        warnings.push(format!(
+            "'_load_config_used' is misaligned (RVA is 0x{:X} not aligned to {expected} bytes)",
+            def.rva
+        ));
+    }
     if !opts.guard_cf {
-        return None;
+        return warnings;
     }
-    let def = config?;
     let section = &prepared.outsecs[def.out.index()];
-    let at = usize::try_from(section.file_off + def.rva - section.rva).ok()?;
-    let size = u32::from_le_bytes(file.get(at..at.checked_add(4)?)?.try_into().ok()?);
-    let fields = if prepared.i386 {
-        [
-            (true, 0x5c, "GuardFlags"),
-            (opts.guard_longjmp, 0x78, "GuardLongJumpTargetCount"),
-            (opts.guard_ehcont, 0xac, "GuardEHContinuationCount"),
-        ]
-    } else {
-        [
-            (true, 0x94, "GuardFlags"),
-            (opts.guard_longjmp, 0xc0, "GuardLongJumpTargetCount"),
-            (opts.guard_ehcont, 0x118, "GuardEHContinuationCount"),
-        ]
+    let Some(at) = usize::try_from(section.file_off + def.rva - section.rva).ok() else { return warnings };
+    let read = |offset: usize, width: usize| -> Option<u64> {
+        let bytes = file.get(at.checked_add(offset)?..at.checked_add(offset + width)?)?;
+        Some(bytes.iter().rev().fold(0, |value, &byte| (value << 8) | u64::from(byte)))
     };
-    if let Some((_, _, field)) = fields.iter().find(|&&(enabled, end, _)| enabled && size < end) {
-        return Some(format!("'_load_config_used' structure too small to include {field}"));
+    let Some(size) = read(0, 4) else { return warnings };
+    let (word, prefix) = if prepared.i386 { (4, "_") } else { (8, "") };
+    let name = |base: &str| format!("{prefix}{base}");
+    // A linker table is at its RVA from the image base; a count or flags word is absolute.
+    let table = |offset, base: &str| {
+        let rva = symbols.definitions.get(name(base).as_bytes()).filter(|def| def.source().is_none())?.rva;
+        Some(read(offset, word)? != opts.image_base + rva)
+    };
+    let absolute = |offset, width, base: &str| {
+        let value = *symbols.absolutes.get(name(base).as_bytes())?;
+        Some(read(offset, width)? != value)
+    };
+    // (field, its offset and width, the linker symbol, table or absolute),
+    // grouped by the guard level that needs them.
+    let (flags_end, iat_end, longjmp_end, ehcont_end) =
+        if prepared.i386 { (0x5c, 0x70, 0x78, 0xac) } else { (0x94, 0xb0, 0xc0, 0x118) };
+    let offsets: [usize; 9] = if prepared.i386 {
+        [0x50, 0x54, 0x58, 0x68, 0x6c, 0x70, 0x74, 0xa4, 0xa8]
+    } else {
+        [0x80, 0x88, 0x90, 0xa0, 0xa8, 0xb0, 0xb8, 0x108, 0x110]
+    };
+    type Check<'s> = (&'s str, usize, usize, &'s str, bool);
+    let groups: [(bool, &str, u64, Vec<Check<'_>>); 3] = [
+        (
+            true,
+            "GuardFlags",
+            flags_end,
+            vec![
+                ("GuardCFFunctionTable", offsets[0], word, "__guard_fids_table", true),
+                ("GuardCFFunctionCount", offsets[1], word, "__guard_fids_count", false),
+                ("GuardFlags", offsets[2], 4, "__guard_flags", false),
+            ]
+            .into_iter()
+            .chain(
+                (size >= iat_end)
+                    .then_some([
+                        ("GuardAddressTakenIatEntryTable", offsets[3], word, "__guard_iat_table", true),
+                        ("GuardAddressTakenIatEntryCount", offsets[4], word, "__guard_iat_count", false),
+                    ])
+                    .into_iter()
+                    .flatten(),
+            )
+            .collect(),
+        ),
+        (
+            opts.guard_longjmp,
+            "GuardLongJumpTargetCount",
+            longjmp_end,
+            vec![
+                ("GuardLongJumpTargetTable", offsets[5], word, "__guard_longjmp_table", true),
+                ("GuardLongJumpTargetCount", offsets[6], word, "__guard_longjmp_count", false),
+            ],
+        ),
+        (
+            opts.guard_longjmp && opts.guard_ehcont,
+            "GuardEHContinuationCount",
+            ehcont_end,
+            vec![
+                ("GuardEHContinuationTable", offsets[7], word, "__guard_eh_cont_table", true),
+                ("GuardEHContinuationCount", offsets[8], word, "__guard_eh_cont_count", false),
+            ],
+        ),
+    ];
+    for (enabled, needed, end, checks) in groups {
+        if !enabled {
+            break;
+        }
+        if size < end {
+            warnings.push(format!("'_load_config_used' structure too small to include {needed}"));
+            break;
+        }
+        for (field, offset, width, symbol, is_table) in checks {
+            let wrong = if is_table { table(offset, symbol) } else { absolute(offset, width, symbol) };
+            if wrong == Some(true) {
+                warnings.push(format!("{field} not set correctly in '_load_config_used'"));
+            }
+        }
     }
-    None
+    warnings
 }

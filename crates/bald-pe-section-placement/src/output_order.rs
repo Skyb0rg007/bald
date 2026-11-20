@@ -12,10 +12,13 @@ pub fn order_gnu_sections(outsecs: &[OutSec], order: &mut [OutputSectionId]) {
     order.sort_by_key(|&index| {
         let section = &outsecs[index.index()];
         let name = section.name.as_slice();
+        // GNU puts a read-only orphan (`.buildid`) right after `.rdata`,
+        // ahead of the `.eh_frame` statement that follows it.
         let (rank, orphan) = match name {
             b".text" => (0, false),
             b".data" => (1, false),
-            b".rdata" | b".eh_frame" | b".cvinfo" | b".buildid" => (2, false),
+            b".rdata" | b".cvinfo" | b".buildid" => (2, false),
+            b".eh_frame" => (2, true),
             b".pdata" => (3, false),
             b".xdata" => (4, false),
             b".bss" => (5, false),
@@ -31,7 +34,7 @@ pub fn order_gnu_sections(outsecs: &[OutSec], order: &mut [OutputSectionId]) {
             _ if section.chars & IMAGE_SCN_MEM_WRITE != 0 => (1, true),
             _ => (2, true),
         };
-        (rank, orphan, dwarf_rank(name), index)
+        (rank, orphan, name == b".eh_frame", dwarf_rank(name), index)
     });
 }
 

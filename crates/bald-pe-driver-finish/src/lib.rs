@@ -628,13 +628,23 @@ pub fn finish<'link>(
             &if pe_args.lld_output_def || ld_lld {
                 bald_pe_implib::image_def::definition_file(&linked.exports, &linked.image)
             } else {
-                driver_definition_file(
+                let mut file = driver_definition_file(
                     definition_name,
                     dll.then_some(opts.dll_name.as_slice()),
                     &linked.exports,
                     (!ld_lld && !pe_args.lld_link).then_some(pe_args.leading_underscore.unwrap_or(i386)),
                     opts.image_base,
-                )
+                );
+                // GNU repeats the input .def's other statements after LIBRARY.
+                if let Some(definition) = module_definition.as_ref().filter(|_| !pe_args.lld_link) {
+                    let at = if file.starts_with(b"LIBRARY") || file.starts_with(b"NAME") {
+                        file.iter().position(|&b| b == b'\n').map_or(file.len(), |n| n + 1)
+                    } else {
+                        0
+                    };
+                    file.splice(at..at, definition.gnu_output_def_header());
+                }
+                file
             },
             output_transaction,
         )

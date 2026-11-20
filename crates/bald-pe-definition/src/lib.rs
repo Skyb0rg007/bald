@@ -1,7 +1,7 @@
 //! Windows module-definition parser retaining byte-string export identities.
 use anyhow::{Context, Result, bail, ensure};
 use bald_pe_definition_dotted as dotted;
-use bald_pe_definition_types::{DefImport, ModuleDefinition};
+use bald_pe_definition_types::{DefImport, DefSection, ModuleDefinition};
 use bald_pe_export_request::ExportRequest;
 use bald_pe_write_types::ExportRenames;
 use bstr::{BStr, BString, ByteSlice};
@@ -506,13 +506,14 @@ fn export_spec(source: &str, tokens: &[(usize, Token)], at: &mut usize, gnu: boo
         }),
     })
 }
-fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
+fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<(String, DefSection)> {
     let (name, _) = tokens.first().and_then(Token::word).context("section name expected")?;
     ensure!(!name.is_empty() && !name.contains(&b','), "{source}:{line}: invalid section name");
     let mut at = 1;
+    let mut class = None;
     if tokens.get(at).is_some_and(|t| is_keyword(t, "CLASS")) {
         at += 1;
-        ensure!(tokens.get(at).and_then(Token::word).is_some(), "{source}:{line}: class name expected");
+        class = Some(tokens.get(at).and_then(Token::word).context(format!("{source}:{line}: class name expected"))?.0);
         at += 1;
     }
     let mut flags = String::new();
@@ -531,8 +532,15 @@ fn section_spec(source: &str, line: usize, tokens: &[Token]) -> Result<String> {
         });
     }
     ensure!(!flags.is_empty(), "{source}:{line}: section attributes expected");
+    let section = DefSection { name: name.to_owned(), class: class.map(BStr::to_owned), flags: flags.clone() };
     let name = name.to_str().context("non-UTF-8 section names are unsupported")?;
-    Ok(format!("/section:{name},{flags}"))
+    Ok((format!("/section:{name},{flags}"), section))
+}
+fn push_section(result: &mut ModuleDefinition, source: &str, line: usize, tokens: &[Token]) -> Result<()> {
+    let (directive, section) = section_spec(source, line, tokens)?;
+    result.directives.push(directive);
+    result.sections.push(section);
+    Ok(())
 }
 /// Parse the `.def` constructs whose semantics the PE backend can currently
 /// preserve. Unsupported image-setting directives are diagnosed rather than
@@ -603,7 +611,7 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             }
             block_mode = Block::Sections;
             if tokens.len() > 1 {
-                result.directives.push(section_spec(source, line_number, &tokens[1..])?);
+                push_section(&mut result, source, line_number, &tokens[1..])?;
             }
             continue;
         }
@@ -668,12 +676,11 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             continue;
         }
         if gnu && is_keyword(&tokens[0], "DESCRIPTION") {
-            // GNU ld reads `DESCRIPTION text` and writes it nowhere.
+            // GNU ld reads `DESCRIPTION text` and writes it only to --output-def.
             block_mode = Block::Other;
-            ensure!(
-                tokens.len() == 2 && tokens[1].word().is_some(),
-                "{source}:{line_number}: DESCRIPTION takes one name or string"
-            );
+            let text = (tokens.len() == 2).then(|| tokens[1].word()).flatten();
+            let text = text.with_context(|| format!("{source}:{line_number}: DESCRIPTION takes one name or string"))?;
+            result.description = Some(text.0.to_owned());
             continue;
         }
         if is_keyword(&tokens[0], "DESCRIPTION") {
@@ -701,7 +708,7 @@ pub fn parse_module_definition(source: &str, data: &[u8], gnu: bool) -> Result<M
             }
         }
         if block_mode == Block::Sections {
-            result.directives.push(section_spec(source, line_number, &tokens)?);
+            push_section(&mut result, source, line_number, &tokens)?;
             continue;
         }
         let word = tokens[0].word().map(|value| value.0).unwrap_or(b"=".as_bstr());

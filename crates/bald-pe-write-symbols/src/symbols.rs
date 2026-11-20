@@ -421,7 +421,9 @@ fn allocate_commons<'a>(
         return Ok((FxHashMap::default(), None, Vec::new()));
     }
     let alignments = common_alignments(objects)?;
-    for (name, _, align, _) in &mut commons {
+    // lld-link aligns only a live DefinedCommon; a copy another definition
+    // replaced keeps its own alignment.
+    for (name, _, align, _) in commons.iter_mut().filter(|common| common.3) {
         if let Some(&minimum) = alignments.get(name) {
             *align = (*align).max(minimum);
         }

@@ -11,10 +11,21 @@ pub struct ModuleDefinition {
     pub stack: Option<(u64, Option<u64>)>,
     pub heap: Option<(u64, Option<u64>)>,
     pub image_version: Option<(u16, u16)>,
+    /// GNU's `DESCRIPTION`, which only `--output-def` writes.
+    pub description: Option<BString>,
+    /// GNU `SECTIONS` entries, for `--output-def`; they also apply as directives.
+    pub sections: Vec<DefSection>,
     pub exports: Vec<ExportRequest>,
     pub excluded_symbols: Vec<Vec<u8>>,
     pub directives: Vec<String>,
     pub imports: Vec<DefImport>,
+}
+/// A `SECTIONS` entry: name, `CLASS`, and its attributes as `RWES` letters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DefSection {
+    pub name: BString,
+    pub class: Option<BString>,
+    pub flags: String,
 }
 /// GNU IMPORTS: [internal=] module[.ext].(name|ordinal) [==its_name].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,12 +62,57 @@ impl ModuleDefinition {
         if next.image_version.is_some() {
             self.image_version = next.image_version;
         }
+        if next.description.is_some() {
+            self.description = next.description;
+        }
+        self.sections.append(&mut next.sections);
         self.exports.append(&mut next.exports);
         self.excluded_symbols.append(&mut next.excluded_symbols);
         self.directives.append(&mut next.directives);
         self.imports.append(&mut next.imports);
     }
 
+    /// What GNU ld's `--output-def` writes between the `LIBRARY` line and
+    /// `EXPORTS` (pe-dll.c's pe_dll_generate_def_file).
+    pub fn gnu_output_def_header(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        if let Some(description) = &self.description {
+            out.extend_from_slice(b"DESCRIPTION ");
+            quote_into(&mut out, description, true);
+            out.push(b'\n');
+        }
+        if let Some((major, minor)) = self.image_version {
+            out.extend(format!("VERSION {major}.{minor}\n").bytes());
+        }
+        if self.stack.is_some() || self.heap.is_some() {
+            out.push(b'\n');
+        }
+        for (keyword, value) in [("STACKSIZE", self.stack), ("HEAPSIZE", self.heap)] {
+            match value {
+                Some((reserve, Some(commit))) => out.extend(format!("{keyword} {reserve:#x},{commit:#x}\n").bytes()),
+                Some((reserve, None)) => out.extend(format!("{keyword} {reserve:#x}\n").bytes()),
+                None => {}
+            }
+        }
+        if !self.sections.is_empty() {
+            out.extend_from_slice(b"\nSECTIONS\n\n");
+        }
+        for section in &self.sections {
+            out.extend_from_slice(b"    ");
+            quote_into(&mut out, &section.name, false);
+            if let Some(class) = &section.class {
+                out.extend_from_slice(b" CLASS ");
+                quote_into(&mut out, class, false);
+            }
+            for (letter, word) in [('R', " READ"), ('W', " WRITE"), ('E', " EXECUTE"), ('S', " SHARED")] {
+                if section.flags.contains(letter) {
+                    out.extend_from_slice(word.as_bytes());
+                }
+            }
+            out.push(b'\n');
+        }
+        out
+    }
     /// The output lld-link names after `name` when the command line has no
     /// `/OUT`: `name` itself, directory included, with `.dll` for a
     /// `LIBRARY` or `.exe` for a `NAME` unless its file name has an
@@ -99,4 +155,23 @@ pub fn override_sizes(sizes: Option<(u64, Option<u64>)>, reserve: &mut u64, comm
     if let Some(new_commit) = new_commit.filter(|&value| zero_commit || value != 0) {
         *commit = new_commit;
     }
+}
+
+/// pe-dll.c's quoteput: quoted (with `"` and `\\` escaped) when asked or
+/// when `text` holds a quote, backslash, space, comma or semicolon.
+fn quote_into(out: &mut Vec<u8>, text: &[u8], quote: bool) {
+    let quote =
+        quote || text.iter().any(|b| matches!(b, b'\'' | b'"' | b'\\' | b',' | b';') || b.is_ascii_whitespace());
+    if !quote {
+        out.extend_from_slice(text);
+        return;
+    }
+    out.push(b'"');
+    for &byte in text {
+        if matches!(byte, b'"' | b'\\') {
+            out.push(b'\\');
+        }
+        out.push(byte);
+    }
+    out.push(b'"');
 }

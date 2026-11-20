@@ -95,3 +95,30 @@ fn gnu_pe_dos_header_matches_bfd() {
     let half = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
     assert_eq!([half(2), half(4), half(8), half(0xc), half(0x10), half(0x18)], [0x90, 3, 4, 0xffff, 0xb8, 0x40]);
 }
+
+/// GNU puts an orphan `.buildid` right after `.rdata`, ahead of i386's
+/// `.eh_frame` statement.
+#[test]
+fn gnu_pe_i386_build_id_precedes_eh_frame() {
+    if !tools() || !has("i686-w64-mingw32-as") {
+        return;
+    }
+    let t = P::new();
+    assemble(
+        &t,
+        "i686",
+        "b",
+        ".text\n.globl _start\n_start: ret\n.section .eh_frame,\"dr\"\n.long 0\n.section .rdata,\"dr\"\n.long 1\n",
+    );
+    gnu_ld(&t, &["-m", "i386pe", "-e", "_start", "--build-id", "b.o", "-o", "b.exe"]);
+    let bytes = std::fs::read(t.path("b.exe")).unwrap();
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    let half = |at: usize| usize::from(u16::from_le_bytes([bytes[at], bytes[at + 1]]));
+    let coff = word(0x3c) + 4;
+    let table = coff + 20 + half(coff + 16);
+    let names: Vec<String> = (0..half(coff + 2))
+        .map(|index| String::from_utf8_lossy(&bytes[table + index * 40..][..8]).trim_end_matches('\0').to_string())
+        .collect();
+    let at = |name: &str| names.iter().position(|n| n == name).expect(name);
+    assert!(at(".rdata") < at(".buildid") && at(".buildid") < at(".eh_fram"), "{names:?}");
+}
