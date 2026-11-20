@@ -158,6 +158,7 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
                 if self.section_resume.is_some() {
                     match &script.commands()[index] {
                         Command::Assign(_) | Command::Assert(_, _) => self.section_resume = None,
+                        Command::Output(o) if !inputs.lld && o.addr.is_none() && !inputs.body_symbols(o) => {}
                         Command::Output(_) => {
                             if !matches!(&script.commands()[index], Command::Output(o) if o.addr.is_some())
                                 && let Some(resume) = self.section_resume.take()

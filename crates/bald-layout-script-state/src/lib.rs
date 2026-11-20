@@ -768,7 +768,7 @@ impl PassInputs<'_> {
             && bald_layout_script_types::output_description(self.layout.sections, output)
                 .is_some_and(|description| description.addr.is_some() && !self.body_symbols(description))
     }
-    fn body_symbols(&self, output: &bald_script_sections::OutputSection) -> bool {
+    pub fn body_symbols(&self, output: &bald_script_sections::OutputSection) -> bool {
         output
             .body
             .iter()
