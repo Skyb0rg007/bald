@@ -57,9 +57,12 @@ impl VeneerLayout<'_, '_> {
     /// Keep short veneers in ordinary images. Spans beyond 2 GiB reserve
     /// room for a literal delta, including the possible call-to-stub drift.
     pub fn wide_aarch64(&self, calls: &[Vec<Call>]) -> bool {
+        // Execute-only veneers sit in the calls' own sections: another
+        // execute-only section (lld's `.plt`) holds no island. Millions of
+        // calls, usually none that far: test files in parallel.
+        let purecode = |c: &Call| self.lld && self.outsecs[c.out_sec].flags & 0x2000_0000 != 0;
         self.ppc64.is_none()
-            && (calls.iter().flatten().any(|c| c.target.abs_diff(c.site) >= 1 << 31)
-                || self.lld && self.outsecs.iter().any(|s| s.flags & 0x2000_0000 != 0))
+            && calls.par_iter().any(|calls| calls.iter().any(|c| c.target.abs_diff(c.site) >= 1 << 31 || purecode(c)))
     }
 
     /// Anchor an insertion independently of provisional script offsets.
