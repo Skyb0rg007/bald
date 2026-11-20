@@ -35,7 +35,10 @@ pub fn loader_view(image: &Path) -> Vec<String> {
                 _ if relaxed && kind == "FUNC" => "defined".to_owned(),
                 _ => format!("defined size {size}"),
             };
-            view.push(format!("dynamic symbol {name} {kind} {binding} {visibility} {defined}"));
+            // A thread-local's value is where it is in each thread's
+            // block, which the loader binds its users to.
+            let place = if kind == "TLS" && section != "UND" { format!(" at {}", fields[1]) } else { String::new() };
+            view.push(format!("dynamic symbol {name} {kind} {binding} {visibility} {defined}{place}"));
         }
     }
     let mut library = String::new();
@@ -102,6 +105,23 @@ pub fn loader_view(image: &Path) -> Vec<String> {
             view.push(format!("relocation binds {name}{copies}"));
         } else if let [_, _, "R_X86_64_IRELATIVE" | "R_AARCH64_IRELATIVE" | "R_RISCV_IRELATIVE", ..] = fields[..] {
             view.push("relocation resolves an indirect function".to_owned());
+        } else if let [slot, _, kind, addend] = fields[..]
+            && relocation(kind)
+            && ["DTPMOD", "TPOFF", "TPREL", "TLSDESC"].iter().any(|told| kind.contains(told))
+        {
+            // What the loader is told of a thread-local the library alone
+            // names: its offset in the library's block, or for a module's
+            // slot the offset the word after it holds. Each as often as
+            // the image has it: a slot nothing reads is one too many.
+            let word = || {
+                let at = u64::from_str_radix(slot, 16).unwrap_or_default() + 8;
+                let bytes = bald_test_support_base::elf_tools::read_at_va(image, at, 8);
+                format!("{:x}", u64::from_le_bytes(bytes.try_into().unwrap_or_default()))
+            };
+            let offset = if kind.contains("DTPMOD") { word() } else { addend.to_owned() };
+            let told = format!("relocation tells {kind} of the block's {offset}");
+            let again = view.iter().filter(|line| line.starts_with(&told)).count();
+            view.push(format!("{told} ({again})"));
         }
     }
     view.sort();
