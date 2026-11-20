@@ -5006,8 +5006,9 @@ fn a_shared_librarys_code_reads_thread_locals_through_the_slots_its_link_made() 
         ("second.c", second(200), "replace", "671 3202 674 79\n"),
         ("third.c", third(50), "replace", "671 3202 674 124\n"),
         ("first.c", first(1000, "quiet + counter++"), "replace", "1571 3202 1574 124\n"),
-        // One more thread-local read through a pair, which no object read so.
-        ("first.c", first(10, "counter++ + quiet + spare"), "full", "9581 3202 9584 124\n"),
+        // One more thread-local, read through the pair another object's
+        // access had the link make.
+        ("first.c", first(10, "counter++ + quiet + spare"), "replace", "9581 3202 9584 124\n"),
         ("first.c", first(20, "counter++ + quiet + spare"), "replace", "9591 3202 9594 124\n"),
         // And one fewer.
         ("first.c", first(30, "counter++ + spare"), "full", "9531 3202 9534 124\n"),

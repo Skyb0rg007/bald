@@ -319,8 +319,9 @@ fn an_aarch64_shared_library_code_reads_thread_locals_through_the_slots_its_link
             ("second.c", second(200), true, "671 3202 674 79\n"),
             ("third.c", third(50), true, "671 3202 674 124\n"),
             ("first.c", first(1000, "quiet + counter++"), true, "1571 3202 1574 124\n"),
-            // One more thread-local read through a pair, which no object read so.
-            ("first.c", first(10, "counter++ + quiet + spare"), false, "9581 3202 9584 124\n"),
+            // One more thread-local, read through the pair another object's
+            // access had the link make.
+            ("first.c", first(10, "counter++ + quiet + spare"), true, "9581 3202 9584 124\n"),
             ("first.c", first(20, "counter++ + quiet + spare"), true, "9591 3202 9594 124\n"),
             // And one fewer.
             ("first.c", first(30, "counter++ + spare"), false, "9531 3202 9534 124\n"),

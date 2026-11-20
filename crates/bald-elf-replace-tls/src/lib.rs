@@ -289,14 +289,25 @@ pub fn used(kind: ThreadUse, named: Option<(u32, u64, u64)>, symbol: u32) -> Use
     }
 }
 
-/// The accesses among `uses` to the variables `named`, in order and once
-/// each: those the loader binds by name, through slots of their names.
-pub fn by_name(uses: &[Used], named: &FxHashSet<(u32, u64, u64)>) -> Vec<Used> {
-    let mut bound: Vec<_> =
-        uses.iter().copied().filter(|(kind, name)| kind & LOCAL == 0 && named.contains(name)).collect();
-    bound.sort_unstable();
-    bound.dedup();
-    bound
+/// Whether an object whose accesses were `had` and are `has` leaves the
+/// slots it read read: none of them is the link's to drop. Each variable
+/// it read by a name, and the library's module if it read that, it still
+/// reads the same way, and as many of its own local ones each way (another
+/// has no slot, and is refused where it is looked for). Another access by
+/// name reads the slot some object's access had the link make.
+///
+/// Where the block is laid out afresh the slots of the library's own
+/// follow what reads them ([`Refills`]): only those of `named`, the names
+/// the loader binds, are asked after.
+pub fn kept(had: &[Used], has: &[Used], named: Option<&FxHashSet<(u32, u64, u64)>>) -> bool {
+    let asked = |&&(kind, name): &&Used| kind & LOCAL == 0 && named.is_none_or(|named| named.contains(&name));
+    let local = |uses: &[Used], kind: u8| {
+        let read: FxHashSet<&Used> = uses.iter().filter(|(of, _)| *of == kind | LOCAL).collect();
+        read.len()
+    };
+    let kinds = [ThreadUse::GeneralDynamic, ThreadUse::InitialExec, ThreadUse::LocalExec];
+    had.iter().filter(asked).all(|read| has.contains(read))
+        && (named.is_some() || kinds.iter().all(|&kind| local(had, kind as u8) == local(has, kind as u8)))
 }
 
 /// Marks an access to a variable only its object names: a link makes a

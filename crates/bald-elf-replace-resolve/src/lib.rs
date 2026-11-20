@@ -355,16 +355,15 @@ pub fn resolve(
         let none = || bald_elf_replace_tls::uses(Vec::new());
         let now = bald_elf_replace_tls::uses(thread_uses.clone());
         let was = old.tls_uses.unwrap_or_else(none);
-        // Where the block is laid out afresh, the slots of the library's
-        // own follow what reads them now (`Refills`); those the loader
-        // binds by name are the link's, read as the object read them.
-        let bound = || {
+        // An object may read more through the link's slots than it did,
+        // and none fewer: what it read may be read by nothing else, and a
+        // full link then has no such slot (`bald_elf_replace_tls::kept`).
+        let kept = |read: &Vec<bald_elf_replace_tls::Used>| {
             let made = thread_slots.get_or_init(|| bald_elf_replace_tls::slots(image, &linked));
             let named = named.get_or_init(|| made.named.iter().map(|name| identity(name)).collect());
-            let read = old.tls_read.as_ref().filter(|_| plan.template.is_some())?;
-            Some(bald_elf_replace_tls::by_name(read, named) == bald_elf_replace_tls::by_name(&thread_uses, named))
+            bald_elf_replace_tls::kept(read, &thread_uses, plan.template.map(|_| named))
         };
-        if options.shared.is_some() && was != now && bound() != Some(true) {
+        if options.shared.is_some() && was != now && !old.tls_read.as_ref().is_some_and(kept) {
             return Err("an edit changes which thread-locals a shared library's code reads through the loader".into());
         }
         plan.thread_uses.push((if options.shared.is_some() { now } else { was }, thread_uses));
