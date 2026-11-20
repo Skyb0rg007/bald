@@ -198,6 +198,15 @@ pub const PRODUCTION: RoutingPolicy = RoutingPolicy {
 };
 
 impl RoutingPolicy {
+    /// Medium shared libraries with GC and many objects need fewer workers on
+    /// a wide hybrid host. Their cold reads and relocation work compete for
+    /// the same CPU and memory bandwidth.
+    pub fn hybrid_gc_shared_workers(self, workload: Workload) -> Option<usize> {
+        ((1_024..4_096).contains(&workload.command_inputs)
+            && workload.estimated_bytes.is_some_and(|bytes| (256 << 20..1 << 30).contains(&bytes)))
+        .then_some(self.widths.wide)
+    }
+
     pub fn input_placement(self, bytes: u64) -> Option<InputPlacement> {
         (bytes >= 512 << 20).then_some(InputPlacement {
             cores: if bytes >= 2 << 30 { 32 } else { 16 },
@@ -460,6 +469,21 @@ pub const MAX_THREADS: usize = 4096;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hybrid_gc_shared_workers_require_medium_known_inputs() {
+        for (command_inputs, estimated_bytes, expected) in [
+            (1_023, Some(512 << 20), None),
+            (1_024, Some(256 << 20), Some(12)),
+            (4_095, Some((1 << 30) - 1), Some(12)),
+            (4_096, Some(512 << 20), None),
+            (2_600, Some((256 << 20) - 1), None),
+            (2_600, Some(1 << 30), None),
+            (2_600, None, None),
+        ] {
+            assert_eq!(PRODUCTION.hybrid_gc_shared_workers(Workload { command_inputs, estimated_bytes }), expected);
+        }
+    }
+
     #[test]
     fn input_placement_separates_reused_mid_sized_and_giant_links() {
         assert_eq!(PRODUCTION.input_placement((512 << 20) - 1), None);

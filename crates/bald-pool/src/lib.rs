@@ -359,6 +359,17 @@ pub fn full_input_single_workers_for_output(
     Some(original)
 }
 
+/// Size a fresh GC-enabled ELF shared library before creating its pool.
+/// The caller leaves explicit worker requests and embedding authoritative.
+pub fn fresh_hybrid_gc_shared_workers(inputs: usize, bytes: Option<u64>, output: &std::path::Path) -> Option<usize> {
+    let workers = PRODUCTION.hybrid_gc_shared_workers(workload(inputs, bytes))?;
+    if !bald_pool_topology::linux_hybrid_host() || output.try_exists().unwrap_or(true) {
+        return None;
+    }
+    let topology = TopologySnapshot::current();
+    (topology.logical_cpus() >= 2 * workers && topology.performance_cores().is_none()).then_some(workers)
+}
+
 pub fn build_sized(
     environment: bald_env::WorkerConfig,
     requested: Option<usize>,

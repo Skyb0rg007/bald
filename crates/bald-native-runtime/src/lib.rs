@@ -381,6 +381,13 @@ fn run(
                 }
             }
         }
+        if allow_automatic_route && one_shot && parsed.elf.output_kind.is_shared() && parsed.elf.layout.gc_sections {
+            parsed.common.threads = pool::fresh_hybrid_gc_shared_workers(
+                parsed.common.inputs.len(),
+                full_input_bytes,
+                &parsed.common.output,
+            );
+        }
         let sized_threads = parsed.common.threads.or_else(|| {
             pool::full_input_single_workers_for_output(
                 worker_environment,
