@@ -151,24 +151,28 @@ pub fn extract_archive_members_cached<'link>(
                 }
             }
         }
-        let session = bald_relink_reuse::Session::open_derived(cache, "macho-archives");
-        let mut key = bald_relink_reuse::Key::default();
-        key.bytes(b"macho-archive-closure-v5");
-        key.bytes(&serde_json::to_vec(&read_order).unwrap());
-        key.word(names.len() as u64);
-        for name in &names {
-            key.bytes(name.bytes);
-        }
-        key.bytes(&serde_json::to_vec(&definers).unwrap());
-        key.bytes(&serde_json::to_vec(&object_ids).unwrap());
-        key.bytes(&serde_json::to_vec(&roots).unwrap());
-        for summary in member_ids.iter().flatten() {
-            key.bytes(&serde_json::to_vec(&summary.defined).unwrap());
-            key.bytes(&serde_json::to_vec(&summary.undefined).unwrap());
-        }
-        let key = key.finish();
+        // The key covers the whole closure input, so it is built only for a
+        // session that can retain the result, and hashes its integers
+        // directly rather than formatting them as JSON.
+        let session = bald_relink_reuse::Session::open_derived(cache, "macho-archives").map(|session| {
+            let mut key = bald_relink_reuse::Key::default();
+            key.bytes(b"macho-archive-closure-v6");
+            key.bytes(&serde_json::to_vec(&read_order).unwrap());
+            key.word(names.len() as u64);
+            for name in &names {
+                key.bytes(name.bytes);
+            }
+            key.hashed(&definers);
+            key.hashed(&object_ids);
+            key.hashed(&roots);
+            for summary in member_ids.iter().flatten() {
+                key.hashed(&summary.defined);
+                key.hashed(&summary.undefined);
+            }
+            (session, key.finish())
+        });
         type Retained = (Vec<usize>, Vec<(usize, usize)>);
-        let retained = session.as_deref().and_then(|session| {
+        let retained = session.as_ref().and_then(|&(ref session, key)| {
             let bytes = session.probe_plan("archive-closure", key)?;
             let (pulled, causes): Retained = serde_json::from_slice(&bytes).ok()?;
             let offset = if read_order.is_some() { eager } else { 0 };
@@ -211,10 +215,10 @@ pub fn extract_archive_members_cached<'link>(
                     },
                 )?
             };
-            if let Some(session) = &session
+            if let Some((session, key)) = &session
                 && let Ok(bytes) = serde_json::to_vec(&(&pulled, &causes))
             {
-                session.record(key, &bytes);
+                session.record(*key, &bytes);
             }
             (pulled, causes)
         };
@@ -227,7 +231,7 @@ pub fn extract_archive_members_cached<'link>(
                 );
             }
         }
-        if let Some(session) = session {
+        if let Some((session, _)) = session {
             session.save();
         }
         pulled
