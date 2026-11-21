@@ -7152,6 +7152,7 @@ name = "bald-layout-script-early"
 version = "1.0.0"
 dependencies = [
  "bald-address-domains",
+ "bald-elf-types",
  "bald-error",
  "bald-layout-merge-types",
  "bald-layout-script-empty",
@@ -7159,8 +7160,11 @@ dependencies = [
  "bald-output-section-bits",
  "bald-script-early",
  "bald-script-expr",
+ "bald-script-operators",
  "bald-script-parse",
+ "bald-script-sections",
  "bald-script-symbol-types",
+ "rustc-hash",
 ]
 
 [[package]]

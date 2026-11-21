@@ -1,4 +1,5 @@
 //! Link-aware completion of pre-placement assignment diagnostics.
+mod readiness;
 use bald_layout_script_state::{ObjSym, PassInputs};
 struct Inputs<'a>(&'a PassInputs<'a>);
 impl bald_script_early::Inputs for Inputs<'_> {
@@ -157,4 +158,17 @@ fn pending_in(
 /// GNU sizing leaves a dot assignment untouched until forward symbols exist.
 pub fn pending_dot(expression: &bald_script_expr::Expr, env: &bald_layout_script_state::LayoutEnv<'_>) -> bool {
     !env.sc.lld && env.previous.is_none() && pending(expression, env, 0)
+}
+
+/// Check pre-placement arithmetic and definite GNU header unavailability.
+pub fn check_pass(
+    inputs: &PassInputs<'_>,
+    outputs: &[bald_layout_merge_types::OutputSection],
+    arch: bald_elf_types::Arch,
+) -> bald_error::Result<()> {
+    check(inputs)?;
+    if arch == bald_elf_types::Arch::X86_64 {
+        readiness::check(inputs, outputs)?;
+    }
+    Ok(())
 }

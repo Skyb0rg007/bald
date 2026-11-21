@@ -55,11 +55,11 @@ impl<'pass, 'script, 'out, 'link> Walker<'pass, 'script, 'out, 'link> {
     pub fn new(
         outsecs: &'out mut [bald_layout_merge_types::OutputSection],
         placements: &'out mut [&'link mut [Placement]],
-        inputs: &'pass PassInputs<'script>,
+        (inputs, arch): (&'pass PassInputs<'script>, bald_elf_types::Arch),
         default_cursor: Option<bald_layout_script_defaults::DefaultCursor>,
     ) -> Result<Self> {
         bald_layout_script_replay::validation::validate(outsecs, placements, inputs)?;
-        bald_layout_script_early::check(inputs)?;
+        bald_layout_script_early::check_pass(inputs, outsecs, arch)?;
         let sections = inputs.layout.sections;
         let body = bald_layout_script_body_index::build(sections, |a| inputs.unused_provide(a))?;
         let (effects, regions) =

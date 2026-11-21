@@ -59,6 +59,8 @@ pub fn record(
     if !args.elf.linking.ld_lld {
         let queried: rustc_hash::FxHashSet<_> =
             sections.effective_assignments().filter(|a| a.provide).map(|a| a.name.as_bytes()).collect();
+        let roots = if queried.is_empty() { &[][..] } else { args.elf.dynamic.undefined.as_slice() };
+        let forced: rustc_hash::FxHashSet<_> = roots.iter().map(|name| name.as_bytes()).collect();
         let renames: rustc_hash::FxHashMap<Vec<u8>, Vec<u8>> = args
             .elf
             .dynamic
@@ -97,12 +99,14 @@ pub fn record(
             }
             facts.push(bald_script_early::Defined {
                 kind: bald_script_early::FactKind::Reference,
-                // Reference facts retain the first object's position even if
-                // it is after the opening walk's script boundary.
+                // Reference facts retain forced roots and first object position,
+                // including inputs after the opening walk's boundary.
                 boundary: first.get(a.name.as_bytes()).copied().unwrap_or(usize::MAX),
                 assignment: Some(a.id),
                 name: a.name.as_bytes().to_vec(),
-                value: ir_references.contains(&a.id) || first.get(a.name.as_bytes()).is_some_and(|&at| at < boundary),
+                value: ir_references.contains(&a.id)
+                    || forced.contains(a.name.as_bytes())
+                    || first.get(a.name.as_bytes()).is_some_and(|&at| at < boundary),
             });
         }
     }
