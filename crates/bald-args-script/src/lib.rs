@@ -57,10 +57,6 @@ pub fn r_is_archive(root: Option<&Path>, path: &str, aux_hash: &mut u64) -> bool
     *aux_hash = aux_hash.rotate_left(13) ^ u64::from(archive);
     archive
 }
-/// Implement LLD's retained-symbol list as a version script localizing other names.
-pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
-    bald_args_script_files::retain_symbols_version_script(names)
-}
 pub fn read_symbol_list(
     aux_files: &mut Vec<PathBuf>,
     root: Option<&Path>,

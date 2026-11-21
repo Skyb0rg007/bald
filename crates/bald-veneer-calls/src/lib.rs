@@ -80,23 +80,6 @@ impl VeneerLayout<'_, '_> {
             .map(|(offset, file, index)| (file, index, position - offset))
     }
 
-    /// Where the last input section of `output` ends (or the section, with
-    /// none): a group after it goes there, ahead of what a script's trailing
-    /// commands add (`. = ALIGN(8); _etext = .`), as GNU ld places its stubs.
-    pub fn inputs_end(&self, files: &[FileRef], output: OutputSectionId) -> u64 {
-        (self.placements.par_iter().zip(files))
-            .filter_map(|(placements, file)| {
-                (placements.iter().enumerate())
-                    .filter(|(index, placement)| {
-                        placement.out_sec.output_section() == Some(output) && file.section_geometry(*index).0 != 0
-                    })
-                    .map(|(index, placement)| placement.offset + file.section_geometry(index).0)
-                    .max()
-            })
-            .max()
-            .unwrap_or(self.outsecs[output].size)
-    }
-
     /// The architecture, as a diagnostic names it.
     pub fn arch_name(&self) -> &'static str {
         match (self.arm, &self.ppc32, &self.ppc64) {

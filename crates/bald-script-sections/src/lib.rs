@@ -257,10 +257,6 @@ impl OutputSection {
     pub fn has_fixed_addr(&self) -> bool {
         self.addr.is_some() && self.addr_align().is_none()
     }
-    /// Both `: ALIGN(n)` and `.name ALIGN(n) :` alignments.
-    pub fn alignments(&self) -> impl Iterator<Item = &Expr> {
-        self.align.iter().chain(self.addr_align())
-    }
 }
 #[derive(Clone, Debug)]
 pub enum Command {
@@ -681,9 +677,6 @@ impl Sections {
         });
         let decision = bald_script_clause_policy::constraints::decide(wanted, met, after_gc);
         let _ = self.dropped.set(Box::new(decision));
-    }
-    pub fn constraints_after_gc(&self) -> bool {
-        self.dropped.get().is_some_and(|d| d.after_gc)
     }
     /// Whether the link dropped this command, an `ONLY_IF_RO`/`ONLY_IF_RW`
     /// description whose inputs did not qualify: ld then acts as though

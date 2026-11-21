@@ -1,11 +1,6 @@
 //! AArch64 ELF pointer authentication relocation numbers and signing schemas.
 pub const R_AARCH64_AUTH_ABS64: u32 = 580;
 pub const R_AARCH64_AUTH_MOVW_GOTOFF_G0: u32 = 581;
-pub const R_AARCH64_AUTH_MOVW_GOTOFF_G0_NC: u32 = 582;
-pub const R_AARCH64_AUTH_MOVW_GOTOFF_G1: u32 = 583;
-pub const R_AARCH64_AUTH_MOVW_GOTOFF_G1_NC: u32 = 584;
-pub const R_AARCH64_AUTH_MOVW_GOTOFF_G2: u32 = 585;
-pub const R_AARCH64_AUTH_MOVW_GOTOFF_G2_NC: u32 = 586;
 pub const R_AARCH64_AUTH_MOVW_GOTOFF_G3: u32 = 587;
 pub const R_AARCH64_AUTH_GOT_LD_PREL19: u32 = 588;
 pub const R_AARCH64_AUTH_LD64_GOTOFF_LO15: u32 = 589;

@@ -52,11 +52,6 @@ fn table(image: &Image<'_>) -> Result<Option<(u64, Vec<u64>)>, String> {
     Ok(Some((address, places)))
 }
 
-/// Whether the image packs its relative relocations.
-pub fn packed(image: &Image<'_>) -> bool {
-    image.dynamic.as_ref().is_some_and(|dynamic| dynamic.get(DT_RELR as u64).is_some())
-}
-
 /// The image's packed relocations as records: each place, and the value
 /// the image has there for the loader to add to.
 pub fn relatives(image: &Image<'_>, kind: u32) -> Vec<Rela> {

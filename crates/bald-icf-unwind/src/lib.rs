@@ -46,10 +46,6 @@ impl FdeIndex {
         }
     }
 
-    #[inline]
-    pub fn get(&self, section: SectionId) -> &[FdeRef] {
-        self.records(&self.span(section))
-    }
     /// Record range for a section, retaining the table's stable FDE order.
     #[inline]
     pub fn span(&self, section: SectionId) -> std::ops::Range<u32> {

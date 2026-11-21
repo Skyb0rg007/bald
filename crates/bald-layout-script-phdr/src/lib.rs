@@ -91,12 +91,6 @@ impl LldLoadLmas {
         let (vma, lma) = *self.anchors[group].get_or_insert((address, proposed));
         lma.wrapping_add(address.wrapping_sub(vma))
     }
-    /// An unmaterialized assignment section still establishes its LOAD's LMA.
-    pub fn absent(&mut self, sc: &Sections, command: usize, address: u64, proposed: u64) {
-        if let Some(group) = load_binding(sc, command) {
-            self.anchors[group].get_or_insert((address, proposed));
-        }
-    }
 }
 fn load_binding(sc: &Sections, command: usize) -> Option<usize> {
     let output = sc.commands()[..=command].iter().rev().find_map(|command| {

@@ -737,21 +737,6 @@ pub fn has_phdr_header(interp: bool, lld: bool, magic: bald_args_elf::Magic, hea
     interp || (lld && magic == bald_args_elf::Magic::Normal && !headerless)
 }
 
-/// Runs of allocated notes that share one PT_NOTE, as index ranges into the
-/// section order.
-///
-/// A note nobody can find is not a note: `.note.package` is read by a crash
-/// handler walking the program headers of a core dump, the ABI tag by the
-/// loader, and a stripped image has no section headers to look through at
-/// all. ld covers them with PT_NOTE segments and so does bald. Notes that
-/// disagree on alignment go in separate segments — a consumer walks a
-/// segment at its `p_align`, so a run at 8 cannot be read as one at 4 —
-/// which is why a glibc link comes out with two of them.
-/// Retain each run's alignment before script replay adjusts section headers.
-pub fn note_groups(outsecs: &[OutputSection], order: &[OutputSectionId]) -> Vec<(usize, usize, u64)> {
-    note_groups_for(outsecs, order, None, &[])
-}
-
 pub fn note_groups_for(
     outsecs: &[OutputSection],
     order: &[OutputSectionId],

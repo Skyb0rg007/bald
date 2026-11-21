@@ -137,10 +137,6 @@ pub fn refresh_merged_symbols(symbols: &mut FxHashMap<Vec<u8>, ObjSym>, bases: &
         }
     }
 }
-/// Resolve a layout pass's MEMORY dependencies.
-pub fn layout_regions(inputs: &ScriptLayoutInputs<'_>) -> Result<Vec<Region>> {
-    evaluate_memory_regions(inputs.sections, inputs.page, inputs.object_symbols)
-}
 /// Evaluate constant script and command-line symbols as MEMORY dependencies.
 pub fn evaluate_memory_regions(
     sections: &Sections,

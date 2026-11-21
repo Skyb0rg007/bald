@@ -2,9 +2,6 @@
 #[derive(Clone, Copy, Default)]
 pub struct SymbolFeatures(u8);
 impl SymbolFeatures {
-    pub const fn new(ifunc: bool, large_offset: bool) -> Self {
-        Self(ifunc as u8 | ((large_offset as u8) << 1))
-    }
     #[inline]
     pub fn observe(&mut self, symbol: &bald_elf_abi::Sym) {
         self.0 |= u8::from(symbol.sym_type() == bald_elf_types::STT_GNU_IFUNC)

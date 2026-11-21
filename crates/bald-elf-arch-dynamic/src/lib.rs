@@ -31,12 +31,6 @@ use bald_elf_types::{
     R_X86_64_TPOFF64,
 };
 
-/// Targets whose loaders require IFUNC IRELATIVE records in `.rel[a].dyn`,
-/// rather than after the JUMP_SLOTs in JMPREL.
-pub fn irelative_in_rela_dyn(arch: Arch) -> bool {
-    matches!(arch, Arch::Arm | Arch::ArmBe | Arch::Sparc64 | Arch::Ppc32) || arch.is_ppc64() || arch.is_loongarch()
-}
-
 /// One target's dynamic-linking numbers.
 #[derive(Clone, Copy, Debug)]
 pub struct Dynamic {

@@ -71,12 +71,6 @@ impl<'a> IndexedVisibility<'a> {
     }
 }
 
-#[inline]
-pub fn is_exported(name: &[u8], exported: Option<&[BytePattern]>, unexported: Option<&[BytePattern]>) -> bool {
-    unexported.is_none_or(|patterns| !matches_compiled_pattern(name, patterns))
-        && exported.is_none_or(|patterns| matches_compiled_pattern(name, patterns))
-}
-
 /// The chosen phase's definitions, including stripped alias targets. The bool
 /// says whether to emit a symbol-table entry as well as remembering its kind.
 pub fn records<'a>(

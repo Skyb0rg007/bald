@@ -21,12 +21,6 @@ pub struct Piece {
     pub size: u64,
 }
 
-/// The writes BFD would see, in address order: each loaded output section
-/// split at its input sections, with the padding between them its own.
-pub fn pieces(files: &[FileRef<'_>], outsecs: &[OutputSection], placements: &[&mut [Placement]]) -> Vec<Piece> {
-    pieces_with_writes(files, outsecs, placements, &[])
-}
-
 fn pieces_with_writes(
     files: &[FileRef<'_>],
     outsecs: &[OutputSection],

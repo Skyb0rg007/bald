@@ -6,15 +6,6 @@ use bald_output_gdb_inputs::InputPubs;
 use bald_output_gdb_units::{DebugSections, units};
 use rustc_hash::FxHashSet;
 
-/// Empty symbol indexes let GDB fall back to DWARF. Nonempty ones must cover
-/// every CU that can contribute indexed names, including empty pub tables:
-/// symbols alone cannot prove coverage. Flat label-only assembler units can
-/// instead prove that they have no indexable DIEs.
-pub fn complete(sections: &DebugSections<'_>, input: Option<&InputPubs<'_>>) -> Result<bool> {
-    let empty = input.map_or_else(|| sections.pubnames.is_empty() && sections.pubtypes.is_empty(), InputPubs::is_empty);
-    Ok(empty || missing(sections, input)?.is_empty())
-}
-
 /// Compilation units requiring additional name discovery before publication.
 pub fn missing(
     sections: &DebugSections<'_>,

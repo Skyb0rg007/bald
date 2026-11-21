@@ -357,9 +357,6 @@ impl<'a> Lto<'a> {
             _ => Ok(Vec::new()),
         }
     }
-    pub fn input_bytes(&self) -> usize {
-        self.inputs.iter().map(|(bytes, _)| bytes.len()).sum()
-    }
     pub fn extend_needed(
         &mut self,
         names: &mut crate::names::Names<'_>,

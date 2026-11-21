@@ -133,10 +133,6 @@ pub fn map_path(path: &Path, output: &Path) -> PathBuf {
     name.into()
 }
 
-pub fn verbose(format: &str, base: u64, dirs: &[PathBuf]) -> String {
-    verbose_with_bind_now(format, base, dirs, false)
-}
-
 pub fn verbose_with_bind_now(format: &str, base: u64, dirs: &[PathBuf], bind_now: bool) -> String {
     let mut text = version(false);
     text.push_str("using internal linker script:\n==================================================\n");

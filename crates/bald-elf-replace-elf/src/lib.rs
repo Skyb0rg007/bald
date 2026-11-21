@@ -375,14 +375,7 @@ impl Rela {
     }
 }
 
-impl Dyn {
-    pub fn encode(self) -> [u8; DYN_SIZE] {
-        let mut out = [0; DYN_SIZE];
-        out[..8].copy_from_slice(&self.tag.to_le_bytes());
-        out[8..].copy_from_slice(&self.value.to_le_bytes());
-        out
-    }
-}
+impl Dyn {}
 
 /// An ELF64 little-endian object's symbol table, its string table and the
 /// index of its first global, read without the rest of its section headers.

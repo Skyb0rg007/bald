@@ -55,17 +55,6 @@ pub fn parse_linking_bytes_for(
     bald_script_parse::parse_linking_bytes_for(text, load, linker_version, lld)
 }
 
-pub fn parse_linking_bytes_with_pages(
-    text: &[u8],
-    load: Option<&IncludeLoader<'_>>,
-    linker_version: bool,
-    lld: bool,
-    pages: (Option<u64>, Option<u64>),
-    default_max_page_size: u64,
-) -> bald_error::Result<Script> {
-    bald_script_parse::parse_linking_bytes_with_pages(text, load, linker_version, lld, pages, default_max_page_size)
-}
-
 pub fn parse_expression_for(text: &str, lld: bool) -> bald_error::Result<bald_script_expr::Expr> {
     bald_script_parse::parse_expression_for(text, lld)
 }

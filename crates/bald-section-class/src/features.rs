@@ -449,9 +449,6 @@ impl NameFlags {
         self.0 |= u8::from(present) << 7;
         self
     }
-    pub fn gcc_ir(self) -> bool {
-        self.0 & 128 != 0
-    }
     pub fn note_ctf(&mut self, present: bool) {
         self.0 |= u8::from(present) << 5;
     }

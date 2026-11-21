@@ -129,11 +129,6 @@ impl MergeOffset {
     pub fn from_relocation(value: i128) -> Option<Self> {
         (0..=u64::MAX as i128).contains(&value).then(|| u32::try_from(value).map(Self).unwrap_or(Self::OVERFLOW))
     }
-
-    #[inline]
-    pub const fn get(self) -> u32 {
-        self.0
-    }
 }
 
 #[inline]

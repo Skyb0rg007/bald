@@ -4,8 +4,8 @@
 use bald_elf_replace_arch::Machine;
 use bald_elf_replace_elf::{DYN_SIZE, Dyn, Elf, Rela, STV_DEFAULT, Symbol, made, string, u64_at};
 use bald_elf_types::{
-    DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_LOAD, PT_NULL, PT_TLS,
-    SHN_UNDEF, SHT_DYNSYM, SHT_RELA, SHT_SYMTAB, STB_LOCAL,
+    DT_NULL, DT_RELA, DT_RELACOUNT, DT_RELASZ, ET_DYN, PT_DYNAMIC, PT_GNU_EH_FRAME, PT_LOAD, PT_NULL, SHN_UNDEF,
+    SHT_DYNSYM, SHT_RELA, SHT_SYMTAB, STB_LOCAL,
 };
 use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -695,10 +695,6 @@ impl<'a> Image<'a> {
 
     pub fn eh_frame_header(&self) -> Option<usize> {
         (0..self.elf.segments.len()).find(|&i| self.elf.segments[i].kind == PT_GNU_EH_FRAME)
-    }
-
-    pub fn has_tls(&self) -> bool {
-        self.elf.segments.iter().any(|s| s.kind == PT_TLS)
     }
 
     /// The size of the jump a moved function leaves at its old address.

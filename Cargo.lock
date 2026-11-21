@@ -3604,7 +3604,6 @@ dependencies = [
  "bald-args-diagnostics",
  "bald-dynamic",
  "bald-elf-types",
- "bald-gc-state",
  "bald-input-cache-notes",
  "bald-input-file-name",
  "bald-input-origin",

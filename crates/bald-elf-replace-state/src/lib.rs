@@ -586,10 +586,6 @@ impl State {
         }
         r.0.is_empty().then_some(state)
     }
-
-    pub fn region(&self, name: &[u8]) -> Option<&Region> {
-        self.regions.iter().find(|r| r.name == name)
-    }
 }
 
 #[cfg(test)]

@@ -205,9 +205,6 @@ impl CommonArgs<'_> {
         }
         self.entry_from_script = true;
     }
-    pub fn requested_entry(&self) -> Option<&[u8]> {
-        (self.entry_explicit || self.entry_from_script).then(|| self.entry_name())
-    }
     pub fn entry_name(&self) -> &[u8] {
         if self.entry_explicit {
             return self.entry.as_bytes();

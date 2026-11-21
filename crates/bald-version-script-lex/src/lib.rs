@@ -49,9 +49,6 @@ const IMPLICIT_SPECIAL: [bool; 256] = {
     }
     table
 };
-pub fn tokenize(text: &str) -> Result<Vec<Tok>, &'static str> {
-    tokenize_for(text, false)
-}
 pub fn tokenize_for(text: &str, lld: bool) -> Result<Vec<Tok>, &'static str> {
     tokenize_bytes_for(text.as_bytes(), lld)
 }

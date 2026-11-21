@@ -501,11 +501,6 @@ pub fn is_m_profile(merged: &[u8], big: bool) -> bool {
     })
 }
 
-/// Whether the input contract excludes ARM-state instructions.
-pub fn thumb_only(merged: &[u8], big: bool) -> bool {
-    thumb_and_float_flags(merged, big).0
-}
-
 fn thumb_and_float_flags(merged: &[u8], big: bool) -> (bool, u32) {
     parse(merged, big, &mut BTreeMap::new()).map_or((false, EF_ARM_ABI_FLOAT_SOFT), |parsed| {
         (

@@ -183,11 +183,6 @@ impl Symbol<'_> {
     }
 
     #[inline(always)]
-    pub fn size(self) -> u64 {
-        self.record.u64_le::<16>()
-    }
-
-    #[inline(always)]
     pub fn section_index(self) -> u16 {
         self.record.u16_le::<6>()
     }
@@ -225,11 +220,6 @@ impl<'a> SymbolTable<'a> {
     #[inline(always)]
     pub fn global_count(self) -> usize {
         self.records.len() - self.first_global
-    }
-
-    #[inline(always)]
-    pub fn symbols(self) -> impl ExactSizeIterator<Item = Symbol<'a>> {
-        self.records.iter().map(|record| Symbol { record })
     }
 
     #[inline(always)]

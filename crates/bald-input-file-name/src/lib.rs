@@ -124,10 +124,6 @@ pub fn restore(text: &[u8]) -> Cow<'_, [u8]> {
     out.into()
 }
 
-pub fn compare(a: &str, b: &str) -> std::cmp::Ordering {
-    if a.starts_with('\0') || b.starts_with('\0') { decode(a).cmp(&decode(b)) } else { a.cmp(b) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{decode, encode};

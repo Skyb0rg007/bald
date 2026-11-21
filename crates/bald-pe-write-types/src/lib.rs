@@ -209,10 +209,6 @@ pub fn lld_decorated(name: &[u8], mingw: bool) -> bool {
     name.starts_with(b"?") || name.starts_with(b"@") || name.windows(2).any(|pair| pair == b"@@")
 }
 
-/// MSVC's `_add` exports `add`; stdcall, fastcall and C++ retain decoration.
-pub fn undecorate_export(symbol: &str) -> &str {
-    std::str::from_utf8(undecorate_export_bytes(symbol.as_bytes())).unwrap()
-}
 pub fn undecorate_export_bytes(symbol: &[u8]) -> &[u8] {
     match symbol.strip_prefix(b"_") {
         Some(name) if !name.contains(&b'@') => name,

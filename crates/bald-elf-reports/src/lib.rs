@@ -371,14 +371,3 @@ pub fn write_symbol_counts(
     out.flush()?;
     Ok(())
 }
-
-/// Print newly garbage-collected sections in physical file/section order.
-pub fn collected_sections(
-    files: &[input::FileRef<'_>],
-    before: &[Option<Vec<bool>>],
-    after: &[Option<Vec<bool>>],
-    lld: bool,
-    writer: &mut dyn std::io::Write,
-) -> Result<()> {
-    bald_gc_state::report::collected_sections(files, (before, after), &[], !lld, writer)
-}

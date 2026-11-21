@@ -950,20 +950,3 @@ fn pack_section<'link>(
     c.size = c.size.checked_add(advance).context("input section size overflows u64")?;
     Ok(class)
 }
-
-/// Per file: which sections packing will place (not `DROPPED`).
-pub fn placed_sections(files: &[FileRef<'_>], discarded: &[Option<Vec<bool>>], pre: &PreClass<'_>) -> Vec<Vec<bool>> {
-    files
-        .par_iter()
-        .enumerate()
-        .map(|(fi, obj)| {
-            let mut placed = vec![false; obj.sections.len()];
-            let mask = discarded[fi].as_deref();
-            for (shndx, class) in pre.per_file[fi].active.iter() {
-                placed[shndx] = !mask.is_some_and(|mask| mask[shndx])
-                    && matches!(class, PreSec::Merge | PreSec::EhFrame | PreSec::Place(_));
-            }
-            placed
-        })
-        .collect()
-}
