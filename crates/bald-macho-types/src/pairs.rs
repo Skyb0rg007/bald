@@ -68,34 +68,36 @@ pub struct PairedRelocations<'a> {
     after_subtractor: bool,
 }
 
-impl PairedRelocations<'_> {
-    /// The next entry, other than an ADDEND, from `self.next` on, and the
-    /// ADDEND just before it.
-    fn advance(&mut self) -> Option<(usize, RelocationInfo, Option<ExplicitAddend>)> {
-        let mut explicit_addend = None;
-        while let Some(&reloc) = self.relocs.get(self.next) {
-            let index = self.next;
-            self.next += 1;
-            if self.arm64 && reloc.r_type() == ARM64_RELOC_ADDEND {
-                explicit_addend = Some(ExplicitAddend { index, value: reloc.arm64_addend() });
-                continue;
-            }
-            return Some((index, reloc, explicit_addend));
-        }
-        None
-    }
+/// The first entry at or after `from` that is not an ADDEND: the minuend of
+/// the SUBTRACTOR just before `from`. Kept out of line, and off the
+/// iterator's address, so that every caller's loop keeps its cursor in
+/// registers: pairs are rare.
+#[inline(never)]
+fn minuend(relocs: &[RelocationInfo], from: usize, arm64: bool) -> Option<RelocationInfo> {
+    relocs.get(from..)?.iter().copied().find(|reloc| !(arm64 && reloc.r_type() == ARM64_RELOC_ADDEND))
 }
 
 impl Iterator for PairedRelocations<'_> {
     type Item = PairedRelocation;
 
+    #[inline]
     fn next(&mut self) -> Option<PairedRelocation> {
-        let (index, reloc, explicit_addend) = self.advance()?;
+        let mut explicit_addend = None;
+        let (index, reloc) = loop {
+            let index = self.next;
+            let reloc = *self.relocs.get(index)?;
+            self.next = index + 1;
+            if self.arm64 && reloc.r_type() == ARM64_RELOC_ADDEND {
+                explicit_addend = Some(ExplicitAddend { index, value: reloc.arm64_addend() });
+                continue;
+            }
+            break (index, reloc);
+        };
         let pairing = if std::mem::take(&mut self.after_subtractor) {
             Pairing::Minuend
         } else if reloc.r_type() == self.subtractor {
             self.after_subtractor = true;
-            Pairing::Subtrahend(self.clone().advance().map(|(_, minuend, _)| minuend))
+            Pairing::Subtrahend(minuend(self.relocs, self.next, self.arm64))
         } else {
             Pairing::Single
         };
