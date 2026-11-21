@@ -267,20 +267,28 @@ pub fn prune_eh_frame(objects: &mut [MachoObject], is_live: impl Fn(AtomId) -> b
 /// GOT relocations address a pointer slot. The CIE must tell the unwinder to
 /// dereference that slot before calling the personality function.
 pub fn validate_personalities(object: &MachoObject<'_>) -> anyhow::Result<()> {
-    for section in object.sections.iter().filter(|s| s.sectname == "__eh_frame") {
-        if !section.relocs.iter().any(|r| {
-            if object.cputype == CPU_TYPE_X86_64 {
-                matches!(r.r_type(), bald_macho_types::X86_64_RELOC_GOT | bald_macho_types::X86_64_RELOC_GOT_LOAD)
-            } else {
-                r.r_type() == bald_macho_types::ARM64_RELOC_POINTER_TO_GOT
-            }
-        }) {
-            continue;
+    let got = |r: &RelocationInfo| {
+        if object.cputype == CPU_TYPE_X86_64 {
+            matches!(r.r_type(), bald_macho_types::X86_64_RELOC_GOT | bald_macho_types::X86_64_RELOC_GOT_LOAD)
+        } else {
+            r.r_type() == bald_macho_types::ARM64_RELOC_POINTER_TO_GOT
         }
+    };
+    for section in object.sections.iter().filter(|s| s.sectname == "__eh_frame") {
+        // Only CIE personality pointers matter, and few relocations are
+        // GOT ones, so gather their slots once. A record that starts past
+        // the last slot cannot hold one.
+        let slots: Vec<usize> = (section.relocs.iter()).filter(|r| got(r)).map(|r| r.r_address as usize).collect();
+        let Some(&last) = slots.iter().max() else {
+            continue;
+        };
         for entry in bald_eh_frame_read::records(object.section_bytes(section)) {
             let Ok(bald_eh_frame_read::Entry::Record(record)) = entry else {
                 continue;
             };
+            if record.offset() > last {
+                break;
+            }
             if !record.is_cie() {
                 continue;
             }
@@ -289,19 +297,7 @@ pub fn validate_personalities(object: &MachoObject<'_>) -> anyhow::Result<()> {
                 continue;
             };
             let pointer = record.end() - record.body().len() + at;
-            if encoding & 0x80 == 0
-                && section.relocs.iter().any(|r| {
-                    r.r_address as usize == pointer
-                        && if object.cputype == CPU_TYPE_X86_64 {
-                            matches!(
-                                r.r_type(),
-                                bald_macho_types::X86_64_RELOC_GOT | bald_macho_types::X86_64_RELOC_GOT_LOAD
-                            )
-                        } else {
-                            r.r_type() == bald_macho_types::ARM64_RELOC_POINTER_TO_GOT
-                        }
-                })
-            {
+            if encoding & 0x80 == 0 && slots.contains(&pointer) {
                 anyhow::bail!("{}: unexpected personality encoding {encoding:#x}", object.name);
             }
         }
