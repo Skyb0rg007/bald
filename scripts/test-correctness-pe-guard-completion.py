@@ -54,12 +54,17 @@ class Completion(Audit):
     def test_f50_guard_config_warning_refresh_after_size_edits(self):
         for arch in ['x86_64','i686','aarch64']:
             prefix='_' if arch=='i686' else ''
+            word='.long' if arch=='i686' else '.quad'
+            table_field=0x50 if arch=='i686' else 0x80
+            flags_field=0x58 if arch=='i686' else 0x90
             target=arch+'-windows-msvc'
             entry=self.obj('entry',f'.text\n.def {prefix}entry; .scl 2; .type 32; .endef\n.globl {prefix}entry\n{prefix}entry:ret\n',target)
             flags=['/entry:entry','/subsystem:console','/nodefaultlib','/guard:cf,longjmp,ehcont','/safeseh:no','/timestamp:0']
             ends=[0x5c,0x78,0xac] if arch=='i686' else [0x94,0xc0,0x118]
+            # Keep the guard fields valid so only the declared size controls
+            # the warnings; the other guard tables and their counts are empty.
             for size in [0x140,0x20,0x20,0x140,*[n-1 for n in ends],*ends,0x140]:
-                config=self.obj('config',f'.section .rdata$config,"dr"\n.p2align 3\n.globl {prefix}_load_config_used\n{prefix}_load_config_used:\n.long {size}\n.zero {0x140-4}\n',target)
+                config=self.obj('config',f'.section .rdata$config,"dr"\n.p2align 3\n.globl {prefix}_load_config_used\n{prefix}_load_config_used:\n.long {size}\n.zero {table_field-4}\n{word} {prefix}__guard_fids_table,{prefix}__guard_fids_count\n.long {prefix}__guard_flags\n.zero {0x140-flags_field-4}\n',target)
                 out,log=self.compare('lld-link',[entry,config],flags)
                 r,_=self.link('lld-link',[entry,config],[*flags,'/incremental'],output='fresh/out')
                 self.assertEqual(r.returncode,0,r.stderr)
