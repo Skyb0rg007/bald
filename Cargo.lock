@@ -8734,6 +8734,7 @@ dependencies = [
  "bald-macho-map",
  "bald-macho-patch",
  "bald-macho-patch-proof",
+ "bald-macho-reexport-memo",
  "bald-macho-rel",
  "bald-macho-relink-probe",
  "bald-macho-types",
@@ -8795,6 +8796,7 @@ dependencies = [
  "bald-macho-dylib-search",
  "bald-macho-input",
  "bald-macho-load-types",
+ "bald-macho-reexport-memo",
  "bald-macho-tbd-cache",
  "bald-macho-tbd-syntax",
  "bald-macho-types",
@@ -9808,6 +9810,7 @@ dependencies = [
  "bald-llvm-lto",
  "bald-macho-core",
  "bald-macho-input",
+ "bald-macho-reexport-memo",
  "bald-macho-types",
  "bald-name-table",
  "rustc-hash",
@@ -10007,6 +10010,15 @@ dependencies = [
  "bald-error",
  "bald-macho-types",
  "bytemuck",
+]
+
+[[package]]
+name = "bald-macho-reexport-memo"
+version = "1.0.0"
+dependencies = [
+ "bald-input-cache-state",
+ "bald-macho-dylib",
+ "rustc-hash",
 ]
 
 [[package]]

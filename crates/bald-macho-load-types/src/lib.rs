@@ -189,6 +189,8 @@ pub struct LoadRequest<'view, 'arg> {
     pub options: &'view MachoArgs,
     /// `-u`: names to resolve, from archives if need be.
     pub undefined: &'view [String],
+    /// Re-exported stubs already located and parsed in this link.
+    pub reexports: &'view bald_macho_reexport_memo::Memo,
 }
 
 #[derive(Clone, Copy)]

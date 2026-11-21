@@ -134,6 +134,8 @@ fn link_inner(
         stats,
         incremental,
     } = request;
+    // Both dylib passes of this link share the stubs either one locates.
+    let reexports = bald_macho_reexport_memo::Memo::default();
     bald_macho_driver_ld64::validate_namespace(macho_args, shared)?;
     let rpaths = &bald_macho_driver_ld64::rpaths(diagnostics, macho_args, rpaths)[..];
     let static_output = static_executable && !shared && !macho_args.bundle;
@@ -241,6 +243,7 @@ fn link_inner(
                             why_load,
                             llvm_options,
                             options: macho_args,
+                            reexports: &reexports,
                         },
                     )?
                 } else {
@@ -396,6 +399,7 @@ fn link_inner(
             llvm_options,
             options: macho_args,
             undefined,
+            reexports: &reexports,
         },
         diagnostics,
         &mut |phase| timer.phase(phase),
@@ -519,6 +523,7 @@ fn link_inner(
         executable: (!shared && !macho_args.bundle).then_some(output),
         runtime_paths: rpaths,
         flat_namespace: macho_args.flat_namespace,
+        reexports: &reexports,
         app_extension_safe: macho_args.app_extension_safe,
         implicit_dylibs: !macho_args.no_implicit_dylibs && !macho_args.flat_namespace,
         roots: &(undefined.iter().map(String::as_bytes))

@@ -306,6 +306,7 @@ fn dylib_first_exporters<'link>(
             executable: None,
             runtime_paths: &[],
             flat_namespace: options.flat_namespace,
+            reexports: request.reexports,
             app_extension_safe: options.app_extension_safe,
             implicit_dylibs: !options.no_implicit_dylibs && !options.flat_namespace,
             roots: &[],

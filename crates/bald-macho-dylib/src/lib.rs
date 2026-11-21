@@ -16,7 +16,7 @@ use bald_macho_types::{
 };
 /// A shared library on the link line: its install name (recorded as an
 /// `LC_LOAD_DYLIB` dependency) and the set of symbols it exports.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct MachoDylib {
     pub app_extension_unsafe: bool,
     pub warnings: Vec<String>,

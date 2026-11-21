@@ -11,6 +11,7 @@ use bald_symbol_pattern::bytes::BytePattern;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 mod cache;
@@ -43,6 +44,8 @@ pub struct DylibRequest<'a, 'link> {
     pub executable: Option<&'a Path>,
     pub runtime_paths: &'a [String],
     pub flat_namespace: bool,
+    /// Re-exported stubs already located and parsed in this link.
+    pub reexports: &'a bald_macho_reexport_memo::Memo,
     /// Diagnose every loaded unsafe library, including folded re-exports.
     pub app_extension_safe: bool,
     /// Link the public libraries a dylib re-exports directly, as ld64 does
@@ -171,6 +174,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         executable,
         runtime_paths,
         flat_namespace,
+        reexports,
         app_extension_safe,
         implicit_dylibs,
         roots,
@@ -221,6 +225,31 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                 .any(|symbol| !symbol.is_stab() && symbol.is_ext() && symbol.is_undef() && !symbol.is_common())
         });
 
+    let memo_context = bald_macho_reexport_memo::Context {
+        syslibroot: syslibroot.to_vec(),
+        library_paths: library_paths.to_vec(),
+        framework_paths: framework_paths.to_vec(),
+        no_default_search,
+        arch: arch_name.map(str::to_owned),
+        metadata_only,
+    };
+    let replay = |misses: &[PathBuf]| bald_macho_reexport_memo::replay(input_context.cache_recorder(), missing, misses);
+    let search = bald_macho_driver_paths::Search {
+        missing,
+        syslibroot,
+        dylibs_first: true,
+        no_defaults: no_default_search,
+        print: false,
+    };
+    // Whether a library a stub inlines is found outside it, by `-L`/`-F` or the SDK.
+    let outside = |name: &str, exists: &dyn Fn(&Path) -> bool| {
+        find_reexport_search(name, library_paths, framework_paths, &search, exists).is_some()
+            || tbd_for_install_name(syslibroot, name, exists).is_some()
+    };
+    let external_search = |name: &str| {
+        let (found, misses) = bald_macho_reexport_memo::noting(|exists| outside(name, exists));
+        bald_macho_reexport_memo::External { misses, found }
+    };
     // Parsing is parallel, but collection stays ordered because the position
     // is the dylib ordinal used by every bind.
     let pending = inputs.par_iter().map(|(path, kind, _, data)| -> anyhow::Result<_> {
@@ -261,25 +290,52 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
             // Inline resolution now observes live search paths; such a row
             // cannot use the self-contained-stub resolved cache.
             closed.store(false, Ordering::Relaxed);
-            let search = bald_macho_driver_paths::Search {
-                missing,
-                syslibroot,
-                dylibs_first: true,
-                no_defaults: no_default_search,
-                print: false,
-            };
-            let exists = |path: &Path| {
-                let found = bald_input_probe::exists(input_context.cache_recorder(), path);
-                if !found && let Some(missing) = missing {
-                    missing.lock().unwrap().push(path.to_owned());
-                }
-                found
-            };
-            overrides.iter().any(|(install, path)| install == name && path.is_file())
-                || find_reexport_search(name, library_paths, framework_paths, &search, exists).is_some()
-                || tbd_for_install_name(syslibroot, name, exists).is_some()
+            if overrides.iter().any(|(install, path)| install == name && path.is_file()) {
+                return true;
+            }
+            if name.starts_with('@') {
+                let external = external_search(name);
+                replay(&external.misses);
+                return external.found;
+            }
+            let external = reexports.external(&memo_context, name, || external_search(name));
+            replay(&external.misses);
+            external.found
         };
+        // Search for every library the stub inlines at once; the walk
+        // through them below replays each answer in order.
+        (dylib.inlined.par_iter())
+            .filter(|inlined| inlined.reexported && !inlined.install_name.starts_with('@'))
+            .for_each(|inlined| {
+                reexports.external(&memo_context, &inlined.install_name, || external_search(&inlined.install_name));
+            });
         let (libraries, hidden, redirected) = prepare_stub(&mut dylib, directive_target, &public, &external_inline);
+        // A re-export's search after `-dylib_file`: `-L`/`-F`, the SDK, then relative to its source.
+        let locate = |install_name: &str, (from, from_data): (&Path, &[u8]), exists: &dyn Fn(&Path) -> bool| {
+            find_reexport_search(install_name, library_paths, framework_paths, &search, exists)
+                .or_else(|| tbd_for_install_name(syslibroot, install_name, exists))
+                .or_else(|| {
+                    let from = (from, from_data, target_cputype, target_subtype);
+                    find_reexport_fallback(syslibroot, install_name, from, executable, runtime_paths, arch_name, exists)
+                })
+        };
+        // Locate, canonicalize and parse the direct re-exports in parallel,
+        // once per link. The walk below still maps each in order, replays
+        // its missed probes, and takes the parse only for the same bytes.
+        let prefetched: FxHashMap<String, Arc<bald_macho_reexport_memo::Located>> = (dylib.reexported.par_iter())
+            .filter(|name| !name.starts_with('@') && !overrides.iter().any(|(install, _)| install == *name))
+            .filter_map(|name| {
+                let located = reexports.located(&memo_context, name, || {
+                    let (stub, misses) = bald_macho_reexport_memo::noting(|exists| locate(name, (path, data), exists));
+                    let stub = stub?;
+                    let identity = std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone());
+                    let parsed = (std::fs::read(&stub).ok().filter(|bytes| bald_macho_dylib::is_tbd(bytes)))
+                        .and_then(|bytes| Some((parse_bytes(&stub, &bytes, true).ok()?, bytes)));
+                    Some(bald_macho_reexport_memo::Located { misses, stub, identity, parsed })
+                })?;
+                Some((name.clone(), located))
+            })
+            .collect();
         let mut dependency_paths = Vec::new();
         let mut implicit: Vec<(MachoDylib, bool)> = libraries.into_iter().map(|library| (library, true)).collect();
         // Each re-exported install name, the index in `implicit` of
@@ -318,43 +374,33 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                 false
             });
             let explicit = replacement.is_some();
-            let Some(stub) = replacement
-                .or_else(|| {
-                    let search = bald_macho_driver_paths::Search {
-                        missing,
-                        syslibroot,
-                        dylibs_first: true,
-                        no_defaults: no_default_search,
-                        print: false,
-                    };
-                    find_reexport_search(&install_name, library_paths, framework_paths, &search, exists)
-                })
-                .or_else(|| tbd_for_install_name(syslibroot, &install_name, exists))
-                .or_else(|| {
-                    let (from_path, from_data, _, _) = &froms[from];
-                    let from = (from_path.as_path(), *from_data, target_cputype, target_subtype);
-                    find_reexport_fallback(
-                        syslibroot,
-                        &install_name,
-                        from,
-                        executable,
-                        runtime_paths,
-                        arch_name,
-                        exists,
-                    )
-                })
-            else {
+            let direct = (from == 0 && !explicit).then(|| prefetched.get(&install_name)).flatten();
+            if let Some(direct) = direct {
+                replay(&direct.misses);
+            }
+            let Some(stub) = replacement.or_else(|| direct.map(|direct| direct.stub.clone())).or_else(|| {
+                let (from_path, from_data, _, _) = &froms[from];
+                locate(&install_name, (from_path.as_path(), *from_data), &exists)
+            }) else {
                 if !froms[from].2 && !flat_namespace {
                     continue;
                 }
                 bail!("{}: unable to locate re-export with install name {install_name}", froms[from].0.display());
             };
-            let identity = std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone());
+            let identity = match direct {
+                Some(direct) => direct.identity.clone(),
+                None => std::fs::canonicalize(&stub).unwrap_or_else(|_| stub.clone()),
+            };
             if !seen.insert((identity, owner)) {
                 continue;
             }
-            let nested = mmap_input(input_context, &stub)
-                .and_then(|data| Ok((parse_bytes(&stub, data, true)?, bald_macho_dylib::is_tbd(data), data)));
+            let nested = mmap_input(input_context, &stub).and_then(|data| {
+                let parsed = match direct.and_then(|direct| direct.parsed.as_ref()) {
+                    Some((parsed, bytes)) if bytes == data => parsed.clone(),
+                    _ => parse_bytes(&stub, data, true)?,
+                };
+                Ok((parsed, bald_macho_dylib::is_tbd(data), data))
+            });
             let (mut nested, is_tbd, nested_data) = match nested {
                 Ok(nested) => nested,
                 Err(error) if explicit => {
