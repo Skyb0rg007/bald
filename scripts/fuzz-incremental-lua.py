@@ -5,7 +5,9 @@ Lua 5.4 is linked once with `--incremental`; then each step edits one Lua
 source file, recompiles it and relinks twice: incrementally (the cache and
 fast paths enabled) and from scratch (`BALD_CACHE=0`, same flags). Both
 programs run a Lua workload and must print and exit alike, and when bald
-reports a patch link the two outputs must be byte-identical.
+reports an in-place patch the two outputs must be byte-identical until a
+re-placing patch changes their layout. Later in-place patches retain that
+layout until a full link restores scratch layout.
 
 Edits add, change, regenerate and remove definitions of `probe_N` functions
 and `pdata_N` arrays that an unchanged host object reaches through weak
@@ -173,6 +175,16 @@ class Session:
         return name, f"add {k} {kind}"
 
 
+def verdict(stderr):
+    if "bald: replace-link" in stderr:
+        return "replace"
+    if "bald: null-link" in stderr:
+        return "null"
+    if "bald: patch-link" in stderr:
+        return "patch"
+    return "full"
+
+
 def main():
     parser = time_arguments(argparse.ArgumentParser(description=__doc__.split("\n")[0]))
     parser.add_argument("--bald", type=Path)
@@ -199,6 +211,7 @@ def main():
     result = session.sh(f"{session.cc} {args.cflags} -I{session.src} -c host.c -o host.o")
     if result.returncode or session.link("inc", True).returncode:
         raise SystemExit(f"initial build failed: {result.stderr[:500]}")
+    replaced = False
     for step in range(steps):
         if deadline and time.monotonic() > deadline:
             break
@@ -211,15 +224,20 @@ def main():
             print(f"step {step} {name} {what}: link failed (incremental {incremental.returncode}, scratch {scratch.returncode})\n"
                   f"{incremental.stderr[:1500]}\n{scratch.stderr[:1500]}")
             return 1
+        route = verdict(incremental.stderr)
+        # In-place patches preserve a preceding re-place's layout until a full link.
+        replaced = route == "replace" or route in ("null", "patch") and replaced
         strategy = "; ".join(line[6:90] for line in incremental.stderr.splitlines()
-                             if any(k in line for k in ("re-place", "patch-link", "null-link", "declined")))
+                             if any(k in line for k in ("re-place", "replace-link", "patch-link", "null-link", "declined")))
         print(step, name, what, "|", strategy[:200], flush=True)
         a, b = session.run("inc"), session.run("cold")
+        if a[0] != 0 or b[0] != 0:
+            print(f"step {step} {name} {what}: programs failed\nincremental {a}\nscratch {b}")
+            return 1
         if a != b:
             print(f"step {step} {name} {what}: programs differ\nincremental {a}\nscratch {b}")
             return 1
-        patched = "patch-link" in strategy and "declined" not in strategy.split("patch-link")[-1]
-        if patched and (session.work / "inc").read_bytes() != (session.work / "cold").read_bytes():
+        if route == "patch" and not replaced and (session.work / "inc").read_bytes() != (session.work / "cold").read_bytes():
             print(f"step {step} {name} {what}: patch-link output is not byte-identical to the scratch link")
             return 1
     print("ok", args.seed)
