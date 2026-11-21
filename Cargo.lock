@@ -9096,6 +9096,7 @@ dependencies = [
  "bald-sha256",
  "bald-symbol-pattern",
  "bytemuck",
+ "memchr",
  "rustc-hash",
 ]
 

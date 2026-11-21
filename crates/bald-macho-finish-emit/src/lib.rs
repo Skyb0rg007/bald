@@ -453,12 +453,15 @@ fn emit_parts(
         let weak_index: FxHashMap<NameId, OutputSymbolId> = if local_got_names.is_empty() {
             FxHashMap::default()
         } else {
+            // Only local slots' names are looked up: match against those
+            // alone rather than the whole name table.
+            let local: FxHashMap<&[u8], NameId> = local_got_names.iter().map(|&id| (names.get(id), id)).collect();
             (nlocal as usize..(nlocal + ndef) as usize)
                 .filter(|&at| nlists[at].n_type & N_EXT != 0)
                 .filter_map(|at| {
                     let start = nlists[at].n_strx as usize;
-                    let length = strtab.get(start..)?.iter().position(|&byte| byte == 0)?;
-                    let name = names.find(&strtab[start..start + length])?;
+                    let length = memchr::memchr(0, strtab.get(start..)?)?;
+                    let name = *local.get(&strtab[start..start + length])?;
                     Some((name, OutputSymbolId::try_from_index(at)?))
                 })
                 .collect()
