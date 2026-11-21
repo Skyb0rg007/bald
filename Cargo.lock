@@ -8777,6 +8777,7 @@ dependencies = [
  "bald-macho-dylib",
  "bald-macho-dylib-directives",
  "bald-macho-dylib-merge",
+ "bald-macho-dylib-retain",
  "bald-macho-dylib-search",
  "bald-macho-input",
  "bald-macho-load-types",
@@ -8939,6 +8940,14 @@ dependencies = [
  "bald-macho-ids",
  "bald-macho-names",
  "bald-macho-types",
+ "rustc-hash",
+]
+
+[[package]]
+name = "bald-macho-dylib-retain"
+version = "1.0.0"
+dependencies = [
+ "bald-macho-dylib",
  "rustc-hash",
 ]
 

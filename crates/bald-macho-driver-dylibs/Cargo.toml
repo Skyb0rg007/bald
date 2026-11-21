@@ -9,6 +9,7 @@ edition.workspace = true
 [dependencies]
 bald-macho-reexport-memo = { path = "../bald-macho-reexport-memo" }
 bald-macho-dylib-search = { path = "../bald-macho-dylib-search" }
+bald-macho-dylib-retain = { path = "../bald-macho-dylib-retain" }
 bald-macho-driver-paths = { path = "../bald-macho-driver-paths" }
 bald-input-cache-io = { path = "../bald-input-cache-io" }
 bald-input-name = { path = "../bald-input-name" }

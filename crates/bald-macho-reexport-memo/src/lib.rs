@@ -38,12 +38,14 @@ pub struct Located {
     pub stub: PathBuf,
     pub identity: PathBuf,
     pub parsed: Option<(MachoDylib, Vec<u8>)>,
+    /// The stub opened for mapping, when the input loader opens early.
+    pub file: Option<std::fs::File>,
 }
 
-/// Whether a search outside the stub finds a library it inlines.
+/// Where a search outside the stub finds a library it inlines, if it does.
 pub struct External {
     pub misses: Vec<PathBuf>,
-    pub found: bool,
+    pub found: Option<PathBuf>,
 }
 
 type Table<T> = Mutex<FxHashMap<(Context, String), Arc<OnceLock<Option<Arc<T>>>>>>;
@@ -131,10 +133,10 @@ mod tests {
         let runs = std::cell::Cell::new(0);
         let search = || {
             runs.set(runs.get() + 1);
-            External { misses: vec![PathBuf::from("/sdk/missing.tbd")], found: true }
+            External { misses: vec![PathBuf::from("/sdk/missing.tbd")], found: Some(PathBuf::from("/sdk/libA.tbd")) }
         };
-        assert!(memo.external(&context(), "/usr/lib/libA.dylib", search).found);
-        assert!(memo.external(&context(), "/usr/lib/libA.dylib", search).found);
+        assert!(memo.external(&context(), "/usr/lib/libA.dylib", search).found.is_some());
+        assert!(memo.external(&context(), "/usr/lib/libA.dylib", search).found.is_some());
         assert_eq!(runs.get(), 1);
         let other = Context { no_default_search: true, ..context() };
         memo.external(&other, "/usr/lib/libA.dylib", search);

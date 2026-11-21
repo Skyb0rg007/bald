@@ -712,9 +712,13 @@ pub fn open_input_early(context: &InputContext<'_>, path: &Path) -> Option<File>
     plain.then(|| File::open(context.resolve(path)).ok()).flatten()
 }
 /// `mmap_input`, of the file `open_input_early` opened if it did.
-pub fn mmap_input_opened<'link>(context: &InputContext<'link>, path: &Path, file: Option<File>) -> Result<&'link [u8]> {
+pub fn mmap_input_opened<'link>(
+    context: &InputContext<'link>,
+    path: &Path,
+    file: Option<&File>,
+) -> Result<&'link [u8]> {
     match file {
-        Some(file) => mmap_opened(context, path, &file, None, None),
+        Some(file) => mmap_opened(context, path, file, None, None),
         None => mmap_input(context, path),
     }
 }
