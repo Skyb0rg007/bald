@@ -62,7 +62,7 @@ pub fn resolve(input: ResolveInputs<'_, '_>) -> Result<Plan> {
     // while definitions resolve.
     let (globals, ImportFacts { weak_imports, mut resolved_imports }) = rayon::join(
         || defined_symbols(objects, object_names, demangle),
-        || import_facts(objects, dylib_uses, import_ordinal, object_names, track_resolved_imports),
+        || import_facts(objects, dylib_uses, import_ordinal, object_names, track_resolved_imports.then_some(names)),
     );
     let (mut globals, mut weak) = globals?;
     // Canonical aliases were chosen before liveness. A selected strong alias
@@ -288,7 +288,8 @@ pub fn import_facts(
     dylib_uses: &[bald_macho_core::DylibUse],
     import_ordinal: &FxHashMap<NameId, DylibOrdinal>,
     object_names: &ObjectNames,
-    track_resolved: bool,
+    // The link's names, when the resolved-import history is wanted.
+    track_resolved: Option<&NameTable>,
 ) -> ImportFacts {
     // A name is weakly imported when every reference to it is weak. Most
     // links have no weak references at all, so gather those first and only
@@ -311,33 +312,45 @@ pub fn import_facts(
                 })
         })
     };
-    let (mut weak, resolved_imports) = if track_resolved {
-        // Use the existing first undefined-symbol walk to remember every
-        // reference. Its strength also replaces the second object walk.
-        let all: Vec<(NameId, bool)> = objects
-            .par_iter()
-            .enumerate()
-            .flat_map_iter(|(object_index, object)| {
-                object
-                    .symbols
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, symbol)| !symbol.is_stab() && symbol.is_ext() && symbol.is_undef())
-                    .map(move |(symbol_index, symbol)| {
-                        let name = object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index));
-                        (name, symbol.n_desc & N_WEAK_REF != 0)
-                    })
-            })
-            .collect();
-        let mut weak: FxHashSet<NameId> = all.iter().filter(|(_, weak)| *weak).map(|&(name, _)| name).collect();
-        if !weak.is_empty() {
-            for &(name, is_weak) in &all {
-                if !is_weak {
-                    weak.remove(&name);
+    let (mut weak, resolved_imports) = if let Some(names) = track_resolved {
+        // One walk marks each referenced name, and each strongly referenced
+        // one, in per-name bitsets. Consumers treat the history as a set,
+        // so it keeps one entry per name, in name order.
+        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+        let words = names.len().div_ceil(64);
+        let [referenced, strong]: [Vec<AtomicU64>; 2] =
+            std::array::from_fn(|_| (0..words).map(|_| AtomicU64::new(0)).collect());
+        objects.par_iter().enumerate().for_each(|(object_index, object)| {
+            for (symbol_index, symbol) in object.symbols.iter().enumerate() {
+                if symbol.is_stab() || !symbol.is_ext() || !symbol.is_undef() {
+                    continue;
+                }
+                let name = object_names.get(InputSymbolId::from_indices_unchecked(object_index, symbol_index)).index();
+                let (word, bit) = (name / 64, 1u64 << (name % 64));
+                for (set, wanted) in [(&referenced, true), (&strong, symbol.n_desc & N_WEAK_REF == 0)] {
+                    if wanted && set[word].load(Relaxed) & bit == 0 {
+                        set[word].fetch_or(bit, Relaxed);
+                    }
                 }
             }
-        }
-        (weak, all.into_iter().map(|(name, _)| name).collect())
+        });
+        let ids = |bits: &dyn Fn(usize) -> u64| -> Vec<NameId> {
+            (0..words)
+                .flat_map(|word| {
+                    let mut set = bits(word);
+                    std::iter::from_fn(move || {
+                        (set != 0).then(|| {
+                            let bit = set.trailing_zeros() as usize;
+                            set &= set - 1;
+                            word * 64 + bit
+                        })
+                    })
+                })
+                .filter_map(|index| names.id_at(index))
+                .collect()
+        };
+        let weak = ids(&|word| referenced[word].load(Relaxed) & !strong[word].load(Relaxed)).into_iter().collect();
+        (weak, ids(&|word| referenced[word].load(Relaxed)))
     } else {
         // Ordinary links retain the original weak-only walk and allocate
         // no reference-history vector.

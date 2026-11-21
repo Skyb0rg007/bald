@@ -246,6 +246,12 @@ impl<'n> NameTable<'n> {
         self.storage.names.len()
     }
 
+    /// The name with this dense index, if one has been interned.
+    #[inline]
+    pub fn id_at(&self, index: usize) -> Option<NameId> {
+        (index < self.len()).then(|| NameId::from_usize_unchecked(index))
+    }
+
     /// Total bytes of every distinct name.
     #[inline]
     pub fn name_bytes(&self) -> usize {

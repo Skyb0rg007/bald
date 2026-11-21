@@ -264,7 +264,7 @@ pub fn prepare<'link>(
     if !import_aliases.is_empty() {
         object_names.remap(|id| import_aliases.get(&id).copied().unwrap_or(id));
         weak_imports =
-            symbols::import_facts(&objects, &dylib_plan.uses, &dylib_plan.import_ordinal, &object_names, false)
+            symbols::import_facts(&objects, &dylib_plan.uses, &dylib_plan.import_ordinal, &object_names, None)
                 .weak_imports;
         // Preserve the pre-GC native/common filtering while applying the
         // same canonical import aliases as the object-name table.
