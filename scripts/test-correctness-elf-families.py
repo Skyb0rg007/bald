@@ -363,7 +363,7 @@ print(json.dumps(result))
                             elf = Elf(image)
                             got = elf.sections['.got']
                             slots = elf.data[got[4]:got[4]+got[5]]
-                            reserved = 8 if arch == 'riscv64' or (arch == 'aarch64' and driver == 'bald-lld') else 0
+                            reserved = 8 if arch == 'riscv64' else 0
                             self.assertEqual(slots, bytes(reserved) + struct.pack('<Q', elf.symbols()['target'][0]))
                             runner = [] if arch == 'x86_64' else ['qemu-' + arch + '-static']
                             self.assertEqual(self.tool([*runner, image], success=False).returncode, value)
@@ -378,7 +378,7 @@ print(json.dumps(result))
                                         self.root/('warm-'+arch), cache=True)
                     elf = Elf(warm)
                     got = elf.sections['.got']
-                    reserved = 8 if arch in ['aarch64', 'riscv64'] else 0
+                    reserved = 8 if arch == 'riscv64' else 0
                     slots = elf.section_bytes(got)
                     self.assertEqual(slots[reserved:reserved+8], struct.pack('<Q', elf.symbols()['target'][0]))
                     # Incremental links reserve zero-filled RELRO patch room
@@ -432,7 +432,7 @@ print(json.dumps(result))
                             continue
                         elf = Elf(image)
                         got = elf.sections['.got']
-                        reserved = 8 if driver == 'bald-lld' else 0
+                        reserved = 0
                         values = elf.section_bytes(got)[reserved:]
                         self.assertEqual(len(values), 8)
                         slot = got[3]+reserved
@@ -473,7 +473,7 @@ print(json.dumps(result))
                     with self.subTest(value=value, flags=flags, driver=driver):
                         image, _ = self.link(driver, [obj], ['--no-relax', *flags])
                         elf = Elf(image)
-                        reserved = 8 if driver == 'bald-lld' else 0
+                        reserved = 0
                         self.assertEqual(elf.section_bytes(elf.sections['.got']),
                             bytes(reserved) + struct.pack('<Q', elf.symbols()['target'][0]))
                         self.assertEqual(self.tool(['qemu-aarch64-static', image],
