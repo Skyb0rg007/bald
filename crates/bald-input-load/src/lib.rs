@@ -700,6 +700,24 @@ pub fn mmap_input_at<'link>(context: &InputContext<'link>, path: &Path, position
         File::open(context.resolve(path)).map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;
     mmap_opened(context, path, &file, None, None)
 }
+/// Open `path` ahead of an in-order `mmap_input_file`, when `mmap_input`
+/// would only open it: no remap, cache or output tracking. `None` defers
+/// to `mmap_input`, which also reports any open error.
+pub fn open_input_early(context: &InputContext<'_>, path: &Path) -> Option<File> {
+    let plain = context.output.is_none()
+        && !context.cache_recorder().captures_inputs()
+        && context.cache_paths.is_none()
+        && context.opened.is_empty()
+        && context.remap.is_none();
+    plain.then(|| File::open(context.resolve(path)).ok()).flatten()
+}
+/// `mmap_input`, of the file `open_input_early` opened if it did.
+pub fn mmap_input_opened<'link>(context: &InputContext<'link>, path: &Path, file: Option<File>) -> Result<&'link [u8]> {
+    match file {
+        Some(file) => mmap_opened(context, path, &file, None, None),
+        None => mmap_input(context, path),
+    }
+}
 /// Linker-owned compiler output uses host paths and is not an input dependency.
 pub fn mmap_host_input<'link>(context: &InputContext<'link>, path: &Path) -> Result<&'link [u8]> {
     let file = File::open(path).map_err(|error| io_msg(error, format!("cannot open {}", path.display())))?;

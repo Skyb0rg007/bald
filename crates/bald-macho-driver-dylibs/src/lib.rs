@@ -1,7 +1,7 @@
 //! Mach-O dynamic-library parsing and re-export discovery.
 
 use anyhow::{Context, Result, bail};
-use bald_input_load::{InputContext, mmap_input};
+use bald_input_load::{InputContext, mmap_input_opened};
 use bald_input_storage::par_collect_ok;
 use bald_macho_core::Arch;
 use bald_macho_dylib::MachoDylib;
@@ -322,7 +322,8 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         // Locate, canonicalize and parse the direct re-exports in parallel,
         // once per link. The walk below still maps each in order, replays
         // its missed probes, and takes the parse only for the same bytes.
-        let prefetched: FxHashMap<String, Arc<bald_macho_reexport_memo::Located>> = (dylib.reexported.par_iter())
+        // Each is opened here too, since opens dominate the walk.
+        let mut prefetched: FxHashMap<_, _> = (dylib.reexported.par_iter())
             .filter(|name| !name.starts_with('@') && !overrides.iter().any(|(install, _)| install == *name))
             .filter_map(|name| {
                 let located = reexports.located(&memo_context, name, || {
@@ -333,7 +334,8 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                         .and_then(|bytes| Some((parse_bytes(&stub, &bytes, true).ok()?, bytes)));
                     Some(bald_macho_reexport_memo::Located { misses, stub, identity, parsed })
                 })?;
-                Some((name.clone(), located))
+                let file = bald_input_load::open_input_early(input_context, &located.stub);
+                Some((name.clone(), (located, file)))
             })
             .collect();
         let mut dependency_paths = Vec::new();
@@ -374,7 +376,11 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
                 false
             });
             let explicit = replacement.is_some();
-            let direct = (from == 0 && !explicit).then(|| prefetched.get(&install_name)).flatten();
+            let (direct, early) = match (from == 0 && !explicit).then(|| prefetched.get_mut(&install_name)).flatten() {
+                Some((direct, file)) => (Some(Arc::clone(direct)), file.take()),
+                None => (None, None),
+            };
+            let direct = direct.as_deref();
             if let Some(direct) = direct {
                 replay(&direct.misses);
             }
@@ -394,7 +400,7 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
             if !seen.insert((identity, owner)) {
                 continue;
             }
-            let nested = mmap_input(input_context, &stub).and_then(|data| {
+            let nested = mmap_input_opened(input_context, &stub, early).and_then(|data| {
                 let parsed = match direct.and_then(|direct| direct.parsed.as_ref()) {
                     Some((parsed, bytes)) if bytes == data => parsed.clone(),
                     _ => parse_bytes(&stub, data, true)?,
