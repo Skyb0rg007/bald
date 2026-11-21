@@ -139,6 +139,16 @@ pub fn has_properties(text: &str) -> bool {
     } else {
         0
     };
+    let header_tag = |at: usize| {
+        text[at..].starts_with("!tapi-tbd")
+            && text[..at].rsplit(['\n', '\r']).next().is_some_and(|prefix| prefix.trim_ascii() == "---")
+    };
+    // Only a candidate that is not a document tag can answer true; the
+    // lexical state matters for nothing else. Multi-document SDK stubs have
+    // no other candidate, so they skip the context scan entirely.
+    if memchr::memchr3_iter(b'&', b'*', b'!', &bytes[begin..]).all(|relative| header_tag(begin + relative)) {
+        return false;
+    }
     let (mut start, mut checked, mut lexical, mut scalar_start) = (begin, begin, Lexical::Plain, true);
     let mut flow = 0usize;
     while let Some(relative) = memchr::memchr3(b'&', b'*', b'!', &bytes[start..]) {
@@ -182,8 +192,7 @@ pub fn has_properties(text: &str) -> bool {
             }
             checked += 1;
         }
-        let header_tag = text[at..].starts_with("!tapi-tbd")
-            && text[..at].rsplit(['\n', '\r']).next().is_some_and(|prefix| prefix.trim_ascii() == "---");
+        let header_tag = header_tag(at);
         if lexical == Lexical::Plain
             && scalar_start
             && (at == 0 || bytes[at - 1].is_ascii_whitespace() || b"[,{".contains(&bytes[at - 1]))

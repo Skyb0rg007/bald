@@ -46,6 +46,8 @@ fn ordinary_comments_and_quoted_marker_names_stay_streaming() {
         "exports:\n  - symbols: [ '_name &literal', \"_name *literal\" ]\n",
         "install-name: /O'Reilly &literal\n",
         "install-name: /root, &literal\n",
+        "--- !tapi-tbd\ninstall-name: /a\n...\n--- !tapi-tbd\ninstall-name: /b\n...\n",
+        "--- !tapi-tbd\nname: '/a\n--- !tapi-tbd'\n",
     ] {
         assert!(!has_properties(text), "{text}");
     }
@@ -56,6 +58,8 @@ fn ordinary_comments_and_quoted_marker_names_stay_streaming() {
         "symbols: [ &a _foo ]",
         "install-name: !tapi-tbd /root",
         "symbols: [ !tapi-tbd _foo ]",
+        "--- !tapi-tbd\ninstall-name: /a\n...\n--- !tapi-tbd\ninstall-name: &b /b\n",
+        "--- !tapi-tbd\nsymbols: [ _a ]\n--- !tapi-tbd &root\ninstall-name: /b\n",
     ] {
         assert!(has_properties(text), "{text}");
     }
