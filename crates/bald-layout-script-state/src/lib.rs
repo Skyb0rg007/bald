@@ -899,7 +899,7 @@ impl PassInputs<'_> {
         prior: (u64, Option<u64>, Option<u64>),
         current: (u64, Option<u64>, Option<u64>),
     ) -> (u64, Option<u64>, Option<u64>) {
-        if prior.1.is_some() && self.empty_backend_orphan(output) {
+        if (prior.1.is_some() || prior.2.is_some()) && self.empty_backend_orphan(output) {
             prior
         } else if stripped && self.ignored_empty_address(output, stripped) {
             let ignored = ignored.or(Some(before));
