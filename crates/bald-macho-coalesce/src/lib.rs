@@ -6,6 +6,7 @@ use bald_macho_input::MachoObject;
 use bald_macho_live_state::LiveSections;
 use bald_macho_names::{NameTable, ObjectNames};
 use bald_macho_types::pairs::paired_relocations;
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
 /// Each external name's definition as resolution will choose it, with
 /// whether it is weak: the first strong one, else the first weak one.
@@ -250,33 +251,11 @@ pub fn weak_folds(objects: &[MachoObject], names: &NameTable, object_names: &Obj
     if !objects.iter().any(|o| o.symbols.iter().any(|s| s.is_ext() && s.is_weak_def() && s.is_defined_sect())) {
         return Vec::new();
     }
-    if !objects.iter().any(|object| {
-        object.symbols.iter().any(|symbol| {
-            !symbol.is_ext()
-                && symbol.is_defined_sect()
-                && !symbol.is_stab()
-                && !object.sym_name(symbol).starts_with(b"l")
-        }) || object
-            .sections
-            .iter()
-            .filter(|s| s.segname != "__DWARF" && !matches!(s.sectname.as_str(), "__eh_frame" | "__compact_unwind"))
-            .any(|section| {
-                paired_relocations(&section.relocs, object.cputype).any(|paired| {
-                    let r = &paired.reloc;
-                    !r.is_extern()
-                        || object
-                            .symbols
-                            .get(r.symbolnum() as usize)
-                            .is_some_and(|s| !s.is_ext() && s.is_defined_sect())
-                })
-            })
-    }) {
-        return Vec::new();
-    }
     // Only local references can keep a losing body independently of its name.
     // Ordinary weak-only objects need no placement map or second winner table.
+    // Each object's row only reads that object, so the rows build in parallel.
     let needed: Vec<Vec<bool>> = objects
-        .iter()
+        .par_iter()
         .map(|object| {
             let mut weak = vec![false; object.sections.len()];
             for (si, symbol) in object.symbols.iter().enumerate() {
@@ -288,6 +267,10 @@ pub fn weak_folds(objects: &[MachoObject], names: &NameTable, object_names: &Obj
                 }
             }
             let mut needed = vec![false; weak.len()];
+            // Without a weak atom, nothing here can be needed.
+            if !weak.contains(&true) {
+                return needed;
+            }
             for (si, symbol) in object.symbols.iter().enumerate() {
                 if !symbol.is_ext()
                     && symbol.is_defined_sect()
@@ -330,36 +313,34 @@ pub fn weak_folds(objects: &[MachoObject], names: &NameTable, object_names: &Obj
         return Vec::new();
     }
     let definitions = chosen_definitions(objects, object_names, names.len());
-    let mut folds = Vec::new();
-    for (oi, object) in objects.iter().enumerate() {
-        let start = folds.len();
-        let mut independent = vec![false; object.sections.len()];
-        for (si, symbol) in object.symbols.iter().enumerate() {
-            if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
-                continue;
-            }
-            let atom = AtomId::from_indices_unchecked(oi, object.sym_sect[si].index());
-            let name = object_names.get(InputSymbolId::from_indices_unchecked(oi, si));
-            if object.is_lto_weak_loser(si) {
-                independent[atom.section().index()] = true;
-            }
-            if let Some((chosen, _)) = definitions[name.index()] {
-                if chosen == atom {
+    // Only an object with a needed atom contributes folds: each such object's
+    // folds come from its own symbols, so they collect in parallel.
+    let mut folds: Vec<(AtomId, AtomId)> = (objects.par_iter().enumerate())
+        .filter(|&(oi, _)| needed[oi].contains(&true))
+        .flat_map_iter(|(oi, object)| {
+            let mut folds = Vec::new();
+            let mut independent = vec![false; object.sections.len()];
+            for (si, symbol) in object.symbols.iter().enumerate() {
+                if symbol.is_stab() || !symbol.is_ext() || !symbol.is_defined_sect() {
+                    continue;
+                }
+                let atom = AtomId::from_indices_unchecked(oi, object.sym_sect[si].index());
+                let name = object_names.get(InputSymbolId::from_indices_unchecked(oi, si));
+                if object.is_lto_weak_loser(si) {
                     independent[atom.section().index()] = true;
-                } else if symbol.is_weak_def() && needed[oi][atom.section().index()] {
-                    folds.push((atom, chosen));
+                }
+                if let Some((chosen, _)) = definitions[name.index()] {
+                    if chosen == atom {
+                        independent[atom.section().index()] = true;
+                    } else if symbol.is_weak_def() && needed[oi][atom.section().index()] {
+                        folds.push((atom, chosen));
+                    }
                 }
             }
-        }
-        let mut write = start;
-        for read in start..folds.len() {
-            if !independent[folds[read].0.section().index()] {
-                folds[write] = folds[read];
-                write += 1;
-            }
-        }
-        folds.truncate(write);
-    }
+            folds.retain(|&(atom, _)| !independent[atom.section().index()]);
+            folds
+        })
+        .collect();
     folds.sort_unstable();
     folds.dedup();
     folds
