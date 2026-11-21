@@ -16,7 +16,6 @@ use anyhow::Result;
 use bald_args_common::{Input, InputKind};
 use bald_input_cache_state as cache;
 use bald_input_load::InputContext;
-use bald_input_storage::LinkStorage;
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
@@ -556,49 +555,10 @@ fn infer_format(context: &bald_input_load::InputContext<'_>, inputs: &[bald_args
     bald_script_targets::canonical_format(arch).to_owned()
 }
 
-#[derive(Clone, Copy)]
-pub enum FilePath<'a> {
-    Text(&'a str),
-    Native(&'a Path),
-}
-impl<'a> FilePath<'a> {
-    #[inline]
-    pub fn as_path(self) -> &'a Path {
-        match self {
-            Self::Text(path) => Path::new(path),
-            Self::Native(path) => path,
-        }
-    }
-    #[inline]
-    pub fn name(self, storage: &'a LinkStorage) -> &'a str {
-        match self {
-            Self::Text(path) => path,
-            Self::Native(path) => {
-                retain_string(storage, bald_input_file_name::encode(path.as_os_str().as_encoded_bytes()).into_owned())
-            }
-        }
-    }
-    #[inline]
-    pub fn native(self) -> bool {
-        matches!(self, Self::Native(_))
-    }
-}
-#[inline]
-pub fn retain_file_path(storage: &LinkStorage, path: PathBuf) -> FilePath<'_> {
-    match path.into_os_string().into_string() {
-        Ok(path) => FilePath::Text(retain_string(storage, path)),
-        Err(path) => FilePath::Native(storage.retain(PathBuf::from(path)).as_path()),
-    }
-}
-
-#[inline]
-pub fn retain_string(storage: &LinkStorage, value: String) -> &str {
-    storage.retain(value).as_str()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bald_input_storage::LinkStorage;
 
     #[test]
     fn configured_defaults_stay_lazy_until_explicit_paths_are_exhausted() {

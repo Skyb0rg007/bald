@@ -1,6 +1,5 @@
 //! Visibility carried from tentative definitions through common allocation.
 
-use bald_macho_core::matches_compiled_pattern;
 use bald_macho_names::{NameId, NameTable};
 use bald_macho_types::{N_EXT, N_PEXT, N_SECT, Nlist64};
 use bald_symbol_pattern::bytes::BytePattern;

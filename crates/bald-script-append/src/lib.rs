@@ -1,5 +1,4 @@
 //! GNU positional commands follow the selected explicit/default script.
-use anyhow::{Result, bail};
 use bald_script_expr::{AssignId, DataCommandId};
 use bald_script_sections::{Command, InputSpec, InputSpecId, SecCommand, Sections};
 
@@ -135,26 +134,4 @@ pub fn append(mut before: Sections, mut after: Sections) -> Sections {
         combined.set_discard_orphans();
     }
     combined
-}
-
-/// Combine separately parsed scripts without assigning a full script's commands
-/// to a later INSERT group. GNU only applies INSERTs to a following layout.
-pub fn combine(before: Sections, after: Sections, lld: bool) -> Result<Sections> {
-    let inserting = |sections: &Sections| sections.insert().is_some_and(|i| !i.section.is_empty());
-    let (left, right) = (inserting(&before), inserting(&after));
-    if left != right {
-        if !lld && right {
-            let insert = if left { before.insert() } else { after.insert() }.unwrap();
-            bail!("{} not found for insert", insert.section);
-        }
-        let mut combined = if left { append(before, after) } else { append(after, before) };
-        splice_inserts(&mut combined)?;
-        return Ok(combined);
-    }
-    Ok(append(before, after))
-}
-/// Resolve INSERT command ranges using the shared combined-script policy.
-fn splice_inserts(sections: &mut Sections) -> Result<()> {
-    bald_script_inserts::apply(sections)?;
-    Ok(())
 }

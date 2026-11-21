@@ -375,8 +375,6 @@ impl Rela {
     }
 }
 
-impl Dyn {}
-
 /// An ELF64 little-endian object's symbol table, its string table and the
 /// index of its first global, read without the rest of its section headers.
 pub fn symbol_tables(data: &[u8]) -> Option<(&[u8], &[u8], usize)> {

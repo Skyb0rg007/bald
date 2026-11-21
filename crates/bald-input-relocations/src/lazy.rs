@@ -144,9 +144,6 @@ impl ScratchRelocations<'_> {
             Self::Compact(rows) => Relocations::Compact(rows),
         }
     }
-    pub fn len(&self) -> usize {
-        self.view().len()
-    }
     pub fn is_empty(&self) -> bool {
         self.view().is_empty()
     }

@@ -122,16 +122,6 @@ impl FilePattern {
             Self::Archive(_) => None,
         }
     }
-    pub fn rename_named_file_bytes(&mut self, path: &[u8]) {
-        match self {
-            Self::Name(pattern) if pattern.exact_name().is_some() => *pattern = Pattern::exact_bytes(path),
-            Self::Lld(pattern) => pattern.rename_named(path),
-            Self::Scoped(scoped) => scoped.0.rename_named_file_bytes(path),
-            Self::Registered(registered) => registered.0.rename_named_file_bytes(path),
-            Self::Name(_) | Self::Archive(_) => {}
-        }
-    }
-
     pub fn scopes(&self) -> Option<&ScopedExclusions> {
         match self {
             Self::Scoped(scoped) => Some(&scoped.1),

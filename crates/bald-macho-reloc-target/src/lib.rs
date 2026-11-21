@@ -9,9 +9,8 @@ use bald_macho_input::MachoObject;
 use bald_macho_names::{NameId, ObjectNames, diagnostic_symbol};
 use bald_macho_types::RelocationInfo;
 use rustc_hash::FxHashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 type AddressRanges = Arc<Vec<OnceLock<Vec<(u64, u64, usize)>>>>;
-type AddressQueries = Arc<Mutex<Vec<(ObjectId, u64)>>>;
 
 pub fn final_addr(out_secs: &[OutSec], placements: &MachoPlacements, objects: &[MachoObject], def: Def) -> u64 {
     match def {
@@ -45,24 +44,11 @@ pub fn section_out_addr(
 pub struct SectionIndex<'a> {
     objects: &'a [MachoObject<'a>],
     ranges: AddressRanges,
-    queries: Option<AddressQueries>,
 }
 
 impl<'a> SectionIndex<'a> {
-    /// A job-local query ledger sharing the immutable interval index.
-    pub fn tracking(&self) -> Self {
-        Self { queries: Some(std::sync::Arc::default()), ..self.clone() }
-    }
-    pub fn queries(&self) -> Vec<(ObjectId, u64)> {
-        self.queries.as_ref().map_or_else(Vec::new, |q| q.lock().unwrap_or_else(|e| e.into_inner()).clone())
-    }
-
     pub fn new(objects: &'a [MachoObject<'a>]) -> Self {
-        Self {
-            objects,
-            ranges: std::sync::Arc::new(objects.iter().map(|_| std::sync::OnceLock::new()).collect()),
-            queries: None,
-        }
+        Self { objects, ranges: std::sync::Arc::new(objects.iter().map(|_| std::sync::OnceLock::new()).collect()) }
     }
 
     pub fn addr_in_input_section(
@@ -84,9 +70,6 @@ impl<'a> SectionIndex<'a> {
         value: u64,
         input: Option<InputSectionId>,
     ) -> Option<u64> {
-        if let Some(queries) = &self.queries {
-            queries.lock().unwrap_or_else(|e| e.into_inner()).push((oi, value));
-        }
         let ranges = self.ranges.get(oi.index())?.get_or_init(|| {
             let object = &self.objects[oi.index()];
             let mut ranges: Vec<_> = (object.sections.iter().enumerate())

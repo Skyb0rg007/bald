@@ -1,5 +1,4 @@
 pub mod binary;
-pub mod entry;
 pub mod inputs;
 pub mod machine;
 pub mod overlay;

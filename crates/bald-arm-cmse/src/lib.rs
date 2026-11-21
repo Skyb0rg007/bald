@@ -39,10 +39,6 @@ struct Entry<'a> {
     veneer: bool,
 }
 
-pub fn entries<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<&'link [u8]>> {
-    Ok(scan(objects)?.into_iter().filter(|e| e.veneer).map(|e| e.name).collect())
-}
-
 fn scan<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<Entry<'link>>> {
     let special = |obj: &ObjectFile<'link>, sym: &Sym| obj.sym_name(sym).starts_with(PREFIX);
     if !objects.iter().any(|obj| obj.symbols.iter().skip(1).any(|sym| special(obj, sym))) {

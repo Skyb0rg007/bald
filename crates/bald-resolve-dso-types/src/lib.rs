@@ -110,18 +110,6 @@ fn mismatch(name: &[u8], tls: &str, ordinary: &str) -> anyhow::Error {
     ))
 }
 
-/// Apply COMMON precedence before GNU's read-time type/export policy.
-pub fn finish(
-    resolution: &mut Resolution<'_>,
-    (files, discarded): (&[FileRef<'_>], &[Option<Vec<bool>>]),
-    libraries: (&[SharedObject<'_>], &[SharedObject<'_>]),
-    positions: (&[usize], &[usize], Option<&[u32]>),
-    (lld, shared): (bool, bool),
-    version_script: Option<&bald_version_script::VersionScript>,
-) -> anyhow::Result<()> {
-    finish_with_warnings(resolution, (files, discarded), libraries, positions, (lld, shared), version_script, None, &[])
-}
-
 /// The driver supplies its warning sink; policy-only callers need no diagnostics.
 #[expect(clippy::too_many_arguments)]
 pub fn finish_with_warnings(

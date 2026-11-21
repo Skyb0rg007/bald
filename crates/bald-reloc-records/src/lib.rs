@@ -175,13 +175,6 @@ impl<'a> Relocations<'a> {
         }
     }
 
-    pub fn binary_search_by_key<K: Ord>(self, key: &K, mut f: impl FnMut(&Rela) -> K) -> Result<usize, usize> {
-        match self {
-            Self::Full(rows) => rows.binary_search_by_key(key, f),
-            Self::Compact(rows) => rows.binary_search_by_key(key, |row| f(&row.decode())),
-        }
-    }
-
     pub fn to_vec(self) -> Vec<Rela> {
         match self {
             Self::Full(rows) => rows.to_vec(),
@@ -189,20 +182,9 @@ impl<'a> Relocations<'a> {
         }
     }
 
-    pub fn split_at(self, mid: usize) -> (Self, Self) {
-        (self.slice(..mid), self.slice(mid..))
-    }
-
     pub fn first(self) -> Option<Rela> {
         self.get(0)
     }
-    pub fn last(self) -> Option<Rela> {
-        self.len().checked_sub(1).and_then(|i| self.get(i))
-    }
-    pub fn split_first(self) -> Option<(Rela, Self)> {
-        Some((self.first()?, self.slice(1..)))
-    }
-
     pub fn is_sorted_by_key<K: Ord>(self, mut key: impl FnMut(&Rela) -> K) -> bool {
         self.iter().is_sorted_by_key(|row| key(&row))
     }

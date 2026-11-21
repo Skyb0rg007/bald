@@ -29,18 +29,6 @@ fn mapped_global(globals: &[GlobalId], first: usize, symbol: usize) -> Option<Gl
 /// member is resident, so a call into another lands on whatever is loaded
 /// there instead. The check is a walk over the relocations of the sections
 /// named, and runs only for a link whose script asked for it.
-pub fn check<'link>(
-    files: &[FileRef<'link>],
-    resolution: &Resolution<'link>,
-    placements: &[&'link mut [Placement]],
-    outsecs: &[OutputSection],
-    base: u64,
-    groups: &[(bool, Vec<Vec<u8>>)],
-    bounds: BoundPolicy,
-) -> Result<()> {
-    check_after(files, resolution, placements, outsecs, base, groups, bounds, None)
-}
-
 #[expect(clippy::too_many_arguments)]
 pub fn check_after<'link>(
     files: &[FileRef<'link>],

@@ -7,7 +7,7 @@
 //! `--dependency-file` leaves them out as the full link did.
 use bald_input_cache_state::{note_miss, veto_null};
 use bald_input_load::InputContext;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// A toolchain file, proved by its size and times alone: the recorded
 /// digest matches no content, so any change to its times means a full link,
@@ -63,17 +63,6 @@ pub fn listing(context: &InputContext<'_>, dir: &Path) -> Option<()> {
     );
     exclude(context, dir.to_str()?);
     Some(())
-}
-
-/// `PATH` and the listing of each of its directories, for a toolchain
-/// found on it: a program placed earlier on `PATH` changes the listing.
-pub fn path_listings(context: &InputContext<'_>) -> Option<Vec<PathBuf>> {
-    environment(context, &["PATH"]);
-    let dirs: Vec<PathBuf> = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
-    for dir in &dirs {
-        listing(context, dir)?;
-    }
-    Some(dirs)
 }
 
 /// The values of environment variables, which a relink must find unchanged.

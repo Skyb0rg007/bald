@@ -407,13 +407,6 @@ fn grouped(parsed: &[Parsed<'_>], force_collision: bool, phase: &mut dyn FnMut(&
     Ok(Some(Merged { maps, types, ids, unusable: Vec::new() }))
 }
 
-pub fn merge(
-    modules: &[crate::TypeSource<'_>],
-    output_dir: Option<&Path>,
-    phase: &mut dyn FnMut(&str),
-) -> Result<Option<Merged>> {
-    merge_with_servers(modules, output_dir, &[], phase)
-}
 pub fn merge_with_servers(
     modules: &[crate::TypeSource<'_>],
     output_dir: Option<&Path>,

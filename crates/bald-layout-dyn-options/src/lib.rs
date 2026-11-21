@@ -46,5 +46,3 @@ pub struct DynamicOptions<'a> {
     pub pack_relative_relocs: bool,
     pub pack_relative_relocs_glibc: bool,
 }
-
-impl DynamicOutputOptions<'_> {}

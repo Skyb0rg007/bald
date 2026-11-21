@@ -57,11 +57,6 @@ impl<'a> Insertions<'a> {
         }
     }
 
-    pub fn append(&mut self, names: Vec<Name<'a>>) {
-        let start = self.names.len();
-        self.names.extend(names);
-        push_names(&mut self.parts, start..self.names.len(), 0);
-    }
     pub fn materialize_for_link(
         &mut self,
         storage: &'a LinkStorage,

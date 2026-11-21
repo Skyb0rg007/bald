@@ -45,14 +45,6 @@ pub const SCRIPT: u8 = AfterName::Script as u8;
 pub const EXPRESSION: u8 = AfterName::Expression as u8;
 pub const WILD: u8 = AfterName::Wild as u8;
 #[inline]
-pub fn invalid(source: &[u8], after: AfterName) -> bool {
-    match after {
-        AfterName::Script => invalid_in::<SCRIPT>(source),
-        AfterName::Expression => invalid_in::<EXPRESSION>(source),
-        AfterName::Wild => invalid_in::<WILD>(source),
-    }
-}
-#[inline]
 pub fn invalid_in<const AFTER: u8>(source: &[u8]) -> bool {
     let Some(&byte) = source.first() else {
         return false;

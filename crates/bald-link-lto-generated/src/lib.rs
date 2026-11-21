@@ -8,7 +8,6 @@ use bald_args_common::{Input, InputKind};
 use bald_input::expand_inputs;
 use bald_input_load::InputContext;
 use bald_input_parse::{parse_object, parse_relocatable_lto_object};
-use bald_input_storage::LinkStorage;
 use bald_input_types::RawInput;
 use bald_link_lto_plugin::OutputKind;
 use bald_lto::GeneratedInputs;
@@ -163,18 +162,6 @@ impl ReportNames {
             format!("{}.lto.{index}.o", output.display())
         }
     }
-}
-
-/// Version validation observes prevailing IR even after its code disappears.
-pub fn version_definitions<'link>(
-    storage: &'link LinkStorage,
-    prevailing: Option<&FxHashSet<Vec<u8>>>,
-    enabled: bool,
-) -> Vec<&'link [u8]> {
-    if !enabled {
-        return Vec::new();
-    }
-    prevailing.into_iter().flatten().map(|name| storage.retain(name.clone()).as_slice()).collect()
 }
 
 /// Archive selection must not erase known lazy definitions from version validation.

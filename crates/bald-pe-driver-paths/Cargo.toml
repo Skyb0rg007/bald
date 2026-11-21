@@ -11,7 +11,6 @@ bald-script-expr = { path = "../bald-script-expr" }
 bald-args-common = { path = "../bald-args-common" }
 bald-pe-binary-input = { path = "../bald-pe-binary-input" }
 bald-pe-input-policy = { path = "../bald-pe-input-policy" }
-bald-pe-write-types = { path = "../bald-pe-write-types" }
 bald-input-file-name = { path = "../bald-input-file-name" }
 bstr.workspace = true
 bald-input-script = { path = "../bald-input-script" }

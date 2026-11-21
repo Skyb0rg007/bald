@@ -164,9 +164,6 @@ impl Record {
 }
 
 impl View<'_, '_> {
-    pub fn evaluate(self, file: FileId, site: SectionRelocationId) -> Result<Record> {
-        self.evaluate_cached(file, site, &OnceCell::new())
-    }
     fn evaluate_cached(
         self,
         file: FileId,

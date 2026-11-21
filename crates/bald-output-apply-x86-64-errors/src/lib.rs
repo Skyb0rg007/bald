@@ -42,11 +42,6 @@ pub fn reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> an
 }
 #[cold]
 #[inline(never)]
-pub fn internal_reloc_err(obj: &ObjectFile, rtype: u32, sym_idx: usize, what: &str) -> anyhow::Error {
-    bald_error::categorize(bald_error::ErrorKind::InternalInvariant, reloc_err(obj, rtype, sym_idx, what)).into_anyhow()
-}
-#[cold]
-#[inline(never)]
 pub fn unsupported_relocation(name: &str, rtype: u32) -> anyhow::Error {
     bald_error::unsupported(format!("{name}: unsupported relocation {}", rtype_name(rtype)))
 }

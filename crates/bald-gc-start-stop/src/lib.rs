@@ -278,19 +278,6 @@ fn keep_explicit(script: Option<&bald_script_sections::Sections>, names: &[&[u8]
 }
 
 impl<'a> StartStop<'a> {
-    /// The markers the link defined itself, and the sections they select.
-    pub fn new(files: &[FileRef], resolution: &Resolution<'a>) -> Self {
-        Self::with_script(files, resolution, None)
-    }
-
-    pub fn with_script(
-        files: &[FileRef],
-        resolution: &Resolution<'a>,
-        script: Option<&bald_script_sections::Sections>,
-    ) -> Self {
-        Self::with_policy(files, resolution, script, false)
-    }
-
     pub fn with_policy(
         files: &[FileRef],
         resolution: &Resolution<'a>,

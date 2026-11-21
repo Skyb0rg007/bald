@@ -26,11 +26,6 @@ impl LldPattern {
     pub fn named(&self) -> Option<&[u8]> {
         (self.kind == 0).then(|| self.pattern.exact_name()).flatten()
     }
-    pub fn rename_named(&mut self, bytes: &[u8]) {
-        if self.named().is_some() {
-            self.pattern = Pattern::exact_bytes(bytes);
-        }
-    }
     pub fn matches(&self, source: Source<'_>) -> bool {
         source.with_native_parts(|archive, member| self.matches_parts(archive, member))
     }

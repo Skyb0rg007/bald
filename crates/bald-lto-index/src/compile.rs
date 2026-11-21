@@ -1,12 +1,8 @@
 //! Keep LLVMgold's process-global shutdown out of the linker host.
-use super::{MAGIC, Plan, Reader, WORKER, blob, number, strings};
-use anyhow::{Context, Result, ensure};
+use super::{MAGIC, Plan, blob, number, strings};
+use anyhow::{Context, Result};
 use bald_lto::GeneratedInputs;
-use std::{
-    ffi::c_int,
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::{ffi::c_int, io::Write, path::Path};
 
 pub(super) fn request(
     plan: &Plan<'_>,
@@ -32,34 +28,6 @@ pub(super) fn request(
         }
     }
     Ok(())
-}
-
-impl Plan<'_> {
-    pub fn compile(&mut self, resolutions: &[(usize, Vec<c_int>)]) -> Result<GeneratedInputs> {
-        let directory = tempfile::Builder::new().prefix("bald-lto-codegen-").tempdir()?;
-        let path = directory.path().join("request");
-        let result = directory.path().join("result");
-        let mut file = std::io::BufWriter::new(std::fs::File::create(&path)?);
-        request(self, resolutions, &self.output, &mut file)?;
-        blob(&mut file, result.as_os_str().as_encoded_bytes())?;
-        file.flush()?;
-        drop(file);
-        let status = std::process::Command::new(std::env::current_exe()?)
-            .env_remove("BALD_INTERNAL_VERIFY_OUTPUT")
-            .arg(WORKER)
-            .arg(&path)
-            .status()
-            .context("starting isolated LTO compiler")?;
-        ensure!(status.success(), "isolated LTO compiler failed: {status}");
-        let data = std::fs::read(result)?;
-        let mut reader = Reader(&data);
-        let objects = reader.strings()?.into_iter().map(PathBuf::from).collect();
-        let libraries = reader.strings()?;
-        let library_paths = reader.strings()?.into_iter().map(PathBuf::from).collect();
-        ensure!(reader.0.is_empty(), "trailing LTO compilation result data");
-        self.staging = Some(directory);
-        Ok(GeneratedInputs { objects, libraries, library_paths })
-    }
 }
 
 pub(super) fn publish(path: &Path, generated: GeneratedInputs) -> Result<()> {

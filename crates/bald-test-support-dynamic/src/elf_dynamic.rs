@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 use crate::elf_core::{TestDir, output_ok};
@@ -70,22 +70,4 @@ pub fn clang_llvmgold_path() -> Option<PathBuf> {
 /// Query clang's own gold plugin so extracted SDKs exercise raw-bitcode LTO.
 pub fn clang_llvmgold_available() -> bool {
     clang_llvmgold_path().is_some()
-}
-
-/// First path matching a single `*` glob in the parent directory, if any.
-pub fn glob_first(pat: &str) -> Option<PathBuf> {
-    let (prefix, suffix) = pat.split_once('*')?;
-    let dir = Path::new(prefix).parent()?;
-    let base = Path::new(prefix).file_name()?.to_str()?;
-    for e in std::fs::read_dir(dir).ok()?.flatten() {
-        let name = e.file_name();
-        let name = name.to_str()?;
-        if name.starts_with(base) {
-            let cand = e.path().join(suffix.trim_start_matches('/'));
-            if cand.exists() {
-                return Some(cand);
-            }
-        }
-    }
-    None
 }

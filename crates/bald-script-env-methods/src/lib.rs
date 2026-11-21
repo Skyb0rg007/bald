@@ -140,42 +140,6 @@ impl Query {
             Self::DotProvenance => "dot_provenance",
         }
     }
-
-    pub const fn arg(self) -> Arg {
-        match self {
-            Self::Dot
-            | Self::AssignmentName
-            | Self::SaneExpr
-            | Self::DataSegmentPageSize
-            | Self::RelroAdjustment
-            | Self::HeadersSize
-            | Self::MaxPageSize
-            | Self::CommonPageSize
-            | Self::RelroEnabled
-            | Self::Lld
-            | Self::DotSection
-            | Self::DotProvenance => Arg::None,
-            Self::SectionRef | Self::SectionRefProcessed => Arg::Section,
-            Self::SectionLma => Arg::NameSection,
-            Self::Symbol
-            | Self::SymbolSection
-            | Self::Defined
-            | Self::Section
-            | Self::SectionIdentity
-            | Self::SectionExists
-            | Self::SectionLmaEffectful
-            | Self::SectionHasAt
-            | Self::SectionVmaProcessed
-            | Self::Region
-            | Self::Defers
-            | Self::SegmentStart
-            | Self::SectionAlign
-            | Self::RegionOrigin
-            | Self::RegionLength
-            | Self::SymbolFromDot
-            | Self::SymbolProvenance => Arg::Name,
-        }
-    }
 }
 
 /// Members with effects or transaction scope rather than a read value.

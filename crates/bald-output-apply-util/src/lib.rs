@@ -181,19 +181,6 @@ mod pc32_tests;
 
 pub mod ppc64;
 
-/// A `-z dead-reloc-in-nonalloc` value as a 32-bit word holds it: lld
-/// writes the value truncated to the field, which a range check would
-/// otherwise refuse.
-#[cold]
-pub fn narrow_tombstone(arch: bald_elf_types::Arch, rtype: u32, tombstone: i64) -> i64 {
-    use bald_elf_types::{Arch, R_X86_64_32};
-    let word = arch.is_32bit()
-        || arch == Arch::X86_64 && rtype == R_X86_64_32
-        || arch.is_aarch64() && rtype == bald_elf_types::R_AARCH64_ABS32
-        || arch.is_riscv() && rtype == bald_elf_types::R_RISCV_32;
-    if word { i64::from(tombstone as u32) } else { tombstone }
-}
-
 /// GNU clears discarded fields without evaluating the relocation expression.
 #[cold]
 pub fn discarded_field(

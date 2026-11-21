@@ -35,14 +35,6 @@ impl Policy {
 pub fn order(rank: u64, ordinal: u32) -> u128 {
     (u128::from(rank) << 32) | u128::from(ordinal)
 }
-/// The cold producer applies the same rule before immutable nodes are saved.
-pub fn initial_choice(
-    rows: &[(u128, Candidate)],
-    prefer_nonzero: bool,
-    strong: impl FnMut(u128) -> Option<bool>,
-) -> Option<Option<(u128, Candidate)>> {
-    initial_choice_with_policy(rows, if prefer_nonzero { Policy::PreferNonzero } else { Policy::First }, strong)
-}
 /// Select in original input coordinates, before persistent pages exist.
 pub fn initial_choice_with_policy(
     rows: &[(u128, Candidate)],

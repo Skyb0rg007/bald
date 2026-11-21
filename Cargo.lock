@@ -3627,7 +3627,6 @@ dependencies = [
  "bald-input-types",
  "bald-layout-placement",
  "bald-layout-script-flags",
- "bald-layout-types",
  "bald-resolve-shards",
  "bald-resolve-types",
  "bald-script-sections",
@@ -7063,8 +7062,6 @@ dependencies = [
  "bald-reloc-scan",
  "bald-reloc-scan-loongarch64",
  "bald-resolve-types",
- "bald-riscv-encoding",
- "bald-script-sections",
 ]
 
 [[package]]
@@ -7111,18 +7108,6 @@ dependencies = [
  "bald-elf-types",
  "bald-layout-insert-contract",
  "bald-layout-merge-types",
- "bald-script-sections",
-]
-
-[[package]]
-name = "bald-layout-script-constraints"
-version = "1.0.0"
-dependencies = [
- "bald-elf-types",
- "bald-input-types",
- "bald-layout-bin-names",
- "bald-layout-common-storage",
- "bald-rayon",
  "bald-script-sections",
 ]
 
@@ -12906,7 +12891,6 @@ dependencies = [
  "bald-pe-driver-directives",
  "bald-pe-extract-types",
  "bald-pe-input-policy",
- "bald-pe-write-types",
  "bald-rayon",
  "bald-script-expr",
  "bald-symbol-pattern",
@@ -16664,11 +16648,9 @@ dependencies = [
 name = "bald-script-append"
 version = "1.0.0"
 dependencies = [
- "anyhow",
  "bald-script-assignments",
  "bald-script-decls",
  "bald-script-expr",
- "bald-script-inserts",
  "bald-script-parse",
  "bald-script-sections",
  "bald-script-types",

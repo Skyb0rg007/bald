@@ -3,8 +3,7 @@ use anyhow::Result;
 use bald_elf_abi::Phdr;
 use bald_elf_types::{Arch, PT_LOAD};
 use bald_layout_placement::{Segment, ehdr_size};
-use bald_layout_types::Layout;
-use bald_resolve_types::{Definition, Global, RANK_UNDEF, Resolution};
+use bald_resolve_types::Global;
 use bald_script_sections::Sections;
 
 pub struct Geometry<'a> {
@@ -64,52 +63,4 @@ impl Policy {
         }
         Ok(true)
     }
-}
-
-/// Missing GNU anchors must be weak-null before the relocation scan, too:
-/// otherwise a shared weak reference would acquire a spurious RELATIVE record.
-/// Only links actually naming the automatic anchor can take a second pass.
-pub fn settle<'link>(
-    resolution: &mut Resolution<'link>,
-    lld: bool,
-    raw: bool,
-    script: Option<&Sections>,
-    arch: Arch,
-    mut compute: impl FnMut(&mut Resolution<'link>) -> Result<Layout<'link>>,
-) -> Result<Layout<'link>> {
-    let index = (!lld).then(|| resolution.lookup_idx(b"__ehdr_start")).flatten().filter(|id| {
-        let g = &resolution.globals[id.index()];
-        g.rank == RANK_UNDEF
-            && matches!(g.def, Definition::LinkerDefined | Definition::WeakUndef)
-            && !script.is_some_and(|s| s.effective_assignments().any(|a| a.name.as_bytes() == b"__ehdr_start"))
-            && !resolution.linker_aliases.iter().any(|(a, _)| *a == b"__ehdr_start")
-    });
-    let Some(index) = index else {
-        return compute(resolution);
-    };
-    let visibility = resolution.globals[index.index()].visibility;
-    for _ in 0..8 {
-        let layout = compute(resolution)?;
-        let policy = Policy::new(
-            false,
-            script,
-            Geometry {
-                raw,
-                base: layout.image.base,
-                arch,
-                segments: &layout.image.segments,
-                declared: layout.script.script_phdrs.as_deref(),
-            },
-            false,
-            false,
-        );
-        let missing = policy.address.is_none();
-        let global = &mut resolution.globals[index.index()];
-        if missing == matches!(global.def, Definition::WeakUndef) {
-            return Ok(layout);
-        }
-        global.def = if missing { Definition::WeakUndef } else { Definition::LinkerDefined };
-        global.visibility = if missing { 2 } else { visibility };
-    }
-    Err(bald_error::implementation::literal("__ehdr_start header mapping did not stabilize"))
 }
