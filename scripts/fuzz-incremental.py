@@ -400,7 +400,10 @@ def fuzz_case(case, bald, rng):
         tally[route] += 1
         if route == "null" and (case / "out").read_bytes() != previous:
             raise Finding("null link changed output bytes")
-        replaced = route == "replace" or route == "null" and replaced
+        # In-place patches of unmoved objects keep a preceding re-place's
+        # layout. Only a full link restores the scratch-layout byte oracle.
+        # Null links still have their separate unchanged-output byte check.
+        replaced = route == "replace" or route in ("null", "patch") and replaced
         check_identity(case, arguments, allow_layout=replaced, data_symbols=data_symbols())
     write(
         case / "manifest.json",

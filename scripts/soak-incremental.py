@@ -83,7 +83,9 @@ class Target:
         self.tally[route] += 1
         if route == "null" and Path(self.dir, "out").read_bytes() != previous:
             self.mismatch("null link changed output bytes")
-        self.replaced = route == "replace" or route == "null" and self.replaced
+        # An in-place patch can keep a preceding re-place's layout; a full
+        # link restores the scratch-layout byte oracle.
+        self.replaced = route == "replace" or route in ("null", "patch") and self.replaced
         return result
 
     def execution_args(self, output):

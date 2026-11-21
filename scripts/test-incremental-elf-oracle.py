@@ -112,7 +112,11 @@ class OracleTests(unittest.TestCase):
             target = soak.Target("target", 0)
         image = Path(target.dir, "out")
         image.write_bytes(b"original")
-        for route, expected in [("replace", True), ("null", True), ("patch", False), ("full", False)]:
+        history = [("patch", False), ("null", False), ("full", False),
+                   ("replace", True), ("patch", True), ("null", True),
+                   ("patch", True), ("full", False), ("patch", False),
+                   ("null", False), ("replace", True), ("full", False)]
+        for route, expected in history:
             result = subprocess.CompletedProcess([], 0, "", f"bald: {route}-link:")
             with mock.patch.object(soak, "run", return_value=result):
                 target.relink(["bald"])
