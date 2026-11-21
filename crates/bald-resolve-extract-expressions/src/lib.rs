@@ -495,7 +495,9 @@ pub fn wrapped_roots<'link, T: ExtractionInput<'link>>(
 }
 
 /// Assignments whose operands need the ordered script-opening readiness check.
-pub fn deferred_assignments(values: &[bald_resolve_extract_types::expressions::Provide]) -> FxHashSet<(&[u8], usize)> {
+pub(crate) fn deferred_assignments(
+    values: &[bald_resolve_extract_types::expressions::Provide],
+) -> FxHashSet<(&[u8], usize)> {
     values
         .iter()
         .filter(|value| value.unconditional && !value.reads.is_empty())

@@ -22,16 +22,16 @@ pub enum Kind {
 
 #[derive(Clone, Debug)]
 pub struct Func {
-    pub name: String,
-    pub base: u32,
+    pub(crate) name: String,
+    pub(crate) base: u32,
     /// (template, constant) pairs; see [`op`].
-    pub ops: Vec<(u8, u32)>,
-    pub weak: bool,
-    pub vis: Vis,
+    pub(crate) ops: Vec<(u8, u32)>,
+    pub(crate) weak: bool,
+    pub(crate) vis: Vis,
     /// A function this one calls while its depth argument is positive.
-    pub calls: Option<String>,
+    pub(crate) calls: Option<String>,
     /// A global whose first element this one adds in.
-    pub uses: Option<String>,
+    pub(crate) uses: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -39,14 +39,14 @@ pub struct Global {
     pub name: String,
     pub kind: Kind,
     pub values: Vec<u32>,
-    pub weak: bool,
-    pub vis: Vis,
+    pub(crate) weak: bool,
+    pub(crate) vis: Vis,
 }
 
 #[derive(Clone, Debug)]
 pub struct Unit {
     pub id: u32,
-    pub funcs: Vec<Func>,
+    pub(crate) funcs: Vec<Func>,
     pub globals: Vec<Global>,
     /// Linked as an archive member rather than a loose object.
     pub archived: bool,
@@ -91,7 +91,7 @@ pub struct Dialect {
 #[derive(Clone, Debug)]
 pub struct Program {
     pub units: Vec<Unit>,
-    pub next_id: u32,
+    pub(crate) next_id: u32,
 }
 
 /// Render one body operation.
@@ -185,18 +185,18 @@ impl Program {
         program
     }
 
-    pub fn new_name(&mut self, prefix: &str) -> String {
+    pub(crate) fn new_name(&mut self, prefix: &str) -> String {
         self.next_id += 1;
         format!("{prefix}{}", self.next_id)
     }
 
-    pub fn random_kind(rng: &mut Rng, dialect: &Dialect) -> Kind {
+    pub(crate) fn random_kind(rng: &mut Rng, dialect: &Dialect) -> Kind {
         let kinds = [Kind::Data, Kind::Rodata, Kind::Bss, Kind::Tls];
         let count = if dialect.tls { 4 } else { 3 };
         kinds[rng.below(count)]
     }
 
-    pub fn random_func(&mut self, rng: &mut Rng) -> Func {
+    pub(crate) fn random_func(&mut self, rng: &mut Rng) -> Func {
         let name = self.new_name("fuzz_f");
         let calls = self.func_names();
         let globals = self.global_names();
@@ -211,7 +211,7 @@ impl Program {
         }
     }
 
-    pub fn random_global(&mut self, rng: &mut Rng, dialect: &Dialect) -> Global {
+    pub(crate) fn random_global(&mut self, rng: &mut Rng, dialect: &Dialect) -> Global {
         Global {
             name: self.new_name("fuzz_g"),
             kind: Self::random_kind(rng, dialect),
@@ -221,7 +221,7 @@ impl Program {
         }
     }
 
-    pub fn add_unit(&mut self, rng: &mut Rng, dialect: &Dialect) {
+    pub(crate) fn add_unit(&mut self, rng: &mut Rng, dialect: &Dialect) {
         self.next_id += 1;
         let mut unit = Unit {
             id: self.next_id,
@@ -257,14 +257,14 @@ impl Program {
         names
     }
 
-    pub fn global_names(&self) -> Vec<String> {
+    pub(crate) fn global_names(&self) -> Vec<String> {
         let mut names: Vec<String> =
             self.units.iter().flat_map(|unit| unit.globals.iter().map(|global| global.name.clone())).collect();
         names.sort();
         names
     }
 
-    pub fn global(&self, name: &str) -> Option<&Global> {
+    pub(crate) fn global(&self, name: &str) -> Option<&Global> {
         self.units.iter().flat_map(|unit| unit.globals.iter()).find(|global| global.name == name)
     }
 
@@ -273,7 +273,7 @@ impl Program {
     }
 
     /// Whether a strong definition of `name` exists anywhere.
-    pub fn has_strong(&self, name: &str) -> bool {
+    pub(crate) fn has_strong(&self, name: &str) -> bool {
         self.func_definitions().any(|f| f.name == name && !f.weak)
     }
 

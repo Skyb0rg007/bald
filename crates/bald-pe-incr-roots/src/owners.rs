@@ -58,7 +58,7 @@ fn parse_present<'a>(rows: &[u8], bytes: &'a [u8], kind: u8) -> Option<&'a [u8]>
     }
     Some(bytes)
 }
-pub(super) fn lookup<'a>(rows: &'a [u8], directory: &'a [u8], owner: u32) -> impl Iterator<Item = Root> + 'a {
+fn lookup<'a>(rows: &'a [u8], directory: &'a [u8], owner: u32) -> impl Iterator<Item = Root> + 'a {
     let entries = directory.as_chunks::<8>().0;
     let start = entries.partition_point(|e| number(e, 0) < owner);
     entries[start..]

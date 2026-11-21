@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use bald_elf_section_table::{parse, write_shdr};
 use std::path::Path;
 
-pub fn write(output: &Path, path: &Path) -> Result<()> {
+pub(crate) fn write(output: &Path, path: &Path) -> Result<()> {
     let data = std::fs::read(output)?;
     let image = parse(&data)?;
     let f = image.format;

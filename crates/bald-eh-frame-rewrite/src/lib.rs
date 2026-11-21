@@ -9,7 +9,7 @@ pub struct Record {
     pub signed: bool,
     pub bytes: Vec<u8>,
     /// Insertions in input coordinates. Every original byte remains present.
-    pub insertions: Vec<(usize, usize)>,
+    pub(crate) insertions: Vec<(usize, usize)>,
     /// Absolute initial-location / DW_CFA_set_loc fields, in input coordinates.
     pub fields: Vec<usize>,
 }
@@ -25,8 +25,8 @@ impl Record {
 pub struct Cie {
     pub record: Record,
     pub encoding: u8,
-    pub augmented: bool,
-    pub add_size: bool,
+    pub(crate) augmented: bool,
+    pub(crate) add_size: bool,
     pub width: usize,
 }
 #[derive(Clone, Default)]

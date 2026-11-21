@@ -87,7 +87,7 @@ impl<'a, 'facts> Reads<'a, 'facts> {
         }
     }
 
-    pub(super) fn collect(&self, expression: &'a Expr, out: &mut Vec<&'a [u8]>) {
+    fn collect(&self, expression: &'a Expr, out: &mut Vec<&'a [u8]>) {
         self.walk(expression, out, &mut Vec::new());
     }
 

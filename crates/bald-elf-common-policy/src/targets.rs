@@ -2,7 +2,7 @@
 
 /// GNU implements these weak-import switches only on x86 and PowerPC.
 #[inline]
-pub fn dynamic_undefined_weak_supported(arch: bald_elf_types::Arch) -> bool {
+pub(crate) fn dynamic_undefined_weak_supported(arch: bald_elf_types::Arch) -> bool {
     matches!(arch, bald_elf_types::Arch::X86 | bald_elf_types::Arch::X86_64 | bald_elf_types::Arch::Ppc32)
         || arch.is_ppc64()
 }

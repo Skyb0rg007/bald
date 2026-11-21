@@ -6,7 +6,7 @@ use bald_pe_write_plan::OutSec;
 use bald_pe_write_types::OutputSectionId;
 
 // DOS stub code and message; the "MZ" header is written separately.
-pub const DOS_STUB: &[u8] = &[
+pub(crate) const DOS_STUB: &[u8] = &[
     0x0e, 0x1f, 0xba, 0x0e, 0x00, 0xb4, 0x09, 0xcd, 0x21, 0xb8, 0x01, 0x4c, 0xcd, 0x21, b'T', b'h', b'i', b's', b' ',
     b'p', b'r', b'o', b'g', b'r', b'a', b'm', b' ', b'c', b'a', b'n', b'n', b'o', b't', b' ', b'b', b'e', b' ', b'r',
     b'u', b'n', b' ', b'i', b'n', b' ', b'D', b'O', b'S', b' ', b'm', b'o', b'd', b'e', b'.', b'\r', b'\r', b'\n',

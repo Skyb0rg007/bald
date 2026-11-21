@@ -20,7 +20,7 @@ pub struct MetadataRange {
 
 impl MetadataRange {
     #[inline]
-    pub fn bytes<'a>(&self, object: &'a MachoObject) -> &'a [u8] {
+    pub(crate) fn bytes<'a>(&self, object: &'a MachoObject) -> &'a [u8] {
         &object.section_bytes(&object.sections[self.section.index()])[self.start as usize..self.end as usize]
     }
 
@@ -135,7 +135,7 @@ impl MetadataRange {
         Some([read_u64_le(bytes, 0)?, read_u64_le(bytes, 8)?, field | (u64::from(r.r_info & 0xff00_0000) << 32)])
     }
 
-    pub fn shape(&self, object: &MachoObject) -> u64 {
+    pub(crate) fn shape(&self, object: &MachoObject) -> u64 {
         let mut seed = hash(0x7d37_c013, u64::from(self.end - self.start));
         for chunk in self.chunks(object) {
             seed = hash_bytes(seed, chunk);
@@ -146,7 +146,7 @@ impl MetadataRange {
         seed
     }
 
-    pub fn equivalent(&self, other: &Self, a: &MachoObject, b: &MachoObject) -> bool {
+    pub(crate) fn equivalent(&self, other: &Self, a: &MachoObject, b: &MachoObject) -> bool {
         let (asec, bsec) = (&a.sections[self.section.index()], &b.sections[other.section.index()]);
         self.end != 0
             && other.end != 0
@@ -213,7 +213,7 @@ impl UnwindRecord {
         };
         hash(hash(self.offset, self.encoding_length), table)
     }
-    pub fn equivalent(&self, other: &Self, a: &MachoObject, b: &MachoObject) -> bool {
+    pub(crate) fn equivalent(&self, other: &Self, a: &MachoObject, b: &MachoObject) -> bool {
         self.offset == other.offset
             && self.encoding_length == other.encoding_length
             && match (&self.lsda, &other.lsda) {

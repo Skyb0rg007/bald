@@ -23,15 +23,15 @@ pub const R_LARCH_64: u32 = 2;
 pub const R_LARCH_RELATIVE: u32 = 3;
 pub const R_LARCH_COPY: u32 = 4;
 pub const R_LARCH_JUMP_SLOT: u32 = 5;
-pub const R_LARCH_TLS_DTPMOD32: u32 = 6;
-pub const R_LARCH_TLS_DTPMOD64: u32 = 7;
+pub(crate) const R_LARCH_TLS_DTPMOD32: u32 = 6;
+pub(crate) const R_LARCH_TLS_DTPMOD64: u32 = 7;
 pub const R_LARCH_TLS_DTPREL32: u32 = 8;
 pub const R_LARCH_TLS_DTPREL64: u32 = 9;
-pub const R_LARCH_TLS_TPREL32: u32 = 10;
-pub const R_LARCH_TLS_TPREL64: u32 = 11;
+pub(crate) const R_LARCH_TLS_TPREL32: u32 = 10;
+pub(crate) const R_LARCH_TLS_TPREL64: u32 = 11;
 pub const R_LARCH_IRELATIVE: u32 = 12;
-pub const R_LARCH_TLS_DESC32: u32 = 13;
-pub const R_LARCH_TLS_DESC64: u32 = 14;
+pub(crate) const R_LARCH_TLS_DESC32: u32 = 13;
+pub(crate) const R_LARCH_TLS_DESC64: u32 = 14;
 pub const R_LARCH_MARK_LA: u32 = 20;
 pub const R_LARCH_MARK_PCREL: u32 = 21;
 /// First and last of the old stack-machine relocations (`R_LARCH_SOP_*`),
@@ -40,16 +40,16 @@ pub const R_LARCH_SOP_PUSH_PCREL: u32 = 22;
 pub const R_LARCH_SOP_POP_32_U: u32 = 46;
 pub const R_LARCH_ADD8: u32 = 47;
 pub const R_LARCH_ADD16: u32 = 48;
-pub const R_LARCH_ADD24: u32 = 49;
+pub(crate) const R_LARCH_ADD24: u32 = 49;
 pub const R_LARCH_ADD32: u32 = 50;
 pub const R_LARCH_ADD64: u32 = 51;
 pub const R_LARCH_SUB8: u32 = 52;
 pub const R_LARCH_SUB16: u32 = 53;
-pub const R_LARCH_SUB24: u32 = 54;
+pub(crate) const R_LARCH_SUB24: u32 = 54;
 pub const R_LARCH_SUB32: u32 = 55;
 pub const R_LARCH_SUB64: u32 = 56;
-pub const R_LARCH_GNU_VTINHERIT: u32 = 57;
-pub const R_LARCH_GNU_VTENTRY: u32 = 58;
+pub(crate) const R_LARCH_GNU_VTINHERIT: u32 = 57;
+pub(crate) const R_LARCH_GNU_VTENTRY: u32 = 58;
 pub const R_LARCH_B16: u32 = 64;
 pub const R_LARCH_B21: u32 = 65;
 pub const R_LARCH_B26: u32 = 66;
@@ -87,10 +87,10 @@ pub const R_LARCH_TLS_GD_PC_HI20: u32 = 97;
 pub const R_LARCH_TLS_GD_HI20: u32 = 98;
 pub const R_LARCH_32_PCREL: u32 = 99;
 pub const R_LARCH_RELAX: u32 = 100;
-pub const R_LARCH_DELETE: u32 = 101;
+pub(crate) const R_LARCH_DELETE: u32 = 101;
 pub const R_LARCH_ALIGN: u32 = 102;
 pub const R_LARCH_PCREL20_S2: u32 = 103;
-pub const R_LARCH_CFA: u32 = 104;
+pub(crate) const R_LARCH_CFA: u32 = 104;
 pub const R_LARCH_ADD6: u32 = 105;
 pub const R_LARCH_SUB6: u32 = 106;
 pub const R_LARCH_ADD_ULEB128: u32 = 107;
@@ -101,10 +101,10 @@ pub const R_LARCH_TLS_DESC_PC_HI20: u32 = 111;
 pub const R_LARCH_TLS_DESC_PC_LO12: u32 = 112;
 pub const R_LARCH_TLS_DESC64_PC_LO20: u32 = 113;
 pub const R_LARCH_TLS_DESC64_PC_HI12: u32 = 114;
-pub const R_LARCH_TLS_DESC_HI20: u32 = 115;
-pub const R_LARCH_TLS_DESC_LO12: u32 = 116;
-pub const R_LARCH_TLS_DESC64_LO20: u32 = 117;
-pub const R_LARCH_TLS_DESC64_HI12: u32 = 118;
+pub(crate) const R_LARCH_TLS_DESC_HI20: u32 = 115;
+pub(crate) const R_LARCH_TLS_DESC_LO12: u32 = 116;
+pub(crate) const R_LARCH_TLS_DESC64_LO20: u32 = 117;
+pub(crate) const R_LARCH_TLS_DESC64_HI12: u32 = 118;
 pub const R_LARCH_TLS_DESC_LD: u32 = 119;
 pub const R_LARCH_TLS_DESC_CALL: u32 = 120;
 pub const R_LARCH_TLS_LE_HI20_R: u32 = 121;
@@ -287,7 +287,7 @@ pub fn merge_eflags(flags: impl IntoIterator<Item = u32>) -> Result<u32, &'stati
 
 /// The 4 KiB page an address lies in: what `pcalau12i` materializes.
 #[inline(always)]
-pub const fn page(value: u64) -> u64 {
+pub(crate) const fn page(value: u64) -> u64 {
     value & !0xfff
 }
 
@@ -305,7 +305,7 @@ pub const fn hi20(value: u64, pc: u64) -> u32 {
 /// `pc` is the address of that sequence's `pcalau12i`, compensating the
 /// sign extensions of the low 12 and 32 bits.
 #[inline(always)]
-pub const fn higher(value: u64, pc: u64) -> u64 {
+pub(crate) const fn higher(value: u64, pc: u64) -> u64 {
     let adjust = if value & 0x800 != 0 { 0x1000u64.wrapping_sub(0x1_0000_0000) } else { 0 };
     page(value.wrapping_add(0x8000_0000).wrapping_add(adjust)).wrapping_sub(page(pc))
 }
@@ -404,7 +404,7 @@ pub const fn is_jirl(insn: u32) -> bool {
 /// address + 12 in $t1 and the lazy slot's contents — this very PLT0 — in
 /// $t3, so the difference identifies the entry; the resolver wants it as an
 /// index scaled by the word size, with $t0 holding the link map.
-pub const PLT0: [u32; 8] = [
+pub(crate) const PLT0: [u32; 8] = [
     0x1a00_000e, // pcalau12i $t2, %pc_hi20(.got.plt)
     0x0011_bdad, // sub.d     $t1, $t1, $t3
     0x28c0_01cf, // ld.d      $t3, $t2, %lo12(.got.plt)   # _dl_runtime_resolve
@@ -416,7 +416,7 @@ pub const PLT0: [u32; 8] = [
 ];
 
 /// LA32's PLT0: word-sized loads, and the offset scaled down by 4.
-pub const PLT0_32: [u32; 8] = [
+pub(crate) const PLT0_32: [u32; 8] = [
     0x1a00_000e, // pcalau12i $t2, %pc_hi20(.got.plt)
     0x0011_3dad, // sub.w     $t1, $t1, $t3
     0x2880_01cf, // ld.w      $t3, $t2, %lo12(.got.plt)   # _dl_runtime_resolve
@@ -429,7 +429,7 @@ pub const PLT0_32: [u32; 8] = [
 
 /// A PLT (or IPLT) entry: load the slot and jump, leaving the return address
 /// PLT0 reads in $t1.
-pub const PLT_ENTRY: [u32; 4] = [
+pub(crate) const PLT_ENTRY: [u32; 4] = [
     0x1a00_000f, // pcalau12i $t3, %pc_hi20(slot)
     0x28c0_01ef, // ld.d      $t3, $t3, %lo12(slot)
     0x4c00_01ed, // jirl      $t1, $t3, 0
@@ -437,7 +437,7 @@ pub const PLT_ENTRY: [u32; 4] = [
 ];
 
 /// `ld.w $t3, $t3, %lo12(slot)`, LA32's entry load.
-pub const PLT_ENTRY_LD_W: u32 = 0x2880_01ef;
+pub(crate) const PLT_ENTRY_LD_W: u32 = 0x2880_01ef;
 
 /// The words of a PLT entry at `pc` that loads `slot`.
 pub const fn plt_entry(slot: u64, pc: u64, la32: bool) -> [u32; 4] {

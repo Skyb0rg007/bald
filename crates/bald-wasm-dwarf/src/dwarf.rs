@@ -47,7 +47,7 @@ impl SegmentLimits {
         self.data.get(key).copied().unwrap_or(u32::MAX)
     }
 
-    pub fn element(&self, key: &(usize, usize)) -> u32 {
+    pub(crate) fn element(&self, key: &(usize, usize)) -> u32 {
         self.elements.get(key).copied().unwrap_or(u32::MAX)
     }
 }

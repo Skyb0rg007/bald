@@ -6,7 +6,7 @@ use bald_layout_merge_types::OutputSectionId;
 use bald_layout_script_types::{OutSecs, ScriptItem, ScriptSecPlan};
 use rayon::prelude::*;
 /// Note which linker-made output sections inputs went into, and empty them for the linker's contents to be sized alone.
-pub fn set_aside(outsecs: &mut OutSecs, gnu: bool) -> Vec<HostedInputs> {
+pub(crate) fn set_aside(outsecs: &mut OutSecs, gnu: bool) -> Vec<HostedInputs> {
     let mut hosted = Vec::new();
     // GNU's .dynbss precedes ordinary BSS; read-only copies follow .data.rel.ro inputs.
     for name in bald_script_linker_made::LINKER_MADE
@@ -75,19 +75,19 @@ fn own_hosts<'a>(outsecs: &'a OutSecs, plans: &'a [ScriptSecPlan]) -> impl Itera
 }
 /// Drop what binning counted of the inputs in those sections, before the
 /// linker's own notes take their sizes.
-pub fn clear_own(outsecs: &mut OutSecs, plans: &[ScriptSecPlan]) {
+pub(crate) fn clear_own(outsecs: &mut OutSecs, plans: &[ScriptSecPlan]) {
     let own: Vec<OutputSectionId> = own_hosts(outsecs, plans).collect();
     for section in own {
         outsecs.secs[section].size = 0;
     }
 }
 /// The sizes of the linker's contents in those sections so far.
-pub fn own_contents(outsecs: &OutSecs, plans: &[ScriptSecPlan]) -> Vec<(OutputSectionId, u64)> {
+pub(crate) fn own_contents(outsecs: &OutSecs, plans: &[ScriptSecPlan]) -> Vec<(OutputSectionId, u64)> {
     own_hosts(outsecs, plans).map(|section| (section, outsecs.secs[section].size)).collect()
 }
 /// Put those sizes back after binning's replay sized the sections whole;
 /// the walk sizes them again around the contents.
-pub fn restore_own(outsecs: &mut OutSecs, own: Vec<(OutputSectionId, u64)>) {
+pub(crate) fn restore_own(outsecs: &mut OutSecs, own: Vec<(OutputSectionId, u64)>) {
     for (section, size) in own {
         outsecs.secs[section].size = size;
     }

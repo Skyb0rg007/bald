@@ -40,7 +40,7 @@ const NO_DEFAULT_EXECSTACK: [u16; 13] = [
 
 /// Whether an input without `.note.GNU-stack` asks for an executable stack
 /// when linking for `machine`.
-pub fn default_execstack(machine: u16) -> bool {
+pub(crate) fn default_execstack(machine: u16) -> bool {
     !NO_DEFAULT_EXECSTACK.contains(&machine)
 }
 
@@ -59,7 +59,7 @@ pub struct GnuStack<'link> {
 
 /// Whether `file` takes part: a regular input with a section BFD would
 /// create, not COMMON storage or a linker-made IR COMDAT holder.
-pub fn contributes(file: FileRef<'_>) -> bool {
+pub(crate) fn contributes(file: FileRef<'_>) -> bool {
     let holder = file.e_machine == 0 && !file.comdat_groups.is_empty();
     file.common_storage.is_none()
         && !file.section_features.just_symbols()

@@ -229,7 +229,7 @@ fn local_slots(
     result
 }
 
-pub fn selectors(mini: &Mini, object: usize) -> bald_macho_incr_slots_state::selector_refs::SelectorRefs {
+pub(crate) fn selectors(mini: &Mini, object: usize) -> bald_macho_incr_slots_state::selector_refs::SelectorRefs {
     bald_macho_incr_refs::slots::selectors(
         &mini.objects,
         &mini.placements,
@@ -380,7 +380,7 @@ fn imports_after(
 
 /// The weak names a changed object holds a copy of, and whether its copy
 /// is hidden.
-pub fn mini_weak_copies(mini: &Mini, object: usize) -> Vec<(String, bool)> {
+pub(crate) fn mini_weak_copies(mini: &Mini, object: usize) -> Vec<(String, bool)> {
     (bald_macho_incr_live::weak::weak_copies(&mini.objects[object]))
         .map(|(index, hidden)| {
             let name = mini.object_names.get(bald_macho_ids::InputSymbolId::from_indices_unchecked(object, index));

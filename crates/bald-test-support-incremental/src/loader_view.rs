@@ -137,7 +137,7 @@ pub fn loader_view(image: &Path) -> Vec<String> {
 /// where a full link would mark it default again.
 /// Nothing reads that mark but the next patch, which links in full where
 /// it would matter.
-pub fn global_symbols(image: &Path) -> Vec<String> {
+pub(crate) fn global_symbols(image: &Path) -> Vec<String> {
     let listing = readelf(image, &["-s"]);
     let table = listing.split("Symbol table '.symtab'").nth(1).unwrap_or_default();
     let mut symbols = Vec::new();

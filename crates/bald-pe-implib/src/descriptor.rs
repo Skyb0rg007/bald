@@ -232,6 +232,6 @@ pub(crate) fn gnu_descriptor_name(library: &[u8], machine: u16) -> Vec<u8> {
     }
 }
 
-pub(crate) fn descriptor_name(library: &[u8], gnu: bool) -> Vec<u8> {
+fn descriptor_name(library: &[u8], gnu: bool) -> Vec<u8> {
     bstr::concat([if gnu { b"_head_".as_slice() } else { b"__IMPORT_DESCRIPTOR_".as_slice() }, library])
 }

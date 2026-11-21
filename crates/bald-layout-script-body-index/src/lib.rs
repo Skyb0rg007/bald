@@ -38,7 +38,7 @@ pub fn build<'a>(
 pub mod forward;
 
 /// Dense lookup for validated, unique output-section replay plans.
-pub fn plan_indices(outputs: impl Iterator<Item = usize>, count: usize) -> Vec<usize> {
+pub(crate) fn plan_indices(outputs: impl Iterator<Item = usize>, count: usize) -> Vec<usize> {
     let mut indices = vec![usize::MAX; count];
     for (plan, output) in outputs.enumerate() {
         indices[output] = plan;

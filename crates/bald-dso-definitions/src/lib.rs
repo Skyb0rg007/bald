@@ -47,7 +47,7 @@ const _: [(); std::mem::size_of::<(u64, u64, u64, Option<&[u8]>)>()] = [(); std:
 
 impl<'link> DsoSym<'link> {
     /// The record of definition `sym`, whose versym index is `vndx`.
-    pub fn new(sym: &Sym, vndx: u16, readonly: bool, version: Option<&'link [u8]>) -> Self {
+    pub(crate) fn new(sym: &Sym, vndx: u16, readonly: bool, version: Option<&'link [u8]>) -> Self {
         DsoSym {
             other: sym.st_other,
             weak: sym.binding() == STB_WEAK,
@@ -95,7 +95,7 @@ pub fn name_hash(name: &[u8]) -> u32 {
 pub type Map<'link> = FxHashMap<&'link [u8], &'link DsoSym<'link>>;
 
 /// Whether `sym` is read-only in its library: in a read-only section or RELRO.
-pub fn readonly(sections: &[Shdr], relro: &[(u64, u64)], sym: &Sym) -> bool {
+pub(crate) fn readonly(sections: &[Shdr], relro: &[(u64, u64)], sym: &Sym) -> bool {
     sections.get(sym.st_shndx as usize).is_some_and(|s| s.sh_flags & bald_elf_types::SHF_WRITE == 0)
         || relro.iter().any(|&(start, size)| sym.st_value >= start && sym.st_value - start < size)
 }

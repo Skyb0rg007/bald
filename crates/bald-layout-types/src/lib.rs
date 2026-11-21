@@ -593,7 +593,7 @@ impl DynInfo {
     }
 
     /// The section-relative PLT entry for a gidx.
-    pub fn plt_entry(&self, gidx: GlobalId) -> Option<(OutputSectionId, u64)> {
+    pub(crate) fn plt_entry(&self, gidx: GlobalId) -> Option<(OutputSectionId, u64)> {
         let sections = self.layout.plt.entries()?;
         let entry = *self.metadata.plt_map.get(&gidx)?;
         Some((sections.code, sections.entry_offset(entry.get() as u64)))

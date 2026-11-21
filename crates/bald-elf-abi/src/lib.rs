@@ -71,86 +71,86 @@ pub struct Ehdr {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C, packed)]
 pub struct Ehdr32 {
-    pub e_ident: [u8; 16],
-    pub e_type: u16,
-    pub e_machine: u16,
-    pub e_version: u32,
-    pub e_entry: u32,
-    pub e_phoff: u32,
-    pub e_shoff: u32,
-    pub e_flags: u32,
-    pub e_ehsize: u16,
-    pub e_phentsize: u16,
-    pub e_phnum: u16,
-    pub e_shentsize: u16,
-    pub e_shnum: u16,
-    pub e_shstrndx: u16,
+    pub(crate) e_ident: [u8; 16],
+    pub(crate) e_type: u16,
+    pub(crate) e_machine: u16,
+    pub(crate) e_version: u32,
+    pub(crate) e_entry: u32,
+    pub(crate) e_phoff: u32,
+    pub(crate) e_shoff: u32,
+    pub(crate) e_flags: u32,
+    pub(crate) e_ehsize: u16,
+    pub(crate) e_phentsize: u16,
+    pub(crate) e_phnum: u16,
+    pub(crate) e_shentsize: u16,
+    pub(crate) e_shnum: u16,
+    pub(crate) e_shstrndx: u16,
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C, packed)]
 pub struct Shdr32 {
-    pub sh_name: u32,
-    pub sh_type: u32,
-    pub sh_flags: u32,
-    pub sh_addr: u32,
-    pub sh_offset: u32,
-    pub sh_size: u32,
-    pub sh_link: u32,
-    pub sh_info: u32,
-    pub sh_addralign: u32,
-    pub sh_entsize: u32,
+    pub(crate) sh_name: u32,
+    pub(crate) sh_type: u32,
+    pub(crate) sh_flags: u32,
+    pub(crate) sh_addr: u32,
+    pub(crate) sh_offset: u32,
+    pub(crate) sh_size: u32,
+    pub(crate) sh_link: u32,
+    pub(crate) sh_info: u32,
+    pub(crate) sh_addralign: u32,
+    pub(crate) sh_entsize: u32,
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C, packed)]
 pub struct Phdr32 {
-    pub p_type: u32,
-    pub p_offset: u32,
-    pub p_vaddr: u32,
-    pub p_paddr: u32,
-    pub p_filesz: u32,
-    pub p_memsz: u32,
-    pub p_flags: u32,
-    pub p_align: u32,
+    pub(crate) p_type: u32,
+    pub(crate) p_offset: u32,
+    pub(crate) p_vaddr: u32,
+    pub(crate) p_paddr: u32,
+    pub(crate) p_filesz: u32,
+    pub(crate) p_memsz: u32,
+    pub(crate) p_flags: u32,
+    pub(crate) p_align: u32,
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C, packed)]
 pub struct Sym32 {
-    pub st_name: u32,
-    pub st_value: u32,
-    pub st_size: u32,
-    pub st_info: u8,
-    pub st_other: u8,
-    pub st_shndx: u16,
+    pub(crate) st_name: u32,
+    pub(crate) st_value: u32,
+    pub(crate) st_size: u32,
+    pub(crate) st_info: u8,
+    pub(crate) st_other: u8,
+    pub(crate) st_shndx: u16,
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C, packed)]
 pub struct Rel32 {
-    pub r_offset: u32,
-    pub r_info: u32,
+    pub(crate) r_offset: u32,
+    pub(crate) r_info: u32,
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C, packed)]
 pub struct Rela32 {
-    pub r_offset: u32,
-    pub r_info: u32,
-    pub r_addend: i32,
+    pub(crate) r_offset: u32,
+    pub(crate) r_info: u32,
+    pub(crate) r_addend: i32,
 }
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C, packed)]
 pub struct Dyn32 {
-    pub d_tag: i32,
-    pub d_val: u32,
+    pub(crate) d_tag: i32,
+    pub(crate) d_val: u32,
 }
 
-pub const EHDR32_SIZE: u64 = 52;
-pub const PHDR32_SIZE: u64 = 32;
-pub const SHDR32_SIZE: u64 = 40;
+pub(crate) const EHDR32_SIZE: u64 = 52;
+pub(crate) const PHDR32_SIZE: u64 = 32;
+pub(crate) const SHDR32_SIZE: u64 = 40;
 
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C, packed)]

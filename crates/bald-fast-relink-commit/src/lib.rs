@@ -244,7 +244,7 @@ fn write_exact_at(file: &std::fs::File, bytes: &[u8], offset: usize) -> bool {
 
 /// Abort here when a test asks (`bald_env::commit_crash`): everything but
 /// the commit marker is written, the riskiest point for a crash.
-pub(crate) fn crash_point() {
+fn crash_point() {
     if bald_env::commit_crash() {
         std::process::abort();
     }
@@ -252,7 +252,7 @@ pub(crate) fn crash_point() {
 
 /// Rewrite the notes check after note fields changed in `file`, a cache
 /// opened for in-place updates; false leaves the cache to fail its check.
-pub(crate) fn reseal_notes(file: &std::fs::File) -> bool {
+fn reseal_notes(file: &std::fs::File) -> bool {
     let read = |offset: usize, len: usize| {
         let mut bytes = vec![0u8; len];
         bald_input_cache_io::read_exact_at(file, &mut bytes, offset as u64).ok().map(|()| bytes)

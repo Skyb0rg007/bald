@@ -57,7 +57,7 @@ impl<'a> ArchiveNames<'a> {
     pub fn symbol_count(&self) -> usize {
         self.count
     }
-    pub fn hash(name: &[u8]) -> u64 {
+    pub(crate) fn hash(name: &[u8]) -> u64 {
         bald_name_table::hash_slice(name)
     }
     /// Every interned name with its ID, in no particular order.
@@ -72,7 +72,7 @@ impl<'a> ArchiveNames<'a> {
     pub fn lookup(&self, name: &[u8]) -> Option<usize> {
         self.lookup_hashed(name, Self::hash(name))
     }
-    pub fn lookup_hashed(&self, name: &[u8], hash: u64) -> Option<usize> {
+    pub(crate) fn lookup_hashed(&self, name: &[u8], hash: u64) -> Option<usize> {
         bald_name_table::find(&self.shards[shard(hash)], &(), hash, name)
     }
     pub fn intern(&mut self, name: &[u8]) -> usize {
@@ -87,11 +87,11 @@ impl<'a> ArchiveNames<'a> {
     pub fn intern_owned(&mut self, name: Vec<u8>) -> usize {
         self.intern_cow(Cow::Owned(name))
     }
-    pub fn intern_cow(&mut self, name: Cow<'a, [u8]>) -> usize {
+    pub(crate) fn intern_cow(&mut self, name: Cow<'a, [u8]>) -> usize {
         let hash = Self::hash(&name);
         self.intern_hashed(name, hash)
     }
-    pub fn intern_hashed(&mut self, name: Cow<'a, [u8]>, hash: u64) -> usize {
+    pub(crate) fn intern_hashed(&mut self, name: Cow<'a, [u8]>, hash: u64) -> usize {
         if let Some(id) = self.lookup_hashed(&name, hash) {
             return id;
         }

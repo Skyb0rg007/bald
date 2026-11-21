@@ -231,7 +231,7 @@ impl ScriptSecPlan {
     }
 
     /// Input bytes whose provisional output size is not assigned yet.
-    pub fn has_input_bytes(&self) -> bool {
+    pub(crate) fn has_input_bytes(&self) -> bool {
         self.items.iter().any(|item| {
             matches!(item, ScriptItem::Input { advance, .. } if *advance > 0)
                 || matches!(item, ScriptItem::DynamicRelocations { size, .. } if *size > 0)

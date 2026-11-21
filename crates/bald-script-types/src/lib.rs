@@ -38,7 +38,7 @@ impl OutputFormat {
     pub fn uniform(&self) -> bool {
         self.names.iter().all(|name| name == &self.names[0])
     }
-    pub fn selected(&self, big: Option<bool>) -> &bald_script_name::Name {
+    pub(crate) fn selected(&self, big: Option<bool>) -> &bald_script_name::Name {
         &self.names[if self.names.len() == 3 {
             match big {
                 Some(true) => 1,

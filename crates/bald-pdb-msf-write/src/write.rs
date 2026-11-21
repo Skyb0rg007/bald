@@ -280,7 +280,10 @@ fn mark_pages_used(out: &mut [u8], block_count: usize, block_size: usize) {
 
 /// Partition contiguous jobs by payload bytes, rather than job count: module
 /// streams vary from a handful of bytes to hundreds of full-size chunks.
-pub fn balanced_batches(sizes: impl Iterator<Item = usize> + Clone, count: usize) -> Vec<std::ops::Range<usize>> {
+pub(crate) fn balanced_batches(
+    sizes: impl Iterator<Item = usize> + Clone,
+    count: usize,
+) -> Vec<std::ops::Range<usize>> {
     let total: usize = sizes.clone().sum();
     let mut batches = Vec::with_capacity(count);
     let mut bytes = 0;

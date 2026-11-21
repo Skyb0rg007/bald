@@ -294,7 +294,7 @@ pub fn bind_just_symbol(
 }
 
 /// A command-line undefined is a strong request even when its object references die.
-pub fn force_names<'link>(
+pub(crate) fn force_names<'link>(
     arena: &mut bald_input_storage::LinkArena<'_, 'link>,
     shards: &mut [Shard],
     globals: &mut Vec<Global<'link>>,
@@ -312,7 +312,7 @@ pub fn force_names<'link>(
 }
 
 /// GNU version nodes are absolute OBJECT symbols and obey explicit-definition rules.
-pub fn version_nodes<'link>(
+pub(crate) fn version_nodes<'link>(
     arena: &mut bald_input_storage::LinkArena<'_, 'link>,
     keys: &NameHashKeys,
     shards: &mut [Shard],

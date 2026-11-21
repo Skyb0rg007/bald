@@ -10,7 +10,7 @@ use bald_pe_write_plan::NO_RVA;
 
 const SECTIONS: [&[u8]; 5] = [b".gfids$y", b".giats$y", b".gljmp$y", b".gehcont$y", b".sxdata"];
 
-pub fn rows(object: &CoffObject<'_>, layout: &Layout, active: Policies) -> Result<[Vec<usize>; 5], String> {
+pub(crate) fn rows(object: &CoffObject<'_>, layout: &Layout, active: Policies) -> Result<[Vec<usize>; 5], String> {
     let features = layout.features;
     let roles = bald_pe_comdat::comdat_info(object).map_err(|e| e.to_string())?;
     let mut rows: [Vec<usize>; 5] = std::array::from_fn(|_| Vec::new());
@@ -102,7 +102,7 @@ fn address(
     }
 }
 
-pub fn values(
+pub(crate) fn values(
     state: &State,
     object: &CoffObject<'_>,
     layout: &Layout,
@@ -145,7 +145,12 @@ pub fn values(
 /// Keep `Guard::untyped` exact: a changed object's external definition in
 /// an executable section must keep whether it is a COFF function, which the
 /// unchanged objects' FIDs depend on, or the patch relinks in full.
-pub fn keep_types(state: &State, object: &CoffObject<'_>, layout: &Layout, guard: &Guard<'_>) -> Result<(), String> {
+pub(crate) fn keep_types(
+    state: &State,
+    object: &CoffObject<'_>,
+    layout: &Layout,
+    guard: &Guard<'_>,
+) -> Result<(), String> {
     for symbol in &object.symbols {
         if symbol.storage_class != IMAGE_SYM_CLASS_EXTERNAL || symbol.section_number <= 0 {
             continue;

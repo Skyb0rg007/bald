@@ -8,18 +8,16 @@ use std::time::{Duration, Instant};
 /// One measured link phase.
 #[derive(Clone)]
 pub struct PhaseSample {
-    pub name: String,
-    pub wall_ns: u64,
+    pub(crate) name: String,
+    pub(crate) wall_ns: u64,
     /// CPU charged to Bald and all reaped descendants during this phase.
-    pub cpu_ns: u64,
+    pub(crate) cpu_ns: u64,
     /// The descendant-only portion of `cpu_ns` (principally LTO compilers).
-    pub child_cpu_ns: u64,
+    pub(crate) child_cpu_ns: u64,
     /// Minor faults charged to Bald and all reaped descendants.
-    pub minor_faults: u64,
-    /// The descendant-only portion of `minor_faults`.
-    pub child_minor_faults: u64,
-    pub arena_bytes: u64,
-    pub total_wall_ns: u64,
+    pub(crate) minor_faults: u64,
+    pub(crate) arena_bytes: u64,
+    pub(crate) total_wall_ns: u64,
 }
 
 pub struct Timer {
@@ -211,7 +209,6 @@ impl Timer {
                     cpu_ns: (cpu * 1e9) as u64,
                     child_cpu_ns: (child_cpu * 1e9) as u64,
                     minor_faults: faults as u64,
-                    child_minor_faults: child_faults as u64,
                     arena_bytes: arena.saturating_sub(self.last_arena) as u64,
                     total_wall_ns: wall_duration_ns(total),
                 });

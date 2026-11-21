@@ -33,7 +33,7 @@ pub fn lay_out(outsecs: &mut [OutputSection], order: &[OutputSectionId], off: &m
 }
 
 /// The room after a debug section of `size` bytes.
-pub fn room(size: u64) -> u64 {
+pub(crate) fn room(size: u64) -> u64 {
     size / 2 + (64 << 10)
 }
 

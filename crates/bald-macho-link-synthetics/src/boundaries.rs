@@ -16,24 +16,24 @@ use rustc_hash::FxHashMap;
 /// A referenced section bound, defined once layout has placed the section.
 #[derive(Clone, Copy, Debug)]
 pub struct SectionBoundary {
-    pub name: NameId,
-    pub section: OutputSectionId,
-    pub end: bool,
+    pub(crate) name: NameId,
+    pub(crate) section: OutputSectionId,
+    pub(crate) end: bool,
 }
 
 /// A referenced segment bound, defined once layout has placed the segment.
 #[derive(Clone, Debug)]
 pub struct SegmentBoundary {
-    pub name: NameId,
-    pub segment: String,
-    pub end: bool,
+    pub(crate) name: NameId,
+    pub(crate) segment: String,
+    pub(crate) end: bool,
 }
 
 /// Every referenced bound.
 #[derive(Default)]
 pub struct Boundaries {
-    pub sections: Vec<SectionBoundary>,
-    pub segments: Vec<SegmentBoundary>,
+    pub(crate) sections: Vec<SectionBoundary>,
+    pub(crate) segments: Vec<SegmentBoundary>,
     deferred: Vec<(NameId, String, String, bool)>,
 }
 
@@ -90,7 +90,7 @@ impl Boundaries {
 
 /// The segment a `segment$start$SEG` or `segment$end$SEG` symbol names, and
 /// whether it is the end.
-pub fn parse_segment(name: &[u8]) -> Option<(&str, bool)> {
+pub(crate) fn parse_segment(name: &[u8]) -> Option<(&str, bool)> {
     let (rest, end) = match name.strip_prefix(b"segment$start$") {
         Some(rest) => (rest, false),
         None => (name.strip_prefix(b"segment$end$")?, true),

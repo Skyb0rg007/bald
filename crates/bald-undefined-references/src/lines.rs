@@ -11,13 +11,13 @@ use std::sync::Arc;
 pub struct SourceLine {
     /// GNU's path: the file under its directory, under the compilation
     /// directory when that is relative.
-    pub gnu: String,
+    pub(crate) gnu: String,
     /// The table's file name, as lld prints it first.
-    pub name: String,
+    pub(crate) name: String,
     /// The file under the directory the table itself names, if any (lld's
     /// parenthesized path).
-    pub full: Option<String>,
-    pub line: u64,
+    pub(crate) full: Option<String>,
+    pub(crate) line: u64,
 }
 
 type Rows = Arc<Vec<(u64, Option<SourceLine>)>>;
@@ -32,7 +32,11 @@ pub struct LineCache {
 }
 
 impl LineCache {
-    pub fn find(&self, files: &[FileRef<'_>], (file, section, offset): (usize, usize, u64)) -> Option<SourceLine> {
+    pub(crate) fn find(
+        &self,
+        files: &[FileRef<'_>],
+        (file, section, offset): (usize, usize, u64),
+    ) -> Option<SourceLine> {
         let rows = self
             .rows
             .borrow_mut()

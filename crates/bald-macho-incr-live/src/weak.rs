@@ -30,10 +30,10 @@ pub struct WeakChoice {
 #[derive(Clone, Copy, Default)]
 pub struct Outside {
     /// The image made the name visible: some copy of it was.
-    pub was_visible: bool,
+    pub(crate) was_visible: bool,
     /// How many unchanged objects hold a copy, and a visible one.
     pub copies: u32,
-    pub visible: u32,
+    pub(crate) visible: u32,
 }
 
 /// Whether a weak copy is hidden: private extern, or auto-hidden.

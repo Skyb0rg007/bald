@@ -26,7 +26,7 @@ pub(crate) struct Bindings<'a> {
 /// and ARM64 explicit addends are values. Other targets retain their local
 /// (section, offset) identity, a candidate's if `ids` numbers it. Flat lookup
 /// also binds public strong definitions by name, so dyld may interpose them.
-pub(crate) fn target_of(
+fn target_of(
     obj: &MachoObject,
     oi: ObjectId,
     bindings: Bindings<'_>,
@@ -141,7 +141,7 @@ pub fn build(
     build_reusing(objects, object_names, mode, flat_namespace, None)
 }
 
-pub fn build_reusing(
+pub(crate) fn build_reusing(
     objects: &[MachoObject],
     object_names: &ObjectNames,
     mode: IcfMode,

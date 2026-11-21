@@ -130,7 +130,7 @@ pub fn open_loaded_cache(path: &std::path::Path, loaded: MetadataIdentity) -> Op
 /// A racy stat (see `changed_recently`) records a zero stamp, as a full
 /// link's notes do: a same-size rewrite in the same timestamp tick would
 /// leave the times as read, and the next link must prove the content.
-pub fn stat_file_timed(file: &std::fs::File) -> Option<(MetadataIdentity, NoteTime)> {
+pub(crate) fn stat_file_timed(file: &std::fs::File) -> Option<(MetadataIdentity, NoteTime)> {
     let (metadata, identity) = stat_file_with_metadata(file)?;
     let time = note_time(&metadata);
     let stamp = if changed_recently(&metadata) { 0 } else { time.stamp };

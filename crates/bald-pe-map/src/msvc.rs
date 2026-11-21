@@ -34,7 +34,7 @@ struct Entry<'a> {
 }
 
 /// The `/MAP` text. `names` are [`crate::display_names`].
-pub fn write(
+pub(crate) fn write(
     objects: &[CoffObject<'_>],
     imports: &[ShortImport],
     names: &[String],

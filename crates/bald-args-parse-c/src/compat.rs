@@ -27,7 +27,7 @@ pub(super) fn handle(arg: &str) -> Result<bool> {
     }
 }
 /// GNU PowerPC tuning options; unsupported stub contracts are refused.
-pub(super) fn powerpc_option(arg: &str) -> Result<bool> {
+fn powerpc_option(arg: &str) -> Result<bool> {
     match arg {
         "--dotsyms"
         | "--no-dotsyms"

@@ -122,7 +122,7 @@ pub(crate) fn strong_requests(object: &bald_elf_replace_state::Object) -> impl I
 }
 
 /// Strong undefined names in the current symbol table, retaining order and duplicates.
-pub(crate) fn requests<'a>(object: &'a Object<'_>) -> impl Iterator<Item = &'a [u8]> {
+fn requests<'a>(object: &'a Object<'_>) -> impl Iterator<Item = &'a [u8]> {
     object
         .symbols
         .iter()

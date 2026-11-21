@@ -18,7 +18,7 @@ pub enum RecordedCommand {
 }
 
 impl RecordedCommand {
-    pub fn decode(args_hash: u64, rename_args_hash: u64) -> Self {
+    pub(crate) fn decode(args_hash: u64, rename_args_hash: u64) -> Self {
         match (NonZeroU64::new(args_hash), NonZeroU64::new(rename_args_hash)) {
             (None, None) => Self::Unrecorded,
             (Some(strict), None) => Self::Strict(strict),

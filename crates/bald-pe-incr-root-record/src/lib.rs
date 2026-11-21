@@ -47,7 +47,7 @@ pub struct Recorded {
 /// the caller's existing name pass. Ordinary external definitions contribute
 /// no private boundary, alias-selection, or local import-pointer action.
 #[inline]
-pub fn observes(
+pub(crate) fn observes(
     objects: &[bald_coff::CoffObject<'_>],
     direct: bool,
     name: &[u8],

@@ -107,7 +107,7 @@ pub fn supported(object: &MachoObject) -> bool {
 /// relocated windows, so that new bytes can simply replace old ones.
 /// Literal sections are split and merged by content, metadata sections are
 /// read by the linker, and unwind sections are rewritten into other tables.
-pub fn plain(section: &MachoSection) -> bool {
+pub(crate) fn plain(section: &MachoSection) -> bool {
     const REGULAR: u32 = 0;
     let segment = matches!(section.segname.as_str(), "__TEXT" | "__DATA" | "__DATA_CONST");
     let name = section.sectname.as_str();

@@ -17,7 +17,7 @@ impl<'a> Plan<'a> {
         self.entries.push((name, section, offset));
     }
 
-    pub fn used(&self) -> bool {
+    pub(crate) fn used(&self) -> bool {
         !self.entries.is_empty()
     }
 

@@ -28,7 +28,7 @@ fn group(mut members: Vec<(&str, [u8; 16])>) -> [u8; 16] {
     }
     key.finish()
 }
-pub fn recorded<'a>(
+pub(crate) fn recorded<'a>(
     cache: CacheRecorder<'_>,
     records: &[Option<CacheRecordId>],
     members: impl Iterator<Item = &'a str>,
@@ -46,7 +46,6 @@ pub struct Current {
     pub key: [u8; 16],
     pub members: FxHashMap<String, FxHashMap<SectionId, (u64, u64)>>,
     pub slots: FxHashMap<String, FxHashMap<SectionId, u64>>,
-    pub hashes: FxHashMap<String, Vec<u64>>,
 }
 pub fn current(cache: CacheRead<'_>, path: &str, file: &PatchFile) -> Option<Current> {
     current_with_slots(cache, path, file, false)
@@ -54,7 +53,6 @@ pub fn current(cache: CacheRead<'_>, path: &str, file: &PatchFile) -> Option<Cur
 pub fn current_with_slots(cache: CacheRead<'_>, path: &str, file: &PatchFile, collect_slots: bool) -> Option<Current> {
     let loaded = cache.loaded()?;
     let mut positions = FxHashMap::default();
-    let mut hashes = FxHashMap::default();
     let mut slots = FxHashMap::default();
     if file.data.starts_with(bald_ar::ARCHIVE_MAGIC) {
         let data = file.data.get(..usize::try_from(file.input_size).ok()?)?;
@@ -68,7 +66,6 @@ pub fn current_with_slots(cache: CacheRead<'_>, path: &str, file: &PatchFile, co
             if collect_slots {
                 slots.insert((*name).to_owned(), padded_slots(&object));
             }
-            hashes.insert((*name).to_owned(), object.sechash);
             positions.insert((*name).to_owned(), object.jobs);
         }
     } else {
@@ -76,7 +73,6 @@ pub fn current_with_slots(cache: CacheRead<'_>, path: &str, file: &PatchFile, co
         if collect_slots {
             slots.insert(String::new(), padded_slots(&object));
         }
-        hashes.insert(String::new(), object.sechash);
         positions.insert(String::new(), object.jobs);
     }
     let keys = positions
@@ -85,7 +81,7 @@ pub fn current_with_slots(cache: CacheRead<'_>, path: &str, file: &PatchFile, co
             (name.as_str(), object(jobs.iter().map(|(section, &(offset, _))| (section.index(), offset))))
         })
         .collect();
-    Some(Current { key: group(keys), members: positions, hashes, slots })
+    Some(Current { key: group(keys), members: positions, slots })
 }
 
 pub fn members(data: &[u8]) -> Option<rustc_hash::FxHashMap<&str, &[u8]>> {

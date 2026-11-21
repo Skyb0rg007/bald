@@ -3,12 +3,12 @@ use bald_input_types::FileRef;
 use bald_layout_script_types::{ScriptItem, ScriptSecPlan};
 use rustc_hash::FxHashMap;
 
-pub struct Ranks<'a> {
+pub(crate) struct Ranks<'a> {
     exact: FxHashMap<&'a [u8], usize>,
     globs: Vec<(usize, &'a str)>,
 }
 impl<'a> Ranks<'a> {
-    pub fn new(lines: &'a [Vec<u8>]) -> Self {
+    pub(crate) fn new(lines: &'a [Vec<u8>]) -> Self {
         let glob = |line: &[u8]| line.iter().any(|b| matches!(b, b'*' | b'?' | b'['));
         Self {
             exact: lines
@@ -26,7 +26,7 @@ impl<'a> Ranks<'a> {
                 .collect(),
         }
     }
-    pub fn get(&self, name: &[u8]) -> Option<usize> {
+    pub(crate) fn get(&self, name: &[u8]) -> Option<usize> {
         self.exact.get(name).copied().or_else(|| {
             self.globs.iter().find(|(_, glob)| bald_symbol_pattern::matches_glob(glob, name)).map(|&(i, _)| i)
         })
@@ -95,7 +95,7 @@ impl<'a> FragmentRanks<'a> {
     }
 }
 
-pub fn fragment(
+pub(crate) fn fragment(
     files: &[FileRef],
     script: &bald_script_sections::Sections,
     deletions: &bald_layout_placement::Deletions,

@@ -10,7 +10,7 @@ use std::io::Write as _;
 use crate::session::LinkRun;
 
 /// The last `(total N ms)` a linker run's `--stats` printed.
-pub fn stats_total(stderr: &str) -> f64 {
+pub(crate) fn stats_total(stderr: &str) -> f64 {
     let last = stderr.lines().rev().find_map(|line| line.rsplit_once("(total "));
     last.and_then(|(_, tail)| tail.split(' ').next()?.parse().ok()).unwrap_or(0.0)
 }
@@ -19,7 +19,7 @@ fn quote(text: &str) -> String {
     serde_json::to_string(text).unwrap_or_default()
 }
 
-pub fn record(format: &str, seed: u64, step: Option<&String>, live: &LinkRun, scratch: &LinkRun) {
+pub(crate) fn record(format: &str, seed: u64, step: Option<&String>, live: &LinkRun, scratch: &LinkRun) {
     let Some(path) = std::env::var_os("BALD_RELINK_FUZZ_TIMING") else {
         return;
     };

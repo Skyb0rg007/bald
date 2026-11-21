@@ -279,7 +279,8 @@ fn helper_message(version: &str, library: &Path, skipped: &[String]) -> String {
 
 /// The command that installs `bald-lto-build` (`--path crates/bald-lto-build`
 /// in a checkout).
-pub const INSTALL_BUILD_TOOL: &str = "cargo install --locked --git https://github.com/kevinheavey/bald bald-lto-build";
+pub(crate) const INSTALL_BUILD_TOOL: &str =
+    "cargo install --locked --git https://github.com/kevinheavey/bald bald-lto-build";
 
 /// No helper, or only discovered helpers that do not load with this libLTO:
 /// a driver with another way to compile may use it.

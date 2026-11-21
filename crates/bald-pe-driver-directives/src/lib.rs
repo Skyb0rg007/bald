@@ -104,14 +104,14 @@ pub struct ImageSettings {
     pub entry: Option<String>,
     /// `/SUBSYSTEM`, which replaces the command line's; `Some(None)` is
     /// DEFAULT, which leaves the subsystem to inference.
-    pub subsystem: Option<Option<String>>,
+    pub(crate) subsystem: Option<Option<String>>,
     /// A `/SUBSYSTEM` version, which sets the OS version too.
     pub subsystem_version: Option<(u16, u16)>,
     /// `/STACK` reserve and commit, which replace the command line's.
     pub stack_reserve: Option<u64>,
     pub stack_commit: Option<u64>,
-    pub heap_reserve: Option<u64>,
-    pub heap_commit: Option<u64>,
+    pub(crate) heap_reserve: Option<u64>,
+    pub(crate) heap_commit: Option<u64>,
     /// `/RELEASE`: write the checksum.
     pub release: bool,
 }

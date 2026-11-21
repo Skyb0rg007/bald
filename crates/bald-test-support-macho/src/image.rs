@@ -39,7 +39,7 @@ fn name16(b: &[u8]) -> String {
 pub struct LoadCommand {
     pub cmd: u32,
     pub offset: usize,
-    pub size: usize,
+    pub(crate) size: usize,
 }
 
 pub fn load_commands(d: &[u8]) -> Vec<LoadCommand> {

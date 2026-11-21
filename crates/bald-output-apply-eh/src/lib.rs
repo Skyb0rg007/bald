@@ -22,25 +22,25 @@ use bald_resolve_types::Resolution;
 use rayon::prelude::*;
 #[derive(Clone, Copy)]
 pub struct EhLayout<'a, 'link> {
-    pub arch: Arch,
-    pub lld: bool,
-    pub outsecs: &'a [OutputSection],
-    pub eh_sec: Option<OutputSectionId>,
-    pub eh_hdr_sec: Option<OutputSectionId>,
-    pub eh: &'a EhFrames,
-    pub deletions: &'a bald_layout_placement::Deletions,
-    pub values: &'a [&'link [SymbolValue]],
-    pub symbol_flags: &'a [&'link [u8]],
-    pub placements: &'a [&'link mut [Placement]],
-    pub merge: &'a [FragMap<'link>],
+    pub(crate) arch: Arch,
+    pub(crate) lld: bool,
+    pub(crate) outsecs: &'a [OutputSection],
+    pub(crate) eh_sec: Option<OutputSectionId>,
+    pub(crate) eh_hdr_sec: Option<OutputSectionId>,
+    pub(crate) eh: &'a EhFrames,
+    pub(crate) deletions: &'a bald_layout_placement::Deletions,
+    pub(crate) values: &'a [&'link [SymbolValue]],
+    pub(crate) symbol_flags: &'a [&'link [u8]],
+    pub(crate) placements: &'a [&'link mut [Placement]],
+    pub(crate) merge: &'a [FragMap<'link>],
     /// Which globals a shared library defines (`GF_DYNAMIC`), to tell an
     /// import the link gave no address from a symbol that is zero.
-    pub global_flags: &'a [u8],
-    pub resolution: &'a Resolution<'link>,
-    pub got: &'a bald_got_types::GotTable,
-    pub got_addr: u64,
+    pub(crate) global_flags: &'a [u8],
+    pub(crate) resolution: &'a Resolution<'link>,
+    pub(crate) got: &'a bald_got_types::GotTable,
+    pub(crate) got_addr: u64,
     /// A PIE or a shared library.
-    pub pic: bool,
+    pub(crate) pic: bool,
 }
 impl<'a, 'link> EhLayout<'a, 'link> {
     pub fn new(layout: &'a Layout<'link>, resolution: &'a Resolution<'link>) -> Self {

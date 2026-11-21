@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::IcfOptions;
 
-pub fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -> Result<Vec<Vec<bool>>> {
+pub(crate) fn keep_unique(objects: &[CoffObject<'_>], options: IcfOptions<'_>) -> Result<Vec<Vec<bool>>> {
     let mut unique: Vec<_> = objects.iter().map(|o| vec![false; o.sections.len()]).collect();
     let mut significant = FxHashSet::default();
     let mut definitions: FxHashMap<_, Vec<_>> = FxHashMap::default();

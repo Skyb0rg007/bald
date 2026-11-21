@@ -12,7 +12,7 @@ mod chronology;
 #[derive(Default)]
 pub struct Deferred(Option<Box<Vec<String>>>);
 impl Deferred {
-    pub fn set(&mut self, lines: Vec<String>) {
+    pub(crate) fn set(&mut self, lines: Vec<String>) {
         self.0 = Some(Box::new(lines));
     }
     pub fn discard(&mut self) {

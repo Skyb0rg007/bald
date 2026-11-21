@@ -67,7 +67,7 @@ impl<'a> BindingPolicy<'a> {
         *before = std::mem::replace(&mut resolution.script_symbols, current);
         affects_binding
     }
-    pub fn may_preempt(&self) -> bool {
+    pub(crate) fn may_preempt(&self) -> bool {
         self.shared
             && (!(self.bsymbolic != Bsymbolic::Off || self.dynamic_list_symbolic)
                 || self.dynamic_list.is_some()

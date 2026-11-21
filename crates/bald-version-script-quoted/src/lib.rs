@@ -3,7 +3,7 @@ use bald_symbol_pattern::Pattern;
 
 #[cold]
 #[inline(never)]
-pub fn demangle(name: &[u8], lld: bool) -> Vec<u8> {
+fn demangle(name: &[u8], lld: bool) -> Vec<u8> {
     (if lld { bald_demangle::llvm(name) } else { bald_demangle::gnu(name) })
         .map_or_else(|| name.to_vec(), String::into_bytes)
 }

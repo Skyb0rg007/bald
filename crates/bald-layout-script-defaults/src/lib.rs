@@ -10,14 +10,14 @@ use bald_script_sections::Sections;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Binding {
     pub value: u64,
-    pub owner: Option<OutputSectionId>,
+    pub(crate) owner: Option<OutputSectionId>,
 }
 /// Values observed before appended positional commands and after relaxation.
 pub struct DefaultCursor {
-    pub exec: Binding,
-    pub file: Binding,
-    pub bss: Binding,
-    pub image: Binding,
+    pub(crate) exec: Binding,
+    pub(crate) file: Binding,
+    pub(crate) bss: Binding,
+    pub(crate) image: Binding,
     pub tail: Binding,
     entry: EntryPlan,
     pub queries: bald_script_early::defaults::Queries,
@@ -152,7 +152,7 @@ pub fn for_pass(
     cursor
 }
 /// Only GNU implicit scripts run after the built-in script.
-pub fn positional(
+pub(crate) fn positional(
     script: &Sections,
     outputs: &[OutputSection],
     order: &[OutputSectionId],

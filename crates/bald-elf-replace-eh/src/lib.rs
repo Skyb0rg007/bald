@@ -11,11 +11,11 @@ const OMIT: u8 = 0xff;
 /// A CIE's pointer encodings.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Cie {
-    pub fde: u8,
-    pub lsda: Option<u8>,
+    pub(crate) fde: u8,
+    pub(crate) lsda: Option<u8>,
     /// The personality pointer's offset in the section, and its encoding.
-    pub personality: Option<(usize, u8)>,
-    pub augmented: bool,
+    pub(crate) personality: Option<(usize, u8)>,
+    pub(crate) augmented: bool,
 }
 
 /// An FDE's fields, as offsets in its section.
@@ -32,7 +32,7 @@ pub struct Fde {
 
 /// Every CIE and FDE of a section, up to its terminator.
 pub struct Frames {
-    pub cies: FxHashMap<usize, (usize, Cie)>,
+    pub(crate) cies: FxHashMap<usize, (usize, Cie)>,
     pub fdes: Vec<Fde>,
     /// Where the records end: a terminator, or the section's end.
     pub end: usize,

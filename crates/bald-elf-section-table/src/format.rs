@@ -45,13 +45,13 @@ impl Format {
     pub fn shnum_at(self) -> usize {
         if self.is64 { 60 } else { 48 }
     }
-    pub fn shstrndx_at(self) -> usize {
+    pub(crate) fn shstrndx_at(self) -> usize {
         self.shnum_at() + 2
     }
     pub fn sh_size_at(self) -> usize {
         if self.is64 { 32 } else { 20 }
     }
-    pub fn sh_link_at(self) -> usize {
+    pub(crate) fn sh_link_at(self) -> usize {
         if self.is64 { 40 } else { 24 }
     }
 

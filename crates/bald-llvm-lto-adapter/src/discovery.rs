@@ -7,8 +7,6 @@ pub struct Library {
     pub path: PathBuf,
     /// Launcher whose real location supplied the library, for dependency tracking.
     pub clang: Option<PathBuf>,
-    /// The library's LLVM release, when known.
-    pub major: Option<u32>,
 }
 
 /// The newest LLVM releases that wrote a link's bitcode: of the inputs
@@ -17,8 +15,8 @@ pub struct Library {
 /// every member. One block at the start of each file says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Producers {
-    pub inputs: Option<u32>,
-    pub archives: Option<u32>,
+    pub(crate) inputs: Option<u32>,
+    pub(crate) archives: Option<u32>,
 }
 
 impl Producers {
@@ -96,13 +94,13 @@ fn find_for(
     if is_file(&path) {
         let major = bald_lto_built::builtin::library_major();
         if selection.accepts(&path, major) {
-            return Ok(Some(Library { path, clang: None, major }));
+            return Ok(Some(Library { path, clang: None }));
         }
     }
     if let Some(found) = find(paths, direct_names, &mut is_file, resolve_clang) {
         let major = bald_llvm_locate::major_of_file(&found.path);
         if selection.accepts(&found.path, major) {
-            return Ok(Some(Library { major, ..found }));
+            return Ok(Some(found));
         }
     }
     let Some(producer) = producer else {
@@ -111,7 +109,7 @@ fn find_for(
     let names = ["lib/libLTO.so", "lib/libLTO.dylib", "bin/LTO.dll", "bin/libLTO.dll"];
     if let Some(newer) = selection.fallback(&names) {
         if is_file(&newer.path) {
-            return Ok(Some(Library { path: newer.path, clang: None, major: Some(newer.major) }));
+            return Ok(Some(Library { path: newer.path, clang: None }));
         }
     }
     let found = selection.found_description();
@@ -125,7 +123,7 @@ fn find_for(
 
 /// Search each PATH entry before moving to the next. Direct library names are
 /// format policy; resolved clang locations use the established common order.
-pub fn find(
+pub(crate) fn find(
     paths: &OsStr,
     direct_names: &[&str],
     mut is_file: impl FnMut(&Path) -> bool,
@@ -135,7 +133,7 @@ pub fn find(
         for name in direct_names {
             let path = dir.join(name);
             if is_file(&path) {
-                return Some(Library { path, clang: None, major: None });
+                return Some(Library { path, clang: None });
             }
         }
         let clang = dir.join(if cfg!(windows) { "clang.exe" } else { "clang" });
@@ -146,7 +144,7 @@ pub fn find(
         for name in ["LTO.dll", "libLTO.dll", "../lib/libLTO.so", "../lib/libLTO.dylib"] {
             let path = bin.join(name);
             if is_file(&path) {
-                return Some(Library { path, clang: Some(clang), major: None });
+                return Some(Library { path, clang: Some(clang) });
             }
         }
     }

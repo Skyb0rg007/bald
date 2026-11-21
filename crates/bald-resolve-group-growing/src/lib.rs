@@ -12,8 +12,8 @@ use std::borrow::Cow;
 pub const SEEN: u8 = 1;
 pub const DEFINED: u8 = 2;
 pub const WEAK_ONLY: u8 = 4;
-pub const COMMON: u8 = 8;
-pub const WEAK_DEFINED: u8 = 16;
+pub(crate) const COMMON: u8 = 8;
+pub(crate) const WEAK_DEFINED: u8 = 16;
 
 #[inline]
 pub fn note_definition(flags: &mut u8, weak: bool) {
@@ -106,7 +106,7 @@ impl<'link> EagerName<'link> {
     /// A rename invalidates the cached identity. Without keys the identity is
     /// unused by the original small-table tracker.
     #[inline]
-    pub fn new(
+    pub(crate) fn new(
         keys: Option<&NameHashKeys>,
         original: &'link [u8],
         cached: Option<u64>,

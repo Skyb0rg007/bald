@@ -24,7 +24,7 @@ pub fn native_names<'a>(
 
 /// Only generated weak copies can incorrectly override a settled native body
 /// by being placed earlier. Keep other symbols and the backend's section order.
-pub fn rewrite(data: &[u8], names: &FxHashSet<&[u8]>) -> Option<Vec<u8>> {
+pub(crate) fn rewrite(data: &[u8], names: &FxHashSet<&[u8]>) -> Option<Vec<u8>> {
     if names.is_empty() {
         return None;
     }

@@ -32,7 +32,7 @@ pub fn long_name_offset(text: &str) -> Option<usize> {
 
 /// The bitcode payload of a COFF `.llvm.lto` section, including bigobj and
 /// both long-name encodings. Native objects need no allocations or symbols.
-pub fn fat_lto_bitcode(data: &[u8]) -> Option<&[u8]> {
+pub(crate) fn fat_lto_bitcode(data: &[u8]) -> Option<&[u8]> {
     let (start, count, symbols, symbol_count, symbol_size) = if data.starts_with(&[0, 0, 0xff, 0xff]) {
         if u16_at(data, 4)? != 2 {
             return None;

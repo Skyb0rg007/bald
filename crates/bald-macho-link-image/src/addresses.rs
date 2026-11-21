@@ -55,13 +55,13 @@ pub struct AddressSymbols<'a> {
 }
 
 pub struct ResolvedAddresses {
-    pub imports: Imports,
-    pub common_symbols: Vec<CommonSymbol>,
-    pub section_order: Vec<OutputSectionId>,
-    pub entry: u64,
-    pub stubs: u64,
-    pub local_got: u64,
-    pub tlvp: u64,
+    pub(crate) imports: Imports,
+    pub(crate) common_symbols: Vec<CommonSymbol>,
+    pub(crate) section_order: Vec<OutputSectionId>,
+    pub(crate) entry: u64,
+    pub(crate) stubs: u64,
+    pub(crate) local_got: u64,
+    pub(crate) tlvp: u64,
 }
 
 /// The address of an optional synthetic section, or 0.

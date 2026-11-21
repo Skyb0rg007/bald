@@ -18,9 +18,9 @@ mod elf;
 /// The generated object's name, by which layout finds its veneer symbols.
 pub const OBJECT_NAME: &str = "<secure gateway veneers>";
 /// The special symbols' prefix.
-pub const PREFIX: &[u8] = b"__acle_se_";
+pub(crate) const PREFIX: &[u8] = b"__acle_se_";
 /// Bytes of one veneer.
-pub const VENEER_SIZE: u64 = 8;
+pub(crate) const VENEER_SIZE: u64 = 8;
 
 const STT_FUNC: u8 = 2;
 const STB_WEAK: u8 = 2;
@@ -136,13 +136,13 @@ fn scan<'link>(objects: &[&ObjectFile<'link>]) -> Result<Vec<Entry<'link>>> {
 /// A veneer from an earlier import library.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Previous {
-    pub name: Vec<u8>,
-    pub address: u64,
-    pub binding: u8,
+    pub(crate) name: Vec<u8>,
+    pub(crate) address: u64,
+    pub(crate) binding: u8,
 }
 
 /// The veneers of `--in-implib`'s library `bytes`.
-pub fn read_import_library(path: &str, bytes: &[u8]) -> Result<Vec<Previous>> {
+pub(crate) fn read_import_library(path: &str, bytes: &[u8]) -> Result<Vec<Previous>> {
     let file = elf::File::parse(bytes).map_err(|error| anyhow::anyhow!("{path}: {error}"))?;
     let mut veneers = Vec::new();
     for (name, sym) in file.symbols()? {
@@ -163,18 +163,15 @@ pub fn read_import_library(path: &str, bytes: &[u8]) -> Result<Vec<Previous>> {
 
 /// Where each veneer goes: `(name, offset)` in `.gnu.sgstubs`, the earlier
 /// library's veneers where they were and new ones after them, with the
-/// section's size and the start address the earlier library requires.
-pub struct Plan<'a> {
-    pub veneers: Vec<(&'a [u8], u64)>,
-    pub size: u64,
-    pub start: Option<u64>,
+/// section's size.
+pub(crate) struct Plan<'a> {
+    pub(crate) veneers: Vec<(&'a [u8], u64)>,
+    pub(crate) size: u64,
     /// Entry functions the earlier library lists that are gone.
-    pub disappeared: Vec<Vec<u8>>,
-    /// Entry functions it does not list.
-    pub new: Vec<&'a [u8]>,
+    pub(crate) disappeared: Vec<Vec<u8>>,
 }
 
-pub fn plan<'a>(entries: &[&'a [u8]], previous: &[Previous]) -> Result<Plan<'a>> {
+pub(crate) fn plan<'a>(entries: &[&'a [u8]], previous: &[Previous]) -> Result<Plan<'a>> {
     let start = previous.iter().map(|veneer| veneer.address).min();
     let mut veneers = Vec::with_capacity(entries.len());
     let mut disappeared = Vec::new();
@@ -193,21 +190,19 @@ pub fn plan<'a>(entries: &[&'a [u8]], previous: &[Previous]) -> Result<Plan<'a>>
             None => disappeared.push(veneer.name.clone()),
         }
     }
-    let mut new = Vec::new();
     for &name in entries {
         if !previous.iter().any(|veneer| veneer.name == name) {
             veneers.push((name, next));
             next += VENEER_SIZE;
-            new.push(name);
         }
     }
-    Ok(Plan { veneers, size: next.div_ceil(32) * 32, start, disappeared, new })
+    Ok(Plan { veneers, size: next.div_ceil(32) * 32, disappeared })
 }
 
 /// The generated object holding `plan`'s veneers: `.gnu.sgstubs` (kept by
 /// `SHF_GNU_RETAIN`), each veneer a local `foo` branching to the global
 /// `__acle_se_foo` through R_ARM_THM_JUMP24.
-pub fn veneer_object(plan: &Plan<'_>) -> Vec<u8> {
+pub(crate) fn veneer_object(plan: &Plan<'_>) -> Vec<u8> {
     let mut code = vec![0u8; plan.size as usize];
     let mut symbols = elf::Symbols::default();
     symbols.push(b"", 3 /* STT_SECTION */, 1, 0, 0);
@@ -233,10 +228,10 @@ pub fn veneer_object(plan: &Plan<'_>) -> Vec<u8> {
 /// and its address (Thumb bit set), which the function's global names.
 #[derive(Clone, Copy, Debug)]
 pub struct Veneer<'a> {
-    pub name: &'a [u8],
-    pub binding: u8,
-    pub value: u64,
-    pub size: u64,
+    pub(crate) name: &'a [u8],
+    pub(crate) binding: u8,
+    pub(crate) value: u64,
+    pub(crate) size: u64,
 }
 
 /// What the link knows of its veneers, for `finish`.
@@ -251,7 +246,7 @@ pub struct Linked<'a> {
 /// The veneers named by the generated object `obj` (see `veneer_object`):
 /// its local functions, at the addresses `value` gives each symbol index,
 /// bound as `binding` says each entry function is.
-pub fn veneers<'a>(
+pub(crate) fn veneers<'a>(
     obj: &ObjectFile<'a>,
     value: impl Fn(usize) -> Option<u64>,
     binding: impl Fn(&[u8]) -> u8,
@@ -269,7 +264,7 @@ pub fn veneers<'a>(
 
 /// `--cmse-implib`'s import library: each entry function absolute at its
 /// veneer.
-pub fn import_library(veneers: &[Veneer<'_>], flags: u32) -> Vec<u8> {
+pub(crate) fn import_library(veneers: &[Veneer<'_>], flags: u32) -> Vec<u8> {
     let mut symbols = elf::Symbols::default();
     for veneer in veneers {
         let info = veneer.binding << 4 | STT_FUNC;

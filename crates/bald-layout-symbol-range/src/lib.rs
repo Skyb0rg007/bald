@@ -86,7 +86,7 @@ pub fn is_local_record(symbol: &Sym, name: &[u8]) -> bool {
 }
 
 /// The default GNU script supplies an absent array at its normal output rank.
-pub fn array_fallback(
+pub(crate) fn array_fallback(
     name: &[u8],
     outsecs: &[bald_layout_merge_types::OutputSection],
     image_end: u64,
@@ -292,7 +292,7 @@ pub fn thumb_aliases(files: &[FileRef], resolution: &Resolution<'_>) -> FxHashSe
 }
 
 /// Section identity carried by the standard array bounds.
-pub fn array_section(name: &[u8]) -> Option<&'static [u8]> {
+pub(crate) fn array_section(name: &[u8]) -> Option<&'static [u8]> {
     match name {
         b"__init_array_start" | b"__init_array_end" => Some(b".init_array"),
         b"__fini_array_start" | b"__fini_array_end" => Some(b".fini_array"),

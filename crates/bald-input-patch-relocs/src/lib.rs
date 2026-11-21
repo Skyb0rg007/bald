@@ -29,7 +29,7 @@ pub enum PatchReloc {
 }
 
 impl PatchReloc {
-    pub fn width(self) -> u64 {
+    pub(crate) fn width(self) -> u64 {
         match self {
             PatchReloc::Branch26(_) => 4,
             PatchReloc::Abs(width) | PatchReloc::Pc(width) | PatchReloc::Fixed(width) => width as u64,

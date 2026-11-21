@@ -12,14 +12,14 @@ use std::path::PathBuf;
 /// What `handle` learnt that only the end of the command line can apply.
 #[derive(Default)]
 pub struct Pending {
-    pub in_lib: bool,
-    pub win_sysroot: Option<String>,
-    pub vc_tools_dir: Option<String>,
-    pub vc_tools_version: Option<String>,
-    pub win_sdk_dir: Option<String>,
-    pub win_sdk_version: Option<String>,
-    pub dia_sdk_dir: Option<String>,
-    pub link_repro: bool,
+    pub(crate) in_lib: bool,
+    pub(crate) win_sysroot: Option<String>,
+    pub(crate) vc_tools_dir: Option<String>,
+    pub(crate) vc_tools_version: Option<String>,
+    pub(crate) win_sdk_dir: Option<String>,
+    pub(crate) win_sdk_version: Option<String>,
+    pub(crate) dia_sdk_dir: Option<String>,
+    pub(crate) link_repro: bool,
 }
 pub fn handle<'arg>(
     arg: &'arg str,

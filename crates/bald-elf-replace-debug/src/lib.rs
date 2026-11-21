@@ -37,14 +37,14 @@ fn field_kind(machine: u16, kind: u32) -> Result<u32, String> {
 /// One object's bytes in a debug section: where they start, how many.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Contribution {
-    pub section: Vec<u8>,
-    pub offset: u64,
-    pub size: u64,
+    pub(crate) section: Vec<u8>,
+    pub(crate) offset: u64,
+    pub(crate) size: u64,
 }
 
 /// The debug sections a patch may change: those whose contributions only
 /// their own object's units refer to.
-pub fn supported(name: &[u8]) -> bool {
+pub(crate) fn supported(name: &[u8]) -> bool {
     matches!(
         name,
         b".debug_info"
@@ -71,12 +71,12 @@ pub fn supported(name: &[u8]) -> bool {
 
 /// The value a full link writes for a reference to a discarded section, as
 /// `bald-output-apply-routing` chooses it.
-pub fn tombstone(section: &[u8], lld: bool) -> u64 {
+pub(crate) fn tombstone(section: &[u8], lld: bool) -> u64 {
     u64::from(section == b".debug_ranges" || lld && section == b".debug_loc")
 }
 
 /// What a debug relocation's symbol is.
-pub enum Resolved {
+pub(crate) enum Resolved {
     /// An address in the patched image.
     Address(u64),
     /// An offset in an output debug section, where its object's
@@ -89,7 +89,7 @@ pub enum Resolved {
 /// Relocate an object's debug section `index` copied to `bytes`, its symbols
 /// resolved by `resolve`. `tls` is the image's thread-local block, which a
 /// thread-local variable's location is an offset in.
-pub fn relocate(
+pub(crate) fn relocate(
     object: &Object<'_>,
     index: usize,
     bytes: &mut [u8],
@@ -190,12 +190,12 @@ pub fn relocate(
 
 /// The one-entry abbreviation table an emptied unit uses: code 1, a compile
 /// unit with no attributes and no children.
-pub const EMPTY_ABBREVIATIONS: [u8; 6] = [1, 0x11, 0, 0, 0, 0];
+pub(crate) const EMPTY_ABBREVIATIONS: [u8; 6] = [1, 0x11, 0, 0, 0, 0];
 
 /// Empty every unit of `info`, a contribution to `.debug_info`: each keeps
 /// its length and version, names the table at `abbreviations`, and holds
 /// one childless compile-unit entry followed by padding.
-pub fn empty_units(info: &mut [u8], abbreviations: u32) -> Result<(), String> {
+pub(crate) fn empty_units(info: &mut [u8], abbreviations: u32) -> Result<(), String> {
     let mut at = 0;
     while at + 4 <= info.len() {
         let length = u32_at(info, at).ok_or("a unit is truncated")? as usize;
@@ -230,7 +230,7 @@ pub fn empty_units(info: &mut [u8], abbreviations: u32) -> Result<(), String> {
 
 /// Empty every address-range set of `aranges`, a contribution to
 /// `.debug_aranges`: each set's first tuple becomes its terminator.
-pub fn empty_ranges(aranges: &mut [u8]) -> Result<(), String> {
+pub(crate) fn empty_ranges(aranges: &mut [u8]) -> Result<(), String> {
     let mut at = 0;
     while at + 4 <= aranges.len() {
         let length = u32_at(aranges, at).ok_or("a range set is truncated")? as usize;
@@ -251,7 +251,7 @@ pub fn empty_ranges(aranges: &mut [u8]) -> Result<(), String> {
 
 /// Give every frame description of a contribution to `.debug_frame` an
 /// empty address range: the code it described went or moved.
-pub fn empty_frames(frames: &mut [u8]) -> Result<(), String> {
+pub(crate) fn empty_frames(frames: &mut [u8]) -> Result<(), String> {
     let mut at = 0;
     while at + 4 <= frames.len() {
         let length = u32_at(frames, at).ok_or("a frame entry is truncated")? as usize;
@@ -280,7 +280,7 @@ pub fn empty_frames(frames: &mut [u8]) -> Result<(), String> {
 /// Empty every name set of a contribution to `.debug_pubnames` and its
 /// kin: what follows a set's header becomes its terminator, so that no
 /// name leads to a unit the patch emptied.
-pub fn empty_names(names: &mut [u8]) -> Result<(), String> {
+pub(crate) fn empty_names(names: &mut [u8]) -> Result<(), String> {
     let mut at = 0;
     while at + 4 <= names.len() {
         let length = u32_at(names, at).ok_or("a name set is truncated")? as usize;

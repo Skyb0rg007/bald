@@ -64,7 +64,7 @@ pub fn version_pair(value: &str) -> Result<(u16, u16)> {
 }
 
 /// A decimal u32 narrowed to the version field, as LLVM's PE readers do.
-pub fn version_component(value: &str) -> Result<u16> {
+pub(crate) fn version_component(value: &str) -> Result<u16> {
     bald_args_spelling::numbers::decimal_version(value)
         .ok_or_else(|| anyhow::anyhow!("invalid version component: {value}"))
 }

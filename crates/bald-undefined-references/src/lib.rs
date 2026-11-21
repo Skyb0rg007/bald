@@ -23,7 +23,7 @@ pub struct Inputs<'a, 'link> {
 #[derive(Default)]
 pub struct Locations {
     pub sites: Vec<(usize, usize, u64)>,
-    pub count: usize,
+    pub(crate) count: usize,
 }
 
 /// `>>> referenced by` lines for `locations`, as lld's reportUndefinedSymbol

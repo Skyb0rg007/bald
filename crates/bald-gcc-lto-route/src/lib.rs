@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use bald_gcc_lto_policy::{PRODUCTION as POLICY, Workload};
 
 #[doc(hidden)]
-pub const GCC_LTO_ROUTE_GLIBC_TUNABLES: &str = "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864";
+pub(crate) const GCC_LTO_ROUTE_GLIBC_TUNABLES: &str = "glibc.malloc.hugetlb=1:glibc.malloc.mmap_threshold=67108864";
 #[cfg(target_os = "linux")]
 const CPU_SET_CAPACITY: usize = libc::CPU_SETSIZE as usize;
 #[cfg(unix)]
@@ -521,7 +521,7 @@ fn gcc_ltrans_critical_target(contents: &str) -> Option<&str> {
 /// currently supports. Anything truncated, extended-indexed, or unfamiliar
 /// simply declines the optional scheduling route.
 #[doc(hidden)]
-pub fn gcc_ltrans_elf_has_cache_pressure(data: &[u8]) -> bool {
+pub(crate) fn gcc_ltrans_elf_has_cache_pressure(data: &[u8]) -> bool {
     fn parse(data: &[u8]) -> Option<bool> {
         if data.len() < 64 || &data[..4] != b"\x7fELF" || data[4] != 2 || data[5] != 1 {
             return None;
@@ -593,7 +593,7 @@ fn replace_makefile_atomically(path: &Path, contents: &[u8]) -> std::io::Result<
 }
 
 #[doc(hidden)]
-pub fn route_gcc_ltrans_makefile(contents: &str, critical: &str, others: &str) -> Option<String> {
+pub(crate) fn route_gcc_ltrans_makefile(contents: &str, critical: &str, others: &str) -> Option<String> {
     let lines: Vec<&str> = contents.lines().collect();
     let critical_target = gcc_ltrans_critical_target(contents)?;
     let mut target = "";

@@ -57,7 +57,7 @@ impl Image {
         spans.sort_unstable_by_key(|span| (span.start, span.end));
         self.gaps_sorted(bounds, spans.iter().cloned())
     }
-    pub fn gaps_sorted(
+    pub(crate) fn gaps_sorted(
         &mut self,
         bounds: Range<usize>,
         spans: impl Iterator<Item = Range<usize>> + Clone,

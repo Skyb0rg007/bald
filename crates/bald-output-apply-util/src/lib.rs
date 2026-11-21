@@ -39,7 +39,7 @@ static RELOC_WIDTH: [u8; 256] = {
 };
 
 #[inline]
-pub fn reloc_width(rtype: u32) -> usize {
+pub(crate) fn reloc_width(rtype: u32) -> usize {
     if rtype < 256 { RELOC_WIDTH[rtype as usize] as usize } else { 4 }
 }
 

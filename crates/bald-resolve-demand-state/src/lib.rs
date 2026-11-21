@@ -36,7 +36,7 @@ impl FirstSeen {
     /// Whether no input `self` scanned references a library's definitions
     /// (their `slots`) or holds them as COMMON, and no library references
     /// them strongly (`shared`): no query over those inputs keeps it.
-    pub fn unreferenced(&self, slots: &[usize], shared: &[bool]) -> bool {
+    pub(crate) fn unreferenced(&self, slots: &[usize], shared: &[bool]) -> bool {
         self.plugin_reference.is_empty()
             && (slots.iter())
                 .all(|&slot| self.reference[slot] == usize::MAX && self.common[slot] == usize::MAX && !shared[slot])

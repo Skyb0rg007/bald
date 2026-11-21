@@ -44,7 +44,7 @@ const UNWIND: u32 = 29;
 
 /// A section's place without a script: its rank, then ties broken to keep
 /// ABI groups together; ordinary orphans retain input order.
-pub fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
+pub(crate) fn key(s: &OutputSection, lld: bool) -> (u32, bool, u8) {
     // NOBITS RELRO tails follow file-backed tables so they cannot split LOADs.
     let nobits = s.sh_type == SHT_NOBITS;
     if s.flags & (SHF_ALLOC | SHF_WRITE) == SHF_ALLOC
@@ -137,7 +137,7 @@ fn abi_tie_rank(section: &OutputSection, lld: bool) -> u8 {
     }
 }
 
-pub fn key_for(section: &OutputSection, lld: bool, machine: u16) -> (u32, bool, u8) {
+pub(crate) fn key_for(section: &OutputSection, lld: bool, machine: u16) -> (u32, bool, u8) {
     let (rank, nobits, mut tie) = key(section, lld);
     // Small-PIC loads address resolver slots from Page(.got) with an
     // unsigned displacement: even a multi-page .igot must follow .got.

@@ -11,7 +11,7 @@ pub enum MemtagMode {
 
 impl MemtagMode {
     /// The value the note carries, from Android's `NT_ANDROID_TYPE_MEMTAG`.
-    pub fn bits(self) -> u32 {
+    pub(crate) fn bits(self) -> u32 {
         match self {
             MemtagMode::None => 0,
             MemtagMode::Async => 1,
@@ -39,14 +39,14 @@ pub const DT_AARCH64_MEMTAG: [i64; 3] = [0x7000_0009, 0x7000_000b, 0x7000_000c];
 /// the note on its own, on any target, and no tags.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Memtag {
-    pub mode: Option<MemtagMode>,
-    pub heap: bool,
-    pub stack: bool,
+    pub(crate) mode: Option<MemtagMode>,
+    pub(crate) heap: bool,
+    pub(crate) stack: bool,
     /// `--android-memtag-note`; as in LLD 23, a later `--no-` form does not
     /// cancel it.
-    pub note: bool,
+    pub(crate) note: bool,
     /// Set by the `--android-memtag-*` spellings.
-    pub legacy: bool,
+    pub(crate) legacy: bool,
 }
 
 impl Memtag {

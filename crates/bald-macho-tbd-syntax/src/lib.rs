@@ -72,7 +72,7 @@ impl Quote {
     /// Inside the scalar, at `bytes[at]`: the offset past it, and whether it
     /// closed the scalar. A backslash in a double-quoted scalar escapes the
     /// next byte; a doubled single quote stands for one.
-    pub(crate) fn step(self, bytes: &[u8], at: usize) -> (usize, bool) {
+    fn step(self, bytes: &[u8], at: usize) -> (usize, bool) {
         match (self, bytes[at]) {
             (Self::Double, b'\\') => ((at + 2).min(bytes.len()), false),
             (Self::Double, b'"') => (at + 1, true),

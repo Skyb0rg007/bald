@@ -89,7 +89,7 @@ pub fn patch_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBu
 /// full link writes neither when bigger: a stale one goes instead, since
 /// no patch could use it (a Chromium-sized link records gigabytes).
 pub const STATE_LIMIT: usize = 1 << 30;
-pub const SNAPSHOT_LIMIT: usize = 128 << 20;
+pub(crate) const SNAPSHOT_LIMIT: usize = 128 << 20;
 
 /// Save `bytes` at `path` if a patch could read them back, else drop any
 /// older copy.
@@ -186,7 +186,7 @@ pub fn save_state(
 /// Where the arguments' hash without rustc's codegen-unit objects is kept
 /// (`ArgumentIdentity::churn_args_hash`), for links whose set of those
 /// objects changed.
-pub fn churn_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
+pub(crate) fn churn_path(cache: bald_input_cache_state::CacheRead<'_>) -> Option<PathBuf> {
     named_path(cache, ".pe-churn")
 }
 

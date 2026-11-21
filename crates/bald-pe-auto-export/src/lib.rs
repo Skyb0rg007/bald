@@ -21,7 +21,7 @@ fn names(range: (usize, usize)) -> impl Iterator<Item = &'static str> {
 
 /// Match built-in exclusions against the target's raw COFF symbol names.
 /// i386 cdecl startup names are distinct from its excluded stdcall names.
-pub fn default_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
+pub(crate) fn default_allows(object: &str, symbol: &[u8], i386: bool) -> bool {
     default_allows_for(object, symbol, i386, false)
 }
 

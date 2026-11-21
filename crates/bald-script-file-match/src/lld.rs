@@ -9,7 +9,7 @@ pub struct LldPattern {
 }
 
 impl LldPattern {
-    pub fn new(mut bytes: &[u8], quoted: bool, selector: bool) -> Result<Self, &'static str> {
+    pub(crate) fn new(mut bytes: &[u8], quoted: bool, selector: bool) -> Result<Self, &'static str> {
         let mut kind = 0;
         if !quoted && selector {
             if let Some(prefix) = bytes.strip_suffix(b":") {
@@ -23,10 +23,10 @@ impl LldPattern {
         let pattern = if quoted { Pattern::exact_bytes(bytes) } else { Pattern::parse_section_bytes(bytes, true)? };
         Ok(Self { pattern, kind })
     }
-    pub fn named(&self) -> Option<&[u8]> {
+    pub(crate) fn named(&self) -> Option<&[u8]> {
         (self.kind == 0).then(|| self.pattern.exact_name()).flatten()
     }
-    pub fn matches(&self, source: Source<'_>) -> bool {
+    pub(crate) fn matches(&self, source: Source<'_>) -> bool {
         source.with_native_parts(|archive, member| self.matches_parts(archive, member))
     }
     fn matches_parts(&self, archive: &[u8], member: Option<&[u8]>) -> bool {

@@ -83,7 +83,7 @@ impl Addresses {
         }
     }
     #[cfg(test)]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match self {
             Self::Global(values) | Self::ThreadOffsets(values) => values.len(),
             Self::Local(slots) => slots.values.len(),

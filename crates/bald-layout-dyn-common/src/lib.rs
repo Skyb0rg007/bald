@@ -12,7 +12,7 @@ pub mod needed;
 /// hash — avoiding that scan for the ~99% of DSO names that cannot match
 /// a regular definition is the whole point.
 #[inline]
-pub fn quick_tag(name: &[u8]) -> u64 {
+pub(crate) fn quick_tag(name: &[u8]) -> u64 {
     let n = name.len();
     let (a, b) = if n >= 8 {
         (u64::from_le_bytes(name[..8].try_into().unwrap()), u64::from_le_bytes(name[n - 8..].try_into().unwrap()))

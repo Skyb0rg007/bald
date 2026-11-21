@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 /// An extension's version, `major`p`minor`.
-pub type Version = (u64, u64);
+pub(crate) type Version = (u64, u64);
 
 /// Every extension LLVM 23 knows, sorted by name: its default version (the
 /// one an implication adds) and the extensions it implies.
@@ -315,7 +315,7 @@ fn add_default(exts: &mut BTreeMap<String, Version>, name: &str) {
 /// merged extensions of an `xlen`-bit link. `exts` includes the base (`i` or
 /// `e`) and keeps the versions it already has: an implied extension already
 /// present is not touched. Unknown extensions imply nothing.
-pub fn apply_lld_implications(xlen: u32, exts: &mut BTreeMap<String, Version>) {
+pub(crate) fn apply_lld_implications(xlen: u32, exts: &mut BTreeMap<String, Version>) {
     let mut work: Vec<String> = exts.keys().cloned().collect();
     while let Some(name) = work.pop() {
         for &implied in implied(&name) {
@@ -377,7 +377,7 @@ pub fn apply_lld_implications(xlen: u32, exts: &mut BTreeMap<String, Version>) {
 }
 /// LLVM's `checkDependency`, which ld.lld runs on the expanded extensions
 /// and reports as a link error: the combinations no hart can implement.
-pub fn check_lld_dependencies(xlen: u32, exts: &BTreeMap<String, Version>) -> Result<(), String> {
+pub(crate) fn check_lld_dependencies(xlen: u32, exts: &BTreeMap<String, Version>) -> Result<(), String> {
     const ZCD_OVERLAPS: [&str; 6] = ["zcmt", "zcmp", "xqccmp", "xqccmt", "xqciac", "xqcicm"];
     const RV32_ONLY: [&str; 23] = [
         "zcf", "zclsd", "zilsd", "xwchc", "xqci", "xqcia", "xqciac", "xqcibi", "xqcibm", "xqcicli", "xqcicm", "xqcics",

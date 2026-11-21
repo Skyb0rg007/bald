@@ -18,7 +18,7 @@ pub struct Shape {
 /// masking the placed data. Window derivation is deferred until an edit.
 /// A patch accepts only RELA kinds that overwrite their entire field, so the
 /// old raw contents of those fields never contribute to the linked output.
-pub fn fingerprint(data: &[u8], jobs: &[SectionCopyRecord]) -> Option<u64> {
+pub(crate) fn fingerprint(data: &[u8], jobs: &[SectionCopyRecord]) -> Option<u64> {
     let ranges = placed_data(data, jobs)?;
     Some(hash_ranges(data, &ranges))
 }

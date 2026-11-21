@@ -206,7 +206,7 @@ pub fn modules(dbi: &[u8]) -> Result<Vec<(String, u16)>> {
 
 /// Whether module `i` of `modules` is an import thunks' one: `Import:<dll>`,
 /// or the stream-less `<dll>` before it.
-pub fn is_import(modules: &[(String, u16)], i: usize) -> bool {
+pub(crate) fn is_import(modules: &[(String, u16)], i: usize) -> bool {
     let (name, stream) = &modules[i];
     name.starts_with("Import:")
         || (*stream == u16::MAX

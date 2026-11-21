@@ -24,7 +24,7 @@ pub fn fingerprint() -> String {
 }
 
 /// Write the sources into `directory`.
-pub fn write(directory: &Path) -> std::io::Result<()> {
+pub(crate) fn write(directory: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(directory)?;
     for (name, text) in SOURCES {
         std::fs::write(directory.join(name), text)?;

@@ -6,7 +6,7 @@ use crate::Abi;
 // halfword itself — the instruction's first in little-endian, its second in
 // big-endian — so a rewrite of the whole instruction starts at `insn(off)`.
 #[inline(always)]
-pub fn read16<A: Abi>(b: &[u8], o: usize) -> u16 {
+pub(crate) fn read16<A: Abi>(b: &[u8], o: usize) -> u16 {
     A::get16(&b[o..o + 2])
 }
 #[inline(always)]

@@ -155,7 +155,14 @@ pub fn encoded_len(bytes: &[u8], rela: bool) -> Result<usize> {
 }
 
 /// Repair the final ELF section header once its encoded size is known.
-pub fn set_section_size(image: &mut [u8], shoff: usize, index: usize, wide: bool, big: bool, size: u64) -> Result<()> {
+pub(crate) fn set_section_size(
+    image: &mut [u8],
+    shoff: usize,
+    index: usize,
+    wide: bool,
+    big: bool,
+    size: u64,
+) -> Result<()> {
     let stride = if wide { 64 } else { 40 };
     let field = if wide { 32 } else { 20 };
     let width = if wide { 8 } else { 4 };
@@ -183,7 +190,7 @@ pub fn pack_into(image: &mut [u8], offset: u64, reservation: u64, count: u64, wi
     Ok(packed.len() as u64)
 }
 
-pub fn finalize_header(
+pub(crate) fn finalize_header(
     image: &mut [u8],
     section: (u64, u64),
     shoff: usize,

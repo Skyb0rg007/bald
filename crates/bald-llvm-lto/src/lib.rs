@@ -20,7 +20,7 @@ use anyhow::{Context, Result};
 use bald_llvm_lto_adapter::adapter;
 use bald_llvm_lto_bridge::{Compiler, Select};
 use bald_llvm_lto_core::{
-    LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF, Lib, Module,
+    Lib, Module, LTO_SYMBOL_DEFINITION_MASK, LTO_SYMBOL_DEFINITION_UNDEFINED, LTO_SYMBOL_DEFINITION_WEAKUNDEF,
 };
 use bald_llvm_lto_types::{CompileOptions, ModuleMetadata, NativeSymbols, Resolutions};
 use native::{NativeInput, NativeLink};

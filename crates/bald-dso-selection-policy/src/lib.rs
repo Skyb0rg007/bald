@@ -9,7 +9,7 @@ use rustc_hash::FxHashSet;
 
 /// A command-line root can retain an archive DSO before a later regular
 /// definition replaces it; an earlier definition already settled the root.
-pub fn forced_archive_root(global: &Global<'_>, order: order::InputOrder<'_>, dso: usize) -> bool {
+pub(crate) fn forced_archive_root(global: &Global<'_>, order: order::InputOrder<'_>, dso: usize) -> bool {
     if !matches!(global.strong_reference(), Some(bald_resolve_types::StrongReference::Forced)) {
         return false;
     }

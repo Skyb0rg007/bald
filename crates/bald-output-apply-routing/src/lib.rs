@@ -206,7 +206,7 @@ pub fn discarded_target(
 /// ELFv1 descriptor tables that could not be split retain zero code words
 /// for losing COMDAT functions, like GNU's OPD editing. Ordinary references
 /// to discarded code remain errors.
-pub fn opd_tombstone(obj: &ObjectFile<'_>, section: usize) -> bool {
+pub(crate) fn opd_tombstone(obj: &ObjectFile<'_>, section: usize) -> bool {
     obj.e_machine == bald_elf_types::EM_PPC64
         && obj.e_flags & bald_elf_ppc64_abi::EF_PPC64_ABI != 2
         && obj.section_name(&obj.sections[section]) == b".opd"

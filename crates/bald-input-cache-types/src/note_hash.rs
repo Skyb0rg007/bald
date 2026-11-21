@@ -73,7 +73,7 @@ impl<'notes, 'link> HashMemo<'notes, 'link> {
         // Only a private generation may omit the final source identity check.
         if hash != 0 && deferred && !note.stable && !current() { 0 } else { hash }
     }
-    pub fn cached(&self, path: &str) -> Option<u64> {
+    pub(crate) fn cached(&self, path: &str) -> Option<u64> {
         let hash = self.hashes[*self.index.get(path)?].load(Ordering::Relaxed);
         (hash != 0).then_some(hash)
     }

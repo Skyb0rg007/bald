@@ -286,7 +286,7 @@ pub(crate) fn append(
     }
 }
 
-pub(crate) fn table_target(
+fn table_target(
     object: &MachoObject,
     oi: ObjectId,
     names: super::Bindings<'_>,

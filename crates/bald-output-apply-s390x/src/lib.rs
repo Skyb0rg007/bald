@@ -117,7 +117,7 @@ fn put20(dst: &mut [u8], off: usize, value: i64) {
 /// relocated field starts two bytes into the instruction, so A includes +2.
 #[cold]
 #[inline(never)]
-pub(crate) fn rewrite_undefined_weak(
+fn rewrite_undefined_weak(
     dst: &mut [u8],
     offset: usize,
     addend: i64,

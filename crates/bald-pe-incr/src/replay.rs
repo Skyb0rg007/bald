@@ -14,8 +14,8 @@ pub struct Output<'a, 'c> {
     pub added_units: Option<Vec<String>>,
     pub removed_paths: Vec<String>,
     pub selected: Option<bald_pe_incr_selection::Selected>,
-    pub bytes: &'a [u8],
-    pub chunks: std::cell::OnceCell<Vec<u128>>,
+    pub(crate) bytes: &'a [u8],
+    pub(crate) chunks: std::cell::OnceCell<Vec<u128>>,
     pub(crate) cache: bald_input_cache_state::CacheRead<'c>,
 }
 
@@ -35,7 +35,7 @@ impl<'a, 'c> Output<'a, 'c> {
 }
 /// All changed synthetic bindings must either have their exact users in this
 /// transaction or request them before any patch is published.
-pub fn bindings(state: &bald_pe_incr_state::state::State, keys: &[u128]) -> Result<(), Miss> {
+pub(crate) fn bindings(state: &bald_pe_incr_state::state::State, keys: &[u128]) -> Result<(), Miss> {
     let mut inputs = BTreeMap::new();
     for &key in keys {
         if let Some(users) = state.guard.as_ref().and_then(|g| g.pending.get(&key)) {

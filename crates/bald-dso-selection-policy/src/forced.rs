@@ -16,7 +16,7 @@ pub fn files<'a>(files: &[FileRef<'a>], resolution: &Resolution<'a>) -> rustc_ha
 }
 
 /// Script assignments settle after positional DSO selection in GNU mode.
-pub fn script_demands<'a, 'link>(
+pub(crate) fn script_demands<'a, 'link>(
     resolution: &'a Resolution<'link>,
     positions: &'a [usize],
     objects: &'a [FileRef<'link>],
@@ -53,7 +53,7 @@ pub fn archive_demands<'link>(
 }
 
 /// Original object definitions participate before late script assignments.
-pub fn script_definitions<'a, 'link>(
+pub(crate) fn script_definitions<'a, 'link>(
     resolution: &'a Resolution<'link>,
     positions: &'a [usize],
 ) -> impl Iterator<Item = (usize, &'link [u8])> + 'a {

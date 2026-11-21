@@ -18,9 +18,9 @@ const RECORD: usize = 48;
 pub struct Folds {
     /// The file extents (offset, size) that sections were folded into,
     /// sorted: the bytes there are other sections' too.
-    pub held: Vec<(u64, u64)>,
+    pub(crate) held: Vec<(u64, u64)>,
     /// The `.symtab` entries of the symbols folded sections define, sorted.
-    pub folded: Vec<u32>,
+    pub(crate) folded: Vec<u32>,
     /// The global symbols folded sections define, which a full link leaves
     /// out of `.symtab`, sorted by the hashes of their names.
     pub names: Vec<Named>,

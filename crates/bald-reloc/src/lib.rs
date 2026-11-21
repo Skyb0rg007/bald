@@ -296,7 +296,7 @@ pub fn irelative_site(
     }
 }
 /// Noncanonical ELFv1 slots hold the descriptor returned by the resolver.
-pub fn ifunc_got_target(
+pub(crate) fn ifunc_got_target(
     files: &[FileRef<'_>],
     (flags, iplt): (&[u8], &bald_layout_types::IpltTable),
     target: GotTarget,
@@ -598,20 +598,20 @@ pub fn got_target(obj: &ObjectFile, resolution: &Resolution, target: InputSymbol
 /// The exact layout state needed to discover RELR relocation sites.
 #[derive(Clone, Copy)]
 pub struct RelrLayout<'view, 'link> {
-    pub outsecs: &'view [OutputSection],
-    pub placements: &'view [&'link mut [Placement]],
-    pub synthetic: &'view bald_layout_types::SyntheticLayout,
-    pub abs64_sites: &'view [Vec<SectionRelocationId>],
-    pub global_flags: &'view [u8],
-    pub glob_dat: &'view [GlobalId],
-    pub pie: bool,
-    pub unaligned_words: bool,
-    pub lld: bool,
-    pub arch: Arch,
+    pub(crate) outsecs: &'view [OutputSection],
+    pub(crate) placements: &'view [&'link mut [Placement]],
+    pub(crate) synthetic: &'view bald_layout_types::SyntheticLayout,
+    pub(crate) abs64_sites: &'view [Vec<SectionRelocationId>],
+    pub(crate) global_flags: &'view [u8],
+    pub(crate) glob_dat: &'view [GlobalId],
+    pub(crate) pie: bool,
+    pub(crate) unaligned_words: bool,
+    pub(crate) lld: bool,
+    pub(crate) arch: Arch,
     /// The RELR entry size: 8 for ELFCLASS64, 4 for ELFCLASS32.
-    pub word: u64,
-    pub memtag: Option<&'view bald_aarch64_memtag::relocations::Tags>,
-    pub deletions: &'view Deletions,
+    pub(crate) word: u64,
+    pub(crate) memtag: Option<&'view bald_aarch64_memtag::relocations::Tags>,
+    pub(crate) deletions: &'view Deletions,
 }
 
 /// RELR writes a whole ABI word; x86-64's accepted narrow fields stay RELA.
@@ -855,7 +855,7 @@ fn relr_sparse_addresses<const RELAXED: bool, const CAPPED: bool, const TAGGED: 
 /// Sorted R_*_RELATIVE site addresses admitted by [`relr_packable`]. Both RELR
 /// sizing and writing use this list, mirroring `write_dynamic`: apply already
 /// wrote S+A, and the loader adds the bias.
-pub fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLayout<'_, '_>) -> Result<Vec<u64>> {
+fn relr_addresses(files: &[FileRef], resolution: &Resolution, layout: RelrLayout<'_, '_>) -> Result<Vec<u64>> {
     let empty = bald_aarch64_memtag::relocations::Tags::default();
     let tags = layout.memtag.unwrap_or(&empty);
     let mut addrs = if !layout.pie {

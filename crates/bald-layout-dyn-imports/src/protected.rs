@@ -11,13 +11,13 @@ pub enum FunctionAddress {
 pub struct Backend {
     /// These upstream GNU backends permit COPY and diagnose its split storage.
     /// Bald rejects protected COPY instead; this records the upstream policy.
-    pub copy_with_warning: bool,
+    pub(crate) copy_with_warning: bool,
     pub function_address: FunctionAddress,
 }
 
 /// ARM and RISC-V use BFD's warning-only protected COPY policy and permit
 /// canonical function entries silently. Keep other established target policies.
-pub const fn gnu(arch: Arch) -> Backend {
+pub(crate) const fn gnu(arch: Arch) -> Backend {
     match arch {
         Arch::Arm
         | Arch::ArmBe

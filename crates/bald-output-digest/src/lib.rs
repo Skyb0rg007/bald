@@ -205,7 +205,7 @@ pub fn digest_partials_but(data: &[u8], zeros: &[usize]) -> Vec<DigestPartial> {
     data.par_chunks(DIGEST_CHUNK).enumerate().map(partial).collect()
 }
 
-pub fn digest_partials_from(data: &[u8], first_chunk: usize) -> Vec<DigestPartial> {
+pub(crate) fn digest_partials_from(data: &[u8], first_chunk: usize) -> Vec<DigestPartial> {
     data.par_chunks(DIGEST_CHUNK).enumerate().map(|(k, chunk)| digest_chunk_partial(first_chunk + k, chunk)).collect()
 }
 

@@ -7,7 +7,7 @@ use bald_macho_types::{LC_LINKER_OPTION, LC_SEGMENT_64, MachHeader64};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Loading {
-    pub fingerprint: u64,
+    pub(crate) fingerprint: u64,
     pub objc: bool,
     pub autolink: bool,
 }

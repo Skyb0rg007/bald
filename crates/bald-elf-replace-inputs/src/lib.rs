@@ -345,7 +345,7 @@ impl<'l, 'c, 'link> Shelf<'l, 'c, 'link> {
     /// As [`Self::tables`], of the objects that name one of `names` and of
     /// those that hold others (an archive): what they say of `names` is all
     /// that any says, and a large link's other objects are not read.
-    pub fn tables_for(&self, names: &FxHashSet<Vec<u8>>) -> Tables<'_> {
+    pub(crate) fn tables_for(&self, names: &FxHashSet<Vec<u8>>) -> Tables<'_> {
         let key = |n: &Vec<u8>| {
             (n.len() as u32, bald_input_name::name_bytes_hash(n), bald_input_name::name_confirm(self.keys, n))
         };

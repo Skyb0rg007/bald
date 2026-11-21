@@ -11,7 +11,7 @@ pub struct Batch<'r, 'a> {
     pending: Vec<Row<'a>>,
 }
 impl<'r, 'a> Batch<'r, 'a> {
-    pub fn new(store: &'r Mutex<Vec<(&'a [u8], Def)>>) -> Self {
+    pub(crate) fn new(store: &'r Mutex<Vec<(&'a [u8], Def)>>) -> Self {
         Self { store, pending: Vec::new() }
     }
     #[inline]

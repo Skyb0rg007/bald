@@ -19,7 +19,7 @@ pub mod moves;
 mod sooner;
 pub mod template;
 mod weak;
-pub const MOST_OBJECTS: usize = 2048;
+pub(crate) const MOST_OBJECTS: usize = 2048;
 fn lossy(name: &[u8]) -> String {
     String::from_utf8_lossy(name).into_owned()
 }

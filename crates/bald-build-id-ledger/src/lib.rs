@@ -61,7 +61,7 @@ fn load(cache: &Path) -> Option<(usize, Vec<DigestPartial>)> {
 /// the bytes it did not write are the zeros the file system supplies.
 /// `None` when no record describes the old output: the caller digests the
 /// image whole.
-pub fn update(
+pub(crate) fn update(
     cache: &Path,
     image: &[u8],
     (old_len, old_id): (usize, &[u8]),

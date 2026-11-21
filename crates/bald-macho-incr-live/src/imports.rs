@@ -50,7 +50,7 @@ pub fn references(
 }
 
 /// External symbol indices named by relocations in retained atoms.
-pub fn live_symbols(object: &MachoObject, mut live: impl FnMut(usize) -> bool) -> FxHashSet<usize> {
+pub(crate) fn live_symbols(object: &MachoObject, mut live: impl FnMut(usize) -> bool) -> FxHashSet<usize> {
     object
         .sections
         .iter()

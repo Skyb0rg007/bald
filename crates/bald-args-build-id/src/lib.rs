@@ -5,7 +5,7 @@ use bald_args_elf::BuildId;
 use bald_error::implementation::message as msg;
 
 /// Parse `--build-id=<style>` and whether GNU must warn and omit the note.
-pub fn parse_build_id(style: &str, lld: bool) -> Result<(Option<BuildId>, bool)> {
+pub(crate) fn parse_build_id(style: &str, lld: bool) -> Result<(Option<BuildId>, bool)> {
     let value = match style {
         "none" => None,
         "md5" => Some(BuildId::Hash(16)),

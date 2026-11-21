@@ -52,7 +52,7 @@ pub struct RelocLayout {
     pub image_end: u64,
 }
 /// `pe_offset`: where the PE header starts, after the DOS program.
-pub fn place_sections(
+pub(crate) fn place_sections(
     prepared: &mut Prepared<'_>,
     pe_offset: usize,
     reuse: Option<&bald_relink_reuse::Session>,

@@ -379,7 +379,7 @@ impl Table {
     }
     /// A table over existing `records` that deduplicates only against the
     /// `seeds` (0-based); anything else inserted is appended.
-    pub fn seeded(records: Records, seeds: impl IntoIterator<Item = usize>) -> Result<Self> {
+    pub(crate) fn seeded(records: Records, seeds: impl IntoIterator<Item = usize>) -> Result<Self> {
         let mut table = Self { next: vec![u32::MAX; records.len()], records, heads: FxHashMap::default() };
         let mut seeds: Vec<usize> = seeds.into_iter().collect();
         seeds.sort_unstable();
@@ -559,7 +559,7 @@ pub fn record_crc(bytes: &[u8]) -> u32 {
 /// MSVC 2019 and later emit (LF_CLASS2, LF_STRUCTURE2, LF_UNION2 and
 /// LF_INTERFACE2) widen the property field to 32 bits and move the member
 /// count, a numeric leaf, after the type indices, which keep their offsets.
-pub fn udt_name(b: &[u8], kind: u16) -> Result<Option<(usize, u16)>> {
+pub(crate) fn udt_name(b: &[u8], kind: u16) -> Result<Option<(usize, u16)>> {
     Ok(Some(match kind {
         0x1504 | 0x1505 | 0x1519 => (numeric_end(b, 20)?, u16_at(b, 6)?),
         0x1608 | 0x1609 | 0x160b => (numeric_end(b, numeric_end(b, 20)?)?, u16_at(b, 4)?),

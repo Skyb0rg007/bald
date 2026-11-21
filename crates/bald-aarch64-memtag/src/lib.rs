@@ -8,9 +8,9 @@ use bald_layout_placement::Placement;
 use bald_layout_script_types::{OutSecs, ScriptWrite};
 use bald_resolve_types::Resolution;
 
-pub const STATIC: u32 = 0x7000_0007;
-pub const DYNAMIC: u32 = 0x7000_0008;
-pub const NAME: &[u8] = b".memtag.globals.dynamic";
+pub(crate) const STATIC: u32 = 0x7000_0007;
+pub(crate) const DYNAMIC: u32 = 0x7000_0008;
+pub(crate) const NAME: &[u8] = b".memtag.globals.dynamic";
 #[derive(Clone)]
 pub struct State {
     pub section: OutputSectionId,
@@ -57,7 +57,7 @@ fn visit_memberships(
 }
 
 #[inline(always)]
-pub(crate) fn membership_symbol(relocation: bald_elf_abi::Rela, symbols: usize) -> Result<usize> {
+fn membership_symbol(relocation: bald_elf_abi::Rela, symbols: usize) -> Result<usize> {
     ensure!(relocation.rtype() == 0 && relocation.r_addend == 0, "invalid AArch64 memtag membership relocation");
     let symbol = relocation.sym() as usize;
     ensure!(symbol < symbols, "invalid AArch64 memtag symbol index");

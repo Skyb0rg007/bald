@@ -54,7 +54,7 @@ pub struct Symbol {
     pub id: u32,
     pub index: u32,
     pub definition: bool,
-    pub weak: bool,
+    pub(crate) weak: bool,
 }
 impl Symbol {
     pub fn with_weak(mut self, weak: bool) -> Self {
@@ -73,7 +73,7 @@ pub struct Symbols {
     ranges: Vec<(u32, u32)>,
 }
 impl Symbols {
-    pub fn file_count(&self) -> usize {
+    pub(crate) fn file_count(&self) -> usize {
         self.ranges.len()
     }
     /// Start recording `file`'s symbols again, discarding earlier ones.
@@ -178,7 +178,7 @@ pub struct Order {
     pub file_parse: Vec<usize>,
     /// Native and bitcode parse starts, recorded only for mixed LTO links.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub mixed_parse: Vec<usize>,
+    pub(crate) mixed_parse: Vec<usize>,
     /// Lazy members wasm-ld extracts that the link has not selected, in the
     /// order it extracts them, each with the name that extracts it. A link
     /// selects members once nothing defines a referenced name, so it misses

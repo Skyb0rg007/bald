@@ -137,7 +137,7 @@ impl<'a> Snapshots<'a> {
         self.hits.load(Ordering::Relaxed)
     }
 }
-pub fn path(cache: &Path) -> PathBuf {
+pub(crate) fn path(cache: &Path) -> PathBuf {
     let mut name = cache.as_os_str().to_owned();
     name.push(".inputs");
     PathBuf::from(name)

@@ -4,7 +4,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// Run `command` to completion, killing it after `seconds`.
-pub fn output(command: &mut Command, seconds: u64) -> Result<Output, String> {
+pub(crate) fn output(command: &mut Command, seconds: u64) -> Result<Output, String> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

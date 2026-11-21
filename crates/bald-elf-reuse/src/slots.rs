@@ -33,7 +33,7 @@ pub fn per_target(arch: Arch) -> &'static [Slot] {
 
 /// Ordinary tables use the original proof contributor set even on AArch64.
 #[inline]
-pub fn per_table(arch: Arch, got: &bald_got_types::GotTable) -> &'static [Slot] {
+pub(crate) fn per_table(arch: Arch, got: &bald_got_types::GotTable) -> &'static [Slot] {
     if arch == Arch::X86 {
         X86
     } else if arch.is_ppc64() {

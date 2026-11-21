@@ -128,7 +128,7 @@ pub struct Record {
     pub addend: u64,
     /// The complete original word: RELA leaves even its reserved low bits intact.
     pub encoded: u64,
-    pub alignment: u64,
+    pub(crate) alignment: u64,
 }
 impl Record {
     pub fn relocation(self, dynsym: &DynsymMap) -> Result<Option<Rela>> {
@@ -288,7 +288,7 @@ pub fn ifunc_resolver(
 #[derive(Default)]
 pub struct Counts {
     pub total: u64,
-    pub relative: u64,
+    pub(crate) relative: u64,
     pub first_textrel: Option<(usize, SectionRelocationId)>,
 }
 

@@ -125,7 +125,7 @@ pub fn reindex_records(bytes: &mut [u8], map: &Map, ids: &types::Records) -> Res
 
 /// Whether one of a module's symbol subsections starts with an S_OBJNAME,
 /// which then names it in the PDB.
-pub fn has_object_name(module: &Module<'_>) -> bool {
+pub(crate) fn has_object_name(module: &Module<'_>) -> bool {
     module.codeview_symbols.iter().any(|chunk| chunk.get(2..4) == Some(&0x1101u16.to_le_bytes()[..]))
 }
 

@@ -70,7 +70,7 @@ fn member_name<'n>(name: &'n str, inputs: &FxHashSet<String>) -> Option<&'n str>
     inner.match_indices('(').map(|(at, _)| at).find(|&at| inputs.contains(&name[..at])).map(|at| &inner[at + 1..])
 }
 
-pub mod msvc;
+pub(crate) mod msvc;
 
 /// The `/LLDMAP` (and `-Map`) text and the `/MAP` text, as `opts` asks.
 pub fn maps(
@@ -111,7 +111,7 @@ struct Line<'a> {
 
 /// The map text. `names` are `display_names`; `guard_cf` raises code
 /// alignment as the layout did.
-pub fn write<'a>(
+pub(crate) fn write<'a>(
     objects: &'a [CoffObject<'a>],
     names: &[String],
     prepared: &Prepared<'_>,

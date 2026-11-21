@@ -8,7 +8,7 @@ use crate::elf_tools::readelf_stdout;
 
 pub struct AsNeeded {
     pub t: TestDir,
-    pub bdir: PathBuf,
+    pub(crate) bdir: PathBuf,
 }
 
 impl AsNeeded {

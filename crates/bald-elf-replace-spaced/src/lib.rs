@@ -308,7 +308,7 @@ impl Record {
     }
 
     /// A link in full was made, in `took`.
-    pub fn linked(mut self, took: Duration) {
+    pub(crate) fn linked(mut self, took: Duration) {
         self.full = u32::try_from(took.as_millis()).unwrap_or(u32::MAX).max(1);
         self.write();
     }

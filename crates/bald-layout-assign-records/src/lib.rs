@@ -53,7 +53,7 @@ pub fn filter_global_records(records: &mut GlobalRecords<'_>, retain: &FxHashSet
 /// Give the `.symtab` records of script assignments outside SECTIONS the
 /// type and section the reference linker gives them (see
 /// `Resolution::script_symbols`); .dynsym reads the same table.
-pub fn script_symbol_records(
+pub(crate) fn script_symbol_records(
     records: &mut GlobalRecords<'_>,
     resolution: &Resolution<'_>,
     context: &GlobalResolveContext<'_, '_>,
@@ -189,7 +189,7 @@ pub fn alias_records(records: &mut GlobalRecords<'_>, resolution: &Resolution<'_
 }
 
 /// Mark the definitions the version script localizes `STB_LOCAL`.
-pub fn localize_script_records(
+pub(crate) fn localize_script_records(
     records: &mut GlobalRecords<'_>,
     files: &[bald_input_types::FileRef<'_>],
     resolution: &bald_resolve_types::Resolution<'_>,
@@ -261,7 +261,7 @@ pub fn localize_script_records(
 }
 
 /// LLD's canonical IFUNC is a function symbol naming its IPLT stub.
-pub fn canonical_ifunc_records(
+pub(crate) fn canonical_ifunc_records(
     records: &mut GlobalRecords<'_>,
     resolution: &Resolution<'_>,
     context: &GlobalResolveContext<'_, '_>,
@@ -653,7 +653,7 @@ pub fn ordered_records<'a, T: Copy + Send + Sync>(
 
 /// Serial mention ordering avoids worker overhead on small links.
 #[inline]
-pub fn first_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
+pub(crate) fn first_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
     let mut seen = vec![false; resolution.globals.len()];
     let mut ordered = Vec::with_capacity(seen.len());
     for id in resolution.file_globals.iter().flat_map(|ids| ids.iter()) {
@@ -667,7 +667,7 @@ pub fn first_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
 
 /// Preserve the precomputed first-mention ranks when available.
 #[inline]
-pub fn ranked_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
+pub(crate) fn ranked_mentions(resolution: &Resolution<'_>) -> Vec<usize> {
     let ranks = &resolution.lld_symbol_ranks;
     if ranks.len() >= 1 << 16 {
         use rayon::prelude::*;

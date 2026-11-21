@@ -97,7 +97,7 @@ pub struct FileCx<'a> {
     pub file: FileId,
     pub obj: &'a ObjectFile<'a>,
     /// The file's globals, by symbol index from `obj.first_global`.
-    pub globals: &'a [GlobalId],
+    pub(crate) globals: &'a [GlobalId],
     /// Copies of `common`'s per-relocation inputs, one load closer.
     pub global_flags: &'a [u8],
     pub shared: bool,
@@ -132,7 +132,7 @@ impl<'a> FileCx<'a> {
     }
     /// Symbol `si`'s name, for diagnostics.
     #[cold]
-    pub fn symbol_name(&self, si: usize) -> String {
+    fn symbol_name(&self, si: usize) -> String {
         self.obj.sym_display_name(si).into_owned()
     }
 }

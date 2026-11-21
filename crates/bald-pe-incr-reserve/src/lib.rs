@@ -6,7 +6,7 @@ use rustc_hash::FxHashSet;
 
 /// Output sections a re-placing patch may add to.
 /// `.idata` takes the import directories of patches that add imports.
-pub const RESERVED: [&[u8]; 7] = [b".text", b".rdata", b".data", b".xdata", b".pdata", b".bss", b".idata"];
+pub(crate) const RESERVED: [&[u8]; 7] = [b".text", b".rdata", b".data", b".xdata", b".pdata", b".bss", b".idata"];
 
 /// Room for moved and new contributions, beyond what the hot objects
 /// already occupy: as much again, plus a fixed amount for new ones, plus

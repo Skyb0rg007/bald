@@ -117,13 +117,13 @@ pub struct InputState<'arg> {
 }
 impl InputState<'_> {
     /// Inside `--start-group` ... `--end-group`.
-    pub fn in_group(&self) -> bool {
+    pub(crate) fn in_group(&self) -> bool {
         self.group_depth > 0
     }
     pub fn group(&self) -> u32 {
         if self.in_group() { self.groups } else { 0 }
     }
-    pub fn finish_default_dirlist(&mut self) {
+    pub(crate) fn finish_default_dirlist(&mut self) {
         if let Some(list) = self.default_dirlist.take() {
             let list = list.strip_prefix("P,").unwrap_or(&list);
             let dirs = list.split(':').filter(|dir| !dir.is_empty());

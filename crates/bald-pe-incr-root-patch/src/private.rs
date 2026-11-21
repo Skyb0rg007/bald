@@ -38,7 +38,7 @@ fn symbols(object: &CoffObject<'_>, rules: &[bald_pe_incr_roots::Root]) -> Vec<O
         })
         .collect()
 }
-pub(super) fn section_hash(object: &CoffObject<'_>, roles: &[Option<bald_pe_comdat::Comdat<'_>>], si: usize) -> u128 {
+fn section_hash(object: &CoffObject<'_>, roles: &[Option<bald_pe_comdat::Comdat<'_>>], si: usize) -> u128 {
     let ordinal = if keys::numbered(roles[si]) {
         (0..si)
             .filter(|&before| {

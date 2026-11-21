@@ -42,7 +42,7 @@ pub const HELPER_FILE_NAME: &str = if cfg!(windows) {
 };
 
 /// What `llvm-config <arg>` prints, trimmed.
-pub fn llvm_config(arg: &str) -> String {
+pub(crate) fn llvm_config(arg: &str) -> String {
     let program = llvm_config_program().expect("no llvm-config on PATH");
     let output = Command::new(program).arg(arg).output().unwrap();
     assert!(output.status.success(), "llvm-config {arg}: {}", String::from_utf8_lossy(&output.stderr));

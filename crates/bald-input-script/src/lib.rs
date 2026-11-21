@@ -88,7 +88,7 @@ pub fn parse(data: &[u8], load: Option<&IncludeLoader<'_>>) -> Result<Option<Scr
 pub fn parse_for(data: &[u8], load: Option<&IncludeLoader<'_>>, lld: bool) -> Result<Option<Script>> {
     parse_with_pages(data, load, lld, (None, None))
 }
-pub fn parse_with_pages(
+pub(crate) fn parse_with_pages(
     data: &[u8],
     load: Option<&IncludeLoader<'_>>,
     lld: bool,
@@ -230,7 +230,7 @@ impl CommandOrder {
     pub fn new(scripts: &mut [ImplicitScript]) -> Option<Self> {
         Self::for_mode(scripts, true)
     }
-    pub fn for_mode(scripts: &mut [ImplicitScript], fragments: bool) -> Option<Self> {
+    pub(crate) fn for_mode(scripts: &mut [ImplicitScript], fragments: bool) -> Option<Self> {
         let first = scripts.first_mut()?;
         if first.input_command_ends.is_empty() || (!fragments && !first.assignments.iter().any(|a| a.provide)) {
             return None;

@@ -711,7 +711,7 @@ fn place_ranked(
     place_first(&orphans, files, deletions, placements, outsecs, incremental);
     Ok(())
 }
-pub fn shuffle_plans(
+pub(crate) fn shuffle_plans(
     files: &[FileRef],
     plans: &mut [ScriptSecPlan],
     order: &bald_args_elf::SectionOrder,

@@ -66,7 +66,7 @@ impl Origin {
     pub const UNKNOWN_PPC64_SHORT: Self = Self::Unknown(Unknown::Ppc64Short);
 
     #[inline]
-    pub fn conditional_range(self) -> Option<i64> {
+    pub(crate) fn conditional_range(self) -> Option<i64> {
         match self {
             Self::Unknown(Unknown::ArmShort) => Some(ARM_CONDITIONAL_RANGE),
             Self::Unknown(Unknown::Ppc64Short) => Some(PPC64_CONDITIONAL_RANGE),
@@ -77,7 +77,7 @@ impl Origin {
 
     #[inline]
     #[must_use]
-    pub fn known(self) -> bool {
+    pub(crate) fn known(self) -> bool {
         matches!(self, Self::Known { .. })
     }
 }

@@ -66,7 +66,7 @@ fn strong_reference(names: &FxHashSet<&[u8]>, name: &[u8], spelled: Option<&[u8]
 /// Whether an address is in a range the patch replaces of `changed`. Each
 /// range ends where the farthest of those that start no later does: an
 /// image's bindings are many, and so are an edit's sections.
-pub(crate) fn owned(changed: &[Changed<'_>]) -> impl Fn(u64) -> bool {
+fn owned(changed: &[Changed<'_>]) -> impl Fn(u64) -> bool {
     let ranges = changed.iter().flat_map(|c| c.old.replaced());
     let mut taken: Vec<(u64, u64)> = ranges.map(|&(start, size, _)| (start, start + size.max(1))).collect();
     taken.sort_unstable();

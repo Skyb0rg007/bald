@@ -7,7 +7,7 @@ use bald_macho_icf_types::{Candidates, RefinementTarget, hash};
 pub fn fold(objects: &[MachoObject], candidates: Candidates) -> Folds {
     fold_reusing(objects, candidates, None)
 }
-pub fn fold_reusing(
+pub(crate) fn fold_reusing(
     objects: &[MachoObject],
     candidates: Candidates,
     reuse: Option<&bald_relink_reuse::Session>,

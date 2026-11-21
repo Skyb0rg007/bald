@@ -49,7 +49,7 @@ pub struct SymtabInputs<'a> {
 }
 
 pub struct View<'a, 'data> {
-    pub raw: &'a SymtabInputs<'data>,
+    pub(crate) raw: &'a SymtabInputs<'data>,
     pub policy: IndexedVisibility<'a>,
 }
 impl<'a, 'data> View<'a, 'data> {

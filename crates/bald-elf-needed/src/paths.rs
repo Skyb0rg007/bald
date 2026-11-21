@@ -7,14 +7,14 @@ use bald_posix_glob::matches;
 use std::path::{Path, PathBuf};
 /// Decode retained option spellings before splitting: native path components
 /// can contain bytes that never form a Unicode string.
-pub fn option_lists(values: &[String], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
+pub(crate) fn option_lists(values: &[String], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     for value in values {
         out.extend(native_list(&restore(value.as_bytes()), sysroot)?);
     }
     Ok(out)
 }
-pub fn native_list(value: &[u8], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
+pub(crate) fn native_list(value: &[u8], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
     if value.is_empty() {
         return Ok(Vec::new());
     }
@@ -33,13 +33,13 @@ pub fn native_list(value: &[u8], sysroot: &str) -> anyhow::Result<Vec<PathBuf>> 
 /// The default script's `SEARCH_DIR`s of a Debian-style GNU ld for `arch`,
 /// with `=` replaced by the sysroot: the multiarch directories, the
 /// `lib<suffix>` ones, the plain ones, then the tool directory.
-pub fn default_dirs(arch: Arch, sysroot: &str) -> Vec<String> {
+pub(crate) fn default_dirs(arch: Arch, sysroot: &str) -> Vec<String> {
     bald_args_gnu_defaults::search_paths(arch, sysroot)
 }
 /// Whether GNU ld for `arch` would be a native linker on this host, which
 /// is what lets it search `LD_RUN_PATH` and `LD_LIBRARY_PATH`.
 #[expect(clippy::wildcard_enum_match_arm)]
-pub fn native(arch: Arch) -> bool {
+pub(crate) fn native(arch: Arch) -> bool {
     cfg!(target_os = "linux")
         && match arch {
             Arch::X86_64 | Arch::X86 => cfg!(target_arch = "x86_64") || cfg!(target_arch = "x86"),
@@ -55,7 +55,7 @@ pub fn native(arch: Arch) -> bool {
 }
 /// Read GNU's indirect-dependency configuration in encounter order. Native
 /// paths stay native through sysroot prefixing and the dependency search.
-pub fn ld_so_conf(context: &InputContext<'_>, sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
+pub(crate) fn ld_so_conf(context: &InputContext<'_>, sysroot: &str) -> anyhow::Result<Vec<PathBuf>> {
     configuration(context, sysroot, &mut |_| {})
 }
 /// The files successfully read as dependency-search configuration, including
@@ -234,7 +234,7 @@ fn note_listing(context: &InputContext<'_>, path: &Path, listing: &Listing) {
 }
 /// Replace loader tokens only when present; ordinary candidate paths retain
 /// their existing allocation. Raw origin directories never pass through UTF-8.
-pub fn expand_native(mut filename: PathBuf, origin: impl Fn() -> PathBuf, lib: &str) -> anyhow::Result<PathBuf> {
+pub(crate) fn expand_native(mut filename: PathBuf, origin: impl Fn() -> PathBuf, lib: &str) -> anyhow::Result<PathBuf> {
     let mut offset = 0;
     while let Some(at) = filename.as_os_str().as_encoded_bytes()[offset..].iter().position(|&b| b == b'$') {
         let bytes = filename.as_os_str().as_encoded_bytes();

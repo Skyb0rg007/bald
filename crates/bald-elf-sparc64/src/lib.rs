@@ -17,10 +17,10 @@ use bald_elf_sparc64_plt::PLT_ENTRY_SIZE;
 
 /// e_flags: the memory model (TSO 0, PSO 1, RMO 2) and the UltraSPARC /
 /// HAL instruction-set extensions.
-pub const EF_SPARCV9_MM: u32 = 3;
-pub const EF_SPARC_SUN_US1: u32 = 0x200;
-pub const EF_SPARC_HAL_R1: u32 = 0x400;
-pub const EF_SPARC_SUN_US3: u32 = 0x800;
+pub(crate) const EF_SPARCV9_MM: u32 = 3;
+pub(crate) const EF_SPARC_SUN_US1: u32 = 0x200;
+pub(crate) const EF_SPARC_HAL_R1: u32 = 0x400;
+pub(crate) const EF_SPARC_SUN_US3: u32 = 0x800;
 
 pub const R_SPARC_NONE: u32 = 0;
 pub const R_SPARC_8: u32 = 1;
@@ -108,7 +108,7 @@ pub const R_SPARC_H34: u32 = 85;
 pub const R_SPARC_SIZE32: u32 = 86;
 pub const R_SPARC_SIZE64: u32 = 87;
 pub const R_SPARC_WDISP10: u32 = 88;
-pub const R_SPARC_JMP_IREL: u32 = 248;
+pub(crate) const R_SPARC_JMP_IREL: u32 = 248;
 pub const R_SPARC_IRELATIVE: u32 = 249;
 
 /// The relocation type proper: the low byte of the type word.

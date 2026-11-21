@@ -244,7 +244,7 @@ fn atom(object: &MachoObject, reloc: &RelocationInfo) -> Option<InputSectionId> 
 }
 
 #[inline]
-pub fn subtractor_type(object: &MachoObject) -> u8 {
+pub(crate) fn subtractor_type(object: &MachoObject) -> u8 {
     if object.cputype == CPU_TYPE_X86_64 { X86_64_RELOC_SUBTRACTOR } else { ARM64_RELOC_SUBTRACTOR }
 }
 

@@ -16,7 +16,7 @@ use rustc_hash::FxHashSet;
 /// Drop the `--defsym`s of names the `-T` script assigns after them, and
 /// move those of names it assigns before them into assignments that follow
 /// the script's own.
-pub fn order_against_script(
+pub(crate) fn order_against_script(
     sections: &mut Option<Sections>,
     state: &mut ElfDynamicState,
     relocatable: bool,

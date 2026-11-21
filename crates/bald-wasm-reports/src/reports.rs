@@ -532,7 +532,7 @@ pub fn archives(
     }
 }
 
-pub fn lazy(opts: &Options, input: &bald_wasm_archive::archive::Lazy<'_>) {
+pub(crate) fn lazy(opts: &Options, input: &bald_wasm_archive::archive::Lazy<'_>) {
     if opts.trace_symbols.is_empty() {
         return;
     }

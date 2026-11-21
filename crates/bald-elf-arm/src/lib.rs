@@ -172,7 +172,7 @@ impl Field {
         }
     }
     /// A 32-bit Thumb-2 instruction: two halfwords, not one word.
-    pub const fn is_thumb32(self) -> bool {
+    pub(crate) const fn is_thumb32(self) -> bool {
         matches!(self, Field::ThumbBranch25 | Field::ThumbBranch21 | Field::ThumbMov)
             || matches!(self, Field::Pc(pc) if pc.is_thumb32())
     }

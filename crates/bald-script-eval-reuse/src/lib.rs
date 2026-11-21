@@ -177,7 +177,7 @@ fn matches(read: &Read, env: &dyn Env) -> Option<bool> {
     let value = observe(env, Query::from_id(read.method)?, read.name.as_deref(), read.section.as_ref())?;
     Some(value == read.value)
 }
-pub fn eval_in_section(
+pub(crate) fn eval_in_section(
     expression: &Expr,
     env: &dyn Env,
     section: Option<&SectionRef>,

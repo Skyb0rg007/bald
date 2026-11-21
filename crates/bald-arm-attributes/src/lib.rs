@@ -463,7 +463,7 @@ pub fn cpu_arch(merged: &[u8], big: bool) -> u64 {
 }
 
 /// An explicit VFP calling convention; absence must not override an earlier one.
-pub fn vfp_args(data: &[u8], big: bool) -> Result<Option<u64>> {
+pub(crate) fn vfp_args(data: &[u8], big: bool) -> Result<Option<u64>> {
     let parsed = parse(data, big, &mut BTreeMap::new())?;
     Ok(parsed.contains_key(&TAG_ABI_VFP_ARGS).then(|| int(&parsed, TAG_ABI_VFP_ARGS)))
 }
@@ -486,7 +486,7 @@ pub fn lld_float_flags(files: &[FileRef], big: bool) -> Result<u32> {
 
 /// Whether the merged attributes describe ARMv7-A (Tag_CPU_arch v7 with the
 /// A profile or none), for which GNU ld fixes the Cortex-A8 erratum unasked.
-pub fn is_v7a(merged: &[u8], big: bool) -> bool {
+pub(crate) fn is_v7a(merged: &[u8], big: bool) -> bool {
     parse(merged, big, &mut BTreeMap::new())
         .is_ok_and(|parsed| int(&parsed, TAG_CPU_ARCH) == 10 && matches!(int(&parsed, TAG_CPU_ARCH_PROFILE), 0 | 0x41))
 }
@@ -494,7 +494,7 @@ pub fn is_v7a(merged: &[u8], big: bool) -> bool {
 /// Whether the merged attributes describe a microcontroller (M) profile
 /// core, which has no ARM state: Tag_CPU_arch_profile 'M', or an
 /// architecture that exists only in that profile.
-pub fn is_m_profile(merged: &[u8], big: bool) -> bool {
+pub(crate) fn is_m_profile(merged: &[u8], big: bool) -> bool {
     parse(merged, big, &mut BTreeMap::new()).is_ok_and(|parsed| {
         // v6-M, v6S-M, v7E-M, v8-M baseline and mainline, v8.1-M mainline.
         int(&parsed, TAG_CPU_ARCH_PROFILE) == 0x4d || matches!(int(&parsed, TAG_CPU_ARCH), 11 | 12 | 13 | 16 | 17 | 21)
@@ -569,7 +569,7 @@ fn merge_lld(out: &mut BTreeMap<u64, Value>, input: BTreeMap<u64, Value>, name: 
 #[derive(Clone, Copy, Default)]
 pub struct Summary {
     pub cpu_arch: u64,
-    pub float_abi: u32,
+    pub(crate) float_abi: u32,
     pub v7a: bool,
     pub m_profile: bool,
     pub thumb_only: bool,

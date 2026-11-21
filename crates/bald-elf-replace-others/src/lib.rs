@@ -27,7 +27,7 @@ pub fn thin(path: &std::path::Path) -> bool {
 }
 
 pub struct Others<'l, 'c, 'link> {
-    pub loaded: &'l Loaded<'l>,
+    pub(crate) loaded: &'l Loaded<'l>,
     pub changes: &'c ForeignChanges,
     pub context: &'c InputContext<'link>,
     /// The image's `e_machine`, once known: the link passed over every

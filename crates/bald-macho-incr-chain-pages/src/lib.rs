@@ -10,7 +10,7 @@ mod grow;
 pub struct SegmentStarts {
     pub offset: u64,
     pub page_size: u64,
-    pub page_count: usize,
+    pub(crate) page_count: usize,
     pub starts: usize,
     pub arm64e: bool,
     end: usize,

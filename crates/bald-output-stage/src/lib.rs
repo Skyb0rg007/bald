@@ -64,7 +64,7 @@ pub fn clear_leftovers(path: &Path, pid: u32) {
 
 /// `clear_leftovers` for whatever earlier holder of the working name
 /// `working` left behind.
-pub(crate) fn clear_leftovers_of(path: &Path, working: &Path) {
+fn clear_leftovers_of(path: &Path, working: &Path) {
     clear(path, aside_path(path, working), Some(working.to_owned()));
 }
 
@@ -152,7 +152,7 @@ pub fn exchange(a: &Path, b: &Path) -> std::io::Result<()> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct FileIdentity(pub u64, pub u64);
+pub struct FileIdentity(pub(crate) u64, pub(crate) u64);
 
 /// The process's file mode creation mask, read once. Linux reports it in
 /// `/proc`; elsewhere reading it means setting it, which a thread creating

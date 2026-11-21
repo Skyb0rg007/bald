@@ -65,20 +65,20 @@ pub struct RwxSegmentOptions<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct SharedObjectOptions<'a> {
-    pub generated_imports: Option<&'a bald_args_elf::ElfArgs>,
+    pub(crate) generated_imports: Option<&'a bald_args_elf::ElfArgs>,
     /// Optional IR declarations retain their binding after backend deletion.
-    pub strong_ir: &'a [bald_script_name::Name],
-    pub weak_ir: &'a [Vec<u8>],
-    pub ir_definitions: &'a [Vec<u8>],
-    pub check_undefined: bool,
-    pub ignore_regular: bool,
-    pub dynamic_linker: &'a str,
-    pub gc_sections: bool,
+    pub(crate) strong_ir: &'a [bald_script_name::Name],
+    pub(crate) weak_ir: &'a [Vec<u8>],
+    pub(crate) ir_definitions: &'a [Vec<u8>],
+    pub(crate) check_undefined: bool,
+    pub(crate) ignore_regular: bool,
+    pub(crate) dynamic_linker: &'a str,
+    pub(crate) gc_sections: bool,
     /// `--warn-unresolved-symbols`: a missing name is a warning.
-    pub warn: bool,
+    pub(crate) warn: bool,
     /// Run as ld.lld, which loads no library for DT_NEEDED.
-    pub ld_lld: bool,
-    pub regular_weak: Option<&'a bald_args_elf::ElfArgs>,
+    pub(crate) ld_lld: bool,
+    pub(crate) regular_weak: Option<&'a bald_args_elf::ElfArgs>,
 }
 impl<'a> SharedObjectOptions<'a> {
     pub fn from_args(

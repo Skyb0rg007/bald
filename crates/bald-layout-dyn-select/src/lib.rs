@@ -96,8 +96,8 @@ pub struct DynamicSelection {
 }
 pub struct NeededSelection {
     pub used_dsos: FxHashSet<DsoId>,
-    pub dso_identities: Vec<DsoId>,
-    pub archive_order: Option<Vec<DsoId>>,
+    pub(crate) dso_identities: Vec<DsoId>,
+    pub(crate) archive_order: Option<Vec<DsoId>>,
 }
 #[derive(Clone, Copy)]
 pub struct UnresolvedPolicy {

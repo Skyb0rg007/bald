@@ -16,7 +16,7 @@ where
     effective_cached(assignments, None)
 }
 
-pub(crate) fn effective_cached<'a, I>(
+fn effective_cached<'a, I>(
     assignments: I,
     cache: Option<&'a OnceLock<Arc<FxHashSet<AssignId>>>>,
 ) -> impl Iterator<Item = &'a Assign>

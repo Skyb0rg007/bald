@@ -15,7 +15,7 @@ pub(super) struct Candidate {
     out: u32,
     owned: bool,
 }
-pub(super) fn section_key(inputs: &Inputs<'_, '_>, oi: usize, si: usize) -> Vec<u8> {
+fn section_key(inputs: &Inputs<'_, '_>, oi: usize, si: usize) -> Vec<u8> {
     let object = &inputs.objects[oi];
     let roles = &inputs.prepared.comdats[oi];
     let ordinal = if bald_pe_incr_model::keys::numbered(roles[si]) {

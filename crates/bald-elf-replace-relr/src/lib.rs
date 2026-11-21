@@ -18,7 +18,7 @@ use bald_elf_replace_state::State;
 use bald_elf_types::{DT_RELR, DT_RELRSZ};
 
 /// The places a table of 64-bit entries names, in its order.
-pub fn decode(table: &[u8]) -> Option<Vec<u64>> {
+pub(crate) fn decode(table: &[u8]) -> Option<Vec<u64>> {
     let (words, rest) = table.as_chunks::<8>();
     rest.is_empty().then_some(())?;
     let mut places = Vec::with_capacity(words.len() * 8);

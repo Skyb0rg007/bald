@@ -10,13 +10,13 @@ use bald_reloc_scan::import_filter::ImportFilter;
 use bald_reloc_scan::{ScanResult, TlsForm, pic_error, readonly_word_import, tls_form};
 /// One file's demands, in relocation order.
 pub struct Demands {
-    pub gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
+    pub(crate) gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
     pub got: Vec<GotEntry>,
     pub gnu_relaxed_got: Option<Box<Vec<GlobalId>>>,
     pub relaxable_got: bool,
     pub narrow_got: bool,
     pub ifunc_targets: Vec<GotTarget>,
-    pub canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
+    pub(crate) canonical_ifuncs: Option<Box<Vec<GotTarget>>>,
     pub imports: Vec<(GlobalId, ImportKind)>,
     pub absolute: Vec<SectionRelocationId>,
     pub has_auth_data: bool,

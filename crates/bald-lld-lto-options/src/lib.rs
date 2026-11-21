@@ -191,7 +191,7 @@ fn check_value(lld: &str, value: String) -> Result<Option<String>> {
 /// ld.lld 23 given `--lto-partitions=4294967295` (or `-1`) tries to
 /// allocate hundreds of GB; past a module's global count more partitions
 /// are empty, so bald passes this many instead.
-pub const MAX_LTO_PARTITIONS: u32 = 1024;
+pub(crate) const MAX_LTO_PARTITIONS: u32 = 1024;
 
 /// `--lto-partitions`, read as ld.lld and wasm-ld 23 read it: a signed
 /// 64-bit decimal (`args::getInteger`) kept in 32 bits, so `4294967296` is

@@ -118,7 +118,7 @@ impl Abi for V2Be {
 /// they coincide but the function does not preserve r2 (Power10 code that
 /// uses it as a scratch register); 2-6 give an offset of `1 << value` bytes,
 /// the size of the global entry's TOC-pointer setup; 7 is reserved.
-pub const STO_PPC64_LOCAL_SHIFT: u8 = 5;
+pub(crate) const STO_PPC64_LOCAL_SHIFT: u8 = 5;
 pub const STO_PPC64_LOCAL_MASK: u8 = 0xe0;
 
 /// Where the loader finds the lazy-binding stubs: 32 bytes before the first
@@ -269,10 +269,10 @@ pub const CROR_31: u32 = 0x4fff_fb82;
 pub const STD_R2_24_R1: u32 = 0xf841_0018;
 /// `ld r2, 24(r1)`: what the `nop` after a call through a stub becomes, so
 /// the caller gets its own TOC pointer back.
-pub const LD_R2_24_R1: u32 = 0xe841_0018;
+pub(crate) const LD_R2_24_R1: u32 = 0xe841_0018;
 /// ELFv1's TOC save slot is `40(r1)`.
 pub const STD_R2_40_R1: u32 = 0xf841_0028;
-pub const LD_R2_40_R1: u32 = 0xe841_0028;
+pub(crate) const LD_R2_40_R1: u32 = 0xe841_0028;
 pub const MTCTR_R12: u32 = 0x7d89_03a6;
 pub const BCTR: u32 = 0x4e80_0420;
 /// `add r3, r3, r13`: a general-dynamic call relaxed to initial-exec.
@@ -504,7 +504,7 @@ pub const fn tls_d_form(insn: u32) -> Option<(u32, bool)> {
 /// b tail`, whose `bl` callers reload r2 from the frame afterwards.
 pub const PLT_TAIL: u64 = 0;
 pub const PLT_RESOLVER: u64 = 8;
-pub const PLT_RESOLVER_SIZE: u64 = 52;
+pub(crate) const PLT_RESOLVER_SIZE: u64 = 52;
 pub const PLT_GLINK: u64 = PLT_RESOLVER + PLT_RESOLVER_SIZE;
 
 /// Bytes ahead of the first call stub in a PLT of `count` entries.
@@ -794,7 +794,7 @@ pub fn reloc_width(rtype: u32) -> usize {
 
 /// Bounds begin at the field for plain integers (which may be unaligned),
 /// and at the enclosing instruction for its halfwords and TLS markers.
-pub fn relocation_start(rtype: u32, offset: usize) -> usize {
+pub(crate) fn relocation_start(rtype: u32, offset: usize) -> usize {
     if matches!(
         rtype,
         bald_elf_ppc64_abi::R_PPC64_ADDR64

@@ -1,5 +1,5 @@
 pub mod cmse;
-pub mod implib;
+pub(crate) mod implib;
 
 use anyhow::{Context, Result};
 use bald_args_diagnostics::Diagnostics;

@@ -36,7 +36,7 @@ pub const IMAGE_SCN_CNT_UNINITIALIZED_DATA: u32 = 0x0000_0080;
 pub const IMAGE_SCN_LNK_COMDAT: u32 = 0x0000_1000;
 pub const IMAGE_SCN_LNK_REMOVE: u32 = 0x0000_0800;
 pub const IMAGE_SCN_LNK_INFO: u32 = 0x0000_0200;
-pub const IMAGE_SCN_LNK_NRELOC_OVFL: u32 = 0x0100_0000;
+pub(crate) const IMAGE_SCN_LNK_NRELOC_OVFL: u32 = 0x0100_0000;
 pub const IMAGE_SCN_ALIGN_MASK: u32 = 0x00F0_0000;
 pub const IMAGE_SCN_MEM_DISCARDABLE: u32 = 0x0200_0000;
 pub const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
@@ -129,13 +129,13 @@ pub const IMAGE_REL_ARM64_REL32: u16 = 0x0011;
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 #[repr(C)]
 pub struct FileHeader {
-    pub machine: u16,
-    pub number_of_sections: u16,
-    pub time_date_stamp: u32,
-    pub pointer_to_symbol_table: u32,
-    pub number_of_symbols: u32,
+    pub(crate) machine: u16,
+    pub(crate) number_of_sections: u16,
+    pub(crate) time_date_stamp: u32,
+    pub(crate) pointer_to_symbol_table: u32,
+    pub(crate) number_of_symbols: u32,
     pub size_of_optional_header: u16,
-    pub characteristics: u16,
+    pub(crate) characteristics: u16,
 }
 
 /// Normalized object header, retaining bigobj's 32-bit section count.
@@ -174,14 +174,14 @@ pub struct SectionHeader {
     pub size_of_raw_data: u32,
     pub pointer_to_raw_data: u32,
     pub pointer_to_relocations: u32,
-    pub pointer_to_line_numbers: u32,
+    pub(crate) pointer_to_line_numbers: u32,
     pub number_of_relocations: u16,
     pub number_of_line_numbers: u16,
     pub characteristics: u32,
 }
 
 pub const SYMBOL_SIZE: usize = 18;
-pub const RELOC_SIZE: usize = 10;
+pub(crate) const RELOC_SIZE: usize = 10;
 
 /// One COFF relocation, decoded from its 10 packed bytes.
 #[derive(Clone, Copy, Debug)]
@@ -207,8 +207,8 @@ impl RelocationRecord<'_> {
 
 #[derive(Clone, Copy)]
 pub struct RelocationTable<'a> {
-    pub bytes: &'a [u8],
-    pub first_real: u8,
+    pub(crate) bytes: &'a [u8],
+    pub(crate) first_real: u8,
 }
 
 const _: [(); 24] = [(); std::mem::size_of::<RelocationTable>()];

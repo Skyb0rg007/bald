@@ -51,7 +51,7 @@ pub fn temporary_for(output: &Path) -> Result<tempfile::NamedTempFile> {
 
 /// A temporary output in `parent`, created like the ELF outputs and
 /// wasm-ld's: mode 0777 less the umask, rather than tempfile's 0600.
-pub fn temporary(parent: &Path) -> Result<tempfile::NamedTempFile> {
+pub(crate) fn temporary(parent: &Path) -> Result<tempfile::NamedTempFile> {
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     let builder = {

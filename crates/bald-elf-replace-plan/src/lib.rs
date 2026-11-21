@@ -200,7 +200,7 @@ pub struct Plan {
     /// The template the plan laid out afresh, and each thread-local
     /// section's address in it, by object and section.
     pub template: Option<bald_elf_replace_tls::Rebuilt>,
-    pub thread_local: FxHashMap<(usize, usize), u64>,
+    pub(crate) thread_local: FxHashMap<(usize, usize), u64>,
     /// The image's slots for exported thread-locals that the objects read.
     pub thread_slots: FxHashSet<u64>,
     /// A shared library's own slots that a template laid out afresh refills.
@@ -209,7 +209,7 @@ pub struct Plan {
     /// (`bald_elf_replace_tls::uses`, and the accesses it is of).
     pub thread_uses: Vec<(u64, Vec<bald_elf_replace_tls::Used>)>,
     /// `Options::unfold`, for the layout.
-    pub unfold: FxHashSet<Vec<u8>>,
+    pub(crate) unfold: FxHashSet<Vec<u8>>,
     pub globals: FxHashMap<Vec<u8>, bald_elf_replace_elf::Symbol>,
     /// A shared library's exports that its own references bind to through
     /// the loader, the ones the patch adds among them.

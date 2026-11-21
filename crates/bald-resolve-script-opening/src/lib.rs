@@ -575,7 +575,7 @@ impl State {
         Some(provided)
     }
 }
-pub fn weak_reads<'link, T: ExtractionInput<'link>>(files: &[T], reads: &[Read]) -> Vec<Read> {
+pub(crate) fn weak_reads<'link, T: ExtractionInput<'link>>(files: &[T], reads: &[Read]) -> Vec<Read> {
     if reads.is_empty() {
         return Vec::new();
     }

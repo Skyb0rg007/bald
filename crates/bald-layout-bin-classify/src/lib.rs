@@ -32,7 +32,7 @@ pub fn dropped_final_metadata(obj: &ObjectFile<'_>, index: usize, lld: bool) -> 
 /// Final links consume AArch64 tag membership and cannot retain metadata
 /// whose SHF_EXCLUDE anchor is removed. Partial links keep both inputs.
 #[inline(always)]
-pub fn excluded_final_metadata(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<bool> {
+pub(crate) fn excluded_final_metadata(obj: &ObjectFile<'_>, index: usize, lld: bool) -> Result<bool> {
     let section = &obj.sections[index];
     if section.sh_type == 0x7000_0007 && obj.e_machine == bald_elf_types::EM_AARCH64 {
         return Ok(true);
@@ -198,7 +198,7 @@ pub enum ActiveSet<'link> {
 impl ActiveSet<'_> {
     /// Section index of the `position`th active section.
     #[inline]
-    pub fn section_at(&self, position: usize) -> Option<usize> {
+    pub(crate) fn section_at(&self, position: usize) -> Option<usize> {
         match self {
             ActiveSet::Packed(words) => words.get(position).map(|&word| (word >> 8) as usize),
             ActiveSet::Wide(words) => words.get(position).map(|&word| (word >> 8) as usize),

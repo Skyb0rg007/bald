@@ -78,7 +78,7 @@ type Cut = (Trims, Vec<(u64, u64)>);
 /// `data` without the alignment padding a link trims, if it is a RISC-V
 /// object that has any: a copy as long, each trimmed section shorter in
 /// its place. Fails where the padding is not what an assembler writes.
-pub fn trimmed(data: &[u8]) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn trimmed(data: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let Some(elf) = Elf::parse(data).filter(|elf| elf.header.kind == ET_REL && elf.header.machine == EM_RISCV) else {
         return Ok(None);
     };

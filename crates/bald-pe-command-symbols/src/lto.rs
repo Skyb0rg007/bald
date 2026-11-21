@@ -46,7 +46,7 @@ impl StrongAliases {
     }
     /// The weak records belong to backend interposition machinery, rather than
     /// weak source definitions. Keep record indices and auxiliary payloads intact.
-    pub fn apply(&self, object: &mut CoffObject<'_>) {
+    pub(crate) fn apply(&self, object: &mut CoffObject<'_>) {
         if self.names.is_empty() {
             return;
         }

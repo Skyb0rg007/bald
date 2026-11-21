@@ -12,7 +12,7 @@ fn key(row: &[u8]) -> u128 {
     u128::from_le_bytes(row[..16].try_into().unwrap())
 }
 impl<'a> Names<'a> {
-    pub(crate) fn parse(bytes: &'a [u8]) -> Option<Self> {
+    fn parse(bytes: &'a [u8]) -> Option<Self> {
         if bytes.is_empty() {
             return Some(Self { bytes });
         }
@@ -34,7 +34,7 @@ impl<'a> Names<'a> {
         }
         (next == bytes.len()).then_some(Self { bytes })
     }
-    pub(crate) fn encoded(self) -> &'a [u8] {
+    fn encoded(self) -> &'a [u8] {
         self.bytes
     }
     pub fn get(self, wanted: u128) -> Option<&'a [u8]> {
@@ -102,10 +102,10 @@ impl<'a> View<'a> {
     pub(crate) fn encoded(self) -> &'a [u8] {
         self.bytes
     }
-    pub fn get(self, key: u128) -> Option<&'a [u8]> {
+    pub(crate) fn get(self, key: u128) -> Option<&'a [u8]> {
         self.names.get(key)
     }
-    pub fn scopes(self) -> Option<bald_pe_incr_pseudo_scopes::View<'a>> {
+    pub(crate) fn scopes(self) -> Option<bald_pe_incr_pseudo_scopes::View<'a>> {
         bald_pe_incr_pseudo_scopes::View::parse(self.scopes)
     }
     pub(crate) fn authenticated_len(self) -> usize {

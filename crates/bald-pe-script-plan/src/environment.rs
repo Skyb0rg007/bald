@@ -4,8 +4,8 @@ pub fn align(value: u64, alignment: u64) -> Result<u64> {
     value.checked_add(alignment - 1).map(|v| v & !(alignment - 1)).context("PE script alignment overflow")
 }
 pub struct Environment<'a> {
-    pub dot: u64,
-    pub values: &'a FxHashMap<&'a [u8], u64>,
+    pub(crate) dot: u64,
+    pub(crate) values: &'a FxHashMap<&'a [u8], u64>,
 }
 impl<'a> Environment<'a> {
     pub fn new(dot: u64, values: &'a FxHashMap<&'a [u8], u64>) -> Self {

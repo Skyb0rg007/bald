@@ -66,7 +66,7 @@ fn compute_optional<'link>(
     compute_layout(diagnostics, cache, inputs, resolution, None).map_err(bald_error::Error::into_anyhow)
 }
 #[cold]
-pub fn rebind_missing<'link>(
+fn rebind_missing<'link>(
     diagnostics: &bald_args_diagnostics::Diagnostics,
     inputs: LayoutInputs<'_, '_, 'link>,
     resolution: &mut Resolution<'link>,

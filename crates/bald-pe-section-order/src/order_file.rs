@@ -4,7 +4,7 @@ use bald_coff_types::{IMAGE_SCN_LNK_COMDAT, IMAGE_SYM_CLASS_STATIC};
 
 /// Each COMDAT section's leader: the symbol after its section definition
 /// that names the section, which lld-link and link.exe order by.
-pub fn comdat_leaders<'a>(object: &'a CoffObject<'a>) -> Vec<(usize, &'a [u8])> {
+pub(crate) fn comdat_leaders<'a>(object: &'a CoffObject<'a>) -> Vec<(usize, &'a [u8])> {
     let mut leaders = Vec::new();
     let mut seen = FxHashSet::default();
     for (index, symbol) in object.symbols.iter().enumerate() {

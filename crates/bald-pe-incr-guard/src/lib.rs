@@ -1,6 +1,6 @@
 //! Maintain canonical linker tables before source relocation. Configurations
 //! and other consumers then use the same current globals as a fresh link.
-pub mod metadata;
+pub(crate) mod metadata;
 mod sources;
 use bald_coff::CoffObject;
 use bald_pe_incr_image::image::Image;

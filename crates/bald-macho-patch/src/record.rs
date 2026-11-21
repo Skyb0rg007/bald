@@ -126,7 +126,7 @@ fn input_bytes<'link>(context: &InputContext<'link>, path: &Path, data: &'link [
 }
 
 /// The output's first 64 KiB, which hold its load commands.
-pub(crate) fn read_head(output: &Path) -> Option<Vec<u8>> {
+fn read_head(output: &Path) -> Option<Vec<u8>> {
     use std::io::Read as _;
     let mut head = Vec::new();
     std::fs::File::open(output).ok()?.take(64 << 10).read_to_end(&mut head).ok()?;

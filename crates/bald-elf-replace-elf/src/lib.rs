@@ -8,11 +8,10 @@ use bald_elf_types::{SHN_LORESERVE, SHN_UNDEF, SHN_XINDEX, SHT_NOBITS, SHT_SYMTA
 pub struct Header {
     pub kind: u16,
     pub machine: u16,
-    pub entry: u64,
     pub phoff: u64,
     pub shoff: u64,
-    pub phnum: usize,
-    pub shnum: usize,
+    pub(crate) phnum: usize,
+    pub(crate) shnum: usize,
     pub shstrndx: usize,
 }
 
@@ -176,7 +175,7 @@ impl Writes {
     /// image writes a hundred megabytes, most of it in a few pieces no
     /// other write touches: those go on every core, some megabytes each,
     /// and the ones that overlap after them, in their order.
-    pub fn store(&self, put: &(dyn Fn(&[u8], u64) -> std::io::Result<()> + Sync)) -> std::io::Result<()> {
+    pub(crate) fn store(&self, put: &(dyn Fn(&[u8], u64) -> std::io::Result<()> + Sync)) -> std::io::Result<()> {
         use rayon::iter::{IntoParallelRefIterator as _, ParallelIterator as _};
         const PIECE: usize = 2 << 20;
         let mut by_place: Vec<usize> = (0..self.bytes.len()).collect();
@@ -266,7 +265,7 @@ pub const RELA_SIZE: usize = 24;
 pub const DYN_SIZE: usize = 16;
 
 impl Segment {
-    pub fn read(data: &[u8], at: usize) -> Option<Self> {
+    pub(crate) fn read(data: &[u8], at: usize) -> Option<Self> {
         Some(Self {
             kind: u32_at(data, at)?,
             flags: u32_at(data, at + 4)?,
@@ -419,7 +418,6 @@ impl<'a> Elf<'a> {
         let mut header = Header {
             kind: u16_at(data, 16)?,
             machine: u16_at(data, 18)?,
-            entry: u64_at(data, 24)?,
             phoff,
             shoff,
             phnum: usize::from(u16_at(data, 56)?),

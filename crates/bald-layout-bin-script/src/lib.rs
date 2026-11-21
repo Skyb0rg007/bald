@@ -758,7 +758,7 @@ pub fn apply_script_order(
 }
 /// An alignment a script asked for, as ld takes it: rounded up to a power
 /// of two, with 0 meaning none.
-pub fn power_of_two(n: u64) -> u64 {
+pub(crate) fn power_of_two(n: u64) -> u64 {
     n.max(1).checked_next_power_of_two().unwrap_or(1 << 63)
 }
 fn fill_item(bytes: &[u8]) -> ScriptItem {

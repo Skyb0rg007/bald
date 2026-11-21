@@ -6,7 +6,7 @@ use bald_elf_map::MapLayout;
 use bald_input_types::{FileId, FileRef, GlobalId, InputSectionId, SectionId};
 use bald_resolve_types::{Definition, Resolution};
 
-pub fn candidates(resolution: &Resolution<'_>, elf: &ElfArgs) -> Vec<GlobalId> {
+pub(crate) fn candidates(resolution: &Resolution<'_>, elf: &ElfArgs) -> Vec<GlobalId> {
     resolution
         .undefined
         .iter()
@@ -20,7 +20,7 @@ pub fn candidates(resolution: &Resolution<'_>, elf: &ElfArgs) -> Vec<GlobalId> {
         })
         .collect()
 }
-pub fn check(
+pub(crate) fn check(
     diagnostics: &Diagnostics,
     elf: &ElfArgs,
     files: &[FileRef],
@@ -54,7 +54,7 @@ pub fn check(
     Ok(())
 }
 /// Final imports retain regular and original IR requirements after optional providers drop.
-pub fn check_imports(
+pub(crate) fn check_imports(
     diagnostics: &Diagnostics,
     elf: &ElfArgs,
     (files, resolution): (&[FileRef], &Resolution),

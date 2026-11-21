@@ -136,7 +136,7 @@ impl OutputTransaction {
         Ok(())
     }
     /// Record the exact inode before any output bytes are changed.
-    pub fn track_opened(&self, path: &Path, file: &std::fs::File) -> Result<()> {
+    pub(crate) fn track_opened(&self, path: &Path, file: &std::fs::File) -> Result<()> {
         self.track(path, Location::InPlace, file)
     }
     /// `track_opened` for an output written at `working` until published

@@ -128,7 +128,7 @@ impl CompactTarget {
     }
 
     #[inline]
-    pub fn identity(self, context: &TargetContext) -> Target {
+    pub(crate) fn identity(self, context: &TargetContext) -> Target {
         match self.head & 15 {
             0 => Target::Cand(CandidateId::from_usize_unchecked((self.head >> 4) as u32 as usize), self.value),
             1 => Target::Absolute(self.value, ((self.head as i64) >> 4) as u64),
@@ -156,7 +156,7 @@ impl CompactTarget {
     }
 
     #[inline]
-    pub fn is_wide(self) -> bool {
+    pub(crate) fn is_wide(self) -> bool {
         self.head & 15 == WIDE
     }
 

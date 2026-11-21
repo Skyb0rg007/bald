@@ -6,7 +6,7 @@ pub enum Source {
     Undefined,
 }
 impl Source {
-    pub fn zero(self) -> bool {
+    pub(crate) fn zero(self) -> bool {
         matches!(self, Self::Absolute(0))
     }
 }

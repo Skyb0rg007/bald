@@ -62,7 +62,7 @@ impl CachePaths {
         self.open_protected(path, false).with_context(|| format!("cannot open {}", path.display()))
     }
     /// Routing inspects ordinary files only; never wait for a FIFO producer.
-    pub fn inspect_input(&self, path: &Path) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
+    pub(crate) fn inspect_input(&self, path: &Path) -> Result<(std::fs::File, Option<std::fs::Metadata>)> {
         self.check(path)?;
         self.open_protected(path, true)
     }

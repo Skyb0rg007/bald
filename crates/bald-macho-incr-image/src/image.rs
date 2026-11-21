@@ -47,7 +47,7 @@ pub struct Section {
     pub offset: u32,
     pub flags: u32,
     pub reserved1: u32,
-    pub reserved2: u32,
+    pub(crate) reserved2: u32,
     /// Its 1-based number, as symbols' `n_sect` names it.
     pub number: u8,
 }
@@ -312,7 +312,7 @@ pub fn read_ahead(_file: &std::fs::File, _ranges: &[(u64, u64)]) {}
 
 /// Fill `bytes` from file offset `at`.
 #[cfg(unix)]
-pub fn read_exact_at(file: &File, bytes: &mut [u8], at: u64) -> std::io::Result<()> {
+pub(crate) fn read_exact_at(file: &File, bytes: &mut [u8], at: u64) -> std::io::Result<()> {
     use std::os::unix::fs::FileExt as _;
     file.read_exact_at(bytes, at)
 }

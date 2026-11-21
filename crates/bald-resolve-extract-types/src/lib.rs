@@ -240,7 +240,7 @@ impl DefinitionRoutes {
     }
 
     /// The start of `shard`'s range, for walks that prefetch it ahead.
-    pub fn shard_start(&self, shard: usize) -> Option<&usize> {
+    pub(crate) fn shard_start(&self, shard: usize) -> Option<&usize> {
         self.offsets.get(shard)
     }
 }

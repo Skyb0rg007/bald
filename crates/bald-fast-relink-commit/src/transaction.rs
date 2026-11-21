@@ -41,7 +41,7 @@ impl<'c> Transaction<'c> {
     /// Write fields through a writable mapping from here on. A mapping wins
     /// once a commit holds hundreds of fields, but its setup is slower than
     /// a handful of writes; false leaves writes going to the file.
-    pub fn map(&mut self) -> bool {
+    pub(crate) fn map(&mut self) -> bool {
         // SAFETY: the transaction owns the cache file it maps; fields are
         // copied before checksum and marker writes.
         self.mapped = unsafe { memmap2::MmapMut::map_mut(&self.file) }.ok();
@@ -51,7 +51,7 @@ impl<'c> Transaction<'c> {
     /// Write fields to the file again. No flush: readers observe coherent
     /// page-cache contents, and stale state after a crash only disables the
     /// fast path.
-    pub fn unmap(&mut self) {
+    pub(crate) fn unmap(&mut self) {
         self.mapped = None;
     }
 

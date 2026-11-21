@@ -57,7 +57,7 @@ pub fn gap_copies(windows: &[PatchWindow], deletions: &[(u32, u32)], len: usize)
 /// Fingerprinting proves the sorted, disjoint interval boundaries; retaining
 /// those boundaries also retains exactly the bytes covered by its window hash.
 #[inline]
-pub fn windows_from_union(sorted: Vec<(usize, usize)>) -> Vec<PatchWindow> {
+pub(crate) fn windows_from_union(sorted: Vec<(usize, usize)>) -> Vec<PatchWindow> {
     // Equal-sized records let Vec's in-place collector reuse the input buffer.
     sorted.into_iter().map(PatchWindow::from_pair).collect()
 }

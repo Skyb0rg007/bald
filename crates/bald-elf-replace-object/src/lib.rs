@@ -4,7 +4,7 @@
 
 pub mod aliases;
 pub mod folded;
-pub mod trim;
+pub(crate) mod trim;
 
 use bald_elf_replace_elf::{Elf, KEEPS_CALLS, Rela, Section, Symbol, u32_at};
 use bald_elf_types::{
@@ -14,7 +14,7 @@ use bald_elf_types::{
 
 pub struct Object<'a> {
     pub elf: Elf<'a>,
-    pub symtab: usize,
+    pub(crate) symtab: usize,
     pub symbols: Vec<Symbol>,
     /// Each section's relocation table, if it has one.
     pub relocations: Vec<Option<usize>>,

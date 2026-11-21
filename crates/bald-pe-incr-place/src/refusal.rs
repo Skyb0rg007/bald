@@ -6,7 +6,7 @@ pub struct Refusal {
     pub binding: Option<u128>,
 }
 impl Refusal {
-    pub fn binding(key: u128, detail: String) -> Self {
+    pub(crate) fn binding(key: u128, detail: String) -> Self {
         Self { reason: Decline::proof(detail), binding: Some(key) }
     }
 }

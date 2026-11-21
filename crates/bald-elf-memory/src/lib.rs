@@ -357,7 +357,7 @@ pub fn live_file_section_bytes(files: &[FileRef], discarded: &[Option<Vec<bool>>
 /// `live_file_section_bytes`, taking a file's dropped copied bytes from
 /// `dropped` where known (COMDAT dedup sums its losing groups' parse-time
 /// totals) instead of reading each discarded header.
-pub fn live_file_section_bytes_known(
+pub(crate) fn live_file_section_bytes_known(
     files: &[FileRef],
     discarded: &[Option<Vec<bool>>],
     dropped: Option<&[Option<u64>]>,

@@ -256,7 +256,7 @@ pub fn orphan_host(output: &OutputSection, arch: Arch) -> Option<&'static [u8]> 
 }
 
 /// An orphan follows its host but precedes the next default statement.
-pub fn statement_order(output: &OutputSection, arch: Arch, now: Option<bool>) -> u16 {
+pub(crate) fn statement_order(output: &OutputSection, arch: Arch, now: Option<bool>) -> u16 {
     orphan_host(output, arch).map_or_else(
         || target_order(arch, now, &output.name, output.flags, output.sh_type),
         |host| default_order(host, output.flags, output.sh_type) + 1,

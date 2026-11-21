@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 const MAGIC: &[u8; 8] = b"BPEWARN1";
 
 /// Where a cache's warnings are kept.
-pub fn path(cache: &Path) -> PathBuf {
+pub(crate) fn path(cache: &Path) -> PathBuf {
     bald_input_cache_io::side_file(cache, ".pe-warnings")
 }
 

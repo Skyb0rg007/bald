@@ -13,7 +13,7 @@ pub(crate) fn expression(p: &mut Parser<'_>) -> R<Id> {
     ret
 }
 
-pub(crate) fn expression_1(p: &mut Parser<'_>) -> R<Id> {
+fn expression_1(p: &mut Parser<'_>) -> R<Id> {
     p.enter()?;
     let result = expression_2(p);
     p.leave(result)

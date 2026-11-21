@@ -59,7 +59,7 @@ pub fn defined_by<'a>(dsos: &[SharedObject], providers: impl IntoIterator<Item =
 }
 
 /// The first DSO of each identity that the link uses.
-pub fn retained_direct(dsos: &[SharedObject], used_dsos: &FxHashSet<DsoId>, identities: &[DsoId]) -> Vec<DsoId> {
+pub(crate) fn retained_direct(dsos: &[SharedObject], used_dsos: &FxHashSet<DsoId>, identities: &[DsoId]) -> Vec<DsoId> {
     let mut retained: Vec<DsoId> = Vec::new();
     for index in 0..dsos.len() {
         let identity = identities[index];

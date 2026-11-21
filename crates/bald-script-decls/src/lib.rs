@@ -108,7 +108,7 @@ impl MemoryAttributes {
     }
 
     /// Does an output section with these properties satisfy the filter?
-    pub fn matches(self, writable: bool, allocatable: bool, executable: bool, initialized: bool) -> bool {
+    pub(crate) fn matches(self, writable: bool, allocatable: bool, executable: bool, initialized: bool) -> bool {
         // `w` is BFD's SEC_DATA, which every non-code section with contents
         // has, `.rodata` included, and a writable `.bss` too: `r` is
         // SEC_READONLY, so a read-only data section answers to both.

@@ -265,7 +265,7 @@ fn prepare_present(
 impl Prepared {
     /// Current public fallback users, plus only groups whose owners changed.
     /// Inactive candidates never force scanning all groups sharing a spelling.
-    pub fn apply(
+    pub(crate) fn apply(
         mut self,
         state: &mut State<'_>,
         objects: &[(usize, CoffObject<'_>)],

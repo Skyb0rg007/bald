@@ -19,7 +19,7 @@ pub fn literal_names<'a>(segment: &'a str, section: &'a str, separate: bool) -> 
 }
 
 /// Fold within the namespace which the final output section will use.
-pub fn fold_literals_with_names(objects: &[MachoObject<'_>], separate: bool) -> Folds {
+pub(crate) fn fold_literals_with_names(objects: &[MachoObject<'_>], separate: bool) -> Folds {
     fold_impl::<false>(objects, separate, None)
 }
 

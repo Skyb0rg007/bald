@@ -54,7 +54,7 @@ pub type Zeroed = FxHashMap<u32, Vec<(u32, u64, u64)>>;
 
 /// What the full link whose cache has `generation` left; `None` if it left
 /// nothing that reads as its record.
-pub fn read(cache: &Path, generation: &[u8; 16]) -> Option<Zeroed> {
+pub(crate) fn read(cache: &Path, generation: &[u8; 16]) -> Option<Zeroed> {
     let record = std::fs::read(path(cache)).ok()?;
     let (record, check) = record.split_at_checked(record.len().checked_sub(4)?)?;
     (bald_input_cache_check::blob_check(record).to_le_bytes() == *check).then_some(())?;

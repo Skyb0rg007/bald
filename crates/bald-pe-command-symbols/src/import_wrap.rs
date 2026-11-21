@@ -6,7 +6,7 @@ use rustc_hash::FxHashSet;
 
 /// LLD wraps the import address symbol as well as the direct function name.
 /// Rename before archive extraction so the wrapper's import library is searched.
-pub fn renames(wrap: &[String], i386: bool, lld: bool) -> rustc_hash::FxHashMap<Vec<u8>, Vec<u8>> {
+pub(crate) fn renames(wrap: &[String], i386: bool, lld: bool) -> rustc_hash::FxHashMap<Vec<u8>, Vec<u8>> {
     let mut names = super::wrap_renames(wrap, i386);
     if lld {
         let prefix = if i386 { "_" } else { "" };

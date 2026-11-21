@@ -26,7 +26,7 @@ impl Providers {
         }
     }
 
-    pub fn finish(&mut self) {
+    pub(crate) fn finish(&mut self) {
         if let Self::Many(keys) = self {
             keys.sort_unstable();
             keys.dedup();

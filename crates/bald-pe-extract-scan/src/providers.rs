@@ -79,7 +79,7 @@ impl Providers {
         });
         self.auto_imports = aliases;
     }
-    pub fn references(&self, symbols: &ArchiveSymbols, slot: usize) {
+    pub(crate) fn references(&self, symbols: &ArchiveSymbols, slot: usize) {
         self.references_at(symbols, slot, self.event(slot));
     }
     pub fn references_at(&self, symbols: &ArchiveSymbols, _slot: usize, arrival: u64) {

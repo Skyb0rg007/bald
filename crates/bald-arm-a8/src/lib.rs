@@ -21,7 +21,7 @@ pub const STUB_SIZE: u64 = 12;
 /// Reach of a Thumb-2 `b.w` in both directions.
 pub const BRANCH_RANGE: i64 = 1 << 24;
 /// Reach of an ARM `b` in both directions.
-pub const ARM_BRANCH_RANGE: i64 = 1 << 25;
+pub(crate) const ARM_BRANCH_RANGE: i64 = 1 << 25;
 
 /// The 32-bit Thumb-2 branches the erratum concerns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +63,7 @@ fn is_32bit(first: u32) -> bool {
 }
 
 /// The branch a 32-bit instruction (first halfword high) is, if any.
-pub fn branch(insn: u32) -> Option<Branch> {
+pub(crate) fn branch(insn: u32) -> Option<Branch> {
     match insn & 0xf800_d000 {
         0xf000_9000 => Some(Branch::B),
         0xf000_d000 => Some(Branch::Bl),

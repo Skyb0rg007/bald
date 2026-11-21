@@ -95,7 +95,7 @@ pub fn classify_gotpcrel_for(rtype: u32, sec: &[u8], offset: u64, addend: i64, e
 
 /// Rewrite a relaxable `mov sym@GOTPCREL(%rip), %reg` (legacy REX or APX
 /// REX2, whose field is at `off`) to `mov $imm32, %reg`.
-pub fn rewrite_mov_to_immediate(dst: &mut [u8], off: usize, apx: bool) {
+pub(crate) fn rewrite_mov_to_immediate(dst: &mut [u8], off: usize, apx: bool) {
     let (prefix, modrm) = (dst[off - 3], dst[off - 1]);
     dst[off - 3] = if apx {
         rex2_reg_to_rm(prefix)

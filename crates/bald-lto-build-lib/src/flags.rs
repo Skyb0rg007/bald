@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub fn compiler(program: &OsStr) -> Result<Vec<OsString>> {
+pub(crate) fn compiler(program: &OsStr) -> Result<Vec<OsString>> {
     let program = program.to_owned();
     let query = |args: &[&str]| sdk::query(&program, args);
     let host = query(&["--host-target"])?;

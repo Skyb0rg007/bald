@@ -6,7 +6,7 @@ pub struct Trace {
     state: Mutex<(Vec<String>, bool)>,
 }
 impl Trace {
-    pub fn push(&self, line: String) {
+    pub(crate) fn push(&self, line: String) {
         self.state.lock().unwrap().0.push(line);
     }
     pub fn replace(&self, lines: Vec<String>) {

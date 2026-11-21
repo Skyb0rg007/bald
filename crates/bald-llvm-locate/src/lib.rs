@@ -16,7 +16,7 @@ pub mod compatibility;
 /// One LLVM installation: a prefix holding `bin` and `lib`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Install {
-    pub major: u32,
+    pub(crate) major: u32,
     pub root: PathBuf,
 }
 
@@ -54,7 +54,7 @@ pub fn major_of_file(file: &Path) -> Option<u32> {
 /// or Homebrew's Cellar `19.1.7`). Xcode's and the Command Line Tools'
 /// resource directory carries Apple clang's version instead, which
 /// [`apple_clang_llvm_major`] maps to the LLVM release it is based on.
-pub fn major_of(root: &Path) -> Option<u32> {
+pub(crate) fn major_of(root: &Path) -> Option<u32> {
     let releases = resource_releases(root);
     if let Some(newest) = releases.iter().max_by_key(|name| version_triple(name)) {
         return if apple_toolchain(root) { apple_clang_llvm_major(newest) } else { leading_major(newest) };
@@ -101,7 +101,7 @@ fn apple_toolchain(root: &Path) -> bool {
 /// the table gets the newest LLVM the table knows and one before it a lower
 /// bound: an LLVM too old only sends bitcode to another installation,
 /// while one too new would hand libLTO bitcode it cannot read.
-pub fn apple_clang_llvm_major(version: &str) -> Option<u32> {
+pub(crate) fn apple_clang_llvm_major(version: &str) -> Option<u32> {
     let [major, minor, patch] = version_triple(version);
     let at_least = |m, p| (minor, patch) >= (m, p);
     Some(match major {
@@ -175,7 +175,7 @@ pub fn standard_containers() -> Vec<PathBuf> {
 /// The installations of LLVM `major` or newer, nearest release first, so an
 /// exact match wins over any newer one. Searches `paths` (a `PATH` value)
 /// for `clang` and `clang-<major>`, then `containers`.
-pub fn installs_in(major: u32, paths: &OsStr, containers: &[PathBuf]) -> Vec<Install> {
+pub(crate) fn installs_in(major: u32, paths: &OsStr, containers: &[PathBuf]) -> Vec<Install> {
     let mut candidates: Vec<(PathBuf, Option<u32>)> = Vec::new();
     for dir in std::env::split_paths(paths) {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -241,7 +241,7 @@ pub fn installs(major: u32) -> Vec<Install> {
 /// The first of `files` (relative to an installation's prefix, such as
 /// `lib/LLVMgold.so`) in the nearest installation of LLVM `major` or newer
 /// that has one.
-pub fn find(major: u32, files: &[&str]) -> Option<Found> {
+pub(crate) fn find(major: u32, files: &[&str]) -> Option<Found> {
     find_in_at_least(&installs(major), files, major)
 }
 

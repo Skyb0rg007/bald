@@ -103,7 +103,7 @@ pub fn rename_assignments(sections: Option<&mut Sections>, aliases: &mut [(Strin
     }
 }
 
-pub fn rename_implicit_assignments(script: &mut ImplicitScript, wrap: &[String]) {
+pub(crate) fn rename_implicit_assignments(script: &mut ImplicitScript, wrap: &[String]) {
     if wrap.is_empty() {
         return;
     }

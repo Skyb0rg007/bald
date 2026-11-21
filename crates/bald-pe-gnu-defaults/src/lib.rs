@@ -68,7 +68,7 @@ pub fn header(
 /// Whether the image keeps a debug section, as bfd's SEC_DEBUGGING has it:
 /// a nonempty `.debug*`, `.zdebug*` or `.stab*` section (stripping already
 /// dropped the DWARF ones).
-pub fn has_debug_sections(objects: &[bald_coff::CoffObject<'_>]) -> bool {
+pub(crate) fn has_debug_sections(objects: &[bald_coff::CoffObject<'_>]) -> bool {
     objects.iter().any(|object| {
         object.sections.iter().enumerate().any(|(index, section)| {
             let name = object.section_name_at(index);

@@ -253,6 +253,6 @@ pub fn configure_reserved_got_plt(
 
 /// lld marks AArch64's `.plt` and `.iplt` SHF_AARCH64_PURECODE: their
 /// entries only load from `.got.plt`.
-pub fn aarch64_purecode(arch: Arch, lld: bool) -> u64 {
+pub(crate) fn aarch64_purecode(arch: Arch, lld: bool) -> u64 {
     if lld && arch.is_aarch64() { 0x2000_0000 } else { 0 }
 }

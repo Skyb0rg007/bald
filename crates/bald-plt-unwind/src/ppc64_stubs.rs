@@ -16,7 +16,7 @@ pub struct Stub {
     pub restored: Option<u8>,
 }
 
-pub fn local_stubs(layout: &Layout<'_>) -> Vec<Stub> {
+pub(crate) fn local_stubs(layout: &Layout<'_>) -> Vec<Stub> {
     if !matches!(layout.target.arch, bald_elf_types::Arch::Ppc64 | bald_elf_types::Arch::Ppc64Be) {
         return Vec::new();
     }

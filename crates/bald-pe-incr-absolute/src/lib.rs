@@ -128,7 +128,7 @@ pub struct Prepared {
     pub common_changes: Vec<bald_pe_incr_common::Change>,
     publics: Vec<(Vec<u8>, u64, u32)>,
 }
-pub fn prepare(
+pub(crate) fn prepare(
     state: &mut State<'_>,
     objects: &[(usize, CoffObject<'_>)],
     invariants: &[u64],

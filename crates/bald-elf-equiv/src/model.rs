@@ -43,16 +43,16 @@ fn add(bag: &mut Bag, key: String) {
 /// The canonical facts of one output.
 #[derive(Default)]
 pub struct Model {
-    pub sections: BTreeMap<String, String>,
-    pub segments: Bag,
-    pub ordered: BTreeMap<&'static str, Vec<String>>,
-    pub dynamic: Bag,
-    pub dynsym: Bag,
-    pub symtab: Bag,
-    pub dyn_relocs: Bag,
+    pub(crate) sections: BTreeMap<String, String>,
+    pub(crate) segments: Bag,
+    pub(crate) ordered: BTreeMap<&'static str, Vec<String>>,
+    pub(crate) dynamic: Bag,
+    pub(crate) dynsym: Bag,
+    pub(crate) symtab: Bag,
+    pub(crate) dyn_relocs: Bag,
     /// Per named symbol: its bytes with relocated fields masked, and its
     /// relocations as targets (only when the output carries `--emit-relocs`).
-    pub contents: Bag,
+    pub(crate) contents: Bag,
     pub notes: Vec<String>,
 }
 
@@ -218,7 +218,7 @@ fn symbol_key(elf: &Elf<'_>, table: &Symbols, i: usize) -> String {
 }
 
 /// Extract the canonical model of `data`.
-pub fn model(data: &[u8]) -> Result<Model> {
+pub(crate) fn model(data: &[u8]) -> Result<Model> {
     let elf = Elf::parse(data)?;
     let mut m = Model::default();
     let mut seen: FxHashMap<&str, usize> = FxHashMap::default();

@@ -26,7 +26,7 @@ pub fn compression(
 }
 
 /// GNU partial collection requires a root that actually names a definition.
-pub fn validate_gc_roots(
+pub(crate) fn validate_gc_roots(
     args: &bald_args_elf::LinkArgs<'_, '_>,
     resolution: &bald_resolve_types::Resolution<'_>,
     undefined: &[bald_script_name::Name],

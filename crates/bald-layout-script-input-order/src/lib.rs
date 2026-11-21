@@ -45,7 +45,11 @@ fn source_order(key: ScriptInputKey, files: &[FileRef]) -> (usize, usize) {
 
 /// GNU sorts an archive by its path, then by its member's complete name.
 #[inline]
-pub fn compare_file_sources(sort: FileSort, a: Option<FileRef<'_>>, b: Option<FileRef<'_>>) -> std::cmp::Ordering {
+pub(crate) fn compare_file_sources(
+    sort: FileSort,
+    a: Option<FileRef<'_>>,
+    b: Option<FileRef<'_>>,
+) -> std::cmp::Ordering {
     if sort == FileSort::None {
         return std::cmp::Ordering::Equal;
     }

@@ -7,12 +7,12 @@ use std::path::PathBuf;
 /// How a command-line input takes part in the link.
 #[derive(Clone, Copy, Default)]
 pub struct InputMode {
-    pub binary: bool,
-    pub group: u32,
+    pub(crate) binary: bool,
+    pub(crate) group: u32,
     /// `/WHOLEARCHIVE`: every member of the library is linked.
     pub whole: bool,
     /// `/START-LIB`: extract this object lazily.
-    pub lazy: bool,
+    pub(crate) lazy: bool,
 }
 
 /// Deduplicate objects; an eager occurrence promotes an earlier lazy one.

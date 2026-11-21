@@ -555,7 +555,7 @@ pub fn common_alignment(value: &[u8]) -> Option<(&[u8], u64)> {
 
 /// A loaded import member defines both X and its __imp_X address slot.
 /// Either spelling conflicting with a regular definition is a duplicate.
-pub fn check_import_duplicates(
+pub(crate) fn check_import_duplicates(
     imports: &[ShortImport],
     defined: &NameMap<'_, ()>,
     gnu_direct: bool,

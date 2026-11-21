@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 #[derive(Clone)]
 pub struct Input {
     pub name: String,
-    pub digest: [u8; 16],
-    pub archive: Option<String>,
+    pub(crate) digest: [u8; 16],
+    pub(crate) archive: Option<String>,
 }
 impl Input {
     pub fn recorded(state: &State, owner: u32) -> Option<Self> {

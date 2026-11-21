@@ -404,7 +404,7 @@ pub fn keeps(lazy: &LazyTable, entry: &QueueEntry<'_>, commons: &FxHashMap<usize
                 && commons.get(&entry.entry.key()).is_some_and(|&input| input > entry.target()))
 }
 
-pub fn commons<'link, T: ExtractionInput<'link>>(
+pub(crate) fn commons<'link, T: ExtractionInput<'link>>(
     keys: &NameHashKeys,
     files: &[T],
     held: &[HeldReferences<'_, 'link, '_>],

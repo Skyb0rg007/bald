@@ -5,20 +5,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Round {
-    pub inputs: Vec<String>,
+    pub(crate) inputs: Vec<String>,
     #[serde(default)]
-    pub native_comdats: BTreeMap<String, usize>,
-    pub native: BTreeMap<String, NativeDefinition>,
-    pub input_order: BTreeMap<String, usize>,
-    pub first_met: BTreeMap<String, Option<usize>>,
+    pub(crate) native_comdats: BTreeMap<String, usize>,
+    pub(crate) native: BTreeMap<String, NativeDefinition>,
+    pub(crate) input_order: BTreeMap<String, usize>,
+    pub(crate) first_met: BTreeMap<String, Option<usize>>,
     #[serde(default)]
-    pub shared_weak: BTreeSet<String>,
+    pub(crate) shared_weak: BTreeSet<String>,
     #[serde(default)]
-    pub module_order: Vec<usize>,
+    pub(crate) module_order: Vec<usize>,
     #[serde(default)]
-    pub comdat_order: Vec<usize>,
-    pub visible: BTreeSet<String>,
-    pub skipped: Vec<String>,
+    pub(crate) comdat_order: Vec<usize>,
+    pub(crate) visible: BTreeSet<String>,
+    pub(crate) skipped: Vec<String>,
     #[serde(skip)]
-    pub generated: Vec<Vec<u8>>,
+    pub(crate) generated: Vec<Vec<u8>>,
 }

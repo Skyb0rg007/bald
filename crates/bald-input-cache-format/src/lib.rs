@@ -580,7 +580,7 @@ pub struct Key<'link> {
 pub struct EntryView<'link> {
     /// Checksums written with the entry (see `CacheEntryRecord::seal_at`):
     /// a cache damaged on disk must be ignored, not trusted.
-    pub table_check: u32,
+    pub(crate) table_check: u32,
     pub patch_check: u32,
     pub size: u64,
     pub mtime_ns: u64,

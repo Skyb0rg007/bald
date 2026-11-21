@@ -101,7 +101,7 @@ pub fn append(
 
 /// Classify in index order, parallel only above the measured threshold.
 #[inline]
-pub fn scan_globals<'g, T: Send>(
+pub(crate) fn scan_globals<'g, T: Send>(
     globals: &'g [bald_resolve_types::Global],
     classify: impl Fn((usize, &'g bald_resolve_types::Global)) -> Option<T> + Sync + Send,
 ) -> Vec<T> {

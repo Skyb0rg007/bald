@@ -857,7 +857,7 @@ pub fn apply_address_overrides(state: &mut bald_args_state::ParseState<'_>) {
 /// ld's address statements do, and name a segment `SEGMENT_START` reads;
 /// `-Ttext-segment=` is that segment for "text-segment", and
 /// `-Trodata-segment=`/`-Tldata-segment=` for theirs.
-pub fn set_address_overrides(
+pub(crate) fn set_address_overrides(
     sections: &mut bald_script_sections::Sections,
     starts: &[(String, u64)],
     image_base: Option<u64>,

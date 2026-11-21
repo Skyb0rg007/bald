@@ -6,7 +6,7 @@
 /// descriptor are each padded to `sh_addralign` (4 below that), so an
 /// 8-aligned section's foreign note with a 5-byte name has its descriptor at
 /// offset 24, not 20. GNU ld reads no note of a section aligned otherwise.
-pub fn note_alignment(sh_addralign: u64) -> Option<usize> {
+pub(crate) fn note_alignment(sh_addralign: u64) -> Option<usize> {
     match sh_addralign {
         0..=4 => Some(4),
         8 => Some(8),
@@ -31,7 +31,7 @@ pub fn read(
 }
 
 /// LLD accepts every power-of-two note alignment; GNU accepts only 4 and 8.
-pub fn read_in(
+pub(crate) fn read_in(
     data: &[u8],
     big: bool,
     elf32: bool,

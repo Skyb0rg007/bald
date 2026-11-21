@@ -137,7 +137,7 @@ pub fn needed(file: &std::fs::File) -> bool {
 /// `needed` for an output to be published at `path`, told by the directory
 /// that will hold it (the file may still be at its working name), without
 /// opening anything.
-pub fn needed_at(path: &Path) -> bool {
+pub(crate) fn needed_at(path: &Path) -> bool {
     let dir = (path.parent()).filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
     (FORKED.load(Ordering::Relaxed) && crate::mtime_moves_at_writeback_at(dir))
         || std::fs::metadata(dir).is_ok_and(|md| coarse(&md))

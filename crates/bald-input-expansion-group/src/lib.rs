@@ -145,7 +145,7 @@ impl<'link> RawGroup<'link> {
         }
     }
 
-    pub fn pending(&mut self) -> Vec<Pending> {
+    pub(crate) fn pending(&mut self) -> Vec<Pending> {
         let Self::Script(_, _, scripts, _) = self else {
             return Vec::new();
         };
@@ -182,7 +182,7 @@ impl<'link> RawGroup<'link> {
         )
     }
 
-    pub fn insert(&mut self, at: usize, group: Self, last: u32) {
+    pub(crate) fn insert(&mut self, at: usize, group: Self, last: u32) {
         let bytes = group.object_bytes();
         let mut added = Vec::new();
         let mut directives = Vec::new();
@@ -202,7 +202,7 @@ impl<'link> RawGroup<'link> {
     }
 
     /// The last rank a script's entries took; zero for any other input.
-    pub fn last_rank(&self) -> u32 {
+    pub(crate) fn last_rank(&self) -> u32 {
         match self {
             RawGroup::Script(_, _, _, last) => *last,
             RawGroup::One(..) | RawGroup::Many(..) => 0,
@@ -211,7 +211,7 @@ impl<'link> RawGroup<'link> {
 
     /// The group with every known rank `shift` later.
     #[cold]
-    pub fn shifted(self, storage: &'link LinkStorage, shift: u32) -> Option<Self> {
+    fn shifted(self, storage: &'link LinkStorage, shift: u32) -> Option<Self> {
         let shift_all = |units: Vec<RawInput<'link>>| {
             (units.into_iter()).map(|unit| bald_input_rank::shifted(storage, unit, shift)).collect::<Option<Vec<_>>>()
         };

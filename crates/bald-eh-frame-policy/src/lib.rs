@@ -208,7 +208,7 @@ impl HeaderPlanBuilder {
         self.omitted = true;
     }
 
-    pub fn omit(self) -> HeaderPlan {
+    pub(crate) fn omit(self) -> HeaderPlan {
         HeaderPlan { table: Table::Omit, count: 0, spans: Vec::new(), exact: false }
     }
 

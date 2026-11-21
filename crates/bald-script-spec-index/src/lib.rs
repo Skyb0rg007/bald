@@ -37,7 +37,7 @@ fn bucket_key(name: &[u8]) -> Option<u16> {
     }
 }
 
-pub fn literal_prefix(pattern: &Pattern) -> &[u8] {
+pub(crate) fn literal_prefix(pattern: &Pattern) -> &[u8] {
     if matches!(pattern, Pattern::Any | Pattern::Suffix(_)) {
         return &[];
     }

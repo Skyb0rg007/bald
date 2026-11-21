@@ -66,7 +66,7 @@ pub fn alignment(text: &str, option: &str, lld: bool) -> Result<u32> {
 /// subsystem type". Numbers are read as ld reads them, with C's `strtoul`
 /// (base 0): `windows:` is major version 0, a minor follows only a `.`, and
 /// whatever is left over is the warning.
-pub fn subsystem(text: &str, lld: bool) -> Result<(String, Option<u16>, Option<u16>, bool)> {
+pub(crate) fn subsystem(text: &str, lld: bool) -> Result<(String, Option<u16>, Option<u16>, bool)> {
     let (name, version) = match text.split_once(':') {
         Some((name, version)) => (name, Some(version)),
         None => (text, None),

@@ -32,7 +32,7 @@ fn original_indices(file: FileRef<'_>) -> Vec<usize> {
         .collect()
 }
 
-pub fn materialize<'a>(
+pub(crate) fn materialize<'a>(
     storage: &'a LinkStorage,
     files: &mut Vec<FileRef<'a>>,
     resolution: &mut Resolution<'a>,

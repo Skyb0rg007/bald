@@ -83,7 +83,7 @@ fn changed_gaps(
 /// unprovable counts as a change, which a window patch then rewrites.
 /// `windows` must be the sorted union retained by `fingerprint_for_patch`
 /// for this section and these input bytes.
-pub fn matches_output(
+pub(crate) fn matches_output(
     windows: WindowView<'_>,
     sec: &SecFp,
     data: &[u8],

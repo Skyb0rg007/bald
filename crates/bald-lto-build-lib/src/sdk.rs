@@ -105,7 +105,7 @@ mod tests {
 /// The C++ compiler of the LLVM installation whose `llvm-config` is
 /// `config`, if it can build the helper for LLVM `release`; otherwise why
 /// not, any failing query included, for the link's error to say.
-pub fn toolchain(config: &Path, release: &str, major: u32) -> std::result::Result<PathBuf, String> {
+pub(crate) fn toolchain(config: &Path, release: &str, major: u32) -> std::result::Result<PathBuf, String> {
     let exe = std::env::consts::EXE_SUFFIX;
     let program = config.as_os_str().to_owned();
     let query = |args: &[&str]| crate::sdk::query(&program, args).map_err(|error| format!("{error:#}"));

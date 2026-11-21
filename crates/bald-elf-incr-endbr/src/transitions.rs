@@ -339,7 +339,7 @@ fn pie_image(image: &[u8]) -> Option<bool> {
 
 /// The bytes a landing pad in state `target` holds: the pad, or the NOP a
 /// rewrite left.
-pub(crate) fn landing_bytes(target: Target, pad: [u8; 4], nop: [u8; 4]) -> [u8; 4] {
+fn landing_bytes(target: Target, pad: [u8; 4], nop: [u8; 4]) -> [u8; 4] {
     if target.rewritten() { nop } else { pad }
 }
 

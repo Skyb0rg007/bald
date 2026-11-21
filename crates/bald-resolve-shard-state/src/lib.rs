@@ -101,7 +101,7 @@ impl ShardGlobalId {
     }
 
     #[inline(always)]
-    pub const fn rebase(self, base: u32) -> GlobalId {
+    pub(crate) const fn rebase(self, base: u32) -> GlobalId {
         GlobalId::from_u32(base + self.0)
     }
 }

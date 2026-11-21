@@ -189,7 +189,7 @@ pub fn resolver_got_target(
 }
 
 #[inline]
-pub fn is_ifunc(
+pub(crate) fn is_ifunc(
     files: &[bald_input_types::FileRef<'_>],
     global_flags: &[u8],
     iplt: &IpltTable,
@@ -206,7 +206,7 @@ pub fn is_ifunc(
 
 /// Whether an ordinary address keeps its GOT slot rather than an IFUNC resolver slot.
 #[inline]
-pub fn retain_got_address(
+pub(crate) fn retain_got_address(
     (files, flags, iplt): (&[bald_input_types::FileRef<'_>], &[u8], &IpltTable),
     target: bald_got_types::GotTarget,
     (arch, lld, pic, canonical): (bald_elf_types::Arch, bool, bool, bool),

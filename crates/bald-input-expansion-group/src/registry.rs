@@ -114,7 +114,7 @@ impl Registry {
             }
         }
     }
-    pub fn produced(&mut self, name: &[u8], group: &RawGroup<'_>) {
+    pub(crate) fn produced(&mut self, name: &[u8], group: &RawGroup<'_>) {
         let sources = self.sources.entry(name.to_vec()).or_default();
         match group {
             RawGroup::One(unit, _) => sources.extend(key(unit)),
@@ -122,7 +122,7 @@ impl Registry {
             RawGroup::Script(..) => {}
         }
     }
-    pub fn bind(&mut self, group: &mut RawGroup<'_>) {
+    pub(crate) fn bind(&mut self, group: &mut RawGroup<'_>) {
         self.collect(group);
         self.filter(group);
         if let RawGroup::Script(_, _, scripts, _) = group {

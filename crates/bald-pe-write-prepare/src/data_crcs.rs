@@ -15,7 +15,7 @@ impl DataCrcs {
         prepared.debug_plan.as_ref().is_some_and(|debug| debug.has_pdb()).then(|| Self::new(objects))
     }
 
-    pub fn new(objects: &[CoffObject<'_>]) -> DataCrcs {
+    pub(crate) fn new(objects: &[CoffObject<'_>]) -> DataCrcs {
         let mut starts = Vec::with_capacity(objects.len());
         let mut total = 0;
         for object in objects {

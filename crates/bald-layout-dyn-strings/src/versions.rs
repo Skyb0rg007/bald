@@ -18,7 +18,7 @@ pub struct Definitions {
     pub exports: Vec<GlobalId>,
     pub records: Vec<VerDef>,
     /// Each version-script node's version index.
-    pub node_versions: Vec<u16>,
+    pub(crate) node_versions: Vec<u16>,
     /// `.symver` bindings, which win over the script.
     pub explicit_versions: FxHashMap<GlobalId, u16>,
 }
@@ -28,7 +28,7 @@ impl Definitions {
     /// these definitions were built from. Large shared links export over a
     /// million symbols, so the versions are found here, in parallel, rather
     /// than collected into one map up front.
-    pub fn version(&self, export_node: &ExportNodes, global: GlobalId) -> u16 {
+    pub(crate) fn version(&self, export_node: &ExportNodes, global: GlobalId) -> u16 {
         self.explicit_versions
             .get(&global)
             .copied()

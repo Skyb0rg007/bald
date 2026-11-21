@@ -9,7 +9,7 @@ pub struct NativeName {
     pub archive_len: usize,
     pub lto_member: Option<(usize, usize)>,
     /// GNU names thin members by the opened member path, without the archive.
-    pub gnu_thin_name: Option<Vec<u8>>,
+    pub(crate) gnu_thin_name: Option<Vec<u8>>,
 }
 impl NativeName {
     pub fn parts(&self) -> (&[u8], Option<&[u8]>) {

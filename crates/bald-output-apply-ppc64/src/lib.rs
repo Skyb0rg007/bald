@@ -98,19 +98,19 @@ impl Section<'_, '_> {
         Err(self.range_err(rtype, sym, v, bias, range))
     }
     #[inline]
-    pub(crate) fn check(&self, rtype: u32, sym: usize, v: i64, range: std::ops::RangeInclusive<i64>) -> Result<()> {
+    fn check(&self, rtype: u32, sym: usize, v: i64, range: std::ops::RangeInclusive<i64>) -> Result<()> {
         self.check_biased(rtype, sym, v, 0, range)
     }
     #[inline]
-    pub(crate) fn check16(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
+    fn check16(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check(rtype, sym, v, -0x8000..=0x7fff)
     }
     #[inline]
-    pub(crate) fn check_hi(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
+    fn check_hi(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check(rtype, sym, v, i64::from(i32::MIN)..=i64::from(i32::MAX))
     }
     #[inline]
-    pub(crate) fn check_ha(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
+    fn check_ha(&self, rtype: u32, sym: usize, v: i64) -> Result<()> {
         self.check_biased(rtype, sym, v, 0x8000, i64::from(i32::MIN)..=i64::from(i32::MAX))
     }
     fn global(&self, sym: usize) -> Option<bald_input_types::GlobalId> {

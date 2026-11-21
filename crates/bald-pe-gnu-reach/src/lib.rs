@@ -10,17 +10,17 @@ use bald_coff_types::{
 /// A relocation GNU ld may refuse as "truncated to fit".
 #[derive(Clone, Copy, Debug)]
 pub struct Field {
-    pub machine: u16,
-    pub rtype: u16,
+    pub(crate) machine: u16,
+    pub(crate) rtype: u16,
     /// The field's in-place addend (BFD's B, which its check adds last).
-    pub addend: i32,
+    pub(crate) addend: i32,
     /// The target's RVA, or its value when absolute.
-    pub target: u64,
-    pub absolute: bool,
+    pub(crate) target: u64,
+    pub(crate) absolute: bool,
     /// An unresolved weak reference at its absolute fallback.
-    pub undefined_weak: bool,
-    pub site_rva: u64,
-    pub image_base: u64,
+    pub(crate) undefined_weak: bool,
+    pub(crate) site_rva: u64,
+    pub(crate) image_base: u64,
 }
 
 /// Whether GNU ld checks `rtype`'s reach on `machine` for a target that is
@@ -62,7 +62,7 @@ pub fn apply_relative(file: &mut [u8], relocation: bald_coff_types::Reloc, (targ
 /// [-2**32, 2**32), and like-signed A and B keep the sum there; its REL32
 /// forms require only A + B to fit signed 32 bits. GNU lets a plain REL32
 /// to an undefined weak symbol (`if (f) f();`) wrap.
-pub fn truncated(field: Field) -> Option<String> {
+pub(crate) fn truncated(field: Field) -> Option<String> {
     if !checked(field.machine, field.rtype, field.absolute) {
         return None;
     }

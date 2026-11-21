@@ -37,8 +37,8 @@ pub struct Table {
 pub struct Policies(u8);
 
 impl Policies {
-    pub const FIDS: usize = 0;
-    pub const IAT: usize = 1;
+    pub(crate) const FIDS: usize = 0;
+    pub(crate) const IAT: usize = 1;
     pub const LONGJMP: usize = 2;
     pub const EHCONT: usize = 3;
     pub const SAFESEH: usize = 4;

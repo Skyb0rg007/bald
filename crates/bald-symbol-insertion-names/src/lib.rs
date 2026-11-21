@@ -26,7 +26,7 @@ impl Insertion {
 }
 /// Steering bits: a name loads its first defining member once it is both
 /// available lazily and demanded by a strong reference.
-pub const AVAILABLE: u8 = 1;
+pub(crate) const AVAILABLE: u8 = 1;
 pub const DEMANDED: u8 = 2;
 pub const LOADS: u8 = AVAILABLE | DEMANDED;
 pub fn kind(undefined: bool, weak: bool) -> Insertion {
@@ -66,7 +66,7 @@ pub enum Part<'a> {
 pub const NAMES_PER_PART: usize = 1 << 13;
 
 /// Append `range` of the names as parts of at most `NAMES_PER_PART`.
-pub fn push_names(parts: &mut Vec<Part<'_>>, range: std::ops::Range<usize>, rows: usize) {
+pub(crate) fn push_names(parts: &mut Vec<Part<'_>>, range: std::ops::Range<usize>, rows: usize) {
     parts.extend(
         (range.clone().step_by(NAMES_PER_PART))
             .map(|start| Part::Names(start..(start + NAMES_PER_PART).min(range.end), rows)),

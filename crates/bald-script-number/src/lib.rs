@@ -35,7 +35,7 @@ pub fn scan_for(src: &[u8], lld: bool) -> Result<Option<(u64, usize)>, String> {
     Ok(Some((value, end)))
 }
 
-pub fn scan(src: &[u8]) -> Result<Option<(u64, usize)>, String> {
+pub(crate) fn scan(src: &[u8]) -> Result<Option<(u64, usize)>, String> {
     let hex_end = |from: usize| from + src[from..].iter().take_while(|b| b.is_ascii_hexdigit()).count();
     if src.first() == Some(&b'$') {
         let end = hex_end(1);

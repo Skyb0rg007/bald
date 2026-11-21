@@ -206,7 +206,7 @@ impl CallRoutes {
         }
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         match &self.routes {
             Routes::Maps(maps) => maps.len(),
             #[cfg(any(test, all(target_os = "linux", target_arch = "x86_64")))]
