@@ -189,7 +189,11 @@ pub fn load<'link>(
     if state.objects.is_empty() && Arch::from_cputype(target_cputype).is_some() {
         state.objects.push(macho_input::MachoObject::empty(target_cputype));
     }
-    for object in &state.objects {
+    // Personality checks walk every `__eh_frame`, so they run in parallel;
+    // the ordered pass below still reports the first failure in its place.
+    let personality_failure = (state.objects.par_iter())
+        .position_first(|object| bald_macho_eh_prune::validate_personalities(object).is_err());
+    for (index, object) in state.objects.iter().enumerate() {
         if request.options.platform_variant.is_none_or(|variant| u32::from(object.platform) != variant.0) {
             object.validate_platform(request.options.platform_version.0)?;
         }
@@ -208,7 +212,9 @@ pub fn load<'link>(
                 version(target.1)
             ));
         }
-        bald_macho_eh_prune::validate_personalities(object)?;
+        if personality_failure == Some(index) {
+            bald_macho_eh_prune::validate_personalities(object)?;
+        }
     }
     // -arch_errors_fatal: what ld64 would skip is an error instead.
     if request.options.arch_errors_fatal
