@@ -5,13 +5,6 @@ use bald_args_values::{fnv1a, parse_remap_bytes, parse_remap_bytes_for};
 use std::path::{Path, PathBuf};
 pub mod named;
 
-/// ld.lld's reading of `--retain-symbols-file`: a version script exporting
-/// the listed names and localizing every other symbol.
-pub fn retain_symbols_version_script(names: &[Vec<u8>]) -> String {
-    let quoted = names.iter().map(|n| format!("\"{}\";", String::from_utf8_lossy(n)));
-    format!("{{ global: {} local: *; }};", quoted.collect::<String>())
-}
-
 /// Read LLD line-based symbol/section lists, or GNU retain-file tokens.
 pub fn read_symbol_list(
     aux_files: &mut Vec<PathBuf>,
