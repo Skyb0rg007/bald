@@ -21,7 +21,7 @@ The output retains the signing schema for the runtime: IA/IB/DA/DB key,
 emits the relocation contract; the platform runtime supplies the authentication
 keys and signs the pointers at startup. Static executables retain authentication
 relocations for their startup code to process. The regression fixture
-[aarch64-pauth-runtime.S](../scripts/fixtures/aarch64-pauth-runtime.S) demonstrates
+[aarch64-pauth-loader.S](../scripts/fixtures/aarch64-pauth-loader.S) demonstrates
 this contract under QEMU, including an actual relocated PIE load bias.
 
 Nonpreemptible undefined weak data references resolve to the unsigned relocation
