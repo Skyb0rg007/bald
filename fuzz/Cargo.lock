@@ -3016,11 +3016,9 @@ dependencies = [
 name = "bald-script-append"
 version = "1.0.0"
 dependencies = [
- "anyhow",
  "bald-script-assignments",
  "bald-script-decls",
  "bald-script-expr",
- "bald-script-inserts",
  "bald-script-sections",
  "bald-script-types",
 ]
