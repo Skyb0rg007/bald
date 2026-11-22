@@ -253,15 +253,16 @@ impl DemandScan {
         let mut old = Arc::unwrap_or_clone(std::mem::take(&mut scan.libraries)).into_iter().peekable();
         let mut old_slots = Arc::unwrap_or_clone(std::mem::take(&mut scan.slots)).into_iter();
         scan.libraries = Arc::new(libraries.iter().map(|&(library, _)| library).collect());
+        // Hash new libraries' names in parallel; slots still follow library and key order.
+        let reused: Vec<bool> = libraries.iter().map(|&(library, _)| old.next_if_eq(&library).is_some()).collect();
+        let fresh: Vec<_> = libraries.iter().zip(&reused).filter(|pair| !*pair.1).map(|(pair, _)| pair.1).collect();
+        let mut hashed = preparation::hashes(keys, &fresh).into_iter();
         scan.slots = Arc::new(
-            libraries
-                .into_iter()
-                .map(|(library, dso)| {
-                    if old.next_if_eq(&library).is_some() {
-                        old_slots.next().unwrap()
-                    } else {
-                        dso.defs.keys().map(|name| names.insert(name_confirm(keys, name), name.len())).collect()
-                    }
+            reused
+                .iter()
+                .map(|&reused| match reused {
+                    true => old_slots.next().unwrap(),
+                    false => hashed.next().unwrap().into_iter().map(|(hash, len)| names.insert(hash, len)).collect(),
                 })
                 .collect(),
         );
