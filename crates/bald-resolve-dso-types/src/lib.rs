@@ -289,8 +289,10 @@ fn apply(
     // BFD checks a candidate DSO against prior binding before rolling an
     // unused --as-needed DSO back. Such a DSO must not become prior state
     // for the next library. Reuse the existing positional retention policy.
-    let selection = if dsos.iter().any(|dso| dso.as_needed) {
-        Some(bald_layout_dyn_select::select_dynamic_inputs(
+    // Selecting the retained libraries costs a full positional walk, so do it
+    // only once an --as-needed provider actually reaches that question.
+    let select = || {
+        bald_layout_dyn_select::select_dynamic_inputs(
             files,
             dsos,
             resolution,
@@ -312,10 +314,9 @@ fn apply(
             &bald_layout_dyn_select::ImportFlags::default(),
             &[],
             &resolution.strong_dynamic_references,
-        )?)
-    } else {
-        None
+        )
     };
+    let mut selection = None;
     let mut by_global: FxHashMap<GlobalId, Vec<usize>> = FxHashMap::default();
     for (index, candidate) in candidates.iter().enumerate() {
         if let Some(global) = candidate.global {
@@ -469,9 +470,12 @@ fn apply(
                     if visibility != 0
                         || library < dsos.len()
                             && libraries[library].as_needed
-                            && selection.as_ref().is_some_and(|selection| {
-                                !selection.used_dsos.contains(&bald_input_types::DsoId::from_usize_unchecked(library))
-                            })
+                            && !match &selection {
+                                Some(selection) => selection,
+                                None => selection.insert(select()?),
+                            }
+                            .used_dsos
+                            .contains(&bald_input_types::DsoId::from_usize_unchecked(library))
                     {
                         continue;
                     }
