@@ -32,7 +32,10 @@ struct Section {
 pub fn convert(objects: &mut [MachoObject<'_>], live: Option<&LiveSections>, arch: Arch) -> Result<Plan> {
     let mut plan = Plan::default();
     let mut removed = rustc_hash::FxHashSet::default();
-    let mut has_array_symbols = false;
+    // Per object, the symbols defined in its pointer tables. A relocation
+    // names a symbol of its own object, so only these objects can refer to
+    // one, and only through these symbols.
+    let mut array_symbols: Vec<(usize, Vec<bool>)> = Vec::new();
     for (oi, object) in objects.iter().enumerate() {
         let before = removed.len();
         for (si, section) in object.sections.iter().enumerate() {
@@ -40,38 +43,35 @@ pub fn convert(objects: &mut [MachoObject<'_>], live: Option<&LiveSections>, arc
                 removed.insert(AtomId::from_indices_unchecked(oi, si));
             }
         }
-        has_array_symbols |= removed.len() != before
-            && object.symbols.iter().zip(&object.sym_sect).any(|(symbol, &section)| {
+        if removed.len() == before {
+            continue;
+        }
+        let in_table: Vec<bool> = (object.symbols.iter().zip(&object.sym_sect))
+            .map(|(symbol, &section)| {
                 symbol.is_defined_sect()
                     && removed.contains(&AtomId::new(bald_macho_ids::ObjectId::from_usize_unchecked(oi), section))
-            });
+            })
+            .collect();
+        if in_table.contains(&true) {
+            array_symbols.push((oi, in_table));
+        }
     }
     // A converted table no longer defines pointer-array symbols, as in LLD.
     // Referring to one would otherwise silently use offsets as pointers.
-    if has_array_symbols {
-        for (oi, object) in objects.iter().enumerate() {
-            for (si, section) in object.sections.iter().enumerate() {
-                if live.is_some_and(|live| live.get(AtomId::from_indices_unchecked(oi, si)) != Some(true)) {
-                    continue;
-                }
-                for relocation in &section.relocs {
-                    let Some(symbol) = relocation.is_extern().then(|| &object.symbols[relocation.symbolnum() as usize])
-                    else {
-                        continue;
-                    };
-                    if symbol.is_defined_sect() {
-                        let target = AtomId::new(
-                            bald_macho_ids::ObjectId::from_usize_unchecked(oi),
-                            object.sym_sect[relocation.symbolnum() as usize],
-                        );
-                        if removed.contains(&target) {
-                            return Err(message(format!(
-                                "{}: cannot reference {} defined in __mod_init_func when -init_offsets is used",
-                                object.name,
-                                String::from_utf8_lossy(object.sym_name(symbol))
-                            )));
-                        }
-                    }
+    for (oi, in_table) in &array_symbols {
+        let (oi, object) = (*oi, &objects[*oi]);
+        for (si, section) in object.sections.iter().enumerate() {
+            if live.is_some_and(|live| live.get(AtomId::from_indices_unchecked(oi, si)) != Some(true)) {
+                continue;
+            }
+            for relocation in &section.relocs {
+                let index = relocation.symbolnum() as usize;
+                if relocation.is_extern() && in_table[index] {
+                    return Err(message(format!(
+                        "{}: cannot reference {} defined in __mod_init_func when -init_offsets is used",
+                        object.name,
+                        String::from_utf8_lossy(object.sym_name(&object.symbols[index]))
+                    )));
                 }
             }
         }
