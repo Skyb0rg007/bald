@@ -128,16 +128,13 @@ pub struct Bump;
 
 #[inline]
 fn magazine_size(size: usize) -> bool {
-    if size < SYS_BIG {
-        return true;
-    }
     #[cfg(target_os = "linux")]
     {
-        size < MAGAZINE_LIMIT && bald_alloc_pages::PREFER_HUGE_PAGES.load(Ordering::Relaxed)
+        size < SYS_BIG || (size < MAGAZINE_LIMIT && bald_alloc_pages::PREFER_HUGE_PAGES.load(Ordering::Relaxed))
     }
     #[cfg(not(target_os = "linux"))]
     {
-        false
+        size < SYS_BIG
     }
 }
 

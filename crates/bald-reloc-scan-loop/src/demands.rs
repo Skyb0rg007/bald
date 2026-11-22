@@ -6,9 +6,9 @@ use bald_elf_types::{self as elf, SHF_WRITE};
 use bald_got_types::{GotEntry, GotTarget};
 use bald_input_types::{GlobalId, SectionRelocationId};
 use bald_layout_types::ImportKind;
-use bald_reloc_scan::import_filter::ImportFilter;
-use bald_reloc_scan::{ScanResult, TlsForm, pic_error, readonly_word_import, tls_form};
+use bald_reloc_scan::{ScanResult, TlsForm, import_filter::ImportFilter, pic_error, readonly_word_import, tls_form};
 /// One file's demands, in relocation order.
+#[allow(clippy::box_collection, reason = "an absent list is one pointer, keeping the asserted size")]
 pub struct Demands {
     pub(crate) gnu_hidden_calls: Option<Box<Vec<(GlobalId, bald_input_types::InputSymbolId, bool)>>>,
     pub got: Vec<GotEntry>,

@@ -230,7 +230,7 @@ impl OutputTransaction {
     /// publication hands the transaction back, still open, for rollback.
     pub fn commit(mut self) -> Result<CommittedOutputs, CommitFailure> {
         if let Err(error) = self.publish() {
-            return Err(CommitFailure { error, transaction: self });
+            return Err(CommitFailure { error, transaction: Box::new(self) });
         }
         // Emptied, the dropped transaction has nothing left to roll back.
         let state = std::mem::take(self.state.get_mut().unwrap_or_else(|p| p.into_inner()));
@@ -295,7 +295,8 @@ impl OutputTransaction {
 /// Failed `OutputTransaction::commit`: the transaction is still open.
 pub struct CommitFailure {
     pub error: anyhow::Error,
-    pub transaction: OutputTransaction,
+    /// Boxed: a transaction is large, and the error path is cold.
+    pub transaction: Box<OutputTransaction>,
 }
 
 impl std::fmt::Debug for CommitFailure {

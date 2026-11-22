@@ -693,7 +693,7 @@ fn run(
                 let committed = match completion {
                     Ok(()) => output_transaction.commit().map_err(|failure| {
                         let error = bald_error::categorize(ErrorKind::Environment, failure.error);
-                        (error, failure.transaction)
+                        (error, *failure.transaction)
                     }),
                     Err(error) => Err((error, output_transaction)),
                 };

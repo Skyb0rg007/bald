@@ -72,6 +72,7 @@ impl Control {
     }
 
     /// The bytes the file backs, if the mapping can grow past them.
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn file_len(&self) -> Option<usize> {
         self.grow.is_some().then(|| self.end.load(Ordering::Acquire))
     }

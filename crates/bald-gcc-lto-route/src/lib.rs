@@ -508,6 +508,8 @@ fn gcc_ltrans_makefile_has_cache_pressure(contents: &str) -> bool {
     gcc_ltrans_elf_has_cache_pressure(&data)
 }
 
+// Only the Linux routing and the tests use it.
+#[cfg(any(target_os = "linux", test))]
 fn gcc_ltrans_critical_target(contents: &str) -> Option<&str> {
     let lines: Vec<&str> = contents.lines().collect();
     let all = lines.iter().position(|line| line.starts_with("all:"))?;
@@ -521,6 +523,8 @@ fn gcc_ltrans_critical_target(contents: &str) -> Option<&str> {
 /// currently supports. Anything truncated, extended-indexed, or unfamiliar
 /// simply declines the optional scheduling route.
 #[doc(hidden)]
+// Only the Linux routing and the tests use it.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn gcc_ltrans_elf_has_cache_pressure(data: &[u8]) -> bool {
     fn parse(data: &[u8]) -> Option<bool> {
         if data.len() < 64 || &data[..4] != b"\x7fELF" || data[4] != 2 || data[5] != 1 {
@@ -593,6 +597,8 @@ fn replace_makefile_atomically(path: &Path, contents: &[u8]) -> std::io::Result<
 }
 
 #[doc(hidden)]
+// Only the Linux routing and the tests use it.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn route_gcc_ltrans_makefile(contents: &str, critical: &str, others: &str) -> Option<String> {
     let lines: Vec<&str> = contents.lines().collect();
     let critical_target = gcc_ltrans_critical_target(contents)?;

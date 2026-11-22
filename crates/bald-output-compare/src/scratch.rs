@@ -57,6 +57,13 @@ fn materialize_bounded<T>(
     })
 }
 
+#[inline]
+pub fn clear_gap(bytes: &mut [u8]) {
+    if bytes.iter().any(|&byte| byte != 0) {
+        bytes.fill(0);
+    }
+}
+
 #[cfg(test)]
 mod materialize_tests {
     #[test]
@@ -116,13 +123,6 @@ mod materialize_tests {
             Ok(())
         })
         .unwrap();
-    }
-}
-
-#[inline]
-pub fn clear_gap(bytes: &mut [u8]) {
-    if bytes.iter().any(|&byte| byte != 0) {
-        bytes.fill(0);
     }
 }
 
