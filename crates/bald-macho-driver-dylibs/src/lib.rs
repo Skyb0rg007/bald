@@ -460,18 +460,36 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
     // A warning may name the input, so a walk that warned is not copied.
     let warned =
         |walk: &Walked| !walk.0.warnings.is_empty() || walk.1.iter().any(|(library, _)| !library.warnings.is_empty());
-    let copies: Vec<Walked> = (first.par_iter().enumerate())
-        .filter(|&(index, &first)| first != index)
-        .map(|(index, &first)| match walked[first].as_ref().filter(|walk| !warned(walk)) {
-            Some(walk) => Ok(walk.clone()),
-            None => walk(&inputs[index]),
-        })
+    let copied: Vec<bool> = (first.iter().enumerate())
+        .map(|(index, &first)| first != index && walked[first].as_ref().is_some_and(|walk| !warned(walk)))
+        .collect();
+    let rewalked: Vec<Walked> = (first.par_iter().enumerate())
+        .filter(|&(index, &first)| first != index && !copied[index])
+        .map(|(index, _)| walk(&inputs[index]))
         .collect::<anyhow::Result<_>>()?;
-    let mut copies = copies.into_iter();
-    for slot in &mut walked {
-        if slot.is_none() {
-            *slot = copies.next();
+    // Narrowing gives a copy its first input's narrowed exports, so until
+    // then a copy needs no exports of its own: copy all but them.
+    let narrowed = !EARLY && !metadata_only;
+    let mut aliases: Vec<Option<usize>> = vec![None; inputs.len()];
+    let mut rewalked = rewalked.into_iter();
+    for index in 0..inputs.len() {
+        if walked[index].is_some() {
+            continue;
         }
+        if !copied[index] {
+            walked[index] = rewalked.next();
+            continue;
+        }
+        let source = walked[first[index]].as_mut().expect("first input walked");
+        walked[index] = Some(if narrowed {
+            aliases[index] = Some(first[index]);
+            let exports = std::mem::take(&mut source.0.exports);
+            let copy = source.clone();
+            source.0.exports = exports;
+            copy
+        } else {
+            source.clone()
+        });
     }
     let mut result = ParsedDylibs {
         dylibs: Vec::with_capacity(inputs.len()),
@@ -524,7 +542,8 @@ fn parse_inner<const EARLY: bool>(request: DylibRequest<'_, '_>, closed: &Atomic
         }
     }
     if !EARLY && !metadata_only {
-        keep_imported_exports(&mut result.dylibs, &is_stub, (objects, roots), resolve_stub_imports, export_patterns);
+        let stubs = (&is_stub[..], &aliases[..]);
+        keep_imported_exports(&mut result.dylibs, stubs, (objects, roots), resolve_stub_imports, export_patterns);
     }
     Ok(result)
 }
@@ -592,7 +611,7 @@ fn split_inlined(stub: &mut MachoDylib, inlined: bald_macho_dylib::Inlined) -> M
 /// instead took 25 ms of a 320 ms link.
 fn keep_imported_exports(
     dylibs: &mut [MachoDylib],
-    is_stub: &[bool],
+    (is_stub, aliases): (&[bool], &[Option<usize>]),
     (objects, roots): (&[MachoObject], &[&[u8]]),
     subtract_definitions: bool,
     patterns: &[BytePattern],
@@ -603,20 +622,15 @@ fn keep_imported_exports(
     let mut table: hashbrown::HashTable<(u64, usize, usize)> = hashbrown::HashTable::new();
     let mut ids: Vec<Vec<u32>> = Vec::with_capacity(dylibs.len());
     let mut distinct = 0u32;
-    // A stub listing exactly an earlier stub's exports (an alias of the same
-    // file) narrows to exactly its list, so it is narrowed by copying.
+    // An alias of an earlier stub's file, given no exports of its own,
+    // narrows to exactly that stub's list, so it is narrowed by copying.
     let mut same: Vec<Option<usize>> = vec![None; dylibs.len()];
     for (index, dylib) in dylibs.iter().enumerate() {
         if !is_stub.get(index).copied().unwrap_or(false) {
             ids.push(Vec::new());
             continue;
         }
-        same[index] = (0..index).find(|&earlier| {
-            same[earlier].is_none()
-                && !ids[earlier].is_empty()
-                && dylibs[earlier].own_exports == dylib.own_exports
-                && dylibs[earlier].exports == dylib.exports
-        });
+        same[index] = aliases.get(index).copied().flatten().filter(|&earlier| !ids[earlier].is_empty());
         if same[index].is_some() {
             ids.push(Vec::new());
             continue;
@@ -774,7 +788,7 @@ mod tests {
     #[test]
     fn repeated_names_and_binary_dylibs() {
         let mut dylibs = vec![stub(&[b"_a", b"_b", b"_a"]), stub(&[b"_b", b"_c"]), stub(&[b"_d"])];
-        keep_imported_exports(&mut dylibs, &[true, true, false], (&[], &[]), false, &[]);
+        keep_imported_exports(&mut dylibs, (&[true, true, false], &[]), (&[], &[]), false, &[]);
         assert!(dylibs[0].exports.is_empty());
         assert!(dylibs[1].exports.is_empty());
         assert_eq!(dylibs[2].exports, [b"_d".to_vec()]);
