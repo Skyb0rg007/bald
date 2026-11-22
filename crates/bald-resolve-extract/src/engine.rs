@@ -88,6 +88,8 @@ pub(super) fn select_live_inputs<'link, T: ExtractionInput<'link>>(
         excluded_libraries,
         record_load_order,
     } = roots;
+    let forced_roots = early_undefined_roots(files, forced, wrap.is_empty() && lto.count == 0);
+    let forced = forced_roots.as_deref().unwrap_or(forced);
     let wrap_rename = build_wrap_rename(storage, if ld_lld { &[] } else { wrap });
     let rename = |name: &[u8]| wrap_rename.get(name).copied();
     let wrap_queries = expressions::query_names(ld_lld, wrap, undefined, expressions);
@@ -815,4 +817,32 @@ where
             }
         },
     )
+}
+/// `-u` names that a regular object read before any archive member already
+/// defines cannot extract anything: by the time GNU ld or LLD reaches an
+/// archive the name is defined. Drop them so an implicit entry root such as
+/// crt1.o's `_start` keeps the unforced extraction route. None keeps all.
+fn early_undefined_roots<'link, T: ExtractionInput<'link>>(
+    files: &[T],
+    forced: &[bald_script_name::Name],
+    allowed: bool,
+) -> Option<Vec<bald_script_name::Name>> {
+    if !allowed || forced.is_empty() {
+        return None;
+    }
+    let mut defined = rustc_hash::FxHashSet::default();
+    for file in files {
+        match file.extraction_view() {
+            ExtractionView::Object(object) => defined.extend(
+                object.symbols[object.first_global..]
+                    .iter()
+                    .filter(|symbol| !symbol.is_undef() && !symbol.is_common())
+                    .map(|symbol| object.sym_name(symbol)),
+            ),
+            ExtractionView::Dso(_) => {}
+            ExtractionView::Summary { .. } => break,
+        }
+    }
+    let kept: Vec<_> = forced.iter().filter(|name| !defined.contains(name.as_bytes())).cloned().collect();
+    (kept.len() < forced.len()).then_some(kept)
 }
